@@ -1,0 +1,148 @@
+# The compile server and the UBT hook (M1)
+
+UBT runs our driver shim in place of `clang-cl.exe`. The shim hands each compile to a compile
+server that stays up between builds. At this milestone the server passes every compile through
+to the real clang-cl, so the outputs are the ones clang-cl would have produced. What this proves
+is the plumbing, and what it measures is the cost of going through the server.
+
+```
+UBT ── spawns ──> clang-cl.exe (our shim) ── named pipe ──> ucc-server ── spawns ──> real clang-cl
+                       │                                                                  │
+                       └── exit code <────────────── response <───────────────────────────┘
+          UBT's stdout/stderr pipes <──────────── written directly by the real clang-cl
+```
+
+## How it works
+
+**The shim** (`src/server/shim_main.cpp`) does no compiling and parses no flags. It sends the
+server its command line exactly as UBT wrote it, its working directory, its environment block, its
+priority class and the handle values of its stdout and stderr. Then it waits and exits with the
+compiler's exit code. Settings come from `ucc.cfg` beside the executable.
+
+**The server** (`src/server/server_main.cpp`) owns a named pipe, `\\.\pipe\ucc-v1-<user>`. A fixed
+set of worker threads each own one pipe instance and one arena. For a compile, a worker:
+
+1. reads the request into its arena,
+2. duplicates the shim's stdout and stderr handles into itself,
+3. starts the real compiler with that command line, working directory, environment and priority,
+   inheriting only those handles,
+4. waits for the compiler, or for the shim to disappear,
+5. replies with the exit code and resets the arena.
+
+Because the compiler writes straight into UBT's pipes, no output is copied through the server and
+its bytes and ordering are exactly those of a direct run.
+
+**Identical by construction.** The server never rewrites the command line or the environment. The
+only difference the compiler can observe is its parent process and `argv[0]`, which is the real
+compiler's path, as it would be in a direct run.
+
+**Failure behaviour.**
+
+| Situation | What happens |
+|---|---|
+| No server running | The shim starts one (detached, outside UBT's job object) and retries. |
+| Server cannot be reached or dies mid-compile | The shim runs the real compiler itself. A build never fails because of the server. |
+| Shim and server from different builds | The pipe name carries the protocol version, so they do not meet; the shim starts a matching server. |
+| UBT cancels a build | The shim dies, the server sees the pipe close and kills that compiler. |
+| Server is killed | Its compilers are in a kill-on-close job object and die with it. |
+| All workers busy | The shim waits for a free one. |
+
+**Memory.** After startup the server makes no heap allocations: `heap_seal()` is called once the
+workers exist, and each request lives in its worker's arena. The shim allocates from one arena.
+
+## Build, install, run
+
+Build the repo (see the root README), then:
+
+```bat
+ctest --test-dir build --output-on-failure
+powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1
+```
+
+`install-toolchain.ps1` creates `ucc-toolchain\`, a folder laid out like an LLVM install with our
+shim as `bin\clang-cl.exe`. See [tools/ubt/README.md](../tools/ubt/README.md) for why that is all
+UBT needs. Then build anything through it:
+
+```bat
+tools\bench\bench.bat run --projects blank --toolchains ucc --unity on --label ucc-smoke
+```
+
+or by hand:
+
+```bat
+set LLVM_CUSTOM_PATH=D:\Dev\UnrealCompiler\ucc-toolchain
+UnrealBuildTool.exe BlankCppEditor Win64 Development -Project=... -Compiler=ClangCustom -CompilerVersion=20.1.8 -VCToolchain=VisualStudio2026 -VCToolchainVersion=14.50 -NoUBA
+```
+
+Server commands, all optional because the shim starts it on demand:
+
+```bat
+ucc-toolchain\bin\ucc-server.exe --ping     exit 0 if running
+ucc-toolchain\bin\ucc-server.exe --stats    counters: compiles, cancelled, time in compilers, overhead
+ucc-toolchain\bin\ucc-server.exe --stop     ask it to exit (the install script does this before replacing it)
+```
+
+Shim switches, as environment variables:
+
+| Variable | Effect |
+|---|---|
+| `UCC_DISABLE=1` | Skip the server; the shim runs the real compiler itself. |
+| `UCC_REQUIRE_SERVER=1` | Fail instead of falling back. The benchmark sets it so a fallback cannot pass as a server measurement. |
+| `UCC_ENDPOINT=<pipe>` | Use another pipe name. |
+| `UCC_VERBOSE=1` | One line per compile on stderr, with timings. |
+
+## Checking identical output and measuring overhead
+
+Two tools, at two levels.
+
+**Per compile:** `tools/ubt/passthrough_check.py` takes commands from a UBT compile database and
+runs each one directly, through the shim alone, and through the server. It compares exit code,
+stdout, stderr and every file the compiler wrote, then times repeated runs.
+
+```bat
+tools\bench\bench.bat corpus --projects blank --toolchains clang --unity off
+python tools\ubt\passthrough_check.py --commands bench-results\<corpus>\blank\clang-unity-off\compile_commands.json --sample 50 --out bench-results\passthrough
+```
+
+It reports results per command as `identical`, `timestamp-only` (clang-cl stamps the build time
+into the COFF header unless `/Brepro` is set; everything else matched) or `not-reproducible` (two
+direct runs already differ, so nothing can be concluded), and `MISMATCH` for a real difference. The
+overhead is reported per compile for the shim alone and for the full server path, plus the time
+spent inside the server that is not the compiler.
+
+**Per build:** the benchmark has two toolchains for this, neither in the default matrix:
+
+| Toolchain | Compiler UBT runs | Purpose |
+|---|---|---|
+| `clang-custom` | the real clang-cl 20.1.8 | Baseline. Selected through `LLVM_CUSTOM_PATH` like `ucc`, without UBA, so UBT writes the same command lines. |
+| `ucc` | our shim, then the server, then the real clang-cl | The server path. |
+
+```bat
+tools\bench\bench.bat run --projects blank,lyra --toolchains clang-custom,ucc --unity on --label server-overhead
+```
+
+The difference between the two rows in `summary.md` is the server's cost on a whole build. Each
+`ucc` step also saves `server-stats.txt`.
+
+## Limits at this milestone
+
+- **No UBA.** UBA tracks the file I/O of each process it spawns, and a compiler started by the
+  server is not one of them. Both toolchains above pass `-NoUBA`. The plan's custom executor
+  removes the per-action process altogether.
+- **clang-cl only through UBT.** The server will run any compiler it is given, including MSVC's
+  `cl.exe`, but UBT only lets the Clang toolchain be redirected without engine changes. MSVC through
+  the server needs the custom toolchain step.
+- **Rebuilding the shim rebuilds everything.** UBT treats the compiler executable as an input of
+  every action.
+- **Tested on Linux, not yet on Windows.** See the pull request for what still needs a real run.
+
+## Tests
+
+| Test | Covers |
+|---|---|
+| `ucc_protocol` | Wire format round trips, every header rejection, config parsing. |
+| `ucc_end_to_end` | Shim and server against a fake compiler: quoting, Unicode, environment, working directory, exit codes, large and merged output, 64 parallel compiles, cancel, fallbacks, stop. |
+| `ucc_passthrough_check` | The checker itself, including timestamp-only and non-reproducible outputs. |
+
+All three run on Windows and Linux. The Linux build uses Unix sockets and `posix_spawn` behind the
+same interface (`src/server/os.h`), so the server and shim logic is exercised wherever CI runs.

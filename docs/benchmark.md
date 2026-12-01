@@ -23,6 +23,13 @@ up-to-date tree. The touch targets per project are in `tools/bench/bench.json`. 
 the "game" files are `Engine` module files (`Actor.cpp`, `Actor.h`). A failed build skips the
 rest of that combination and the run continues with the next one.
 
+## Compile server toolchains
+
+Two more toolchains exist for measuring the compile server and are not in the default matrix:
+`clang-custom` (the real clang-cl, selected through `LLVM_CUSTOM_PATH`, without UBA) and `ucc` (the
+same, through our shim and server). Select them with `--toolchains clang-custom,ucc`. See
+[compile-server.md](compile-server.md).
+
 ## Timing captures
 
 With timing on (the default), every build passes UBT `-Timing`. In the pinned 5.8.4 UBT that adds:

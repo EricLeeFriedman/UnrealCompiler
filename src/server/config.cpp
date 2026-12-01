@@ -1,0 +1,64 @@
+#include "server/config.h"
+
+namespace uc::ucc {
+
+static bool is_space(u8 c) { return c == ' ' || c == '\t' || c == '\r'; }
+
+static Bytes trim(const u8* begin, const u8* end) {
+    while (begin < end && is_space(*begin)) ++begin;
+    while (end > begin && is_space(end[-1])) --end;
+    return {begin, static_cast<u64>(end - begin)};
+}
+
+static bool key_is(Bytes key, const char* name) {
+    u64 i = 0;
+    for (; i < key.size && name[i]; ++i)
+        if (key.data[i] != static_cast<u8>(name[i])) return false;
+    return i == key.size && name[i] == 0;
+}
+
+static bool parse_u32(Bytes value, u32* out) {
+    if (value.size == 0 || value.size > 9) return false;
+    u32 n = 0;
+    for (u64 i = 0; i < value.size; ++i) {
+        if (value.data[i] < '0' || value.data[i] > '9') return false;
+        n = n * 10 + (value.data[i] - '0');
+    }
+    *out = n;
+    return true;
+}
+
+Config parse_config(Bytes text) {
+    Config cfg;
+    const u8* at = text.data;
+    const u8* end = text.data + text.size;
+    if (text.size >= 3 && at[0] == 0xEF && at[1] == 0xBB && at[2] == 0xBF) at += 3;  // UTF-8 BOM
+
+    for (u32 line_no = 1; at < end; ++line_no) {
+        const u8* line_end = at;
+        while (line_end < end && *line_end != '\n') ++line_end;
+        Bytes line = trim(at, line_end);
+        at = line_end < end ? line_end + 1 : end;
+
+        if (line.size == 0 || line.data[0] == '#') continue;
+        const u8* eq = line.data;
+        const u8* stop = line.data + line.size;
+        while (eq < stop && *eq != '=') ++eq;
+        Bytes key = trim(line.data, eq);
+        if (eq == stop || key.size == 0) {
+            if (!cfg.error_line) cfg.error_line = line_no;
+            continue;
+        }
+        Bytes value = trim(eq + 1, stop);
+
+        if (key_is(key, "real_compiler")) cfg.real_compiler = value;
+        else if (key_is(key, "server")) cfg.server = value;
+        else if (key_is(key, "endpoint")) cfg.endpoint = value;
+        else if (key_is(key, "start_timeout_ms")) {
+            if (!parse_u32(value, &cfg.start_timeout_ms) && !cfg.error_line) cfg.error_line = line_no;
+        }
+    }
+    return cfg;
+}
+
+}  // namespace uc::ucc

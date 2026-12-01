@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""End-to-end test of the driver shim and the compile server.
+
+Runs a fake compiler three ways and requires identical results each time:
+  direct    the fake compiler itself
+  disabled  through the shim with UCC_DISABLE=1 (the shim starts the compiler itself)
+  server    through the shim and the server
+
+"Identical" means the same exit code, stdout bytes, stderr bytes and output file. The fake
+compiler's output file records its arguments, working directory and environment, so quoting,
+working directory and environment forwarding are all covered.
+
+Works on Windows and Linux. Run through ctest, or directly:
+  python end_to_end_test.py --server ucc-server --shim ucc-shim --compiler ucc_fake_compiler
+"""
+
+import argparse
+import concurrent.futures
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+SHIM_FAILURE = 125
+
+
+def process_alive(pid: int) -> bool:
+    if WINDOWS:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel32.CloseHandle(handle)
+        return code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:  # a zombie still answers kill(0)
+        return Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] != "Z"
+    except OSError:
+        return True
+
+
+class Harness:
+    def __init__(self, args: argparse.Namespace, root: Path):
+        self.root = root
+        self.server = Path(args.server).resolve()
+        self.compiler = Path(args.compiler).resolve()
+        self.failures = 0
+        self.checks = 0
+        self.endpoint = (rf"\\.\pipe\ucc-test-{os.getpid()}-{uuid.uuid4().hex[:8]}" if WINDOWS
+                         else str(root / "ucc.sock"))
+        # The shim is installed the way the real toolchain folder has it: named clang-cl, with
+        # ucc.cfg beside it.
+        self.shim = self.install_shim(Path(args.shim).resolve(), "toolchain", server=self.server)
+
+    def install_shim(self, built_shim: Path, name: str, *, compiler: Path = None, server: Path = None) -> Path:
+        folder = self.root / name / "bin"
+        folder.mkdir(parents=True)
+        shim = folder / f"clang-cl{EXE}"
+        shutil.copy2(built_shim, shim)
+        lines = ["# written by end_to_end_test.py", f"real_compiler = {compiler or self.compiler}"]
+        if server:
+            lines.append(f"server = {server}")
+        lines.append("start_timeout_ms = 10000")
+        (folder / "ucc.cfg").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return shim
+
+    def env(self, **extra: str) -> dict:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+        env["UCC_ENDPOINT"] = self.endpoint
+        env.update(extra)
+        return env
+
+    def check(self, ok: bool, what: str) -> None:
+        self.checks += 1
+        if not ok:
+            self.failures += 1
+            print(f"  FAILED: {what}", flush=True)
+
+    def server_command(self, *flags: str) -> subprocess.CompletedProcess:
+        return subprocess.run([str(self.server), "--endpoint", self.endpoint, *flags], capture_output=True, timeout=60)
+
+    def stats(self) -> dict:
+        result = self.server_command("--stats")
+        if result.returncode != 0:
+            return {}
+        return dict(line.split("=", 1) for line in result.stdout.decode().split())
+
+    def run(self, mode: str, argv: list, *, cwd: Path, test_env: str = None, merge: bool = False,
+            shim: Path = None) -> tuple:
+        """Returns (exit code, stdout, stderr)."""
+        extra = {}
+        if test_env is not None:
+            extra["UCC_TEST_ENV"] = test_env
+        if mode == "direct":
+            exe = self.compiler
+        else:
+            exe = shim or self.shim
+            extra["UCC_DISABLE" if mode == "disabled" else "UCC_REQUIRE_SERVER"] = "1"
+        result = subprocess.run([str(exe), *argv], cwd=str(cwd), env=self.env(**extra), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT if merge else subprocess.PIPE, timeout=120)
+        return result.returncode, result.stdout, result.stderr
+
+    def compare_modes(self, name: str, argv: list, *, test_env: str = None, merge: bool = False,
+                      expect_exit: int = 0) -> None:
+        print(f"- {name}", flush=True)
+        results = {}
+        for mode in ("direct", "disabled", "server"):
+            cwd = self.root / "work" / f"{name}-{mode}"
+            cwd.mkdir(parents=True)
+            code, out, err = self.run(mode, argv, cwd=cwd, test_env=test_env, merge=merge)
+            record = cwd / "out.obj"
+            data = record.read_bytes() if record.exists() else None
+            if data is not None:  # the record names the working directory; make it comparable
+                data = data.replace(cwd.as_posix().encode(), b"<cwd>")
+            results[mode] = (code, out, err, data)
+        direct = results["direct"]
+        self.check(direct[0] == expect_exit, f"{name}: direct run exited {direct[0]}, expected {expect_exit}")
+        for mode in ("disabled", "server"):
+            got = results[mode]
+            self.check(got[0] == direct[0], f"{name}: {mode} exit code {got[0]} != direct {direct[0]}")
+            self.check(got[1] == direct[1], f"{name}: {mode} stdout differs from direct\n{got[1][:400]!r}")
+            self.check(got[2] == direct[2], f"{name}: {mode} stderr differs from direct\n{(got[2] or b'')[:400]!r}")
+            self.check(got[3] == direct[3], f"{name}: {mode} output file differs from direct")
+
+
+def run_tests(h: Harness, built_shim: Path) -> None:
+    out = ["--out", "out.obj"]
+
+    # The first server-mode run also proves the shim starts the server on demand.
+    h.check(h.server_command("--ping").returncode == 2, "ping reports no server before the first compile")
+    h.compare_modes("basic", out + ["-c", "file.cpp", "/Fofile.obj"], test_env="plain")
+    h.check(h.server_command("--ping").returncode == 0, "ping finds the server the shim started")
+
+    h.compare_modes("quoting", out + ["a b", 'say "hi"', "trailing\\", "back\\\\slash dir\\", "", "@file.rsp",
+                                      "/DNAME=\"quoted value\"", "tab\there", "%NOT_EXPANDED%", "^caret&amp|pipe"],
+                    test_env="quoting")
+    h.compare_modes("unicode", out + ["héllo", "日本語/ファイル.cpp", "emoji-\U0001F600"], test_env="ünïcödé-环境")
+    h.compare_modes("exit-code", out + ["--exit", "3"], expect_exit=3)
+    h.compare_modes("no-output-file", ["--exit", "1"], expect_exit=1)
+    h.compare_modes("env-unset", out)
+    h.compare_modes("env-empty-ish", out, test_env=" spaces and = signs ")
+    h.compare_modes("large-output", out + ["--spam", "20000"])
+    h.compare_modes("merged-streams", out + ["--spam", "2000"], merge=True)
+    h.compare_modes("many-args", out + [f"/I path/number/{i}" for i in range(1000)])
+
+    print("- environment is per request", flush=True)
+    cwd = h.root / "work" / "env-per-request"
+    cwd.mkdir(parents=True)
+    for value in ("first", "second"):
+        h.run("server", out, cwd=cwd, test_env=value)
+        h.check(f"env={value}\n".encode() in (cwd / "out.obj").read_bytes(),
+                f"compile saw UCC_TEST_ENV={value}, not the server's or a previous request's")
+
+    print("- output to a file", flush=True)
+    cwd = h.root / "work" / "to-file"
+    cwd.mkdir(parents=True)
+    captured = {}
+    for mode in ("direct", "server"):
+        with open(cwd / f"{mode}.log", "wb") as log:
+            extra = {} if mode == "direct" else {"UCC_REQUIRE_SERVER": "1"}
+            exe = h.compiler if mode == "direct" else h.shim
+            code = subprocess.run([str(exe), "--spam", "50"], cwd=str(cwd), env=h.env(**extra), stdout=log,
+                                  stderr=subprocess.STDOUT, timeout=60).returncode
+        captured[mode] = (code, (cwd / f"{mode}.log").read_bytes())
+    h.check(captured["direct"] == captured["server"], "stdout and stderr redirected to one file match a direct run")
+
+    print("- 64 compiles at once", flush=True)
+    cwd = h.root / "work" / "parallel"
+    cwd.mkdir(parents=True)
+
+    def one(i: int) -> tuple:
+        code, stdout, _ = h.run("server", ["--out", f"out-{i}.obj", f"unit-{i}.cpp", "--exit", str(i % 5)], cwd=cwd,
+                                test_env=f"job-{i}")
+        return i, code, stdout
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=64) as pool:
+        for i, code, stdout in pool.map(one, range(64)):
+            record = cwd / f"out-{i}.obj"
+            text = record.read_text(encoding="utf-8") if record.exists() else ""
+            h.check(code == i % 5, f"parallel job {i} exit code {code}")
+            h.check(f"env=job-{i}\n" in text and f"=unit-{i}.cpp\n" in text, f"parallel job {i} got its own request")
+            h.check(b"fake-compiler:" in stdout, f"parallel job {i} got its own stdout")
+
+    print("- cancelling the shim kills the compiler", flush=True)
+    cwd = h.root / "work" / "cancel"
+    cwd.mkdir(parents=True)
+    before = int(h.stats().get("cancelled", 0))
+    shim = subprocess.Popen([str(h.shim), "--pidfile", "pid.txt", "--sleep-ms", "120000"], cwd=str(cwd),
+                            env=h.env(UCC_REQUIRE_SERVER="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pidfile = cwd / "pid.txt"
+    deadline = time.time() + 30
+    while time.time() < deadline and not (pidfile.exists() and pidfile.read_text().strip()):
+        time.sleep(0.02)
+    h.check(pidfile.exists(), "the compiler started")
+    if pidfile.exists():
+        pid = int(pidfile.read_text())
+        h.check(process_alive(pid), "the compiler is running before the cancel")
+        shim.kill()
+        shim.wait()
+        deadline = time.time() + 15
+        while time.time() < deadline and process_alive(pid):
+            time.sleep(0.02)
+        h.check(not process_alive(pid), "the compiler was killed after the shim went away")
+        deadline = time.time() + 5
+        while time.time() < deadline and int(h.stats().get("cancelled", 0)) == before:
+            time.sleep(0.02)
+        h.check(int(h.stats().get("cancelled", 0)) == before + 1, "the server counted one cancelled compile")
+    else:
+        shim.kill()
+
+    print("- a compiler that does not exist", flush=True)
+    missing = h.install_shim(built_shim, "missing-compiler", compiler=h.root / f"no-such-compiler{EXE}",
+                             server=h.server)
+    for mode in ("disabled", "server"):
+        code, _, err = h.run(mode, ["x.cpp"], cwd=h.root, shim=missing)
+        h.check(code == SHIM_FAILURE, f"missing compiler via {mode}: exit {code}, expected {SHIM_FAILURE}")
+        h.check(b"ucc:" in err, f"missing compiler via {mode}: the shim says why")
+
+    print("- no ucc.cfg", flush=True)
+    bare = h.root / "bare" / f"clang-cl{EXE}"
+    bare.parent.mkdir()
+    shutil.copy2(built_shim, bare)
+    code, _, err = h.run("server", ["x.cpp"], cwd=h.root, shim=bare)
+    h.check(code == SHIM_FAILURE and b"ucc.cfg" in err, "a shim without ucc.cfg fails with a clear message")
+
+    print("- server statistics", flush=True)
+    stats = h.stats()
+    h.check(int(stats.get("compiles", 0)) >= 64 + 12, f"stats count the compiles: {stats}")
+    h.check(int(stats.get("failed_to_start", 0)) == 1, f"stats count the compiler that would not start: {stats}")
+    h.check(int(stats.get("peak_concurrent", 0)) > 1, f"compiles ran concurrently: {stats}")
+    h.check(int(stats.get("bad_requests", 1)) == 0, f"no malformed requests: {stats}")
+    print(f"  {stats}", flush=True)
+
+    print("- a second server on the same endpoint steps aside", flush=True)
+    second = h.server_command()
+    h.check(second.returncode == 0, "the second server exits cleanly")
+    h.check(h.server_command("--ping").returncode == 0, "the first server is still serving")
+
+    print("- stop, then fall back", flush=True)
+    h.check(h.server_command("--stop").returncode == 0, "stop is acknowledged")
+    deadline = time.time() + 15
+    while time.time() < deadline and h.server_command("--ping").returncode != 2:
+        time.sleep(0.05)
+    h.check(h.server_command("--ping").returncode == 2, "the server is gone after stop")
+
+    # With no server and none to start, the shim compiles directly unless told a server is required.
+    no_server = h.install_shim(built_shim, "no-server")
+    cwd = h.root / "work" / "fallback"
+    cwd.mkdir(parents=True)
+    result = subprocess.run([str(no_server), "--out", "out.obj", "--exit", "4"], cwd=str(cwd), env=h.env(),
+                            capture_output=True, timeout=60)
+    h.check(result.returncode == 4 and (cwd / "out.obj").exists(), "without a server the shim compiles directly")
+    code, _, err = h.run("server", ["--out", "out2.obj"], cwd=cwd, shim=no_server)
+    h.check(code == SHIM_FAILURE and not (cwd / "out2.obj").exists() and b"UCC_REQUIRE_SERVER" in err,
+            "UCC_REQUIRE_SERVER turns the fallback into an error")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--server", required=True)
+    parser.add_argument("--shim", required=True)
+    parser.add_argument("--compiler", required=True, help="the fake compiler built from fake_compiler.cpp")
+    parser.add_argument("--keep", action="store_true", help="keep the temporary folder")
+    args = parser.parse_args()
+
+    root = Path(tempfile.mkdtemp(prefix="ucc-e2e-")).resolve()
+    harness = Harness(args, root)
+    try:
+        run_tests(harness, Path(args.shim).resolve())
+    finally:
+        harness.server_command("--stop")
+        time.sleep(0.2)
+        if args.keep:
+            print(f"kept {root}")
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+    print(f"{harness.checks - harness.failures}/{harness.checks} checks passed")
+    return 1 if harness.failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

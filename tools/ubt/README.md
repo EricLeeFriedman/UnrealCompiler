@@ -1,13 +1,50 @@
 # tools/ubt
 
-How UBT will send compiles to our server, in three steps that each work on their own:
+How UBT sends compiles to our server. Three steps, each usable on its own; step 1 is done.
 
-1. **Pose as clang-cl (no engine changes).** Select UBT's Clang toolchain for Win64 in
-   `BuildConfiguration.xml` and point it at a folder where `clang-cl.exe` is our driver shim and
-   the linker is the real one. Exact config keys to be checked against the pinned 5.8 UBT.
-2. **Custom toolchain (C#).** Subclass the Windows toolchain so actions carry PCH relationships,
-   module and include paths, letting the server build snapshots before the TUs that need them.
-3. **Custom executor.** Hand the whole action list to the server in one message, so no process
-   is spawned per action.
+## 1. Pose as clang-cl, no engine changes (done)
 
-Empty until M1.
+Checked against the pinned 5.8.4 UBT source:
+
+- `-Compiler=ClangCustom` makes UBT take its Clang toolchain from the `LLVM_CUSTOM_PATH`
+  environment variable and nowhere else (`MicrosoftPlatformSDK.FindToolChainInstallations`).
+- UBT identifies that toolchain by the **file version** of `<path>\bin\clang-cl.exe`, and requires
+  an x64 executable (`AddClangToolChain`). Our shim is built with a version resource of 20.1.8.
+- From the same folder UBT uses `bin\lld-link.exe` as the linker, `lib\clang\20\include` as a
+  system include path and `lib` for runtime libraries (`VCEnvironment`).
+- A compile action is `clang-cl.exe @<response file>`, run in the engine's `Source` folder
+  (`VCCompileAction`). The shim forwards that command line untouched, so it needs no knowledge of
+  clang-cl flags or response files.
+
+`install-toolchain.ps1` builds such a folder at `<repo>\ucc-toolchain`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1          # create or refresh
+powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1 -Check   # report only
+```
+
+It copies the built shim and server in, copies the real `lld-link.exe`, links `lib` to the real
+LLVM `lib` with a junction and writes `ucc.cfg`. Run it again after every rebuild.
+
+To build through it: set `LLVM_CUSTOM_PATH` to the folder and pass
+`-Compiler=ClangCustom -CompilerVersion=20.1.8 -VCToolchain=VisualStudio2026 -VCToolchainVersion=14.50 -NoUBA`.
+The benchmark's `ucc` toolchain does exactly that.
+
+`passthrough_check.py` verifies that outputs through the server match a direct compile and measures
+the overhead per compile. See [docs/compile-server.md](../../docs/compile-server.md).
+
+ClangCustom differs from `-Compiler=Clang` in two places in UBT, both at link time
+(`VCToolChain.AppendLinkArguments`), so compare `ucc` against the `clang-custom` benchmark
+toolchain, not against `clang`.
+
+## 2. Custom toolchain in UBT (C#), not started
+
+Subclass the Windows toolchain so actions carry PCH relationships, module and include paths,
+letting the server build snapshots before the TUs that need them. This is also what lets MSVC
+`cl.exe` actions go through the server.
+
+## 3. Custom executor, not started
+
+Hand the whole action list to the server in one message, so no process is spawned per action.
+This removes the shim's process-creation cost, which is the larger part of today's overhead, and is
+the route to working with UBA-style distribution.

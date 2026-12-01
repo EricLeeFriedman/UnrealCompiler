@@ -6,20 +6,23 @@ internals are data-oriented, with arenas and no heap allocation after startup. O
 feed LLVM first; our own optimizer replaces LLVM later. Anything the server can't compile yet falls
 back to clang-cl, so it is usable early.
 
-Current milestone: **M0, measure UE 5.8 builds** before writing compiler code.
+Current milestones: **M0, measure UE 5.8 builds**, and **M1, the compile server**, which passes every
+compile through to clang-cl for now ([docs/compile-server.md](docs/compile-server.md)).
 
 ## Layout
 
 | Path | What lives there |
 |---|---|
 | `src/` | The compiler, compile server and driver shim |
+| `src/server/` | The compile server (`ucc-server`) and the driver shim UBT runs as `clang-cl.exe` |
 | `tests/` | Correctness checks against clang-cl |
 | `tools/bench/` | The M0 benchmark runner (`bench.py`, `bench.json`) |
-| `tools/ubt/` | The UBT toolchain hook that sends compiles to our server |
+| `tools/ubt/` | The UBT hook: builds the toolchain folder UBT uses, and checks outputs match clang-cl |
 | `tools/engine/` | The engine pin (`engine.lock.json`) and `fetch-engine.ps1` |
 | `projects/BlankCpp/` | Minimal C++ project used as the small benchmark |
 | `docs/` | Setup and benchmark guides |
 | `engine/` | Engine checkout, fetched locally (gitignored, never committed) |
+| `ucc-toolchain/` | Toolchain folder with our shim as `clang-cl.exe`, built locally (gitignored) |
 | `bench-results/` | Benchmark output (gitignored) |
 
 ## Quick start

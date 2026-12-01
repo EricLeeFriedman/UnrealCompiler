@@ -1,0 +1,27 @@
+// The shim's settings file, `ucc.cfg`, which sits next to the shim executable.
+//
+//   # comment
+//   real_compiler = C:\Program Files\LLVM\bin\clang-cl.exe
+//   server        = D:\Dev\UnrealCompiler\build\ucc-toolchain\bin\ucc-server.exe
+//   endpoint      = \\.\pipe\my-pipe        (optional)
+//   start_timeout_ms = 5000                 (optional)
+//
+// Parsing is a pure function over the file's bytes: values are UTF-8 spans into the input.
+#pragma once
+
+#include "server/protocol.h"
+
+namespace uc::ucc {
+
+struct Config {
+    Bytes real_compiler;  // required: the compiler to pass through to
+    Bytes server;         // server executable to start when none is listening
+    Bytes endpoint;       // pipe name; empty selects the per-user default
+    u32 start_timeout_ms = 5000;
+    u32 error_line = 0;   // first malformed line (1-based), 0 if none
+};
+
+// Unknown keys are ignored so newer files work with older shims.
+Config parse_config(Bytes text);
+
+}  // namespace uc::ucc

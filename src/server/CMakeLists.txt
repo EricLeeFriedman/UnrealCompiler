@@ -1,0 +1,59 @@
+# The compile server (ucc-server) and the driver shim UBT runs in place of clang-cl (ucc-shim).
+
+# The clang-cl version the shim reports in its file version resource. UBT reads that resource to
+# decide which Clang it has found, so it must match the real compiler the shim forwards to.
+set(UCC_CLANG_VERSION "20.1.8" CACHE STRING "clang-cl version the driver shim stands in for")
+
+add_library(uc_server_core STATIC
+  client.cpp
+  config.cpp
+  os_posix.cpp
+  os_win32.cpp
+  protocol.cpp
+)
+target_link_libraries(uc_server_core PUBLIC uc_base uc_build_flags)
+if(NOT WIN32)
+  find_package(Threads REQUIRED)
+  target_link_libraries(uc_server_core PUBLIC Threads::Threads)
+endif()
+
+add_executable(ucc-server server_main.cpp)
+target_link_libraries(ucc-server PRIVATE uc_server_core uc_heap_guard)
+
+add_executable(ucc-shim shim_main.cpp)
+target_link_libraries(ucc-shim PRIVATE uc_server_core uc_heap_guard)
+
+if(WIN32)
+  enable_language(RC)
+  string(REPLACE "." "," UCC_CLANG_VERSION_COMMAS "${UCC_CLANG_VERSION}")
+  configure_file(shim_version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/shim_version.rc @ONLY)
+  target_sources(ucc-shim PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/shim_version.rc)
+endif()
+
+# ---------------------------------------------------------------- tests
+
+add_executable(ucc_protocol_test tests/protocol_test.cpp)
+target_link_libraries(ucc_protocol_test PRIVATE uc_server_core uc_heap_guard)
+add_test(NAME ucc_protocol COMMAND ucc_protocol_test)
+
+# Stands in for clang-cl in the end-to-end test: records how it was run and writes an "object".
+# A test tool that uses the standard library, so it does not take the compiler's own build flags.
+add_executable(ucc_fake_compiler tests/fake_compiler.cpp)
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME ucc_end_to_end
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/end_to_end_test.py
+      --server $<TARGET_FILE:ucc-server>
+      --shim $<TARGET_FILE:ucc-shim>
+      --compiler $<TARGET_FILE:ucc_fake_compiler>)
+  set_tests_properties(ucc_end_to_end PROPERTIES TIMEOUT 120)
+endif()
+
+# The identical-output and overhead checker, run here against the fake compiler.
+if(Python3_FOUND)
+  add_test(NAME ucc_passthrough_check
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/ubt -v)
+  set_tests_properties(ucc_passthrough_check PROPERTIES TIMEOUT 120 ENVIRONMENT
+    "UCC_TEST_SERVER=$<TARGET_FILE:ucc-server>;UCC_TEST_SHIM=$<TARGET_FILE:ucc-shim>;UCC_TEST_COMPILER=$<TARGET_FILE:ucc_fake_compiler>")
+endif()

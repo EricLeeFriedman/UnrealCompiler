@@ -41,15 +41,10 @@ struct Array {
         return data[i];
     }
 
-    // Appends a copy of `value`; returns its index.
+    // Appends a copy of `value`; returns its index. `value` may refer to an element of this
+    // array: growth never overwrites the old storage, so the reference stays readable.
     u32 push(const T& value) {
-        if (count == capacity) [[unlikely]] {
-            // `value` may alias an element; grow_to_fit can move the storage.
-            T copy = value;
-            grow_to_fit(1);
-            data[count] = copy;
-            return count++;
-        }
+        if (count == capacity) [[unlikely]] grow_to_fit(1);
         data[count] = value;
         return count++;
     }

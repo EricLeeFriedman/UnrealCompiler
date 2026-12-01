@@ -15,18 +15,21 @@
 #  endif
 #endif
 
-#if !defined(UC_SANITIZER_HOOKS)
-#  if UC_ASAN || defined(__SANITIZE_THREAD__)
-#    define UC_SANITIZER_HOOKS 1
-#  elif defined(__has_feature)
-#    if __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
-#      define UC_SANITIZER_HOOKS 1
-#    endif
+// ThreadSanitizer's runtime defines operator new itself and does not allow a replacement, so
+// under TSan we leave it alone and observe its allocations through the sanitizer malloc hook.
+#if defined(__SANITIZE_THREAD__)
+#  define UC_TSAN 1
+#elif defined(__has_feature)
+#  if __has_feature(thread_sanitizer)
+#    define UC_TSAN 1
 #  endif
 #endif
-#if !defined(UC_SANITIZER_HOOKS)
-#  define UC_SANITIZER_HOOKS 0
+#if !defined(UC_TSAN)
+#  define UC_TSAN 0
 #endif
+
+// Sanitizer runtimes own malloc and report each allocation through a hook instead.
+#define UC_SANITIZER_HOOKS (UC_ASAN || UC_TSAN)
 
 namespace {
 
@@ -35,9 +38,11 @@ namespace {
 // and would otherwise drop the increment/decrement pair around the call.
 constinit thread_local volatile unsigned t_inside_new = 0;
 
-void note_malloc(std::size_t size) {
+[[maybe_unused]] void note_malloc(std::size_t size) {
     if (t_inside_new == 0) uc::heap_guard_note_allocation(size);
 }
+
+#if !UC_TSAN
 
 void* allocate(std::size_t size, std::size_t align, bool nothrow) {
     uc::heap_guard_note_allocation(size);
@@ -68,9 +73,13 @@ void release_aligned(void* p) {
 #endif
 }
 
+#endif  // !UC_TSAN
+
 }  // namespace
 
 // ---- operator new / delete, every replaceable form --------------------------------------------
+
+#if !UC_TSAN
 
 void* operator new(std::size_t size) { return allocate(size, 0, false); }
 void* operator new[](std::size_t size) { return allocate(size, 0, false); }
@@ -115,6 +124,8 @@ void operator delete(void* p, std::align_val_t align, const std::nothrow_t&) noe
 void operator delete[](void* p, std::align_val_t align, const std::nothrow_t&) noexcept {
     release_for_alignment(p, align);
 }
+
+#endif  // !UC_TSAN
 
 // ---- malloc family ------------------------------------------------------------------------------
 

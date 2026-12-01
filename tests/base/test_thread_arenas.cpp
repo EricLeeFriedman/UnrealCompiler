@@ -47,6 +47,20 @@ TEST(scratch_avoids_conflicting_arenas) {
     Scratch d = scratch_begin(&other);
     CHECK(d.arena == s0 || d.arena == s1);
 
+    // A nested scope on the same arena gives back only what was pushed inside it.
+    {
+        void* outer_data = arena_push(a.arena, 100, 1);
+        std::memset(outer_data, 0x11, 100);
+        u64 outer_pos = a.arena->pos;
+        Scratch nested = scratch_begin(b.arena);  // b conflicts, so this is a's arena again
+        CHECK(nested.arena == a.arena);
+        CHECK_EQ(nested.pos, outer_pos);
+        arena_push(nested.arena, 5000, 1);
+        scratch_end(nested);
+        CHECK_EQ(a.arena->pos, outer_pos);
+        CHECK_EQ(static_cast<u8*>(outer_data)[99], 0x11);
+    }
+
     const Arena* both[2] = {s0, s1};
     CHECK_FATAL(scratch_begin(both, 2));
     const Arena* mixed[3] = {&other, s0, nullptr};

@@ -145,6 +145,7 @@ TEST(hash_map_reserve_prevents_growth) {
     HashMap<u32, u32> grown;
     grown.init(&grow_arena);
     for (u32 i = 0; i < 100000; ++i) grown.put(i, i);
+    CHECK(u64{grown.count} * 8 >= u64{grown.capacity} * 3);  // growth only doubles
     CHECK(grow_arena.pos <= 2ull * grown.capacity * (sizeof(u32) + sizeof(u32)));
     arena_destroy(&grow_arena);
     arena_destroy(&arena);

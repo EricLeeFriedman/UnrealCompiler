@@ -93,6 +93,59 @@ TEST(hash_bytes_every_input_bit_matters) {
     }
 }
 
+// Strict avalanche: flipping input bit i must flip output bit j about half the time, for every
+// (i, j) pair. A missing mixing step shows up as pairs that never or always flip.
+template <class HashFn>
+static u32 count_biased_pairs(u32 input_bits, u32 tolerance, HashFn&& hash_of) {
+    constexpr u32 kSamples = 2000;
+    static u32 flips[512][64];
+    UC_CHECK(input_bits <= 512);
+    std::memset(flips, 0, sizeof(flips));
+    Rng rng(99);
+    for (u32 s = 0; s < kSamples; ++s) {
+        u8 input[64];
+        for (u8& b : input) b = static_cast<u8>(rng.next());
+        u64 base = hash_of(input);
+        for (u32 i = 0; i < input_bits; ++i) {
+            input[i / 8] ^= static_cast<u8>(1u << (i % 8));
+            u64 d = base ^ hash_of(input);
+            input[i / 8] ^= static_cast<u8>(1u << (i % 8));
+            for (u32 j = 0; j < 64; ++j) flips[i][j] += static_cast<u32>((d >> j) & 1);
+        }
+    }
+    // 2000 fair coin flips: mean 1000, sigma 22. A tolerance of 200 is 9 sigma either side.
+    u32 biased = 0;
+    for (u32 i = 0; i < input_bits; ++i) {
+        for (u32 j = 0; j < 64; ++j) {
+            biased += flips[i][j] < kSamples / 2 - tolerance || flips[i][j] > kSamples / 2 + tolerance;
+        }
+    }
+    return biased;
+}
+
+TEST(hash_u64_strict_avalanche) {
+    CHECK_EQ(count_biased_pairs(64, 200, [](const u8* in) {
+        u64 x;
+        std::memcpy(&x, in, 8);
+        return hash_u64(x);
+    }), 0);
+}
+
+TEST(hash_bytes_strict_avalanche_for_every_code_path) {
+    // One length per branch of hash_bytes: 1-3, 4-7, 8-16, the 16-byte loop, and loop + tail.
+    static const u32 kLengths[] = {1, 2, 3, 4, 5, 7, 8, 11, 16, 17, 24, 32, 33, 48, 63};
+    for (u32 len : kLengths) {
+        // A one-byte input has only 256 possible values, so each pair's flip rate is an
+        // average over at most 256 cases (sigma 3%) however many samples are drawn.
+        u32 tolerance = len == 1 ? 400 : 200;
+        u32 biased = count_biased_pairs(len * 8, tolerance, [len](const u8* in) { return hash_bytes(in, len); });
+        if (biased != 0) {
+            CHECK_EQ(len * 100000 + biased, 0);  // reports the length and the number of biased pairs
+            return;
+        }
+    }
+}
+
 TEST(hash_bytes_distinguishes_lengths_of_zeros_and_prefixes) {
     // All-zero inputs of every length, and every prefix of one string, are classic weak spots.
     u8 zeros[512] = {};
@@ -172,6 +225,26 @@ TEST(hash_u64_is_a_bijection_with_avalanche) {
 
 // ---- HashIndex --------------------------------------------------------------------------------
 
+// Every slot is either empty or holds a distinct id below `id_limit`, and exactly `count` are
+// occupied. `seen` is scratch space for id_limit flags.
+static void check_index_slots(const HashIndex& index, u32 id_limit, u8* seen) {
+    std::memset(seen, 0, id_limit);
+    u32 occupied = 0;
+    u32 bad = 0;
+    for (u32 i = 0; i < index.capacity; ++i) {
+        u32 id = index.slots[i].id;
+        if (id == HashIndex::kNone) continue;
+        ++occupied;
+        if (id >= id_limit || seen[id]) {
+            ++bad;
+        } else {
+            seen[id] = 1;
+        }
+    }
+    CHECK_EQ(bad, 0);
+    CHECK_EQ(occupied, index.count);
+}
+
 TEST(hash_index_find_add_and_growth) {
     Arena arena;
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(256)}));
@@ -180,6 +253,7 @@ TEST(hash_index_find_add_and_growth) {
 
     constexpr u32 kCount = 300000;
     u64* keys = push_array<u64>(&keys_arena, kCount);
+    u8* seen = push_array<u8>(&keys_arena, kCount);
     HashIndex index;
     index.init(&arena);
     CHECK_EQ(arena.pos, 0);
@@ -191,7 +265,8 @@ TEST(hash_index_find_add_and_growth) {
         keys[i] = rng.next() | 1;  // odd, so "even" keys below are guaranteed absent
         u64 h = hash_u64(keys[i]);
         index.add(h, i);
-        if ((i & 0xFFF) == 0) {
+        if ((i & 0xFFF) == 0 || is_pow2(i)) {
+            check_index_slots(index, i + 1, seen);
             // Everything added so far is still found across every growth step.
             for (u32 j = 0; j <= i; j += 97) {
                 u64 key = keys[j];
@@ -205,7 +280,8 @@ TEST(hash_index_find_add_and_growth) {
     }
     CHECK_EQ(index.count, kCount);
     CHECK(is_pow2(index.capacity));
-    CHECK(u64{index.count} * 4 <= u64{index.capacity} * 3);  // load factor bound
+    CHECK(u64{index.count} * 4 <= u64{index.capacity} * 3);  // load factor: at most 3/4 ...
+    CHECK(u64{index.count} * 8 >= u64{index.capacity} * 3);  // ... and growth only doubles
 
     u32 wrong = 0;
     for (u32 i = 0; i < kCount; ++i) {
@@ -237,6 +313,8 @@ TEST(hash_index_survives_identical_hashes) {
     Slice<HashIndex::Slot> before{index.slots, index.capacity};
     for (u32 i = 0; i < 2000; ++i) index.add(0xDEADBEEF00000000ull, i);
     CHECK(index.slots == before.data);  // pre-sized: no growth for the expected count
+    u8 seen[2000];
+    check_index_slots(index, 2000, seen);
     u32 wrong = 0;
     for (u32 i = 0; i < 2000; ++i) {
         wrong += index.find(0xDEADBEEF00000000ull, [&](u32 id) { return id == i; }) != i;

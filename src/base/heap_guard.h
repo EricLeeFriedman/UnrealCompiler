@@ -16,7 +16,8 @@
 // should be rare enough to grep for.
 //
 // What is covered:
-//   - operator new / new[] in every form: all platforms, all build types.
+//   - operator new / new[] in every form: all platforms, all build types. (Under
+//     ThreadSanitizer the runtime's own operator new is kept and observed through its hook.)
 //   - malloc family: Linux (glibc) always; Windows in Debug builds (CRT allocation hook).
 //     Windows Release builds see only operator new. heap_guard_covers_malloc() reports it.
 //   - Not covered: direct OS calls (VirtualAlloc, HeapAlloc, mmap). Arena commits are counted

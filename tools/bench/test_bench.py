@@ -87,26 +87,84 @@ class ConfigTests(unittest.TestCase):
 
 
 class ToolchainCheckTests(unittest.TestCase):
-    def test_finds_pinned_msvc_and_sdk(self):
+    def checks(self, toolsets):
+        """toolsets: {folder name: cl.exe product version or None}"""
         with tempfile.TemporaryDirectory() as d:
             vs = Path(d) / "VS2026"
-            for t in ("14.50.35725", "14.51.36248"):
-                (vs / "VC" / "Tools" / "MSVC" / t).mkdir(parents=True)
-            (Path(d) / "Windows Kits" / "10" / "Include" / "10.0.26100.0").mkdir(parents=True)
-            old_find, old_env = bench.find_visual_studio, dict(os.environ)
+            for folder in toolsets:
+                cl = vs / "VC" / "Tools" / "MSVC" / folder / "bin" / "Hostx64" / "x64" / "cl.exe"
+                cl.parent.mkdir(parents=True)
+                cl.write_text("")
+            (Path(d) / "Windows Kits" / "10" / "Include" / "10.0.22621.0").mkdir(parents=True)
+            saved = (bench.find_visual_studio, bench.cl_product_version, dict(os.environ))
             bench.find_visual_studio = lambda: [vs]
+            bench.cl_product_version = lambda p: toolsets[p.parents[3].name]
             os.environ["ProgramFiles(x86)"] = d
             os.environ["ProgramFiles"] = d
             try:
-                checks = {label: ok for label, ok, _ in
-                          bench.toolchain_checks(bench.load_config(None), {"toolchains": ["msvc"]})}
+                return {label: (ok, detail) for label, ok, detail in
+                        bench.toolchain_checks(bench.load_config(None), {"toolchains": ["msvc"]})}
             finally:
-                bench.find_visual_studio = old_find
+                bench.find_visual_studio, bench.cl_product_version = saved[0], saved[1]
                 os.environ.clear()
-                os.environ.update(old_env)
-            self.assertTrue(checks["MSVC toolset 14.50 (>= 14.50.35723)"])
-            self.assertTrue(checks["Windows SDK >= 10.0.22621.0"])
-            self.assertNotIn("clang-cl 20.1.8", checks)
+                os.environ.update(saved[2])
+
+    LABEL = "MSVC toolset (UBT's pick)"
+
+    def test_serviced_14_50_folder_is_picked(self):
+        # VS servicing keeps the folder at 14.50.35717 but updates cl.exe; UBT bans by cl.exe.
+        c = self.checks({"14.44.35207": (14, 44, 35207), "14.50.35717": (14, 50, 35739),
+                         "14.52.37025": (14, 52, 37025)})
+        ok, detail = c[self.LABEL]
+        self.assertTrue(ok, detail)
+        self.assertIn("UBT will use 14.50.35717", detail)
+        self.assertIn("14.44.35207 (cl.exe 14.44.35207, banned)", detail)
+        self.assertIn("14.52.37025 (cl.exe 14.52.37025, not preferred)", detail)
+        self.assertTrue(c["Windows SDK >= 10.0.22621.0"][0])
+        self.assertNotIn("clang-cl 20.1.8", c)
+
+    def test_falls_back_to_serviced_14_44(self):
+        ok, detail = self.checks({"14.44.35207": (14, 44, 35222), "14.50.35717": (14, 50, 35717)})[self.LABEL]
+        self.assertTrue(ok)
+        self.assertIn("UBT will use 14.44.35207", detail)
+
+    def test_only_banned_or_unpreferred_fails(self):
+        ok, detail = self.checks({"14.50.35717": (14, 50, 35717), "14.52.37025": (14, 52, 37025)})[self.LABEL]
+        self.assertFalse(ok)
+        self.assertIn("update VS 2026", detail)
+
+    def test_falls_back_to_folder_name(self):
+        self.assertTrue(self.checks({"14.50.35725": None})[self.LABEL][0])
+
+
+class DistributedCheckTests(unittest.TestCase):
+    def test_reports_settings_and_requires_local_flags(self):
+        with tempfile.TemporaryDirectory() as d:
+            xml = Path(d) / "Unreal Engine" / "UnrealBuildTool" / "BuildConfiguration.xml"
+            xml.parent.mkdir(parents=True)
+            xml.write_text(
+                '<?xml version="1.0" encoding="utf-8" ?>'
+                '<Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">'
+                '<BuildConfiguration><bAllowXGE>true</bAllowXGE><MaxParallelActions>8</MaxParallelActions></BuildConfiguration>'
+                '<UnrealBuildAccelerator><Providers><Item>Uba.Provider.Horde</Item></Providers></UnrealBuildAccelerator>'
+                '</Configuration>')
+            saved = dict(os.environ)
+            os.environ["APPDATA"] = d
+            try:
+                cfg = bench.load_config(None)
+                sel = {"projects": ["blank"]}
+                (label, ok, detail), = bench.distributed_checks(cfg, Path(d) / "UE", sel)
+                self.assertTrue(ok, detail)
+                self.assertIn("BuildConfiguration.bAllowXGE = true", detail)
+                self.assertIn("UnrealBuildAccelerator.Providers", detail)
+                self.assertNotIn("MaxParallelActions", detail)
+                cfg["executor_args"] = []
+                (_l, ok, detail), = bench.distributed_checks(cfg, Path(d) / "UE", sel)
+                self.assertFalse(ok)
+                self.assertIn("-UBADisableRemote", detail)
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
 
 
 class DryRunTests(unittest.TestCase):
@@ -130,12 +188,13 @@ class DryRunTests(unittest.TestCase):
         full = commands[os.path.join("blank", "msvc-unity-off", "full", "command.txt")]
         self.assertIn("BlankCppEditor Win64 Development", full)
         self.assertIn("-DisableUnity", full)
-        self.assertIn("-CompilerVersion=14.50", full)
-        self.assertNotIn("-Compiler=", full)
+        self.assertNotIn("-Compiler", full)
+        for flag in ("-NoXGE", "-NoSNDBS", "-NoFASTBuild", "-UBADisableRemote", "-UBADisableHorde", "-nocache"):
+            self.assertIn(flag, full)
         self.assertIn("-Timing", full)
         self.assertNotIn("-CompilerArguments", full)
         lyra = commands[os.path.join("lyra", "clang-unity-on", "full", "command.txt")]
-        self.assertIn("-Compiler=Clang -CompilerVersion=20.1.8 -VCToolchain=VisualStudio2026", lyra)
+        self.assertIn("-Compiler=Clang -CompilerVersion=20.1.8", lyra)
         self.assertIn(os.path.join("Samples", "Games", "Lyra", "Lyra.uproject"), lyra)
         clean = commands[os.path.join("editor", "clang-unity-on", "clean", "command.txt")]
         self.assertIn("-Clean", clean)
@@ -152,6 +211,33 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(len(keys), 4)
         self.assertTrue(any(os.sep + "prime" + os.sep in k for k in keys))
         self.assertTrue(all("-Timing" not in c and "CompilerArguments" not in c for c in commands.values()))
+
+    def test_server_toolchains(self):
+        code, log, commands, _ = self.run_bench("--projects", "blank", "--toolchains", "clang-custom,ucc",
+                                                "--unity", "on", "--scenarios", "full")
+        self.assertEqual(code, 0)
+        ucc = commands[os.path.join("blank", "ucc-unity-on", "full", "command.txt")]
+        base = commands[os.path.join("blank", "clang-custom-unity-on", "full", "command.txt")]
+        # Both select the compiler through LLVM_CUSTOM_PATH and skip UBA; only the folder differs.
+        for text in (ucc, base):
+            self.assertIn("-Compiler=ClangCustom -CompilerVersion=20.1.8", text)
+            self.assertIn("-NoUBA", text)
+            for flag in ("-NoXGE", "-NoSNDBS", "-NoFASTBuild", "-UBADisableRemote", "-UBADisableHorde", "-nocache"):
+                self.assertIn(flag, text)  # a toolchain's own flags never replace the local-only ones
+            self.assertIn("set LLVM_CUSTOM_PATH=", text)
+        self.assertIn(str(bench.REPO_ROOT / "ucc-toolchain"), os.path.normpath(ucc.splitlines()[0].split("=", 1)[1]))
+        self.assertIn("set UCC_REQUIRE_SERVER=1", ucc)
+        self.assertNotIn("UCC_REQUIRE_SERVER", base)
+        self.assertEqual(ucc.splitlines()[-1].replace("ucc-unity-on", "X"),
+                         base.splitlines()[-1].replace("clang-custom-unity-on", "X"))
+        self.assertIn("collect time-trace-engine", log)  # clang-family collectors apply
+
+    def test_default_matrix_has_no_uba_override(self):
+        _code, _log, commands, _ = self.run_bench("--projects", "blank", "--toolchains", "clang", "--unity", "on",
+                                                  "--scenarios", "full")
+        text = commands[os.path.join("blank", "clang-unity-on", "full", "command.txt")]
+        self.assertNotIn("-NoUBA", text)
+        self.assertNotIn("set ", text)
 
     def test_bad_selection(self):
         with self.assertRaises(SystemExit):

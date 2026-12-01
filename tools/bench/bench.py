@@ -225,9 +225,13 @@ class Runner:
     def say(self, msg: str) -> None:
         print(msg, flush=True)
 
-    def run(self, cmd: List[str], log_path: Path, cwd: Optional[Path] = None) -> Tuple[int, float]:
-        """Run cmd, tee its output to log_path. Returns (exit code, wall seconds)."""
+    def run(self, cmd: List[str], log_path: Path, cwd: Optional[Path] = None,
+            env: Optional[Dict[str, str]] = None) -> Tuple[int, float]:
+        """Run cmd, tee its output to log_path. `env` is added to this process's environment.
+        Returns (exit code, wall seconds)."""
         shown = subprocess.list2cmdline(cmd)
+        if env:
+            shown = " ".join(f"{k}={v}" for k, v in env.items()) + " " + shown
         if self.dry_run:
             self.say(f"  [dry-run] {shown}")
             return 0, 0.0
@@ -236,7 +240,8 @@ class Runner:
         with open(log_path, "w", encoding="utf-8", errors="replace") as log:
             proc = subprocess.Popen(cmd, cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                    errors="replace", bufsize=1)
+                                    errors="replace", bufsize=1,
+                                    env={**os.environ, **env} if env else None)
             assert proc.stdout is not None
             for line in proc.stdout:
                 log.write(line)
@@ -284,7 +289,7 @@ def collect(cfg: Dict[str, Any], v: Vars, toolchain: str, since: float, dest: Pa
                               "clang_frontend_s": None, "clang_backend_s": None}
     seen_roots = set()
     for c in cfg.get("collect", []):
-        if c.get("toolchains") and toolchain not in c["toolchains"]:
+        if c.get("toolchains") and toolchain_family(cfg, toolchain) not in c["toolchains"]:
             continue
         if "{project_dir}" in c["root"] and v.project_dir is None:
             continue
@@ -353,13 +358,42 @@ def ubt_command(cfg: Dict[str, Any], v: Vars, proj: Dict[str, Any], toolchain: s
     cmd += cfg.get("common_ubt_args", [])
     cmd += tc.get("compiler", [])
     cmd += cfg["unity"][unity]
+    # A toolchain's own executor_args are added to the global ones, never instead of them, so the
+    # flags that keep a build on this machine always apply.
     cmd += cfg.get("executor_args", [])
+    cmd += tc.get("executor_args", [])
     if timing:
         cmd += tc.get("timing", [])
         if tc.get("compiler_args"):
             cmd.append(f"-CompilerArguments={tc['compiler_args']}")
     cmd += extra
     return cmd
+
+
+def toolchain_env(cfg: Dict[str, Any], v: Vars, toolchain: str) -> Dict[str, str]:
+    """Environment variables a toolchain needs UBT to see (e.g. LLVM_CUSTOM_PATH for ClangCustom)."""
+    return {k: v.expand(val) for k, val in cfg["toolchains"][toolchain].get("env", {}).items()}
+
+
+def toolchain_family(cfg: Dict[str, Any], toolchain: str) -> str:
+    """Which collectors and checks apply: 'msvc' or 'clang'. Defaults to the toolchain's own name."""
+    return cfg["toolchains"][toolchain].get("family", toolchain)
+
+
+def capture_server_stats(cfg: Dict[str, Any], v: Vars, toolchain: str, step_dir: Path,
+                         runner: Runner) -> Dict[str, Any]:
+    """For toolchains that go through the compile server: save its counters after the step."""
+    stats_cmd = cfg["toolchains"][toolchain].get("stats_command")
+    if not stats_cmd or runner.dry_run:
+        return {}
+    try:
+        res = subprocess.run([v.expand(a) for a in stats_cmd], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        runner.say(f"  server stats unavailable: {exc}")
+        return {}
+    (step_dir / "server-stats.txt").write_text(res.stdout, encoding="utf-8")
+    stats = dict(line.split("=", 1) for line in res.stdout.split() if "=" in line)
+    return {"server_stats": stats} if stats else {}
 
 
 class Summary:
@@ -392,10 +426,13 @@ def run_step(cfg, v, runner, summary, combo, step_dir: Path, name: str, rep: int
         runner.touch(touch)
     log = step_dir / "ubt.log"
     cmd = cmd + [f"-Log={log}"]
-    (step_dir / "command.txt").write_text(subprocess.list2cmdline(cmd) + "\n", encoding="utf-8")
+    env = toolchain_env(cfg, v, toolchain)
+    (step_dir / "command.txt").write_text(
+        "".join(f"set {k}={val}\n" for k, val in env.items()) + subprocess.list2cmdline(cmd) + "\n",
+        encoding="utf-8")
     since = time.time() - 1.0  # mtime granularity slack
     started = _dt.datetime.now().astimezone().isoformat(timespec="seconds")
-    code, wall = runner.run(cmd, step_dir / "stdout.log")
+    code, wall = runner.run(cmd, step_dir / "stdout.log", env=env)
     parsed: Dict[str, Any] = {}
     for candidate in (log, step_dir / "stdout.log"):
         if candidate.exists():
@@ -403,6 +440,7 @@ def run_step(cfg, v, runner, summary, combo, step_dir: Path, name: str, rep: int
             if parsed["actions"] or parsed["ubt_totals"]:
                 break
     collected = collect(cfg, v, toolchain, since, step_dir, runner)
+    collected.update(capture_server_stats(cfg, v, toolchain, step_dir, runner))
     if not runner.dry_run and parsed.get("msvc_frontend_s") is None:
         # With -Timing, UBT routes MSVC's /Bt+ output into per-TU .timing files, not the log.
         bt = sum_bt_files((step_dir / "artifacts").glob("timing-*/**/*.timing"))
@@ -505,6 +543,50 @@ def version_key(text: str) -> Tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", text))
 
 
+def parse_range(text: str) -> Tuple[Tuple[int, ...], Tuple[int, ...]]:
+    lo, hi = text.split("-")
+    return version_key(lo), version_key(hi)
+
+
+def in_range(ver: Tuple[int, ...], rng: Tuple[Tuple[int, ...], Tuple[int, ...]]) -> bool:
+    return rng[0] <= tuple(ver) <= rng[1]
+
+
+def cl_product_version(path: Path) -> Optional[Tuple[int, int, int]]:
+    """Product version (major, minor, build) of a Windows binary, like .NET's FileVersionInfo."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    try:
+        ver = ctypes.WinDLL("version")
+        ver.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+        ver.GetFileVersionInfoSizeW.restype = wintypes.DWORD
+        ver.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+        ver.GetFileVersionInfoW.restype = wintypes.BOOL
+        ver.VerQueryValueW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p),
+                                       ctypes.POINTER(wintypes.UINT)]
+        ver.VerQueryValueW.restype = wintypes.BOOL
+        size = ver.GetFileVersionInfoSizeW(str(path), None)
+        if not size:
+            return None
+        buf = ctypes.create_string_buffer(size)
+        if not ver.GetFileVersionInfoW(str(path), 0, size, buf):
+            return None
+        ptr = ctypes.c_void_p()
+        length = wintypes.UINT()
+        if not ver.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(length)) or not ptr.value:
+            return None
+        # VS_FIXEDFILEINFO: signature, struc version, file MS, file LS, product MS, product LS, ...
+        info = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_uint32 * 6)).contents
+        ms, ls = info[4], info[5]
+        if (ms >> 16) == 0:
+            return None
+        return (ms >> 16, ms & 0xFFFF, ls >> 16)
+    except (OSError, AttributeError):
+        return None
+
+
 def find_visual_studio() -> List[Path]:
     """Install roots of every Visual Studio (2022, 2026, ...) that has the C++ tools."""
     vswhere = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / \
@@ -529,19 +611,32 @@ def toolchain_checks(cfg: Dict[str, Any], sel: Dict[str, List[str]]) -> List[Tup
     checks.append(("Visual Studio C++ tools", bool(vs_roots),
                    ", ".join(map(str, vs_roots)) or "vswhere found no VS with the C++ workload"))
 
-    want = req.get("msvc_toolset", "")
-    toolsets = sorted({p.name for vs in vs_roots for p in (vs / "VC" / "Tools" / "MSVC").glob("*") if p.is_dir()},
-                      key=version_key)
-    has = [t for t in toolsets if t.startswith(want + ".")] if want else toolsets
-    min_build = req.get("msvc_toolset_min_build")
-    if min_build:
-        has = [t for t in has if version_key(t) >= version_key(min_build)]
-        want = f"{want} (>= {min_build})"
-    checks.append((f"MSVC toolset {want}", bool(has),
-                   f"installed: {', '.join(toolsets) or 'none'}"
-                   + ("" if has else f" (add the MSVC v{want} x64/x86 build tools under Individual components in the VS Installer)")))
+    # Mirror UBT's choice (MicrosoftPlatformSDK.SelectToolChain): toolsets whose cl.exe product version is
+    # banned are out; of the rest, the earliest preferred family (by folder name) wins. A VS servicing
+    # update can leave a folder at 14.50.35717 while its cl.exe moves to 14.50.357xx, so bans use cl.exe.
+    preferred = [parse_range(r) for r in req.get("msvc_preferred", [])]
+    banned = [parse_range(r) for r in req.get("msvc_banned", [])]
+    seen = []
+    candidates = []
+    for folder in sorted({p for vs in vs_roots for p in (vs / "VC" / "Tools" / "MSVC").glob("*") if p.is_dir()},
+                         key=lambda p: version_key(p.name)):
+        cl = folder / "bin" / "Hostx64" / "x64" / "cl.exe"
+        ver = cl_product_version(cl) if cl.is_file() else None
+        actual = tuple(ver) if ver else version_key(folder.name)
+        is_banned = any(in_range(actual, r) for r in banned)
+        rank = next((i for i, r in enumerate(preferred) if in_range(version_key(folder.name), r)), None)
+        note = "banned" if is_banned else ("preferred" if rank is not None else "not preferred")
+        seen.append(f"{folder.name} (cl.exe {'.'.join(map(str, actual))}, {note})")
+        if not is_banned and rank is not None:
+            candidates.append((rank, folder.name))
+    pick = min(candidates)[1] if candidates else None
+    hint = (f"UBT will use {pick}" if pick else
+            "no usable toolset: update VS 2026 in the Visual Studio Installer so the 14.50 cl.exe reaches "
+            "14.50.35723 (the folder name can stay 14.50.35717)")
+    checks.append(("MSVC toolset (UBT's pick)", pick is not None, f"{hint}; installed: {', '.join(seen) or 'none'}"))
 
-    if "clang" in sel.get("toolchains", []):
+    selected = sel.get("toolchains", [])
+    if any(toolchain_family(cfg, t) == "clang" for t in selected if t in cfg["toolchains"]):
         want_clang = req.get("clang_version", "")
         candidates = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LLVM" / "bin" / "clang-cl.exe"]
         candidates += [vs / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe" for vs in vs_roots]
@@ -559,6 +654,15 @@ def toolchain_checks(cfg: Dict[str, Any], sel: Dict[str, List[str]]) -> List[Tup
                        ("; ".join(f"{ver} at {exe}" for ver, exe in found) or "no clang-cl found")
                        + ("" if ok else f" (install LLVM {want_clang} to C:\\Program Files\\LLVM)")))
 
+    for t in selected:
+        folder = cfg["toolchains"].get(t, {}).get("requires_folder")
+        if folder:
+            path = Vars(Path(".")).path(folder)
+            exe = path / "bin" / "clang-cl.exe"
+            checks.append((f"{t} toolchain folder", exe.is_file(),
+                           f"{path}" + ("" if exe.is_file() else
+                                        " (build the repo, then run tools\\ubt\\install-toolchain.ps1)")))
+
     want_sdk = req.get("windows_sdk_min", "")
     kits = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits" / "10" / "Include"
     sdks = sorted((p.name for p in kits.glob("10.*") if p.is_dir()), key=version_key)
@@ -567,12 +671,79 @@ def toolchain_checks(cfg: Dict[str, Any], sel: Dict[str, List[str]]) -> List[Tup
     return checks
 
 
+_DISTRIBUTED_KEYS = re.compile(r"XGE|SNDBS|FASTBuild|UBA|Horde|Provider|Remote|Cache|Coordinator", re.I)
+
+
+def build_configuration_files(engine: Path, project_dirs: Iterable[Path]) -> List[Path]:
+    """Every BuildConfiguration.xml UBT reads (XmlConfig.cs in the pinned UBT)."""
+    paths = [engine / "Engine" / "Restricted" / "NotForLicensees" / "Programs" / "UnrealBuildTool" / "BuildConfiguration.xml",
+             engine / "Engine" / "Saved" / "UnrealBuildTool" / "BuildConfiguration.xml"]
+    for env in ("ProgramData", "APPDATA", "LOCALAPPDATA"):
+        if os.environ.get(env):
+            paths.append(Path(os.environ[env]) / "Unreal Engine" / "UnrealBuildTool" / "BuildConfiguration.xml")
+    if os.environ.get("USERPROFILE"):
+        paths.append(Path(os.environ["USERPROFILE"]) / "Documents" / "Unreal Engine" / "UnrealBuildTool" / "BuildConfiguration.xml")
+    paths += [d / "Saved" / "UnrealBuildTool" / "BuildConfiguration.xml" for d in project_dirs]
+    return paths
+
+
+def distributed_settings(engine: Path, project_dirs: Iterable[Path]) -> List[str]:
+    """Distributed-build settings and tools present on this machine, as readable lines."""
+    import xml.etree.ElementTree as ET
+    found: List[str] = []
+    for xml_path in build_configuration_files(engine, project_dirs):
+        if not xml_path.is_file():
+            continue
+        try:
+            root = ET.parse(xml_path).getroot()
+        except (ET.ParseError, OSError) as e:
+            found.append(f"{xml_path}: unreadable ({e})")
+            continue
+        for section in root:
+            sec = section.tag.split("}")[-1]
+            for item in section:
+                key = item.tag.split("}")[-1]
+                if _DISTRIBUTED_KEYS.search(sec) or _DISTRIBUTED_KEYS.search(key):
+                    found.append(f"{xml_path}: {sec}.{key} = {(item.text or '').strip()}")
+    if os.environ.get("ProgramData"):
+        ini = Path(os.environ["ProgramData"]) / "Epic" / "Unreal Engine" / "Engine" / "Config" / "SystemEngine.ini"
+        if ini.is_file():
+            section = ""
+            for line in ini.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = line.strip()
+                if line.startswith("["):
+                    section = line.strip("[]")
+                elif "=" in line and re.search(r"Uba|Horde", section, re.I):
+                    found.append(f"{ini}: [{section}] {line}")
+    for exe, what in (("xgConsole", "Incredibuild (XGE)"), ("FBuild", "FASTBuild"), ("DBSBuild", "SN-DBS")):
+        hit = shutil.which(exe)
+        if hit:
+            found.append(f"{what} installed: {hit}")
+    for env, what in (("FASTBUILD_BROKERAGE_PATH", "FASTBuild"), ("SCE_ROOT_DIR", "SN-DBS")):
+        if os.environ.get(env):
+            found.append(f"{what} environment: {env}={os.environ[env]}")
+    return found
+
+
+def distributed_checks(cfg: Dict[str, Any], engine: Path, sel: Dict[str, List[str]]) -> List[Tuple[str, bool, str]]:
+    v = Vars(engine)
+    project_dirs = [project_dir(cfg["projects"][p], v) for p in sel.get("projects", [])
+                    if cfg["projects"][p].get("uproject")]
+    missing = [a for a in cfg.get("required_local_args", []) if a not in cfg.get("executor_args", [])]
+    found = distributed_settings(engine, project_dirs)
+    detail = ("all distributed executors off for benchmark runs" if not missing
+              else f"executor_args is missing {' '.join(missing)}")
+    detail += "; found on this machine: " + (" | ".join(found) if found else "nothing")
+    return [("local-only builds", not missing, detail)]
+
+
 def preflight(cfg: Dict[str, Any], engine: Path, sel: Dict[str, List[str]]) -> List[Tuple[str, bool, str]]:
     checks: List[Tuple[str, bool, str]] = []
     v = Vars(engine)
     checks.append(("windows host", os.name == "nt", platform.platform()))
     if os.name == "nt":
         checks += toolchain_checks(cfg, sel)
+    checks += distributed_checks(cfg, engine, sel)
     checks.append(("engine root", engine.is_dir(), str(engine)))
     status, detail = engine_pin_status(engine)
     checks.append(("engine pin", status == "ok", detail))
@@ -671,7 +842,7 @@ def cmd_corpus(args, cfg) -> int:
                 cmd = ubt_command(cfg, v, proj, toolchain, unity, timing=False,
                                   extra=["-mode=GenerateClangDatabase", f"-OutputDir={d}", f"-Log={d / 'ubt.log'}"])
                 (d / "command.txt").write_text(subprocess.list2cmdline(cmd) + "\n", encoding="utf-8")
-                rc, _ = runner.run(cmd, d / "stdout.log")
+                rc, _ = runner.run(cmd, d / "stdout.log", env=toolchain_env(cfg, v, toolchain))
                 code = code or rc
                 if not args.dry_run and not (d / "compile_commands.json").exists():
                     # Older UBTs ignore -OutputDir and write to the engine root.

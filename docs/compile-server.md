@@ -71,7 +71,7 @@ or by hand:
 
 ```bat
 set LLVM_CUSTOM_PATH=D:\Dev\UnrealCompiler\ucc-toolchain
-UnrealBuildTool.exe BlankCppEditor Win64 Development -Project=... -Compiler=ClangCustom -CompilerVersion=20.1.8 -VCToolchain=VisualStudio2026 -VCToolchainVersion=14.50 -NoUBA
+UnrealBuildTool.exe BlankCppEditor Win64 Development -Project=... -Compiler=ClangCustom -CompilerVersion=20.1.8 -NoUBA
 ```
 
 Server commands, all optional because the shim starts it on demand:

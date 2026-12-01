@@ -27,7 +27,7 @@ It copies the built shim and server in, copies the real `lld-link.exe`, links `l
 LLVM `lib` with a junction and writes `ucc.cfg`. Run it again after every rebuild.
 
 To build through it: set `LLVM_CUSTOM_PATH` to the folder and pass
-`-Compiler=ClangCustom -CompilerVersion=20.1.8 -VCToolchain=VisualStudio2026 -VCToolchainVersion=14.50 -NoUBA`.
+`-Compiler=ClangCustom -CompilerVersion=20.1.8 -NoUBA`.
 The benchmark's `ucc` toolchain does exactly that.
 
 `passthrough_check.py` verifies that outputs through the server match a direct compile and measures

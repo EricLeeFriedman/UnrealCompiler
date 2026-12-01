@@ -17,7 +17,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(uc_base_tests PRIVATE -Wno-clobbered)
 endif()
 add_test(NAME base.unit COMMAND uc_base_tests)
-set_tests_properties(base.unit PROPERTIES TIMEOUT 600)
+set_tests_properties(base.unit PROPERTIES TIMEOUT 120)
 
 # Death tests: the default handlers must stop the process with a clear message.
 add_executable(uc_abort_test abort_main.cpp)

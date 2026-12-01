@@ -85,3 +85,6 @@ projects/*/Saved/
 projects/*/DerivedDataCache/
 projects/*/.vs/
 projects/*/*.sln
+
+# Toolchain folder built by tools/ubt/install-toolchain.ps1 (our shim posing as clang-cl)
+/ucc-toolchain/

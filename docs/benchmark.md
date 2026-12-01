@@ -28,6 +28,13 @@ rest of that combination and the run continues with the next one.
 Every build runs on this machine only: distributed executors, UBA remote helpers, Horde and the
 UBA cache are all turned off by the flags in `executor_args`. See [setup.md](setup.md#5-distributed-builds-stay-off).
 
+## Compile server toolchains
+
+Two more toolchains exist for measuring the compile server and are not in the default matrix:
+`clang-custom` (the real clang-cl, selected through `LLVM_CUSTOM_PATH`, without UBA) and `ucc` (the
+same, through our shim and server). Select them with `--toolchains clang-custom,ucc`. See
+[compile-server.md](compile-server.md).
+
 ## Timing captures
 
 With timing on (the default), every build passes UBT `-Timing`. In the pinned 5.8.4 UBT that adds:

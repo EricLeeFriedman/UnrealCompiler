@@ -212,6 +212,33 @@ class DryRunTests(unittest.TestCase):
         self.assertTrue(any(os.sep + "prime" + os.sep in k for k in keys))
         self.assertTrue(all("-Timing" not in c and "CompilerArguments" not in c for c in commands.values()))
 
+    def test_server_toolchains(self):
+        code, log, commands, _ = self.run_bench("--projects", "blank", "--toolchains", "clang-custom,ucc",
+                                                "--unity", "on", "--scenarios", "full")
+        self.assertEqual(code, 0)
+        ucc = commands[os.path.join("blank", "ucc-unity-on", "full", "command.txt")]
+        base = commands[os.path.join("blank", "clang-custom-unity-on", "full", "command.txt")]
+        # Both select the compiler through LLVM_CUSTOM_PATH and skip UBA; only the folder differs.
+        for text in (ucc, base):
+            self.assertIn("-Compiler=ClangCustom -CompilerVersion=20.1.8", text)
+            self.assertIn("-NoUBA", text)
+            for flag in ("-NoXGE", "-NoSNDBS", "-NoFASTBuild", "-UBADisableRemote", "-UBADisableHorde", "-nocache"):
+                self.assertIn(flag, text)  # a toolchain's own flags never replace the local-only ones
+            self.assertIn("set LLVM_CUSTOM_PATH=", text)
+        self.assertIn(str(bench.REPO_ROOT / "ucc-toolchain"), os.path.normpath(ucc.splitlines()[0].split("=", 1)[1]))
+        self.assertIn("set UCC_REQUIRE_SERVER=1", ucc)
+        self.assertNotIn("UCC_REQUIRE_SERVER", base)
+        self.assertEqual(ucc.splitlines()[-1].replace("ucc-unity-on", "X"),
+                         base.splitlines()[-1].replace("clang-custom-unity-on", "X"))
+        self.assertIn("collect time-trace-engine", log)  # clang-family collectors apply
+
+    def test_default_matrix_has_no_uba_override(self):
+        _code, _log, commands, _ = self.run_bench("--projects", "blank", "--toolchains", "clang", "--unity", "on",
+                                                  "--scenarios", "full")
+        text = commands[os.path.join("blank", "clang-unity-on", "full", "command.txt")]
+        self.assertNotIn("-NoUBA", text)
+        self.assertNotIn("set ", text)
+
     def test_bad_selection(self):
         with self.assertRaises(SystemExit):
             self.run_bench("--projects", "nope")

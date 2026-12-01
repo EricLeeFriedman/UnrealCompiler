@@ -5,20 +5,27 @@
   "ubt": "{engine}/Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.exe",
   "results_root": "{repo}/bench-results",
   "platform": "Win64",
+
+  "_requirements_comment": "What 'bench.bat check' looks for on this machine. From Epic's 5.8 Visual Studio setup page and Epic's forum guidance (14.44 for VS 2022, 14.50 for VS 2026).",
+  "requirements": {
+    "msvc_toolset": "14.50",
+    "clang_version": "20.1.8",
+    "windows_sdk_min": "10.0.22621.0"
+  },
   "configuration": "Development",
 
   "_common_comment": "-Timestamps prefixes UBT output lines with elapsed time. -WaitMutex queues behind another UBT instead of failing.",
   "common_ubt_args": ["-WaitMutex", "-NoHotReloadFromIDE", "-Timestamps"],
 
-  "_toolchains_comment": "compiler: selects the toolchain (VERIFY the exact -Compiler= value for 5.8). timing: UBT's own timing switch, which adds /Bt+ (MSVC) or -ftime-trace (clang) and writes .timing files (VERIFY). compiler_args: passed through -CompilerArguments= so the captures are on even if -Timing changes.",
+  "_toolchains_comment": "compiler: selects and pins the toolchain. MSVC leaves -Compiler at UBT's default (the installed Visual Studio, here VS 2026) and pins the 14.50 toolset, because 5.8 fails to build with 14.51+ (nvtess.h includes the removed <hash_map>). clang pins LLVM 20.1.8, Epic's recommended version for 5.8; it still uses the MSVC 14.50 headers and libraries. VERIFY that -CompilerVersion accepts these short versions in the pinned UBT; otherwise use the full version (e.g. 14.50.35717). timing: UBT's own timing switch, which adds /Bt+ (MSVC) or -ftime-trace (clang) and writes .timing files (VERIFY). compiler_args: passed through -CompilerArguments= so the captures are on even if -Timing changes.",
   "toolchains": {
     "msvc": {
-      "compiler": ["-Compiler=VisualStudio2022"],
+      "compiler": ["-CompilerVersion=14.50"],
       "timing": ["-Timing"],
       "compiler_args": "/Bt+ /d1reportTime"
     },
     "clang": {
-      "compiler": ["-Compiler=Clang"],
+      "compiler": ["-Compiler=Clang", "-CompilerVersion=20.1.8"],
       "timing": ["-Timing"],
       "compiler_args": "/clang:-ftime-trace /clang:-ftime-trace-granularity=500"
     }

@@ -12,10 +12,35 @@ against the pinned 5.8 source; they are marked **verify** where that matters.
   folder. Real-time scanning of build output skews timings badly.
 - Nothing else running during a run. UBA local only: no remote helpers, no Horde agents.
 
-## 2. Toolchains
+## 2. Toolchains (Visual Studio 2026)
 
-Install the Visual Studio, MSVC and clang-cl versions that Epic's 5.8 release notes list, side by
-side. UBT picks the compiler from `-Compiler=` (see `tools/bench/bench.json`).
+UE 5.8 supports Visual Studio 2026 (18.0 or later) and VS 2022 (17.14 or later). This repo assumes
+VS 2026 only. Versions below come from Epic's 5.8 Visual Studio setup page and Epic's forum guidance.
+
+| Tool | Version | Why |
+|---|---|---|
+| MSVC toolset | **14.50** | Epic recommends 14.50 for 5.8 on VS 2026. 14.51 and newer fail to build 5.8: `nvtess.h` includes `<hash_map>`, which newer STLs removed. Epic fixed it in main but not in 5.8. |
+| clang-cl | **LLVM 20.1.8** | Epic's recommended LLVM for 5.8 (minimum 18.1.8). |
+| Windows SDK | **10.0.26100** (minimum 10.0.22621.0) | Epic's recommended and minimum for 5.8. |
+| .NET | 10.0 | What 5.8 lists for VS 2026. UBT also ships its own .NET SDK. |
+
+**In the Visual Studio Installer** (Modify on your VS 2026 install):
+
+- Workloads: **Game development with C++** (with its Unreal Engine components), **Desktop
+  development with C++**, and **.NET desktop development**.
+- Individual components:
+  - **MSVC v14.50 x64/x86 build tools**. Keep it installed even when the installer adds a newer
+    default toolset; the benchmark pins 14.50 with `-CompilerVersion=14.50`.
+  - **Windows 11 SDK (10.0.26100)**.
+
+**clang-cl:** install **LLVM 20.1.8** from the LLVM GitHub releases (`LLVM-20.1.8-win64.exe`) to
+`C:\Program Files\LLVM`. The clang that comes with the Visual Studio Installer ("C++ Clang Compiler
+for Windows") follows VS updates, so it is harder to pin. clang-cl still uses the MSVC 14.50
+headers and libraries.
+
+`tools\bench\bench.bat check` finds each of these and reports what is missing. The versions it
+looks for live under `requirements` in `tools/bench/bench.json`. If UBT rejects the short versions
+in `-CompilerVersion=`, put the full one (for example `14.50.35717`) in `bench.local.json`.
 
 ## 3. Engine: create the fork and pin a commit
 

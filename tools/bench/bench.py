@@ -476,10 +476,74 @@ def selection(args: argparse.Namespace, cfg: Dict[str, Any]) -> Dict[str, List[s
     return sel
 
 
+def version_key(text: str) -> Tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", text))
+
+
+def find_visual_studio() -> List[Path]:
+    """Install roots of every Visual Studio (2022, 2026, ...) that has the C++ tools."""
+    vswhere = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / \
+        "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+    if not vswhere.is_file():
+        return []
+    try:
+        res = subprocess.run([str(vswhere), "-all", "-products", "*", "-requires",
+                              "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                              "-property", "installationPath"],
+                             capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [Path(line.strip()) for line in res.stdout.splitlines() if line.strip()]
+
+
+def toolchain_checks(cfg: Dict[str, Any], sel: Dict[str, List[str]]) -> List[Tuple[str, bool, str]]:
+    """Check the MSVC toolset, clang-cl and Windows SDK that 5.8 needs (Windows only)."""
+    req = cfg.get("requirements", {})
+    checks: List[Tuple[str, bool, str]] = []
+    vs_roots = find_visual_studio()
+    checks.append(("Visual Studio C++ tools", bool(vs_roots),
+                   ", ".join(map(str, vs_roots)) or "vswhere found no VS with the C++ workload"))
+
+    want = req.get("msvc_toolset", "")
+    toolsets = sorted({p.name for vs in vs_roots for p in (vs / "VC" / "Tools" / "MSVC").glob("*") if p.is_dir()},
+                      key=version_key)
+    has = [t for t in toolsets if t.startswith(want + ".")] if want else toolsets
+    checks.append((f"MSVC toolset {want}", bool(has),
+                   f"installed: {', '.join(toolsets) or 'none'}"
+                   + ("" if has else f" (add the MSVC v{want} x64/x86 build tools under Individual components in the VS Installer)")))
+
+    if "clang" in sel.get("toolchains", []):
+        want_clang = req.get("clang_version", "")
+        candidates = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LLVM" / "bin" / "clang-cl.exe"]
+        candidates += [vs / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe" for vs in vs_roots]
+        found = []
+        for exe in candidates:
+            if exe.is_file():
+                try:
+                    out = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=30).stdout
+                    m = re.search(r"clang version (\S+)", out)
+                    found.append((m.group(1) if m else "?", exe))
+                except (OSError, subprocess.SubprocessError):
+                    found.append(("?", exe))
+        ok = any(ver.startswith(want_clang) for ver, _ in found)
+        checks.append((f"clang-cl {want_clang}", ok,
+                       ("; ".join(f"{ver} at {exe}" for ver, exe in found) or "no clang-cl found")
+                       + ("" if ok else f" (install LLVM {want_clang} to C:\\Program Files\\LLVM)")))
+
+    want_sdk = req.get("windows_sdk_min", "")
+    kits = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits" / "10" / "Include"
+    sdks = sorted((p.name for p in kits.glob("10.*") if p.is_dir()), key=version_key)
+    ok = any(version_key(s) >= version_key(want_sdk) for s in sdks)
+    checks.append((f"Windows SDK >= {want_sdk}", ok, f"installed: {', '.join(sdks) or 'none'}"))
+    return checks
+
+
 def preflight(cfg: Dict[str, Any], engine: Path, sel: Dict[str, List[str]]) -> List[Tuple[str, bool, str]]:
     checks: List[Tuple[str, bool, str]] = []
     v = Vars(engine)
     checks.append(("windows host", os.name == "nt", platform.platform()))
+    if os.name == "nt":
+        checks += toolchain_checks(cfg, sel)
     checks.append(("engine root", engine.is_dir(), str(engine)))
     status, detail = engine_pin_status(engine)
     checks.append(("engine pin", status == "ok", detail))

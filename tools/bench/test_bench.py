@@ -78,6 +78,29 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(set(cfg["defaults"]["scenarios"]) <= set(bench.ALL_SCENARIOS))
 
 
+class ToolchainCheckTests(unittest.TestCase):
+    def test_finds_pinned_msvc_and_sdk(self):
+        with tempfile.TemporaryDirectory() as d:
+            vs = Path(d) / "VS2026"
+            for t in ("14.50.35717", "14.51.36248"):
+                (vs / "VC" / "Tools" / "MSVC" / t).mkdir(parents=True)
+            (Path(d) / "Windows Kits" / "10" / "Include" / "10.0.26100.0").mkdir(parents=True)
+            old_find, old_env = bench.find_visual_studio, dict(os.environ)
+            bench.find_visual_studio = lambda: [vs]
+            os.environ["ProgramFiles(x86)"] = d
+            os.environ["ProgramFiles"] = d
+            try:
+                checks = {label: ok for label, ok, _ in
+                          bench.toolchain_checks(bench.load_config(None), {"toolchains": ["msvc"]})}
+            finally:
+                bench.find_visual_studio = old_find
+                os.environ.clear()
+                os.environ.update(old_env)
+            self.assertTrue(checks["MSVC toolset 14.50"])
+            self.assertTrue(checks["Windows SDK >= 10.0.22621.0"])
+            self.assertNotIn("clang-cl 20.1.8", checks)
+
+
 class DryRunTests(unittest.TestCase):
     def run_bench(self, *argv):
         with tempfile.TemporaryDirectory() as d:
@@ -99,7 +122,8 @@ class DryRunTests(unittest.TestCase):
         full = commands[os.path.join("blank", "msvc-unity-off", "full", "command.txt")]
         self.assertIn("BlankCppEditor Win64 Development", full)
         self.assertIn("-DisableUnity", full)
-        self.assertIn("-Compiler=VisualStudio2022", full)
+        self.assertIn("-CompilerVersion=14.50", full)
+        self.assertNotIn("-Compiler=", full)
         self.assertIn('"-CompilerArguments=/Bt+ /d1reportTime"', full)
         clean = commands[os.path.join("editor", "clang-unity-on", "clean", "command.txt")]
         self.assertIn("-Clean", clean)

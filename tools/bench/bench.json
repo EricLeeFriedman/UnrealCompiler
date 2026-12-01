@@ -37,8 +37,9 @@
     "off": ["-DisableUnity"]
   },
 
-  "_executor_comment": "Empty = UBT's default (UBA, local). The plan says UBA local only; keep remote helpers off in BuildConfiguration.xml. Use [\"-NoUBA\"] to measure the plain parallel executor.",
-  "executor_args": [],
+  "_executor_comment": "Benchmarks run on this machine only. Checked against the 5.8.4 UBT source: -NoXGE, -NoSNDBS and -NoFASTBuild turn off those executors (BuildConfiguration bAllowXGE/bAllowSNDBS/bAllowFASTBuild). UBT then always uses the UBA executor; -UBADisableRemote stops it from using remote helpers, -UBADisableHorde stops it from asking Horde for agents or cache, and -nocache stops UBA cache reads, which would otherwise turn compiles into downloads. Command-line flags override BuildConfiguration.xml and ini settings. 'bench.bat check' fails if any of these are removed and reports which distributed settings it found on the machine.",
+  "executor_args": ["-NoXGE", "-NoSNDBS", "-NoFASTBuild", "-UBADisableRemote", "-UBADisableHorde", "-nocache"],
+  "required_local_args": ["-NoXGE", "-NoSNDBS", "-NoFASTBuild", "-UBADisableRemote", "-UBADisableHorde", "-nocache"],
 
   "projects": {
     "editor": {

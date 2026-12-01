@@ -87,26 +87,54 @@ class ConfigTests(unittest.TestCase):
 
 
 class ToolchainCheckTests(unittest.TestCase):
-    def test_finds_pinned_msvc_and_sdk(self):
+    def checks(self, toolsets):
+        """toolsets: {folder name: cl.exe product version or None}"""
         with tempfile.TemporaryDirectory() as d:
             vs = Path(d) / "VS2026"
-            for t in ("14.50.35725", "14.51.36248"):
-                (vs / "VC" / "Tools" / "MSVC" / t).mkdir(parents=True)
-            (Path(d) / "Windows Kits" / "10" / "Include" / "10.0.26100.0").mkdir(parents=True)
-            old_find, old_env = bench.find_visual_studio, dict(os.environ)
+            for folder in toolsets:
+                cl = vs / "VC" / "Tools" / "MSVC" / folder / "bin" / "Hostx64" / "x64" / "cl.exe"
+                cl.parent.mkdir(parents=True)
+                cl.write_text("")
+            (Path(d) / "Windows Kits" / "10" / "Include" / "10.0.22621.0").mkdir(parents=True)
+            saved = (bench.find_visual_studio, bench.cl_product_version, dict(os.environ))
             bench.find_visual_studio = lambda: [vs]
+            bench.cl_product_version = lambda p: toolsets[p.parents[3].name]
             os.environ["ProgramFiles(x86)"] = d
             os.environ["ProgramFiles"] = d
             try:
-                checks = {label: ok for label, ok, _ in
-                          bench.toolchain_checks(bench.load_config(None), {"toolchains": ["msvc"]})}
+                return {label: (ok, detail) for label, ok, detail in
+                        bench.toolchain_checks(bench.load_config(None), {"toolchains": ["msvc"]})}
             finally:
-                bench.find_visual_studio = old_find
+                bench.find_visual_studio, bench.cl_product_version = saved[0], saved[1]
                 os.environ.clear()
-                os.environ.update(old_env)
-            self.assertTrue(checks["MSVC toolset 14.50 (>= 14.50.35723)"])
-            self.assertTrue(checks["Windows SDK >= 10.0.22621.0"])
-            self.assertNotIn("clang-cl 20.1.8", checks)
+                os.environ.update(saved[2])
+
+    LABEL = "MSVC toolset (UBT's pick)"
+
+    def test_serviced_14_50_folder_is_picked(self):
+        # VS servicing keeps the folder at 14.50.35717 but updates cl.exe; UBT bans by cl.exe.
+        c = self.checks({"14.44.35207": (14, 44, 35207), "14.50.35717": (14, 50, 35739),
+                         "14.52.37025": (14, 52, 37025)})
+        ok, detail = c[self.LABEL]
+        self.assertTrue(ok, detail)
+        self.assertIn("UBT will use 14.50.35717", detail)
+        self.assertIn("14.44.35207 (cl.exe 14.44.35207, banned)", detail)
+        self.assertIn("14.52.37025 (cl.exe 14.52.37025, not preferred)", detail)
+        self.assertTrue(c["Windows SDK >= 10.0.22621.0"][0])
+        self.assertNotIn("clang-cl 20.1.8", c)
+
+    def test_falls_back_to_serviced_14_44(self):
+        ok, detail = self.checks({"14.44.35207": (14, 44, 35222), "14.50.35717": (14, 50, 35717)})[self.LABEL]
+        self.assertTrue(ok)
+        self.assertIn("UBT will use 14.44.35207", detail)
+
+    def test_only_banned_or_unpreferred_fails(self):
+        ok, detail = self.checks({"14.50.35717": (14, 50, 35717), "14.52.37025": (14, 52, 37025)})[self.LABEL]
+        self.assertFalse(ok)
+        self.assertIn("update VS 2026", detail)
+
+    def test_falls_back_to_folder_name(self):
+        self.assertTrue(self.checks({"14.50.35725": None})[self.LABEL][0])
 
 
 class DryRunTests(unittest.TestCase):
@@ -130,12 +158,11 @@ class DryRunTests(unittest.TestCase):
         full = commands[os.path.join("blank", "msvc-unity-off", "full", "command.txt")]
         self.assertIn("BlankCppEditor Win64 Development", full)
         self.assertIn("-DisableUnity", full)
-        self.assertIn("-CompilerVersion=14.50", full)
-        self.assertNotIn("-Compiler=", full)
+        self.assertNotIn("-Compiler", full)
         self.assertIn("-Timing", full)
         self.assertNotIn("-CompilerArguments", full)
         lyra = commands[os.path.join("lyra", "clang-unity-on", "full", "command.txt")]
-        self.assertIn("-Compiler=Clang -CompilerVersion=20.1.8 -VCToolchain=VisualStudio2026", lyra)
+        self.assertIn("-Compiler=Clang -CompilerVersion=20.1.8", lyra)
         self.assertIn(os.path.join("Samples", "Games", "Lyra", "Lyra.uproject"), lyra)
         clean = commands[os.path.join("editor", "clang-unity-on", "clean", "command.txt")]
         self.assertIn("-Clean", clean)

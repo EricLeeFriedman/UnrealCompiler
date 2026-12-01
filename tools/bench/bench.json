@@ -18,6 +18,7 @@
   "_common_comment": "-Timestamps prefixes UBT output lines with elapsed time. -WaitMutex queues behind another UBT instead of failing.",
   "common_ubt_args": ["-WaitMutex", "-NoHotReloadFromIDE", "-Timestamps"],
 
+  "_toolchains_extra_comment": "Optional per-toolchain keys: family (msvc or clang; which collectors and checks apply, defaults to the toolchain's name), env (variables UBT must see), executor_args (added after the global executor_args), requires_folder (checked by 'bench.bat check'), stats_command (run after each step, output saved as server-stats.txt).",
   "_toolchains_comment": "Checked against the pinned 5.8.4 UBT source. compiler: MSVC passes no -Compiler/-CompilerVersion and lets UBT choose, which skips banned toolsets (judged by cl.exe's product version) and takes the first preferred family (14.50, then 14.44) by folder name. A pinned -CompilerVersion would have to equal a full folder name or cl.exe version (UBT compares whole version numbers, so 14.50 matches nothing). 'bench.bat check' predicts UBT's pick and each step's ubt.log records the toolchain actually used. clang pins LLVM 20.1.8 (first entry of PreferredClangVersions); its MSVC headers and libraries come from the same UBT choice. timing / compiler_args: MSVC does NOT use UBT's -Timing. In the pinned UBT, -Timing (bPrintToolChainTimingInfo) routes every MSVC compile through cl-filter.exe with a /showIncludes .txt dependency list instead of /sourceDependencies, and under the UBA executor (the default, and the only one left once XGE/SN-DBS/FASTBuild are off) that .txt comes out empty. UBT then knows no header dependencies, so touching a header rebuilds nothing. -Timing also adds a ParseMsvcTimingInfo action per TU and an aggregation action to every build. Instead MSVC gets /Bt+ through -CompilerArguments=, which prints one c1xx (frontend) and one c2 (backend) line per TU into ubt.log and leaves dependency tracking alone. clang keeps -Timing, which adds -ftime-trace (a .json next to each .obj); its .d dependency files do not go through cl-filter.",
   "toolchains": {
     "msvc": {
@@ -27,6 +28,26 @@
     },
     "clang": {
       "compiler": ["-Compiler=Clang", "-CompilerVersion=20.1.8"],
+      "timing": ["-Timing"],
+      "compiler_args": "/clang:-ftime-trace-granularity=500"
+    },
+    "clang-custom": {
+      "_comment": "Baseline for 'ucc': the same real clang-cl 20.1.8, selected the same way (ClangCustom reads LLVM_CUSTOM_PATH) and run by the same executor, so UBT writes the same command lines. Not in the default matrix.",
+      "family": "clang",
+      "compiler": ["-Compiler=ClangCustom", "-CompilerVersion=20.1.8"],
+      "env": { "LLVM_CUSTOM_PATH": "C:/Program Files/LLVM" },
+      "executor_args": ["-NoUBA"],
+      "timing": ["-Timing"],
+      "compiler_args": "/clang:-ftime-trace-granularity=500"
+    },
+    "ucc": {
+      "_comment": "Every compile goes through our driver shim and compile server, which passes it to the real clang-cl 20.1.8. LLVM_CUSTOM_PATH points UBT at the folder tools/ubt/install-toolchain.ps1 builds. -NoUBA: UBA tracks file I/O per spawned process and the server breaks that model. UCC_REQUIRE_SERVER makes a shim that cannot reach the server fail instead of quietly compiling directly. Not in the default matrix.",
+      "family": "clang",
+      "compiler": ["-Compiler=ClangCustom", "-CompilerVersion=20.1.8"],
+      "env": { "LLVM_CUSTOM_PATH": "{repo}/ucc-toolchain", "UCC_REQUIRE_SERVER": "1" },
+      "requires_folder": "{repo}/ucc-toolchain",
+      "stats_command": ["{repo}/ucc-toolchain/bin/ucc-server.exe", "--stats"],
+      "executor_args": ["-NoUBA"],
       "timing": ["-Timing"],
       "compiler_args": "/clang:-ftime-trace-granularity=500"
     }

@@ -1,8 +1,12 @@
 # tests
 
-Correctness checks against clang-cl. Every milestone gate is an automated differential check:
-the same TU compiled by clang-cl and by our compiler must agree on record layouts, mangled names,
-calling convention and runtime behaviour. The input corpus is the `compile_commands.json` that
-`tools\bench\bench.bat corpus` captures from UBT.
+- `base/`: unit, model-based and multi-threaded tests for the memory core in `src/base`. The
+  runner seals the heap around every test, so a heap allocation anywhere fails the suite. See
+  [docs/memory.md](../docs/memory.md) for what is proven and how to run it.
 
-Empty until M1.
+Still to come, starting at M1: correctness checks against clang-cl. Every milestone gate is an
+automated differential check: the same TU compiled by clang-cl and by our compiler must agree
+on record layouts, mangled names, calling convention and runtime behaviour. The input corpus is
+the `compile_commands.json` that `tools\bench\bench.bat corpus` captures from UBT.
+
+Run everything with `ctest --test-dir build -C Debug --output-on-failure` after building.

@@ -77,8 +77,6 @@ __pycache__/
 # Engine checkout (fetched by tools/engine/fetch-engine.ps1; never committed, Epic EULA)
 /engine/
 
-# Lyra comes from Fab and is covered by the UE EULA; never committed
-/projects/Lyra/
 
 # Unreal project build output
 projects/*/Binaries/

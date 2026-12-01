@@ -183,6 +183,26 @@ def parse_ubt_log(text: str) -> Dict[str, Any]:
     }
 
 
+def sum_bt_files(paths: Iterable[Path]) -> Dict[str, Any]:
+    """Sum MSVC /Bt+ frontend (c1xx) and backend (c2) seconds over .timing files."""
+    front = back = 0.0
+    hits = 0
+    for p in paths:
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for m in _BT_RE.finditer(text):
+            hits += 1
+            if m.group(1) == "c2":
+                back += float(m.group(2))
+            else:
+                front += float(m.group(2))
+    if not hits:
+        return {}
+    return {"msvc_bt_entries": hits, "msvc_frontend_s": round(front, 3), "msvc_backend_s": round(back, 3)}
+
+
 def time_trace_totals(path: Path) -> Dict[str, float]:
     """Sum every "Total ..." event in one clang -ftime-trace file, in seconds."""
     data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
@@ -383,6 +403,11 @@ def run_step(cfg, v, runner, summary, combo, step_dir: Path, name: str, rep: int
             if parsed["actions"] or parsed["ubt_totals"]:
                 break
     collected = collect(cfg, v, toolchain, since, step_dir, runner)
+    if not runner.dry_run and parsed.get("msvc_frontend_s") is None:
+        # With -Timing, UBT routes MSVC's /Bt+ output into per-TU .timing files, not the log.
+        bt = sum_bt_files((step_dir / "artifacts").glob("timing-*/**/*.timing"))
+        if bt:
+            parsed.update(bt)
     record = {
         "project": project, "toolchain": toolchain, "unity": unity, "scenario": name, "rep": rep,
         "touched": str(touch) if touch else None, "started": started, "exit_code": code,
@@ -508,6 +533,10 @@ def toolchain_checks(cfg: Dict[str, Any], sel: Dict[str, List[str]]) -> List[Tup
     toolsets = sorted({p.name for vs in vs_roots for p in (vs / "VC" / "Tools" / "MSVC").glob("*") if p.is_dir()},
                       key=version_key)
     has = [t for t in toolsets if t.startswith(want + ".")] if want else toolsets
+    min_build = req.get("msvc_toolset_min_build")
+    if min_build:
+        has = [t for t in has if version_key(t) >= version_key(min_build)]
+        want = f"{want} (>= {min_build})"
     checks.append((f"MSVC toolset {want}", bool(has),
                    f"installed: {', '.join(toolsets) or 'none'}"
                    + ("" if has else f" (add the MSVC v{want} x64/x86 build tools under Individual components in the VS Installer)")))

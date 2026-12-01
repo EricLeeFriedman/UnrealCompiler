@@ -41,6 +41,14 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(r["msvc_backend_s"], 1.0)
         self.assertTrue(any("Visual Studio 2022" in l for l in r["toolchain_lines"]))
 
+    def test_bt_from_timing_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "A.cpp.timing"
+            f.write_text(UBT_LOG)
+            r = bench.sum_bt_files([f])
+            self.assertEqual((r["msvc_frontend_s"], r["msvc_backend_s"]), (2.0, 1.0))
+            self.assertEqual(bench.sum_bt_files([]), {})
+
     def test_ubt_log_without_bt(self):
         r = bench.parse_ubt_log("Total execution time: 1.00 seconds\n")
         self.assertIsNone(r["msvc_frontend_s"])
@@ -82,7 +90,7 @@ class ToolchainCheckTests(unittest.TestCase):
     def test_finds_pinned_msvc_and_sdk(self):
         with tempfile.TemporaryDirectory() as d:
             vs = Path(d) / "VS2026"
-            for t in ("14.50.35717", "14.51.36248"):
+            for t in ("14.50.35725", "14.51.36248"):
                 (vs / "VC" / "Tools" / "MSVC" / t).mkdir(parents=True)
             (Path(d) / "Windows Kits" / "10" / "Include" / "10.0.26100.0").mkdir(parents=True)
             old_find, old_env = bench.find_visual_studio, dict(os.environ)
@@ -96,7 +104,7 @@ class ToolchainCheckTests(unittest.TestCase):
                 bench.find_visual_studio = old_find
                 os.environ.clear()
                 os.environ.update(old_env)
-            self.assertTrue(checks["MSVC toolset 14.50"])
+            self.assertTrue(checks["MSVC toolset 14.50 (>= 14.50.35723)"])
             self.assertTrue(checks["Windows SDK >= 10.0.22621.0"])
             self.assertNotIn("clang-cl 20.1.8", checks)
 
@@ -124,7 +132,11 @@ class DryRunTests(unittest.TestCase):
         self.assertIn("-DisableUnity", full)
         self.assertIn("-CompilerVersion=14.50", full)
         self.assertNotIn("-Compiler=", full)
-        self.assertIn('"-CompilerArguments=/Bt+ /d1reportTime"', full)
+        self.assertIn("-Timing", full)
+        self.assertNotIn("-CompilerArguments", full)
+        lyra = commands[os.path.join("lyra", "clang-unity-on", "full", "command.txt")]
+        self.assertIn("-Compiler=Clang -CompilerVersion=20.1.8 -VCToolchain=VisualStudio2026", lyra)
+        self.assertIn(os.path.join("Samples", "Games", "Lyra", "Lyra.uproject"), lyra)
         clean = commands[os.path.join("editor", "clang-unity-on", "clean", "command.txt")]
         self.assertIn("-Clean", clean)
         self.assertNotIn("-Project=", clean)

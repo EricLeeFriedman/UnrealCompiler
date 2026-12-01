@@ -1,15 +1,16 @@
 {
-  "_comment": "Defaults for tools/bench/bench.py. Put machine-specific overrides in tools/bench/bench.local.json (gitignored); it is deep-merged over this file. {repo}, {engine} and {project_dir} are expanded. Flag names marked VERIFY should be checked against the pinned 5.8 UBT source before the first real run.",
+  "_comment": "Defaults for tools/bench/bench.py. Put machine-specific overrides in tools/bench/bench.local.json (gitignored); it is deep-merged over this file. {repo}, {engine} and {project_dir} are expanded. UBT flags here were checked against the pinned 5.8.4 UBT source.",
 
   "engine_root": "{repo}/engine",
   "ubt": "{engine}/Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.exe",
   "results_root": "{repo}/bench-results",
   "platform": "Win64",
 
-  "_requirements_comment": "What 'bench.bat check' looks for on this machine. From Epic's 5.8 Visual Studio setup page and Epic's forum guidance (14.44 for VS 2022, 14.50 for VS 2026).",
+  "_requirements_comment": "What 'bench.bat check' looks for on this machine. Taken from Engine/Config/Windows/Windows_SDK.json at the pinned commit (PreferredVisualCppVersions, BannedVisualCppVersions, PreferredClangVersions, MainVersion).",
   "requirements": {
     "msvc_toolset": "14.50",
     "clang_version": "20.1.8",
+    "msvc_toolset_min_build": "14.50.35723",
     "windows_sdk_min": "10.0.22621.0"
   },
   "configuration": "Development",
@@ -17,17 +18,17 @@
   "_common_comment": "-Timestamps prefixes UBT output lines with elapsed time. -WaitMutex queues behind another UBT instead of failing.",
   "common_ubt_args": ["-WaitMutex", "-NoHotReloadFromIDE", "-Timestamps"],
 
-  "_toolchains_comment": "compiler: selects and pins the toolchain. MSVC leaves -Compiler at UBT's default (the installed Visual Studio, here VS 2026) and pins the 14.50 toolset, because 5.8 fails to build with 14.51+ (nvtess.h includes the removed <hash_map>). clang pins LLVM 20.1.8, Epic's recommended version for 5.8; it still uses the MSVC 14.50 headers and libraries. VERIFY that -CompilerVersion accepts these short versions in the pinned UBT; otherwise use the full version (e.g. 14.50.35717). timing: UBT's own timing switch, which adds /Bt+ (MSVC) or -ftime-trace (clang) and writes .timing files (VERIFY). compiler_args: passed through -CompilerArguments= so the captures are on even if -Timing changes.",
+  "_toolchains_comment": "Checked against the pinned 5.8.4 UBT source. compiler: MSVC leaves -Compiler at its default (the installed VS 2026) and pins the 14.50 family with -CompilerVersion (UBT matches a family like 14.50 as well as a full version). 14.51+ fails to build 5.8 (nvtess.h includes the removed <hash_map>), and Windows_SDK.json bans 14.50 builds below 35723. clang pins LLVM 20.1.8 (first entry of PreferredClangVersions) and uses the VS 2026 MSVC 14.50 headers and libraries via -VCToolchain/-VCToolchainVersion. timing: UBT's -Timing (bPrintToolChainTimingInfo) adds /Bt+ /d2cgsummary /d1reportTime for MSVC, writing a .timing and .cta file per TU, and -ftime-trace for clang, writing a .json next to each .obj. compiler_args: extra flags through -CompilerArguments=.",
   "toolchains": {
     "msvc": {
       "compiler": ["-CompilerVersion=14.50"],
       "timing": ["-Timing"],
-      "compiler_args": "/Bt+ /d1reportTime"
+      "compiler_args": ""
     },
     "clang": {
-      "compiler": ["-Compiler=Clang", "-CompilerVersion=20.1.8"],
+      "compiler": ["-Compiler=Clang", "-CompilerVersion=20.1.8", "-VCToolchain=VisualStudio2026", "-VCToolchainVersion=14.50"],
       "timing": ["-Timing"],
-      "compiler_args": "/clang:-ftime-trace /clang:-ftime-trace-granularity=500"
+      "compiler_args": "/clang:-ftime-trace-granularity=500"
     }
   },
 
@@ -51,9 +52,9 @@
       }
     },
     "lyra": {
-      "_comment": "Lyra comes from Fab, not the engine repo. Create it for 5.8 into projects/Lyra (gitignored). See docs/setup.md.",
+      "_comment": "Lyra ships inside the engine repo at Samples/Games/Lyra.",
       "target": "LyraEditor",
-      "uproject": "{repo}/projects/Lyra/LyraStarterGame.uproject",
+      "uproject": "{engine}/Samples/Games/Lyra/Lyra.uproject",
       "touch": {
         "game_cpp": "{project_dir}/Source/LyraGame/Character/LyraCharacter.cpp",
         "game_header": "{project_dir}/Source/LyraGame/LyraLogChannels.h",
@@ -83,8 +84,10 @@
   "collect": [
     { "name": "ubt-logs", "root": "{engine}/Engine/Programs/UnrealBuildTool", "pattern": "*.txt", "recursive": false },
     { "name": "uba-traces", "root": "{engine}/Engine/Programs/UnrealBuildTool", "pattern": "*.uba", "recursive": false },
-    { "name": "timing-engine", "root": "{engine}/Engine/Intermediate/Build/Win64", "pattern": "*.timing.txt", "recursive": true },
-    { "name": "timing-project", "root": "{project_dir}/Intermediate/Build/Win64", "pattern": "*.timing.txt", "recursive": true },
+    { "name": "timing-engine", "root": "{engine}/Engine/Intermediate/Build/Win64", "pattern": "*.timing", "recursive": true, "toolchains": ["msvc"] },
+    { "name": "cta-engine", "root": "{engine}/Engine/Intermediate/Build/Win64", "pattern": "*.cta", "recursive": true, "toolchains": ["msvc"] },
+    { "name": "timing-project", "root": "{project_dir}/Intermediate/Build/Win64", "pattern": "*.timing", "recursive": true, "toolchains": ["msvc"] },
+    { "name": "cta-project", "root": "{project_dir}/Intermediate/Build/Win64", "pattern": "*.cta", "recursive": true, "toolchains": ["msvc"] },
     { "name": "time-trace-engine", "root": "{engine}/Engine/Intermediate/Build/Win64", "pattern": "*.cpp.json", "recursive": true, "mode": "time_trace", "keep_slowest": 20, "toolchains": ["clang"] },
     { "name": "time-trace-project", "root": "{project_dir}/Intermediate/Build/Win64", "pattern": "*.cpp.json", "recursive": true, "mode": "time_trace", "keep_slowest": 20, "toolchains": ["clang"] }
   ]

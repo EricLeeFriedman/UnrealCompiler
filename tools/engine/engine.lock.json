@@ -1,10 +1,10 @@
 {
-  "_comment": "The one engine version every benchmark and test uses. Engine source is never committed to this repo (Epic EULA, and size). Fill in repo and commit, then run tools/engine/fetch-engine.ps1. See docs/setup.md.",
-  "ue_version": "5.8",
+  "_comment": "The one engine version every benchmark and test uses. Engine source is never committed to this repo (Epic EULA, and size). Run tools/engine/fetch-engine.ps1. See docs/setup.md.",
+  "ue_version": "5.8.4",
   "repo": "https://github.com/EricLeeFriedman/UnrealEngine.git",
-  "branch": "5.8",
-  "_commit_comment": "Full SHA of the 5.8 release commit. Get it with: git ls-remote https://github.com/EricLeeFriedman/UnrealEngine.git refs/tags/5.8.0-release",
-  "commit": "0000000000000000000000000000000000000000",
+  "branch": "release",
+  "_commit_comment": "The '5.8.4 release' commit on the fork's release branch (Engine/Build/Build.version says 5.8.4). To move to a newer hotfix, put the new SHA here and rerun fetch-engine.ps1.",
+  "commit": "f45729c0b6f097038e72b52d366a62baeca3275b",
   "setup_args": [],
   "_setup_args_comment": "Extra arguments for Setup.bat, e.g. [\"--exclude=Mac\", \"--exclude=Linux\", \"--exclude=Android\", \"--exclude=IOS\"] to skip other platforms' dependencies."
 }

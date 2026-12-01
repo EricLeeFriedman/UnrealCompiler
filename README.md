@@ -20,7 +20,6 @@ Current milestone: **M0, measure UE 5.8 builds** before writing compiler code.
 | `projects/BlankCpp/` | Minimal C++ project used as the small benchmark |
 | `docs/` | Setup and benchmark guides |
 | `engine/` | Engine checkout, fetched locally (gitignored, never committed) |
-| `projects/Lyra/` | Lyra Starter Game from Fab (gitignored, never committed) |
 | `bench-results/` | Benchmark output (gitignored) |
 
 ## Quick start

@@ -25,18 +25,19 @@ rest of that combination and the run continues with the next one.
 
 ## Timing captures
 
-With timing on (the default), every build gets:
+With timing on (the default), every build passes UBT `-Timing`. In the pinned 5.8.4 UBT that adds:
 
-- UBT `-Timing`, which adds the toolchain's own timing flags and writes `.timing.txt` files (**verify** for 5.8),
-- MSVC: `/Bt+` (frontend c1xx vs backend c2 time per file) and `/d1reportTime` (header and
-  template cost), through `-CompilerArguments=`,
-- clang-cl: `-ftime-trace` with 500 µs granularity.
+- MSVC: `/Bt+ /d2cgsummary /d1reportTime`, with each TU's output in a `.timing` file and a parsed
+  `.cta` file beside its .obj. The runner collects both and sums `/Bt+` into frontend (c1xx) and
+  backend (c2) seconds.
+- clang-cl: `-ftime-trace`, writing a `.json` next to each .obj. The runner adds 500 µs granularity
+  to keep the files smaller.
 
 `--no-timing` turns all of that off, for a clean wall-clock number without capture overhead. Note
 that changing compiler arguments makes UBT rebuild everything, so don't mix the two within a
 combination.
 
-`/d1reportTime` makes logs large on full builds (expect gigabytes for the editor). Clang traces
+`/d1reportTime` output is large on full builds (expect gigabytes of .timing files for the editor). Clang traces
 are aggregated in place rather than copied, because a full editor build writes tens of thousands.
 
 ## Commands
@@ -61,7 +62,7 @@ rem Capture every TU's exact command line (UBT -mode=GenerateClangDatabase)
 tools\bench\bench.bat corpus --projects editor,lyra,blank --toolchains clang --unity off
 ```
 
-Machine-specific overrides (engine path, a full `-CompilerVersion=`, extra collectors) go in
+Machine-specific overrides (engine path, a different `-CompilerVersion=`, extra collectors) go in
 `tools/bench/bench.local.json`, which is gitignored and deep-merged over `bench.json`.
 
 ## Output
@@ -76,7 +77,7 @@ bench-results/20261201-091500-run-baseline/
     timing.json            wall time, exit code, action count, parsed totals
     artifacts/
       ubt-logs/, uba-traces/          files UBT and UBA wrote during the step
-      timing-engine/, timing-project/ UBT .timing.txt files
+      timing-*/, cta-*/               MSVC per-TU .timing and .cta files
       time-trace-*/                   clang: per_tu.csv, totals.json, slowest/ (top 20 traces)
 ```
 

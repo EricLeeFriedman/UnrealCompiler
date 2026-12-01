@@ -1,0 +1,9 @@
+{
+  "_comment": "The one engine version every benchmark and test uses. Engine source is never committed to this repo (Epic EULA, and size). Fill in repo and commit, then run tools/engine/fetch-engine.ps1. See docs/setup.md.",
+  "ue_version": "5.8",
+  "repo": "https://github.com/<your-github-user>/UnrealEngine.git",
+  "branch": "5.8",
+  "commit": "0000000000000000000000000000000000000000",
+  "setup_args": [],
+  "_setup_args_comment": "Extra arguments for Setup.bat, e.g. [\"--exclude=Mac\", \"--exclude=Linux\", \"--exclude=Android\", \"--exclude=IOS\"] to skip other platforms' dependencies."
+}

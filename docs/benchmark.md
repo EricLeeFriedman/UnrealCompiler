@@ -1,0 +1,100 @@
+# The M0 benchmark
+
+`tools/bench/bench.py` measures UE 5.8 builds so we know where the time goes before writing
+compiler code. Run it through `tools\bench\bench.bat`, which picks the engine's bundled Python
+when no other is set (`UC_PYTHON` overrides).
+
+## The matrix
+
+For each **project** (`editor`, `lyra`, `blank`), each **toolchain** (`msvc`, `clang`) and each
+**unity** setting (`on`, `off`), it runs these steps in order:
+
+| Step | What happens | Measured |
+|---|---|---|
+| `clean` | UBT `-Clean` | setup |
+| `full` | Clean full build | yes |
+| `noop` | Build again with nothing changed (UBT overhead), opt in | yes |
+| `touch_cpp` | Touch one game .cpp, build | yes |
+| `touch_game_header` | Touch a widely included game header, build | yes |
+| `touch_core_header` | Touch a Core header, build (worst case) | yes |
+
+If `full` isn't selected, a `prime` build runs first so the incremental steps start from an
+up-to-date tree. The touch targets per project are in `tools/bench/bench.json`. For `editor`,
+the "game" files are `Engine` module files (`Actor.cpp`, `Actor.h`). A failed build skips the
+rest of that combination and the run continues with the next one.
+
+## Timing captures
+
+With timing on (the default), every build gets:
+
+- UBT `-Timing`, which adds the toolchain's own timing flags and writes `.timing.txt` files (**verify** for 5.8),
+- MSVC: `/Bt+` (frontend c1xx vs backend c2 time per file) and `/d1reportTime` (header and
+  template cost), through `-CompilerArguments=`,
+- clang-cl: `-ftime-trace` with 500 µs granularity.
+
+`--no-timing` turns all of that off, for a clean wall-clock number without capture overhead. Note
+that changing compiler arguments makes UBT rebuild everything, so don't mix the two within a
+combination.
+
+`/d1reportTime` makes logs large on full builds (expect gigabytes for the editor). Clang traces
+are aggregated in place rather than copied, because a full editor build writes tens of thousands.
+
+## Commands
+
+```bat
+rem Is everything in place?
+tools\bench\bench.bat check
+
+rem Print and record every command and touch, run nothing (works on any OS)
+tools\bench\bench.bat run --dry-run
+
+rem A quick slice to validate the setup
+tools\bench\bench.bat run --projects blank --toolchains msvc --unity on --label smoke
+
+rem Incremental only, three repetitions each
+tools\bench\bench.bat run --projects lyra --scenarios touch_cpp,touch_game_header --repeat 3
+
+rem Everything (many hours: unity-off editor builds alone are long)
+tools\bench\bench.bat run --label baseline
+
+rem Capture every TU's exact command line (UBT -mode=GenerateClangDatabase)
+tools\bench\bench.bat corpus --projects editor,lyra,blank --toolchains clang --unity off
+```
+
+Machine-specific overrides (engine path, different `-Compiler=` value, extra collectors) go in
+`tools/bench/bench.local.json`, which is gitignored and deep-merged over `bench.json`.
+
+## Output
+
+```
+bench-results/20261201-091500-run-baseline/
+  run.json                 config, machine specs, power plan, engine commit, selection
+  summary.csv / summary.md one row per step
+  <project>/<toolchain>-unity-<on|off>/<step>[/rep-N]/
+    command.txt            the exact UBT command
+    ubt.log, stdout.log    UBT's log and console output
+    timing.json            wall time, exit code, action count, parsed totals
+    artifacts/
+      ubt-logs/, uba-traces/          files UBT and UBA wrote during the step
+      timing-engine/, timing-project/ UBT .timing.txt files
+      time-trace-*/                   clang: per_tu.csv, totals.json, slowest/ (top 20 traces)
+```
+
+`summary.csv` columns: wall seconds, actions UBT ran, UBT's reported total, MSVC frontend and
+backend seconds summed from `/Bt+`, clang frontend and backend seconds summed from the traces.
+Open `.uba` files in UbaVisualizer and `slowest/*.json` in Perfetto or `chrome://tracing`.
+
+## What the numbers are for
+
+The output of M0 is one table per scenario splitting time into preprocess, parse and semantic
+analysis, templates, optimize and codegen, debug info and link. Those become the targets for the
+compile server.
+
+## Tests
+
+```bat
+python -m unittest discover -s tools/bench
+```
+
+They cover log parsing, trace aggregation, config consistency and the dry-run plan, and run on
+any OS.

@@ -1,0 +1,84 @@
+{
+  "_comment": "Defaults for tools/bench/bench.py. Put machine-specific overrides in tools/bench/bench.local.json (gitignored); it is deep-merged over this file. {repo}, {engine} and {project_dir} are expanded. Flag names marked VERIFY should be checked against the pinned 5.8 UBT source before the first real run.",
+
+  "engine_root": "{repo}/engine",
+  "ubt": "{engine}/Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.exe",
+  "results_root": "{repo}/bench-results",
+  "platform": "Win64",
+  "configuration": "Development",
+
+  "_common_comment": "-Timestamps prefixes UBT output lines with elapsed time. -WaitMutex queues behind another UBT instead of failing.",
+  "common_ubt_args": ["-WaitMutex", "-NoHotReloadFromIDE", "-Timestamps"],
+
+  "_toolchains_comment": "compiler: selects the toolchain (VERIFY the exact -Compiler= value for 5.8). timing: UBT's own timing switch, which adds /Bt+ (MSVC) or -ftime-trace (clang) and writes .timing files (VERIFY). compiler_args: passed through -CompilerArguments= so the captures are on even if -Timing changes.",
+  "toolchains": {
+    "msvc": {
+      "compiler": ["-Compiler=VisualStudio2022"],
+      "timing": ["-Timing"],
+      "compiler_args": "/Bt+ /d1reportTime"
+    },
+    "clang": {
+      "compiler": ["-Compiler=Clang"],
+      "timing": ["-Timing"],
+      "compiler_args": "/clang:-ftime-trace /clang:-ftime-trace-granularity=500"
+    }
+  },
+
+  "unity": {
+    "on": [],
+    "off": ["-DisableUnity"]
+  },
+
+  "_executor_comment": "Empty = UBT's default (UBA, local). The plan says UBA local only; keep remote helpers off in BuildConfiguration.xml. Use [\"-NoUBA\"] to measure the plain parallel executor.",
+  "executor_args": [],
+
+  "projects": {
+    "editor": {
+      "_comment": "The engine editor itself. No .uproject; 'game' files are Engine module files.",
+      "target": "UnrealEditor",
+      "uproject": null,
+      "touch": {
+        "game_cpp": "{engine}/Engine/Source/Runtime/Engine/Private/Actor.cpp",
+        "game_header": "{engine}/Engine/Source/Runtime/Engine/Classes/GameFramework/Actor.h",
+        "core_header": "{engine}/Engine/Source/Runtime/Core/Public/Containers/Array.h"
+      }
+    },
+    "lyra": {
+      "_comment": "Lyra comes from Fab, not the engine repo. Create it for 5.8 into projects/Lyra (gitignored). See docs/setup.md.",
+      "target": "LyraEditor",
+      "uproject": "{repo}/projects/Lyra/LyraStarterGame.uproject",
+      "touch": {
+        "game_cpp": "{project_dir}/Source/LyraGame/Character/LyraCharacter.cpp",
+        "game_header": "{project_dir}/Source/LyraGame/LyraLogChannels.h",
+        "core_header": "{engine}/Engine/Source/Runtime/Core/Public/Containers/Array.h"
+      }
+    },
+    "blank": {
+      "_comment": "Checked into this repo (projects/BlankCpp): a minimal C++ project equivalent to the Blank template.",
+      "target": "BlankCppEditor",
+      "uproject": "{repo}/projects/BlankCpp/BlankCpp.uproject",
+      "touch": {
+        "game_cpp": "{project_dir}/Source/BlankCpp/BlankCppActor.cpp",
+        "game_header": "{project_dir}/Source/BlankCpp/BlankCppTypes.h",
+        "core_header": "{engine}/Engine/Source/Runtime/Core/Public/Containers/Array.h"
+      }
+    }
+  },
+
+  "defaults": {
+    "projects": ["editor", "lyra", "blank"],
+    "toolchains": ["msvc", "clang"],
+    "unity": ["on", "off"],
+    "scenarios": ["full", "touch_cpp", "touch_game_header", "touch_core_header"]
+  },
+
+  "_collect_comment": "Files written during a build step (mtime >= step start) are gathered into <step>/artifacts/<name>. mode copy = copy as is; mode time_trace = aggregate clang traces in place (per_tu.csv, totals.json) and copy only the slowest keep_slowest.",
+  "collect": [
+    { "name": "ubt-logs", "root": "{engine}/Engine/Programs/UnrealBuildTool", "pattern": "*.txt", "recursive": false },
+    { "name": "uba-traces", "root": "{engine}/Engine/Programs/UnrealBuildTool", "pattern": "*.uba", "recursive": false },
+    { "name": "timing-engine", "root": "{engine}/Engine/Intermediate/Build/Win64", "pattern": "*.timing.txt", "recursive": true },
+    { "name": "timing-project", "root": "{project_dir}/Intermediate/Build/Win64", "pattern": "*.timing.txt", "recursive": true },
+    { "name": "time-trace-engine", "root": "{engine}/Engine/Intermediate/Build/Win64", "pattern": "*.cpp.json", "recursive": true, "mode": "time_trace", "keep_slowest": 20, "toolchains": ["clang"] },
+    { "name": "time-trace-project", "root": "{project_dir}/Intermediate/Build/Win64", "pattern": "*.cpp.json", "recursive": true, "mode": "time_trace", "keep_slowest": 20, "toolchains": ["clang"] }
+  ]
+}

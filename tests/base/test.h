@@ -2,13 +2,13 @@
 // heap sealed (see test_main.cpp). No iostream, no std::string, no printf.
 #pragma once
 
-#include <atomic>
 #include <csetjmp>
 
+#include "base/atomic.h"
 #include "base/core.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
-// setjmp is used on purpose (CHECK_FATAL); the tests keep destructors out of those frames.
+// setjmp is used on purpose (CHECK_FATAL); nothing here has a destructor for it to skip.
 #  pragma warning(disable : 4611)
 #endif
 
@@ -22,10 +22,9 @@ struct TestCase {
     TestCase* next;
 };
 
-struct Registrar {
-    TestCase test_case;
-    Registrar(const char* name, void (*fn)());
-};
+// Appends to the run list. Returns a value so TEST can call it from a static initializer,
+// which is how a test adds itself without anything in main naming it.
+bool register_test(TestCase* test_case);
 
 // Records a failure and prints "file:line: text".
 void fail(const char* file, int line, const char* text);
@@ -40,8 +39,7 @@ void expect_fatal_end(bool fatal_happened, const char* file, int line, const cha
 
 // Deterministic PRNG (splitmix64).
 struct Rng {
-    u64 state;
-    explicit Rng(u64 seed) : state(seed) {}
+    u64 state;  // the seed: `Rng rng = {seed};`
     u64 next() {
         u64 z = (state += 0x9E3779B97F4A7C15ull);
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -66,7 +64,9 @@ void run_threads(u32 count, void (*fn)(u32 thread_index, void* user), void* user
 
 #define TEST(name)                                                              \
     static void UCT_CONCAT(uct_test_, name)();                                  \
-    static ::uct::Registrar UCT_CONCAT(uct_registrar_, name)(#name, UCT_CONCAT(uct_test_, name)); \
+    static ::uct::TestCase UCT_CONCAT(uct_case_, name) = {#name, UCT_CONCAT(uct_test_, name), nullptr}; \
+    [[maybe_unused]] static const bool UCT_CONCAT(uct_registered_, name) =      \
+        ::uct::register_test(&UCT_CONCAT(uct_case_, name));                     \
     static void UCT_CONCAT(uct_test_, name)()
 
 #define CHECK(cond)                                                             \

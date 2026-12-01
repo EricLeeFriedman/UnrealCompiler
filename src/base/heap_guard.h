@@ -12,8 +12,8 @@
 //   }
 //
 // Code that must call something that allocates (a third-party library, process spawning,
-// the temporary LLVM stage) wraps the call in a HeapAllowScope. Allowing is per thread and
-// should be rare enough to grep for.
+// the temporary LLVM stage) brackets the call with heap_allow_begin / heap_allow_end. Allowing
+// is per thread and should be rare enough to grep for.
 //
 // What is covered:
 //   - operator new / new[] in every form: all platforms, all build types. (Under
@@ -36,19 +36,17 @@ void heap_seal();
 void heap_unseal();
 bool heap_sealed();
 
-// Permits heap allocation on the current thread while in scope. Nests.
-struct HeapAllowScope {
-    // `reason` documents the exception at the call site; it is not stored.
-    explicit HeapAllowScope(const char* reason);
-    ~HeapAllowScope();
-    HeapAllowScope(const HeapAllowScope&) = delete;
-    HeapAllowScope& operator=(const HeapAllowScope&) = delete;
-};
+// Permits heap allocation on the current thread between the two calls. Pairs nest, and every
+// begin needs its end on every path out. `reason` documents the exception at the call site; it
+// is not stored.
+void heap_allow_begin(const char* reason);
+void heap_allow_end();
 
 struct HeapStats {
     u64 allocations;  // every allocation seen since process start, allowed or not
-    u64 violations;   // allocations made while sealed and outside a HeapAllowScope
+    u64 violations;   // allocations made while sealed and outside heap_allow_begin/end
 };
+UC_ASSERT_PLAIN_DATA(HeapStats);
 HeapStats heap_stats();
 
 // Replaces what happens on a violation. The handler gets the requested size; if it returns,

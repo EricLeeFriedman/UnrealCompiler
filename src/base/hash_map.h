@@ -38,11 +38,11 @@ struct HashMap {
     static_assert(std::is_trivially_copyable_v<K>);
     static_assert(std::is_trivially_copyable_v<V> && std::is_trivially_destructible_v<V>);
 
-    K* keys = nullptr;
-    V* values = nullptr;
-    u32 capacity = 0;  // power of two, or 0 before the first insert
-    u32 count = 0;
-    Arena* arena = nullptr;
+    K* keys;
+    V* values;
+    u32 capacity;  // power of two, or 0 before the first insert
+    u32 count;
+    Arena* arena;
 
     void init(Arena* backing, u32 expected_count = 0) {
         keys = nullptr;
@@ -193,5 +193,7 @@ struct HashMap {
         }
     }
 };
+
+UC_ASSERT_PLAIN_DATA(HashMap<u32, u32>);
 
 }  // namespace uc

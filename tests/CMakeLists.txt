@@ -7,4 +7,12 @@ if(Python3_FOUND)
                 "${PROJECT_SOURCE_DIR}/src")
     add_test(NAME lint.no_heap.self_test
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/lint/check_no_heap.py" --self-test)
+
+    # Static check: types are plain data (no constructors, destructors, default member
+    # initializers, virtuals, placement new) and locals of them are initialised. Tests included.
+    add_test(NAME lint.plain_data
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/lint/check_plain_data.py"
+                "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/tests")
+    add_test(NAME lint.plain_data.self_test
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/lint/check_plain_data.py" --self-test)
 endif()

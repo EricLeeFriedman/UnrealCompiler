@@ -1,6 +1,6 @@
 // StringTable: interns byte strings to dense 32-bit ids, so equality is an integer compare.
 //
-//   StringTable names;
+//   StringTable names = {};
 //   strtab_init(&names);
 //   StrId a = strtab_intern(&names, str_lit("TArray"));
 //   StrId b = strtab_intern(&names, str_lit("TArray"));   // a == b
@@ -28,11 +28,13 @@ struct StrTag;
 using StrId = Id<StrTag>;
 
 struct StringTableDesc {
-    u64 bytes_reserve_size = gigabytes(4);    // capped at 4 GiB by the 32-bit offsets
-    u64 entries_reserve_size = gigabytes(1);  // 8 bytes per string
-    u64 index_reserve_size = gigabytes(4);    // up to ~32 bytes per string while growing
-    u64 commit_chunk = 0;                     // 0 = Arena default
+    // 0 picks the default for any field.
+    u64 bytes_reserve_size;    // default 4 GiB, which is also the cap set by the 32-bit offsets
+    u64 entries_reserve_size;  // default 1 GiB; 8 bytes per string
+    u64 index_reserve_size;    // default 4 GiB; up to ~32 bytes per string while growing
+    u64 commit_chunk;          // default: the Arena default
 };
+UC_ASSERT_PLAIN_DATA(StringTableDesc);
 
 struct StringTable {
     struct Entry {
@@ -46,9 +48,10 @@ struct StringTable {
     Array<Entry> entries;
     HashIndex index;
 };
+UC_ASSERT_PLAIN_DATA(StringTable);
 
 // Reserves the table's arenas and interns the empty string as id 0. Returns false if the OS
-// refuses a reservation. Call at startup.
+// refuses a reservation. The table must be all-zero. Call at startup.
 bool strtab_init(StringTable* table, const StringTableDesc& desc = {});
 void strtab_destroy(StringTable* table);
 

@@ -18,16 +18,17 @@
 namespace uct {
 
 static TestCase* g_tests = nullptr;
-static std::atomic<u32> g_failures{0};
-static std::atomic<u32> g_heap_violations{0};
+static u32 g_failures = 0;
+static u32 g_heap_violations = 0;
 static thread_local bool t_expecting_fatal = false;
 std::jmp_buf g_fatal_jump;
 
-Registrar::Registrar(const char* name, void (*fn)()) : test_case{name, fn, nullptr} {
+bool register_test(TestCase* test_case) {
     // Append, so tests run in definition order within a file.
     TestCase** tail = &g_tests;
     while (*tail) tail = &(*tail)->next;
-    *tail = &test_case;
+    *tail = test_case;
+    return true;
 }
 
 static void print(const char* s) { os_write(1, s, std::strlen(s)); }
@@ -37,7 +38,7 @@ static void print_u64(u64 v) {
 }
 
 void fail(const char* file, int line, const char* text) {
-    u32 n = g_failures.fetch_add(1) + 1;
+    u32 n = atomic_add(&g_failures, 1) + 1;
     if (n > 25) return;  // keep a runaway loop readable
     print("  FAIL ");
     print(file);
@@ -49,7 +50,7 @@ void fail(const char* file, int line, const char* text) {
 }
 
 void fail_eq(const char* file, int line, const char* a_text, const char* b_text, u64 a, u64 b) {
-    u32 n = g_failures.fetch_add(1) + 1;
+    u32 n = atomic_add(&g_failures, 1) + 1;
     if (n > 25) return;
     print("  FAIL ");
     print(file);
@@ -66,7 +67,7 @@ void fail_eq(const char* file, int line, const char* a_text, const char* b_text,
     print("\n");
 }
 
-u32 failure_count() { return g_failures.load(); }
+u32 failure_count() { return atomic_load(&g_failures); }
 
 void expect_fatal_begin() { t_expecting_fatal = true; }
 
@@ -84,7 +85,7 @@ static void fatal_handler(const char*, int, const char*) {
 }
 
 static void violation_handler(u64 size) {
-    g_heap_violations.fetch_add(1);
+    atomic_add(&g_heap_violations, 1);
     char digits[24];
     u32 n = format_u64(digits, size);
     print("  FAIL heap allocation while sealed, bytes: ");
@@ -96,10 +97,10 @@ void run_threads(u32 count, void (*fn)(u32 thread_index, void* user), void* user
     constexpr u32 kMaxThreads = 64;
     UC_CHECK(count <= kMaxThreads);
     std::thread threads[kMaxThreads];
-    std::atomic<u32> started{0};
-    std::atomic<u32> go{0};
-    std::atomic<u32> done{0};
-    std::atomic<u32> may_exit{0};
+    u32 started = 0;
+    u32 go = 0;
+    u32 done = 0;
+    u32 may_exit = 0;
 
     // Starting and ending a thread allocates inside the C++ runtime (and inside sanitizer
     // runtimes), on the new thread as well as this one. That is startup and shutdown cost, so
@@ -108,20 +109,20 @@ void run_threads(u32 count, void (*fn)(u32 thread_index, void* user), void* user
     heap_unseal();
     for (u32 i = 0; i < count; ++i) {
         threads[i] = std::thread([&, i] {
-            started.fetch_add(1);
-            while (go.load() == 0) std::this_thread::yield();
+            atomic_add(&started, 1);
+            while (atomic_load(&go) == 0) std::this_thread::yield();
             fn(i, user);
-            done.fetch_add(1);
-            while (may_exit.load() == 0) std::this_thread::yield();
+            atomic_add(&done, 1);
+            while (atomic_load(&may_exit) == 0) std::this_thread::yield();
         });
     }
-    while (started.load() != count) std::this_thread::yield();
+    while (atomic_load(&started) != count) std::this_thread::yield();
     if (was_sealed) heap_seal();
-    go.store(1);
+    atomic_store(&go, 1);
 
-    while (done.load() != count) std::this_thread::yield();
+    while (atomic_load(&done) != count) std::this_thread::yield();
     heap_unseal();
-    may_exit.store(1);
+    atomic_store(&may_exit, 1);
     for (u32 i = 0; i < count; ++i) threads[i].join();
     if (was_sealed) heap_seal();
 }
@@ -170,14 +171,14 @@ int main(int argc, char** argv) {
     u32 failed = 0;
     for (TestCase* t = g_tests; t; t = t->next) {
         if (filter && !contains(t->name, filter)) continue;
-        u32 failures_before = g_failures.load();
-        u32 violations_before = g_heap_violations.load();
+        u32 failures_before = atomic_load(&g_failures);
+        u32 violations_before = atomic_load(&g_heap_violations);
 
         heap_seal();
         t->fn();
         heap_unseal();
 
-        bool ok = g_failures.load() == failures_before && g_heap_violations.load() == violations_before;
+        bool ok = atomic_load(&g_failures) == failures_before && atomic_load(&g_heap_violations) == violations_before;
         print(ok ? "[ ok ] " : "[FAIL] ");
         print(t->name);
         print("\n");

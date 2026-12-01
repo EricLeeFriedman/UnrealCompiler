@@ -13,5 +13,7 @@ Still to come, starting at M1:
 - the per-TU pipeline: lex, preprocess, parse, semantic analysis, our IR, then LLVM (later our
   own optimizer), x64 codegen, COFF and CodeView.
 
-Rules for all code under `src/`: no heap (arenas only), no exceptions, no RTTI, data referred
-to by 32-bit index or `Id<Tag>` instead of pointer. `ctest` enforces the first three.
+Rules for all code under `src/`: no heap (arenas only), no exceptions, no RTTI, plain-data
+types with no constructors or destructors, data referred to by 32-bit index or `Id<Tag>`
+instead of pointer. `ctest` enforces the first four. The full list, with reasons, is in
+[docs/coding-standards.md](../docs/coding-standards.md).

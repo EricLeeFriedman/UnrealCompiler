@@ -92,7 +92,7 @@ TEST(core_helpers) {
     CHECK_EQ(next_pow2(1ull << 40), 1ull << 40);
 
     struct ATag;
-    Id<ATag> none;
+    Id<ATag> none = {};
     Id<ATag> one{1};
     CHECK(!none);
     CHECK(static_cast<bool>(one));

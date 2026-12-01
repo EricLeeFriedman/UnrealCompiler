@@ -42,7 +42,7 @@ TEST(scratch_avoids_conflicting_arenas) {
     CHECK(c.arena == a.arena);
 
     // An unrelated arena is not a conflict.
-    Arena other;
+    Arena other = {};
     REQUIRE(arena_init(&other, {.reserve_size = megabytes(1)}));
     Scratch d = scratch_begin(&other);
     CHECK(d.arena == s0 || d.arena == s1);
@@ -79,31 +79,34 @@ TEST(scratch_avoids_conflicting_arenas) {
 // The pattern the two arenas exist for: a function builds its result in the caller's arena
 // and uses scratch for temporaries, while the caller's arena is itself a scratch arena.
 static Str repeat_string(Arena* out, Str s, u32 times) {
-    ScratchScope scratch(out);
-    CHECK(scratch.arena() != out);
-    char* tmp = push_array<char>(scratch.arena(), s.len * times);
+    Scratch scratch = scratch_begin(out);
+    CHECK(scratch.arena != out);
+    char* tmp = push_array<char>(scratch.arena, s.len * times);
     for (u32 i = 0; i < times; ++i) std::memcpy(tmp + i * s.len, s.data, s.len);
-    return push_str(out, Str{tmp, s.len * times});
+    Str result = push_str(out, Str{tmp, s.len * times});
+    scratch_end(scratch);
+    return result;
 }
 
 TEST(scratch_results_survive_callee_temporaries) {
     REQUIRE(thread_arenas_init({.scratch_reserve_size = megabytes(16)}));
     {
-        ScratchScope outer;
-        u64 outer_pos = outer.arena()->pos;
-        Arena* other = thread_scratch_arena(0) == outer.arena() ? thread_scratch_arena(1) : thread_scratch_arena(0);
+        Scratch outer = scratch_begin();
+        u64 outer_pos = outer.arena->pos;
+        Arena* other = thread_scratch_arena(0) == outer.arena ? thread_scratch_arena(1) : thread_scratch_arena(0);
         u64 other_pos = other->pos;
 
-        Str first = repeat_string(outer.arena(), str_lit("ab"), 3);
-        Str second = repeat_string(outer.arena(), str_lit("xyz"), 1000);
+        Str first = repeat_string(outer.arena, str_lit("ab"), 3);
+        Str second = repeat_string(outer.arena, str_lit("xyz"), 1000);
         CHECK(str_eq(first, str_lit("ababab")));
         CHECK_EQ(second.len, 3000);
         bool ok = true;
         for (u32 i = 0; i < 3000; ++i) ok = ok && second.data[i] == "xyz"[i % 3];
         CHECK(ok);
 
-        CHECK(outer.arena()->pos > outer_pos);  // results are still allocated
-        CHECK_EQ(other->pos, other_pos);        // callee temporaries are gone
+        CHECK(outer.arena->pos > outer_pos);  // results are still allocated
+        CHECK_EQ(other->pos, other_pos);      // callee temporaries are gone
+        scratch_end(outer);
     }
     CHECK_EQ(thread_scratch_arena(0)->pos, 0);
     CHECK_EQ(thread_scratch_arena(1)->pos, 0);
@@ -130,22 +133,24 @@ void thread_body(u32 index, void* user) {
     me->scratch[1] = thread_scratch_arena(1);
 
     // Each thread fills scratch memory with its own values and checks nobody else wrote there.
-    Rng rng(index + 1);
+    Rng rng = {index + 1};
     for (u32 round = 0; round < 200; ++round) {
-        ScratchScope scratch;
+        Scratch scratch = scratch_begin();
         u32 count = static_cast<u32>(rng.range(1, 20000));
-        u64* values = push_array<u64>(scratch.arena(), count);
+        u64* values = push_array<u64>(scratch.arena, count);
         u64 salt = (u64{index} << 32) | round;
         for (u32 i = 0; i < count; ++i) values[i] = salt ^ (u64{i} * 0x9E3779B97F4A7C15ull);
         {
-            ScratchScope nested(scratch.arena());
-            if (nested.arena() == scratch.arena()) ++me->errors;
-            u8* noise = push_array<u8>(nested.arena(), count);
+            Scratch nested = scratch_begin(scratch.arena);
+            if (nested.arena == scratch.arena) ++me->errors;
+            u8* noise = push_array<u8>(nested.arena, count);
             std::memset(noise, static_cast<int>(index), count);
+            scratch_end(nested);
         }
         for (u32 i = 0; i < count; ++i) {
             if (values[i] != (salt ^ (u64{i} * 0x9E3779B97F4A7C15ull))) ++me->errors;
         }
+        scratch_end(scratch);
     }
     if (thread_scratch_arena(0)->pos != 0 || thread_scratch_arena(1)->pos != 0) ++me->errors;
     thread_arenas_shutdown();

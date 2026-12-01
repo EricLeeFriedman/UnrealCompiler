@@ -7,13 +7,13 @@
 namespace uc::ucc {
 
 Exchange exchange(Arena* arena, OsStr endpoint, Bytes request, bool attach_stdio, u32 busy_timeout_ms, Reply* reply) {
-    ClientConn conn;
+    ClientConn conn = {};
     Connect connected = os_connect(endpoint, busy_timeout_ms, &conn);
     if (connected == Connect::NoServer) return Exchange::NoServer;
     if (connected != Connect::Ok) return Exchange::ConnectFailed;
 
     Exchange result = Exchange::IoFailed;
-    ResponseHeader header;
+    ResponseHeader header;  // plain-data-ok: read only after os_client_read has filled all of it
     if (os_client_write(&conn, request, attach_stdio) && os_client_read(&conn, &header, sizeof(header)) &&
         validate_response_header(header)) {
         u64 text_size = header.total_size - sizeof(header);

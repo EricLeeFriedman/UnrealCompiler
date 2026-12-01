@@ -10,8 +10,9 @@
 //     allocated until the arena is reset, which is fine for small lists in a TU or scratch
 //     arena. Pointers to elements are invalidated; indices are not.
 //
-// T must be trivially copyable. Array itself is a plain struct: copying it copies the
-// handle, not the elements, and only one copy may be grown.
+// T must be trivially copyable. Array itself is plain data: all-zero is an unbound array,
+// init binds it to an arena, copying it copies the handle, not the elements, and only one copy
+// may be grown.
 #pragma once
 
 #include "base/arena.h"
@@ -22,10 +23,10 @@ template <class T>
 struct Array {
     static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>);
 
-    T* data = nullptr;
-    u32 count = 0;
-    u32 capacity = 0;
-    Arena* arena = nullptr;
+    T* data;
+    u32 count;
+    u32 capacity;
+    Arena* arena;
 
     // Binds the array to `arena` and optionally allocates room for `initial_capacity`.
     void init(Arena* backing, u32 initial_capacity = 0) {
@@ -123,5 +124,7 @@ struct Array {
         capacity = static_cast<u32>(new_capacity);
     }
 };
+
+UC_ASSERT_PLAIN_DATA(Array<u32>);
 
 }  // namespace uc

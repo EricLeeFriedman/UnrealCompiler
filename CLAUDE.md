@@ -1,0 +1,27 @@
+# UnrealCompiler: instructions for Claude
+
+Read [docs/coding-standards.md](docs/coding-standards.md) before writing C++ here. The rules
+that are easiest to break by habit:
+
+- **No constructors or destructors.** Types are plain structs: no constructors (not even
+  `= default` or `= delete`), no destructors, no default member initializers, no virtuals, no
+  RAII scope guards, no placement new, no `std::atomic` / `std::mutex` / `std::optional`
+  members. Set things up and tear them down with explicit `x_init` / `x_destroy` or
+  `begin` / `end` functions. Do not add a constructor "to be safe"; if you believe one is
+  truly required, the standards page lists the only accepted reasons.
+- **Zero is the default.** A zero-filled struct must be a valid empty value. In options
+  structs, 0 means "use the default".
+- **Initialise every local struct**: `Arena a = {};`, never `Arena a;`.
+- **No redundant work.** Do not zero memory that is already zero, initialise something that is
+  about to be overwritten, or add a defensive step without knowing what it defends against.
+- **No heap.** Memory comes from arenas (`docs/memory.md`). No `new`, `malloc`, std
+  containers, `std::string`, `std::function`, `std::thread`.
+- **No exceptions, no RTTI.**
+- **Shared counters** are plain integers accessed through `base/atomic.h`.
+- **Refer to data by 32-bit index or `Id<Tag>`**, not by pointer.
+
+Put `UC_ASSERT_PLAIN_DATA(T);` after each new type that other code builds on.
+
+Before finishing, build and run `ctest`. It includes `lint.no_heap` and `lint.plain_data`,
+which reject most violations of the above. After changing `src/base`, check that
+`tools/mutation/mutate_base.py` has no stale entries.

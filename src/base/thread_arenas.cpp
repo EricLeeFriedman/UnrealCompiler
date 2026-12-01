@@ -5,17 +5,18 @@ namespace uc {
 namespace {
 struct ThreadArenas {
     Arena scratch[kScratchArenaCount];
-    bool ready = false;
+    bool ready;
 };
-// Constant-initialised and trivially destructible, so the runtime needs no lazy TLS setup.
-constinit thread_local ThreadArenas t_arenas;
+UC_ASSERT_PLAIN_DATA(ThreadArenas);
+// Zero-initialised plain data, so the runtime needs no lazy TLS setup and no thread-exit call.
+constinit thread_local ThreadArenas t_arenas = {};
 }  // namespace
 
 bool thread_arenas_init(const ThreadArenasDesc& desc) {
     UC_CHECK(!t_arenas.ready);
     for (u32 i = 0; i < kScratchArenaCount; ++i) {
-        ArenaDesc arena_desc;
-        arena_desc.reserve_size = desc.scratch_reserve_size;
+        ArenaDesc arena_desc = {};
+        arena_desc.reserve_size = desc.scratch_reserve_size != 0 ? desc.scratch_reserve_size : gigabytes(1);
         arena_desc.commit_chunk = desc.scratch_commit_chunk;
         arena_desc.name = "scratch";
         if (!arena_init(&t_arenas.scratch[i], arena_desc)) {

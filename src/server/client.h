@@ -14,9 +14,10 @@ enum class Exchange {
 };
 
 struct Reply {
-    ResponseHeader header = {};
+    ResponseHeader header;
     Bytes text;
 };
+UC_ASSERT_PLAIN_DATA(Reply);
 
 Exchange exchange(Arena* arena, OsStr endpoint, Bytes request, bool attach_stdio, u32 busy_timeout_ms, Reply* reply);
 

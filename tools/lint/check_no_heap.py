@@ -9,7 +9,7 @@ The compiler's rule is "no general-purpose heap after startup; arenas only". The
 every line, including paths no test reaches. It is a text scan, so it is strict by design:
 comments and string literals are ignored, everything else that matches is a finding.
 
-To allow one line (for example a third-party call inside a HeapAllowScope), end it with
+To allow one line (for example a third-party call between heap_allow_begin/end), end it with
     // heap-ok: <reason>
 Whole files are exempt only via ALLOWED_FILES below.
 """
@@ -74,7 +74,8 @@ BANNED_PATTERNS = [
     (re.compile(r"\b(throw|try|catch|dynamic_cast|typeid)\b"), "uses {0}; exceptions and RTTI are off"),
 ]
 
-# `new` needs care: placement new is allowed ("new (ptr) T"), heap new is not.
+# `new` needs care: placement new ("new (ptr) T") does not touch the heap, so it is not this
+# check's business (check_plain_data.py rejects it); heap new is.
 NEW_EXPRESSION = re.compile(r"\bnew\b")
 PLACEMENT_NEW = re.compile(r"\bnew\s*\(")
 INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
@@ -167,7 +168,7 @@ def check_text(text, relative_path):
             if before.endswith("operator"):
                 findings.append((number, "names operator new; only base/heap_hooks.cpp may"))
             elif not PLACEMENT_NEW.match(code, match.start()):
-                findings.append((number, "uses heap new; allocate from an arena (placement new is allowed)"))
+                findings.append((number, "uses heap new; allocate from an arena"))
     return findings
 
 
@@ -229,7 +230,7 @@ SELF_TEST_GOOD = [
     "void arena_free_list(); int freedom(int); x.free_count = 0;",
     "bool renewed = is_new_line(c); int newline = 0; int brand_new = 1;",
     "char c = 'n'; char q = '\\''; const char* s = \"throw \\\" new\";",
-    "void* p = third_party_alloc();  // heap-ok: vendor API, inside HeapAllowScope",
+    "void* p = third_party_alloc();  // heap-ok: vendor API, inside heap_allow_begin/end",
     "u64 big = 1'000'000; int deleted = 0;",
     "std::atomic<u64> counter; std::memcpy(a, b, n); std::is_trivially_copyable_v<T>",
     "auto s = R\"(new delete malloc( )\";",

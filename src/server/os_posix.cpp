@@ -164,6 +164,7 @@ static bool make_address(const char* path, sockaddr_un* addr) {
 }
 
 Connect os_connect(OsStr endpoint, u32, ClientConn* out) {
+    out->fd = -1;
     sockaddr_un addr;
     if (!make_address(endpoint.ptr, &addr)) return Connect::Failed;
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -249,9 +250,10 @@ void os_client_capture(Arena* arena, int argc, char** argv, ClientInfo* out, Std
 void os_stdio_relay_finish(StdioRelay*) {}
 
 bool os_start_server(Arena*, OsStr server_exe, OsStr endpoint) {
-    // The child inherits this scope. A sanitizer runtime allocates in a forked child.
-    HeapAllowScope allow("fork: the runtime may allocate in the child before exec");
+    // The child inherits the allowance. A sanitizer runtime allocates in a forked child.
+    heap_allow_begin("fork: the runtime may allocate in the child before exec");
     pid_t pid = fork();
+    if (pid != 0) heap_allow_end();  // the parent; the child keeps it until exec or _exit
     if (pid < 0) return false;
     if (pid == 0) {
         // Detach fully: new session, no inherited stdio, reparented to init by the second fork.
@@ -314,11 +316,14 @@ i32 os_run_direct(Arena* arena, OsStr compiler, Bytes args, u32* os_error) {
 Claim os_endpoint_open(Endpoint* endpoint, OsStr name) {
     signal(SIGPIPE, SIG_IGN);
     endpoint->name = name;
+    endpoint->listen_fd = -1;
+    endpoint->wake_fds[0] = -1;
+    endpoint->wake_fds[1] = -1;
     sockaddr_un addr;
     if (!make_address(name.ptr, &addr)) return Claim::Failed;
 
     // A leftover socket file from a dead server refuses connections; a live one accepts.
-    ClientConn probe;
+    ClientConn probe = {};
     Connect state = os_connect(name, 0, &probe);
     if (state == Connect::Ok) {
         os_client_close(&probe);
@@ -359,6 +364,9 @@ void os_endpoint_close(Endpoint* endpoint) {
 
 bool os_worker_init(WorkerIo* io, Endpoint* endpoint, u32) {
     io->endpoint = endpoint;
+    io->fd = -1;
+    io->stdio_fds[0] = -1;
+    io->stdio_fds[1] = -1;
     return true;
 }
 
@@ -436,7 +444,8 @@ void os_disconnect(WorkerIo* io) {
 }
 
 ChildResult os_run_child(WorkerIo* io, Arena* arena, const Request& request) {
-    ChildResult result;
+    ChildResult result = {};
+    result.exit_code = -1;
     const char* compiler = reinterpret_cast<const char*>(request.compiler.data);
     const char* cwd = reinterpret_cast<const char*>(request.cwd.data);
     char** argv = split_nul_separated(arena, request.args, compiler);
@@ -450,7 +459,7 @@ ChildResult os_run_child(WorkerIo* io, Arena* arena, const Request& request) {
     int rc;
     u64 started = os_now_ns();
     {
-        HeapAllowScope allow("posix_spawn file actions allocate in glibc");
+        heap_allow_begin("posix_spawn file actions allocate in glibc");
         posix_spawn_file_actions_t actions;
         posix_spawn_file_actions_init(&actions);
         posix_spawn_file_actions_adddup2(&actions, devnull, 0);
@@ -459,6 +468,7 @@ ChildResult os_run_child(WorkerIo* io, Arena* arena, const Request& request) {
         posix_spawn_file_actions_addchdir_np(&actions, cwd);
         rc = posix_spawn(&pid, compiler, &actions, nullptr, argv, envp);
         posix_spawn_file_actions_destroy(&actions);
+        heap_allow_end();
     }
     if (devnull >= 0) close(devnull);
     close_stdio(io);  // the child holds its own copies; ours must not keep the client's pipes open

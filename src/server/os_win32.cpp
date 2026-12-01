@@ -556,7 +556,8 @@ static bool adopt_client_handle(HANDLE client, u64 value, HANDLE* out) {
 }
 
 ChildResult os_run_child(WorkerIo* io, Arena* arena, const Request& request) {
-    ChildResult result;
+    ChildResult result = {};
+    result.exit_code = -1;
     const RequestHeader& header = request.header;
 
     // The environment block must end with an empty string, or CreateProcessW reads past it.

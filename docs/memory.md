@@ -10,23 +10,28 @@ the C runtime and the OS virtual-memory calls.
 
 | Header | What it gives you |
 |---|---|
-| `base/core.h` | `u8`..`u64`, `UC_CHECK` / `UC_ASSERT` / `UC_FATAL`, `Id<Tag>`, `Str`, `Slice<T>` |
+| `base/core.h` | `u8`..`u64`, `UC_CHECK` / `UC_ASSERT` / `UC_FATAL`, `UC_ASSERT_PLAIN_DATA`, `Id<Tag>`, `Str`, `Slice<T>` |
+| `base/atomic.h` | `atomic_load` / `atomic_store` / `atomic_add` and friends on plain integer fields |
 | `base/os.h` | reserve / commit / decommit / release, syscall counters, heap-free `os_write` |
-| `base/arena.h` | `Arena`, `arena_push`, `push_array<T>`, reset, `Temp` / `TempScope`, `arena_trim` |
-| `base/thread_arenas.h` | two scratch arenas per thread, `ScratchScope` |
+| `base/arena.h` | `Arena`, `arena_push`, `push_array<T>`, reset, `temp_begin` / `temp_end`, `arena_trim` |
+| `base/thread_arenas.h` | two scratch arenas per thread, `scratch_begin` / `scratch_end` |
 | `base/array.h` | `Array<T>`: growable, arena-backed, 32-bit indices |
 | `base/hash.h` | `hash_bytes`, `hash_u64` |
 | `base/hash_index.h` | `HashIndex`: hash set of ids for interning (keys live in your table) |
 | `base/hash_map.h` | `HashMap<K, V>` keyed by `u32`, `u64` or `Id<Tag>` |
 | `base/string_table.h` | `StringTable`: strings to dense `StrId`s |
-| `base/heap_guard.h` | `heap_seal()`, `HeapAllowScope`, allocation counters |
+| `base/heap_guard.h` | `heap_seal()`, `heap_allow_begin` / `heap_allow_end`, allocation counters |
 
 Each header starts with a comment that states its contract. This page is the overview.
+
+Every type here is plain data: no constructors, no destructors, valid when zero-filled, set up
+and torn down by explicit functions. Declare one as `Arena a = {};`, never `Arena a;`. The
+rule and the reasons are in [coding-standards.md](coding-standards.md).
 
 ## Arenas
 
 ```cpp
-uc::Arena tu;
+uc::Arena tu = {};
 uc::arena_init(&tu, {.reserve_size = uc::gigabytes(8), .name = "tu"});  // startup: one syscall
 
 Token* tokens = uc::push_array<Token>(&tu, count);   // a pointer bump
@@ -54,7 +59,7 @@ The plan's arena lifetimes map onto this directly:
 | Server | the process | never |
 | Snapshot | the snapshot store | destroyed when its inputs change |
 | TU | one worker | `arena_reset` after each compile |
-| Scratch | one thread (`thread_arenas`) | automatically, at the end of each `ScratchScope` |
+| Scratch | one thread (`thread_arenas`) | by `scratch_end`, which pairs with each `scratch_begin` |
 | Output | one worker | after the object file is written |
 
 ### Scratch memory
@@ -64,10 +69,12 @@ before it exits. After that:
 
 ```cpp
 Str join(Arena* out, Str a, Str b) {
-    ScratchScope scratch(out);   // pass the arena your result goes into
-    char* tmp = push_array<char>(scratch.arena(), a.len + b.len);
+    Scratch scratch = scratch_begin(out);   // pass the arena your result goes into
+    char* tmp = push_array<char>(scratch.arena, a.len + b.len);
     ...
-    return push_str(out, Str{tmp, a.len + b.len});
+    Str joined = push_str(out, Str{tmp, a.len + b.len});
+    scratch_end(scratch);                   // on every path out: nothing does it for you
+    return joined;
 }
 ```
 
@@ -114,7 +121,7 @@ Three independent checks, all part of `ctest`:
 1. **Runtime guard** (`base/heap_guard.h`). Executables link the `uc_heap_guard` object
    library, which replaces `operator new` in all its forms and observes `malloc`. After
    `heap_seal()`, an allocation on any thread prints its size and aborts.
-   `HeapAllowScope` is the per-thread escape hatch for calls into code we do not own (process
+   `heap_allow_begin` / `heap_allow_end` is the per-thread escape hatch for calls into code we do not own (process
    spawning for the clang-cl fallback, the temporary LLVM stage).
    The test runner seals the heap around every test, so the whole suite fails if any code path
    it exercises allocates. `steady_state_makes_no_heap_allocations_and_no_memory_syscalls`
@@ -126,6 +133,9 @@ Three independent checks, all part of `ctest`:
 3. **Symbol check** (`tools/lint/check_no_heap_symbols.py`). Runs `nm` over `uc_base` and
    fails if any object has an undefined reference to malloc, free or operator new/delete. This
    catches allocations that come from templates, macros or compiler-generated calls.
+
+A fourth check, `tools/lint/check_plain_data.py`, enforces the plain-data rule over `src/` and
+`tests/` (see [coding-standards.md](coding-standards.md)).
 
 Coverage of the runtime guard by platform:
 
@@ -187,7 +197,7 @@ than on every `ctest`. A surviving mutant means a missing test: add the test, no
 
 ## Adding code that needs memory
 
-- Take an `Arena*` for results. Use `ScratchScope` for temporaries.
+- Take an `Arena*` for results. Use `scratch_begin` / `scratch_end` for temporaries.
 - Pick a reservation size that is a real upper bound, and let exhaustion be the error path.
 - Do not add a general-purpose allocator, free lists that outlive a reset, or a container with
   a destructor. If something seems to need one, it probably wants its own arena.

@@ -17,9 +17,12 @@ struct Config {
     Bytes real_compiler;  // required: the compiler to pass through to
     Bytes server;         // server executable to start when none is listening
     Bytes endpoint;       // pipe name; empty selects the per-user default
-    u32 start_timeout_ms = 5000;
-    u32 error_line = 0;   // first malformed line (1-based), 0 if none
+    u32 start_timeout_ms; // parse_config fills in kDefaultStartTimeoutMs when the file has none
+    u32 error_line;       // first malformed line (1-based), 0 if none
 };
+UC_ASSERT_PLAIN_DATA(Config);
+
+constexpr u32 kDefaultStartTimeoutMs = 5000;
 
 // Unknown keys are ignored so newer files work with older shims.
 Config parse_config(Bytes text);

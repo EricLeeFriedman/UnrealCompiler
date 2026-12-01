@@ -4,7 +4,7 @@
 // position moves up. Allocation is a pointer bump; freeing is moving the position back.
 // Nothing is ever freed one object at a time.
 //
-//   uc::Arena tu;
+//   uc::Arena tu = {};
 //   uc::arena_init(&tu, {.reserve_size = uc::gigabytes(8), .name = "tu"});
 //   Token* tokens = uc::push_array<Token>(&tu, n);
 //   ...
@@ -39,32 +39,33 @@ namespace uc {
 struct ArenaDesc {
     // Address space to reserve; the arena can never hold more than this. Rounded up to a
     // multiple of commit_chunk. Required.
-    u64 reserve_size = 0;
+    u64 reserve_size;
     // Commit step. Rounded up to a page multiple. 0 picks the default (64 KiB).
-    u64 commit_chunk = 0;
+    u64 commit_chunk;
     // For error messages. Must outlive the arena (use a string literal).
-    const char* name = nullptr;
+    const char* name;
 };
+UC_ASSERT_PLAIN_DATA(ArenaDesc);
 
+// All-zero is "not initialised". The struct owns its reservation, so there must be exactly one
+// live copy: pass Arena* around, and never copy an initialised Arena by value.
 struct Arena {
-    u8* base = nullptr;
-    u64 pos = 0;           // bytes in use: [base, base+pos)
-    u64 committed = 0;     // bytes backed by memory: [base, base+committed)
-    u64 reserved = 0;      // bytes of address space
-    u64 commit_chunk = 0;
-    u64 peak = 0;          // high-water mark of pos, updated on reset (see arena_peak)
-    const char* name = nullptr;
-
-    constexpr Arena() = default;
-    Arena(const Arena&) = delete;
-    Arena& operator=(const Arena&) = delete;
+    u8* base;
+    u64 pos;           // bytes in use: [base, base+pos)
+    u64 committed;     // bytes backed by memory: [base, base+committed)
+    u64 reserved;      // bytes of address space
+    u64 commit_chunk;
+    u64 peak;          // high-water mark of pos, updated on reset (see arena_peak)
+    const char* name;
 };
+UC_ASSERT_PLAIN_DATA(Arena);
 
 // Reserves the address range. Returns false if the OS refuses the reservation. The arena must
-// be zero/default-initialised or destroyed. Call once at startup: this is a system call.
+// be all-zero (`Arena a = {};`, zeroed memory, or after arena_destroy). Call once at startup:
+// this is a system call.
 bool arena_init(Arena* arena, const ArenaDesc& desc);
 
-// Releases the whole range and returns the struct to its default state.
+// Releases the whole range and returns the struct to all-zero.
 void arena_destroy(Arena* arena);
 
 namespace detail {
@@ -145,22 +146,20 @@ void arena_trim(Arena* arena, u64 keep_committed = 0);
 
 // ---- temporary scopes ------------------------------------------------------------------------
 
-// A saved position. temp_end frees everything pushed since temp_begin. Scopes on one arena
-// must end in reverse order of beginning.
+// A saved position. temp_end frees everything pushed since temp_begin. Pairs on one arena
+// must end in reverse order of beginning, and every exit from the function must pass temp_end:
+// there is no destructor to do it.
+//
+//   Temp temp = temp_begin(arena);
+//   ...
+//   temp_end(temp);
 struct Temp {
-    Arena* arena = nullptr;
-    u64 pos = 0;
+    Arena* arena;
+    u64 pos;
 };
+UC_ASSERT_PLAIN_DATA(Temp);
 
 inline Temp temp_begin(Arena* arena) { return Temp{arena, arena->pos}; }
 inline void temp_end(Temp temp) { arena_reset_to(temp.arena, temp.pos); }
-
-struct TempScope {
-    Temp temp;
-    explicit TempScope(Arena* arena) : temp(temp_begin(arena)) {}
-    ~TempScope() { temp_end(temp); }
-    TempScope(const TempScope&) = delete;
-    TempScope& operator=(const TempScope&) = delete;
-};
 
 }  // namespace uc

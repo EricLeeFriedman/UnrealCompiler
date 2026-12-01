@@ -29,7 +29,8 @@ static bool parse_u32(Bytes value, u32* out) {
 }
 
 Config parse_config(Bytes text) {
-    Config cfg;
+    Config cfg = {};
+    cfg.start_timeout_ms = kDefaultStartTimeoutMs;
     const u8* at = text.data;
     const u8* end = text.data + text.size;
     if (text.size >= 3 && at[0] == 0xEF && at[1] == 0xBB && at[2] == 0xBF) at += 3;  // UTF-8 BOM

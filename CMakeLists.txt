@@ -36,11 +36,18 @@ if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     target_compile_options(uc_build_flags INTERFACE /W4 /permissive- /utf-8 /GR- /EHs-c- /wd4577)
     target_compile_definitions(uc_build_flags INTERFACE
         _HAS_EXCEPTIONS=0 NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        # clang-cl: see the note on the same flag below.
+        target_compile_options(uc_build_flags INTERFACE -Wno-missing-field-initializers)
+    endif()
     if(UC_WARNINGS_AS_ERRORS)
         target_compile_options(uc_build_flags INTERFACE /WX)
     endif()
 else()
-    target_compile_options(uc_build_flags INTERFACE -Wall -Wextra -fno-exceptions -fno-rtti)
+    # -Wno-missing-field-initializers: types are plain data whose zero value is the default, so
+    # `{.reserve_size = n}` leaving the other fields zero is the intended way to fill one in.
+    target_compile_options(uc_build_flags INTERFACE
+        -Wall -Wextra -Wno-missing-field-initializers -fno-exceptions -fno-rtti)
     if(UC_WARNINGS_AS_ERRORS)
         target_compile_options(uc_build_flags INTERFACE -Werror)
     endif()

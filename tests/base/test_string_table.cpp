@@ -24,7 +24,7 @@ u32 make_name(char* out, u32 i) {
 }  // namespace
 
 TEST(strtab_empty_string_is_id_zero) {
-    StringTable table;
+    StringTable table = {};
     REQUIRE(strtab_init(&table));
     CHECK_EQ(strtab_count(&table), 1);
     CHECK_EQ(strtab_intern(&table, Str{}).value, 0);
@@ -43,7 +43,7 @@ TEST(strtab_empty_string_is_id_zero) {
 }
 
 TEST(strtab_interning_gives_one_dense_id_per_distinct_string) {
-    StringTable table;
+    StringTable table = {};
     REQUIRE(strtab_init(&table));
     StrId a = strtab_intern(&table, str_lit("TArray"));
     StrId b = strtab_intern(&table, str_lit("FString"));
@@ -73,7 +73,7 @@ TEST(strtab_interning_gives_one_dense_id_per_distinct_string) {
 }
 
 TEST(strtab_keeps_its_own_copy) {
-    StringTable table;
+    StringTable table = {};
     REQUIRE(strtab_init(&table));
     char buffer[] = "Mutable";
     StrId id = strtab_intern(&table, str_from_cstr(buffer));
@@ -91,7 +91,7 @@ TEST(strtab_keeps_its_own_copy) {
 }
 
 TEST(strtab_find_does_not_insert) {
-    StringTable table;
+    StringTable table = {};
     REQUIRE(strtab_init(&table));
     StrId out{77};
     CHECK(!strtab_find(&table, str_lit("missing"), &out));
@@ -109,13 +109,13 @@ TEST(strtab_find_does_not_insert) {
 }
 
 TEST(strtab_all_byte_values_and_long_strings) {
-    StringTable table;
+    StringTable table = {};
     REQUIRE(strtab_init(&table));
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
 
     // Every single byte value is its own string.
-    StrId singles[256];
+    StrId singles[256] = {};
     for (u32 b = 0; b < 256; ++b) {
         char ch = static_cast<char>(b);
         singles[b] = strtab_intern(&table, Str{&ch, 1});
@@ -130,7 +130,7 @@ TEST(strtab_all_byte_values_and_long_strings) {
     // Strings from 0 to 4 MiB, differing only in the last byte or only in length.
     u64 big_len = megabytes(4);
     char* big = push_array<char>(&arena, big_len);
-    Rng rng(21);
+    Rng rng = {21};
     for (u64 i = 0; i < big_len; ++i) big[i] = static_cast<char>(rng.next());
     StrId full = strtab_intern(&table, Str{big, big_len});
     StrId shorter = strtab_intern(&table, Str{big, big_len - 1});
@@ -150,7 +150,7 @@ TEST(strtab_all_byte_values_and_long_strings) {
 
 TEST(strtab_one_million_strings_round_trip) {
     constexpr u32 kCount = 1000000;
-    StringTable table;
+    StringTable table = {};
     REQUIRE(strtab_init(&table));
     char name[64];
 
@@ -175,7 +175,7 @@ TEST(strtab_one_million_strings_round_trip) {
         u32 len = make_name(name, i);
         Str s{name, len};
         StrId id = strtab_intern(&table, s);
-        StrId found;
+        StrId found = {};
         Str stored = strtab_get(&table, StrId{i + 2});
         wrong += id.value != i + 2;
         wrong += !strtab_find(&table, s, &found) || found != id;
@@ -201,7 +201,7 @@ TEST(strtab_one_million_strings_round_trip) {
 // result rests entirely on the byte comparison. This is what a real hash collision looks like.
 TEST(strtab_is_correct_when_every_hash_collides) {
     constexpr u64 kSameHash = 0x1234567800000000ull;
-    StringTable table;
+    StringTable table = {};
     REQUIRE(strtab_init(&table));
     // Pairs chosen to defeat a sloppy comparison: prefixes of each other, same length with only
     // the first, last or middle byte different, and differences after an embedded NUL.
@@ -215,9 +215,9 @@ TEST(strtab_is_correct_when_every_hash_collides) {
         str_lit("Identifier_with_a_long_shared_prefix_1"),
     };
     constexpr u32 kCases = sizeof(cases) / sizeof(cases[0]);
-    StrId ids[kCases];
+    StrId ids[kCases] = {};
     for (u32 i = 0; i < kCases; ++i) {
-        StrId unused;
+        StrId unused = {};
         CHECK(!strtab_find_hashed(&table, cases[i], kSameHash, &unused));  // not there yet
         ids[i] = strtab_intern_hashed(&table, cases[i], kSameHash);
         CHECK_EQ(ids[i].value, i + 1);  // each one is new
@@ -225,7 +225,7 @@ TEST(strtab_is_correct_when_every_hash_collides) {
     CHECK_EQ(strtab_count(&table), kCases + 1);
     for (u32 i = 0; i < kCases; ++i) {
         CHECK(strtab_intern_hashed(&table, cases[i], kSameHash) == ids[i]);  // and found again
-        StrId found;
+        StrId found = {};
         CHECK(strtab_find_hashed(&table, cases[i], kSameHash, &found) && found == ids[i]);
         CHECK(str_eq(strtab_get(&table, ids[i]), cases[i]));
     }
@@ -236,12 +236,12 @@ TEST(strtab_is_correct_when_every_hash_collides) {
 }
 
 TEST(strtab_hashed_forms_agree_with_plain_forms) {
-    StringTable table;
+    StringTable table = {};
     REQUIRE(strtab_init(&table));
     Str s = str_lit("UObject");
     StrId a = strtab_intern(&table, s);
     CHECK(strtab_intern_hashed(&table, s, hash_str(s)) == a);
-    StrId found;
+    StrId found = {};
     CHECK(strtab_find_hashed(&table, s, hash_str(s), &found) && found == a);
     StrId b = strtab_intern_hashed(&table, str_lit("AActor"), hash_str(str_lit("AActor")));
     CHECK(strtab_find(&table, str_lit("AActor"), &found) && found == b);
@@ -251,7 +251,7 @@ TEST(strtab_hashed_forms_agree_with_plain_forms) {
 }
 
 TEST(strtab_reset_forgets_strings_and_reuses_memory) {
-    StringTable table;
+    StringTable table = {};
     REQUIRE(strtab_init(&table));
     char name[64];
     for (u32 i = 0; i < 50000; ++i) strtab_intern(&table, Str{name, make_name(name, i)});
@@ -271,8 +271,8 @@ TEST(strtab_reset_forgets_strings_and_reuses_memory) {
 }
 
 TEST(strtab_small_reservations_fail_loudly) {
-    StringTable table;
-    StringTableDesc desc;
+    StringTable table = {};
+    StringTableDesc desc = {};
     desc.bytes_reserve_size = kilobytes(64);
     desc.commit_chunk = kilobytes(64);
     REQUIRE(strtab_init(&table, desc));

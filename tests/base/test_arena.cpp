@@ -41,7 +41,7 @@ void check_invariants(const Arena* arena) {
 }  // namespace
 
 TEST(arena_init_rounds_sizes_and_starts_empty) {
-    Arena arena;
+    Arena arena = {};
     OsMemStats before = os_mem_stats();
     REQUIRE(arena_init(&arena, {.reserve_size = 100000, .commit_chunk = 5000, .name = "t"}));
     OsMemStats after = os_mem_stats();
@@ -70,7 +70,7 @@ TEST(arena_init_rounds_sizes_and_starts_empty) {
 }
 
 TEST(arena_init_fails_cleanly_when_reservation_is_impossible) {
-    Arena arena;
+    Arena arena = {};
     // More address space than x64 has (2^47 user bytes); the OS must refuse.
     CHECK(!arena_init(&arena, {.reserve_size = 1ull << 60}));
     CHECK(arena.base == nullptr);
@@ -81,9 +81,9 @@ TEST(arena_init_fails_cleanly_when_reservation_is_impossible) {
 }
 
 TEST(arena_push_respects_every_alignment) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(64)}));
-    Rng rng(1);
+    Rng rng = {1};
     for (u32 round = 0; round < 2000; ++round) {
         u64 align = 1ull << rng.below(13);  // 1 .. 4096
         u64 size = rng.below(300);
@@ -100,7 +100,7 @@ TEST(arena_push_respects_every_alignment) {
 }
 
 TEST(arena_allocations_never_overlap) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(256), .commit_chunk = kilobytes(16)}));
 
     constexpr u32 kCount = 20000;
@@ -109,11 +109,11 @@ TEST(arena_allocations_never_overlap) {
         u32 size;
     };
     // The bookkeeping lives in a second arena so it cannot mask a bug in the first.
-    Arena meta;
+    Arena meta = {};
     REQUIRE(arena_init(&meta, {.reserve_size = megabytes(16)}));
     Block* blocks = push_array<Block>(&meta, kCount);
 
-    Rng rng(2);
+    Rng rng = {2};
     for (u32 i = 0; i < kCount; ++i) {
         u32 size = static_cast<u32>(rng.below(64) == 0 ? rng.below(100000) : rng.below(256));
         u64 align = 1ull << rng.below(7);
@@ -135,7 +135,7 @@ TEST(arena_allocations_never_overlap) {
 }
 
 TEST(arena_commits_lazily_in_chunks) {
-    Arena arena;
+    Arena arena = {};
     u64 chunk = os_page_size() * 4;
     REQUIRE(arena_init(&arena, {.reserve_size = chunk * 16, .commit_chunk = chunk}));
 
@@ -163,7 +163,7 @@ TEST(arena_commits_lazily_in_chunks) {
 }
 
 TEST(arena_exhaustion_is_exact_and_leaves_state_intact) {
-    Arena arena;
+    Arena arena = {};
     u64 chunk = os_page_size();
     REQUIRE(arena_init(&arena, {.reserve_size = chunk * 3, .commit_chunk = chunk, .name = "tiny"}));
     REQUIRE(arena.reserved == chunk * 3);
@@ -197,7 +197,7 @@ TEST(arena_exhaustion_is_exact_and_leaves_state_intact) {
 }
 
 TEST(arena_rejects_sizes_that_overflow) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(1)}));
     arena_push(&arena, 100, 1);
     u64 pos = arena.pos;
@@ -213,7 +213,7 @@ TEST(arena_rejects_sizes_that_overflow) {
 }
 
 TEST(arena_zero_forms_return_zeroed_memory_after_reuse) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(4)}));
     u8* dirty = static_cast<u8*>(arena_push(&arena, 100000, 1));
     std::memset(dirty, 0xEE, 100000);
@@ -242,7 +242,7 @@ TEST(arena_zero_forms_return_zeroed_memory_after_reuse) {
 
 #if UC_DEBUG && !UC_ASAN
 TEST(arena_debug_builds_poison_fresh_and_freed_memory) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(1)}));
     u8* p = static_cast<u8*>(arena_push(&arena, 64, 1));
     for (u32 i = 0; i < 64; ++i) CHECK_EQ(p[i], 0xCD);
@@ -254,7 +254,7 @@ TEST(arena_debug_builds_poison_fresh_and_freed_memory) {
 #endif
 
 TEST(arena_reset_to_keeps_data_below_the_mark) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(8)}));
     void* a = arena_push(&arena, 1000, 8);
     fill(&arena, a, 1000, 1);
@@ -278,26 +278,28 @@ TEST(arena_reset_to_keeps_data_below_the_mark) {
     arena_destroy(&arena);
 }
 
-TEST(arena_temp_scopes_nest) {
-    Arena arena;
+TEST(arena_temps_nest) {
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(8)}));
     void* base = arena_push(&arena, 64, 8);
     fill(&arena, base, 64, 7);
     u64 p0 = arena.pos;
     {
-        TempScope outer(&arena);
+        Temp outer = temp_begin(&arena);
         arena_push(&arena, 1000, 1);
         u64 p1 = arena.pos;
         {
-            TempScope inner(&arena);
+            Temp inner = temp_begin(&arena);
             arena_push(&arena, 100000, 1);
             CHECK(arena.pos > p1);
+            temp_end(inner);
         }
         CHECK_EQ(arena.pos, p1);
         Temp manual = temp_begin(&arena);
         arena_push(&arena, 10, 1);
         temp_end(manual);
         CHECK_EQ(arena.pos, p1);
+        temp_end(outer);
     }
     CHECK_EQ(arena.pos, p0);
     CHECK(verify(&arena, base, 64, 7));
@@ -305,7 +307,7 @@ TEST(arena_temp_scopes_nest) {
 }
 
 TEST(arena_reset_reuses_committed_memory_without_syscalls) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(64)}));
     // Warm up: the first pass commits.
     for (u32 i = 0; i < 1000; ++i) arena_push(&arena, 4096, 16);
@@ -329,7 +331,7 @@ TEST(arena_reset_reuses_committed_memory_without_syscalls) {
 }
 
 TEST(arena_trim_returns_memory_and_arena_stays_usable) {
-    Arena arena;
+    Arena arena = {};
     u64 chunk = kilobytes(64);
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(64), .commit_chunk = chunk}));
     void* keep = arena_push(&arena, 1000, 1);
@@ -367,7 +369,7 @@ TEST(arena_trim_returns_memory_and_arena_stays_usable) {
 }
 
 TEST(arena_push_str_copies_and_terminates) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(1)}));
     char source[] = "hello";
     Str copy = push_str(&arena, str_from_cstr(source));
@@ -394,15 +396,15 @@ TEST(arena_model_based_random_operations) {
         u32 tag;
         u64 pos_before;  // arena position before this block was pushed
     };
-    Arena meta;
+    Arena meta = {};
     REQUIRE(arena_init(&meta, {.reserve_size = megabytes(4)}));
     Block* live = push_array<Block>(&meta, kMaxLive);
 
     for (u64 seed = 1; seed <= 6; ++seed) {
-        Arena arena;
+        Arena arena = {};
         u64 chunk = os_page_size() << (seed % 3);
         REQUIRE(arena_init(&arena, {.reserve_size = megabytes(32), .commit_chunk = chunk}));
-        Rng rng(seed * 7919);
+        Rng rng = {seed * 7919};
         u32 live_count = 0;
         u32 next_tag = 1;
         u64 max_pos = 0;

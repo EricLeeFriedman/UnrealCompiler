@@ -34,9 +34,10 @@ enum class Status : u16 {
 };
 
 struct Bytes {
-    const u8* data = nullptr;
-    u64 size = 0;
+    const u8* data;
+    u64 size;
 };
+UC_ASSERT_PLAIN_DATA(Bytes);
 
 // The first 16 bytes of both headers (magic, version, kind/status, total_size) never change
 // between protocol versions, so a version mismatch can always be reported.
@@ -57,6 +58,7 @@ struct RequestHeader {
     u32 priority_class;  // Windows priority class of the shim, so the compiler runs at UBT's priority
 };
 static_assert(sizeof(RequestHeader) == 64);
+UC_ASSERT_PLAIN_DATA(RequestHeader);
 
 struct ResponseHeader {
     u32 magic;
@@ -70,24 +72,28 @@ struct ResponseHeader {
     u64 child_ns;    // process creation -> exit, within server_ns
 };
 static_assert(sizeof(ResponseHeader) == 40);
+UC_ASSERT_PLAIN_DATA(ResponseHeader);
 
+// `kind` and `char_size` have no usable zero value: set both.
 struct RequestFields {
-    RequestKind kind = RequestKind::Ping;
-    u32 char_size = 1;
+    RequestKind kind;
+    u32 char_size;
     Bytes compiler;  // path of the real compiler
     Bytes cwd;
     Bytes args;      // Windows: raw command-line tail. POSIX: NUL-separated argument list.
     Bytes env;       // Windows: environment block (double-NUL terminated). POSIX: NUL-separated K=V list.
-    u64 stdout_handle = 0;
-    u64 stderr_handle = 0;
-    u32 client_pid = 0;
-    u32 priority_class = 0;
+    u64 stdout_handle;
+    u64 stderr_handle;
+    u32 client_pid;
+    u32 priority_class;
 };
+UC_ASSERT_PLAIN_DATA(RequestFields);
 
 struct Request {
     RequestHeader header;
     Bytes compiler, cwd, args, env;
 };
+UC_ASSERT_PLAIN_DATA(Request);
 
 u64 hash_bytes(Bytes bytes);
 

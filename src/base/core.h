@@ -4,6 +4,10 @@
 //   - no malloc/new/std containers; memory comes from uc::Arena (base/arena.h)
 //   - no exceptions, no RTTI
 //   - refer to data by 32-bit index or uc::Id<Tag>, not by pointer, so tables stay relocatable
+//   - types are plain data: no constructors, destructors, default member initializers or
+//     virtuals. All-zero is the valid empty state; declare locals as `T x = {};` and set things
+//     up and tear them down with explicit init/destroy functions (see docs/coding-standards.md,
+//     enforced by tools/lint/check_plain_data.py and UC_ASSERT_PLAIN_DATA)
 #pragma once
 
 #include <cstddef>
@@ -77,6 +81,18 @@ u32 format_u64(char* out, u64 value);
 #  define UC_ASSERT(cond) ((void)sizeof(!(cond)))
 #endif
 
+// ---- plain data -----------------------------------------------------------------------------
+
+// States, and makes the compiler check, that T has no constructor, destructor, default member
+// initializer, virtual or user-written copy: zero-filled bytes are a live T, memcpy copies it,
+// and dropping it needs no call. Put one after every type other code builds on.
+#define UC_ASSERT_PLAIN_DATA(...)                                                         \
+    static_assert(std::is_trivially_default_constructible_v<__VA_ARGS__>,                \
+                  #__VA_ARGS__ " must have no constructor and no default member initializers"); \
+    static_assert(std::is_trivially_destructible_v<__VA_ARGS__>,                         \
+                  #__VA_ARGS__ " must have no destructor");                              \
+    static_assert(std::is_trivially_copyable_v<__VA_ARGS__>, #__VA_ARGS__ " must be copyable with memcpy")
+
 // ---- small helpers --------------------------------------------------------------------------
 
 constexpr bool is_pow2(u64 x) { return x != 0 && (x & (x - 1)) == 0; }
@@ -101,7 +117,7 @@ constexpr u64 next_pow2(u64 x) {
 // zero-filled memory holds no dangling handles; tables keep element 0 as a sentinel.
 template <class Tag>
 struct Id {
-    u32 value = 0;
+    u32 value;
     constexpr explicit operator bool() const { return value != 0; }
     friend constexpr bool operator==(Id a, Id b) { return a.value == b.value; }
     friend constexpr bool operator!=(Id a, Id b) { return a.value != b.value; }
@@ -111,9 +127,10 @@ struct Id {
 
 // A byte string view. Not NUL-terminated unless the producer says so.
 struct Str {
-    const char* data = nullptr;
-    u64 len = 0;
+    const char* data;
+    u64 len;
 };
+UC_ASSERT_PLAIN_DATA(Str);
 
 template <usize N>
 constexpr Str str_lit(const char (&literal)[N]) { return Str{literal, N - 1}; }
@@ -126,8 +143,8 @@ inline bool str_eq(Str a, Str b) {
 
 template <class T>
 struct Slice {
-    T* data = nullptr;
-    u64 count = 0;
+    T* data;
+    u64 count;
 
     T& operator[](u64 i) const {
         UC_ASSERT(i < count);

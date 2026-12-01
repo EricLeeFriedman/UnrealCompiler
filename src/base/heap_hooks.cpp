@@ -187,11 +187,12 @@ static int __cdecl crt_alloc_hook(int alloc_type, void*, std::size_t size, int b
     return 1;  // let the allocation proceed
 }
 
-namespace {
-struct InstallCrtHook {
-    InstallCrtHook() { _CrtSetAllocHook(crt_alloc_hook); }
-};
-const InstallCrtHook g_install_crt_hook;
-}  // namespace
+// Installed by a dynamic initializer: this object library has to arm itself in every executable
+// that links it, before main and without a call from it.
+static int install_crt_hook() {
+    _CrtSetAllocHook(crt_alloc_hook);
+    return 1;
+}
+[[maybe_unused]] static const int g_crt_hook_installed = install_crt_hook();
 
 #endif

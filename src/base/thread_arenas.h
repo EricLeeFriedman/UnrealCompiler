@@ -6,11 +6,13 @@
 // handed an arena:
 //
 //   Str join(Arena* out, Str a, Str b) {
-//       ScratchScope scratch(out);          // `out` is where the result goes: must not be reused
-//       char* tmp = push_array<char>(scratch.arena(), a.len + b.len);
+//       Scratch scratch = scratch_begin(out);   // `out` is where the result goes: must not be reused
+//       char* tmp = push_array<char>(scratch.arena, a.len + b.len);
 //       ...
-//       return push_str(out, Str{tmp, a.len + b.len});
-//   }                                       // scratch memory is released here
+//       Str joined = push_str(out, Str{tmp, a.len + b.len});
+//       scratch_end(scratch);                   // releases the temporaries; required on every exit
+//       return joined;
+//   }
 //
 // There are two scratch arenas per thread. The "conflict" argument exists because a caller may
 // itself pass a scratch arena as `out`; taking the other one keeps the callee's temporaries from
@@ -22,9 +24,10 @@
 namespace uc {
 
 struct ThreadArenasDesc {
-    u64 scratch_reserve_size = gigabytes(1);  // per scratch arena, address space only
-    u64 scratch_commit_chunk = 0;             // 0 = Arena default
+    u64 scratch_reserve_size;  // per scratch arena, address space only. 0 = 1 GiB
+    u64 scratch_commit_chunk;  // 0 = Arena default
 };
+UC_ASSERT_PLAIN_DATA(ThreadArenasDesc);
 
 inline constexpr u32 kScratchArenaCount = 2;
 
@@ -40,9 +43,10 @@ bool thread_arenas_ready();
 Arena* thread_scratch_arena(u32 index);
 
 struct Scratch {
-    Arena* arena = nullptr;
-    u64 pos = 0;
+    Arena* arena;
+    u64 pos;
 };
+UC_ASSERT_PLAIN_DATA(Scratch);
 
 // Returns one of this thread's scratch arenas that is not in `conflicts`, with its position
 // saved. Fatal if thread_arenas_init was not called on this thread or if every scratch arena
@@ -54,15 +58,5 @@ inline Scratch scratch_begin(const Arena* conflict = nullptr) {
 }
 
 inline void scratch_end(Scratch scratch) { arena_reset_to(scratch.arena, scratch.pos); }
-
-struct ScratchScope {
-    Scratch scratch;
-    explicit ScratchScope(const Arena* conflict = nullptr) : scratch(scratch_begin(conflict)) {}
-    ScratchScope(const Arena* const* conflicts, u32 count) : scratch(scratch_begin(conflicts, count)) {}
-    ~ScratchScope() { scratch_end(scratch); }
-    ScratchScope(const ScratchScope&) = delete;
-    ScratchScope& operator=(const ScratchScope&) = delete;
-    Arena* arena() const { return scratch.arena; }
-};
 
 }  // namespace uc

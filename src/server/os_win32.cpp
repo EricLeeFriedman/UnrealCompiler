@@ -7,7 +7,6 @@
 
 #include "server/os.h"
 
-#include <cstdio>
 #include <cstring>
 
 namespace uc::ucc {
@@ -96,11 +95,20 @@ OsStr os_default_endpoint(Arena* arena) {
         bool keep = (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'-';
         if (!keep) user[i] = L'_';
     }
-    wchar_t* out = push_array<wchar_t>(arena, 128);
-    int len = swprintf(out, 128, L"\\\\.\\pipe\\ucc-v%u-%ls", static_cast<unsigned>(kProtocolVersion), user);
-    if (len < 0) len = 0;
+    static const wchar_t kPrefix[] = L"\\\\.\\pipe\\ucc-v";
+    const u32 prefix_len = static_cast<u32>(sizeof(kPrefix) / sizeof(wchar_t)) - 1;
+    wchar_t* out = push_array<wchar_t>(arena, prefix_len + 8 + n + 2);
+    u32 len = 0;
+    for (u32 i = 0; i < prefix_len; ++i) out[len++] = kPrefix[i];
+    wchar_t digits[8];
+    u32 digit_count = 0;
+    for (u32 v = kProtocolVersion; v || digit_count == 0; v /= 10)
+        digits[digit_count++] = static_cast<wchar_t>(L'0' + v % 10);
+    while (digit_count) out[len++] = digits[--digit_count];
+    out[len++] = L'-';
+    for (DWORD i = 0; i < n; ++i) out[len++] = user[i];
     out[len] = 0;
-    return {out, static_cast<u32>(len)};
+    return {out, len};
 }
 
 OsStr os_exe_dir(Arena* arena) {

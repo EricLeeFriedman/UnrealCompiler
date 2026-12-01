@@ -49,6 +49,16 @@ TEST(os_reserve_commit_decommit_release) {
     CHECK_EQ(after.release_calls - before.release_calls, 1);
 }
 
+TEST(os_commit_reports_failure) {
+    // Committing a range that is not reserved must fail and say so; the arena turns that into
+    // a null from arena_try_push instead of handing out unusable memory.
+    u64 size = os_page_size() * 16;
+    void* p = os_reserve(size);
+    REQUIRE(p != nullptr);
+    os_release(p, size);
+    CHECK(!os_commit(p, size));
+}
+
 TEST(os_reserve_is_only_address_space) {
     // 1 TiB cannot be backed by memory on any test machine; reserving it must still work.
     u64 size = gigabytes(1024);

@@ -151,6 +151,43 @@ TEST(hash_map_reserve_prevents_growth) {
     arena_destroy(&arena);
 }
 
+// Keys must land near their home slot. Structured keys (sequential ids, multiples of the
+// capacity, values that differ only in high bits) are exactly what a compiler stores, and a
+// table that does not mix them degrades to a linear scan while still giving right answers.
+TEST(hash_map_probe_runs_stay_short_for_structured_keys) {
+    Arena arena;
+    REQUIRE(arena_init(&arena, {.reserve_size = megabytes(256)}));
+    constexpr u32 kCount = 100000;
+    for (u32 pattern = 0; pattern < 4; ++pattern) {
+        arena_reset(&arena);
+        HashMap<u64, u32> map;
+        map.init(&arena, kCount);
+        for (u32 i = 0; i < kCount; ++i) {
+            u64 key = pattern == 0 ? u64{i}                      // dense ids
+                    : pattern == 1 ? u64{i} * map.capacity       // all collide if only low bits are used
+                    : pattern == 2 ? u64{i} << 32                // differ only in the high half
+                                   : u64{i} * 0x10001;           // repeating halves
+            map.put(key, i);
+        }
+        // Displacement from the documented home slot: top 32 bits of hash_u64(key).
+        u64 total_displacement = 0;
+        u32 max_displacement = 0;
+        u32 mask = map.capacity - 1;
+        map.for_each([&](u64 key, u32& value) {
+            u32 slot = static_cast<u32>(&value - map.values);
+            u32 home = static_cast<u32>(hash_u64(key) >> 32) & mask;
+            u32 displacement = (slot - home) & mask;
+            total_displacement += displacement;
+            if (displacement > max_displacement) max_displacement = displacement;
+        });
+        // At a load under 3/4, linear probing averages about 1.5 and essentially never
+        // exceeds a few dozen. A table that scans would average tens of thousands.
+        CHECK(total_displacement < u64{kCount} * 3);
+        CHECK(max_displacement < 200);
+    }
+    arena_destroy(&arena);
+}
+
 TEST(hash_map_put_handles_aliasing_argument) {
     Arena arena;
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));

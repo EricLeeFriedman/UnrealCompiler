@@ -62,6 +62,13 @@ StrId strtab_intern(StringTable* table, Str s);
 // Looks `s` up without adding it. Returns false if it has never been interned.
 bool strtab_find(const StringTable* table, Str s, StrId* out_id);
 
+// The same two operations for callers that already hold `hash` == hash_str(s), so a string
+// probed in several tables (a snapshot's table, then the TU's own) is hashed once. Passing any
+// other value is a contract violation: lookups stay correct but may miss strings interned
+// under their real hash.
+StrId strtab_intern_hashed(StringTable* table, Str s, u64 hash);
+bool strtab_find_hashed(const StringTable* table, Str s, u64 hash, StrId* out_id);
+
 // The bytes for `id`. Always NUL-terminated (the NUL is not counted in len).
 Str strtab_get(const StringTable* table, StrId id);
 

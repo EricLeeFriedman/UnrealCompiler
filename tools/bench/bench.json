@@ -102,6 +102,19 @@
     "scenarios": ["full", "touch_cpp", "touch_game_header", "touch_core_header"]
   },
 
+  "_quick_comment": "'bench.bat quick': replays the compile actions of the files listed in `sample`, taken from `project` built non-unity. cache_root holds, per toolchain, the captured commands and the PCHs they use. performance_cores_only: on a hybrid CPU (performance + efficiency cores) the compilers are restricted to the performance cores, because a compile costs about twice the CPU time on an efficiency core and the mix changes from run to run; on other CPUs it changes nothing. jobs 0 = one per physical core in use, which is UBT's own rule. warmup repetitions run first and are not counted. noisy_extra_cores: a repetition during which the rest of the machine used this many more cores than in the toolchain's quietest repetition is marked noisy and left out of the statistics. See docs/benchmark.md.",
+  "quick": {
+    "project": "blank",
+    "sample": "{repo}/tools/bench/quick-sample.json",
+    "cache_root": "{repo}/bench-results/quick-cache",
+    "toolchains": ["msvc", "clang"],
+    "repeat": 3,
+    "warmup": 1,
+    "performance_cores_only": true,
+    "noisy_extra_cores": 2.0,
+    "jobs": 0
+  },
+
   "_collect_comment": "Files written during a build step (mtime >= step start) are gathered into <step>/artifacts/<name>. mode copy = copy as is; mode time_trace = aggregate clang traces in place (per_tu.csv, totals.json) and copy only the slowest keep_slowest.",
   "collect": [
     { "name": "ubt-logs", "root": "{engine}/Engine/Programs/UnrealBuildTool", "pattern": "*.txt", "recursive": false },

@@ -246,5 +246,207 @@ class DryRunTests(unittest.TestCase):
             self.run_bench("--projects", "nope")
 
 
+ENG = "D:\\UE\\Engine"
+BUILD = ENG + "\\Intermediate\\Build\\Win64\\x64\\UnrealEditorNU\\Development"
+
+
+def fake_action(aid, kind, desc, rsp, produced, pre=()):
+    return {"Id": aid, "Type": kind, "StatusDescription": desc, "WorkingDirectory": ENG + "\\Source",
+            "CommandPath": "C:\\VS\\cl.exe", "CommandArguments": f'@"../Intermediate/Build/Win64/x64/UnrealEditorNU/Development/{desc}.rsp" ',
+            "ResponseFileContents": rsp, "PrerequisiteActions": list(pre),
+            "ProducedItems": [BUILD + "\\" + p for p in produced]}
+
+
+def fake_export():
+    return {"Actions": [
+        fake_action(1, "BuildProject", "Gen.h", [], ["Core\\Gen.h"]),
+        fake_action(2, "Compile", "PCH.Core.cpp", ['"../Intermediate/Build/Win64/x64/UnrealEditorNU/Development/Core/PCH.Core.cpp"', '/Yc"PCH.Core.h"'],
+                    ["Core\\PCH.Core.h.pch"], pre=[1]),
+        fake_action(3, "Compile", "A.cpp", ['"Runtime/Core/Private/A.cpp"'], ["Core\\A.cpp.obj"], pre=[2]),
+        fake_action(4, "Compile", "B.cpp", ['"Runtime/Core/Private/B.cpp"'], ["Core\\B.cpp.obj"], pre=[2, 1]),
+        fake_action(5, "Compile", "Unused.cpp", ['"Runtime/Core/Private/Unused.cpp"'], ["Core\\Unused.cpp.obj"]),
+        fake_action(6, "Link", "Core.dll", [], ["Core\\Core.dll"], pre=[3, 4, 5]),
+    ]}
+
+
+SAMPLE = [("{engine}/Engine/Source/Runtime/Core/Private/B.cpp", ENG + "\\Source\\Runtime\\Core\\Private\\B.cpp"),
+          ("{engine}/Engine/Source/Runtime/Core/Private/A.cpp", ENG + "/Source/Runtime/Core/Private/a.cpp")]
+
+
+class QuickPathTests(unittest.TestCase):
+    def rewrite(self, text):
+        refs = []
+        return bench.quick.rewrite_text(text, ENG + "\\Source", bench.quick.PathMap("D:\\cache\\t"), refs), refs
+
+    def test_relative_and_absolute_paths_are_redirected(self):
+        out, refs = self.rewrite('/I "Runtime/Core/Public"\n'
+                                 '/Fo"../Intermediate/Build/Win64/x64/UnrealEditorNU/Development/Core/A.cpp.obj"\n'
+                                 '/FI"D:/Proj/Intermediate/Build/Win64/x64/UnrealEditorNU/Development/Game/Definitions.h"\n'
+                                 '/I "../Intermediate/Build/Win64/UnrealEditor/Inc/Core/UHT"')
+        lines = out.split("\n")
+        self.assertEqual(lines[0], '/I "Runtime/Core/Public"')
+        self.assertEqual(lines[1], '/Fo"D:/cache/t/Engine/UnrealEditorNU/Development/Core/A.cpp.obj"')
+        self.assertEqual(lines[2], '/FI"D:/cache/t/Proj/UnrealEditorNU/Development/Game/Definitions.h"')
+        # UHT output is not under x64 and stays in the engine tree.
+        self.assertEqual(lines[3], '/I "../Intermediate/Build/Win64/UnrealEditor/Inc/Core/UHT"')
+        self.assertEqual(refs[0], (BUILD + "\\Core\\A.cpp.obj", "D:\\cache\\t\\Engine\\UnrealEditorNU\\Development\\Core\\A.cpp.obj"))
+
+    def test_cmd_copy_keeps_backslashes(self):
+        out, refs = self.rewrite(f'/C "copy /Y "{BUILD}\\Core\\a.dummy.h" "{BUILD}\\Core\\a.h" 1>nul"')
+        self.assertEqual(out, '/C "copy /Y "D:\\cache\\t\\Engine\\UnrealEditorNU\\Development\\Core\\a.dummy.h" '
+                              '"D:\\cache\\t\\Engine\\UnrealEditorNU\\Development\\Core\\a.h" 1>nul"')
+        self.assertEqual(len(refs), 2)
+
+    def test_unquoted_build_path_is_refused(self):
+        with self.assertRaises(bench.quick.QuickError):
+            self.rewrite("/Fo../Intermediate/Build/Win64/x64/UnrealEditorNU/Development/Core/A.cpp.obj")
+
+    def test_two_owners_with_one_name_are_refused(self):
+        pmap = bench.quick.PathMap("D:\\cache\\t")
+        pmap.map("D:\\A\\Game\\Intermediate\\Build\\Win64\\x64\\T\\Development\\M\\x.obj")
+        with self.assertRaises(bench.quick.QuickError):
+            pmap.map("D:\\B\\Game\\Intermediate\\Build\\Win64\\x64\\T\\Development\\M\\x.obj")
+        with self.assertRaises(bench.quick.QuickError):
+            bench.quick.PathMap(BUILD + "\\cache")
+
+
+class QuickSelectTests(unittest.TestCase):
+    def test_sample_order_and_dependencies(self):
+        setup, picked = bench.quick.select_actions(fake_export(), SAMPLE)
+        # Manifest order, matched without regard to case or slash style.
+        self.assertEqual([a["StatusDescription"] for a in picked], ["B.cpp", "A.cpp"])
+        self.assertEqual([a["Source"] for a in picked], [s for s, _ in SAMPLE])
+        # Dependencies first, deepest last; nothing the sample does not need.
+        self.assertEqual([(a["StatusDescription"], a["Level"]) for a in setup], [("Gen.h", 0), ("PCH.Core.cpp", 1)])
+
+    def test_missing_file_is_an_error(self):
+        with self.assertRaises(bench.quick.QuickError) as ctx:
+            bench.quick.select_actions(fake_export(), SAMPLE + [("{engine}/Nope.cpp", ENG + "\\Nope.cpp")])
+        self.assertIn("{engine}/Nope.cpp", str(ctx.exception))
+
+    def test_action_source(self):
+        export = fake_export()
+        self.assertEqual(bench.quick.action_source(export["Actions"][0]), None)
+        self.assertTrue(bench.quick.action_source(export["Actions"][2]).endswith("a.cpp"))
+
+    @unittest.skipUnless(os.name == "nt", "copies real files with Windows paths")
+    def test_capture_copies_and_rewrites(self):
+        with tempfile.TemporaryDirectory() as d:
+            eng = os.path.join(d, "UE", "Engine")
+            build = os.path.join(eng, "Intermediate", "Build", "Win64", "x64", "UnrealEditorNU", "Development")
+            os.makedirs(os.path.join(build, "Core"))
+            export = json.loads(json.dumps(fake_export()).replace(json.dumps(ENG)[1:-1], json.dumps(eng)[1:-1]))
+            for a in export["Actions"]:
+                Path(build, a["StatusDescription"] + ".rsp").write_text("\n".join(a["ResponseFileContents"]))
+            Path(build, "A.cpp.rsp").write_text(
+                '"Runtime/Core/Private/A.cpp"\n@"../Intermediate/Build/Win64/x64/UnrealEditorNU/Development/Core/Core.Shared.rsp"\n'
+                '/Fo"../Intermediate/Build/Win64/x64/UnrealEditorNU/Development/Core/A.cpp.obj"')
+            Path(build, "Core", "Core.Shared.rsp").write_text(
+                '/FI"../Intermediate/Build/Win64/x64/UnrealEditorNU/Development/Core/Definitions.h"')
+            Path(build, "Core", "Definitions.h").write_text("#define X 1\n")
+            Path(build, "Core", "PCH.Core.cpp").write_text('#include "PCH.Core.h"\n')
+            sample = [(s, p.replace(ENG, eng)) for s, p in SAMPLE]
+            scratch = os.path.join(d, "cache", "t")
+            cap = bench.quick.build_capture(export, sample, scratch)
+            again = bench.quick.build_capture(export, sample, scratch)
+            self.assertEqual(cap["command_hash"], again["command_hash"])
+            self.assertEqual([a["desc"] for a in cap["setup"]], ["Gen.h", "PCH.Core.cpp"])
+            self.assertEqual([a["desc"] for a in cap["sample"]], ["B.cpp", "A.cpp"])
+            out = os.path.join(scratch, "Engine", "UnrealEditorNU", "Development")
+            a = cap["sample"][1]
+            self.assertEqual(a["outputs"], [os.path.join(out, "Core", "A.cpp.obj")])
+            self.assertIn(os.path.join(out, "A.cpp.rsp").replace("\\", "/"), a["args"])
+            rsp = Path(out, "A.cpp.rsp").read_text()
+            self.assertIn(os.path.join(out, "Core", "A.cpp.obj").replace("\\", "/"), rsp)
+            self.assertNotIn("../Intermediate", rsp)
+            # Files reached through a nested response file come along; outputs do not.
+            self.assertIn("cache/t/Engine", Path(out, "Core", "Core.Shared.rsp").read_text().replace("\\", "/"))
+            self.assertEqual(Path(out, "Core", "Definitions.h").read_text(), "#define X 1\n")
+            self.assertTrue(Path(out, "Core", "PCH.Core.cpp").is_file())
+            self.assertFalse(Path(out, "Core", "A.cpp.obj").exists())
+            self.assertFalse(Path(out, "Unused.cpp.rsp").exists())
+
+
+class QuickStatsTests(unittest.TestCase):
+    def test_spread(self):
+        s = bench.quick.spread([100.0, 102.0, 98.0])
+        self.assertEqual((s["n"], s["mean"], s["min"], s["max"], s["stdev"], s["cv_pct"], s["range_pct"]),
+                         (3, 100.0, 98.0, 102.0, 2.0, 2.0, 4.0))
+        self.assertEqual(bench.quick.spread([5.0])["cv_pct"], 0.0)
+        self.assertEqual(bench.quick.spread([]), {"n": 0})
+
+    def test_summarize_counts_only_good_measured_reps(self):
+        rows = [{"toolchain": "msvc", "kind": k, "rep": r, "exit_code": e, "wall_s": w, "cpu_s": c, "machine_cpu_s": None}
+                for k, r, e, w, c in [("setup", 0, 0, 500.0, 900.0), ("warmup", 1, 0, 70.0, 410.0),
+                                      ("measured", 1, 0, 60.0, 400.0), ("measured", 2, 0, 62.0, 404.0),
+                                      ("measured", 3, 1, 10.0, 50.0)]]
+        stats = bench.quick.summarize(rows)["msvc"]
+        self.assertEqual(stats["reps"], 2)
+        self.assertEqual(stats["wall_s"]["mean"], 61.0)
+        self.assertEqual(stats["cpu_s"]["mean"], 402.0)
+        self.assertNotIn("machine_cpu_s", stats)
+        info = {"actions": 2, "jobs": 4, "sample_hash": "abc", "command_hashes": {"msvc": "def"}}
+        md = bench.quick.summary_markdown("T", info, rows, {"msvc": stats})
+        self.assertIn("| msvc | 2 | 0 | 61.0 |", md)
+        self.assertIn("`def`", md)
+
+
+    def test_repetitions_with_outside_load_are_left_out(self):
+        # CPU the machine spent outside our compilers, per second of wall time: 3, 3.5 and 16 cores.
+        rows = [{"toolchain": "clang", "kind": "measured", "rep": r, "exit_code": 0, "wall_s": w, "cpu_s": c,
+                 "machine_cpu_s": m} for r, w, c, m in [(1, 100.0, 600.0, 900.0), (2, 104.0, 610.0, 974.0),
+                                                        (3, 300.0, 900.0, 5700.0)]]
+        rows.append({"toolchain": "clang", "kind": "warmup", "rep": 1, "exit_code": 0, "wall_s": 100.0,
+                     "cpu_s": 600.0, "machine_cpu_s": 2600.0})
+        bench.quick.mark_noisy(rows, 2.0)
+        self.assertEqual([r["other_cores"] for r in rows], [3.0, 3.5, 16.0, 20.0])
+        self.assertEqual([r["noisy"] for r in rows], [False, False, True, False])  # warm-ups are not judged
+        stats = bench.quick.summarize(rows)["clang"]
+        self.assertEqual((stats["reps"], stats["noisy"], stats["wall_s"]["mean"]), (2, 1, 102.0))
+        self.assertIn("| clang | measured | 3 | 0 | 300.0 | 900.0 | 5700.0 | 16.0 | yes |",
+                      bench.quick.summary_markdown("T", {"actions": 1, "jobs": 6, "affinity": "0xfff", "sample_hash": "s",
+                                                         "command_hashes": {}}, rows, {"clang": stats}))
+
+    def test_core_selection(self):
+        hybrid = [(1, 0x3), (1, 0xC), (0, 0x10), (0, 0x20)]
+        self.assertEqual(bench.quick.pick_cores(hybrid, True), (2, 0xF))
+        self.assertEqual(bench.quick.pick_cores(hybrid, False), (4, 0x3F))
+        uniform = [(0, 0x3), (0, 0xC)]
+        self.assertEqual(bench.quick.pick_cores(uniform, True), bench.quick.pick_cores(uniform, False))
+        self.assertEqual(bench.quick.pick_cores([], True)[1], 0)
+
+
+class QuickConfigTests(unittest.TestCase):
+    def test_sample_and_config(self):
+        cfg = bench.load_config(None)
+        q = cfg["quick"]
+        self.assertIn(q["project"], cfg["projects"])
+        self.assertTrue(set(q["toolchains"]) <= set(cfg["toolchains"]))
+        files = bench.quick.load_sample(Path(q["sample"].replace("{repo}", str(bench.REPO_ROOT))))
+        self.assertTrue(50 <= len(files) <= 100, len(files))
+        self.assertTrue(all(f.startswith(("{engine}/", "{repo}/")) and f.endswith(".cpp") for f in files))
+        self.assertFalse(any("/Intermediate/" in f for f in files))
+        self.assertEqual(len(bench.quick.sample_hash(files)), 16)
+        self.assertNotEqual(bench.quick.sample_hash(files), bench.quick.sample_hash(files[::-1]))
+
+    def test_dry_run_prints_the_capture_command(self):
+        with tempfile.TemporaryDirectory() as d:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = bench.main(["quick", "--dry-run", "--engine", os.path.join(d, "UE"), "--results", d,
+                                   "--toolchains", "msvc,ucc"])
+            log = buf.getvalue()
+            self.assertEqual(code, 0)
+            self.assertEqual(log.count("-WriteOutdatedActions="), 2)
+            self.assertIn("BlankCppEditor Win64 Development", log)
+            self.assertIn("-DisableUnity", log)
+            # Captured commands are the plain build's: no timing flags.
+            self.assertNotIn("/Bt+", log)
+            self.assertNotIn("-Timing", log)
+            self.assertIn("-Compiler=ClangCustom", log)
+            self.assertIn("LLVM_CUSTOM_PATH=", log)
+            self.assertTrue(next(Path(d).glob("*-quick-dryrun")).joinpath("summary.md").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

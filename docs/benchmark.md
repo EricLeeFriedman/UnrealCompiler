@@ -30,20 +30,28 @@ UBA cache are all turned off by the flags in `executor_args`. See [setup.md](set
 
 ## Timing captures
 
-With timing on (the default), every build passes UBT `-Timing`. In the pinned 5.8.4 UBT that adds:
+With timing on (the default):
 
-- MSVC: `/Bt+ /d2cgsummary /d1reportTime`, with each TU's output in a `.timing` file and a parsed
-  `.cta` file beside its .obj. The runner collects both and sums `/Bt+` into frontend (c1xx) and
-  backend (c2) seconds.
-- clang-cl: `-ftime-trace`, writing a `.json` next to each .obj. The runner adds 500 µs granularity
-  to keep the files smaller.
+- MSVC: `/Bt+` is passed through `-CompilerArguments=`. cl.exe prints one frontend (c1xx) and one
+  backend (c2) line per TU into `ubt.log`, and the runner sums them.
+- clang-cl: UBT `-Timing`, which adds `-ftime-trace` and writes a `.json` next to each .obj. The
+  runner adds 500 µs granularity to keep the files smaller.
 
-`--no-timing` turns all of that off, for a clean wall-clock number without capture overhead. Note
-that changing compiler arguments makes UBT rebuild everything, so don't mix the two within a
-combination.
+MSVC does not use UBT `-Timing`. In the pinned 5.8.4 UBT that flag sends every MSVC compile through
+`cl-filter.exe` with a `/showIncludes` dependency list instead of `/sourceDependencies`, and under
+the UBA executor that list comes out empty. UBT then knows no header dependencies, so touching a
+header rebuilds nothing (the first smoke test showed 0 actions for both header scenarios). It also
+adds a timing-parse action per TU and an aggregation step to every build, which inflates
+incremental times.
 
-`/d1reportTime` output is large on full builds (expect gigabytes of .timing files for the editor). Clang traces
-are aggregated in place rather than copied, because a full editor build writes tens of thousands.
+As a guard, a touch scenario that runs 0 actions is recorded as failed (exit code 100) rather than
+as a 3 second "build".
+
+`--no-timing` turns the captures off, for a clean wall-clock number. Note that changing compiler
+arguments makes UBT rebuild everything, so don't mix the two within a combination.
+
+Clang traces are aggregated in place rather than copied, because a full editor build writes tens of
+thousands.
 
 ## Commands
 
@@ -82,7 +90,6 @@ bench-results/20261201-091500-run-baseline/
     timing.json            wall time, exit code, action count, parsed totals
     artifacts/
       ubt-logs/, uba-traces/          files UBT and UBA wrote during the step
-      timing-*/, cta-*/               MSVC per-TU .timing and .cta files
       time-trace-*/                   clang: per_tu.csv, totals.json, slowest/ (top 20 traces)
 ```
 

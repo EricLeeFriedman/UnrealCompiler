@@ -18,12 +18,12 @@
   "_common_comment": "-Timestamps prefixes UBT output lines with elapsed time. -WaitMutex queues behind another UBT instead of failing.",
   "common_ubt_args": ["-WaitMutex", "-NoHotReloadFromIDE", "-Timestamps"],
 
-  "_toolchains_comment": "Checked against the pinned 5.8.4 UBT source. compiler: MSVC passes no -Compiler/-CompilerVersion and lets UBT choose, which skips banned toolsets (judged by cl.exe's product version) and takes the first preferred family (14.50, then 14.44) by folder name. A pinned -CompilerVersion would have to equal a full folder name or cl.exe version (UBT compares whole version numbers, so 14.50 matches nothing). 'bench.bat check' predicts UBT's pick and each step's ubt.log records the toolchain actually used. clang pins LLVM 20.1.8 (first entry of PreferredClangVersions); its MSVC headers and libraries come from the same UBT choice. timing: UBT's -Timing (bPrintToolChainTimingInfo) adds /Bt+ /d2cgsummary /d1reportTime for MSVC, writing a .timing and .cta file per TU, and -ftime-trace for clang, writing a .json next to each .obj. compiler_args: extra flags through -CompilerArguments=.",
+  "_toolchains_comment": "Checked against the pinned 5.8.4 UBT source. compiler: MSVC passes no -Compiler/-CompilerVersion and lets UBT choose, which skips banned toolsets (judged by cl.exe's product version) and takes the first preferred family (14.50, then 14.44) by folder name. A pinned -CompilerVersion would have to equal a full folder name or cl.exe version (UBT compares whole version numbers, so 14.50 matches nothing). 'bench.bat check' predicts UBT's pick and each step's ubt.log records the toolchain actually used. clang pins LLVM 20.1.8 (first entry of PreferredClangVersions); its MSVC headers and libraries come from the same UBT choice. timing / compiler_args: MSVC does NOT use UBT's -Timing. In the pinned UBT, -Timing (bPrintToolChainTimingInfo) routes every MSVC compile through cl-filter.exe with a /showIncludes .txt dependency list instead of /sourceDependencies, and under the UBA executor (the default, and the only one left once XGE/SN-DBS/FASTBuild are off) that .txt comes out empty. UBT then knows no header dependencies, so touching a header rebuilds nothing. -Timing also adds a ParseMsvcTimingInfo action per TU and an aggregation action to every build. Instead MSVC gets /Bt+ through -CompilerArguments=, which prints one c1xx (frontend) and one c2 (backend) line per TU into ubt.log and leaves dependency tracking alone. clang keeps -Timing, which adds -ftime-trace (a .json next to each .obj); its .d dependency files do not go through cl-filter.",
   "toolchains": {
     "msvc": {
       "compiler": [],
-      "timing": ["-Timing"],
-      "compiler_args": ""
+      "timing": [],
+      "compiler_args": "/Bt+"
     },
     "clang": {
       "compiler": ["-Compiler=Clang", "-CompilerVersion=20.1.8"],
@@ -85,10 +85,6 @@
   "collect": [
     { "name": "ubt-logs", "root": "{engine}/Engine/Programs/UnrealBuildTool", "pattern": "*.txt", "recursive": false },
     { "name": "uba-traces", "root": "{engine}/Engine/Programs/UnrealBuildTool", "pattern": "*.uba", "recursive": false },
-    { "name": "timing-engine", "root": "{engine}/Engine/Intermediate/Build/Win64", "pattern": "*.timing", "recursive": true, "toolchains": ["msvc"] },
-    { "name": "cta-engine", "root": "{engine}/Engine/Intermediate/Build/Win64", "pattern": "*.cta", "recursive": true, "toolchains": ["msvc"] },
-    { "name": "timing-project", "root": "{project_dir}/Intermediate/Build/Win64", "pattern": "*.timing", "recursive": true, "toolchains": ["msvc"] },
-    { "name": "cta-project", "root": "{project_dir}/Intermediate/Build/Win64", "pattern": "*.cta", "recursive": true, "toolchains": ["msvc"] },
     { "name": "time-trace-engine", "root": "{engine}/Engine/Intermediate/Build/Win64", "pattern": "*.cpp.json", "recursive": true, "mode": "time_trace", "keep_slowest": 20, "toolchains": ["clang"] },
     { "name": "time-trace-project", "root": "{project_dir}/Intermediate/Build/Win64", "pattern": "*.cpp.json", "recursive": true, "mode": "time_trace", "keep_slowest": 20, "toolchains": ["clang"] }
   ]

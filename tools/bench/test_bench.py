@@ -188,13 +188,15 @@ class DryRunTests(unittest.TestCase):
         full = commands[os.path.join("blank", "msvc-unity-off", "full", "command.txt")]
         self.assertIn("BlankCppEditor Win64 Development", full)
         self.assertIn("-DisableUnity", full)
-        self.assertNotIn("-Compiler", full)
+        self.assertNotIn("-Compiler=", full)
         for flag in ("-NoXGE", "-NoSNDBS", "-NoFASTBuild", "-UBADisableRemote", "-UBADisableHorde", "-nocache"):
             self.assertIn(flag, full)
-        self.assertIn("-Timing", full)
-        self.assertNotIn("-CompilerArguments", full)
+        # MSVC must not get UBT -Timing: it empties header dependency lists under UBA.
+        self.assertNotIn("-Timing", full)
+        self.assertIn("-CompilerArguments=/Bt+", full)
         lyra = commands[os.path.join("lyra", "clang-unity-on", "full", "command.txt")]
         self.assertIn("-Compiler=Clang -CompilerVersion=20.1.8", lyra)
+        self.assertIn("-Timing", lyra)
         self.assertIn(os.path.join("Samples", "Games", "Lyra", "Lyra.uproject"), lyra)
         clean = commands[os.path.join("editor", "clang-unity-on", "clean", "command.txt")]
         self.assertIn("-Clean", clean)

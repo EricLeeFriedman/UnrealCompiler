@@ -50,6 +50,9 @@ TOUCH_TARGET = {
     "touch_core_header": "core_header",
 }
 
+# Recorded as a touch step's exit code when UBT succeeded but rebuilt nothing.
+NO_ACTIONS_EXIT_CODE = 100
+
 SUMMARY_FIELDS = [
     "project", "toolchain", "unity", "scenario", "rep", "exit_code", "wall_s",
     "actions", "ubt_total_s", "msvc_frontend_s", "msvc_backend_s",
@@ -404,10 +407,16 @@ def run_step(cfg, v, runner, summary, combo, step_dir: Path, name: str, rep: int
                 break
     collected = collect(cfg, v, toolchain, since, step_dir, runner)
     if not runner.dry_run and parsed.get("msvc_frontend_s") is None:
-        # With -Timing, UBT routes MSVC's /Bt+ output into per-TU .timing files, not the log.
+        # Only if someone turns UBT's -Timing back on for MSVC: it routes /Bt+ output into
+        # per-TU .timing files instead of the log. The default config prints /Bt+ to the log.
         bt = sum_bt_files((step_dir / "artifacts").glob("timing-*/**/*.timing"))
         if bt:
             parsed.update(bt)
+    if touch is not None and not runner.dry_run and code == 0 and not parsed.get("actions"):
+        # A touched source file that rebuilds nothing means UBT lost its dependency information
+        # (UBT's -Timing does this to MSVC builds under UBA). The timing would be meaningless.
+        runner.say(f"  !! touching {touch} ran 0 actions: UBT did not see the change, so this is not a measurement")
+        code = NO_ACTIONS_EXIT_CODE
     record = {
         "project": project, "toolchain": toolchain, "unity": unity, "scenario": name, "rep": rep,
         "touched": str(touch) if touch else None, "started": started, "exit_code": code,

@@ -3,7 +3,7 @@
 // Link the `uc_heap_guard` object library into an executable and every operator new, and
 // malloc/calloc/realloc where the platform lets us see them, is counted. After heap_seal(),
 // any such allocation on any thread is a violation: by default the process prints the size
-// and aborts, so a debugger or crash dump points at the offending call.
+// and stops on the spot. Run it under a debugger and the stop lands in the offending call.
 //
 //   int main() {
 //       start_threads_and_reserve_arenas();   // startup may allocate

@@ -505,6 +505,50 @@ def version_key(text: str) -> Tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", text))
 
 
+def parse_range(text: str) -> Tuple[Tuple[int, ...], Tuple[int, ...]]:
+    lo, hi = text.split("-")
+    return version_key(lo), version_key(hi)
+
+
+def in_range(ver: Tuple[int, ...], rng: Tuple[Tuple[int, ...], Tuple[int, ...]]) -> bool:
+    return rng[0] <= tuple(ver) <= rng[1]
+
+
+def cl_product_version(path: Path) -> Optional[Tuple[int, int, int]]:
+    """Product version (major, minor, build) of a Windows binary, like .NET's FileVersionInfo."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    try:
+        ver = ctypes.WinDLL("version")
+        ver.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+        ver.GetFileVersionInfoSizeW.restype = wintypes.DWORD
+        ver.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+        ver.GetFileVersionInfoW.restype = wintypes.BOOL
+        ver.VerQueryValueW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p),
+                                       ctypes.POINTER(wintypes.UINT)]
+        ver.VerQueryValueW.restype = wintypes.BOOL
+        size = ver.GetFileVersionInfoSizeW(str(path), None)
+        if not size:
+            return None
+        buf = ctypes.create_string_buffer(size)
+        if not ver.GetFileVersionInfoW(str(path), 0, size, buf):
+            return None
+        ptr = ctypes.c_void_p()
+        length = wintypes.UINT()
+        if not ver.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(length)) or not ptr.value:
+            return None
+        # VS_FIXEDFILEINFO: signature, struc version, file MS, file LS, product MS, product LS, ...
+        info = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_uint32 * 6)).contents
+        ms, ls = info[4], info[5]
+        if (ms >> 16) == 0:
+            return None
+        return (ms >> 16, ms & 0xFFFF, ls >> 16)
+    except (OSError, AttributeError):
+        return None
+
+
 def find_visual_studio() -> List[Path]:
     """Install roots of every Visual Studio (2022, 2026, ...) that has the C++ tools."""
     vswhere = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / \
@@ -529,17 +573,29 @@ def toolchain_checks(cfg: Dict[str, Any], sel: Dict[str, List[str]]) -> List[Tup
     checks.append(("Visual Studio C++ tools", bool(vs_roots),
                    ", ".join(map(str, vs_roots)) or "vswhere found no VS with the C++ workload"))
 
-    want = req.get("msvc_toolset", "")
-    toolsets = sorted({p.name for vs in vs_roots for p in (vs / "VC" / "Tools" / "MSVC").glob("*") if p.is_dir()},
-                      key=version_key)
-    has = [t for t in toolsets if t.startswith(want + ".")] if want else toolsets
-    min_build = req.get("msvc_toolset_min_build")
-    if min_build:
-        has = [t for t in has if version_key(t) >= version_key(min_build)]
-        want = f"{want} (>= {min_build})"
-    checks.append((f"MSVC toolset {want}", bool(has),
-                   f"installed: {', '.join(toolsets) or 'none'}"
-                   + ("" if has else f" (add the MSVC v{want} x64/x86 build tools under Individual components in the VS Installer)")))
+    # Mirror UBT's choice (MicrosoftPlatformSDK.SelectToolChain): toolsets whose cl.exe product version is
+    # banned are out; of the rest, the earliest preferred family (by folder name) wins. A VS servicing
+    # update can leave a folder at 14.50.35717 while its cl.exe moves to 14.50.357xx, so bans use cl.exe.
+    preferred = [parse_range(r) for r in req.get("msvc_preferred", [])]
+    banned = [parse_range(r) for r in req.get("msvc_banned", [])]
+    seen = []
+    candidates = []
+    for folder in sorted({p for vs in vs_roots for p in (vs / "VC" / "Tools" / "MSVC").glob("*") if p.is_dir()},
+                         key=lambda p: version_key(p.name)):
+        cl = folder / "bin" / "Hostx64" / "x64" / "cl.exe"
+        ver = cl_product_version(cl) if cl.is_file() else None
+        actual = tuple(ver) if ver else version_key(folder.name)
+        is_banned = any(in_range(actual, r) for r in banned)
+        rank = next((i for i, r in enumerate(preferred) if in_range(version_key(folder.name), r)), None)
+        note = "banned" if is_banned else ("preferred" if rank is not None else "not preferred")
+        seen.append(f"{folder.name} (cl.exe {'.'.join(map(str, actual))}, {note})")
+        if not is_banned and rank is not None:
+            candidates.append((rank, folder.name))
+    pick = min(candidates)[1] if candidates else None
+    hint = (f"UBT will use {pick}" if pick else
+            "no usable toolset: update VS 2026 in the Visual Studio Installer so the 14.50 cl.exe reaches "
+            "14.50.35723 (the folder name can stay 14.50.35717)")
+    checks.append(("MSVC toolset (UBT's pick)", pick is not None, f"{hint}; installed: {', '.join(seen) or 'none'}"))
 
     if "clang" in sel.get("toolchains", []):
         want_clang = req.get("clang_version", "")

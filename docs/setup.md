@@ -19,7 +19,7 @@ VS 2026 only. The versions come from the engine's own `Windows_SDK.json` at the 
 
 | Tool | Version | Why |
 |---|---|---|
-| MSVC toolset | **14.50, build 35723 or later** | 14.50 is the engine's preferred VS 2026 toolset. Builds below 14.50.35723 are banned (internal compiler errors). 14.51 and newer fail to build 5.8: `nvtess.h` includes `<hash_map>`, which newer STLs removed, and Epic fixed it only in main. |
+| MSVC toolset | **14.50, with cl.exe 14.50.35723 or later** | 14.50 is the engine's preferred VS 2026 toolset (14.44 is the fallback). UBT bans a toolset by its `cl.exe` product version, and bans 14.50 below 35723 (internal compiler errors) and 14.44 below 35211. A VS servicing update replaces `cl.exe` but keeps the folder name, so a folder named `14.50.35717` can hold a newer, allowed `cl.exe`. 14.51 and newer fail to build 5.8: `nvtess.h` includes `<hash_map>`, which newer STLs removed, and Epic fixed it only in main. |
 | clang-cl | **LLVM 20.1.8** | First entry of the engine's preferred Clang versions (minimum 18.1.8). |
 | Windows SDK | **10.0.22621.0** (10.0.26100 also works) | The engine's main SDK version. |
 | .NET | 10.0 | What 5.8 lists for VS 2026. UBT also ships its own .NET SDK. |
@@ -31,15 +31,20 @@ VS 2026 only. The versions come from the engine's own `Windows_SDK.json` at the 
 - Individual components:
   - **MSVC v14.50 x64/x86 build tools** and the matching **v14.50 ATL** (component IDs
     `Microsoft.VisualStudio.Component.VC.14.50.18.0.x86.x64` and `...VC.14.50.18.0.ATL`). Keep them
-    even when the installer adds a newer default toolset. The benchmark pins 14.50 with
-    `-CompilerVersion=14.50`. Update VS 2026 so the installed 14.50 build is 35723 or newer;
-    `bench.bat check` shows which one you have.
+    even when the installer adds a newer default toolset. Then **update VS 2026** (Visual Studio
+    Installer, Update) so the 14.50 `cl.exe` is 35723 or newer.
   - **Windows 11 SDK (10.0.22621.0)**.
 
 **clang-cl:** install **LLVM 20.1.8** from the LLVM GitHub releases (`LLVM-20.1.8-win64.exe`) to
 `C:\Program Files\LLVM`. The clang that comes with the Visual Studio Installer ("C++ Clang Compiler
-for Windows") follows VS updates, so it is harder to pin. clang-cl still uses the MSVC 14.50
-headers and libraries.
+for Windows") follows VS updates, so it is harder to pin. clang-cl still uses the MSVC
+headers and libraries that UBT picks.
+
+The benchmark doesn't pin an MSVC version on the command line. UBT skips banned toolsets and picks
+the first preferred one, which is 14.50 when its `cl.exe` is new enough. (A pinned
+`-CompilerVersion` would have to equal a full folder name or `cl.exe` version, because UBT
+compares whole version numbers.) `tools\bench\bench.bat check` predicts UBT's pick from the
+`cl.exe` versions, and each step's `ubt.log` records the toolchain that UBT actually used.
 
 `tools\bench\bench.bat check` finds each of these and reports what is missing. The versions it
 looks for live under `requirements` in `tools/bench/bench.json`.

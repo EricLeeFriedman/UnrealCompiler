@@ -249,6 +249,8 @@ void os_client_capture(Arena* arena, int argc, char** argv, ClientInfo* out, Std
 void os_stdio_relay_finish(StdioRelay*) {}
 
 bool os_start_server(Arena*, OsStr server_exe, OsStr endpoint) {
+    // The child inherits this scope. A sanitizer runtime allocates in a forked child.
+    HeapAllowScope allow("fork: the runtime may allocate in the child before exec");
     pid_t pid = fork();
     if (pid < 0) return false;
     if (pid == 0) {

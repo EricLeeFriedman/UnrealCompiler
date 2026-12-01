@@ -23,6 +23,98 @@ up-to-date tree. The touch targets per project are in `tools/bench/bench.json`. 
 the "game" files are `Engine` module files (`Actor.cpp`, `Actor.h`). A failed build skips the
 rest of that combination and the run continues with the next one.
 
+## Quick mode
+
+The full matrix takes many hours. `tools\bench\bench.bat quick` gives a signal in minutes that can
+be repeated exactly: it compiles one fixed list of 72 source files with each toolchain and reports
+wall seconds and CPU seconds.
+
+It does not time-box a real build. The first minutes of a build are PCHs and small modules, and
+MSVC and clang-cl order their actions differently, so "how far did it get in five minutes" compares
+different work. Quick mode compares the same work.
+
+**The sample** is `tools/bench/quick-sample.json`: files from Core, CoreUObject, Engine, RenderCore,
+Renderer, SlateCore, Slate and UnrealEd, plus `Actor.cpp` and the two BlankCpp game files, built
+non-unity so one action is one source file. Every run compiles exactly this list, in this order.
+The summary prints a sample id (a hash of the list) and, per toolchain, a commands id (a hash of
+the compiler path, command lines and response files), so two results are comparable when their ids
+match.
+
+**Capture**, once per toolchain: UBT is run with `-WriteOutdatedActions`, which writes its whole
+action graph to a file and builds nothing (one to two minutes, longer the first time because UHT
+runs). The sample's compile
+actions and everything they depend on (seven PCHs, the ISPC headers) are copied to
+`bench-results/quick-cache/<toolchain>/` with their output paths pointed there. The commands are
+otherwise UBT's own, without timing flags. Each toolchain keeps its own PCHs in its cache, so
+switching toolchains costs nothing and replays never touch the engine's build products. A capture
+is redone when the engine commit, the sample or the UBT flags change, or with `--recapture`.
+
+**Setup**, once per capture: the PCHs and generated headers are built. This is timed and reported
+but is not part of the result. `--rebuild-setup` forces it.
+
+**Replay**: the 72 actions run directly (no UBT, no UBA), a fixed number at a time (one per
+physical core in use, which is UBT's rule; `--jobs` changes it), started in list order. One
+warm-up repetition is discarded, then `--repeat` repetitions are measured (default 3). With several
+toolchains the repetitions alternate, so slow drift affects them alike.
+
+**Performance cores only.** On a hybrid CPU (Intel performance + efficiency cores) the compilers
+are restricted to the performance cores. A compile costs roughly twice the CPU time on an
+efficiency core, so which files land on which kind of core decides the result, and that changes
+every run. It also leaves the efficiency cores for whatever else the machine is doing. On the
+Alienware (i9-12900HK, 6P + 8E) this took run-to-run variation from 20 to 30 % down to a few
+percent, and six compiles on the performance cores finish sooner than fourteen spread over all of
+them. `--all-cores` turns it off. On a CPU with one kind of core it changes nothing.
+
+- **CPU s** is the user plus kernel time of each compiler process and its children, summed. It is
+  the steadier number and the one to compare.
+- **wall s** is the elapsed time of the repetition at that job count.
+- **machine CPU s** is everything the whole machine did meanwhile. For `ucc` the compiling happens
+  in the server, outside the processes the runner starts, so this is where its CPU shows up. When it
+  is far above CPU s for the other toolchains, something else was using the machine.
+
+- **other cores** is (machine CPU - CPU) / wall: how many cores' worth of work the rest of the
+  machine did during the repetition.
+
+**Noisy repetitions.** A repetition whose other cores figure is more than 2 above the quietest
+repetition of the same toolchain is marked noisy and left out of the statistics (it still appears
+in the table and the CSV). Something else was competing for the machine, so it is not a
+measurement of the compiler. The threshold is `quick.noisy_extra_cores` in `bench.json`.
+
+For each toolchain the summary gives the mean and the run-to-run variation over the remaining
+repetitions: cv % (standard deviation over mean) and range % (max minus min, over mean).
+
+**How steady it is.** On the Alienware, with its usual background load of about 3 cores (browser,
+launcher, vendor services), repetitions of the same toolchain agree to within a few percent. An undisturbed run of five gave
+MSVC 469.5 CPU s (cv 1.0 %) and 56.8 s wall (cv 2.0 %), clang-cl 603.0 CPU s (cv 3.0 %) and 105.8 s
+wall (cv 3.3 %); two undisturbed runs of three stayed under 4 % and 8 %. When another build ran on the machine at
+the same time, single repetitions were off by 20 % to 170 %; those are the ones the noisy rule
+removes. The action set never varies: the commands id was the same in every run. For differences
+smaller than about 5 %, close what you can, raise `--repeat`, and compare CPU s.
+
+```bat
+rem MSVC and clang-cl, 1 warm-up + 3 measured repetitions each
+tools\bench\bench.bat quick
+
+rem The compile server against its baseline
+tools\bench\bench.bat quick --toolchains clang-custom,ucc --repeat 5
+```
+
+Output goes to `bench-results/<timestamp>-quick[-label]/`: `summary.md`, `summary.csv`,
+`quick.json` (everything, including the statistics and the sample), and per repetition
+`<toolchain>/<step>/actions.csv` with each file's wall and CPU seconds. A compile that fails leaves
+its output in `failed-NNN.log` and the run exits non-zero.
+
+Things to know:
+
+- UBT only exports actions that are out of date. If the non-unity build of BlankCppEditor already
+  exists for a toolchain, capture finds nothing and says so; the existing cache keeps working.
+- Capture rewrites UBT's makefile and response files for the non-unity target, as any change of
+  toolchain does. Unity builds live in a different folder and are not affected.
+- The compiles read UHT's generated headers from the engine tree. After a `-Clean` of the
+  non-unity target, run with `--recapture`.
+- The caches are large (about 11 GB for MSVC, 3 GB for clang-cl), almost all of it PCHs.
+- Quick mode measures compiling only: no linking, no UBT overhead, no dependency scanning.
+
 ## Local only
 
 Every build runs on this machine only: distributed executors, UBA remote helpers, Horde and the

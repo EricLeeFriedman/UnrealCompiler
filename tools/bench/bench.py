@@ -12,8 +12,10 @@ Usage (from the repo root, on Windows):
     tools\\bench\\bench.bat run --dry-run
     tools\\bench\\bench.bat run --projects blank --toolchains msvc --unity on
     tools\\bench\\bench.bat corpus --projects lyra --toolchains clang --unity off
+    tools\\bench\\bench.bat quick --toolchains msvc,clang
 
---dry-run works on any OS: it prints and records every command and file
+`quick` (quick.py) replays a fixed sample of compile actions in a few minutes instead of
+running the matrix. --dry-run works on any OS: it prints and records every command and file
 touch without running anything. See docs/benchmark.md.
 
 Standard library only, Python 3.9+ (the Python that ships with the engine works).
@@ -34,6 +36,9 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import quick  # noqa: E402
 
 BENCH_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BENCH_DIR.parents[1]
@@ -861,6 +866,172 @@ def cmd_corpus(args, cfg) -> int:
     return code
 
 
+# --------------------------------------------------------------------------- quick
+
+QUICK_FIELDS = ["toolchain", "kind", "rep", "exit_code", "wall_s", "cpu_s", "machine_cpu_s",
+                "other_cores", "noisy", "actions", "failed", "command_hash", "dir"]
+
+
+def quick_capture(cfg: Dict[str, Any], v: Vars, runner: Runner, toolchain: str, cache: Path,
+                  sample: List[str], force: bool) -> Optional[Dict[str, Any]]:
+    """Load this toolchain's capture, or make it: ask UBT for its action graph and copy the
+    sample's actions into the cache. Returns None in a dry run."""
+    q = cfg["quick"]
+    proj = cfg["projects"][q["project"]]
+    actions_json = cache / "actions.json"
+    cmd = ubt_command(cfg, v, proj, toolchain, "off", timing=False,
+                      extra=[f"-WriteOutdatedActions={actions_json}", f"-Log={cache / 'ubt.log'}"])
+    env = toolchain_env(cfg, v, toolchain)
+    key = {"format": quick.CAPTURE_FORMAT, "engine_head": engine_head(v.engine), "sample": sample,
+           "ubt_command": cmd, "env": env}
+    capture_path = cache / "capture.json"
+    if not force and capture_path.exists():
+        capture = json.loads(capture_path.read_text(encoding="utf-8"))
+        if capture.get("key") == key:
+            return capture
+        runner.say(f"  {toolchain}: capture is out of date (engine, sample or UBT flags changed)")
+    runner.say(f"- capture {toolchain}: UBT writes its action graph, nothing is built")
+    if runner.dry_run:
+        runner.run(cmd, cache / "stdout.log", env=env)
+        return None
+    if cache.exists():
+        shutil.rmtree(cache)
+    cache.mkdir(parents=True)
+    code, wall = runner.run(cmd, cache / "stdout.log", env=env)
+    if code != 0 or not actions_json.exists():
+        raise quick.QuickError(f"UBT could not export its actions for {toolchain} (exit code {code}); "
+                               f"see {cache / 'stdout.log'}")
+    exported = json.loads(actions_json.read_text(encoding="utf-8-sig"))
+    capture = quick.build_capture(exported, [(s, str(v.path(s))) for s in sample], str(cache / "t"))
+    actions_json.unlink()  # hundreds of megabytes, and everything we need is now in the cache
+    capture.update({"key": key, "toolchain": toolchain, "ubt_wall_s": round(wall, 1)})
+    capture_path.write_text(json.dumps(capture, indent=1), encoding="utf-8")
+    runner.say(f"  captured {len(capture['sample'])} sample actions and {len(capture['setup'])} "
+               f"they depend on, commands {capture['command_hash']}")
+    return capture
+
+
+def quick_setup(capture: Dict[str, Any], env: Dict[str, str], jobs: int, cache: Path, runner: Runner,
+                force: bool) -> Optional[Dict[str, Any]]:
+    """Build the PCHs and generated headers the sample needs, unless the cache has them."""
+    stamp = cache / "setup.done"
+    if not force and stamp.exists() and stamp.read_text(encoding="utf-8") == capture["command_hash"]:
+        return None
+    runner.say(f"- setup {capture['toolchain']}: {len(capture['setup'])} actions (PCHs, generated headers)")
+    if stamp.exists():
+        stamp.unlink()
+    quick.delete_outputs(capture["setup"])
+    res = quick.run_setup(capture, env, jobs)
+    if not res["failed"]:
+        stamp.write_text(capture["command_hash"], encoding="utf-8")
+    return res
+
+
+def cmd_quick(args, cfg) -> int:
+    engine = resolve_engine_root(args, cfg)
+    q = cfg["quick"]
+    valid = list(cfg["toolchains"])
+    toolchains = [x.strip() for x in args.toolchains.split(",") if x.strip()] if args.toolchains else list(q["toolchains"])
+    bad = [t for t in toolchains if t not in valid]
+    if bad:
+        raise SystemExit(f"unknown toolchains: {', '.join(bad)} (valid: {', '.join(valid)})")
+    repeat = args.repeat or int(q["repeat"])
+    warmup = int(q["warmup"]) if args.warmup is None else args.warmup
+    pin = bool(q.get("performance_cores_only", True)) and not args.all_cores
+    core_count, affinity = quick.pick_cores(quick.processor_cores(), pin)
+    jobs = args.jobs or int(q.get("jobs", 0)) or core_count
+    runner = Runner(args.dry_run, args.quiet)
+    sel = {"projects": [q["project"]], "toolchains": toolchains}
+    print("Preflight:")
+    ok = print_checks(preflight(cfg, engine, sel))
+    if not ok and not args.dry_run and not args.force:
+        print("Preflight failed. Fix the items marked !! (or pass --force), or use --dry-run.")
+        return 1
+    v = Vars(engine, project_dir(cfg["projects"][q["project"]], Vars(engine)))
+    sample = quick.load_sample(v.path(q["sample"]))
+    cache_root = v.path(q["cache_root"])
+    out = new_results_dir(args, cfg, "quick")
+    print(f"Results: {out}")
+    info: Dict[str, Any] = {
+        "kind": "quick", "dry_run": args.dry_run, "label": args.label,
+        "started": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "engine_root": str(engine), "engine_head": engine_head(engine), "toolchains": toolchains,
+        "repeat": repeat, "warmup": warmup, "jobs": jobs, "affinity": hex(affinity),
+        "performance_cores_only": pin, "actions": len(sample),
+        "sample_hash": quick.sample_hash(sample), "sample": sample, "command_hashes": {},
+        "argv": sys.argv, "config": cfg, "machine": machine_info(runner),
+    }
+    rows: List[Dict[str, Any]] = []
+
+    def record(toolchain: str, kind: str, rep: int, res: Dict[str, Any], actions: List[Dict[str, Any]]) -> None:
+        step = out / toolchain / (kind if kind == "setup" else f"{kind}-{rep}")
+        quick.write_action_rows(step, actions, res["results"])
+        row = {"toolchain": toolchain, "kind": kind, "rep": rep, "exit_code": 1 if res["failed"] else 0,
+               "command_hash": info["command_hashes"][toolchain], "dir": str(step.relative_to(out)),
+               **{k: res[k] for k in ("wall_s", "cpu_s", "machine_cpu_s", "actions", "failed")}}
+        rows.append(row)
+        runner.say(f"  {toolchain} {kind} {rep or ''}: wall {res['wall_s']} s, CPU {res['cpu_s']} s"
+                   + (f", {res['failed']} FAILED (see {step})" if res["failed"] else ""))
+
+    captures: Dict[str, Dict[str, Any]] = {}
+    envs: Dict[str, Dict[str, str]] = {}
+    try:
+        for tc in toolchains:
+            capture = quick_capture(cfg, v, runner, tc, cache_root / tc, sample, args.recapture)
+            if capture is not None:
+                captures[tc] = capture
+                info["command_hashes"][tc] = capture["command_hash"]
+                envs[tc] = {**os.environ, **toolchain_env(cfg, v, tc)}
+    except quick.QuickError as exc:
+        print(f"!! {exc}")
+        return 1
+
+    # UBT ran unrestricted above. From here every compiler inherits this process's affinity.
+    if quick.set_affinity(affinity):
+        runner.say(f"Compiling {jobs} at a time on processors {hex(affinity)}"
+                   + (" (performance cores only)" if pin else ""))
+    for tc in list(captures):
+        res = quick_setup(captures[tc], envs[tc], jobs, cache_root / tc, runner,
+                          args.rebuild_setup or args.recapture)
+        if res is not None:
+            record(tc, "setup", 0, res, res["ran"])
+            if res["failed"]:
+                del captures[tc]
+
+    # Repetitions alternate between toolchains so slow drift (heat, background work) lands on
+    # all of them alike instead of on whichever ran last.
+    for rep in range(1 - warmup, repeat + 1):
+        for tc, capture in captures.items():
+            quick.delete_outputs(capture["sample"])
+            res = quick.run_batch(capture["sample"], envs[tc], jobs)
+            kind, number = ("measured", rep) if rep >= 1 else ("warmup", rep + warmup)
+            record(tc, kind, number, res, capture["sample"])
+            extra = capture_server_stats(cfg, v, tc, out / tc / f"{kind}-{number}", runner)
+            rows[-1].update(extra)
+
+    quick.mark_noisy(rows, float(q.get("noisy_extra_cores", 2.0)))
+    stats = quick.summarize(rows)
+    info.update({"finished": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+                 "rows": rows, "stats": stats})
+    (out / "quick.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+    with open(out / "summary.csv", "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, QUICK_FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    (out / "summary.md").write_text(quick.summary_markdown(f"Quick benchmark {out.name}", info, rows, stats),
+                                    encoding="utf-8")
+    for tc, s in stats.items():
+        w, c = s.get("wall_s", {}), s.get("cpu_s", {})
+        if w:
+            print(f"{tc}: wall {w['mean']} s (cv {w['cv_pct']}%), CPU {c.get('mean')} s (cv {c.get('cv_pct')}%), "
+                  f"{s['reps']} reps" + (f", {s['noisy']} noisy left out" if s["noisy"] else ""))
+    print(f"Done. Summary: {out / 'summary.md'}")
+    if args.dry_run:
+        return 0
+    complete = all(stats.get(tc, {}).get("reps", 0) + stats.get(tc, {}).get("noisy", 0) == repeat for tc in toolchains)
+    return 0 if complete and not any(r["exit_code"] for r in rows) else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -898,12 +1069,27 @@ def build_parser() -> argparse.ArgumentParser:
     common(sp, False)
     output(sp)
     sp.set_defaults(func=cmd_corpus)
+
+    sp = sub.add_parser("quick", help="replay a fixed sample of compile actions (minutes, repeatable)")
+    sp.add_argument("--config", type=Path, help="extra JSON config merged over bench.json")
+    sp.add_argument("--engine", help="engine root (overrides UC_ENGINE_ROOT and config)")
+    sp.add_argument("--toolchains", help="comma list, e.g. msvc,clang,clang-custom,ucc")
+    output(sp)
+    sp.add_argument("--repeat", type=int, default=0, help="measured repetitions per toolchain (default 3)")
+    sp.add_argument("--warmup", type=int, help="unmeasured repetitions first (default 1)")
+    sp.add_argument("--jobs", type=int, default=0, help="compiles at a time (default: one per core in use)")
+    sp.add_argument("--all-cores", action="store_true",
+                    help="on a hybrid CPU, use the efficiency cores too (noisier; default is performance cores only)")
+    sp.add_argument("--recapture", action="store_true", help="ask UBT for the actions again and rebuild the PCHs")
+    sp.add_argument("--rebuild-setup", action="store_true", help="rebuild the PCHs the sample uses")
+    sp.add_argument("--force", action="store_true", help="run even if preflight fails")
+    sp.set_defaults(func=cmd_quick)
     return p
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    if getattr(args, "repeat", 1) < 1:
+    if getattr(args, "repeat", 1) < (0 if args.command == "quick" else 1):
         raise SystemExit("--repeat must be >= 1")
     if args.command != "check" and os.name != "nt" and not args.dry_run:
         raise SystemExit("Real runs need Windows. Use --dry-run elsewhere.")

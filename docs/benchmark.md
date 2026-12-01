@@ -66,11 +66,13 @@ percent, and six compiles on the performance cores finish sooner than fourteen s
 them. `--all-cores` turns it off. On a CPU with one kind of core it changes nothing.
 
 - **CPU s** is the user plus kernel time of each compiler process and its children, summed. It is
-  the steadier number and the one to compare.
+  the steadier number and the one to compare. For a toolchain with a compile server (`ucc`), the
+  compilers are the server's children, not the shim's. Quick mode therefore starts the server
+  itself, after pinning, inside a job object of its own, and adds that job's CPU time during the
+  repetition (shown as server CPU s in the CSV). A server that was already running, possibly
+  started unpinned by UBT, is stopped first.
 - **wall s** is the elapsed time of the repetition at that job count.
-- **machine CPU s** is everything the whole machine did meanwhile. For `ucc` the compiling happens
-  in the server, outside the processes the runner starts, so this is where its CPU shows up. When it
-  is far above CPU s for the other toolchains, something else was using the machine.
+- **machine CPU s** is everything the whole machine did meanwhile.
 
 - **other cores** is (machine CPU - CPU) / wall: how many cores' worth of work the rest of the
   machine did during the repetition.
@@ -126,6 +128,13 @@ Two more toolchains exist for measuring the compile server and are not in the de
 `clang-custom` (the real clang-cl, selected through `LLVM_CUSTOM_PATH`, without UBA) and `ucc` (the
 same, through our shim and server). Select them with `--toolchains clang-custom,ucc`. See
 [compile-server.md](compile-server.md).
+
+Their UBT command lines are identical; only `LLVM_CUSTOM_PATH` differs. UBT reuses a target's
+makefile (`Makefile.bin`) while the command line is unchanged and never checks environment
+variables, so the second toolchain would silently build with the first one's compiler. bench.py
+deletes the target's makefiles before each quick capture and before the first, unmeasured step of
+each run combination, and quick mode refuses a capture whose compile commands do not run the
+toolchain's `compiler_exe`.
 
 ## Timing captures
 

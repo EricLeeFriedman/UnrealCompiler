@@ -447,6 +447,40 @@ class QuickConfigTests(unittest.TestCase):
             self.assertIn("LLVM_CUSTOM_PATH=", log)
             self.assertTrue(next(Path(d).glob("*-quick-dryrun")).joinpath("summary.md").is_file())
 
+    def test_wrong_compiler_is_reported(self):
+        sample = [{"exe": r"C:\Program Files\LLVM\bin\clang-cl.exe"}, {"exe": "c:/program files/llvm/bin/CLANG-CL.exe"}]
+        self.assertEqual(bench.quick.unexpected_compilers(sample, "C:/Program Files/LLVM/bin/clang-cl.exe"), [])
+        self.assertEqual(bench.quick.unexpected_compilers(sample[:1], r"D:\ucc-toolchain\bin\clang-cl.exe"),
+                         [r"C:\Program Files\LLVM\bin\clang-cl.exe"])
+
+    def test_server_toolchains(self):
+        cfg = bench.load_config(None)
+        v = bench.Vars(Path("UE"))
+        self.assertIsNone(bench.server_commands(cfg, v, "clang-custom"))
+        srv = bench.server_commands(cfg, v, "ucc")
+        self.assertTrue(srv["run"][0].endswith("ucc-server.exe") and "{repo}" not in srv["run"][0])
+        self.assertEqual(srv["stop"][-1], "--stop")
+        # Both go through the same clang-cl name, so each must say which one it expects.
+        for tc in ("clang-custom", "ucc"):
+            self.assertTrue(cfg["toolchains"][tc]["compiler_exe"].endswith("/bin/clang-cl.exe"))
+
+
+class MakefileTests(unittest.TestCase):
+    def test_forget_makefiles_deletes_only_the_target(self):
+        cfg = bench.load_config(None)
+        with tempfile.TemporaryDirectory() as d:
+            build = Path(d) / "Intermediate" / "Build" / "Win64"
+            keep = build / "x64" / "OtherEditor" / "Development" / "Makefile.bin"
+            gone = [build / "x64" / "BlankCppEditorNU" / "Development" / "Makefile.bin",
+                    build / "BlankCppEditor" / "Development" / "Makefile.bin"]
+            for p in gone + [keep]:
+                p.parent.mkdir(parents=True)
+                p.write_bytes(b"")
+            bench.forget_makefiles(cfg, cfg["projects"]["blank"], bench.Vars(Path(d), Path(d)),
+                                   bench.Runner(False, True))
+            self.assertFalse(any(p.exists() for p in gone))
+            self.assertTrue(keep.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

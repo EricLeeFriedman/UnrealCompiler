@@ -62,7 +62,14 @@ void strtab_reset(StringTable* table) {
 }
 
 StrId strtab_intern(StringTable* table, Str s) {
-    u64 hash = hash_bytes(s.data, s.len);
+    return strtab_intern_hashed(table, s, hash_bytes(s.data, s.len));
+}
+
+bool strtab_find(const StringTable* table, Str s, StrId* out_id) {
+    return strtab_find_hashed(table, s, hash_bytes(s.data, s.len), out_id);
+}
+
+StrId strtab_intern_hashed(StringTable* table, Str s, u64 hash) {
     u32 id = lookup(table, s, hash);
     if (id != HashIndex::kNone) return StrId{id};
 
@@ -79,8 +86,8 @@ StrId strtab_intern(StringTable* table, Str s) {
     return StrId{id};
 }
 
-bool strtab_find(const StringTable* table, Str s, StrId* out_id) {
-    u32 id = lookup(table, s, hash_bytes(s.data, s.len));
+bool strtab_find_hashed(const StringTable* table, Str s, u64 hash, StrId* out_id) {
+    u32 id = lookup(table, s, hash);
     if (id == HashIndex::kNone) return false;
     if (out_id) *out_id = StrId{id};
     return true;

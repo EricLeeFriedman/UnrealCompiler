@@ -137,6 +137,36 @@ class ToolchainCheckTests(unittest.TestCase):
         self.assertTrue(self.checks({"14.50.35725": None})[self.LABEL][0])
 
 
+class DistributedCheckTests(unittest.TestCase):
+    def test_reports_settings_and_requires_local_flags(self):
+        with tempfile.TemporaryDirectory() as d:
+            xml = Path(d) / "Unreal Engine" / "UnrealBuildTool" / "BuildConfiguration.xml"
+            xml.parent.mkdir(parents=True)
+            xml.write_text(
+                '<?xml version="1.0" encoding="utf-8" ?>'
+                '<Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">'
+                '<BuildConfiguration><bAllowXGE>true</bAllowXGE><MaxParallelActions>8</MaxParallelActions></BuildConfiguration>'
+                '<UnrealBuildAccelerator><Providers><Item>Uba.Provider.Horde</Item></Providers></UnrealBuildAccelerator>'
+                '</Configuration>')
+            saved = dict(os.environ)
+            os.environ["APPDATA"] = d
+            try:
+                cfg = bench.load_config(None)
+                sel = {"projects": ["blank"]}
+                (label, ok, detail), = bench.distributed_checks(cfg, Path(d) / "UE", sel)
+                self.assertTrue(ok, detail)
+                self.assertIn("BuildConfiguration.bAllowXGE = true", detail)
+                self.assertIn("UnrealBuildAccelerator.Providers", detail)
+                self.assertNotIn("MaxParallelActions", detail)
+                cfg["executor_args"] = []
+                (_l, ok, detail), = bench.distributed_checks(cfg, Path(d) / "UE", sel)
+                self.assertFalse(ok)
+                self.assertIn("-UBADisableRemote", detail)
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+
+
 class DryRunTests(unittest.TestCase):
     def run_bench(self, *argv):
         with tempfile.TemporaryDirectory() as d:
@@ -159,6 +189,8 @@ class DryRunTests(unittest.TestCase):
         self.assertIn("BlankCppEditor Win64 Development", full)
         self.assertIn("-DisableUnity", full)
         self.assertNotIn("-Compiler", full)
+        for flag in ("-NoXGE", "-NoSNDBS", "-NoFASTBuild", "-UBADisableRemote", "-UBADisableHorde", "-nocache"):
+            self.assertIn(flag, full)
         self.assertIn("-Timing", full)
         self.assertNotIn("-CompilerArguments", full)
         lyra = commands[os.path.join("lyra", "clang-unity-on", "full", "command.txt")]
@@ -190,6 +222,8 @@ class DryRunTests(unittest.TestCase):
         for text in (ucc, base):
             self.assertIn("-Compiler=ClangCustom -CompilerVersion=20.1.8", text)
             self.assertIn("-NoUBA", text)
+            for flag in ("-NoXGE", "-NoSNDBS", "-NoFASTBuild", "-UBADisableRemote", "-UBADisableHorde", "-nocache"):
+                self.assertIn(flag, text)  # a toolchain's own flags never replace the local-only ones
             self.assertIn("set LLVM_CUSTOM_PATH=", text)
         self.assertIn(str(bench.REPO_ROOT / "ucc-toolchain"), os.path.normpath(ucc.splitlines()[0].split("=", 1)[1]))
         self.assertIn("set UCC_REQUIRE_SERVER=1", ucc)

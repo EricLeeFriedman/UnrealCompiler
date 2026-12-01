@@ -23,6 +23,11 @@ up-to-date tree. The touch targets per project are in `tools/bench/bench.json`. 
 the "game" files are `Engine` module files (`Actor.cpp`, `Actor.h`). A failed build skips the
 rest of that combination and the run continues with the next one.
 
+## Local only
+
+Every build runs on this machine only: distributed executors, UBA remote helpers, Horde and the
+UBA cache are all turned off by the flags in `executor_args`. See [setup.md](setup.md#5-distributed-builds-stay-off).
+
 ## Compile server toolchains
 
 Two more toolchains exist for measuring the compile server and are not in the default matrix:

@@ -1,3 +1,4 @@
+#include "base/hash.h"
 #include "base/string_table.h"
 #include "test.h"
 
@@ -193,6 +194,59 @@ TEST(strtab_one_million_strings_round_trip) {
 
     // Entries grew in place: the entries arena holds exactly the entry array.
     CHECK_EQ(table.entries_arena.pos, u64{table.entries.capacity} * sizeof(StringTable::Entry));
+    strtab_destroy(&table);
+}
+
+// With every string forced onto the same hash, the index cannot tell any two apart, so the
+// result rests entirely on the byte comparison. This is what a real hash collision looks like.
+TEST(strtab_is_correct_when_every_hash_collides) {
+    constexpr u64 kSameHash = 0x1234567800000000ull;
+    StringTable table;
+    REQUIRE(strtab_init(&table));
+    // Pairs chosen to defeat a sloppy comparison: prefixes of each other, same length with only
+    // the first, last or middle byte different, and differences after an embedded NUL.
+    const Str cases[] = {
+        str_lit("a"),        str_lit("ab"),        str_lit("abc"),      str_lit("abd"),
+        str_lit("xbc"),      str_lit("aXc"),       str_lit("abcd"),     str_lit("abc\0"),
+        str_lit("abc\0x"),  str_lit("abc\0y"),   str_lit("b"),        str_lit("ba"),
+        str_lit("identifier_with_a_long_shared_prefix_1"),
+        str_lit("identifier_with_a_long_shared_prefix_2"),
+        str_lit("identifier_with_a_long_shared_prefix_"),
+        str_lit("Identifier_with_a_long_shared_prefix_1"),
+    };
+    constexpr u32 kCases = sizeof(cases) / sizeof(cases[0]);
+    StrId ids[kCases];
+    for (u32 i = 0; i < kCases; ++i) {
+        StrId unused;
+        CHECK(!strtab_find_hashed(&table, cases[i], kSameHash, &unused));  // not there yet
+        ids[i] = strtab_intern_hashed(&table, cases[i], kSameHash);
+        CHECK_EQ(ids[i].value, i + 1);  // each one is new
+    }
+    CHECK_EQ(strtab_count(&table), kCases + 1);
+    for (u32 i = 0; i < kCases; ++i) {
+        CHECK(strtab_intern_hashed(&table, cases[i], kSameHash) == ids[i]);  // and found again
+        StrId found;
+        CHECK(strtab_find_hashed(&table, cases[i], kSameHash, &found) && found == ids[i]);
+        CHECK(str_eq(strtab_get(&table, ids[i]), cases[i]));
+    }
+    CHECK(!strtab_find_hashed(&table, str_lit("abx"), kSameHash, nullptr));
+    CHECK(!strtab_find_hashed(&table, str_lit(""), kSameHash, nullptr));  // "" lives under its real hash
+    CHECK_EQ(strtab_count(&table), kCases + 1);
+    strtab_destroy(&table);
+}
+
+TEST(strtab_hashed_forms_agree_with_plain_forms) {
+    StringTable table;
+    REQUIRE(strtab_init(&table));
+    Str s = str_lit("UObject");
+    StrId a = strtab_intern(&table, s);
+    CHECK(strtab_intern_hashed(&table, s, hash_str(s)) == a);
+    StrId found;
+    CHECK(strtab_find_hashed(&table, s, hash_str(s), &found) && found == a);
+    StrId b = strtab_intern_hashed(&table, str_lit("AActor"), hash_str(str_lit("AActor")));
+    CHECK(strtab_find(&table, str_lit("AActor"), &found) && found == b);
+    CHECK(strtab_intern(&table, str_lit("AActor")) == b);
+    CHECK_EQ(strtab_count(&table), 3);
     strtab_destroy(&table);
 }
 

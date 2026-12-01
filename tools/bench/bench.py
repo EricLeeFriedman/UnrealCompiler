@@ -358,7 +358,10 @@ def ubt_command(cfg: Dict[str, Any], v: Vars, proj: Dict[str, Any], toolchain: s
     cmd += cfg.get("common_ubt_args", [])
     cmd += tc.get("compiler", [])
     cmd += cfg["unity"][unity]
-    cmd += tc.get("executor_args", cfg.get("executor_args", []))
+    # A toolchain's own executor_args are added to the global ones, never instead of them, so the
+    # flags that keep a build on this machine always apply.
+    cmd += cfg.get("executor_args", [])
+    cmd += tc.get("executor_args", [])
     if timing:
         cmd += tc.get("timing", [])
         if tc.get("compiler_args"):
@@ -668,12 +671,79 @@ def toolchain_checks(cfg: Dict[str, Any], sel: Dict[str, List[str]]) -> List[Tup
     return checks
 
 
+_DISTRIBUTED_KEYS = re.compile(r"XGE|SNDBS|FASTBuild|UBA|Horde|Provider|Remote|Cache|Coordinator", re.I)
+
+
+def build_configuration_files(engine: Path, project_dirs: Iterable[Path]) -> List[Path]:
+    """Every BuildConfiguration.xml UBT reads (XmlConfig.cs in the pinned UBT)."""
+    paths = [engine / "Engine" / "Restricted" / "NotForLicensees" / "Programs" / "UnrealBuildTool" / "BuildConfiguration.xml",
+             engine / "Engine" / "Saved" / "UnrealBuildTool" / "BuildConfiguration.xml"]
+    for env in ("ProgramData", "APPDATA", "LOCALAPPDATA"):
+        if os.environ.get(env):
+            paths.append(Path(os.environ[env]) / "Unreal Engine" / "UnrealBuildTool" / "BuildConfiguration.xml")
+    if os.environ.get("USERPROFILE"):
+        paths.append(Path(os.environ["USERPROFILE"]) / "Documents" / "Unreal Engine" / "UnrealBuildTool" / "BuildConfiguration.xml")
+    paths += [d / "Saved" / "UnrealBuildTool" / "BuildConfiguration.xml" for d in project_dirs]
+    return paths
+
+
+def distributed_settings(engine: Path, project_dirs: Iterable[Path]) -> List[str]:
+    """Distributed-build settings and tools present on this machine, as readable lines."""
+    import xml.etree.ElementTree as ET
+    found: List[str] = []
+    for xml_path in build_configuration_files(engine, project_dirs):
+        if not xml_path.is_file():
+            continue
+        try:
+            root = ET.parse(xml_path).getroot()
+        except (ET.ParseError, OSError) as e:
+            found.append(f"{xml_path}: unreadable ({e})")
+            continue
+        for section in root:
+            sec = section.tag.split("}")[-1]
+            for item in section:
+                key = item.tag.split("}")[-1]
+                if _DISTRIBUTED_KEYS.search(sec) or _DISTRIBUTED_KEYS.search(key):
+                    found.append(f"{xml_path}: {sec}.{key} = {(item.text or '').strip()}")
+    if os.environ.get("ProgramData"):
+        ini = Path(os.environ["ProgramData"]) / "Epic" / "Unreal Engine" / "Engine" / "Config" / "SystemEngine.ini"
+        if ini.is_file():
+            section = ""
+            for line in ini.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = line.strip()
+                if line.startswith("["):
+                    section = line.strip("[]")
+                elif "=" in line and re.search(r"Uba|Horde", section, re.I):
+                    found.append(f"{ini}: [{section}] {line}")
+    for exe, what in (("xgConsole", "Incredibuild (XGE)"), ("FBuild", "FASTBuild"), ("DBSBuild", "SN-DBS")):
+        hit = shutil.which(exe)
+        if hit:
+            found.append(f"{what} installed: {hit}")
+    for env, what in (("FASTBUILD_BROKERAGE_PATH", "FASTBuild"), ("SCE_ROOT_DIR", "SN-DBS")):
+        if os.environ.get(env):
+            found.append(f"{what} environment: {env}={os.environ[env]}")
+    return found
+
+
+def distributed_checks(cfg: Dict[str, Any], engine: Path, sel: Dict[str, List[str]]) -> List[Tuple[str, bool, str]]:
+    v = Vars(engine)
+    project_dirs = [project_dir(cfg["projects"][p], v) for p in sel.get("projects", [])
+                    if cfg["projects"][p].get("uproject")]
+    missing = [a for a in cfg.get("required_local_args", []) if a not in cfg.get("executor_args", [])]
+    found = distributed_settings(engine, project_dirs)
+    detail = ("all distributed executors off for benchmark runs" if not missing
+              else f"executor_args is missing {' '.join(missing)}")
+    detail += "; found on this machine: " + (" | ".join(found) if found else "nothing")
+    return [("local-only builds", not missing, detail)]
+
+
 def preflight(cfg: Dict[str, Any], engine: Path, sel: Dict[str, List[str]]) -> List[Tuple[str, bool, str]]:
     checks: List[Tuple[str, bool, str]] = []
     v = Vars(engine)
     checks.append(("windows host", os.name == "nt", platform.platform()))
     if os.name == "nt":
         checks += toolchain_checks(cfg, sel)
+    checks += distributed_checks(cfg, engine, sel)
     checks.append(("engine root", engine.is_dir(), str(engine)))
     status, detail = engine_pin_status(engine)
     checks.append(("engine pin", status == "ok", detail))

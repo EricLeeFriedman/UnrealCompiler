@@ -88,9 +88,29 @@ from different commits are not comparable.
 - **Lyra**: ships in the engine repo at `Samples/Games/Lyra`, so the engine fetch brings it. Nothing
   to set up.
 
-## 5. UBT / UBA settings
+## 5. Distributed builds stay off
 
-- Keep UBA local: in `%APPDATA%\Unreal Engine\UnrealBuildTool\BuildConfiguration.xml`, make sure
-  no Horde or remote helper settings are enabled.
-- To measure without UBA at all, set `"executor_args": ["-NoUBA"]` in
-  `tools/bench/bench.local.json`.
+You don't need to change your machine's distributed-build setup. Every benchmark command passes
+flags that keep the build on this machine, and command-line flags override `BuildConfiguration.xml`
+and ini settings. The flags were checked against the pinned 5.8.4 UBT:
+
+| Flag | Turns off |
+|---|---|
+| `-NoXGE` | Incredibuild (XGE) |
+| `-NoSNDBS` | SN-DBS |
+| `-NoFASTBuild` | FASTBuild |
+| `-UBADisableRemote` | UBA remote helpers. UBT always runs through the UBA executor, which then compiles locally |
+| `-UBADisableHorde` | Horde agents and the Horde cache |
+| `-nocache` | UBA cache reads, which would turn compiles into downloads |
+
+They live in `executor_args` in `tools/bench/bench.json`. `tools\bench\bench.bat check` fails if any
+of them are missing. It also lists the distributed settings it finds on the machine, so you can see
+what is being overridden: entries in every `BuildConfiguration.xml` UBT reads, `[UbaController]` or
+Horde sections in `%ProgramData%\Epic\Unreal Engine\Engine\Config\SystemEngine.ini`, and installed
+Incredibuild, FASTBuild or SN-DBS tools.
+
+Running UBT by hand for comparison? Add the same six flags.
+
+UBA still writes its trace (`Engine\Programs\UnrealBuildTool\Trace.uba`), and the runner collects it
+for each step. To measure without UBA's process detouring as well, add `-NoUBA` to `executor_args`
+in `tools/bench/bench.local.json`. UBT still uses the UBA executor, but without detouring.

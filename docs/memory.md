@@ -103,7 +103,9 @@ your own table.
 **`StringTable`** hands out dense ids in first-seen order, with id 0 for the empty string.
 The stored bytes never move. Writes are single-threaded; concurrent reads are safe while no
 thread is interning. A snapshot's table is read-only by construction, and a TU adds to its own
-table (the overlay design comes with the frontend).
+table (the overlay design comes with the frontend). `strtab_find_hashed` /
+`strtab_intern_hashed` take a precomputed `hash_str(s)`, so a string probed in the snapshot's
+table and then the TU's is hashed once.
 
 ## Proving there are no heap allocations
 
@@ -167,6 +169,21 @@ Build settings every target shares come from the `uc_build_flags` interface targ
 exceptions, no RTTI, warnings as errors, static CRT.
 
 Run one test by name with `uc_base_tests <substring>`; `uc_base_tests --list` prints them.
+
+## Are the tests themselves any good?
+
+`tools/mutation/mutate_base.py` answers that by injecting bugs. It holds a list of about a
+hundred deliberate one-line bugs across every file in `src/base` (off-by-one in a bounds
+check, a dropped alignment, a wrong probe step, a skipped rehash entry, a thread-local made
+global, and so on). For each one it applies the change, rebuilds, runs the tests and restores
+the file. Every one of them must make the build or a test fail.
+
+```sh
+python3 tools/mutation/mutate_base.py --build build/ninja-debug --build build/ninja-release
+```
+
+It takes 15 to 30 minutes, so it is run by hand after changing `src/base` or its tests rather
+than on every `ctest`. A surviving mutant means a missing test: add the test, not an exception.
 
 ## Adding code that needs memory
 

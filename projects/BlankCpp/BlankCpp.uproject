@@ -1,0 +1,13 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "",
+	"Category": "",
+	"Description": "Minimal C++ project for the M0 benchmark (equivalent to the Blank C++ template).",
+	"Modules": [
+		{
+			"Name": "BlankCpp",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}

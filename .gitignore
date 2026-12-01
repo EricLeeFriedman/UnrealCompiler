@@ -66,3 +66,22 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# --- UnrealCompiler ---
+# Benchmark output
+bench-results/
+tools/bench/bench.local.json
+__pycache__/
+*.pyc
+
+# Engine checkout (fetched by tools/engine/fetch-engine.ps1; never committed, Epic EULA)
+/engine/
+
+
+# Unreal project build output
+projects/*/Binaries/
+projects/*/Intermediate/
+projects/*/Saved/
+projects/*/DerivedDataCache/
+projects/*/.vs/
+projects/*/*.sln

@@ -1,0 +1,735 @@
+#!/usr/bin/env python3
+"""M0 build benchmark runner for Unreal Engine 5.8 on Windows.
+
+Runs each project (engine editor, Lyra, blank C++) through the scenarios
+(clean full build, touch a game .cpp, touch a widely included game header,
+touch a Core header) for each toolchain (MSVC, clang-cl) and unity setting,
+with compiler timing captures turned on. Everything lands in
+bench-results/<timestamp>[-label]/.
+
+Usage (from the repo root, on Windows):
+    tools\\bench\\bench.bat check
+    tools\\bench\\bench.bat run --dry-run
+    tools\\bench\\bench.bat run --projects blank --toolchains msvc --unity on
+    tools\\bench\\bench.bat corpus --projects lyra --toolchains clang --unity off
+
+--dry-run works on any OS: it prints and records every command and file
+touch without running anything. See docs/benchmark.md.
+
+Standard library only, Python 3.9+ (the Python that ships with the engine works).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as _dt
+import fnmatch
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+BENCH_DIR = Path(__file__).resolve().parent
+REPO_ROOT = BENCH_DIR.parents[1]
+DEFAULT_CONFIG = BENCH_DIR / "bench.json"
+LOCAL_CONFIG = BENCH_DIR / "bench.local.json"
+ENGINE_LOCK = REPO_ROOT / "tools" / "engine" / "engine.lock.json"
+PLACEHOLDER_COMMIT = "0" * 40
+
+# Order matters: clean full build first, Core header last (it rebuilds nearly everything).
+ALL_SCENARIOS = ["full", "noop", "touch_cpp", "touch_game_header", "touch_core_header"]
+TOUCH_TARGET = {
+    "touch_cpp": "game_cpp",
+    "touch_game_header": "game_header",
+    "touch_core_header": "core_header",
+}
+
+SUMMARY_FIELDS = [
+    "project", "toolchain", "unity", "scenario", "rep", "exit_code", "wall_s",
+    "actions", "ubt_total_s", "msvc_frontend_s", "msvc_backend_s",
+    "clang_frontend_s", "clang_backend_s", "time_traces", "files_collected", "dir",
+]
+
+
+# --------------------------------------------------------------------------- config
+
+def deep_merge(base: Dict[str, Any], over: Dict[str, Any]) -> Dict[str, Any]:
+    """Return base with over merged in. Dicts merge recursively; anything else replaces."""
+    out = dict(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def strip_comments(obj: Any) -> Any:
+    """Drop "_comment"-style keys so JSON configs can carry notes."""
+    if isinstance(obj, dict):
+        return {k: strip_comments(v) for k, v in obj.items() if not k.startswith("_")}
+    if isinstance(obj, list):
+        return [strip_comments(v) for v in obj]
+    return obj
+
+
+def load_config(path: Optional[Path]) -> Dict[str, Any]:
+    cfg = json.loads(DEFAULT_CONFIG.read_text(encoding="utf-8"))
+    for extra in ([LOCAL_CONFIG] if LOCAL_CONFIG.exists() else []) + ([path] if path else []):
+        cfg = deep_merge(cfg, json.loads(Path(extra).read_text(encoding="utf-8")))
+    return strip_comments(cfg)
+
+
+class Vars:
+    """Expands {repo}, {engine} and {project_dir} in config strings."""
+
+    def __init__(self, engine: Path, project_dir: Optional[Path] = None):
+        self.engine = engine
+        self.project_dir = project_dir
+
+    def expand(self, text: str) -> str:
+        text = text.replace("{repo}", str(REPO_ROOT)).replace("{engine}", str(self.engine))
+        if self.project_dir is not None:
+            text = text.replace("{project_dir}", str(self.project_dir))
+        return text
+
+    def path(self, text: str) -> Path:
+        return Path(os.path.normpath(self.expand(text)))
+
+
+def resolve_engine_root(args: argparse.Namespace, cfg: Dict[str, Any]) -> Path:
+    raw = args.engine or os.environ.get("UC_ENGINE_ROOT") or cfg["engine_root"]
+    return Path(os.path.normpath(raw.replace("{repo}", str(REPO_ROOT))))
+
+
+def project_dir(cfg_proj: Dict[str, Any], v: Vars) -> Path:
+    """Where a project's sources and Intermediate live. The editor has no .uproject."""
+    if cfg_proj.get("uproject"):
+        return v.path(cfg_proj["uproject"]).parent
+    return v.engine / "Engine"
+
+
+# --------------------------------------------------------------------------- engine pin
+
+def read_engine_lock() -> Dict[str, Any]:
+    if not ENGINE_LOCK.exists():
+        return {}
+    return strip_comments(json.loads(ENGINE_LOCK.read_text(encoding="utf-8")))
+
+
+def engine_head(engine: Path) -> Optional[str]:
+    if not (engine / ".git").exists():
+        return None
+    try:
+        res = subprocess.run(["git", "-C", str(engine), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, timeout=30)
+        return res.stdout.strip() if res.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def engine_pin_status(engine: Path) -> Tuple[str, str]:
+    """(status, detail) where status is ok / unpinned / mismatch / missing."""
+    lock = read_engine_lock()
+    want = lock.get("commit", PLACEHOLDER_COMMIT)
+    head = engine_head(engine)
+    if want == PLACEHOLDER_COMMIT or "<" in lock.get("repo", "<"):
+        return "unpinned", "tools/engine/engine.lock.json still has placeholders"
+    if head is None:
+        return "missing", f"no git checkout at {engine}"
+    if head != want:
+        return "mismatch", f"engine HEAD {head[:12]} != pinned {want[:12]}"
+    return "ok", f"engine at pinned commit {want[:12]}"
+
+
+# --------------------------------------------------------------------------- parsing
+
+_ACTION_RE = re.compile(r"\[(\d+)/(\d+)\]")
+_TOTAL_RE = re.compile(r"(Total [A-Za-z ]*?(?:time|execution time)[^:\n]*):\s*([0-9]+(?:\.[0-9]+)?)\s*s(?:econds)?\b")
+_USING_RE = re.compile(r"(Using [^\n]*?(?:toolchain|SDK|compiler|Visual Studio|Clang)[^\n]*)")
+_BT_RE = re.compile(r"time\([^)]*?\b(c1xx|c1|c2)\.dll\)=([0-9]+(?:\.[0-9]+)?)s")
+
+
+def parse_ubt_log(text: str) -> Dict[str, Any]:
+    """Pull the numbers we want out of a UBT log (works with or without -Timestamps)."""
+    actions = 0
+    for m in _ACTION_RE.finditer(text):
+        actions = max(actions, int(m.group(2)))
+    totals = [(m.group(1).strip(), float(m.group(2))) for m in _TOTAL_RE.finditer(text)]
+    ubt_total = next((s for label, s in totals if label.lower().startswith("total execution time")), None)
+    toolchain_lines = sorted({m.group(1).strip() for m in _USING_RE.finditer(text)})
+    front = back = 0.0
+    bt_hits = 0
+    for m in _BT_RE.finditer(text):
+        bt_hits += 1
+        if m.group(1) == "c2":
+            back += float(m.group(2))
+        else:
+            front += float(m.group(2))
+    return {
+        "actions": actions,
+        "ubt_totals": totals,
+        "ubt_total_s": ubt_total,
+        "toolchain_lines": toolchain_lines,
+        "msvc_bt_entries": bt_hits,
+        "msvc_frontend_s": round(front, 3) if bt_hits else None,
+        "msvc_backend_s": round(back, 3) if bt_hits else None,
+    }
+
+
+def sum_bt_files(paths: Iterable[Path]) -> Dict[str, Any]:
+    """Sum MSVC /Bt+ frontend (c1xx) and backend (c2) seconds over .timing files."""
+    front = back = 0.0
+    hits = 0
+    for p in paths:
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for m in _BT_RE.finditer(text):
+            hits += 1
+            if m.group(1) == "c2":
+                back += float(m.group(2))
+            else:
+                front += float(m.group(2))
+    if not hits:
+        return {}
+    return {"msvc_bt_entries": hits, "msvc_frontend_s": round(front, 3), "msvc_backend_s": round(back, 3)}
+
+
+def time_trace_totals(path: Path) -> Dict[str, float]:
+    """Sum every "Total ..." event in one clang -ftime-trace file, in seconds."""
+    data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    events = data.get("traceEvents", []) if isinstance(data, dict) else data
+    totals: Dict[str, float] = {}
+    for ev in events:
+        name = ev.get("name", "")
+        if name.startswith("Total ") and "dur" in ev:
+            totals[name] = totals.get(name, 0.0) + ev["dur"] / 1e6
+    return totals
+
+
+# --------------------------------------------------------------------------- runner
+
+class Runner:
+    def __init__(self, dry_run: bool, quiet: bool):
+        self.dry_run = dry_run
+        self.quiet = quiet
+
+    def say(self, msg: str) -> None:
+        print(msg, flush=True)
+
+    def run(self, cmd: List[str], log_path: Path, cwd: Optional[Path] = None) -> Tuple[int, float]:
+        """Run cmd, tee its output to log_path. Returns (exit code, wall seconds)."""
+        shown = subprocess.list2cmdline(cmd)
+        if self.dry_run:
+            self.say(f"  [dry-run] {shown}")
+            return 0, 0.0
+        self.say(f"  $ {shown}")
+        start = time.perf_counter()
+        with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+            proc = subprocess.Popen(cmd, cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                    errors="replace", bufsize=1)
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                log.write(line)
+                if not self.quiet:
+                    sys.stdout.write(line)
+            code = proc.wait()
+        return code, time.perf_counter() - start
+
+    def touch(self, path: Path) -> None:
+        if self.dry_run:
+            self.say(f"  [dry-run] touch {path}")
+            return
+        if not path.exists():
+            raise FileNotFoundError(f"touch target missing: {path}")
+        os.utime(path, None)
+        self.say(f"  touched {path}")
+
+
+def iter_new_files(root: Path, pattern: str, recursive: bool, since: float) -> Iterable[Path]:
+    if not root.is_dir():
+        return
+    if recursive:
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                if fnmatch.fnmatch(name, pattern):
+                    p = Path(dirpath) / name
+                    try:
+                        if p.stat().st_mtime >= since:
+                            yield p
+                    except OSError:
+                        pass
+    else:
+        for p in root.glob(pattern):
+            try:
+                if p.is_file() and p.stat().st_mtime >= since:
+                    yield p
+            except OSError:
+                pass
+
+
+def collect(cfg: Dict[str, Any], v: Vars, toolchain: str, since: float, dest: Path,
+            runner: Runner) -> Dict[str, Any]:
+    """Copy (or aggregate) files the build wrote since `since` into dest/artifacts."""
+    result: Dict[str, Any] = {"files_collected": 0, "time_traces": 0,
+                              "clang_frontend_s": None, "clang_backend_s": None}
+    seen_roots = set()
+    for c in cfg.get("collect", []):
+        if c.get("toolchains") and toolchain not in c["toolchains"]:
+            continue
+        if "{project_dir}" in c["root"] and v.project_dir is None:
+            continue
+        root = v.path(c["root"])
+        key = (str(root).lower(), c["pattern"])
+        if key in seen_roots:  # editor: {project_dir} == {engine}/Engine
+            continue
+        seen_roots.add(key)
+        mode = c.get("mode", "copy")
+        if runner.dry_run:
+            runner.say(f"  [dry-run] collect {c['name']}: {root}{os.sep}{'**' + os.sep if c.get('recursive') else ''}"
+                       f"{c['pattern']} (newer than build start, mode={mode})")
+            continue
+        out = dest / "artifacts" / c["name"]
+        files = list(iter_new_files(root, c["pattern"], bool(c.get("recursive")), since))
+        if mode == "copy":
+            for f in files:
+                rel = f.relative_to(root)
+                (out / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, out / rel)
+            result["files_collected"] += len(files)
+        elif mode == "time_trace":
+            result.update(aggregate_time_traces(files, root, out, int(c.get("keep_slowest", 20))))
+    return result
+
+
+def aggregate_time_traces(files: List[Path], root: Path, out: Path, keep: int) -> Dict[str, Any]:
+    """Full editor builds write tens of thousands of traces, too many to copy.
+    Sum them in place, write one row per TU, and copy only the slowest `keep`."""
+    rows = []
+    grand: Dict[str, float] = {}
+    for f in files:
+        try:
+            t = time_trace_totals(f)
+        except (OSError, ValueError):
+            continue
+        for k, s in t.items():
+            grand[k] = grand.get(k, 0.0) + s
+        rows.append((str(f.relative_to(root)), t.get("Total Frontend", 0.0), t.get("Total Backend", 0.0), f))
+    out.mkdir(parents=True, exist_ok=True)
+    rows.sort(key=lambda r: r[1] + r[2], reverse=True)
+    with open(out / "per_tu.csv", "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["tu", "frontend_s", "backend_s"])
+        for rel, fe, be, _ in rows:
+            w.writerow([rel, f"{fe:.3f}", f"{be:.3f}"])
+    (out / "totals.json").write_text(json.dumps({k: round(s, 3) for k, s in sorted(grand.items())}, indent=2))
+    for rel, _fe, _be, f in rows[:keep]:
+        (out / "slowest" / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, out / "slowest" / rel)
+    return {
+        "time_traces": len(rows),
+        "clang_frontend_s": round(grand.get("Total Frontend", 0.0), 3) if rows else None,
+        "clang_backend_s": round(grand.get("Total Backend", 0.0), 3) if rows else None,
+    }
+
+
+# --------------------------------------------------------------------------- commands
+
+def ubt_command(cfg: Dict[str, Any], v: Vars, proj: Dict[str, Any], toolchain: str, unity: str,
+                *, timing: bool, extra: List[str]) -> List[str]:
+    tc = cfg["toolchains"][toolchain]
+    cmd = [str(v.path(cfg["ubt"])), proj["target"], cfg["platform"], cfg["configuration"]]
+    if proj.get("uproject"):
+        cmd.append(f"-Project={v.path(proj['uproject'])}")
+    cmd += cfg.get("common_ubt_args", [])
+    cmd += tc.get("compiler", [])
+    cmd += cfg["unity"][unity]
+    cmd += cfg.get("executor_args", [])
+    if timing:
+        cmd += tc.get("timing", [])
+        if tc.get("compiler_args"):
+            cmd.append(f"-CompilerArguments={tc['compiler_args']}")
+    cmd += extra
+    return cmd
+
+
+class Summary:
+    def __init__(self, out: Path):
+        self.csv_path = out / "summary.csv"
+        self.rows: List[Dict[str, Any]] = []
+        with open(self.csv_path, "w", newline="", encoding="utf-8") as fh:
+            csv.DictWriter(fh, SUMMARY_FIELDS).writeheader()
+
+    def add(self, row: Dict[str, Any]) -> None:
+        self.rows.append(row)
+        with open(self.csv_path, "a", newline="", encoding="utf-8") as fh:
+            csv.DictWriter(fh, SUMMARY_FIELDS, extrasaction="ignore").writerow(row)
+
+    def write_markdown(self, out: Path, title: str) -> None:
+        cols = ["project", "toolchain", "unity", "scenario", "rep", "exit_code", "wall_s", "actions",
+                "msvc_frontend_s", "msvc_backend_s", "clang_frontend_s", "clang_backend_s"]
+        lines = [f"# {title}", "", "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+        for r in self.rows:
+            lines.append("| " + " | ".join("" if r.get(c) is None else str(r.get(c)) for c in cols) + " |")
+        (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def run_step(cfg, v, runner, summary, combo, step_dir: Path, name: str, rep: int,
+             cmd: List[str], touch: Optional[Path]) -> int:
+    project, toolchain, unity = combo
+    step_dir.mkdir(parents=True, exist_ok=True)
+    runner.say(f"- {project} / {toolchain} / unity {unity} / {name}" + (f" #{rep}" if rep else ""))
+    if touch is not None:
+        runner.touch(touch)
+    log = step_dir / "ubt.log"
+    cmd = cmd + [f"-Log={log}"]
+    (step_dir / "command.txt").write_text(subprocess.list2cmdline(cmd) + "\n", encoding="utf-8")
+    since = time.time() - 1.0  # mtime granularity slack
+    started = _dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    code, wall = runner.run(cmd, step_dir / "stdout.log")
+    parsed: Dict[str, Any] = {}
+    for candidate in (log, step_dir / "stdout.log"):
+        if candidate.exists():
+            parsed = parse_ubt_log(candidate.read_text(encoding="utf-8", errors="replace"))
+            if parsed["actions"] or parsed["ubt_totals"]:
+                break
+    collected = collect(cfg, v, toolchain, since, step_dir, runner)
+    if not runner.dry_run and parsed.get("msvc_frontend_s") is None:
+        # With -Timing, UBT routes MSVC's /Bt+ output into per-TU .timing files, not the log.
+        bt = sum_bt_files((step_dir / "artifacts").glob("timing-*/**/*.timing"))
+        if bt:
+            parsed.update(bt)
+    record = {
+        "project": project, "toolchain": toolchain, "unity": unity, "scenario": name, "rep": rep,
+        "touched": str(touch) if touch else None, "started": started, "exit_code": code,
+        "wall_s": round(wall, 3), "dry_run": runner.dry_run, **parsed, **collected,
+    }
+    (step_dir / "timing.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    summary.add({**record, "dir": str(step_dir.relative_to(summary.csv_path.parent))})
+    if code != 0:
+        runner.say(f"  !! exit code {code}; skipping the rest of this combination")
+    return code
+
+
+def run_combo(cfg, v, runner, summary, combo, combo_dir: Path, scenarios: List[str],
+              repeat: int, timing: bool) -> None:
+    project, toolchain, unity = combo
+    proj = cfg["projects"][project]
+
+    def cmd(extra: List[str]) -> List[str]:
+        return ubt_command(cfg, v, proj, toolchain, unity, timing=timing, extra=extra)
+
+    steps: List[Tuple[str, int, List[str], Optional[Path]]] = []
+    if "full" in scenarios:
+        steps.append(("clean", 0, cmd(["-Clean"]), None))
+        steps.append(("full", 0, cmd([]), None))
+    else:
+        # Incremental scenarios need an up-to-date tree; this build is setup, not a measurement.
+        steps.append(("prime", 0, cmd([]), None))
+    if "noop" in scenarios:
+        steps.append(("noop", 0, cmd([]), None))
+    for s in scenarios:
+        if s in TOUCH_TARGET:
+            target = v.path(proj["touch"][TOUCH_TARGET[s]])
+            for r in range(1, repeat + 1):
+                steps.append((s, r, cmd([]), target))
+
+    for name, rep, c, touch in steps:
+        step_dir = combo_dir / name / (f"rep-{rep}" if rep and repeat > 1 else "")
+        if run_step(cfg, v, runner, summary, combo, step_dir, name, rep, c, touch) != 0:
+            return
+
+
+def machine_info(runner: Runner) -> Dict[str, Any]:
+    info: Dict[str, Any] = {
+        "hostname": platform.node(), "platform": platform.platform(),
+        "python": sys.version.split()[0], "cpu_count": os.cpu_count(),
+    }
+    if os.name != "nt" or runner.dry_run:
+        return info
+    ps = (
+        "$cpu = Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed;"
+        "$cs = Get-CimInstance Win32_ComputerSystem;"
+        "$os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber;"
+        "$disks = Get-PhysicalDisk | Select-Object FriendlyName,MediaType,BusType,Size;"
+        "$power = (powercfg /getactivescheme) -join ' ';"
+        "[pscustomobject]@{cpu=$cpu;memory_bytes=$cs.TotalPhysicalMemory;os=$os;disks=$disks;power_plan=$power}"
+        " | ConvertTo-Json -Depth 4"
+    )
+    try:
+        res = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                             capture_output=True, text=True, timeout=120)
+        if res.returncode == 0 and res.stdout.strip():
+            info["windows"] = json.loads(res.stdout)
+        else:
+            info["windows_error"] = res.stderr.strip()[:2000]
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        info["windows_error"] = str(e)
+    return info
+
+
+# --------------------------------------------------------------------------- CLI
+
+def selection(args: argparse.Namespace, cfg: Dict[str, Any]) -> Dict[str, List[str]]:
+    d = cfg["defaults"]
+
+    def pick(name: str, valid: Iterable[str]) -> List[str]:
+        raw = getattr(args, name)
+        values = [x.strip() for x in raw.split(",") if x.strip()] if raw else list(d[name])
+        bad = [x for x in values if x not in valid]
+        if bad:
+            raise SystemExit(f"unknown {name}: {', '.join(bad)} (valid: {', '.join(valid)})")
+        return values
+
+    sel = {
+        "projects": pick("projects", list(cfg["projects"])),
+        "toolchains": pick("toolchains", list(cfg["toolchains"])),
+        "unity": pick("unity", list(cfg["unity"])),
+    }
+    if hasattr(args, "scenarios"):
+        chosen = pick("scenarios", ALL_SCENARIOS)
+        sel["scenarios"] = [s for s in ALL_SCENARIOS if s in chosen]
+    return sel
+
+
+def version_key(text: str) -> Tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", text))
+
+
+def find_visual_studio() -> List[Path]:
+    """Install roots of every Visual Studio (2022, 2026, ...) that has the C++ tools."""
+    vswhere = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / \
+        "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+    if not vswhere.is_file():
+        return []
+    try:
+        res = subprocess.run([str(vswhere), "-all", "-products", "*", "-requires",
+                              "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                              "-property", "installationPath"],
+                             capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [Path(line.strip()) for line in res.stdout.splitlines() if line.strip()]
+
+
+def toolchain_checks(cfg: Dict[str, Any], sel: Dict[str, List[str]]) -> List[Tuple[str, bool, str]]:
+    """Check the MSVC toolset, clang-cl and Windows SDK that 5.8 needs (Windows only)."""
+    req = cfg.get("requirements", {})
+    checks: List[Tuple[str, bool, str]] = []
+    vs_roots = find_visual_studio()
+    checks.append(("Visual Studio C++ tools", bool(vs_roots),
+                   ", ".join(map(str, vs_roots)) or "vswhere found no VS with the C++ workload"))
+
+    want = req.get("msvc_toolset", "")
+    toolsets = sorted({p.name for vs in vs_roots for p in (vs / "VC" / "Tools" / "MSVC").glob("*") if p.is_dir()},
+                      key=version_key)
+    has = [t for t in toolsets if t.startswith(want + ".")] if want else toolsets
+    min_build = req.get("msvc_toolset_min_build")
+    if min_build:
+        has = [t for t in has if version_key(t) >= version_key(min_build)]
+        want = f"{want} (>= {min_build})"
+    checks.append((f"MSVC toolset {want}", bool(has),
+                   f"installed: {', '.join(toolsets) or 'none'}"
+                   + ("" if has else f" (add the MSVC v{want} x64/x86 build tools under Individual components in the VS Installer)")))
+
+    if "clang" in sel.get("toolchains", []):
+        want_clang = req.get("clang_version", "")
+        candidates = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LLVM" / "bin" / "clang-cl.exe"]
+        candidates += [vs / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe" for vs in vs_roots]
+        found = []
+        for exe in candidates:
+            if exe.is_file():
+                try:
+                    out = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=30).stdout
+                    m = re.search(r"clang version (\S+)", out)
+                    found.append((m.group(1) if m else "?", exe))
+                except (OSError, subprocess.SubprocessError):
+                    found.append(("?", exe))
+        ok = any(ver.startswith(want_clang) for ver, _ in found)
+        checks.append((f"clang-cl {want_clang}", ok,
+                       ("; ".join(f"{ver} at {exe}" for ver, exe in found) or "no clang-cl found")
+                       + ("" if ok else f" (install LLVM {want_clang} to C:\\Program Files\\LLVM)")))
+
+    want_sdk = req.get("windows_sdk_min", "")
+    kits = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits" / "10" / "Include"
+    sdks = sorted((p.name for p in kits.glob("10.*") if p.is_dir()), key=version_key)
+    ok = any(version_key(s) >= version_key(want_sdk) for s in sdks)
+    checks.append((f"Windows SDK >= {want_sdk}", ok, f"installed: {', '.join(sdks) or 'none'}"))
+    return checks
+
+
+def preflight(cfg: Dict[str, Any], engine: Path, sel: Dict[str, List[str]]) -> List[Tuple[str, bool, str]]:
+    checks: List[Tuple[str, bool, str]] = []
+    v = Vars(engine)
+    checks.append(("windows host", os.name == "nt", platform.platform()))
+    if os.name == "nt":
+        checks += toolchain_checks(cfg, sel)
+    checks.append(("engine root", engine.is_dir(), str(engine)))
+    status, detail = engine_pin_status(engine)
+    checks.append(("engine pin", status == "ok", detail))
+    ubt = v.path(cfg["ubt"])
+    checks.append(("UnrealBuildTool", ubt.is_file(), f"{ubt} (run GenerateProjectFiles.bat if missing)"))
+    for name in sel["projects"]:
+        proj = cfg["projects"][name]
+        pv = Vars(engine, project_dir(proj, v))
+        if proj.get("uproject"):
+            up = pv.path(proj["uproject"])
+            checks.append((f"{name}: uproject", up.is_file(), str(up)))
+        for scen in sel.get("scenarios", []):
+            if scen in TOUCH_TARGET:
+                t = pv.path(proj["touch"][TOUCH_TARGET[scen]])
+                checks.append((f"{name}: {TOUCH_TARGET[scen]}", t.is_file(), str(t)))
+    return checks
+
+
+def print_checks(checks: List[Tuple[str, bool, str]]) -> bool:
+    for label, ok, detail in checks:
+        print(f"  [{'ok' if ok else '!!'}] {label:<26} {detail}")
+    return all(ok for _, ok, _ in checks)
+
+
+def new_results_dir(args: argparse.Namespace, cfg: Dict[str, Any], kind: str) -> Path:
+    root = Path(args.results or cfg.get("results_root", "{repo}/bench-results").replace("{repo}", str(REPO_ROOT)))
+    stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    parts = [stamp, kind] + ([args.label] if args.label else []) + (["dryrun"] if args.dry_run else [])
+    out = root / "-".join(parts)
+    out.mkdir(parents=True, exist_ok=False)
+    return out
+
+
+def cmd_check(args, cfg) -> int:
+    engine = resolve_engine_root(args, cfg)
+    sel = selection(args, cfg)
+    print("Preflight:")
+    return 0 if print_checks(preflight(cfg, engine, sel)) else 1
+
+
+def cmd_run(args, cfg) -> int:
+    engine = resolve_engine_root(args, cfg)
+    sel = selection(args, cfg)
+    runner = Runner(args.dry_run, args.quiet)
+    print("Preflight:")
+    ok = print_checks(preflight(cfg, engine, sel))
+    if not ok and not args.dry_run and not args.force:
+        print("Preflight failed. Fix the items marked !! (or pass --force), or use --dry-run.")
+        return 1
+    out = new_results_dir(args, cfg, "run")
+    timing = not args.no_timing
+    meta = {
+        "kind": "run", "dry_run": args.dry_run, "label": args.label,
+        "started": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "engine_root": str(engine), "engine_head": engine_head(engine),
+        "engine_pin": dict(zip(("status", "detail"), engine_pin_status(engine))),
+        "engine_lock": read_engine_lock(), "selection": sel, "repeat": args.repeat,
+        "timing_captures": timing, "argv": sys.argv, "config": cfg,
+        "machine": machine_info(runner),
+    }
+    (out / "run.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    print(f"Results: {out}")
+    summary = Summary(out)
+    for project in sel["projects"]:
+        proj = cfg["projects"][project]
+        v = Vars(engine, project_dir(proj, Vars(engine)))
+        for toolchain in sel["toolchains"]:
+            for unity in sel["unity"]:
+                combo_dir = out / project / f"{toolchain}-unity-{unity}"
+                run_combo(cfg, v, runner, summary, (project, toolchain, unity), combo_dir,
+                          sel["scenarios"], args.repeat, timing)
+    summary.write_markdown(out, f"Benchmark {out.name}")
+    meta["finished"] = _dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    (out / "run.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    print(f"Done. Summary: {out / 'summary.md'}")
+    failed = [r for r in summary.rows if r["exit_code"] != 0]
+    return 1 if failed else 0
+
+
+def cmd_corpus(args, cfg) -> int:
+    """Capture every TU's exact command line with UBT's GenerateClangDatabase mode."""
+    engine = resolve_engine_root(args, cfg)
+    sel = selection(args, cfg)
+    runner = Runner(args.dry_run, args.quiet)
+    out = new_results_dir(args, cfg, "corpus")
+    print(f"Results: {out}")
+    code = 0
+    for project in sel["projects"]:
+        proj = cfg["projects"][project]
+        v = Vars(engine, project_dir(proj, Vars(engine)))
+        for toolchain in sel["toolchains"]:
+            for unity in sel["unity"]:
+                d = out / project / f"{toolchain}-unity-{unity}"
+                d.mkdir(parents=True, exist_ok=True)
+                print(f"- corpus {project} / {toolchain} / unity {unity}")
+                cmd = ubt_command(cfg, v, proj, toolchain, unity, timing=False,
+                                  extra=["-mode=GenerateClangDatabase", f"-OutputDir={d}", f"-Log={d / 'ubt.log'}"])
+                (d / "command.txt").write_text(subprocess.list2cmdline(cmd) + "\n", encoding="utf-8")
+                rc, _ = runner.run(cmd, d / "stdout.log")
+                code = code or rc
+                if not args.dry_run and not (d / "compile_commands.json").exists():
+                    # Older UBTs ignore -OutputDir and write to the engine root.
+                    fallback = engine / "compile_commands.json"
+                    if fallback.exists():
+                        shutil.copy2(fallback, d / "compile_commands.json")
+    return code
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def common(sp: argparse.ArgumentParser, scenarios: bool) -> None:
+        sp.add_argument("--config", type=Path, help="extra JSON config merged over bench.json")
+        sp.add_argument("--engine", help="engine root (overrides UC_ENGINE_ROOT and config)")
+        sp.add_argument("--projects", help="comma list, e.g. editor,lyra,blank")
+        sp.add_argument("--toolchains", help="comma list: msvc,clang")
+        sp.add_argument("--unity", help="comma list: on,off")
+        if scenarios:
+            sp.add_argument("--scenarios", help="comma list of " + ",".join(ALL_SCENARIOS))
+
+    def output(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--dry-run", action="store_true", help="print and record commands, run nothing")
+        sp.add_argument("--label", help="suffix for the results folder name")
+        sp.add_argument("--results", help="results root (default bench-results/)")
+        sp.add_argument("--quiet", action="store_true", help="don't echo build output")
+
+    sp = sub.add_parser("check", help="verify engine, UBT, projects and touch files exist")
+    common(sp, True)
+    sp.set_defaults(func=cmd_check)
+
+    sp = sub.add_parser("run", help="run the benchmark matrix")
+    common(sp, True)
+    output(sp)
+    sp.add_argument("--repeat", type=int, default=1, help="repetitions of each touch scenario")
+    sp.add_argument("--no-timing", action="store_true",
+                    help="drop -Timing and the extra compiler flags (smaller logs, less overhead)")
+    sp.add_argument("--force", action="store_true", help="run even if preflight fails")
+    sp.set_defaults(func=cmd_run)
+
+    sp = sub.add_parser("corpus", help="capture compile_commands.json via GenerateClangDatabase")
+    common(sp, False)
+    output(sp)
+    sp.set_defaults(func=cmd_corpus)
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    if getattr(args, "repeat", 1) < 1:
+        raise SystemExit("--repeat must be >= 1")
+    if args.command != "check" and os.name != "nt" and not args.dry_run:
+        raise SystemExit("Real runs need Windows. Use --dry-run elsewhere.")
+    cfg = load_config(args.config)
+    return args.func(args, cfg)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,162 @@
+"""Tests for bench.py that run anywhere (no engine needed).
+
+    python -m unittest discover -s tools/bench
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bench  # noqa: E402
+
+UBT_LOG = r"""
+[00:00:00] Using bundled DotNet SDK version: 8.0.300
+[00:00:01] Using Visual Studio 2022 14.38.33130 toolchain (C:\VS\VC\Tools\MSVC\14.38.33130) and Windows 10.0.22621.0 SDK (C:\Program Files (x86)\Windows Kits\10).
+[00:00:02] [1/3] Compile [x64] Module.Core.1.cpp
+time(C:\VS\bin\Hostx64\x64\c1xx.dll)=1.50000s < 1 - 2 > BB [D:\UE\Module.Core.1.cpp]
+time(C:\VS\bin\Hostx64\x64\c2.dll)=0.75000s < 3 - 4 > BB [D:\UE\Module.Core.1.cpp]
+[00:00:03] [2/3] Compile [x64] Actor.cpp
+time(C:\VS\bin\Hostx64\x64\c1xx.dll)=0.50000s < 1 - 2 > BB [D:\UE\Actor.cpp]
+time(C:\VS\bin\Hostx64\x64\c2.dll)=0.25000s < 3 - 4 > BB [D:\UE\Actor.cpp]
+[00:00:04] [3/3] Link [x64] UnrealEditor-Engine.dll
+[00:00:05] Total time in Unreal Build Accelerator local executor: 4.12 seconds
+[00:00:05] Total execution time: 5.50 seconds
+"""
+
+
+class ParseTests(unittest.TestCase):
+    def test_ubt_log(self):
+        r = bench.parse_ubt_log(UBT_LOG)
+        self.assertEqual(r["actions"], 3)
+        self.assertEqual(r["ubt_total_s"], 5.5)
+        self.assertIn(("Total time in Unreal Build Accelerator local executor", 4.12), r["ubt_totals"])
+        self.assertEqual(r["msvc_frontend_s"], 2.0)
+        self.assertEqual(r["msvc_backend_s"], 1.0)
+        self.assertTrue(any("Visual Studio 2022" in l for l in r["toolchain_lines"]))
+
+    def test_bt_from_timing_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "A.cpp.timing"
+            f.write_text(UBT_LOG)
+            r = bench.sum_bt_files([f])
+            self.assertEqual((r["msvc_frontend_s"], r["msvc_backend_s"]), (2.0, 1.0))
+            self.assertEqual(bench.sum_bt_files([]), {})
+
+    def test_ubt_log_without_bt(self):
+        r = bench.parse_ubt_log("Total execution time: 1.00 seconds\n")
+        self.assertIsNone(r["msvc_frontend_s"])
+        self.assertEqual(r["actions"], 0)
+
+    def test_time_trace_aggregate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for i, (fe, be) in enumerate([(2_000_000, 1_000_000), (500_000, 250_000)]):
+                (root / f"m{i}").mkdir()
+                (root / f"m{i}" / "A.cpp.json").write_text(json.dumps({"traceEvents": [
+                    {"name": "Total Frontend", "ph": "X", "dur": fe},
+                    {"name": "Total Backend", "ph": "X", "dur": be},
+                    {"name": "Source", "ph": "X", "dur": 99},
+                ]}))
+            files = list(bench.iter_new_files(root, "*.cpp.json", True, 0))
+            res = bench.aggregate_time_traces(files, root, root / "out", keep=1)
+            self.assertEqual(res["time_traces"], 2)
+            self.assertEqual(res["clang_frontend_s"], 2.5)
+            self.assertEqual(res["clang_backend_s"], 1.25)
+            self.assertEqual(len(list((root / "out" / "slowest").rglob("*.json"))), 1)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_deep_merge(self):
+        a = {"x": {"y": 1, "z": 2}, "l": [1]}
+        self.assertEqual(bench.deep_merge(a, {"x": {"z": 3}, "l": [2]}), {"x": {"y": 1, "z": 3}, "l": [2]})
+
+    def test_default_config_is_consistent(self):
+        cfg = bench.load_config(None)
+        for name, proj in cfg["projects"].items():
+            self.assertEqual(set(proj["touch"]), set(bench.TOUCH_TARGET.values()), name)
+        for key in ("projects", "toolchains", "unity"):
+            self.assertTrue(set(cfg["defaults"][key]) <= set(cfg[key]))
+        self.assertTrue(set(cfg["defaults"]["scenarios"]) <= set(bench.ALL_SCENARIOS))
+
+
+class ToolchainCheckTests(unittest.TestCase):
+    def test_finds_pinned_msvc_and_sdk(self):
+        with tempfile.TemporaryDirectory() as d:
+            vs = Path(d) / "VS2026"
+            for t in ("14.50.35725", "14.51.36248"):
+                (vs / "VC" / "Tools" / "MSVC" / t).mkdir(parents=True)
+            (Path(d) / "Windows Kits" / "10" / "Include" / "10.0.26100.0").mkdir(parents=True)
+            old_find, old_env = bench.find_visual_studio, dict(os.environ)
+            bench.find_visual_studio = lambda: [vs]
+            os.environ["ProgramFiles(x86)"] = d
+            os.environ["ProgramFiles"] = d
+            try:
+                checks = {label: ok for label, ok, _ in
+                          bench.toolchain_checks(bench.load_config(None), {"toolchains": ["msvc"]})}
+            finally:
+                bench.find_visual_studio = old_find
+                os.environ.clear()
+                os.environ.update(old_env)
+            self.assertTrue(checks["MSVC toolset 14.50 (>= 14.50.35723)"])
+            self.assertTrue(checks["Windows SDK >= 10.0.22621.0"])
+            self.assertNotIn("clang-cl 20.1.8", checks)
+
+
+class DryRunTests(unittest.TestCase):
+    def run_bench(self, *argv):
+        with tempfile.TemporaryDirectory() as d:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = bench.main(["run", "--dry-run", "--engine", os.path.join(d, "UE"),
+                                   "--results", d, *argv])
+            out = next(Path(d).glob("*-run-*dryrun"))
+            commands = {str(p.relative_to(out)): p.read_text().strip() for p in out.rglob("command.txt")}
+            meta = json.loads((out / "run.json").read_text())
+            return code, buf.getvalue(), commands, meta
+
+    def test_full_matrix_plan(self):
+        code, log, commands, meta = self.run_bench()
+        self.assertEqual(code, 0)
+        self.assertTrue(meta["dry_run"])
+        # 3 projects x 2 toolchains x 2 unity x (clean, full, 3 touches)
+        self.assertEqual(len(commands), 3 * 2 * 2 * 5)
+        full = commands[os.path.join("blank", "msvc-unity-off", "full", "command.txt")]
+        self.assertIn("BlankCppEditor Win64 Development", full)
+        self.assertIn("-DisableUnity", full)
+        self.assertIn("-CompilerVersion=14.50", full)
+        self.assertNotIn("-Compiler=", full)
+        self.assertIn("-Timing", full)
+        self.assertNotIn("-CompilerArguments", full)
+        lyra = commands[os.path.join("lyra", "clang-unity-on", "full", "command.txt")]
+        self.assertIn("-Compiler=Clang -CompilerVersion=20.1.8 -VCToolchain=VisualStudio2026", lyra)
+        self.assertIn(os.path.join("Samples", "Games", "Lyra", "Lyra.uproject"), lyra)
+        clean = commands[os.path.join("editor", "clang-unity-on", "clean", "command.txt")]
+        self.assertIn("-Clean", clean)
+        self.assertNotIn("-Project=", clean)
+        self.assertIn("touch ", log)
+        self.assertIn("collect time-trace-engine", log)
+
+    def test_incremental_only_primes_and_repeats(self):
+        code, _log, commands, _ = self.run_bench("--projects", "lyra", "--toolchains", "clang",
+                                                 "--unity", "on", "--scenarios", "touch_cpp",
+                                                 "--repeat", "3", "--no-timing")
+        self.assertEqual(code, 0)
+        keys = sorted(commands)
+        self.assertEqual(len(keys), 4)
+        self.assertTrue(any(os.sep + "prime" + os.sep in k for k in keys))
+        self.assertTrue(all("-Timing" not in c and "CompilerArguments" not in c for c in commands.values()))
+
+    def test_bad_selection(self):
+        with self.assertRaises(SystemExit):
+            self.run_bench("--projects", "nope")
+
+
+if __name__ == "__main__":
+    unittest.main()

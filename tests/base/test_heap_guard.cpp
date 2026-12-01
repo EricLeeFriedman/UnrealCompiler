@@ -1,5 +1,5 @@
 // Tests of the guard itself. Every other test relies on it, so these check that it really
-// sees allocations, on every thread, and that the escape hatch is scoped correctly.
+// sees allocations, on every thread, and that the escape hatch ends where it is told to.
 #include <cstdlib>
 #include <new>
 #include <thread>
@@ -11,21 +11,22 @@ using namespace uct;
 
 namespace {
 
-std::atomic<u32> g_seen{0};
-std::atomic<u64> g_last_size{0};
+u32 g_seen = 0;
+u64 g_last_size = 0;
 
 void counting_handler(u64 size) {
-    g_seen.fetch_add(1);
-    g_last_size.store(size);
+    atomic_add(&g_seen, 1);
+    atomic_store(&g_last_size, size);
 }
 
-// Swaps in a handler that counts violations instead of failing the test.
-struct CountViolations {
-    HeapViolationHandler previous;
-    CountViolations() : previous(heap_set_violation_handler(counting_handler)) { g_seen.store(0); }
-    ~CountViolations() { heap_set_violation_handler(previous); }
-    u32 seen() const { return g_seen.load(); }
-};
+// count_begin swaps in a handler that counts violations instead of failing the test; count_end
+// puts the runner's handler back and must be reached on every path out of the test.
+HeapViolationHandler count_begin() {
+    atomic_store(&g_seen, 0);
+    return heap_set_violation_handler(counting_handler);
+}
+void count_end(HeapViolationHandler previous) { heap_set_violation_handler(previous); }
+u32 seen() { return atomic_load(&g_seen); }
 
 // Allocation calls go through volatile pointers so the optimiser cannot remove them.
 void* (*volatile v_new)(std::size_t) = [](std::size_t n) { return ::operator new(n); };
@@ -50,40 +51,41 @@ TEST(heap_guard_tests_run_sealed) {
 }
 
 TEST(heap_guard_reports_every_form_of_operator_new) {
-    CountViolations count;
+    HeapViolationHandler previous = count_begin();
     u64 allocations_before = heap_stats().allocations;
     u64 violations_before = heap_stats().violations;
 
     void* a = v_new(24);
-    CHECK_EQ(count.seen(), 1);
-    CHECK_EQ(g_last_size.load(), 24);
+    CHECK_EQ(seen(), 1);
+    CHECK_EQ(atomic_load(&g_last_size), 24);
     void* b = v_new_array(40);
-    CHECK_EQ(count.seen(), 2);
-    CHECK_EQ(g_last_size.load(), 40);
+    CHECK_EQ(seen(), 2);
+    CHECK_EQ(atomic_load(&g_last_size), 40);
     void* c = v_new_nothrow(56);
-    CHECK_EQ(count.seen(), 3);
+    CHECK_EQ(seen(), 3);
     void* d = v_new_aligned(128);
-    CHECK_EQ(count.seen(), 4);
-    CHECK_EQ(g_last_size.load(), 128);
+    CHECK_EQ(seen(), 4);
+    CHECK_EQ(atomic_load(&g_last_size), 128);
     CHECK_EQ(reinterpret_cast<u64>(d) % 64, 0);
 
     // The memory is real and usable.
-    REQUIRE(a && b && c && d);
-    std::memset(a, 1, 24);
-    std::memset(b, 2, 40);
-    std::memset(c, 3, 56);
-    std::memset(d, 4, 128);
+    CHECK(a && b && c && d);
+    if (a) std::memset(a, 1, 24);
+    if (b) std::memset(b, 2, 40);
+    if (c) std::memset(c, 3, 56);
+    if (d) std::memset(d, 4, 128);
 
     // Frees are not violations.
     v_delete(a);
     v_delete_array(b);
     v_delete(c);
     v_delete_aligned(d);
-    CHECK_EQ(count.seen(), 4);
+    CHECK_EQ(seen(), 4);
 
     // Each operator new is counted once, even though it is implemented with malloc.
     CHECK_EQ(heap_stats().allocations - allocations_before, 4);
     CHECK_EQ(heap_stats().violations - violations_before, 4);
+    count_end(previous);
 }
 
 TEST(heap_guard_reports_malloc_family_where_observable) {
@@ -94,83 +96,84 @@ TEST(heap_guard_reports_malloc_family_where_observable) {
 #endif
         return;
     }
-    CountViolations count;
+    HeapViolationHandler previous = count_begin();
     void* a = v_malloc(100);
-    CHECK_EQ(count.seen(), 1);
-    CHECK_EQ(g_last_size.load(), 100);
+    CHECK_EQ(seen(), 1);
+    CHECK_EQ(atomic_load(&g_last_size), 100);
     void* b = v_calloc(10, 30);
-    CHECK_EQ(count.seen(), 2);
+    CHECK_EQ(seen(), 2);
     a = v_realloc(a, 5000);
-    CHECK_EQ(count.seen(), 3);
-    REQUIRE(a && b);
-    std::memset(a, 1, 5000);
+    CHECK_EQ(seen(), 3);
+    CHECK(a && b);
+    if (a) std::memset(a, 1, 5000);
     u64 sum = 0;
-    for (u32 i = 0; i < 300; ++i) sum += static_cast<u8*>(b)[i];
+    for (u32 i = 0; b && i < 300; ++i) sum += static_cast<u8*>(b)[i];
     CHECK_EQ(sum, 0);  // calloc still zeroes
     v_free(a);
     v_free(b);
-    CHECK_EQ(count.seen(), 3);
+    CHECK_EQ(seen(), 3);
+    count_end(previous);
 }
 
-TEST(heap_guard_allow_scope_is_nested_and_scoped) {
-    CountViolations count;
+TEST(heap_guard_allow_pairs_nest_and_end) {
+    HeapViolationHandler previous = count_begin();
     u64 allocations_before = heap_stats().allocations;
-    {
-        HeapAllowScope outer("test");
-        v_delete(v_new(8));
-        {
-            HeapAllowScope inner("test");
-            v_delete(v_new(8));
-        }
-        v_delete(v_new(8));  // still inside the outer scope
-    }
-    CHECK_EQ(count.seen(), 0);
+    heap_allow_begin("test");
+    v_delete(v_new(8));
+    heap_allow_begin("test");
+    v_delete(v_new(8));
+    heap_allow_end();
+    v_delete(v_new(8));  // still inside the outer pair
+    heap_allow_end();
+    CHECK_EQ(seen(), 0);
     CHECK_EQ(heap_stats().allocations - allocations_before, 3);  // counted, but not violations
     v_delete(v_new(8));
-    CHECK_EQ(count.seen(), 1);
+    CHECK_EQ(seen(), 1);
+    count_end(previous);
 }
 
 TEST(heap_guard_unsealed_heap_is_quiet) {
-    CountViolations count;
+    HeapViolationHandler previous = count_begin();
     heap_unseal();
     CHECK(!heap_sealed());
     v_delete(v_new(8));
     heap_seal();
     CHECK(heap_sealed());
-    CHECK_EQ(count.seen(), 0);
+    CHECK_EQ(seen(), 0);
     v_delete(v_new(8));
-    CHECK_EQ(count.seen(), 1);
+    CHECK_EQ(seen(), 1);
+    count_end(previous);
 }
 
 namespace {
 struct ThreadCase {
-    std::atomic<u32> stage{0};
-    std::atomic<u32> seen_inside_other_threads_allow{0};
-    std::atomic<u32> seen_plain{0};
+    u32 stage;
+    u32 seen_inside_other_threads_allow;
+    u32 seen_plain;
 };
 
 void allocating_thread(u32, void* user) {
     ThreadCase* tc = static_cast<ThreadCase*>(user);
-    // Stage 1: the main thread holds a HeapAllowScope. That must not cover this thread.
-    while (tc->stage.load() != 1) std::this_thread::yield();
-    u32 before = g_seen.load();
+    // Stage 1: the main thread is inside heap_allow_begin/end. That must not cover this thread.
+    while (atomic_load(&tc->stage) != 1) std::this_thread::yield();
+    u32 before = atomic_load(&g_seen);
     v_delete(v_new(16));
-    tc->seen_inside_other_threads_allow.store(g_seen.load() - before);
-    tc->stage.store(2);
+    atomic_store(&tc->seen_inside_other_threads_allow, atomic_load(&g_seen) - before);
+    atomic_store(&tc->stage, 2);
     // Stage 3: nobody allows anything.
-    while (tc->stage.load() != 3) std::this_thread::yield();
-    before = g_seen.load();
+    while (atomic_load(&tc->stage) != 3) std::this_thread::yield();
+    before = atomic_load(&g_seen);
     v_delete(v_new(16));
-    tc->seen_plain.store(g_seen.load() - before);
+    atomic_store(&tc->seen_plain, atomic_load(&g_seen) - before);
 }
 }  // namespace
 
 TEST(heap_guard_seal_is_process_wide_and_allow_is_per_thread) {
-    CountViolations count;
+    HeapViolationHandler previous = count_begin();
     static ThreadCase tc;
-    tc.stage.store(0);
+    atomic_store(&tc.stage, 0);
 
-    // Thread 0 allocates; thread 1 is the one holding a HeapAllowScope during stage 1.
+    // Thread 0 allocates; thread 1 is the one inside heap_allow_begin/end during stage 1.
     struct Driver {
         static void body(u32 index, void* user) {
             ThreadCase* c = static_cast<ThreadCase*>(user);
@@ -178,18 +181,18 @@ TEST(heap_guard_seal_is_process_wide_and_allow_is_per_thread) {
                 allocating_thread(index, user);
                 return;
             }
-            {
-                HeapAllowScope allow("only this thread");
-                c->stage.store(1);
-                while (c->stage.load() != 2) std::this_thread::yield();
-            }
-            c->stage.store(3);
+            heap_allow_begin("only this thread");
+            atomic_store(&c->stage, 1);
+            while (atomic_load(&c->stage) != 2) std::this_thread::yield();
+            heap_allow_end();
+            atomic_store(&c->stage, 3);
         }
     };
     run_threads(2, Driver::body, &tc);
-    CHECK_EQ(tc.seen_inside_other_threads_allow.load(), 1);
-    CHECK_EQ(tc.seen_plain.load(), 1);
-    CHECK_EQ(count.seen(), 2);
+    CHECK_EQ(atomic_load(&tc.seen_inside_other_threads_allow), 1);
+    CHECK_EQ(atomic_load(&tc.seen_plain), 1);
+    CHECK_EQ(seen(), 2);
+    count_end(previous);
 }
 
 TEST(heap_guard_handler_can_be_restored) {

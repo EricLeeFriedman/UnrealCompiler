@@ -29,7 +29,7 @@ TEST(hash_bytes_is_deterministic_and_seeded) {
 TEST(hash_bytes_depends_only_on_content) {
     // The same bytes at different addresses and alignments hash the same.
     alignas(16) u8 buffer[256 + 16];
-    Rng rng(3);
+    Rng rng = {3};
     u8 content[256];
     for (u8& b : content) b = static_cast<u8>(rng.next());
     for (u32 len = 0; len <= 256; ++len) {
@@ -69,7 +69,7 @@ TEST(hash_bytes_never_reads_outside_the_buffer) {
 TEST(hash_bytes_every_input_bit_matters) {
     // Flipping any single input bit must change the hash, and on average about half of the
     // output bits (avalanche), for every length that takes a different code path.
-    Rng rng(4);
+    Rng rng = {4};
     for (u32 len = 1; len <= 80; ++len) {
         u8 data[80];
         for (u32 i = 0; i < len; ++i) data[i] = static_cast<u8>(rng.next());
@@ -101,7 +101,7 @@ static u32 count_biased_pairs(u32 input_bits, u32 tolerance, HashFn&& hash_of) {
     static u32 flips[512][64];
     UC_CHECK(input_bits <= 512);
     std::memset(flips, 0, sizeof(flips));
-    Rng rng(99);
+    Rng rng = {99};
     for (u32 s = 0; s < kSamples; ++s) {
         u8 input[64];
         for (u8& b : input) b = static_cast<u8>(rng.next());
@@ -167,7 +167,7 @@ TEST(hash_bytes_distinguishes_lengths_of_zeros_and_prefixes) {
 TEST(hash_bytes_distributes_identifier_like_keys) {
     constexpr u32 kKeys = 1u << 18;
     constexpr u32 kBuckets = 1u << 12;
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(4)}));
     u32* high = push_array_zero<u32>(&arena, kBuckets);
     u32* low = push_array_zero<u32>(&arena, kBuckets);
@@ -198,7 +198,7 @@ TEST(hash_bytes_distributes_identifier_like_keys) {
 
 TEST(hash_u64_is_a_bijection_with_avalanche) {
     // Distinct inputs give distinct outputs (spot check on a dense and a sparse range).
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
     constexpr u32 kBuckets = 1u << 12;
     u32* high = push_array_zero<u32>(&arena, kBuckets);
@@ -209,7 +209,7 @@ TEST(hash_u64_is_a_bijection_with_avalanche) {
     CHECK(chi < 4600);
 
     u64 flipped = 0;
-    Rng rng(5);
+    Rng rng = {5};
     for (u32 i = 0; i < 1000; ++i) {
         u64 x = rng.next();
         for (u32 bit = 0; bit < 64; ++bit) {
@@ -246,21 +246,21 @@ static void check_index_slots(const HashIndex& index, u32 id_limit, u8* seen) {
 }
 
 TEST(hash_index_find_add_and_growth) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(256)}));
-    Arena keys_arena;
+    Arena keys_arena = {};
     REQUIRE(arena_init(&keys_arena, {.reserve_size = megabytes(64)}));
 
     constexpr u32 kCount = 300000;
     u64* keys = push_array<u64>(&keys_arena, kCount);
     u8* seen = push_array<u8>(&keys_arena, kCount);
-    HashIndex index;
+    HashIndex index = {};
     index.init(&arena);
     CHECK_EQ(arena.pos, 0);
     auto never = [](u32) { return true; };
     CHECK_EQ(index.find(123, never), HashIndex::kNone);  // empty index
 
-    Rng rng(6);
+    Rng rng = {6};
     for (u32 i = 0; i < kCount; ++i) {
         keys[i] = rng.next() | 1;  // odd, so "even" keys below are guaranteed absent
         u64 h = hash_u64(keys[i]);
@@ -306,9 +306,9 @@ TEST(hash_index_find_add_and_growth) {
 
 TEST(hash_index_survives_identical_hashes) {
     // Worst case: every key has the same hash. Lookups degrade to a scan but stay correct.
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
-    HashIndex index;
+    HashIndex index = {};
     index.init(&arena, 2000);
     Slice<HashIndex::Slot> before{index.slots, index.capacity};
     for (u32 i = 0; i < 2000; ++i) index.add(0xDEADBEEF00000000ull, i);

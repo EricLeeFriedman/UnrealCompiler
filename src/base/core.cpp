@@ -1,15 +1,14 @@
 #include "base/core.h"
 
-#include <atomic>
-
+#include "base/atomic.h"
 #include "base/os.h"
 
 namespace uc {
 
-static std::atomic<FatalHandler> g_fatal_handler{nullptr};
+static FatalHandler g_fatal_handler;
 
 FatalHandler set_fatal_handler(FatalHandler handler) {
-    return g_fatal_handler.exchange(handler);
+    return atomic_exchange(&g_fatal_handler, handler);
 }
 
 u32 format_u64(char* out, u64 value) {
@@ -24,7 +23,7 @@ u32 format_u64(char* out, u64 value) {
 }
 
 void fatal(const char* file, int line, const char* message) {
-    if (FatalHandler handler = g_fatal_handler.load()) {
+    if (FatalHandler handler = atomic_load(&g_fatal_handler)) {
         handler(file, line, message);
     }
     char line_text[24];

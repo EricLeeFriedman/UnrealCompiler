@@ -35,9 +35,9 @@ struct Shim {
     OsStr endpoint;
     ClientInfo info;
     StdioRelay relay;
-    bool verbose = false;
-    bool require_server = false;
-    u64 started_ns = 0;
+    bool verbose;
+    bool require_server;
+    u64 started_ns;
 };
 
 [[noreturn]] static void finish(Shim* shim, i32 code) {
@@ -62,12 +62,12 @@ struct Shim {
 }
 
 static int shim_main(int argc, char** argv) {
-    Arena arena;
+    Arena arena = {};
     ArenaDesc desc = {64ull << 20, 64 * 1024, "ucc shim"};
     if (!arena_init(&arena, desc)) return kShimFailure;
     heap_seal();
 
-    Shim shim;
+    Shim shim = {};
     shim.arena = &arena;
     shim.started_ns = os_now_ns();
     shim.verbose = env_flag(&arena, "UCC_VERBOSE");
@@ -75,7 +75,7 @@ static int shim_main(int argc, char** argv) {
 
     OsStr dir = os_exe_dir(&arena);
     OsStr config_path = os_path_join(&arena, dir, "ucc.cfg");
-    Bytes config_text;
+    Bytes config_text = {};
     if (!os_read_file(&arena, config_path, &config_text)) {
         errf("ucc: cannot read %s\n", os_to_utf8(&arena, config_path));
         return kShimFailure;
@@ -102,7 +102,7 @@ static int shim_main(int argc, char** argv) {
         compile_directly(&shim, "UCC_DISABLE is set");
     }
 
-    RequestFields fields;
+    RequestFields fields = {};
     fields.kind = RequestKind::Compile;
     fields.char_size = kOsCharSize;
     fields.compiler = shim.compiler.bytes_with_nul();
@@ -115,7 +115,7 @@ static int shim_main(int argc, char** argv) {
     fields.priority_class = shim.info.priority_class;
     Bytes request = encode_request(&arena, fields);
 
-    Reply reply;
+    Reply reply = {};
     Exchange result = exchange(&arena, shim.endpoint, request, true, kBusyTimeoutMs, &reply);
     if (result == Exchange::NoServer) {
         if (shim.config.server.size == 0) compile_directly(&shim, "no server is running and ucc.cfg names none to start");

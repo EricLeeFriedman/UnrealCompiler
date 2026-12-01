@@ -25,7 +25,7 @@ static bool same(Bytes a, Bytes b) { return a.size == b.size && (a.size == 0 || 
 static bool same(Bytes a, const char* text) { return same(a, raw(text)); }
 
 static RequestFields sample_fields() {
-    RequestFields f;
+    RequestFields f = {};
     f.kind = RequestKind::Compile;
     f.char_size = 1;
     f.compiler = str("/usr/bin/clang");
@@ -44,13 +44,13 @@ static void test_request_round_trip(Arena* arena) {
     Bytes wire = encode_request(arena, f);
     CHECK(wire.size == sizeof(RequestHeader) + f.compiler.size + f.cwd.size + f.args.size + f.env.size);
 
-    RequestHeader header;
+    RequestHeader header = {};
     memcpy(&header, wire.data, sizeof(header));
     CHECK(validate_request_header(header, 1) == Status::Ok);
     CHECK(header.total_size == wire.size);
     CHECK(header.env_hash == hash_bytes(f.env));
 
-    Request request;
+    Request request = {};
     Bytes payload = {wire.data + sizeof(header), wire.size - sizeof(header)};
     CHECK(decode_request(header, payload, &request) == Status::Ok);
     CHECK(same(request.compiler, f.compiler));
@@ -63,10 +63,10 @@ static void test_request_round_trip(Arena* arena) {
 
 static void test_request_rejects(Arena* arena) {
     Bytes wire = encode_request(arena, sample_fields());
-    RequestHeader good;
+    RequestHeader good = {};
     memcpy(&good, wire.data, sizeof(good));
     Bytes payload = {wire.data + sizeof(good), wire.size - sizeof(good)};
-    Request request;
+    Request request = {};
 
     RequestHeader h = good;
     h.magic ^= 1;
@@ -123,15 +123,15 @@ static void test_wide_sections(Arena* arena) {
     // Two-byte characters: a section must be a whole number of characters ending in a wide NUL.
     static const u8 wide_ok[] = {'c', 0, 'l', 0, 0, 0};
     static const u8 wide_half_nul[] = {'c', 0, 'l', 0, 0, 1};
-    RequestFields f;
+    RequestFields f = {};
     f.kind = RequestKind::Compile;
     f.char_size = 2;
     f.compiler = {wide_ok, sizeof(wide_ok)};
     f.cwd = {wide_ok, sizeof(wide_ok)};
     Bytes wire = encode_request(arena, f);
-    RequestHeader header;
+    RequestHeader header = {};
     memcpy(&header, wire.data, sizeof(header));
-    Request request;
+    Request request = {};
     CHECK(validate_request_header(header, 2) == Status::Ok);
     CHECK(decode_request(header, {wire.data + sizeof(header), wire.size - sizeof(header)}, &request) == Status::Ok);
 
@@ -150,22 +150,22 @@ static void test_wide_sections(Arena* arena) {
 
 static void test_non_compile_requests(Arena* arena) {
     for (RequestKind kind : {RequestKind::Ping, RequestKind::Stats, RequestKind::Shutdown}) {
-        RequestFields f;
+        RequestFields f = {};
         f.kind = kind;
         f.char_size = 1;
         Bytes wire = encode_request(arena, f);
         CHECK(wire.size == sizeof(RequestHeader));
-        RequestHeader header;
+        RequestHeader header = {};
         memcpy(&header, wire.data, sizeof(header));
         CHECK(validate_request_header(header, 1) == Status::Ok);
-        Request request;
+        Request request = {};
         CHECK(decode_request(header, {wire.data + sizeof(header), 0}, &request) == Status::Ok);
     }
 }
 
 static void test_response(Arena* arena) {
     Bytes wire = encode_response(arena, Status::Ok, 3, 0, raw("hello"), 1000, 900);
-    ResponseHeader header;
+    ResponseHeader header = {};
     memcpy(&header, wire.data, sizeof(header));
     CHECK(validate_response_header(header));
     CHECK(header.exit_code == 3 && header.text_size == 5 && header.server_ns == 1000 && header.child_ns == 900);
@@ -221,7 +221,7 @@ static void test_config() {
 }
 
 int main() {
-    Arena arena;
+    Arena arena = {};
     ArenaDesc desc = {16ull << 20, 64 * 1024, "protocol test"};
     if (!arena_init(&arena, desc)) return 2;
     test_request_round_trip(&arena);

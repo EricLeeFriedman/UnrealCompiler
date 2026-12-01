@@ -53,10 +53,10 @@ struct Shared {
     u64 checksum[kWorkers];
     u64 first_checksum[kWorkers];
     u32 mismatched_checksums[kWorkers];
-    std::atomic<u32> warmed_up{0};
-    std::atomic<u32> go{0};
-    std::atomic<u32> finished{0};
-    std::atomic<u32> release{0};
+    u32 warmed_up;
+    u32 go;
+    u32 finished;
+    u32 release;
 };
 
 bool worker_init(Worker* w) {
@@ -80,9 +80,9 @@ void worker_shutdown(Worker* w) {
 // writer would, and returns a checksum of the output image.
 u64 emit(Worker* w) {
     for (const Symbol& symbol : w->symbols) {
-        ScratchScope scratch(&w->output);
+        Scratch scratch = scratch_begin(&w->output);
         Str name = strtab_get(&w->names, symbol.name);
-        char* line = push_array<char>(scratch.arena(), name.len + 32);
+        char* line = push_array<char>(scratch.arena, name.len + 32);
         std::memcpy(line, name.data, name.len);
         u64 n = name.len;
         line[n++] = '#';
@@ -90,6 +90,7 @@ u64 emit(Worker* w) {
         line[n++] = '\n';
         char* out = push_array<char>(&w->output, n);
         std::memcpy(out, line, n);
+        scratch_end(scratch);
     }
     return hash_bytes(w->output.base, w->output.pos);
 }
@@ -104,7 +105,7 @@ u64 run_job(Worker* w, u64 seed) {
     w->symbol_of_name.init(&w->tu);
     w->symbols.push(Symbol{});  // element 0 is the "none" symbol
 
-    Rng rng(seed);
+    Rng rng = {seed};
     char text[48];
     for (u32 i = 0; i < kTokensPerJob; ++i) {
         // Zipf-ish: a few identifiers are very common, most are rare.
@@ -145,8 +146,8 @@ void worker_thread(u32 index, void* user) {
         // as a server recompiling the same TU would, so later jobs need no more than these.
         for (u32 job = 0; job < kWarmupJobs; ++job) shared->first_checksum[index] = run_job(w, index + 1);
     }
-    shared->warmed_up.fetch_add(1);
-    while (shared->go.load() == 0) std::this_thread::yield();
+    atomic_add(&shared->warmed_up, 1);
+    while (atomic_load(&shared->go) == 0) std::this_thread::yield();
 
     if (w->ok) {
         for (u32 job = 0; job < kMeasuredJobs; ++job) {
@@ -154,8 +155,8 @@ void worker_thread(u32 index, void* user) {
             if (shared->checksum[index] != shared->first_checksum[index]) ++shared->mismatched_checksums[index];
         }
     }
-    shared->finished.fetch_add(1);
-    while (shared->release.load() == 0) std::this_thread::yield();
+    atomic_add(&shared->finished, 1);
+    while (atomic_load(&shared->release) == 0) std::this_thread::yield();
     if (w->ok) worker_shutdown(w);
 }
 
@@ -167,14 +168,14 @@ struct Measurement {
 // Runs alongside the workers and takes the before/after readings exactly around the
 // measured phase, while all workers are parked.
 void coordinator_thread(Shared* shared, Measurement* m) {
-    while (shared->warmed_up.load() != kWorkers) std::this_thread::yield();
+    while (atomic_load(&shared->warmed_up) != kWorkers) std::this_thread::yield();
     m->os_before = os_mem_stats();
     m->heap_before = heap_stats();
-    shared->go.store(1);
-    while (shared->finished.load() != kWorkers) std::this_thread::yield();
+    atomic_store(&shared->go, 1);
+    while (atomic_load(&shared->finished) != kWorkers) std::this_thread::yield();
     m->os_after = os_mem_stats();
     m->heap_after = heap_stats();
-    shared->release.store(1);
+    atomic_store(&shared->release, 1);
 }
 
 struct Context {
@@ -197,10 +198,10 @@ TEST(steady_state_makes_no_heap_allocations_and_no_memory_syscalls) {
     static Shared shared;
     static Measurement m;
     for (u32 i = 0; i < kWorkers; ++i) shared.mismatched_checksums[i] = 0;
-    shared.warmed_up.store(0);
-    shared.go.store(0);
-    shared.finished.store(0);
-    shared.release.store(0);
+    atomic_store(&shared.warmed_up, 0);
+    atomic_store(&shared.go, 0);
+    atomic_store(&shared.finished, 0);
+    atomic_store(&shared.release, 0);
     Context context{&shared, &m};
     run_threads(kWorkers + 1, thread_entry, &context);
 

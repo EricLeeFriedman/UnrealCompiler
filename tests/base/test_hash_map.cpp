@@ -29,9 +29,9 @@ void check_table_invariants(const HashMap<K, V>& map) {
 }  // namespace
 
 TEST(hash_map_basic_operations) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
-    HashMap<u32, u64> map;
+    HashMap<u32, u64> map = {};
     map.init(&arena);
     CHECK_EQ(arena.pos, 0);
     CHECK(map.find(1) == nullptr);
@@ -82,14 +82,14 @@ TEST(hash_map_basic_operations) {
 }
 
 TEST(hash_map_keyed_by_typed_id_and_u64) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(64)}));
 
     struct Info {
         u32 depth;
         u16 flags;
     };
-    HashMap<NodeId, Info> by_id;
+    HashMap<NodeId, Info> by_id = {};
     by_id.init(&arena);
     for (u32 i = 1; i <= 5000; ++i) by_id.put(NodeId{i}, Info{i * 2, static_cast<u16>(i)});
     by_id.put(NodeId{}, Info{1, 1});  // the "none" id (0) is storable; only all-ones is reserved
@@ -104,7 +104,7 @@ TEST(hash_map_keyed_by_typed_id_and_u64) {
     CHECK_FATAL(by_id.put(NodeId{0xFFFFFFFFu}, Info{}));
     check_table_invariants(by_id);
 
-    HashMap<u64, u32> wide;
+    HashMap<u64, u32> wide = {};
     wide.init(&arena);
     for (u32 i = 0; i < 5000; ++i) wide.put((u64{i} << 32) | 0xFFFFFFFFull, i);  // low half all ones
     wrong = 0;
@@ -120,9 +120,9 @@ TEST(hash_map_keyed_by_typed_id_and_u64) {
 }
 
 TEST(hash_map_reserve_prevents_growth) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(64)}));
-    HashMap<u32, u32> map;
+    HashMap<u32, u32> map = {};
     map.init(&arena, 10000);
     u32* keys_before = map.keys;
     u64 pos_before = arena.pos;
@@ -140,9 +140,9 @@ TEST(hash_map_reserve_prevents_growth) {
     check_table_invariants(map);
 
     // Dead blocks left by growth are bounded: grow a second map from empty and compare.
-    Arena grow_arena;
+    Arena grow_arena = {};
     REQUIRE(arena_init(&grow_arena, {.reserve_size = megabytes(64)}));
-    HashMap<u32, u32> grown;
+    HashMap<u32, u32> grown = {};
     grown.init(&grow_arena);
     for (u32 i = 0; i < 100000; ++i) grown.put(i, i);
     CHECK(u64{grown.count} * 8 >= u64{grown.capacity} * 3);  // growth only doubles
@@ -155,12 +155,12 @@ TEST(hash_map_reserve_prevents_growth) {
 // capacity, values that differ only in high bits) are exactly what a compiler stores, and a
 // table that does not mix them degrades to a linear scan while still giving right answers.
 TEST(hash_map_probe_runs_stay_short_for_structured_keys) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(256)}));
     constexpr u32 kCount = 100000;
     for (u32 pattern = 0; pattern < 4; ++pattern) {
         arena_reset(&arena);
-        HashMap<u64, u32> map;
+        HashMap<u64, u32> map = {};
         map.init(&arena, kCount);
         for (u32 i = 0; i < kCount; ++i) {
             u64 key = pattern == 0 ? u64{i}                      // dense ids
@@ -189,9 +189,9 @@ TEST(hash_map_probe_runs_stay_short_for_structured_keys) {
 }
 
 TEST(hash_map_put_handles_aliasing_argument) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
-    HashMap<u32, u64> map;
+    HashMap<u32, u64> map = {};
     map.init(&arena);
     map.put(0, 0xFEEDFACE);
     // The value reference points into the table that put() is about to rebuild.
@@ -203,9 +203,9 @@ TEST(hash_map_put_handles_aliasing_argument) {
 }
 
 TEST(hash_map_for_each_visits_every_entry_once) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
-    HashMap<u32, u32> map;
+    HashMap<u32, u32> map = {};
     map.init(&arena);
     constexpr u32 kCount = 3000;
     u8* visits = push_array_zero<u8>(&arena, kCount);
@@ -235,8 +235,8 @@ enum class Keys { Dense, Random, Clustered };
 
 void run_differential(Keys kind, u64 seed, u32 steps) {
     constexpr u32 kUniverse = 1u << 13;
-    Arena arena;
-    Arena meta;
+    Arena arena = {};
+    Arena meta = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(256)}));
     REQUIRE(arena_init(&meta, {.reserve_size = megabytes(16)}));
 
@@ -244,7 +244,7 @@ void run_differential(Keys kind, u64 seed, u32 steps) {
     u64* key_of = push_array<u64>(&meta, kUniverse);
     bool* present = push_array_zero<bool>(&meta, kUniverse);
     u32* value_of = push_array_zero<u32>(&meta, kUniverse);
-    Rng rng(seed);
+    Rng rng = {seed};
     for (u32 i = 0; i < kUniverse; ++i) {
         switch (kind) {
             case Keys::Dense: key_of[i] = i; break;
@@ -260,7 +260,7 @@ void run_differential(Keys kind, u64 seed, u32 steps) {
         }
     }
 
-    HashMap<u64, u32> map;
+    HashMap<u64, u32> map = {};
     map.init(&arena);
     u32 model_count = 0;
     u32 mismatches = 0;
@@ -330,13 +330,13 @@ TEST(hash_map_differential_clustered_keys) { run_differential(Keys::Clustered, 1
 // set of keys, remove one, and confirm the rest are all still found; over every removal
 // order prefix. Small enough to reason about, complete enough to catch any wrap-around bug.
 TEST(hash_map_removal_keeps_every_other_key_reachable) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(64)}));
-    Rng rng(14);
+    Rng rng = {14};
     u32 lost = 0;
     for (u32 trial = 0; trial < 20000 && lost == 0; ++trial) {
-        TempScope temp(&arena);
-        HashMap<u32, u32> map;
+        Temp temp = temp_begin(&arena);
+        HashMap<u32, u32> map = {};
         map.init(&arena);
         u32 keys[12];
         u32 n = static_cast<u32>(rng.range(1, 12));  // 12 fills a 16-slot table to its limit
@@ -360,6 +360,7 @@ TEST(hash_map_removal_keeps_every_other_key_reachable) {
                 }
             }
         }
+        temp_end(temp);
     }
     CHECK_EQ(lost, 0);
     arena_destroy(&arena);

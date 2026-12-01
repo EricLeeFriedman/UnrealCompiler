@@ -25,9 +25,12 @@ u32 lookup(const StringTable* table, Str s, u64 hash) {
 }  // namespace
 
 bool strtab_init(StringTable* table, const StringTableDesc& desc) {
-    ArenaDesc bytes_desc{min_of(desc.bytes_reserve_size, kMaxBytes), desc.commit_chunk, "string table bytes"};
-    ArenaDesc entries_desc{desc.entries_reserve_size, desc.commit_chunk, "string table entries"};
-    ArenaDesc index_desc{desc.index_reserve_size, desc.commit_chunk, "string table index"};
+    u64 bytes_size = desc.bytes_reserve_size != 0 ? desc.bytes_reserve_size : kMaxBytes;
+    u64 entries_size = desc.entries_reserve_size != 0 ? desc.entries_reserve_size : gigabytes(1);
+    u64 index_size = desc.index_reserve_size != 0 ? desc.index_reserve_size : gigabytes(4);
+    ArenaDesc bytes_desc = {min_of(bytes_size, kMaxBytes), desc.commit_chunk, "string table bytes"};
+    ArenaDesc entries_desc = {entries_size, desc.commit_chunk, "string table entries"};
+    ArenaDesc index_desc = {index_size, desc.commit_chunk, "string table index"};
     if (!arena_init(&table->bytes, bytes_desc)) return false;
     if (!arena_init(&table->entries_arena, entries_desc)) {
         arena_destroy(&table->bytes);
@@ -48,8 +51,8 @@ void strtab_destroy(StringTable* table) {
     arena_destroy(&table->index_arena);
     arena_destroy(&table->entries_arena);
     arena_destroy(&table->bytes);
-    table->entries = Array<StringTable::Entry>{};
-    table->index = HashIndex{};
+    table->entries = {};
+    table->index = {};
 }
 
 void strtab_reset(StringTable* table) {

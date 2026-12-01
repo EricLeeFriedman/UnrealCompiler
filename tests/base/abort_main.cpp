@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
         void* (*volatile allocate)(std::size_t) = [](std::size_t n) { return ::operator new(n); };
         allocate(48);
     } else if (std::strcmp(argv[1], "arena") == 0) {
-        Arena arena;
+        Arena arena = {};
         if (!arena_init(&arena, {.reserve_size = kilobytes(64), .name = "death-test-arena"})) return 2;
         arena_push(&arena, megabytes(1), 1);
     } else if (std::strcmp(argv[1], "check") == 0) {

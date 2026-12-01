@@ -5,9 +5,9 @@
 using namespace uct;
 
 TEST(array_push_index_pop) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
-    Array<u32> a;
+    Array<u32> a = {};
     a.init(&arena);
     CHECK_EQ(a.count, 0);
     CHECK_EQ(arena.pos, 0);  // init without a capacity allocates nothing
@@ -40,9 +40,9 @@ TEST(array_push_index_pop) {
 }
 
 TEST(array_in_dedicated_arena_never_moves_or_wastes) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(64)}));
-    Array<u64> a;
+    Array<u64> a = {};
     a.init(&arena, 4);
     u64* first = a.data;
     CHECK(a.is_last_in_arena());
@@ -70,10 +70,10 @@ TEST(array_in_dedicated_arena_never_moves_or_wastes) {
 }
 
 TEST(array_in_shared_arena_grows_by_copy) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(64)}));
-    Array<u32> a;
-    Array<u32> b;
+    Array<u32> a = {};
+    Array<u32> b = {};
     a.init(&arena);
     b.init(&arena);
     // Interleaved growth: neither array stays last in the arena.
@@ -91,9 +91,9 @@ TEST(array_in_shared_arena_grows_by_copy) {
 }
 
 TEST(array_push_handles_aliasing_argument) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
-    Array<u64> a;
+    Array<u64> a = {};
     a.init(&arena);
     a.push(0xABCDEF);
     arena_push(&arena, 1, 1);  // force growth by copy from now on
@@ -105,13 +105,13 @@ TEST(array_push_handles_aliasing_argument) {
 }
 
 TEST(array_push_n_append_reserve) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
     struct Pair {
         u32 a;
         u32 b;
     };
-    Array<Pair> a;
+    Array<Pair> a = {};
     a.init(&arena);
     a.reserve(100);
     CHECK(a.capacity >= 100);
@@ -137,7 +137,7 @@ TEST(array_push_n_append_reserve) {
     CHECK(a.capacity >= 153);
 
     // reserve is about total capacity, independent of how many elements are in use.
-    Array<u32> sparse;
+    Array<u32> sparse = {};
     sparse.init(&arena, 50);
     sparse.push(1);
     sparse.push(2);
@@ -148,7 +148,7 @@ TEST(array_push_n_append_reserve) {
     CHECK_EQ(sparse[1], 2);
 
     // push_n right up to and one past capacity, with a neighbour directly after the storage.
-    Array<u32> tight;
+    Array<u32> tight = {};
     tight.init(&arena, 8);
     u32* guard = push_array<u32>(&arena, 4);
     for (u32 i = 0; i < 4; ++i) guard[i] = 0xC0FFEE00 + i;
@@ -165,16 +165,16 @@ TEST(array_push_n_append_reserve) {
 }
 
 TEST(array_respects_element_alignment) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
     struct alignas(64) Wide {
         u8 bytes[64];
     };
     arena_push(&arena, 3, 1);
-    Array<Wide> a;
+    Array<Wide> a = {};
     a.init(&arena);
     for (u32 i = 0; i < 300; ++i) {
-        Wide w;
+        Wide w = {};
         std::memset(w.bytes, static_cast<int>(i), sizeof(w.bytes));
         a.push(w);
         CHECK_EQ(reinterpret_cast<u64>(a.data) % 64, 0);
@@ -184,12 +184,12 @@ TEST(array_respects_element_alignment) {
 }
 
 TEST(array_exhaustion_is_fatal_not_silent) {
-    Arena arena;
+    Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = kilobytes(64), .commit_chunk = kilobytes(64)}));
     u32 limit = static_cast<u32>(arena.reserved / sizeof(u64));
     for (u32 initial = 0; initial < 40; ++initial) {
         arena_reset(&arena);
-        Array<u64> a;
+        Array<u64> a = {};
         a.init(&arena, initial);
         // In place, so the whole reservation is usable down to the last element, whatever
         // sizes the growth steps happened to land on.
@@ -206,17 +206,17 @@ TEST(array_exhaustion_is_fatal_not_silent) {
 // Random operations checked against a plain fixed array.
 TEST(array_model_based_random_operations) {
     constexpr u32 kMax = 200000;
-    Arena meta;
+    Arena meta = {};
     REQUIRE(arena_init(&meta, {.reserve_size = megabytes(16)}));
     u32* model = push_array<u32>(&meta, kMax);
 
     for (u64 seed = 1; seed <= 4; ++seed) {
-        Arena arena;
+        Arena arena = {};
         REQUIRE(arena_init(&arena, {.reserve_size = megabytes(256)}));
-        Array<u32> a;
+        Array<u32> a = {};
         a.init(&arena);
         u32 model_count = 0;
-        Rng rng(seed);
+        Rng rng = {seed};
         bool shared = (seed & 1) == 0;  // even seeds also allocate other things in the arena
 
         for (u32 step = 0; step < 100000; ++step) {

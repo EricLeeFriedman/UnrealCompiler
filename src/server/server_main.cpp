@@ -12,38 +12,38 @@
 // After startup the server makes no heap allocations: per-request memory comes from the worker's
 // arena, which is reset after every request.
 #include "base/arena.h"
+#include "base/atomic.h"
 #include "base/heap_guard.h"
 #include "server/client.h"
 #include "server/os.h"
 #include "server/protocol.h"
 
-#include <atomic>
 #include <cstdlib>
 #include <cstring>
-#include <new>
 
 namespace uc::ucc {
 
 static const u64 kWorkerArenaReserve = 2ull * kMaxRequestSize;
 static const u32 kMaxWorkers = 1024;
 
+// Counters shared by every worker. Plain integers, only ever touched through base/atomic.h.
 struct Stats {
-    std::atomic<u64> compiles{0};
-    std::atomic<u64> failed_to_start{0};
-    std::atomic<u64> cancelled{0};
-    std::atomic<u64> bad_requests{0};
-    std::atomic<u64> child_ns{0};
-    std::atomic<u64> overhead_ns{0};
-    std::atomic<u64> active{0};
-    std::atomic<u64> peak_active{0};
-    u64 started_ns = 0;
+    u64 compiles;
+    u64 failed_to_start;
+    u64 cancelled;
+    u64 bad_requests;
+    u64 child_ns;
+    u64 overhead_ns;
+    u64 active;
+    u64 peak_active;
+    u64 started_ns;  // written once before the workers start
 };
 
 struct Server;
 
 struct Worker {
-    Server* server = nullptr;
-    u32 index = 0;
+    Server* server;
+    u32 index;
     WorkerIo io;
     Arena arena;
     OsThread thread;
@@ -51,11 +51,17 @@ struct Worker {
 
 struct Server {
     Endpoint endpoint;
-    Worker* workers = nullptr;
-    u32 worker_count = 0;
+    Worker* workers;
+    u32 worker_count;
     Stats stats;
-    std::atomic<u32> workers_running{0};
+    u32 workers_running;  // atomic
 };
+
+// Zero-filled arena memory is a live Server and a live Worker: nothing is constructed, and
+// run_server sets the non-zero fields by hand.
+UC_ASSERT_PLAIN_DATA(Stats);
+UC_ASSERT_PLAIN_DATA(Worker);
+UC_ASSERT_PLAIN_DATA(Server);
 
 static void respond(Worker* w, Status status, i32 exit_code, u32 os_error, Bytes text, u64 request_ns, u64 child_ns) {
     u64 server_ns = os_now_ns() - request_ns;
@@ -81,58 +87,57 @@ static char* append_stat(char* at, const char* key, u64 value) {
 
 static Bytes stats_text(Worker* w) {
     Server* s = w->server;
-    Stats& st = s->stats;
-    u64 compiles = st.compiles.load();
-    u64 overhead_us = st.overhead_ns.load() / 1000;
+    Stats* st = &s->stats;
+    u64 compiles = atomic_load(&st->compiles);
+    u64 overhead_us = atomic_load(&st->overhead_ns) / 1000;
     char* text = push_array<char>(&w->arena, 1024);  // 12 lines, each under 48 bytes
     char* at = text;
     at = append_stat(at, "protocol", kProtocolVersion);
     at = append_stat(at, "pid", os_pid());
     at = append_stat(at, "workers", s->worker_count);
-    at = append_stat(at, "uptime_s", (os_now_ns() - st.started_ns) / 1000000000ull);
+    at = append_stat(at, "uptime_s", (os_now_ns() - st->started_ns) / 1000000000ull);
     at = append_stat(at, "compiles", compiles);
-    at = append_stat(at, "failed_to_start", st.failed_to_start.load());
-    at = append_stat(at, "cancelled", st.cancelled.load());
-    at = append_stat(at, "bad_requests", st.bad_requests.load());
-    at = append_stat(at, "child_ms_total", st.child_ns.load() / 1000000);
+    at = append_stat(at, "failed_to_start", atomic_load(&st->failed_to_start));
+    at = append_stat(at, "cancelled", atomic_load(&st->cancelled));
+    at = append_stat(at, "bad_requests", atomic_load(&st->bad_requests));
+    at = append_stat(at, "child_ms_total", atomic_load(&st->child_ns) / 1000000);
     at = append_stat(at, "overhead_us_total", overhead_us);
     at = append_stat(at, "overhead_us_mean", compiles ? overhead_us / compiles : 0);
-    at = append_stat(at, "peak_concurrent", st.peak_active.load());
+    at = append_stat(at, "peak_concurrent", atomic_load(&st->peak_active));
     return {reinterpret_cast<const u8*>(text), static_cast<u64>(at - text)};
 }
 
 static void handle_compile(Worker* w, const Request& request, u64 request_ns) {
-    Stats& st = w->server->stats;
-    u64 active = st.active.fetch_add(1) + 1;
-    u64 peak = st.peak_active.load();
-    while (active > peak && !st.peak_active.compare_exchange_weak(peak, active)) {}
+    Stats* st = &w->server->stats;
+    u64 active = atomic_add(&st->active, 1) + 1;
+    atomic_max(&st->peak_active, active);
 
     ChildResult child = os_run_child(&w->io, &w->arena, request);
-    st.active.fetch_sub(1);
+    atomic_sub(&st->active, 1);
 
     if (child.cancelled) {
-        st.cancelled.fetch_add(1);
+        atomic_add(&st->cancelled, 1);
         return;  // nobody is listening for a response
     }
     if (!child.spawned) {
-        st.failed_to_start.fetch_add(1);
+        atomic_add(&st->failed_to_start, 1);
         respond(w, Status::SpawnFailed, -1, child.os_error, {}, request_ns, 0);
         return;
     }
     u64 total_ns = os_now_ns() - request_ns;
-    st.compiles.fetch_add(1);
-    st.child_ns.fetch_add(child.child_ns);
-    st.overhead_ns.fetch_add(total_ns > child.child_ns ? total_ns - child.child_ns : 0);
+    atomic_add(&st->compiles, 1);
+    atomic_add(&st->child_ns, child.child_ns);
+    atomic_add(&st->overhead_ns, total_ns > child.child_ns ? total_ns - child.child_ns : 0);
     respond(w, Status::Ok, child.exit_code, 0, {}, request_ns, child.child_ns);
 }
 
 static void handle_connection(Worker* w) {
-    RequestHeader header;
+    RequestHeader header;  // plain-data-ok: os_read fills all of it or we return
     if (!os_read(&w->io, &header, sizeof(header))) return;
     u64 request_ns = os_now_ns();
 
     Status status = validate_request_header(header, kOsCharSize);
-    Request request;
+    Request request = {};
     if (status == Status::Ok) {
         u64 payload_size = header.total_size - sizeof(header);
         u8* payload = static_cast<u8*>(arena_push(&w->arena, payload_size + 8, 8));
@@ -140,7 +145,7 @@ static void handle_connection(Worker* w) {
         status = decode_request(header, {payload, payload_size}, &request);
     }
     if (status != Status::Ok) {
-        w->server->stats.bad_requests.fetch_add(1);
+        atomic_add(&w->server->stats.bad_requests, 1);
         respond(w, status, -1, 0, {}, request_ns, 0);
         return;
     }
@@ -164,7 +169,7 @@ static void handle_connection(Worker* w) {
 
 static void worker_main(void* arg) {
     Worker* w = static_cast<Worker*>(arg);
-    w->server->workers_running.fetch_add(1);
+    atomic_add(&w->server->workers_running, 1);
     for (;;) {
         Accept accepted = os_accept(&w->io);
         if (accepted == Accept::Shutdown) break;
@@ -180,14 +185,14 @@ static void worker_main(void* arg) {
 // ---------------------------------------------------------------- command line
 
 struct Options {
-    const char* endpoint = nullptr;
-    u32 workers = 0;
-    enum { Run, Ping, StatsCmd, Stop, Help } command = Run;
-    bool bad = false;
+    const char* endpoint;
+    u32 workers;
+    enum { Run, Ping, StatsCmd, Stop, Help } command;  // Run is 0, the default
+    bool bad;
 };
 
 static Options parse_options(int argc, char** argv) {
-    Options o;
+    Options o = {};
     for (int i = 1; i < argc; ++i) {
         const char* a = argv[i];
         if (!strcmp(a, "--endpoint") && i + 1 < argc) o.endpoint = argv[++i];
@@ -210,11 +215,11 @@ static const char kUsage[] =
     "The driver shim starts the server on demand; you rarely need to start it yourself.\n";
 
 static int run_client_command(Arena* arena, OsStr endpoint, RequestKind kind) {
-    RequestFields fields;
+    RequestFields fields = {};
     fields.kind = kind;
     fields.char_size = kOsCharSize;
     Bytes request = encode_request(arena, fields);
-    Reply reply;
+    Reply reply = {};
     Exchange result = exchange(arena, endpoint, request, false, 5000, &reply);
     if (result == Exchange::NoServer) {
         errf("ucc-server: no server is running on %s\n", os_to_utf8(arena, endpoint));
@@ -230,7 +235,7 @@ static int run_client_command(Arena* arena, OsStr endpoint, RequestKind kind) {
 }
 
 static int run_server(Arena* arena, OsStr endpoint_name, u32 requested_workers) {
-    Server* server = new (arena_push_zero(arena, sizeof(Server), alignof(Server))) Server();
+    Server* server = push_struct_zero<Server>(arena);
     server->stats.started_ns = os_now_ns();
 
     Claim claim = os_endpoint_open(&server->endpoint, endpoint_name);
@@ -246,10 +251,10 @@ static int run_server(Arena* arena, OsStr endpoint_name, u32 requested_workers) 
     if (count < 16 && !requested_workers) count = 16;
     if (count > kMaxWorkers) count = kMaxWorkers;
     server->worker_count = count;
-    server->workers = static_cast<Worker*>(arena_push_zero(arena, sizeof(Worker) * count, alignof(Worker)));
+    server->workers = push_array_zero<Worker>(arena, count);
 
     for (u32 i = 0; i < count; ++i) {
-        Worker* w = new (&server->workers[i]) Worker();
+        Worker* w = &server->workers[i];
         w->server = server;
         w->index = i;
         ArenaDesc desc = {kWorkerArenaReserve, 64 * 1024, "ucc worker"};
@@ -267,7 +272,7 @@ static int run_server(Arena* arena, OsStr endpoint_name, u32 requested_workers) 
 
     // Thread startup may allocate (the C runtime's per-thread data, a sanitizer's bookkeeping), so
     // the heap is sealed only once every worker has reached its own code.
-    while (server->workers_running.load() < count) os_sleep_ms(1);
+    while (atomic_load(&server->workers_running) < count) os_sleep_ms(1);
     heap_seal();  // from here on, any heap allocation is a bug
 
     for (u32 i = 0; i < count; ++i) os_thread_join(&server->workers[i].thread);
@@ -281,7 +286,7 @@ int main(int argc, char** argv) {
     using namespace uc;
     using namespace uc::ucc;
 
-    Arena arena;
+    Arena arena = {};
     ArenaDesc desc = {64ull << 20, 64 * 1024, "ucc server"};
     if (!arena_init(&arena, desc)) return 1;
 

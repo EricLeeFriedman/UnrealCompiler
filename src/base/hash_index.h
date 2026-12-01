@@ -24,10 +24,10 @@ struct HashIndex {
         u32 id;   // kNone when empty
     };
 
-    Slot* slots = nullptr;
-    u32 capacity = 0;  // power of two, or 0 before the first add
-    u32 count = 0;
-    Arena* arena = nullptr;
+    Slot* slots;
+    u32 capacity;  // power of two, or 0 before the first add
+    u32 count;
+    Arena* arena;
 
     // `expected_count` pre-sizes the table so that many ids fit without growing.
     void init(Arena* backing, u32 expected_count = 0);
@@ -54,5 +54,6 @@ struct HashIndex {
    private:
     void rebuild(u32 new_capacity);
 };
+UC_ASSERT_PLAIN_DATA(HashIndex);
 
 }  // namespace uc

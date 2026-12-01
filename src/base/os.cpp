@@ -1,6 +1,6 @@
 #include "base/os.h"
 
-#include <atomic>
+#include "base/atomic.h"
 
 #if defined(_WIN32)
 #  if !defined(WIN32_LEAN_AND_MEAN)
@@ -18,53 +18,53 @@
 
 namespace uc {
 
-static std::atomic<u64> g_reserve_calls{0};
-static std::atomic<u64> g_commit_calls{0};
-static std::atomic<u64> g_decommit_calls{0};
-static std::atomic<u64> g_release_calls{0};
+static u64 g_reserve_calls;
+static u64 g_commit_calls;
+static u64 g_decommit_calls;
+static u64 g_release_calls;
 
 OsMemStats os_mem_stats() {
-    OsMemStats s;
-    s.reserve_calls = g_reserve_calls.load(std::memory_order_relaxed);
-    s.commit_calls = g_commit_calls.load(std::memory_order_relaxed);
-    s.decommit_calls = g_decommit_calls.load(std::memory_order_relaxed);
-    s.release_calls = g_release_calls.load(std::memory_order_relaxed);
+    OsMemStats s = {};
+    s.reserve_calls = atomic_load(&g_reserve_calls);
+    s.commit_calls = atomic_load(&g_commit_calls);
+    s.decommit_calls = atomic_load(&g_decommit_calls);
+    s.release_calls = atomic_load(&g_release_calls);
     return s;
 }
 
 #if defined(_WIN32)
 
 u64 os_page_size() {
-    static std::atomic<u64> cached{0};
-    u64 size = cached.load(std::memory_order_relaxed);
+    static u64 cached;
+    u64 size = atomic_load(&cached);
     if (size == 0) {
-        SYSTEM_INFO info;
+        SYSTEM_INFO info = {};
         GetSystemInfo(&info);
         size = info.dwPageSize;
-        cached.store(size, std::memory_order_relaxed);
+        atomic_store(&cached, size);
     }
     return size;
 }
 
 void* os_reserve(u64 size) {
-    g_reserve_calls.fetch_add(1, std::memory_order_relaxed);
+    atomic_add(&g_reserve_calls, 1);
     return VirtualAlloc(nullptr, static_cast<SIZE_T>(size), MEM_RESERVE, PAGE_NOACCESS);
 }
 
 bool os_commit(void* p, u64 size) {
-    g_commit_calls.fetch_add(1, std::memory_order_relaxed);
+    atomic_add(&g_commit_calls, 1);
     return VirtualAlloc(p, static_cast<SIZE_T>(size), MEM_COMMIT, PAGE_READWRITE) != nullptr;
 }
 
 void os_decommit(void* p, u64 size) {
-    g_decommit_calls.fetch_add(1, std::memory_order_relaxed);
+    atomic_add(&g_decommit_calls, 1);
     BOOL ok = VirtualFree(p, static_cast<SIZE_T>(size), MEM_DECOMMIT);
     UC_CHECK(ok);
 }
 
 void os_release(void* p, u64 size) {
     (void)size;
-    g_release_calls.fetch_add(1, std::memory_order_relaxed);
+    atomic_add(&g_release_calls, 1);
     BOOL ok = VirtualFree(p, 0, MEM_RELEASE);
     UC_CHECK(ok);
 }
@@ -90,35 +90,35 @@ void os_abort() {
 #else  // POSIX
 
 u64 os_page_size() {
-    static std::atomic<u64> cached{0};
-    u64 size = cached.load(std::memory_order_relaxed);
+    static u64 cached;
+    u64 size = atomic_load(&cached);
     if (size == 0) {
         size = static_cast<u64>(sysconf(_SC_PAGESIZE));
-        cached.store(size, std::memory_order_relaxed);
+        atomic_store(&cached, size);
     }
     return size;
 }
 
 void* os_reserve(u64 size) {
-    g_reserve_calls.fetch_add(1, std::memory_order_relaxed);
+    atomic_add(&g_reserve_calls, 1);
     void* p = mmap(nullptr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     return p == MAP_FAILED ? nullptr : p;
 }
 
 bool os_commit(void* p, u64 size) {
-    g_commit_calls.fetch_add(1, std::memory_order_relaxed);
+    atomic_add(&g_commit_calls, 1);
     return mprotect(p, size, PROT_READ | PROT_WRITE) == 0;
 }
 
 void os_decommit(void* p, u64 size) {
-    g_decommit_calls.fetch_add(1, std::memory_order_relaxed);
+    atomic_add(&g_decommit_calls, 1);
     // Remapping drops the pages and makes the range inaccessible again in one call.
     void* r = mmap(p, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
     UC_CHECK(r == p);
 }
 
 void os_release(void* p, u64 size) {
-    g_release_calls.fetch_add(1, std::memory_order_relaxed);
+    atomic_add(&g_release_calls, 1);
     int rc = munmap(p, size);
     UC_CHECK(rc == 0);
 }

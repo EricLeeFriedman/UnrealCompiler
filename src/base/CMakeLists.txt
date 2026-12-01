@@ -3,6 +3,7 @@ add_library(uc_base STATIC
     arena.cpp
     arena.h
     array.h
+    atomic.h
     core.cpp
     core.h
     hash.h

@@ -1,18 +1,19 @@
 #include "base/heap_guard.h"
 
-#include <atomic>
 #include <cstdlib>
 #include <new>
 
+#include "base/atomic.h"
 #include "base/os.h"
 
 namespace uc {
 
 namespace {
-std::atomic<bool> g_sealed{false};
-std::atomic<u64> g_allocations{0};
-std::atomic<u64> g_violations{0};
-std::atomic<HeapViolationHandler> g_handler{nullptr};
+// Plain zero-initialised globals, read and written only through base/atomic.h.
+u32 g_sealed;
+u64 g_allocations;
+u64 g_violations;
+HeapViolationHandler g_handler;
 
 // Volatile: see t_inside_new in heap_hooks.cpp. The compiler must not fold an allow scope away
 // around a call it believes cannot observe this variable.
@@ -31,38 +32,38 @@ void default_violation_handler(u64 size) {
 }
 }  // namespace
 
-void heap_seal() { g_sealed.store(true); }
-void heap_unseal() { g_sealed.store(false); }
-bool heap_sealed() { return g_sealed.load(std::memory_order_relaxed); }
+void heap_seal() { atomic_store(&g_sealed, 1); }
+void heap_unseal() { atomic_store(&g_sealed, 0); }
+bool heap_sealed() { return atomic_load(&g_sealed) != 0; }
 
-HeapAllowScope::HeapAllowScope(const char* reason) {
+void heap_allow_begin(const char* reason) {
     (void)reason;
     t_allow_depth = t_allow_depth + 1;
 }
 
-HeapAllowScope::~HeapAllowScope() {
+void heap_allow_end() {
     UC_CHECK(t_allow_depth != 0);
     t_allow_depth = t_allow_depth - 1;
 }
 
 HeapStats heap_stats() {
-    HeapStats s;
-    s.allocations = g_allocations.load(std::memory_order_relaxed);
-    s.violations = g_violations.load(std::memory_order_relaxed);
+    HeapStats s = {};
+    s.allocations = atomic_load(&g_allocations);
+    s.violations = atomic_load(&g_violations);
     return s;
 }
 
 HeapViolationHandler heap_set_violation_handler(HeapViolationHandler handler) {
-    return g_handler.exchange(handler);
+    return atomic_exchange(&g_handler, handler);
 }
 
 void heap_guard_note_allocation(u64 size) {
-    g_allocations.fetch_add(1, std::memory_order_relaxed);
-    if (!g_sealed.load(std::memory_order_relaxed)) return;
+    atomic_add(&g_allocations, 1);
+    if (atomic_load(&g_sealed) == 0) return;
     if (t_allow_depth != 0 || t_in_handler) return;
-    g_violations.fetch_add(1, std::memory_order_relaxed);
+    atomic_add(&g_violations, 1);
     t_in_handler = true;
-    HeapViolationHandler handler = g_handler.load();
+    HeapViolationHandler handler = atomic_load(&g_handler);
     if (handler) {
         handler(size);
     } else {
@@ -73,24 +74,26 @@ void heap_guard_note_allocation(u64 size) {
 
 // The probes call through volatile pointers so the compiler cannot elide the allocation.
 bool heap_guard_covers_new() {
-    HeapAllowScope allow("heap_guard probe");
+    heap_allow_begin("heap_guard probe");
     void* (*volatile allocate)(std::size_t) = [](std::size_t n) { return ::operator new(n); };
     void (*volatile release)(void*) = [](void* p) { ::operator delete(p); };
-    u64 before = g_allocations.load();
+    u64 before = atomic_load(&g_allocations);
     void* p = allocate(8);
-    u64 after = g_allocations.load();
+    u64 after = atomic_load(&g_allocations);
     release(p);
+    heap_allow_end();
     return after != before;
 }
 
 bool heap_guard_covers_malloc() {
-    HeapAllowScope allow("heap_guard probe");
+    heap_allow_begin("heap_guard probe");
     void* (*volatile allocate)(std::size_t) = std::malloc;
     void (*volatile release)(void*) = std::free;
-    u64 before = g_allocations.load();
+    u64 before = atomic_load(&g_allocations);
     void* p = allocate(8);
-    u64 after = g_allocations.load();
+    u64 after = atomic_load(&g_allocations);
     release(p);
+    heap_allow_end();
     return after != before;
 }
 

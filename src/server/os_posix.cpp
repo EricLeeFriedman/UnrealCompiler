@@ -6,6 +6,7 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <poll.h>
@@ -447,7 +448,7 @@ ChildResult os_run_child(WorkerIo* io, Arena* arena, const Request& request) {
     int rc;
     u64 started = os_now_ns();
     {
-        HeapAllowScope allow;  // glibc's spawn file actions allocate
+        HeapAllowScope allow("posix_spawn file actions allocate in glibc");
         posix_spawn_file_actions_t actions;
         posix_spawn_file_actions_init(&actions);
         posix_spawn_file_actions_adddup2(&actions, devnull, 0);

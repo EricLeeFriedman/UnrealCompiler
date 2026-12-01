@@ -52,10 +52,12 @@ workers exist, and each request lives in its worker's arena. The shim allocates 
 
 ## Build, install, run
 
-Build the repo (see the root README), then:
+From an "x64 Native Tools Command Prompt for VS" (see [memory.md](memory.md) for other generators):
 
 ```bat
-ctest --test-dir build --output-on-failure
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1
 ```
 
@@ -134,7 +136,8 @@ The difference between the two rows in `summary.md` is the server's cost on a wh
   the server needs the custom toolchain step.
 - **Rebuilding the shim rebuilds everything.** UBT treats the compiler executable as an input of
   every action.
-- **Tested on Linux, not yet on Windows.** See the pull request for what still needs a real run.
+- **Not yet run under UBT.** CI builds and tests the server and shim on Windows against a fake
+  compiler. A real UBT build through it, and the overhead numbers, need the benchmark machine.
 
 ## Tests
 
@@ -144,5 +147,5 @@ The difference between the two rows in `summary.md` is the server's cost on a wh
 | `ucc_end_to_end` | Shim and server against a fake compiler: quoting, Unicode, environment, working directory, exit codes, large and merged output, 64 parallel compiles, cancel, fallbacks, stop. |
 | `ucc_passthrough_check` | The checker itself, including timestamp-only and non-reproducible outputs. |
 
-All three run on Windows and Linux. The Linux build uses Unix sockets and `posix_spawn` behind the
+The test sources are in `tests/server/`. All three run on Windows and Linux. The Linux build uses Unix sockets and `posix_spawn` behind the
 same interface (`src/server/os.h`), so the server and shim logic is exercised wherever CI runs.

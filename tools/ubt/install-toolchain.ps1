@@ -17,6 +17,10 @@
 .PARAMETER BuildDir
     Where CMake built ucc-shim.exe and ucc-server.exe. Default: <repo>\build
 
+.PARAMETER Config
+    Which configuration to take when the build folder holds several (Visual Studio generators).
+    Default: Release
+
 .PARAMETER LlvmDir
     The real LLVM install. Default: %ProgramFiles%\LLVM
 
@@ -32,6 +36,7 @@
 [CmdletBinding()]
 param(
     [string]$BuildDir = "",
+    [string]$Config = "Release",
     [string]$LlvmDir = "",
     [string]$Dest = "",
     [switch]$Check
@@ -51,10 +56,14 @@ function Get-FileVersion([string]$Path) {
 
 function Find-Built([string]$Name) {
     # Ninja puts it in <build>\src\server, Visual Studio generators add a configuration folder.
-    $hit = Get-ChildItem -LiteralPath $BuildDir -Recurse -Filter $Name -File -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if (-not $hit) { throw "$Name not found under $BuildDir. Build the repo first (cmake --build), or pass -BuildDir." }
-    $hit.FullName
+    $hits = @(Get-ChildItem -LiteralPath $BuildDir -Recurse -Filter $Name -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending)
+    if ($hits.Count -eq 0) {
+        throw "$Name not found under $BuildDir. Build first (cmake --build build --config $Config), or pass -BuildDir."
+    }
+    $preferred = @($hits | Where-Object { $_.Directory.Name -eq $Config })
+    if ($preferred.Count -gt 0) { return $preferred[0].FullName }
+    $hits[0].FullName
 }
 
 $RealClang = Join-Path $LlvmDir 'bin\clang-cl.exe'

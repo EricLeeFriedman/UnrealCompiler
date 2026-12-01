@@ -18,7 +18,6 @@
 #include "server/protocol.h"
 
 #include <atomic>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -63,29 +62,42 @@ static void respond(Worker* w, Status status, i32 exit_code, u32 os_error, Bytes
     os_write(&w->io, response);
 }
 
+// Appends "key=<decimal>\n". Hand-rolled so worker threads never enter the C runtime's formatting
+// code, which may allocate per-thread state on first use.
+static char* append_stat(char* at, const char* key, u64 value) {
+    while (*key) *at++ = *key++;
+    *at++ = '=';
+    char digits[20];
+    u32 count = 0;
+    do {
+        digits[count++] = static_cast<char>('0' + value % 10);
+        value /= 10;
+    } while (value);
+    while (count) *at++ = digits[--count];
+    *at++ = '\n';
+    return at;
+}
+
 static Bytes stats_text(Worker* w) {
     Server* s = w->server;
     Stats& st = s->stats;
     u64 compiles = st.compiles.load();
-    u64 overhead = st.overhead_ns.load();
-    const u64 capacity = 1024;
-    char* text = push_array<char>(&w->arena, capacity);
-    int n = snprintf(text, capacity,
-                     "protocol=%u\npid=%u\nworkers=%u\nuptime_s=%.1f\n"
-                     "compiles=%llu\nfailed_to_start=%llu\ncancelled=%llu\nbad_requests=%llu\n"
-                     "child_ms_total=%.3f\noverhead_us_total=%.1f\noverhead_us_mean=%.1f\npeak_concurrent=%llu\n",
-                     static_cast<unsigned>(kProtocolVersion), os_pid(), s->worker_count,
-                     static_cast<double>(os_now_ns() - st.started_ns) / 1e9,
-                     static_cast<unsigned long long>(compiles),
-                     static_cast<unsigned long long>(st.failed_to_start.load()),
-                     static_cast<unsigned long long>(st.cancelled.load()),
-                     static_cast<unsigned long long>(st.bad_requests.load()),
-                     static_cast<double>(st.child_ns.load()) / 1e6, static_cast<double>(overhead) / 1e3,
-                     compiles ? static_cast<double>(overhead) / 1e3 / static_cast<double>(compiles) : 0.0,
-                     static_cast<unsigned long long>(st.peak_active.load()));
-    if (n < 0) n = 0;
-    if (static_cast<u64>(n) >= capacity) n = static_cast<int>(capacity) - 1;
-    return {reinterpret_cast<const u8*>(text), static_cast<u64>(n)};
+    u64 overhead_us = st.overhead_ns.load() / 1000;
+    char* text = push_array<char>(&w->arena, 1024);  // 12 lines, each under 48 bytes
+    char* at = text;
+    at = append_stat(at, "protocol", kProtocolVersion);
+    at = append_stat(at, "pid", os_pid());
+    at = append_stat(at, "workers", s->worker_count);
+    at = append_stat(at, "uptime_s", (os_now_ns() - st.started_ns) / 1000000000ull);
+    at = append_stat(at, "compiles", compiles);
+    at = append_stat(at, "failed_to_start", st.failed_to_start.load());
+    at = append_stat(at, "cancelled", st.cancelled.load());
+    at = append_stat(at, "bad_requests", st.bad_requests.load());
+    at = append_stat(at, "child_ms_total", st.child_ns.load() / 1000000);
+    at = append_stat(at, "overhead_us_total", overhead_us);
+    at = append_stat(at, "overhead_us_mean", compiles ? overhead_us / compiles : 0);
+    at = append_stat(at, "peak_concurrent", st.peak_active.load());
+    return {reinterpret_cast<const u8*>(text), static_cast<u64>(at - text)};
 }
 
 static void handle_compile(Worker* w, const Request& request, u64 request_ns) {

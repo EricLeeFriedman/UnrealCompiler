@@ -13,7 +13,6 @@ add_library(uc_server_core STATIC
 )
 target_link_libraries(uc_server_core PUBLIC uc_base uc_build_flags)
 if(NOT WIN32)
-  find_package(Threads REQUIRED)
   target_link_libraries(uc_server_core PUBLIC Threads::Threads)
 endif()
 
@@ -32,18 +31,20 @@ endif()
 
 # ---------------------------------------------------------------- tests
 
-add_executable(ucc_protocol_test tests/protocol_test.cpp)
+# Test sources live in tests/server, outside src/, where the no-heap lint does not apply to test tools.
+set(UCC_TESTS ${PROJECT_SOURCE_DIR}/tests/server)
+
+add_executable(ucc_protocol_test ${UCC_TESTS}/protocol_test.cpp)
 target_link_libraries(ucc_protocol_test PRIVATE uc_server_core uc_heap_guard)
 add_test(NAME ucc_protocol COMMAND ucc_protocol_test)
 
 # Stands in for clang-cl in the end-to-end test: records how it was run and writes an "object".
 # A test tool that uses the standard library, so it does not take the compiler's own build flags.
-add_executable(ucc_fake_compiler tests/fake_compiler.cpp)
+add_executable(ucc_fake_compiler ${UCC_TESTS}/fake_compiler.cpp)
 
-find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME ucc_end_to_end
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/end_to_end_test.py
+    COMMAND ${Python3_EXECUTABLE} ${UCC_TESTS}/end_to_end_test.py
       --server $<TARGET_FILE:ucc-server>
       --shim $<TARGET_FILE:ucc-shim>
       --compiler $<TARGET_FILE:ucc_fake_compiler>)

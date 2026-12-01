@@ -54,6 +54,7 @@ struct Server {
     Worker* workers = nullptr;
     u32 worker_count = 0;
     Stats stats;
+    std::atomic<u32> workers_running{0};
 };
 
 static void respond(Worker* w, Status status, i32 exit_code, u32 os_error, Bytes text, u64 request_ns, u64 child_ns) {
@@ -163,6 +164,7 @@ static void handle_connection(Worker* w) {
 
 static void worker_main(void* arg) {
     Worker* w = static_cast<Worker*>(arg);
+    w->server->workers_running.fetch_add(1);
     for (;;) {
         Accept accepted = os_accept(&w->io);
         if (accepted == Accept::Shutdown) break;
@@ -263,6 +265,9 @@ static int run_server(Arena* arena, OsStr endpoint_name, u32 requested_workers) 
         }
     }
 
+    // Thread startup may allocate (the C runtime's per-thread data, a sanitizer's bookkeeping), so
+    // the heap is sealed only once every worker has reached its own code.
+    while (server->workers_running.load() < count) os_sleep_ms(1);
     heap_seal();  // from here on, any heap allocation is a bug
 
     for (u32 i = 0; i < count; ++i) os_thread_join(&server->workers[i].thread);

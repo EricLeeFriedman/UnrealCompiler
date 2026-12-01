@@ -52,6 +52,11 @@ TEST(array_in_dedicated_arena_never_moves_or_wastes) {
             CHECK(a.data == first);
             break;
         }
+        // Growth in place is by a quarter, never a doubling: checked at every size on the way.
+        if (a.capacity > a.count + a.count / 4 + 1024) {
+            CHECK_EQ(a.capacity, a.count);
+            break;
+        }
     }
     CHECK_EQ(a.count, 1000000);
     // The arena holds exactly the array's capacity: nothing was left behind by growth.
@@ -130,6 +135,32 @@ TEST(array_push_n_append_reserve) {
 
     a.reserve(10);  // never shrinks
     CHECK(a.capacity >= 153);
+
+    // reserve is about total capacity, independent of how many elements are in use.
+    Array<u32> sparse;
+    sparse.init(&arena, 50);
+    sparse.push(1);
+    sparse.push(2);
+    arena_push(&arena, 1, 1);  // not last in the arena: growth is by copy, to exactly what is asked
+    sparse.reserve(200);
+    CHECK(sparse.capacity >= 200);
+    CHECK_EQ(sparse.count, 2);
+    CHECK_EQ(sparse[1], 2);
+
+    // push_n right up to and one past capacity, with a neighbour directly after the storage.
+    Array<u32> tight;
+    tight.init(&arena, 8);
+    u32* guard = push_array<u32>(&arena, 4);
+    for (u32 i = 0; i < 4; ++i) guard[i] = 0xC0FFEE00 + i;
+    std::memset(tight.push_n(8), 0x77, 8 * sizeof(u32));  // exactly fills the capacity
+    CHECK_EQ(tight.capacity, 8);
+    std::memset(tight.push_n(1), 0x77, sizeof(u32));      // one more must grow, not spill
+    CHECK(tight.count <= tight.capacity);
+    for (u32 i = 0; i < 4; ++i) CHECK_EQ(guard[i], 0xC0FFEE00 + i);
+    u32 spill = tight.capacity - tight.count + 1;
+    std::memset(tight.push_n(spill), 0x77, spill * sizeof(u32));
+    CHECK(tight.count <= tight.capacity);
+    for (u32 i = 0; i < 4; ++i) CHECK_EQ(guard[i], 0xC0FFEE00 + i);
     arena_destroy(&arena);
 }
 
@@ -155,14 +186,20 @@ TEST(array_respects_element_alignment) {
 TEST(array_exhaustion_is_fatal_not_silent) {
     Arena arena;
     REQUIRE(arena_init(&arena, {.reserve_size = kilobytes(64), .commit_chunk = kilobytes(64)}));
-    Array<u64> a;
-    a.init(&arena);
     u32 limit = static_cast<u32>(arena.reserved / sizeof(u64));
-    for (u32 i = 0; i < limit; ++i) a.push(i);  // in place, so the whole reservation is usable
-    CHECK_EQ(a.count, limit);
-    CHECK_FATAL(a.push(1));
-    CHECK_EQ(a.count, limit);
-    CHECK_EQ(a[limit - 1], limit - 1);
+    for (u32 initial = 0; initial < 40; ++initial) {
+        arena_reset(&arena);
+        Array<u64> a;
+        a.init(&arena, initial);
+        // In place, so the whole reservation is usable down to the last element, whatever
+        // sizes the growth steps happened to land on.
+        for (u32 i = 0; i < limit; ++i) a.push(i);
+        CHECK_EQ(a.count, limit);
+        CHECK_EQ(a.capacity, limit);
+        CHECK_FATAL(a.push(1));
+        CHECK_EQ(a.count, limit);
+        CHECK_EQ(a[limit - 1], limit - 1);
+    }
     arena_destroy(&arena);
 }
 
@@ -209,6 +246,7 @@ TEST(array_model_based_random_operations) {
                 CHECK_EQ(a[i], model[i]);
             }
             CHECK_EQ(a.count, model_count);
+            CHECK(a.count <= a.capacity);
             if (failure_count() > 20) break;
         }
         CHECK(std::memcmp(a.data, model, u64{model_count} * sizeof(u32)) == 0);

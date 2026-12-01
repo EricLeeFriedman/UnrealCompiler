@@ -75,6 +75,7 @@ TEST(arena_init_fails_cleanly_when_reservation_is_impossible) {
     CHECK(!arena_init(&arena, {.reserve_size = 1ull << 60}));
     CHECK(arena.base == nullptr);
     CHECK(!arena_init(&arena, {.reserve_size = ~0ull - 5}));  // rounding would overflow
+    CHECK(!arena_init(&arena, {.reserve_size = ~0ull - 5, .commit_chunk = megabytes(1)}));
     CHECK(arena.base == nullptr);
     CHECK_FATAL(arena_init(&arena, {.reserve_size = 0}));
 }

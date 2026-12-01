@@ -62,21 +62,20 @@ struct HashMap {
 
     bool contains(K key) const { return find(key) != nullptr; }
 
-    // Inserts or overwrites.
+    // Inserts or overwrites. `value` may refer to a value in this map: growth never overwrites
+    // the old table, so the reference stays readable.
     V* put(K key, const V& value) {
-        V copy = value;  // `value` may point into this map
         bool added;
         V* slot = find_or_add_slot(key, &added);
-        *slot = copy;
+        *slot = value;
         return slot;
     }
 
     // Returns the existing value, or inserts `initial` and returns that. `*added` reports which.
     V* find_or_add(K key, const V& initial, bool* added = nullptr) {
-        V copy = initial;
         bool was_added;
         V* slot = find_or_add_slot(key, &was_added);
-        if (was_added) *slot = copy;
+        if (was_added) *slot = initial;
         if (added) *added = was_added;
         return slot;
     }

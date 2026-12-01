@@ -16,8 +16,16 @@ import shutil
 import subprocess
 import sys
 
-# Objects that are allowed to reference the heap: the guard's own probe.
-ALLOWED_OBJECTS = ("heap_guard.cpp",)
+# Objects that are allowed to reference the heap, by file name without extensions: the guard's
+# own probe (heap_guard.cpp.o with clang/gcc, heap_guard.obj with MSVC).
+ALLOWED_OBJECTS = ("heap_guard",)
+
+
+def object_stem(name):
+    """'dir\\heap_guard.obj' and 'libuc_base.a[heap_guard.cpp.o]' both give 'heap_guard'."""
+    name = name.replace("\\", "/").rstrip("]")
+    name = name.rsplit("/", 1)[-1].rsplit("[", 1)[-1]
+    return name.split(".", 1)[0]
 
 HEAP_SYMBOL = re.compile(
     r"^_*(malloc|calloc|realloc|free|aligned_alloc|posix_memalign|memalign|valloc|strdup|"
@@ -82,7 +90,7 @@ def main(argv):
         for prefix in ("__imp_",):
             if name.startswith(prefix):
                 name = name[len(prefix):]
-        if HEAP_SYMBOL.search(name) and not any(allowed in current_object for allowed in ALLOWED_OBJECTS):
+        if HEAP_SYMBOL.search(name) and object_stem(current_object) not in ALLOWED_OBJECTS:
             findings.append("%s: references %s" % (current_object, name))
 
     for finding in findings:

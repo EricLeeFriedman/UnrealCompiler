@@ -159,6 +159,7 @@ static void worker_main(void* arg) {
             handle_connection(w);
         }
         os_disconnect(&w->io);  // also resets the slot after a failed accept
+        if (accepted == Accept::Failed) os_sleep_ms(10);  // never spin on a persistent error
     }
 }
 

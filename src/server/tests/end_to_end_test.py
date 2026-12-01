@@ -34,6 +34,9 @@ def process_alive(pid: int) -> bool:
     if WINDOWS:
         import ctypes
         kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
         handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             return False
@@ -115,15 +118,16 @@ class Harness:
     def compare_modes(self, name: str, argv: list, *, test_env: str = None, merge: bool = False,
                       expect_exit: int = 0) -> None:
         print(f"- {name}", flush=True)
+        # All three modes run in the same folder, so the working directory the compiler records is the same.
+        cwd = self.root / "work" / name
+        cwd.mkdir(parents=True)
+        record = cwd / "out.obj"
         results = {}
         for mode in ("direct", "disabled", "server"):
-            cwd = self.root / "work" / f"{name}-{mode}"
-            cwd.mkdir(parents=True)
             code, out, err = self.run(mode, argv, cwd=cwd, test_env=test_env, merge=merge)
-            record = cwd / "out.obj"
             data = record.read_bytes() if record.exists() else None
-            if data is not None:  # the record names the working directory; make it comparable
-                data = data.replace(cwd.as_posix().encode(), b"<cwd>")
+            if record.exists():
+                record.unlink()
             results[mode] = (code, out, err, data)
         direct = results["direct"]
         self.check(direct[0] == expect_exit, f"{name}: direct run exited {direct[0]}, expected {expect_exit}")

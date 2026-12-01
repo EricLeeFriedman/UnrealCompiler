@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+    paths: ["src/**", "tests/**", "tools/lint/**", "CMakeLists.txt", "CMakePresets.json", ".github/workflows/ci.yml"]
+  push:
+    branches: [main]
+    paths: ["src/**", "tests/**", "tools/lint/**", "CMakeLists.txt", "CMakePresets.json", ".github/workflows/ci.yml"]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows ${{ matrix.toolset }} ${{ matrix.config }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        toolset: [msvc, clang-cl]
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        shell: pwsh
+        run: |
+          if ("${{ matrix.toolset }}" -eq "clang-cl") {
+            cmake -S . -B build -A x64 -T ClangCL
+          } else {
+            cmake -S . -B build -A x64
+          }
+      - name: Build
+        run: cmake --build build --config ${{ matrix.config }} --parallel
+      - name: Test
+        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure
+
+  linux:
+    name: Linux ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "clang debug", cxx: clang++, type: Debug, sanitize: "" }
+          - { name: "gcc release", cxx: g++, type: Release, sanitize: "" }
+          - { name: "clang asan+ubsan", cxx: clang++, type: Debug, sanitize: address }
+          - { name: "clang tsan", cxx: clang++, type: RelWithDebInfo, sanitize: thread }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=${{ matrix.type }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DUC_SANITIZE=${{ matrix.sanitize }}
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

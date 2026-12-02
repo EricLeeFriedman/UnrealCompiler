@@ -17,8 +17,8 @@ namespace {
 
 constexpr u32 kMaxPath = 4096;
 
-// UTF-8 to a zero-terminated UTF-16 path with backslashes. Long absolute paths get the \\?\
-// prefix, which lifts the 260 character limit. `suffix` is appended as is. Returns false if the
+// UTF-8 to a zero-terminated UTF-16 path with backslashes. Long absolute paths get the
+// "\\?\" prefix, which lifts the 260 character limit. `suffix` is appended as is. Returns false if the
 // result does not fit.
 bool wide_path(Str path, const wchar_t* suffix, wchar_t* out) {
     u32 at = 0;

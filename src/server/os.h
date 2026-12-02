@@ -151,6 +151,7 @@ struct ChildResult {
     i32 exit_code;   // -1 unless the compiler ran to an exit
     u32 os_error;
     u64 child_ns;
+    u64 child_cpu_ns;  // user + kernel time of the compiler process; 0 if unknown
 };
 
 UC_ASSERT_PLAIN_DATA(OsStr);

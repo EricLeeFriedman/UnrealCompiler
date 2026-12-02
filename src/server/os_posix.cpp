@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -492,8 +493,12 @@ ChildResult os_run_child(WorkerIo* io, Arena* arena, const Request& request) {
     }
     if (pidfd >= 0) close(pidfd);
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    rusage usage = {};
+    while (wait4(pid, &status, 0, &usage) < 0 && errno == EINTR) {}
     result.child_ns = os_now_ns() - started;
+    result.child_cpu_ns = (static_cast<u64>(usage.ru_utime.tv_sec) + static_cast<u64>(usage.ru_stime.tv_sec)) *
+                              1000000000ull +
+                          (static_cast<u64>(usage.ru_utime.tv_usec) + static_cast<u64>(usage.ru_stime.tv_usec)) * 1000ull;
     result.exit_code = exit_code_from_status(status);
     return result;
 }

@@ -5,13 +5,14 @@ The compiler lives here.
 - `base/`: the memory core. Arenas, per-thread scratch arenas, arena-backed arrays, hash
   tables and string interning, and the guard that proves nothing uses the heap. Everything
   else builds on it. See [docs/memory.md](../docs/memory.md).
+- `server/`: the compile server and the driver shim UBT runs as `clang-cl.exe`. See
+  [docs/compile-server.md](../docs/compile-server.md).
+- `lex/`: the lexer, the first stage of our own frontend. See
+  [docs/frontend.md](../docs/frontend.md).
 
-Still to come, starting at M1:
-
-- the driver shim, which accepts a clang-cl command line and forwards it over a named pipe,
-- the compile server, a worker pool with per-thread arenas and a snapshot store,
-- the per-TU pipeline: lex, preprocess, parse, semantic analysis, our IR, then LLVM (later our
-  own optimizer), x64 codegen, COFF and CodeView.
+Still to come: the rest of the per-TU pipeline (preprocess, parse, semantic analysis, our IR,
+then LLVM and later our own optimizer, x64 codegen, COFF and CodeView) and the server's
+snapshot store.
 
 Rules for all code under `src/`: no heap (arenas only), no exceptions, no RTTI, plain-data
 types with no constructors or destructors, data referred to by 32-bit index or `Id<Tag>`

@@ -7,7 +7,8 @@ feed LLVM first; our own optimizer replaces LLVM later. Anything the server can'
 back to clang-cl, so it is usable early.
 
 Current milestones: **M0, measure UE 5.8 builds**, and **M1, the compile server**, which passes every
-compile through to clang-cl for now ([docs/compile-server.md](docs/compile-server.md)).
+compile through to clang-cl for now ([docs/compile-server.md](docs/compile-server.md)). Our own
+frontend has its first stage, the lexer ([docs/frontend.md](docs/frontend.md)).
 
 ## Layout
 
@@ -15,6 +16,8 @@ compile through to clang-cl for now ([docs/compile-server.md](docs/compile-serve
 |---|---|
 | `src/` | The compiler, compile server and driver shim |
 | `src/server/` | The compile server (`ucc-server`) and the driver shim UBT runs as `clang-cl.exe` |
+| `src/lex/` | The lexer |
+| `tools/lex/` | Compares our lexer with clang's on engine source |
 | `tests/` | Correctness checks against clang-cl |
 | `tools/bench/` | The M0 benchmark runner (`bench.py`, `bench.json`) |
 | `tools/ubt/` | The UBT hook: builds the toolchain folder UBT uses, and checks outputs match clang-cl |

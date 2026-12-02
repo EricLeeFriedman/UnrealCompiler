@@ -80,7 +80,7 @@ Server commands, all optional because the shim starts it on demand:
 
 ```bat
 ucc-toolchain\bin\ucc-server.exe --ping     exit 0 if running
-ucc-toolchain\bin\ucc-server.exe --stats    counters: compiles, cancelled, time in compilers, overhead
+ucc-toolchain\bin\ucc-server.exe --stats    counters: compiles, cancelled, time and CPU in compilers, overhead
 ucc-toolchain\bin\ucc-server.exe --stop     ask it to exit (the install script does this before replacing it)
 ```
 
@@ -124,7 +124,39 @@ tools\bench\bench.bat run --projects blank,lyra --toolchains clang-custom,ucc --
 ```
 
 The difference between the two rows in `summary.md` is the server's cost on a whole build. Each
-`ucc` step also saves `server-stats.txt`.
+`ucc` step also saves `server-stats.txt`. `child_cpu_ms_total` in it is the CPU time of the
+compilers alone, so the server path's CPU can be split into compilers, server and shims.
+
+## Measured overhead (open question)
+
+Measured on the Alienware (i9-12900HK) on 2026-12-01 and 02. The investigation is paused, not
+finished. The scripts are in [tools/bench/investigations/server-overhead](../tools/bench/investigations/server-overhead/README.md).
+
+- **Quick mode** (`bench.bat quick --toolchains clang-custom,ucc --repeat 5`, 72 files, 6 jobs on
+  the P-cores): ucc +3.1 % wall, +3.5 % CPU, cv about 1.5 %, slower in all 5 pairs. Outputs were
+  byte-identical (72 objects and their .d files). Part of that gap comes from the two toolchains
+  using separate caches.
+- **Same commands, same PCHs** (both modes replay the ucc capture; only the program differs): about
+  +1.5 to 3 % CPU at 6 jobs, and about 0 (+0.6 %, within noise) when compiling one file at a time.
+- **Where it goes:** the shim and the server together cost about 0.2 % (the server process about
+  0.5 s and the shims about 0.5 s per 72 compiles). The rest is the clang-cl processes themselves
+  using more user-mode CPU when the server starts them. Kernel time and page faults rise by only
+  about 1 %. On an empty file, a compile costs 47 ms CPU directly and 75 ms through the server:
+  shim 6 ms, server process 17 ms, clang-cl 4 ms more.
+- **Ruled out**, each with an A/B run: clock speed (cycles per CPU second identical), hyperthread
+  sharing (one thread per P-core still shows it), run order, the child having no console
+  (`CREATE_NO_WINDOW` on a direct run changes nothing), the server's job object and job sharing in
+  general, power throttling (opting the children out changes nothing), and the shim's start-up
+  delay (delaying direct compiles by 50 ms changes nothing). A clang-cl started by the server
+  matches a direct one in environment, command line, working directory, priority class, memory
+  and I/O priority, affinity, priority boost and mitigation policies. Defender is unlikely: the
+  repository folder is excluded, and both modes run the same clang-cl from `C:\Program Files\LLVM`.
+- **Next step:** profile clang-cl in both modes with the Windows Performance Toolkit (WPR/WPA), to
+  see where the extra user-mode cycles go.
+
+Side finding: on this machine one compile per P-core (affinity 0x555, so no two compiles share a
+core's hyperthreads) was about 8 % faster than using all 12 P-core threads (0xfff), at 6 jobs, in
+both modes.
 
 ## Limits at this milestone
 

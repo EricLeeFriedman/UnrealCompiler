@@ -5,6 +5,10 @@ server that stays up between builds. At this milestone the server passes every c
 to the real clang-cl, so the outputs are the ones clang-cl would have produced. What this proves
 is the plumbing, and what it measures is the cost of going through the server.
 
+There is one deliberate exception, on by default: compiles that create a precompiled header get
+one extra flag, which moves type debug info out of every translation unit and into the PCH's
+object file. See [PCH debug info](#pch-debug-info).
+
 ```
 UBT ── spawns ──> clang-cl.exe (our shim) ── named pipe ──> ucc-server ── spawns ──> real clang-cl
                        │                                                                  │
@@ -14,9 +18,9 @@ UBT ── spawns ──> clang-cl.exe (our shim) ── named pipe ──> ucc-
 
 ## How it works
 
-**The shim** (`src/server/shim_main.cpp`) does no compiling and parses no flags. It sends the
-server its command line exactly as UBT wrote it, its working directory, its environment block, its
-priority class and the handle values of its stdout and stderr. Then it waits and exits with the
+**The shim** (`src/server/shim_main.cpp`) does no compiling. It sends the server its command line
+as UBT wrote it (plus the one flag described under [PCH debug info](#pch-debug-info)), its working
+directory, its environment block, its priority class and the handle values of its stdout and stderr. Then it waits and exits with the
 compiler's exit code. Settings come from `ucc.cfg` beside the executable.
 
 **The server** (`src/server/server_main.cpp`) owns a named pipe, `\\.\pipe\ucc-v1-<user>`. A fixed
@@ -34,7 +38,8 @@ its bytes and ordering are exactly those of a direct run.
 
 **Identical by construction.** The server never rewrites the command line or the environment. The
 only difference the compiler can observe is its parent process and `argv[0]`, which is the real
-compiler's path, as it would be in a direct run.
+compiler's path, as it would be in a direct run. With `pch_debug_info` off the same is true of the
+shim, and every output is byte-identical to a direct run.
 
 **Failure behaviour.**
 
@@ -93,6 +98,49 @@ Shim switches, as environment variables:
 | `UCC_ENDPOINT=<pipe>` | Use another pipe name. |
 | `UCC_VERBOSE=1` | One line per compile on stderr, with timings. |
 
+## PCH debug info
+
+UBT's clang-cl command lines ask for complete debug info for every type (`/Z7 -fstandalone-debug
+-fno-eliminate-unused-debug-types`). Each translation unit therefore describes every type in its
+PCH again, used or not. Time traces of the 72 quick-mode compiles put that at about half of all
+compile time: PCH.Core.h alone brings in thousands of types, and Engine and UnrealEd many more.
+
+When `ucc.cfg` has `pch_debug_info = 1` (`install-toolchain.ps1` writes it unless given
+`-NoPchDebugInfo`), the shim adds `/clang:-fpch-debuginfo` to every compile that creates a PCH: one
+whose command line, or a response file named on it, has an argument starting with `/Yc`. Nothing
+else is changed. clang-cl then writes the debug info of all types in the PCH once, into the PCH's
+object file, and translation units that use the PCH refer to those types by name. UBT already
+links the PCH's object file into every module that uses the PCH, so the linker finds the full
+descriptions when it builds the PDB.
+
+What changes and what does not, measured on the quick sample (clang-cl 20.1.8):
+
+- **CPU time, quick mode** (72 files, 3 repetitions each, same session): MSVC 457 CPU s, clang-cl
+  574 CPU s, ucc 253 CPU s (cv 2.3 %). Wall time 55 s, 101 s and 44 s. Before the change ucc
+  measured 653 CPU s.
+- **The PCH compiles cost more**, because they now write that debug info: 246 CPU s for the seven
+  PCHs and the other setup actions, against 200 for clang-cl. Quick mode does not count setup. A
+  build pays this once per PCH and saves on every file that uses one.
+- **Object files shrink**: the 72 objects went from 973 MB to 142 MB, and the seven PCH objects
+  from 82 MB to 350 MB.
+- **Machine code is unchanged.** All 72 objects are identical to the earlier ones outside their
+  debug sections: same sections, contents, relocations and symbols.
+- **Debug info after linking is nearly the same.** Linking the sample objects of CoreUObject and of
+  UnrealEd with their PCH object, before and after, every type described in both PDBs has the same
+  kind, size and member count. 34 of 4,680 types (CoreUObject) and 5 of 17,396 (UnrealEd) are
+  complete before and only declared after. All are template instantiations that a PCH type names
+  in a declaration and that no compiled code holds a value of, such as `TMap<FString,
+  FStringFormatArg>`. The PDBs grow (10 to 23 MB, 29 to 79 MB for these partial links), because
+  the PCH object describes every type in the PCH and not only the ones the module uses.
+- **Not yet checked:** a full UBT build and a debugger session on its output, and linking with
+  MSVC's `link.exe` (UBT links clang-cl objects with `lld-link` by default).
+
+To turn it off, reinstall with `-NoPchDebugInfo` and rebuild the PCHs (UBT does not know the
+setting changed; for quick mode pass `--rebuild-setup`). A PCH built one way and translation units
+built the other still compile and link, because only the PCH compile takes the flag.
+
+`tools/bench/investigations/pch-debug-info` has the scripts behind these numbers.
+
 ## Checking identical output and measuring overhead
 
 Two tools, at two levels.
@@ -105,6 +153,9 @@ stdout, stderr and every file the compiler wrote, then times repeated runs.
 tools\bench\bench.bat corpus --projects blank --toolchains clang --unity off
 python tools\ubt\passthrough_check.py --commands bench-results\<corpus>\blank\clang-unity-off\compile_commands.json --sample 50 --out bench-results\passthrough
 ```
+
+With `pch_debug_info` on, a compile that creates a PCH is expected to differ from a direct run (its
+object file holds the extra debug info); compiles that only use a PCH are not changed by the shim.
 
 It reports results per command as `identical`, `timestamp-only` (clang-cl stamps the build time
 into the COFF header unless `/Brepro` is set; everything else matched) or `not-reproducible` (two

@@ -747,6 +747,7 @@ static const char* const kTokNames[] = {
     "greater", "greatergreater", "greaterequal", "greatergreaterequal",
     "caret", "caretequal", "pipe", "pipepipe", "pipeequal", "question", "colon", "semi",
     "equal", "equalequal", "comma", "hash", "hashhash", "hashat", "periodstar", "arrowstar", "coloncolon",
+    "macro_param", "va_opt", "paste_op", "arg_end", "eod", "pragma_begin", "pragma_end",
 };
 static_assert(sizeof(kTokNames) / sizeof(kTokNames[0]) == static_cast<usize>(Tok::Count));
 

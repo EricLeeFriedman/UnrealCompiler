@@ -81,6 +81,14 @@ enum class Tok : u8 {
     PeriodStar,
     ArrowStar,
     ColonColon,
+    // The kinds below are made by the preprocessor (src/pp), never by the lexer.
+    MacroParam,   // in a macro body: a use of the parameter whose index is in the token's `ident`
+    VaOpt,        // in a macro body: __VA_OPT__
+    PasteOp,      // in a macro body: a ## that pastes (a ## that arrived in an argument stays HashHash)
+    ArgEnd,       // ends one macro argument
+    Eod,          // end of a directive's line
+    PragmaBegin,  // in the output: a pragma's tokens follow, up to PragmaEnd
+    PragmaEnd,
     Count,
 };
 

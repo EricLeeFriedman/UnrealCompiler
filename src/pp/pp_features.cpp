@@ -1,0 +1,71 @@
+// What clang 20 answers for __has_feature(x) and its relatives, as tables.
+//
+// The answers are clang's own: tools/pp/gen_feature_tables.py asks clang, with Unreal's flags,
+// about every name the engine's headers ask about, and writes pp_features.inc. A name that is
+// not in the tables is answered 0 and recorded in Pp::unknown_queries, which the comparison
+// tools report, so a gap shows up instead of passing silently.
+#include "pp/pp_internal.h"
+
+namespace uc {
+
+namespace {
+
+struct Feature {
+    const char* name;
+    i64 value;
+};
+
+#include "pp/pp_features.inc"
+
+bool find(const Feature* table, usize count, Str name, i64* value) {
+    usize lo = 0;
+    usize hi = count;
+    while (lo < hi) {
+        usize mid = lo + (hi - lo) / 2;
+        Str entry = str_from_cstr(table[mid].name);
+        u64 common = min_of(entry.len, name.len);
+        int order = common == 0 ? 0 : std::memcmp(entry.data, name.data, common);
+        if (order == 0) order = entry.len < name.len ? -1 : entry.len > name.len ? 1 : 0;
+        if (order == 0) {
+            *value = table[mid].value;
+            return true;
+        }
+        if (order < 0) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return false;
+}
+
+template <usize N>
+bool find(const Feature (&table)[N], Str name, i64* value) {
+    return find(table, N, name, value);
+}
+
+}  // namespace
+
+bool pp_feature_lookup(u32 builtin, Str name, i64* value) {
+    *value = 0;
+    switch (builtin) {
+        case kPpName_has_feature: return find(kHasFeature, name, value);
+        case kPpName_has_extension: return find(kHasExtension, name, value);
+        case kPpName_has_builtin: return find(kHasBuiltin, name, value);
+        case kPpName_has_constexpr_builtin: return find(kHasConstexprBuiltin, name, value);
+        case kPpName_has_attribute: return find(kHasAttribute, name, value);
+        case kPpName_has_cpp_attribute: return find(kHasCppAttribute, name, value);
+        case kPpName_has_c_attribute: return find(kHasCAttribute, name, value);
+        case kPpName_has_declspec_attribute: return find(kHasDeclspecAttribute, name, value);
+        case kPpName_has_warning: return find(kHasWarning, name, value);
+        case kPpName_is_identifier: return find(kIsIdentifier, name, value);
+        case kPpName_is_target_arch: return find(kIsTargetArch, name, value);
+        case kPpName_is_target_vendor: return find(kIsTargetVendor, name, value);
+        case kPpName_is_target_os: return find(kIsTargetOs, name, value);
+        case kPpName_is_target_environment: return find(kIsTargetEnvironment, name, value);
+        case kPpName_building_module: return true;  // modules are not built: always 0
+        default: return false;
+    }
+}
+
+}  // namespace uc

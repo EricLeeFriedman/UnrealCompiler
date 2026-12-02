@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+r"""Writes src/pp/pp_features.inc: clang's answers to __has_feature(x) and its relatives.
+
+The preprocessor answers these questions from tables instead of knowing every feature,
+attribute, builtin and warning clang has. This script collects the names that are asked
+anywhere in the given source trees (and any names in the existing table, and any
+"unknown-query" lines a pp_dump run printed), asks clang about each with the flags of a
+captured Unreal compile, and writes the table.
+
+    python tools/pp/gen_feature_tables.py --quick-cache bench-results/quick-cache/ucc ^
+        --tree engine/Engine/Source --tree "C:/Program Files (x86)/Windows Kits/10/Include" ...
+
+Run it again when the clang version or the flags change, or when the comparison reports an
+unknown query. The answers depend on both: __has_feature(cxx_rtti) is 0 only because Unreal
+compiles with /GR-.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import clang_args  # noqa: E402
+
+TABLES = [
+    ("__has_feature", "kHasFeature"), ("__has_extension", "kHasExtension"), ("__has_builtin", "kHasBuiltin"),
+    ("__has_constexpr_builtin", "kHasConstexprBuiltin"), ("__has_attribute", "kHasAttribute"),
+    ("__has_cpp_attribute", "kHasCppAttribute"), ("__has_c_attribute", "kHasCAttribute"),
+    ("__has_declspec_attribute", "kHasDeclspecAttribute"), ("__has_warning", "kHasWarning"),
+    ("__is_identifier", "kIsIdentifier"), ("__is_target_arch", "kIsTargetArch"),
+    ("__is_target_vendor", "kIsTargetVendor"), ("__is_target_os", "kIsTargetOs"),
+    ("__is_target_environment", "kIsTargetEnvironment"),
+]
+BUILTINS = {name for name, _ in TABLES}
+ASKED = re.compile(rb"\b(__has_\w+|__is_identifier|__is_target_\w+)\s*\(\s*(\"[^\"\n]*\"|[A-Za-z_][\w:]*)\s*\)")
+VALID_NAME = re.compile(r"^(\"-W[\w+=#.-]*\"|[A-Za-z_]\w*(::[A-Za-z_]\w*)?)$")
+SOURCE_EXTENSIONS = (".h", ".hpp", ".hxx", ".inl", ".inc", ".c", ".cc", ".cpp", ".cxx", ".def", "")
+
+
+def scan_tree(tree, asked):
+    for folder, _, names in os.walk(tree):
+        for name in names:
+            if not name.lower().endswith(SOURCE_EXTENSIONS[:-1]) and "." in name:
+                continue
+            try:
+                data = open(os.path.join(folder, name), "rb").read()
+            except OSError:
+                continue
+            if b"__has_" not in data and b"__is_" not in data:
+                continue
+            for builtin, what in ASKED.findall(data):
+                asked.add((builtin.decode(), what.decode(errors="replace")))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--quick-cache", required=True, help="a quick-benchmark cache folder, for the compile flags")
+    parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
+    parser.add_argument("--tree", action="append", default=[], help="scan this folder for names (repeatable)")
+    parser.add_argument("--unknown", action="append", default=[], help="a file with pp_dump's unknown-query lines")
+    parser.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "..", "src", "pp", "pp_features.inc"))
+    args = parser.parse_args()
+
+    asked = set()
+    if os.path.exists(args.out):
+        table = None
+        for line in open(args.out, encoding="utf-8"):
+            m = re.match(r"const Feature (\w+)\[\]", line)
+            if m:
+                table = next(b for b, t in TABLES if t == m.group(1))
+            m = re.match(r'\s*\{"((?:[^"\\]|\\.)*)", (-?\d+)\},', line)
+            if m and table and m.group(1):
+                asked.add((table, m.group(1).replace('\\"', '"')))
+    for path in args.unknown:
+        for line in open(path, encoding="utf-8", errors="replace"):
+            parts = line.rstrip("\r\n").split(" ", 2)
+            if len(parts) == 3 and parts[0] == "unknown-query":
+                asked.add((parts[1], parts[2]))
+    for tree in args.tree:
+        scan_tree(tree, asked)
+    # __has_warning takes a string, the attribute questions may take scope::name, the rest one name.
+    def well_formed(builtin, name):
+        if not VALID_NAME.match(name):
+            return False
+        if builtin == "__has_warning":
+            return name.startswith('"')
+        if name.startswith('"'):
+            return False
+        return "::" not in name or builtin in ("__has_cpp_attribute", "__has_c_attribute")
+    asked = sorted((b, n) for b, n in asked if b in BUILTINS and well_formed(b, n))
+
+    capture = json.load(open(os.path.join(args.quick_cache, "capture.json"), encoding="utf-8"))
+    action = capture["sample"][0]
+    flat = clang_args.flatten(action["args"], action["cwd"])
+    flags = [a for a in flat[1:] if not a.startswith(("/FI", "-FI"))]
+    probe = os.path.abspath(os.path.join(os.path.dirname(args.out), "..", "..", "build", "feature_probe.cpp"))
+    os.makedirs(os.path.dirname(probe), exist_ok=True)
+    with open(probe, "w", encoding="utf-8", newline="\n") as f:
+        for index, (builtin, name) in enumerate(asked):
+            f.write(f"UCQ {index} {builtin}({name})\n")
+    result = subprocess.run([args.clang, probe, *flags, "-E", "-EP", "-Wno-error"], cwd=action["cwd"], capture_output=True)
+    if result.returncode != 0:
+        sys.exit(f"clang failed:\n{result.stderr.decode(errors='replace')[:4000]}")
+    values = {}
+    for line in result.stdout.decode(errors="replace").splitlines():
+        m = re.match(r"\s*UCQ (\d+) (-?\d+)[A-Za-z]*\s*$", line)
+        if m:
+            values[asked[int(m.group(1))]] = int(m.group(2))
+    missing = [a for a in asked if a not in values]
+    if missing:
+        print(f"clang gave no number for {len(missing)} names, for example {missing[:5]}; they are left out")
+
+    with open(args.out, "w", encoding="utf-8", newline="\n") as f:
+        f.write("// Generated by tools/pp/gen_feature_tables.py from clang's own answers. Do not edit.\n")
+        f.write("// Each table is sorted by name; the first entry is a placeholder so no table is empty.\n")
+        for builtin, table in TABLES:
+            f.write(f"const Feature {table}[] = {{\n    {{\"\", 0}},\n")
+            names = sorted((n.encode(), v) for (b, n), v in values.items() if b == builtin)
+            for name, value in names:
+                text = name.decode().replace("\\", "\\\\").replace('"', '\\"')
+                f.write(f'    {{"{text}", {value}}},\n')
+            f.write("};\n")
+    print(f"{len(values)} answers written to {os.path.normpath(args.out)}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

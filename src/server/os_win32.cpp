@@ -691,6 +691,12 @@ ChildResult os_run_child(WorkerIo* io, Arena* arena, const Request& request) {
     DWORD exit_code = 0;
     GetExitCodeProcess(process.hProcess, &exit_code);
     result.child_ns = os_now_ns() - started;
+    FILETIME created_at = {}, exited_at = {}, kernel = {}, user = {};
+    if (GetProcessTimes(process.hProcess, &created_at, &exited_at, &kernel, &user)) {
+        u64 ticks = ((static_cast<u64>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime) +
+                    ((static_cast<u64>(user.dwHighDateTime) << 32) | user.dwLowDateTime);
+        result.child_cpu_ns = ticks * 100;  // FILETIME counts 100 ns
+    }
     result.exit_code = static_cast<i32>(exit_code);
     CloseHandle(process.hProcess);
     return result;

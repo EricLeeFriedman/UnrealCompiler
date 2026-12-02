@@ -33,6 +33,7 @@ struct Stats {
     u64 cancelled;
     u64 bad_requests;
     u64 child_ns;
+    u64 child_cpu_ns;
     u64 overhead_ns;
     u64 active;
     u64 peak_active;
@@ -90,7 +91,7 @@ static Bytes stats_text(Worker* w) {
     Stats* st = &s->stats;
     u64 compiles = atomic_load(&st->compiles);
     u64 overhead_us = atomic_load(&st->overhead_ns) / 1000;
-    char* text = push_array<char>(&w->arena, 1024);  // 12 lines, each under 48 bytes
+    char* text = push_array<char>(&w->arena, 1024);  // 13 lines, each under 48 bytes
     char* at = text;
     at = append_stat(at, "protocol", kProtocolVersion);
     at = append_stat(at, "pid", os_pid());
@@ -101,6 +102,7 @@ static Bytes stats_text(Worker* w) {
     at = append_stat(at, "cancelled", atomic_load(&st->cancelled));
     at = append_stat(at, "bad_requests", atomic_load(&st->bad_requests));
     at = append_stat(at, "child_ms_total", atomic_load(&st->child_ns) / 1000000);
+    at = append_stat(at, "child_cpu_ms_total", atomic_load(&st->child_cpu_ns) / 1000000);
     at = append_stat(at, "overhead_us_total", overhead_us);
     at = append_stat(at, "overhead_us_mean", compiles ? overhead_us / compiles : 0);
     at = append_stat(at, "peak_concurrent", atomic_load(&st->peak_active));
@@ -127,6 +129,7 @@ static void handle_compile(Worker* w, const Request& request, u64 request_ns) {
     u64 total_ns = os_now_ns() - request_ns;
     atomic_add(&st->compiles, 1);
     atomic_add(&st->child_ns, child.child_ns);
+    atomic_add(&st->child_cpu_ns, child.child_cpu_ns);
     atomic_add(&st->overhead_ns, total_ns > child.child_ns ? total_ns - child.child_ns : 0);
     respond(w, Status::Ok, child.exit_code, 0, {}, request_ns, child.child_ns);
 }

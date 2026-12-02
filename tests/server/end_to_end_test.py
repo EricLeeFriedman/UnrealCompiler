@@ -67,7 +67,8 @@ class Harness:
         # ucc.cfg beside it.
         self.shim = self.install_shim(Path(args.shim).resolve(), "toolchain", server=self.server)
 
-    def install_shim(self, built_shim: Path, name: str, *, compiler: Path = None, server: Path = None) -> Path:
+    def install_shim(self, built_shim: Path, name: str, *, compiler: Path = None, server: Path = None,
+                     settings: list = ()) -> Path:
         folder = self.root / name / "bin"
         folder.mkdir(parents=True)
         shim = folder / f"clang-cl{EXE}"
@@ -76,6 +77,7 @@ class Harness:
         if server:
             lines.append(f"server = {server}")
         lines.append("start_timeout_ms = 10000")
+        lines.extend(settings)
         (folder / "ucc.cfg").write_text("\n".join(lines) + "\n", encoding="utf-8")
         return shim
 
@@ -224,6 +226,31 @@ def run_tests(h: Harness, built_shim: Path) -> None:
     else:
         shim.kill()
 
+    print("- pch_debug_info adds the flag to PCH compiles only", flush=True)
+    pch_shim = h.install_shim(built_shim, "pch-debug-info", server=h.server, settings=["pch_debug_info = 1"])
+    cwd = h.root / "work" / "pch-debug-info"
+    cwd.mkdir(parents=True)
+    (cwd / "pch.rsp").write_text('"pch.cpp"\n/Yc"pch.h"\n/Fp"pch.h.pch"\n', encoding="utf-8")
+    (cwd / "unit.rsp").write_text('"unit.cpp"\n/Yu"pch.h"\n', encoding="utf-8")
+    flag = "/clang:-fpch-debuginfo"
+    cases = [("a PCH compile", ["/c", "/Ycpch.h", "pch.cpp"], True),
+             ("a PCH compile in a response file", ["@pch.rsp", "/nologo"], True),
+             ("a compile that uses a PCH", ["@unit.rsp", "/Yupch.h"], False)]
+    for what, argv, expect in cases:
+        for mode in ("disabled", "server"):
+            record = cwd / "out.obj"
+            code, _, _ = h.run(mode, out + argv, cwd=cwd, shim=pch_shim)
+            lines = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
+            arg_lines = [line.split("=", 1)[1] for line in lines if line.startswith("arg[")]
+            h.check(code == 0 and arg_lines[:len(out) + len(argv)] == out + argv,
+                    f"{what} via {mode}: the original arguments arrive unchanged, in order: {arg_lines}")
+            h.check((arg_lines[len(out) + len(argv):] == [flag]) if expect else (flag not in arg_lines),
+                    f"{what} via {mode}: flag {'added once at the end' if expect else 'not added'}: {arg_lines}")
+            if record.exists():
+                record.unlink()
+    code, _, _ = h.run("server", out + ["/c", "/Ycpch.h", "pch.cpp"], cwd=cwd)
+    h.check(flag not in (cwd / "out.obj").read_text(encoding="utf-8"), "without the setting a PCH compile is untouched")
+
     print("- a compiler that does not exist", flush=True)
     missing = h.install_shim(built_shim, "missing-compiler", compiler=h.root / f"no-such-compiler{EXE}",
                              server=h.server)
@@ -241,7 +268,7 @@ def run_tests(h: Harness, built_shim: Path) -> None:
 
     print("- server statistics", flush=True)
     stats = h.stats()
-    h.check(int(stats.get("compiles", 0)) >= 64 + 12, f"stats count the compiles: {stats}")
+    h.check(int(stats.get("compiles", 0)) >= 64 + 12 + 4, f"stats count the compiles: {stats}")
     h.check(int(stats.get("failed_to_start", 0)) == 1, f"stats count the compiler that would not start: {stats}")
     h.check(int(stats.get("peak_concurrent", 0)) > 1, f"compiles ran concurrently: {stats}")
     h.check(int(stats.get("bad_requests", 1)) == 0, f"no malformed requests: {stats}")

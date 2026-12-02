@@ -5,6 +5,7 @@
 set(UCC_CLANG_VERSION "20.1.8" CACHE STRING "clang-cl version the driver shim stands in for")
 
 add_library(uc_server_core STATIC
+  args.cpp
   client.cpp
   config.cpp
   os_posix.cpp

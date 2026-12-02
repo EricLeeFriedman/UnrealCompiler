@@ -1,9 +1,14 @@
 // ucc-shim: the driver UBT runs in place of the compiler (installed as clang-cl.exe).
 //
-// It does no compiling and no flag parsing. It forwards its command line, working directory,
-// environment and output handles to the compile server, waits, and exits with the compiler's exit
-// code. If the server cannot be reached it runs the real compiler itself, so a build never fails
-// because of the server.
+// It does no compiling. It forwards its command line, working directory, environment and output
+// handles to the compile server, waits, and exits with the compiler's exit code. If the server
+// cannot be reached it runs the real compiler itself, so a build never fails because of the
+// server.
+//
+// The command line is forwarded as UBT wrote it, with one exception: when ucc.cfg sets
+// pch_debug_info, a compile that creates a precompiled header gets kPchDebugInfoArg (args.h)
+// added. That holds on every path, the direct ones included, so a PCH is built the same way
+// whether or not the server was reachable.
 //
 // Settings come from ucc.cfg next to this executable (see config.h). Environment switches:
 //   UCC_DISABLE=1         skip the server and run the real compiler directly
@@ -13,6 +18,7 @@
 //   UCC_VERBOSE=1         print one line per compile on stderr
 #include "base/arena.h"
 #include "base/heap_guard.h"
+#include "server/args.h"
 #include "server/client.h"
 #include "server/config.h"
 #include "server/os.h"
@@ -96,6 +102,8 @@ static int shim_main(int argc, char** argv) {
     if (shim.endpoint.empty()) shim.endpoint = os_default_endpoint(&arena);
 
     os_client_capture(&arena, argc, argv, &shim.info, &shim.relay);
+    if (shim.config.pch_debug_info && args_create_pch(&arena, shim.info.args))
+        shim.info.args = args_append(&arena, shim.info.args, kPchDebugInfoArg);
 
     if (env_flag(&arena, "UCC_DISABLE")) {
         shim.require_server = false;

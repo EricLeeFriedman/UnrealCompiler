@@ -8,7 +8,7 @@
 
         <Dest>\bin\clang-cl.exe    our driver shim (ucc-shim.exe), which forwards to the compile server
         <Dest>\bin\ucc-server.exe  the compile server; the shim starts it on demand
-        <Dest>\bin\ucc.cfg         where the real clang-cl and the server are
+        <Dest>\bin\ucc.cfg         where the real clang-cl and the server are, and the shim's settings
         <Dest>\bin\lld-link.exe    copy of the real linker (UBT links with lld-link from this folder)
         <Dest>\lib                 junction to the real LLVM lib folder (compiler headers, runtime libs)
 
@@ -27,6 +27,11 @@
 .PARAMETER Dest
     The toolchain folder to create. Default: <repo>\ucc-toolchain
 
+.PARAMETER NoPchDebugInfo
+    Leave pch_debug_info out of ucc.cfg, so every compile runs exactly as UBT wrote it. By default
+    the shim adds /clang:-fpch-debuginfo to compiles that create a precompiled header (see
+    docs/compile-server.md). Rebuild the PCHs after changing this.
+
 .PARAMETER Check
     Report the state of an existing toolchain folder and change nothing.
 
@@ -39,6 +44,7 @@ param(
     [string]$Config = "Release",
     [string]$LlvmDir = "",
     [string]$Dest = "",
+    [switch]$NoPchDebugInfo,
     [switch]$Check
 )
 
@@ -52,6 +58,13 @@ $Bin = Join-Path $Dest 'bin'
 function Get-FileVersion([string]$Path) {
     $v = (Get-Item -LiteralPath $Path).VersionInfo
     "$($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart)"
+}
+
+# Runs a server command for its exit code alone. Windows PowerShell 5 turns anything a program
+# writes to stderr into an error when $ErrorActionPreference is 'Stop', even when redirected.
+function Invoke-Server([string]$Flag) {
+    $ErrorActionPreference = 'Continue'
+    & $Server $Flag 2>$null | Out-Null
 }
 
 function Find-Built([string]$Name) {
@@ -83,7 +96,7 @@ if ($Check) {
     }
     if ($ok) {
         Write-Host "  shim reports clang-cl $(Get-FileVersion $Shim); real clang-cl is $(Get-FileVersion $RealClang)"
-        & $Server --ping 2>$null | Out-Null
+        Invoke-Server '--ping'
         Write-Host ("  server: {0}" -f $(if ($LASTEXITCODE -eq 0) { 'running' } else { 'not running (the shim starts it on demand)' }))
     }
     exit $(if ($ok) { 0 } else { 1 })
@@ -105,9 +118,9 @@ if ($realVersion -ne $shimVersion) {
 
 # A server from an earlier install keeps its executable locked; ask it to exit.
 if (Test-Path -LiteralPath $Server) {
-    & $Server --stop 2>$null | Out-Null
+    Invoke-Server '--stop'
     for ($i = 0; $i -lt 50; $i++) {
-        & $Server --ping 2>$null | Out-Null
+        Invoke-Server '--ping'
         if ($LASTEXITCODE -ne 0) { break }
         Start-Sleep -Milliseconds 100
     }
@@ -143,6 +156,7 @@ $lines = @(
     "real_compiler = $RealClang",
     "server = $Server"
 )
+if (-not $NoPchDebugInfo) { $lines += 'pch_debug_info = 1' }
 [System.IO.File]::WriteAllLines($Config, $lines, (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Host "Toolchain folder ready: $Dest"

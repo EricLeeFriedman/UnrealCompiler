@@ -1,5 +1,6 @@
-// Unit tests for the wire protocol and the config parser. Pure functions, any platform.
+// Unit tests for the wire protocol, the config parser and the argument reader. Any platform.
 #include "base/arena.h"
+#include "server/args.h"
 #include "server/config.h"
 #include "server/protocol.h"
 
@@ -199,15 +200,20 @@ static void test_config() {
                                 "  server=D:\\x\\ucc-server.exe  \n"
                                 "endpoint = \\\\.\\pipe\\p=q\n"
                                 "start_timeout_ms = 250\n"
+                                "pch_debug_info = 1\n"
                                 "future_key = ignored\n"));
     CHECK(c.error_line == 0);
     CHECK(same(c.real_compiler, "C:\\Program Files\\LLVM\\bin\\clang-cl.exe"));
     CHECK(same(c.server, "D:\\x\\ucc-server.exe"));
     CHECK(same(c.endpoint, "\\\\.\\pipe\\p=q"));  // only the first '=' splits
     CHECK(c.start_timeout_ms == 250);
+    CHECK(c.pch_debug_info == 1);
 
     c = parse_config(raw(""));
-    CHECK(c.error_line == 0 && c.real_compiler.size == 0 && c.start_timeout_ms == 5000);
+    CHECK(c.error_line == 0 && c.real_compiler.size == 0 && c.start_timeout_ms == 5000 && c.pch_debug_info == 0);
+
+    c = parse_config(raw("pch_debug_info = yes\n"));
+    CHECK(c.error_line == 1 && c.pch_debug_info == 0);
 
     c = parse_config(raw("real_compiler = a\nthis line has no equals sign\nserver = b"));
     CHECK(c.error_line == 2);
@@ -220,6 +226,73 @@ static void test_config() {
     CHECK(c.error_line == 1);
 }
 
+// Arguments in the form the shim captures them on this platform.
+static Bytes make_args(Arena* arena, std::initializer_list<const char*> list) {
+    u64 total = 0;
+    for (const char* s : list) total += strlen(s) + 1;
+    os_char* out = push_array<os_char>(arena, total + 1);
+    os_char* at = out;
+    for (const char* s : list) {
+#ifdef _WIN32
+        if (at != out) *at++ = L' ';
+#endif
+        for (; *s; ++s) *at++ = static_cast<os_char>(*s);
+#ifndef _WIN32
+        *at++ = 0;
+#endif
+    }
+#ifdef _WIN32
+    *at++ = 0;
+#endif
+    return {reinterpret_cast<const u8*>(out), static_cast<u64>(at - out) * kOsCharSize};
+}
+
+static void write_file(const char* path, const char* text) {
+    FILE* f = fopen(path, "wb");
+    CHECK(f != nullptr);
+    if (!f) return;
+    fwrite(text, 1, strlen(text), f);
+    fclose(f);
+}
+
+static void test_args(Arena* arena) {
+    CHECK(!args_create_pch(arena, {}));
+    CHECK(!args_create_pch(arena, make_args(arena, {})));
+    CHECK(!args_create_pch(arena, make_args(arena, {"/c", "a.cpp", "/Yupch.h", "/DX=/Yc", "/Y-"})));
+    CHECK(args_create_pch(arena, make_args(arena, {"/c", "a.cpp", "/Ycpch.h"})));
+    CHECK(args_create_pch(arena, make_args(arena, {"-Ycpch.h", "/c"})));
+    CHECK(args_create_pch(arena, make_args(arena, {"/Yc"})));
+#ifdef _WIN32
+    CHECK(args_create_pch(arena, make_args(arena, {"/c", "\"/Ycdir with space/pch.h\""})));
+    CHECK(!args_create_pch(arena, make_args(arena, {"/c", "\"/DTEXT=a /Ycb\""})));
+#endif
+
+    // Response files the way UBT writes them: one argument per line, paths in quotes.
+    write_file("ucc_args_test_plain.rsp",
+               "\"Private/a.cpp\"\r\n@\"ucc_args_test_pch.rsp\"\r\n/Yu\"pch.h\"\r\n/D\"X=/Yc\"\r\n");
+    write_file("ucc_args_test_pch.rsp", "\xEF\xBB\xBF\"Private/pch.cpp\"\n/Yc\"pch.h\"\n/Fp\"pch.h.pch\"\n");
+    write_file("ucc_args_test space.rsp", "/c -Ycpch.h");
+    CHECK(!args_create_pch(arena, make_args(arena, {"@ucc_args_test_plain.rsp", "/nologo"})));  // nested files are not read
+    CHECK(args_create_pch(arena, make_args(arena, {"/nologo", "@ucc_args_test_pch.rsp"})));
+    CHECK(!args_create_pch(arena, make_args(arena, {"@ucc_args_test_missing.rsp"})));
+#ifdef _WIN32
+    CHECK(args_create_pch(arena, make_args(arena, {"@\"ucc_args_test_pch.rsp\"", "/nologo"})));
+    CHECK(args_create_pch(arena, make_args(arena, {"@\"ucc_args_test space.rsp\""})));
+#else
+    CHECK(args_create_pch(arena, make_args(arena, {"@ucc_args_test space.rsp"})));
+#endif
+    remove("ucc_args_test_plain.rsp");
+    remove("ucc_args_test_pch.rsp");
+    remove("ucc_args_test space.rsp");
+
+    Bytes one = args_append(arena, make_args(arena, {"/c", "a.cpp"}), "/extra");
+    CHECK(same(one, make_args(arena, {"/c", "a.cpp", "/extra"})));
+#ifndef _WIN32
+    CHECK(same(args_append(arena, {}, "/extra"), make_args(arena, {"/extra"})));
+#endif
+    CHECK(args_create_pch(arena, args_append(arena, make_args(arena, {"/c"}), "/Ycpch.h")));
+}
+
 int main() {
     Arena arena = {};
     ArenaDesc desc = {16ull << 20, 64 * 1024, "protocol test"};
@@ -230,6 +303,7 @@ int main() {
     test_non_compile_requests(&arena);
     test_response(&arena);
     test_config();
+    test_args(&arena);
     if (g_failures) {
         printf("%d check(s) failed\n", g_failures);
         return 1;

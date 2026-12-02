@@ -57,6 +57,8 @@ Config parse_config(Bytes text) {
         else if (key_is(key, "endpoint")) cfg.endpoint = value;
         else if (key_is(key, "start_timeout_ms")) {
             if (!parse_u32(value, &cfg.start_timeout_ms) && !cfg.error_line) cfg.error_line = line_no;
+        } else if (key_is(key, "pch_debug_info")) {
+            if (!parse_u32(value, &cfg.pch_debug_info) && !cfg.error_line) cfg.error_line = line_no;
         }
     }
     return cfg;

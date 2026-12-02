@@ -76,7 +76,7 @@ Bytes args_append(Arena* arena, Bytes args, const char* arg) {
     u64 old_chars = args.size / kOsCharSize;
     u64 arg_len = strlen(arg);
     os_char* out = push_array<os_char>(arena, old_chars + arg_len + 2);
-    memcpy(out, args.data, args.size);
+    if (args.size) memcpy(out, args.data, args.size);  // memcpy from a null pointer is undefined even for no bytes
     os_char* at = out + old_chars;
 #ifdef _WIN32
     if (old_chars) --at;  // write over the terminator

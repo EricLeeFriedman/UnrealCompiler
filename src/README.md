@@ -9,8 +9,10 @@ The compiler lives here.
   [docs/compile-server.md](../docs/compile-server.md).
 - `lex/`: the lexer, the first stage of our own frontend. See
   [docs/frontend.md](../docs/frontend.md).
+- `pp/`: the preprocessor, with the directory cache and the per-file tables that translation
+  units share. See [docs/frontend.md](../docs/frontend.md).
 
-Still to come: the rest of the per-TU pipeline (preprocess, parse, semantic analysis, our IR,
+Still to come: the rest of the per-TU pipeline (parse, semantic analysis, our IR,
 then LLVM and later our own optimizer, x64 codegen, COFF and CodeView) and the server's
 snapshot store.
 

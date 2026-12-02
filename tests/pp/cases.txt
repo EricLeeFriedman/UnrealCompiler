@@ -1,0 +1,643 @@
+Preprocessor unit-test cases. tools/pp/gen_unit_cases.py runs clang on each and writes
+tests/pp/pp_cases.inc, which holds every case with the tokens clang produced; test_pp.cpp then
+requires the same tokens from our preprocessor.
+
+A case starts at "==== name" (optionally "==== name | forced <file>" for a forced include) and
+its text is main.cpp. "---- path" starts another file of the same case. Every case is compiled
+with include directory inc and system include directory sys. Text before the first case, like
+this, is ignored. Cases must not depend on clang's predefined macros.
+
+==== object_like
+#define A 1
+#define B A + A
+#define EMPTY
+int x = B EMPTY;
+#undef A
+int y = B;
+
+==== function_like_basics
+#define F(a, b) a + b
+#define G() g
+#define ID(x) x
+int a = F(1, 2) F ( (3, 4), ID(5) ) G() G ();
+F
+ID(F)(6, 7)
+ID(ID)(8)
+
+==== function_like_name_without_call
+#define f(x) x
+int f;
+int g = f
+(3);
+f f(f)(f(4));
+
+==== rescan_and_recursion
+#define foo foo + 1
+#define a b
+#define b a
+#define f(x) x f(x) g
+#define g f
+foo a b f(2)(9) g(3)
+#define q(x) x q
+q(1)(2) q
+#define AA BB
+#define BB AA
+#define CALL(m) m(m)
+#define SELF(x) SELF(x) x
+CALL(SELF) SELF(SELF(1)) AA
+
+==== standard_examples
+#define x 3
+#define f(a) f(x * (a))
+#undef x
+#define x 2
+#define g f
+#define z z[0]
+#define h g(~
+#define m(a) a(w)
+#define w 0,1
+#define t(a) a
+#define p() int
+#define q(x) x
+#define r(x,y) x ## y
+#define str(x) # x
+f(y+1) + f(f(z)) % t(t(g)(0) + t)(1);
+g(x+(3,4)-w) | h 5) & m
+(f)^m(m);
+p() i[q()] = { q(1), r(2,3), r(4,), r(,5), r(,) };
+char c[2][6] = { str(hello), str() };
+
+==== stringify
+#define S(x) #x
+#define XS(x) S(x)
+#define N 42
+S(a  +   b) S( "q\n" 'c' '\'' ) S(N) XS(N) S() S(a
+  b /* c */ d) S(L"w\\") S(R"(a\b)") S(@)
+#define SV(...) #__VA_ARGS__
+SV() SV(a,b , c) SV( (1,2), 3 )
+
+==== charize
+#define C(x) #@x
+C(a) C(1) C(+)
+
+==== paste
+#define CAT(a, b) a ## b
+#define XCAT(a, b) CAT(a, b)
+#define ONE 1
+CAT(x, y) CAT(1, 2) CAT(ONE, ONE) XCAT(ONE, ONE) CAT(, z) CAT(z, ) CAT(,)
+CAT(+, =) CAT(<, <=) CAT(-, >) CAT(., 5) CAT(1, e5) CAT(L, "s") CAT(u8, 'c') CAT(a, 1.5)
+CAT(+, -) CAT(x, +) CAT(#, #) CAT(%:, %:)
+#define TRIPLE(a, b, c) a ## b ## c
+TRIPLE(1, 2, 3) TRIPLE(a, , c) TRIPLE(, , c) TRIPLE(a, , ) TRIPLE(, b, )
+#define PRE(x) pre_ ## x ## _post
+PRE(mid) PRE()
+#define HASHHASH # ## #
+#define MK(x) # x
+#define IN_BETWEEN(a) MK(a)
+#define JOIN(c, d) IN_BETWEEN(c HASHHASH d)
+JOIN(x, y)
+
+==== paste_makes_macro_name
+#define CAT(a, b) a ## b
+#define AB 100
+#define FN(x) [x]
+#define CALL FN
+CAT(A, B) CAT(F, N)(1) CAT(CA, LL)(2) CAT(C, AT)(A, B)
+
+==== paste_object_like
+#define A x ## y
+#define B 1 ## 2 ## 3
+#define C a ## ## b
+A B
+
+==== variadic
+#define V(...) [__VA_ARGS__]
+#define V1(a, ...) [a | __VA_ARGS__]
+#define V2(a, b, ...) [a | b | __VA_ARGS__]
+V() V(1) V(1, 2) V((1, 2), 3) V(,) V( , )
+V1(1) V1(1,) V1(1, 2) V1(1, 2, 3) V1()
+V2(1, 2) V2(1, 2,) V2(1, 2, 3, 4)
+#define NAMED(a, rest...) [a | rest]
+NAMED(1) NAMED(1, 2, 3)
+
+==== variadic_comma_removal
+#define E(fmt, ...) e(fmt, ## __VA_ARGS__)
+#define M(fmt, ...) m(fmt, __VA_ARGS__)
+#define ONLY(...) o(_, ## __VA_ARGS__, end)
+#define ONLYM(...) o(_, __VA_ARGS__, end)
+E(1) E(1,) E(1, 2) E(1, 2, 3)
+M(1) M(1,) M(1, 2)
+ONLY() ONLY(1) ONLY(1, 2) ONLYM() ONLYM(1)
+#define COUNT(...) COUNT_(_, ## __VA_ARGS__, 3, 2, 1, 0)
+#define COUNT_(_, a, b, c, n, ...) n
+COUNT() COUNT(x) COUNT(x, y) COUNT(x, y, z)
+#define FWD(...) COUNT(__VA_ARGS__)
+FWD() FWD(x)
+#define P(a, ...) a ## __VA_ARGS__
+P(x) P(x, y) P(, y) P(x, y, z)
+#define Q(a, ...) __VA_ARGS__ ## a
+Q(x) Q(x, y) Q(x, y, z)
+#define R(x, ...) x ## , ## __VA_ARGS__
+R(a) R(a, b)
+
+==== ms_comma_from_argument
+#define COMMA ,
+#define F(a, b) <a|b>
+#define G1(x) <x>
+#define G(x) F(x)
+#define G2(x) F(x 2)
+#define APPLY(m, args) m args
+G1(COMMA) APPLY(F, (1, 2))
+#define EXPAND(x) x
+#define CALL(F, A) EXPAND(F A)
+#define THREE(a, b, c) <a|b|c>
+CALL(THREE, (1, 2, 3))
+#define PASS(...) THREE(__VA_ARGS__)
+PASS(1, 2, 3)
+
+==== va_opt
+#define F(a, ...) f(a __VA_OPT__(,) __VA_ARGS__)
+#define G(...) g(__VA_OPT__(x ## x) __VA_ARGS__ __VA_OPT__())
+#define H(a, ...) __VA_OPT__(a ## a) | a ## __VA_OPT__(b) | __VA_OPT__(a) ## c
+#define S(...) #__VA_OPT__(1, __VA_ARGS__ 2)
+#define EMPTY
+F(1) F(1, 2) F(1, 2, 3) F(1, EMPTY) F(1, )
+G() G(1) G(EMPTY)
+H(q) H(q, 1)
+S() S(a) S(a, b)
+
+==== conditionals
+#define ONE 1
+#define ZERO 0
+#if ONE
+a
+#else
+b
+#endif
+#if ZERO
+c
+#elif ONE
+d
+#elif ONE
+e
+#else
+f
+#endif
+#ifdef ONE
+g
+#endif
+#ifndef ONE
+h
+#else
+i
+#endif
+#if 0
+#if 1
+j
+#else
+k
+#endif
+#error not reached
+#include "nothing.h"
+#bogus
+'
+#elif 1
+l
+#endif
+#ifdef UNDEFINED
+m
+#elifdef ONE
+n
+#endif
+#ifdef UNDEFINED
+o
+#elifndef UNDEFINED
+p
+#else
+q
+#endif
+
+==== conditional_expressions
+#define A 5
+#define F(x) (x + 1)
+#if A == 5 && F(A) == 6 && !defined(B) && defined A && !defined B
+t1
+#endif
+#if (1 ? 2 : (1 / 0)) == 2 && (0 && (1 / 0)) == 0 && (1 || (1 % 0))
+t2
+#endif
+#if -1 < 0u
+f3
+#else
+t3
+#endif
+#if 0xFFFFFFFFFFFFFFFF == -1 && 18446744073709551615u == ~0u
+t4
+#endif
+#if 'a' == 97 && '\n' == 10 && '\x41' == 65 && '\101' == 65 && L'a' == 97 && u'a' == 97
+t5
+#endif
+#if 1 << 3 == 8 && 16 >> 2 == 4 && (7 & 3) == 3 && (4 | 1) == 5 && (6 ^ 3) == 5 && ~0 == -1
+t6
+#endif
+#if 10 / 3 == 3 && 10 % 3 == 1 && -10 / 3 == -3 && -10 % 3 == -1 && 2 * 3 + 4 == 10 && 2 + 3 * 4 == 14
+t7
+#endif
+#if undefined_name == 0 && true && !false && true == 1
+t8
+#endif
+#if 1'000 == 1000 && 0b101 == 5 && 017 == 15 && 0x1F == 31 && 10L == 10 && 10ULL == 10 && 10i64 == 10 && 10ui32 == 10
+t9
+#endif
+#if (2, 3) == 3 && 1 ? 1 : 0
+t10
+#endif
+#if 1 <= 2 && 2 >= 1 && 1 != 2 && !(1 > 2) && 3 > 2 > 0
+t11
+#endif
+#if defined(A) + defined(F) == 2 && (defined A) && -(-A) == A && +A == 5
+t12
+#endif
+#if 9223372036854775807 + 0 > 0 && -9223372036854775807 - 1 < 0
+t13
+#endif
+
+==== conditional_alternative_tokens
+#if 1 and not 0
+t1
+#endif
+#if 0 or 1
+t2
+#endif
+#if (6 bitand 3) == 2 and (6 bitor 1) == 7 and (6 xor 3) == 5 and compl 0 == -1 and 1 not_eq 2
+t3
+#endif
+
+==== has_include
+#if __has_include("inc/a.h") && __has_include(<b.h>) && __has_include("b.h") && !__has_include("zzz.h") && !__has_include(<zzz.h>)
+yes
+#endif
+#ifdef __has_include
+defined_too
+#endif
+#if defined(__has_include) && __has_include(<s.h>)
+sys
+#endif
+#define NAME "inc/a.h"
+#if __has_include(NAME)
+via_macro
+#endif
+---- inc/a.h
+in_a
+---- inc/b.h
+in_b
+---- sys/s.h
+in_s
+
+==== include_forms
+#include "inc/a.h"
+#include <b.h>
+#include "b.h"
+#define HEADER "inc/a.h"
+#include HEADER
+#define SYS <b.h>
+#include SYS
+#define STR(x) #x
+#define XSTR(x) STR(x)
+#define PATH inc/a.h
+#include XSTR(PATH)
+#include <sub/c.h>
+after
+---- inc/a.h
+a __INCLUDE_LEVEL__
+---- inc/b.h
+b
+---- inc/sub/c.h
+c
+#include "d.h"
+---- inc/sub/d.h
+d
+---- inc/once.h
+once
+
+==== include_search_order
+#include "x.h"
+#include <x.h>
+#include "dir/y.h"
+#include <only_sys.h>
+---- x.h
+local_x
+---- inc/x.h
+inc_x
+---- sys/x.h
+sys_x
+---- dir/y.h
+#include "z.h"
+#include "x.h"
+#include "top.h"
+---- dir/z.h
+dir_z
+---- dir/x.h
+dir_x
+---- top.h
+top
+---- sys/only_sys.h
+only_sys
+#include "sibling.h"
+---- sys/sibling.h
+sibling
+
+==== include_next
+#include <n.h>
+---- inc/n.h
+inc_n
+#include_next <n.h>
+---- sys/n.h
+sys_n
+
+==== pragma_once_and_guards
+#include "inc/once.h"
+#include "inc/once.h"
+#include "inc/guard.h"
+#include "inc/guard.h"
+#include "inc/../inc/once.h"
+#include <once.h>
+#undef GUARD_H
+#include "inc/guard.h"
+---- inc/once.h
+#pragma once
+once_body
+---- inc/guard.h
+#ifndef GUARD_H
+#define GUARD_H
+guard_body
+#endif
+
+==== line_and_file
+__LINE__ __FILE__
+#define L __LINE__
+L
+#define F(x) x __LINE__
+F(
+  __LINE__
+)
+#line 100
+__LINE__
+#line 200 "renamed.cpp"
+__LINE__ __FILE__
+#include "inc/a.h"
+__LINE__ __FILE__ __INCLUDE_LEVEL__
+# 300 "again.cpp"
+__LINE__ __FILE__
+#define N 400
+#line N
+__LINE__
+---- inc/a.h
+__LINE__ __FILE__ __INCLUDE_LEVEL__ __BASE_FILE__
+
+==== counter_and_date
+__COUNTER__ __COUNTER__
+#define C __COUNTER__
+C C
+#define CAT(a, b) a ## b
+#define XCAT(a, b) CAT(a, b)
+XCAT(id, __COUNTER__) XCAT(id, __COUNTER__)
+__DATE__ __TIME__
+#if __COUNTER__ == 6
+six
+#endif
+
+==== pragmas_pass_through
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#pragma pack(push, 8)
+#define EIGHT 8
+#pragma pack(EIGHT)
+#pragma unknown_thing a b c
+#pragma comment(lib, "x.lib")
+#pragma optimize("", off)
+#pragma region Hidden
+x
+#pragma endregion
+#pragma mark - something ' unbalanced
+y
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused"
+#pragma GCC diagnostic pop
+#pragma intrinsic(memcpy)
+z
+
+==== pragma_operators
+#define DISABLE(n) __pragma(warning(disable: n))
+#define NUM 4100
+DISABLE(NUM) a
+__pragma(pack(push, 1)) b __pragma(pack(pop))
+_Pragma("pack(2)") c
+#define P(x) _Pragma(#x)
+P(pack(4)) d
+#define WRAP(x) x
+WRAP(__pragma(pack(pop)) e)
+#define TWO __pragma(warning(push)) __pragma(warning(pop))
+TWO f
+
+==== push_pop_macro
+#define X 1
+#pragma push_macro("X")
+#undef X
+#define X 2
+X
+#pragma push_macro("X")
+#undef X
+X
+#pragma pop_macro("X")
+X
+#pragma pop_macro("X")
+X
+#pragma push_macro("NEVER")
+#define NEVER 5
+#pragma pop_macro("NEVER")
+NEVER
+#pragma pop_macro("NOT_PUSHED")
+#define F(a) [a]
+#pragma push_macro("F")
+#undef F
+#define F(a) {a}
+F(1)
+#pragma pop_macro("F")
+F(1)
+
+==== feature_queries
+#if __has_cpp_attribute(nodiscard) >= 201603
+nodiscard
+#endif
+#if __has_cpp_attribute(no_such_attribute_xyz)
+never
+#endif
+#if defined(__has_cpp_attribute) && defined(__has_feature) && defined(__has_builtin)
+all_defined
+#endif
+#if __has_builtin(__builtin_expect) && !__has_builtin(__builtin_no_such_thing)
+builtin
+#endif
+#if __has_feature(cxx_variadic_templates)
+variadic_templates
+#endif
+__has_cpp_attribute(nodiscard) __has_feature(cxx_variadic_templates)
+
+==== define_edge_cases
+#define EMPTY_FN()
+#define SPACED (x) y
+#define F(x)x
+#define G( a , b ) a b
+#define H(a,b)a##b
+EMPTY_FN() SPACED F(1) G(1, 2) H(1, 2)
+#define REDEF 1
+#define REDEF 1
+REDEF
+#define LONG a \
+  b \
+  c
+LONG
+#define KEYWORD_PARAM(class, int) class int
+KEYWORD_PARAM(1, 2)
+#define defined_name defined
+#define __VA_OPT_LIKE x
+#define $dollar 1
+$dollar
+#undef NOT_DEFINED
+#define COMMENT a /* one */ b // two
+COMMENT
+#define NOARGS() n
+NOARGS( ) NOARGS(/* c */)
+
+==== arguments_across_lines_and_files
+#define F(a, b) a - b
+F(1,
+#undef X
+  2)
+F
+#include "inc/paren.h"
+#define ID(x) x
+ID(
+#define INSIDE 7
+INSIDE
+)
+ID(
+#if 1
+yes
+#else
+no
+#endif
+)
+---- inc/paren.h
+(3, 4)
+
+==== argument_prescan
+#define AFTERX(x) X_ ## x
+#define XAFTERX(x) AFTERX(x)
+#define TABLESIZE 1024
+#define BUFSIZE TABLESIZE
+AFTERX(BUFSIZE) XAFTERX(BUFSIZE)
+#define f(a) a*g
+#define g(a) f(a)
+f(2)(9)
+#define LPAREN (
+#define RPAREN )
+#define FN(x, y) x + y
+#define ELLIPSIS(X...) X
+ELLIPSIS(LPAREN 1 RPAREN)
+#define OBJ FN LPAREN 1, 2 RPAREN
+OBJ
+#define ID(x) x
+ID(ID)(ID)(3)
+#define NIL(x)
+ID(NIL(ID))(4)
+#define EMPTY
+ID(EMPTY EMPTY) ID(ID EMPTY (5))
+
+==== unreal_log_shape
+#define UE_EMPTY
+#define EXPAND(X) X
+#define CALL(F, A) EXPAND(F A)
+#define COUNT(...) CALL(COUNT_IMPL, (_, ##__VA_ARGS__, 4,3,2,1,0))
+#define COUNT_IMPL(_, A,B,C,D, Count, ...) Count
+#define JOIN2(A, B) A##B
+#define JOIN(A, B) JOIN2(A, B)
+#define FIELDS(...) CALL(JOIN(FIELDS_, COUNT(__VA_ARGS__)), (__VA_ARGS__))
+#define FIELDS_0()
+#define FIELDS_1(A) , FIELD(A)
+#define FIELDS_2(A,B) , FIELD(A), FIELD(B)
+#define FIELD(Field) FIELD_EXPAND(NAMED_FIELD Field)
+#define NAMED_FIELD(Name, ...) NAMED_FIELD Check(Name), __VA_ARGS__
+#define FIELD_EXPAND(...) FIELD_EXPAND_INNER(__VA_ARGS__)
+#define FIELD_EXPAND_INNER(...) STRIP_ ## __VA_ARGS__
+#define STRIP_NAMED_FIELD
+#define AGGREGATE(...) {__VA_ARGS__}
+#define U8(x) u8 ## x
+#define UTF8(x) U8(x)
+#define LOG_IF(Condition, Cat, Log, ...) Condition { Emit(Cat, Log, ##__VA_ARGS__); }
+#define LOGFMT_EX(Cat, Format, ...) do { static Record Rec AGGREGATE(UTF8(Format), __builtin_FILE(), __builtin_LINE()); LOG_IF(UE_EMPTY, Cat, Rec, ##__VA_ARGS__); } while (false)
+#define LOGFMT(Cat, Format, ...) CALL(LOGFMT_EX, (Cat, Format FIELDS(__VA_ARGS__)))
+LOGFMT(LogA, "no fields");
+LOGFMT(LogA, "one {A}", 1);
+LOGFMT(LogA, "named {A} {B}", ("A", 1), ("B", x + y));
+
+==== digraphs_and_odd_tokens
+%:define D 1
+D
+%: define CAT(a, b) a %:%: b
+CAT(x, y)
+#define STR(x) %:x
+STR(z)
+??/
+a <: b :> <% %> 1.2.3e+4 .5 0x1p-3 x.y ... .* ->* <=> a::b 'ab' "s" L"w" u8"u" R"x(raw)x"
+#
+# /* null directive */
+after_null
+
+==== forced_include | forced inc/pre.h
+main __INCLUDE_LEVEL__ FROM_PRE
+#include "inc/pre.h"
+---- inc/pre.h
+#pragma once
+#define FROM_PRE 9
+pre __INCLUDE_LEVEL__ __FILE__ __LINE__
+
+==== empty_and_comments_only
+// nothing here
+/* at
+   all */
+
+==== directive_inside_skipped_strings
+#if 0
+"unterminated
+#else
+kept
+#endif
+#if 0
+/* #endif inside a comment
+#endif */
+skipped
+#endif
+#if 0
+R"x(
+#endif
+)x"
+also_skipped
+#endif
+end
+
+==== base_file | forced inc/pre.h
+__BASE_FILE__
+#include "inc/a.h"
+#line 50 "renamed.cpp"
+#include "inc/a.h"
+---- inc/pre.h
+pre __BASE_FILE__
+---- inc/a.h
+a __BASE_FILE__
+
+==== feature_answers_as_tokens
+__has_cpp_attribute(nodiscard) __has_cpp_attribute(no_such_attribute_xyz) __has_attribute(noinline) __has_c_attribute(nodiscard)
+#define ASK(x) __has_cpp_attribute(x)
+ASK(nodiscard) ASK(deprecated)

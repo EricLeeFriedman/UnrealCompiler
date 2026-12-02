@@ -1,5 +1,6 @@
 add_subdirectory(base)
 add_subdirectory(lex)
+add_subdirectory(pp)
 
 # Static check: nothing under src/ may name the heap or a heap-backed std type.
 if(Python3_FOUND)

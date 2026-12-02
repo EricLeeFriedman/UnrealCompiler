@@ -8,7 +8,8 @@ back to clang-cl, so it is usable early.
 
 Current milestones: **M0, measure UE 5.8 builds**, and **M1, the compile server**, which passes every
 compile through to clang-cl for now ([docs/compile-server.md](docs/compile-server.md)). Our own
-frontend has its first stage, the lexer ([docs/frontend.md](docs/frontend.md)).
+frontend has its first two stages, the lexer and the preprocessor
+([docs/frontend.md](docs/frontend.md)).
 
 ## Layout
 
@@ -18,6 +19,8 @@ frontend has its first stage, the lexer ([docs/frontend.md](docs/frontend.md)).
 | `src/server/` | The compile server (`ucc-server`) and the driver shim UBT runs as `clang-cl.exe` |
 | `src/lex/` | The lexer |
 | `tools/lex/` | Compares our lexer with clang's on engine source |
+| `src/pp/` | The preprocessor |
+| `tools/pp/` | Compares our preprocessor with `clang -E` on the benchmark's compiles |
 | `tests/` | Correctness checks against clang-cl |
 | `tools/bench/` | The M0 benchmark runner (`bench.py`, `bench.json`) |
 | `tools/ubt/` | The UBT hook: builds the toolchain folder UBT uses, and checks outputs match clang-cl |

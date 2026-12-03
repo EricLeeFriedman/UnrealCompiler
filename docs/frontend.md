@@ -921,7 +921,20 @@ its type, and after a pointer or a reference `E` and the qualifiers of what it p
 name or a parameter type written before is written again as one digit, its place among the
 first ten.
 
-Three things the first run on real headers taught, each now a unit case:
+A class template's specialization as a type is `?$`, the template's name, its arguments and
+`@`, then the scopes as for any class: `TArray<int>` is `V?$TArray@H@@` or `U?$TArray@H@@`. A
+type argument is written as a type, with `$$C` and its qualifiers before one that has them; a
+value as `$0` and the number (`A@` for zero, `?` before a negative one); a pack's arguments
+one after another, `$$V` if it has none. Names and types inside the specialization's name are
+numbered apart from those around it, and the whole is then one name there, written by its
+place if it comes again.
+
+Things the first runs on real headers taught, each now a unit case:
+
+- A function's name is its first declaration's: the parameters as written there, and whether
+  it is `static` (`void f(const char* p);` defined later with `const char* const p` is `PEBD`;
+  one declared in `extern "C"` and defined later as `static inline` keeps its C name).
+- An array parameter, `T a[]`, is `T* const` in a name: `QEA`.
 
 - A parameter that is a pointer keeps the qualifiers it is declared with (`T* const p` is
   `QEA`, not `PEA`), though they are no part of the function's type. They are read from the
@@ -935,16 +948,19 @@ The parser records what this needs and did not keep: the access each member is d
 (`kDeclPrivate`, `kDeclProtected`, `kDeclPublic` in `Decl::reserved`) and whether a
 declaration is inside `extern "C"` (`kDeclCLinkage`).
 
-Not mangled yet, and not guessed: anything that is a template's specialization or is inside
-one, array types, member pointers, conversion functions, friends defined in a class, and
+Not mangled yet, and not guessed: a function or a variable that is a template's
+specialization or is inside one, a class inside a specialization, array types, member pointers, conversion functions, friends defined in a class, and
 anything in an unnamed namespace or a function. A member function is taken for virtual if it
 says `virtual`, `override` or `final`; one that overrides without saying so is not found.
 
 `tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
-name ours writes must be one of clang's. 3 cases, 74 names. On the C and C++ runtime headers
-(`<cmath>`, `<cstring>`, `<atomic>`, `<new>`), 1,281 of the 1,285 names ours writes are
-clang's; the other 4 are destructors, which clang's dump names by another variant.
+name ours writes must be one of clang's. 5 cases, 90 names. On the C and C++ runtime headers
+(`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
+`<functional>`, `<chrono>`), 3,515 of the 3,555 names ours writes are clang's. Of the other 40,
+26 are destructors, which clang's dump names by another variant, and 14 are declarations that
+clang's own copy of the headers does not have. Those headers have few names with a
+specialization in them that is not itself in a template, so the unit cases carry that part.
 
 ### How clang names a specialization
 

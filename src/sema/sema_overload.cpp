@@ -493,6 +493,9 @@ struct Set {
     u32 written_count;
     Str suffix;        // for a literal operator: the suffix it must be declared with
     u32 using_depth;   // how many using-declarations deep the declarations being added are
+    u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
+    u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
+    bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
 };
 
@@ -727,6 +730,8 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         // The function a template declares is the template's, not a candidate of its own.
         if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) continue;
         if (set->suffix.len != 0 && (d.kind == DeclKind::UsingDecl || !has_literal_suffix(s, x, set->suffix))) continue;
+        if (set->phase == 1 && d.tok >= set->before) continue;
+        if (set->phase == 2 && d.tok < set->before) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
         bool is_friend = (d.flags & kDeclFriend) != 0 || (fn != 0 && (p->decls.data[fn].flags & kDeclFriend) != 0);
         if (is_friend && !friends_too) {
@@ -922,7 +927,8 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     if (assoc.unknown) set->overflow = true;
     u32 seen[96] = {};
     u32 seen_count = 0;
-    // Unqualified lookup.
+    // Unqualified lookup: of what is declared before the call, where that is known.
+    set->phase = set->before != 0 ? 1 : 0;
     for (u32 sc = from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
@@ -939,16 +945,20 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
         }
         if (any) break;
     }
-    // The arguments' namespaces.
+    // The arguments' namespaces: for a call in a template's instance, all that is declared in
+    // them, since the instance is made after the template is written.
     for (u32 i = 0; i < assoc.scope_count; ++i) {
         bool done = false;
         for (u32 k = 0; k < seen_count; ++k) done = done || seen[k] == assoc.scopes[i];
-        if (done) continue;
+        if (done && !(set->before != 0 && set->adl_all)) continue;
+        // One looked in already: what the limit left out.
+        set->phase = done ? 2 : set->before != 0 && !set->adl_all ? 1 : 0;
         const u32* found = p->names.find((u64{assoc.scopes[i]} << 32) | name);
         if (found == nullptr || *found == 0) continue;
         add_scope_candidates(set, *found, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
-        if (seen_count < 96) seen[seen_count++] = assoc.scopes[i];
+        if (!done && seen_count < 96) seen[seen_count++] = assoc.scopes[i];
     }
+    set->phase = 0;
 }
 
 // The members named `name` of the class `object` is.
@@ -1152,6 +1162,9 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     set.list.init(&s->scratch, 32);
     set.written = written;
     set.written_count = written_count;
+    set.before = s->lookup_before;
+    set.adl_all = s->lookup_adl_all;
+    s->lookup_before = 0;
     if (unqualified) {
         // The name is looked up again from the function the call is in: the parser's lookup
         // takes a function declared only as a friend for visible, which it is not, and stops
@@ -1166,6 +1179,11 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     out = choose(&set);
     temp_end(temp);
     return out;
+}
+
+int expr_converts(Sema* s, const Expr& value, QualType to) {
+    Conv c = convert_argument(s, value, to);
+    return c.rank == Rank::None ? 0 : c.rank == Rank::Unknown ? -1 : 1;
 }
 
 OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const Expr* args, u32 argc) {

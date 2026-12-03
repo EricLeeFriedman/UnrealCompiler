@@ -352,6 +352,14 @@ struct Sema {
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
+    HashMap<u64, u64> models;           // a hash of a concept class and template arguments to what
+                                        //   requires_member_models said of them, + 1
+    u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared
+                                        //   after it are not found by unqualified lookup. 0: no limit
+    bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
+                                        //   whole, as for a call in a template's instance
+    u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
+                                        //   the functions they name are not wanted as bodies
     HashMap<u64, u64> deductions;       // a hash of a function template and a call's argument types to what
                                         //   deduce_call made of them: instance << 2 | its result + 1
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an

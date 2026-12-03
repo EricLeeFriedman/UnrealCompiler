@@ -400,6 +400,24 @@ and otherwise not known. A concept is its constraint-expression with the argumen
 This is what `TOptional` needs to choose its layout: whether its type declares
 `bHasIntrusiveUnsetOptionalState`.
 
+**Unreal's own concepts** are older than requires-expressions and ask the same question another
+way. A concept is a class with a member template `Requires` whose return type is
+`decltype(expressions)`, and `TModels_V<Concept, Args...>` is true if `Requires<Args...>` can be
+named: it is the size of what overload resolution on `&Concept::template Requires<Args...>`
+picks. That variable template (by its name, at namespace scope) is answered directly
+(`requires_member_models`): the parser keeps the expression a `decltype` is written with
+(`Parser::decltypes`), and the expression typer types it in an instance of `Requires` with the
+arguments, as it types a template's body. `expr_valid` says whether it is well-formed, as far
+as that is certain: yes if every part has a type; no if something certainly does not exist (a
+call no candidate can take, a member or a `T::name` the class does not have, an operator with
+neither a function nor a built-in meaning, a function chosen that is deleted, a value that does
+not convert to what it is assigned to, a placeholder parameter whose type cannot be formed);
+and otherwise not known, which fails as any constant that is not known does. Only the kinds of
+expression whose every rule is followed are judged: names, literals, calls by name, operators,
+assignment to something that is not a class, and a cast to the operand's own type. Functions
+the operands name are not wanted as bodies: nothing is evaluated. A concept that asks about
+itself, or about concepts more than 8 deep, is not known.
+
 The compiler's type traits (`sema_traits.cpp`): the ones that ask what kind of type something
 is are answered from the type; `__is_base_of`, `__is_empty`, `__is_polymorphic`, `__is_final`
 from the class; the trivial-and-POD family from the class's declared special members, following
@@ -482,6 +500,10 @@ expressions without one says how much is left. What it does:
   function template called by its name does. A class's `using Base::f;` makes the base's
   functions of that name candidates beside the class's own (`std::atomic`'s `load` and `store`
   are declared so); the first base that has the name is taken for the one written.
+  A call by an unqualified name finds only the functions declared before it, as the language
+  has it. In a template's instance, the arguments' namespaces are then looked in whole, since
+  the instance is made after the template is written: `later(t)` in a template finds a
+  `later` declared after it only through the namespace of `t`'s type.
 - **Inside a template** that has no arguments, what does not depend on its parameters. There
   `decl_type` says only that a declaration is dependent, so `decl_type_written` reads the type
   of a variable, parameter, field or function all the same: it comes out whole if no parameter
@@ -624,11 +646,11 @@ Results on the MainGear desktop, clang 20.1.8, 2026-12-03:
 | Records clang laid out, in the 72 compiles | Not specializations | Template specializations |
 |---|---|---|
 | All (lambdas' closure classes, 99,239, left out) | 373,231 | 2,991,256 |
-| Laid out by us, identical to clang's | 324,232 | 407,921 |
-| Laid out by us, the same but for how a field's type is spelled | 35 | 121 |
+| Laid out by us, identical to clang's | 328,007 | 446,632 |
+| Laid out by us, the same but for how a field's type is spelled | 37 | 121 |
 | Laid out by us, different layout | 0 | 0 |
-| Named by us and not laid out | 48,964 | 12,973 |
-| Not instantiated by us | 0 | 2,570,241 |
+| Named by us and not laid out | 45,187 | 4,386 |
+| Not instantiated by us | 0 | 2,540,117 |
 | Laid out by us and not by clang | 0 | 159 |
 
 Before class templates, 207,638 of the first column were laid out: most of the 112,841 more
@@ -647,10 +669,13 @@ Why records are not laid out, both columns together:
 | Reason | Records | What it needs |
 |---|---|---|
 | A class inside a function template (clang lays one out for each instantiation) | 37,205 | function templates |
-| A constant that needs overload resolution over function templates (`TModels`, which `TSet` and `TMap` ask through `THasTypeLayout`) | 13,167 | the expression typer in constant evaluation |
-| A requires-expression that asks more than whether a member exists | 7,507 | whether an expression is valid |
-| A constexpr function with a loop, an array or an object (`TVariant` takes the largest of its types' sizes that way) | 3,978 | constexpr evaluation |
+| A concept or requires-expression whose expressions are not all judged (a constructor call, an assignment to a class, a call that is not resolved) | 7,871 | more of the expression typer's rules made certain |
+| A constant that needs a function called: a constexpr function with a loop, an array or an object (`TVariant` takes the largest of its types' sizes that way) | 4,215 | constexpr evaluation |
+| Other constants | 202 | |
 | Others (a class that is only declared, decltype) | 80 | |
+
+`TModels`, which `TSet` and `TMap` ask through `THasTypeLayout`, stopped 13,167 records before
+it was evaluated; with it, 42,486 more records are laid out, all as clang has them.
 
 Requires-expressions of the kind `TOptional` uses, which ask whether a type has a member or a
 member type, are evaluated (below); that laid out 22,138 more records than before.
@@ -660,7 +685,7 @@ written by a macro, which clang names by the line the macro is used on and we by
 the macro's definition, and 30 are `TDelegate<void (bool)>`, which clang prints with its default
 second argument in one translation unit.
 
-`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 23 small translation units
+`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 24 small translation units
 covering each rule above (7 of them templates: instances, specializations, constants, packs,
 members and bases, traits, constexpr calls), `tools/sema/gen_unit_cases.py` asks clang for their
 layouts, and the test requires the same text from us. Hand-written tests cover the reasons a
@@ -693,10 +718,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 252,595 | 89.0% |
+| The same type and value category, spelled the same | 252,596 | 89.0% |
 | The same by names | 17,063 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 14,155 | 5.0% |
+| Not typed by us | 14,154 | 5.0% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -730,7 +755,7 @@ written: every lambda is spelled alike).
 | Ours too | 2,346 |
 | Expressions in those: the same as clang's | 9,383 of 9,478 |
 | Different | 0 |
-| Calls in those: the same function | 4,600 of 5,389 |
+| Calls in those: the same function | 4,598 of 5,389 |
 | Different | 0 |
 | Variables and objects made in those: the same constructor | 1,279 of 1,423 |
 | Different | 0 |
@@ -764,9 +789,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,390 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 78,770 | 93.3% |
+| The same function, by its parameters' types | 79,061 | 93.7% |
 | Different | 0 | |
-| Not resolved by us | 5,620 | 6.7% |
+| Not resolved by us | 5,329 | 6.3% |
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -783,11 +808,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 26 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 27 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`: 953 expressions, 227 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`, functions declared after a call: 962 expressions, 235 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.

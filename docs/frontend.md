@@ -933,8 +933,22 @@ A member of a class template's specialization is named in its instance
 (`sema_mangle(decl, inst)`): its types are read with the instance's arguments, and the
 specialization is one of its scopes, `?Num@?$TArray@H@@QEBAHXZ`. A class or an enum inside a
 specialization is named by its own name with the specialization among its scopes.
-`sema_dump --mangle` lays every record out first and then names the functions and static
-variables of each specialization that instantiated.
+`sema_dump --mangle` lays every record out and types every body first, and then names the
+functions and static variables of each specialization that instantiated.
+
+A function template's specialization is `??$`, the template's name, its arguments and `@`
+where a function has its name: `??$Swap@H@@YAXAEAH0@Z` for `Swap<int>(int&, int&)`, and
+`??$Add@N@?$TArray@H@@QEAAXAEBN@Z` for a member template of a specialization. The arguments
+are those of the template's own parameters, deduced or written. As for a class template, the
+names and types inside are numbered apart; unlike one, the whole is not a name that can be
+written by its place later. The function's type is read in the instance, so it is the
+specialization's. `sema_dump --mangle` names the specializations that calls resolved to and
+that have a body (`Sema::body_insts`).
+
+A pointer or a reference to an array is `AY`, how many bounds the array has, each bound, and
+the element with `$$C` and its qualifiers before one that has them: `int (*)[4]` is `PEAY03H`
+and `const char (&)[2][3]` is `AEAY112$$CBD`. A pointer that is pointed to says its own
+qualifiers again in its letter: `int* const*` is `PEBQEAH`.
 
 Things the first runs on real headers taught, each now a unit case:
 
@@ -955,18 +969,29 @@ The parser records what this needs and did not keep: the access each member is d
 (`kDeclPrivate`, `kDeclProtected`, `kDeclPublic` in `Decl::reserved`) and whether a
 declaration is inside `extern "C"` (`kDeclCLinkage`).
 
-Not mangled yet, and not guessed: a function or a variable template's own specialization
-(`??$f@H@@...`), a member template, array types, member pointers, conversion functions, friends defined in a class, and
-anything in an unnamed namespace or a function. A member function is taken for virtual if it
+Not mangled yet, and not guessed: a variable template's specialization, an explicit
+specialization of a function template, a member template defined outside its class, a template
+argument that is a template, an array or a function, an array that is not pointed to, member
+pointers, conversion functions, friends defined in a class, and anything in an unnamed
+namespace or a function. A member function is taken for virtual if it
 says `virtual`, `override` or `final`; one that overrides without saying so is not found.
 
 `tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
-name ours writes must be one of clang's. 6 cases, 147 names. On the C and C++ runtime headers
+name ours writes must be one of clang's. 9 cases, 218 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
-`<functional>`, `<chrono>`), 4,900 of the 4,964 names ours writes are clang's, 1,400 of them
-members of specializations. Of the other 64, 50 are destructors, which clang's dump names by
-another variant, and 14 are declarations that clang's own copy of the headers does not have.
+`<functional>`, `<chrono>`) and a function that uses them, 7,727 of the 7,796 names ours
+writes are clang's (a destructor compared as the tool compares it), 374 of them function
+templates' specializations. The other 69 are of specializations clang's tree does not have:
+33 function templates' and 36 members of class templates'. One cause is known: ours types
+both branches of an `if constexpr` in an instance, and so reaches calls clang never resolves
+(`_UIntegral_to_buff<char, int>` from the branch of `_Integral_to_string<char, int>` that is
+for unsigned types). The 69 were not each traced to a cause.
+
+Typing `<chrono>` used not to end. `_Is_valid_type<_Ty>` calls itself with arguments that are
+written, `_Is_valid_type<month>`, and a written argument is a new type each time it is read,
+so each call looked like a specialization not seen before and asked for one more body. The
+bodies wanted are now told apart by their arguments' canonical types.
 
 ### How clang names a specialization
 

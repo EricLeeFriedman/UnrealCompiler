@@ -11,8 +11,9 @@ its own, against clang, on the files the benchmark compiles.
 | Preprocessor: includes, macros, conditionals | done | `clang -E`, token for token |
 | Parser: declarations and scopes | done | clang's list of declarations (`-ast-list`), name for name |
 | Parser: statements and expressions | done | clang's tree (`-ast-dump`), function body for function body |
-| Semantic analysis: types, constants, record layout | done for code outside templates | clang's record layouts (`-fdump-record-layouts-complete`), line for line |
-| Semantic analysis: templates, name lookup with types, overloads | next | record layouts of instantiations, mangled names, diagnostics |
+| Semantic analysis: types, constants, record layout | done | clang's record layouts (`-fdump-record-layouts-complete`), line for line |
+| Semantic analysis: class templates | done where a layout or a constant asks for an instantiation | the same dump: the layouts of the specializations |
+| Semantic analysis: expressions with types, overloads, function templates, constexpr | next | the specializations still missing, mangled names, diagnostics |
 | IR, then LLVM | not started | runtime behaviour, object files |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
@@ -301,7 +302,8 @@ creation switched off parsed the 72 compiles in the same time, within the run-to
 
 `sema_begin` starts on a parsed translation unit; `sema_decl_type` gives a declaration its type
 and `sema_layout` a class its layout. Both work on demand and remember what they worked out, so a
-class is laid out once, when something first needs it.
+class is laid out once, when something first needs it, and a template is instantiated only where
+something needs the instantiation.
 
 ### Types
 
@@ -309,35 +311,88 @@ A type is a 32-bit `QualType`: the index of a `Type` in one table, shifted left 
 const, volatile and restrict in the low bits. Each type is made once (the table is hashed), and
 each knows its canonical form, the same type without typedefs, so two types are the same type
 when their canonical forms are equal. Kinds: built-in, pointer, the two references, member
-pointer, array, function, record, enum, typedef, GNU vector, and two more:
+pointer, array, function, record, enum, typedef, GNU vector, and these:
 
 - **Written** is sugar for a type named in the source, holding the tokens that name it. clang
   prints a field's type the way it was written ("N::Int", "struct X"), so we do too.
-- **Unresolved** stands for a type this stage cannot know yet, with the reason: it names a
-  template specialization, depends on a template parameter, uses decltype or auto, or needs a
-  constant it cannot evaluate. Anything built from it says so too.
+- **Unresolved** stands for a type this stage cannot know, with the reason: decltype, auto, a
+  constant it cannot evaluate, a name nothing declares. Anything built from it says so too.
+- **Param**, **DependentArray** and **PackExpansion** are what a template parameter, `T[N]` and
+  `Ts...` are while the parameter has no argument. They exist so that a partial
+  specialization's arguments can be written down and matched; nothing with one in it is ever
+  laid out.
 
 ### Reading types from the tokens
 
-The parser does not build types, but it now records what reading them back needs
-(`DeclSyntax` in parse.h): where each declaration's decl-specifiers and declarator are, the
-declaration lookup found for every name it looked up (`Parser::tok_ref`, one per token), where
-each template argument list and class or enum specifier ends, the syntax tree of every array
-bound, bit-field width, enumerator value and `alignas` operand, and how `#pragma pack` changed
-along the token stream. `sema_resolve.cpp` is then a small parser over a declaration's tokens
-that never looks a name up again: a name's meaning is what the parser found at that token, so the
-two cannot disagree. It reads everything a declarator can say: pointers, references and member
+The parser does not build types, but it records what reading them back needs (`DeclSyntax` in
+parse.h): where each declaration's decl-specifiers and declarator are, the declaration lookup
+found for every name it looked up (`Parser::tok_ref`, one per token), where each template
+argument list and class or enum specifier ends, the syntax tree of every array bound, bit-field
+width, enumerator value, `alignas` operand and template argument that is an expression, and how
+`#pragma pack` changed along the token stream. `sema_resolve.cpp` is then a small parser over a
+declaration's tokens. It reads everything a declarator can say: pointers, references and member
 pointers with their qualifiers, arrays, function types with their parameters, qualifiers,
 noexcept and trailing return types, declarators in parentheses, and attributes anywhere.
+
+A name's meaning is what the parser found at that token, with one exception: a name that the
+parser found inside a class template (or did not find, because a base class depended on a
+template parameter) is looked up again in the specialization being read, through its bases as
+they are there.
+
+### Templates
+
+Nothing is copied to instantiate a template. An `Inst` is a template with one list of
+arguments, made once for each list, and a declaration inside a template is then known by the
+pair (declaration, instance): its type is its tokens read again with the parameters standing for
+that instance's arguments, and what sema works out for it (type, value, layout) is kept under
+the pair. `Env`, which every reading function takes, is the instance and the declaration whose
+tokens are being read.
+
+- **Parameters are found by position.** A template declared twice has two sets of parameter
+  declarations, so a parameter is its depth (how many templates are around its own) and its
+  index, and an instance holds the arguments of its definition's parameters in order.
+- **Arguments** are types, values, templates and packs (`TArg`). Matching the written
+  arguments to the parameters gathers packs, fills in default arguments (read with the
+  arguments before them) and converts a value to its parameter's type. Arguments are canonical,
+  so `A<Int>` and `A<int>` are one instance.
+- **A specialization gets its definition when something needs it** (`inst_complete`): a field
+  of that type, a base, `sizeof`, a member looked up in it. The explicit specializations are
+  compared with the arguments; then the partial specializations are matched by deduction (their
+  own arguments, written with `Param` types, against the instance's), what was deduced is put
+  back into the specialization's arguments and must give the instance's, which also decides
+  `enable_if`-style conditions, and among those that fit the most specialized wins. Otherwise
+  the template's own definition is used. A pointer to `A<int>` names the instance and never
+  instantiates it, as in clang.
+- **Substitution failure is an answer, not an error.** `typename T::type` with `T = int`, or a
+  member that does not exist, gives `Why::Substitution`, and a partial specialization whose
+  arguments fail that way just does not match. A type or constant this stage cannot work out
+  is something else: the specialization then cannot be chosen, and says why.
+- **Alias templates** stand for their type, read with the arguments. **Variable templates**
+  have values, with partial specializations chosen the same way. **Pack expansions** in
+  argument lists, base lists and function types are read once for each element; fold
+  expressions and `sizeof...` are evaluated. `__make_integer_seq` and `__type_pack_element`
+  are built in, as in clang.
 
 ### Constants
 
 `sema_const.cpp` evaluates integer constant expressions on the parser's syntax tree, with the
 usual arithmetic conversions of x64 Windows (int and long are 32 bits): literals with their
 suffixes, enumerators (an enum without a fixed type is int, as Microsoft's are), const and
-constexpr variables, `sizeof` and `alignof` of types and of the simple expressions array-count
-macros use, casts, and every arithmetic, bitwise, logical and conditional operator. A call of a
-constexpr function is not evaluated yet.
+constexpr variables, `sizeof` and `alignof`, casts, and every arithmetic, bitwise, logical and
+conditional operator. Names are read in an instance: a template parameter is its argument, and
+`A<T>::Value` is looked up in the specialization that `A<T>` is there.
+
+A call of a constexpr function is evaluated if the function's body is made of returns, ifs and
+local constants of integer type, and there is exactly one function of that name that takes
+that many integer arguments (overload resolution proper needs the arguments' types). That is
+enough for `FMath::Max<uint64>(16, alignof(T))`; a loop, an array or an object is not followed.
+
+The compiler's type traits (`sema_traits.cpp`): the ones that ask what kind of type something
+is are answered from the type; `__is_base_of`, `__is_empty`, `__is_polymorphic`, `__is_final`
+from the class; the trivial-and-POD family from the class's declared special members, following
+clang's `CXXRecordDecl`; convertibility and constructibility only where no user-defined
+conversion or constructor could be involved. A trait that is not known fails, and whatever
+needed it is not laid out: a wrong answer would pick the wrong specialization.
 
 ### Record layout
 
@@ -348,13 +403,14 @@ last with a vtordisp in front where the class has a user-declared constructor or
 overrides a virtual base's function, an empty base adds no size, bit-fields share a unit only
 with bit-fields of the same size, `#pragma pack` and /Zp cap field alignment, and
 `__declspec(align)` and `alignas` set a required alignment that packing cannot lower, including
-in the Microsoft position before the class-key (`MS_ALIGN(16) struct X`).
+in the Microsoft position before the class-key (`MS_ALIGN(16) struct X`). An `alignas` whose
+operand cannot be evaluated leaves the class without a layout: it is not taken for none.
 
 Which functions are virtual comes from the declarations: `virtual`, `override`, `final`, or a
 function of the same name and signature in a base that is virtual. Signatures are compared by
-canonical type; where a parameter's type names a template that is not instantiated yet, the same
-spelling naming the same declarations counts as the same type, and two different spellings leave
-the question open: that class is not laid out rather than laid out wrong.
+canonical type; where a parameter's type is not known, the same spelling naming the same
+declarations counts as the same type, and two different spellings leave the question open: that
+class is not laid out rather than laid out wrong.
 
 ### How it is checked
 
@@ -371,50 +427,104 @@ is then not printed.
 python tools\sema\compare_layouts.py --sema-dump build\tests\sema\Release\sema_dump.exe --quick-cache bench-results\quick-cache\clang
 ```
 
+`sema_dump --trace <file>` writes, for each record that could not be laid out, the member or
+base that stopped it and why, which is how the tables below were worked down.
+
 Results on the MainGear desktop, clang 20.1.8, 2026-12-03:
 
-| Records clang laid out, in the 72 compiles | Count |
-|---|---|
-| All | 3,463,798 |
-| Template specializations and lambdas: not instantiated by this stage | 3,090,495 |
-| Others | 373,231 |
-| Laid out by us, identical to clang's, type spellings included | 207,638 |
-| Laid out by us, different | 0 |
-| Not laid out by us: it needs a template instantiated | 128,299 |
-| Not laid out by us: a class inside a function template, laid out by clang for each instantiation | 37,206 |
-| Not laid out by us: which functions override a base's is not known | 80 |
-| Not laid out by us: an array bound with a constexpr call | 8 |
-| Missing from ours, or laid out by us and not by clang | 0 |
+| Records clang laid out, in the 72 compiles | Not specializations | Template specializations |
+|---|---|---|
+| All (lambdas' closure classes, 99,239, left out) | 373,231 | 2,991,256 |
+| Laid out by us, identical to clang's | 319,507 | 388,815 |
+| Laid out by us, the same but for how a field's type is spelled | 32 | 121 |
+| Laid out by us, different layout | 0 | 0 |
+| Named by us and not laid out | 53,692 | 15,097 |
+| Not instantiated by us | 0 | 2,587,223 |
+| Laid out by us and not by clang | 0 | 150 |
 
-So nearly nine in ten records clang lays out in an Unreal compile are template
-instantiations, and most of the rest need one: templates are where semantic analysis goes next.
+Before class templates, 207,638 of the first column were laid out: 111,869 more records had a
+field or base that is a specialization.
 
-`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 14 small translation units
-covering each rule above, `tools/sema/gen_unit_cases.py` asks clang for their layouts, and the
-test requires the same text from us. Hand-written tests cover the reasons a record is not laid
-out.
+Most of clang's specializations are missing from ours because of where each side
+instantiates. clang instantiates a class template wherever a function body uses it, and, when it
+instantiates a class, the declarations of all its members, which name more specializations.
+Ours instantiates only what a record's layout or a constant needs, since function bodies are not
+analysed yet. Seven helpers of type traits (`std::conditional`, `std::remove_reference`,
+`std::remove_cv`, `std::decay`, `std::remove_extent` and Unreal's `TOr` and `TOrValue`) are
+1.09 million of the missing ones.
+
+Why records are not laid out, both columns together:
+
+| Reason | Records | What it needs |
+|---|---|---|
+| A class inside a function template (clang lays one out for each instantiation) | 37,205 | function templates |
+| A requires-expression (`TOptional` asks whether its type has an unset state) | 13,551 | concepts |
+| A constant that needs overload resolution over function templates (`TModels`, which `TSet` and `TMap` ask through `THasTypeLayout`) | 12,826 | expressions with types, overloads |
+| A constexpr function with a loop, an array or an object (`TVariant` takes the largest of its types' sizes that way) | 3,960 | constexpr evaluation |
+| `[[msvc::no_unique_address]]` | 1,167 | the layout rule for it |
+| Others (a class that is only declared, decltype) | 80 | |
+
+The 150 that only we lay out are records clang names another way: 120 are unnamed unions
+written by a macro, which clang names by the line the macro is used on and we by the line in
+the macro's definition, and 30 are `TDelegate<void (bool)>`, which clang prints with its default
+second argument in one translation unit.
+
+`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 21 small translation units
+covering each rule above (7 of them templates: instances, specializations, constants, packs,
+members and bases, traits, constexpr calls), `tools/sema/gen_unit_cases.py` asks clang for their
+layouts, and the test requires the same text from us. Hand-written tests cover the reasons a
+record is not laid out, that a template is instantiated once and only on demand, and the trace.
+
+### How clang names a specialization
+
+A record's name is how the comparison finds it, so it has to be clang's, and clang's rules are
+not all obvious:
+
+- Arguments are printed canonically, with keywords (`TArray<struct FFoo *>`), and `> >` closes
+  nested lists.
+- Trailing arguments that are their parameters' defaults are left out. A type is left out
+  whenever it is the default. A value is left out only if the first mention of the
+  specialization that clang saw did not write it: clang compares a written value with the
+  default's expression, which is never the same thing. Which mention comes first depends on the
+  order clang instantiates in, which we do not reproduce, so `sema_dump` writes such an argument
+  between `` `[ `` and `` ]` `` and the comparison accepts the name with or without it
+  (`SemaOptions::mark_defaulted_values`; without the option the mention we saw first decides).
+- An explicit specialization's own name has its arguments as its declaration writes them
+  (`TIsIntegral<_Bool>` from `bool`, `InternalLinkType<5 - CounterBase>`,
+  `TBaseStructure< ::FVector>`), but as a scope in another name it has them canonically.
+- An enum value is printed as its enumerator if one has the value, else as a number.
 
 ### Speed
 
-`sema_dump` analyses the 72 compiles in one process, preprocessing and parsing included, in
-19 s of CPU; semantic analysis is a small part of that. clang-cl took 1,150 s of CPU for the
-same compiles with the layout dump, but its time includes everything clang does and ours
-leaves out, so the two numbers say little yet.
+`sema_dump` analyses the 72 compiles in one process and on one thread: 19 s of CPU to preprocess
+and parse and 7.5 s for semantic analysis, 388,000 instantiations included. clang-cl took
+1,150 s of CPU for the same compiles with the layout dump, but its time includes everything
+clang does and ours leaves out, so the two numbers say little yet.
 
 ### Known differences from clang
 
-- **No templates.** Nothing is instantiated, so no specialization is laid out, and neither is a
-  class that needs one. Explicit specializations are left out too: clang names them with their
-  arguments, which this stage does not print.
-- **Floating-point constants and constexpr function calls** are not evaluated.
+- **Where templates are instantiated.** Only where a layout or a constant needs one (above).
+  Instantiating a class does not instantiate its members' declarations.
+- **Expression SFINAE and requires-expressions** are not evaluated: a constant or a
+  specialization that depends on one is not known. Neither is a requires-clause on a partial
+  specialization, which leaves the specializations of that template that it could match
+  without a definition.
+- **Type traits** that need overload resolution (`__is_constructible` and `__is_convertible_to`
+  of classes with constructors or conversion functions, `__is_assignable` of classes) are not
+  answered.
+- **Constexpr functions** beyond returns, ifs and local integer constants, overloaded ones, and
+  floating-point constants are not evaluated.
 - **`[[msvc::no_unique_address]]`** fields are not placed; their class is not laid out.
 - **`#pragma vtordisp`, `/vd`, `__single_inheritance` and `#pragma pointers_to_members`** are not
   followed: the defaults are assumed.
 - **Lambdas'** closure classes are not laid out.
+- **An unnamed class written by a macro** is named by the line in the macro's definition, not
+  the line the macro is used on.
 
-## Next: templates
+## Next: expressions
 
-Instantiation of class templates, then of function templates; name lookup that knows types;
-overload resolution. The check stays the same, and the 2.99 million template specializations in
-the layout comparison are what it will be checked on; after them, mangled names, diagnostics and
-finally the object file.
+Types for expressions, name lookup that knows them, overload resolution and function template
+instantiation, then constexpr evaluation proper and concepts. The check stays the same: the 2.6
+million specializations clang instantiates from function bodies are what it will be measured on,
+and the records still not laid out say which piece each needs. After them, mangled names,
+diagnostics and finally the object file.

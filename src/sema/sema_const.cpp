@@ -1,13 +1,37 @@
-// Integer constant expressions: array bounds, enumerator values, bit-field widths.
+// Integer constant expressions: array bounds, enumerator values, bit-field widths, template
+// arguments.
 //
 // Evaluates the syntax tree the parser built, with the usual arithmetic conversions of the
-// integer types of x64 Windows (int and long are 32 bits). What it cannot evaluate (a call of a
-// constexpr function, a template parameter) fails, and the type that needed it is Unresolved.
+// integer types of x64 Windows (int and long are 32 bits). Names are read in an instance
+// (Env): a template parameter stands for its argument, and a member of a class template is
+// looked up in the specialization that is named. What it cannot evaluate (a call of a
+// constexpr function, a parameter that has no argument) fails with the reason.
 #include "sema/sema_internal.h"
 
 namespace uc {
 
 namespace {
+
+// The parameters and local variables of a constexpr function being called, with their values.
+struct Frame {
+    u32* decls;
+    Value* values;
+    u32 count;
+    u32 cap;
+};
+
+struct Eval {
+    Sema* s;
+    Env env;
+    Why why;       // the first reason an evaluation failed
+    Frame* frame;  // inside a call: its parameters and locals
+    u32 calls;     // calls in progress
+};
+
+bool fail(Eval* e, Why why) {
+    if (e->why == Why::None) e->why = why;
+    return false;
+}
 
 Value make_value(u64 bits, u8 width, bool is_unsigned) {
     Value v = {};
@@ -18,6 +42,12 @@ Value make_value(u64 bits, u8 width, bool is_unsigned) {
 }
 
 Value int_value(i64 x) { return make_value(static_cast<u64>(x), 32, false); }
+
+Value bool_value(Sema* s, bool x) {
+    Value v = int_value(x ? 1 : 0);
+    v.type = type_builtin(s, Builtin::Bool);
+    return v;
+}
 
 // The value with the width and sign the usual arithmetic conversions give `a` and `b`.
 void common(Value* a, Value* b) {
@@ -42,7 +72,9 @@ bool is_true(Value v) { return v.bits != 0; }
 // An integer literal: its value and type (int, long long or their unsigned forms; long is
 // 32 bits here, as int is).
 bool eval_number(Sema* s, u32 tok, Value* out) {
-    Str text = pp_spelling(s->p->pp, &s->p->arena, tok_at(s, tok));
+    Temp temp = temp_begin(&s->scratch);
+    Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
+    bool ok = true;
     u64 i = 0;
     u32 base = 10;
     if (text.len > 2 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X')) {
@@ -69,12 +101,15 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
         } else {
             break;
         }
-        if (digit >= base) return false;
+        if (digit >= base) {
+            ok = false;
+            break;
+        }
         value = value * base + digit;
     }
     bool is_unsigned = false;
     u32 longs = 0;
-    for (; i < text.len; ++i) {
+    for (; ok && i < text.len; ++i) {
         char c = text.data[i];
         if (c == 'u' || c == 'U') {
             is_unsigned = true;
@@ -88,9 +123,11 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
         } else if (c == 'z' || c == 'Z') {
             longs = 2;
         } else {
-            return false;  // a floating literal or a user-defined one
+            ok = false;  // a floating literal or a user-defined one
         }
     }
+    temp_end(temp);
+    if (!ok) return false;
     bool wide = longs >= 2;
     if (!wide) {
         if (is_unsigned) {
@@ -112,45 +149,59 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
 
 bool eval_char(Sema* s, u32 tok, Value* out) {
     const PpToken& t = tok_at(s, tok);
-    Str text = pp_spelling(s->p->pp, &s->p->arena, t);
+    Temp temp = temp_begin(&s->scratch);
+    Str text = pp_spelling(s->p->pp, &s->scratch, t);
     u64 i = 0;
     while (i < text.len && text.data[i] != '\'') ++i;
-    if (i + 2 > text.len) return false;
+    bool ok = i + 2 <= text.len;
     bool narrow = t.kind == Tok::CharConstant || t.kind == Tok::Utf8CharConstant;
-    ++i;
     u64 value = 0;
-    char c = text.data[i];
-    if (c != '\\') {
-        value = static_cast<u8>(c);
-        if (narrow && value >= 0x80) value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
-    } else {
+    if (ok) {
         ++i;
-        if (i >= text.len) return false;
-        c = text.data[i];
-        switch (c) {
-            case 'n': value = '\n'; break;
-            case 't': value = '\t'; break;
-            case 'r': value = '\r'; break;
-            case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7':
-                for (u32 n = 0; n < 3 && i < text.len && text.data[i] >= '0' && text.data[i] <= '7'; ++n, ++i) value = value * 8 + (text.data[i] - '0');
-                break;
-            case 'x':
-                for (++i; i < text.len; ++i) {
-                    char h = text.data[i];
-                    u32 d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 99;
-                    if (d == 99) break;
-                    value = value * 16 + d;
-                }
-                break;
-            case 'a': value = 7; break;
-            case 'b': value = 8; break;
-            case 'f': value = 12; break;
-            case 'v': value = 11; break;
-            default: value = static_cast<u8>(c); break;
+        char c = text.data[i];
+        if (c != '\\') {
+            value = static_cast<u8>(c);
+            if (narrow && value >= 0x80) value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
+        } else {
+            ++i;
+            ok = i < text.len;
+            c = ok ? text.data[i] : 0;
+            switch (c) {
+                case 'n': value = '\n'; break;
+                case 't': value = '\t'; break;
+                case 'r': value = '\r'; break;
+                case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7':
+                    for (u32 n = 0; n < 3 && i < text.len && text.data[i] >= '0' && text.data[i] <= '7'; ++n, ++i) value = value * 8 + (text.data[i] - '0');
+                    break;
+                case 'x':
+                    for (++i; i < text.len; ++i) {
+                        char h = text.data[i];
+                        u32 d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 99;
+                        if (d == 99) break;
+                        value = value * 16 + d;
+                    }
+                    break;
+                case 'a': value = 7; break;
+                case 'b': value = 8; break;
+                case 'f': value = 12; break;
+                case 'v': value = 11; break;
+                default: value = static_cast<u8>(c); break;
+            }
+            if (narrow && value >= 0x80 && value < 0x100) value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
         }
-        if (narrow && value >= 0x80 && value < 0x100) value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
     }
+    temp_end(temp);
+    if (!ok) return false;
     *out = make_value(value, 32, t.kind == Tok::Utf32CharConstant);
+    Builtin b = Builtin::Char;
+    switch (t.kind) {
+        case Tok::WideCharConstant: b = Builtin::WChar; break;
+        case Tok::Utf8CharConstant: b = Builtin::Char8; break;
+        case Tok::Utf16CharConstant: b = Builtin::Char16; break;
+        case Tok::Utf32CharConstant: b = Builtin::Char32; break;
+        default: break;
+    }
+    out->type = type_builtin(s, b);
     return true;
 }
 
@@ -162,6 +213,7 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         b = c.builtin;
     } else if (c.kind == TypeKind::Enum) {
         *ok = true;
+        v.type = type_of(s, t).canonical;
         return v;  // the enum's own type: its value stays as it is
     } else {
         *ok = false;
@@ -172,43 +224,67 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         return v;
     }
     *ok = true;
-    if (b == Builtin::Bool) return int_value(v.bits != 0 ? 1 : 0);
+    QualType type = 0;
+    if (b == Builtin::Bool || b == Builtin::Char || b == Builtin::WChar || b == Builtin::Char8 || b == Builtin::Char16 || b == Builtin::Char32) {
+        type = type_of(s, t).canonical;
+    }
+    if (b == Builtin::Bool) {
+        Value r = int_value(v.bits != 0 ? 1 : 0);
+        r.type = type;
+        return r;
+    }
     u32 size = builtin_size(b);
     bool is_signed = builtin_is_signed(b);
-    u64 bits = v.bits;
+    u64 bits = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
     if (size < 8) {
         u64 mask = (1ull << (size * 8)) - 1;
         bits &= mask;
         if (is_signed && (bits >> (size * 8 - 1)) & 1) bits |= ~mask;
     }
+    Value r = {};
     if (size <= 4) {
         // Promoted to int, unless it is a 32-bit unsigned type.
         bool is_unsigned = size == 4 && !is_signed;
-        return make_value(bits, 32, is_unsigned);
+        r = make_value(bits, 32, is_unsigned);
+    } else {
+        r = make_value(bits, 64, !is_signed);
     }
-    return make_value(bits, 64, !is_signed);
+    r.type = type;
+    return r;
 }
 
-bool enumerator_value(Sema* s, u32 decl, Value* out);
+// A template argument that is a value, as a Value.
+Value value_of_arg(const Sema* s, const TArg& arg) {
+    Value v = make_value(arg.value, 64, false);
+    if (arg.type == 0) return v;
+    bool ok = false;
+    Value converted = convert_to(s, v, arg.type, &ok);
+    return ok ? converted : v;
+}
 
-bool eval(Sema* s, u32 node, Value* out, u32 depth);
+bool eval(Eval* e, u32 node, Value* out, u32 depth);
+bool eval_call(Eval* e, const Node& n, Value* out, u32 depth);
 
 // The type of an expression, as far as sizeof needs it: names, subscripts, dereferences.
-QualType expression_type(Sema* s, u32 node, u32 depth) {
+QualType expression_type(Eval* e, u32 node, u32 depth) {
+    Sema* s = e->s;
     if (node == 0 || depth > 64) return 0;
     const Node& n = s->p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Paren: return expression_type(s, n.first, depth + 1);
+        case NodeKind::Paren: return expression_type(e, n.first, depth + 1);
         case NodeKind::Name: {
             if (n.ref == 0) return 0;
             DeclKind kind = s->p->decls.data[n.ref].kind;
             if (kind != DeclKind::Var && kind != DeclKind::Field) return 0;
-            return sema_decl_type(s, n.ref);
+            bool outside = false;
+            u32 owner = owner_inst(s, n.ref, e->env.inst, &outside);
+            if (outside) return 0;
+            return decl_type(s, n.ref, owner);
         }
         case NodeKind::Subscript:
         case NodeKind::Unary: {
             if (n.kind == NodeKind::Unary && n.op != static_cast<u16>(Tok::Star)) return 0;
-            QualType inner = expression_type(s, n.first, depth + 1);
+            QualType inner = expression_type(e, n.first, depth + 1);
             if (inner == 0) return 0;
             const Type& c = canonical_type(s, inner);
             if (c.kind == TypeKind::Array || c.kind == TypeKind::Pointer) return c.a;
@@ -218,235 +294,797 @@ QualType expression_type(Sema* s, u32 node, u32 depth) {
     }
 }
 
-bool eval(Sema* s, u32 node, Value* out, u32 depth) {
-    if (node == 0 || depth > 256) return false;
-    const Node& n = s->p->nodes.data[node];
-    switch (n.kind) {
-        case NodeKind::Number: return eval_number(s, n.tok, out);
-        case NodeKind::Char: return eval_char(s, n.tok, out);
-        case NodeKind::Bool:
-            *out = int_value(kw_at(s, n.tok) == Kw::true_ ? 1 : 0);
+// The result of a binary operator other than && and ||.
+bool apply_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
+    if (op == Tok::LessLess || op == Tok::GreaterGreater) {
+        u64 shift = b.bits;
+        if (shift >= a.width) return false;
+        if (op == Tok::LessLess) {
+            *out = make_value(a.bits << shift, a.width, a.is_unsigned);
+        } else if (a.is_unsigned) {
+            *out = make_value(a.bits >> shift, a.width, true);
+        } else {
+            *out = make_value(static_cast<u64>(as_signed(a) >> shift), a.width, false);
+        }
+        return true;
+    }
+    common(&a, &b);
+    bool u = a.is_unsigned;
+    switch (op) {
+        case Tok::Plus: *out = make_value(a.bits + b.bits, a.width, u); return true;
+        case Tok::Minus: *out = make_value(a.bits - b.bits, a.width, u); return true;
+        case Tok::Star: *out = make_value(a.bits * b.bits, a.width, u); return true;
+        case Tok::Slash:
+        case Tok::Percent: {
+            if (b.bits == 0) return false;
+            u64 r = 0;
+            if (u) {
+                r = op == Tok::Slash ? a.bits / b.bits : a.bits % b.bits;
+            } else {
+                i64 x = as_signed(a);
+                i64 y = as_signed(b);
+                if (y == -1) {
+                    r = op == Tok::Slash ? 0 - static_cast<u64>(x) : 0;
+                } else {
+                    r = static_cast<u64>(op == Tok::Slash ? x / y : x % y);
+                }
+            }
+            *out = make_value(r, a.width, u);
             return true;
-        case NodeKind::Paren: return eval(s, n.first, out, depth + 1);
+        }
+        case Tok::Amp: *out = make_value(a.bits & b.bits, a.width, u); return true;
+        case Tok::Pipe: *out = make_value(a.bits | b.bits, a.width, u); return true;
+        case Tok::Caret: *out = make_value(a.bits ^ b.bits, a.width, u); return true;
+        case Tok::EqualEqual: *out = bool_value(s, a.bits == b.bits); return true;
+        case Tok::ExclaimEqual: *out = bool_value(s, a.bits != b.bits); return true;
+        case Tok::Less: *out = bool_value(s, u ? a.bits < b.bits : as_signed(a) < as_signed(b)); return true;
+        case Tok::Greater: *out = bool_value(s, u ? a.bits > b.bits : as_signed(a) > as_signed(b)); return true;
+        case Tok::LessEqual: *out = bool_value(s, u ? a.bits <= b.bits : as_signed(a) <= as_signed(b)); return true;
+        case Tok::GreaterEqual: *out = bool_value(s, u ? a.bits >= b.bits : as_signed(a) >= as_signed(b)); return true;
+        default: return false;
+    }
+}
+
+// The declaration among those of one name that has a value: a function may be declared after.
+u32 value_decl(const Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    u32 steps = 0;
+    for (u32 x = decl; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        switch (p->decls.data[x].kind) {
+            case DeclKind::Var: case DeclKind::Enumerator: case DeclKind::TemplateValueParam: case DeclKind::VarTemplate:
+            case DeclKind::UsingDecl: case DeclKind::Field:
+                return x;
+            default: break;
+        }
+    }
+    return decl;
+}
+
+// What an id-expression names: the latest declaration of the name, and the instance it is in.
+bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 name_tok = n.tok;
+    u32 first = n.extra != 0 ? n.extra : n.tok;
+    const PpToken& name = tok_at(s, name_tok);
+    if (name.kind != Tok::Identifier || name.reserved != 0) return fail(e, Why::Constant);
+    u32 decl = n.ref;
+    u32 inst = 0;
+    bool resolved = false;
+    if (first != name_tok) {
+        // Qualified: what is before the last "::" says where the name is looked up.
+        u32 qualifier_end = name_tok - 1;
+        if (kw_at(s, qualifier_end) == Kw::template_ && qualifier_end > first) --qualifier_end;
+        QualType type = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (qualifier_end > first && !read_qualifier(s, first, qualifier_end, e->env, &type, &is_namespace, &why)) return fail(e, why == Why::None ? Why::Constant : why);
+        if (type != 0) {
+            if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
+            const Type ct = canonical_type(s, type);
+            if (ct.kind == TypeKind::Record) {
+                bool use_parsed = false;
+                if (ct.d == 0 && decl != 0) {
+                    bool outside = false;
+                    owner_inst(s, decl, 0, &outside);
+                    use_parsed = !outside;
+                }
+                if (!use_parsed) {
+                    u32 found = 0;
+                    u32 found_inst = 0;
+                    switch (lookup_in_class(s, ct.a, ct.d, name.ident, &found, &found_inst, &why, 0)) {
+                        case Found::Yes: break;
+                        case Found::Unknown: return fail(e, why);
+                        default: return fail(e, Why::Substitution);
+                    }
+                    decl = found;
+                    inst = found_inst;
+                    resolved = true;
+                }
+            } else if (ct.kind == TypeKind::Enum) {
+                u32 def = tag_definition(s, ct.a);
+                u32 scope = def != 0 ? p->decls.data[def].own_scope : 0;
+                const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | name.ident) : nullptr;
+                if (found == nullptr || *found == 0) return fail(e, def == 0 ? Why::Incomplete : Why::Substitution);
+                decl = *found;
+                inst = ct.d;
+                resolved = true;
+            } else {
+                return fail(e, Why::Substitution);
+            }
+        }
+    }
+    if (!resolved) {
+        bool outside = false;
+        if (decl != 0) inst = owner_inst(s, decl, e->env.inst, &outside);
+        if (decl == 0 || outside) {
+            u32 found = 0;
+            u32 found_inst = 0;
+            Why why = Why::None;
+            switch (lookup_inherited(s, e->env, name.ident, &found, &found_inst, &why)) {
+                case Found::Yes: break;
+                case Found::Unknown: return fail(e, why);
+                default: return fail(e, decl == 0 ? Why::Constant : Why::Dependent);
+            }
+            decl = found;
+            inst = found_inst;
+        }
+    }
+    *out_decl = decl;
+    *out_inst = inst;
+    return true;
+}
+
+// An id-expression: an enumerator, a constant variable, a template value parameter, or a
+// variable template's specialization.
+bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 name_tok = n.tok;
+    // A parameter or local of the function being evaluated.
+    if (e->frame != nullptr && n.ref != 0) {
+        for (u32 i = e->frame->count; i-- > 0;) {
+            if (e->frame->decls[i] == n.ref) {
+                *out = e->frame->values[i];
+                return true;
+            }
+        }
+    }
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!resolve_name(e, n, &decl, &inst)) return false;
+    decl = value_decl(s, decl);
+    for (u32 steps = 0; steps < 8; ++steps) {
+        const Decl& d = p->decls.data[decl];
+        switch (d.kind) {
+            case DeclKind::TemplateValueParam: {
+                TArg arg = {};
+                if (!find_binding(s, e->env.inst, decl, &arg)) return fail(e, Why::Dependent);
+                // An argument that could not be evaluated: for the reason it could not.
+                if (arg.kind == ArgKind::Dependent && static_cast<Why>(arg.value) != Why::None) return fail(e, static_cast<Why>(arg.value));
+                if (arg.kind != ArgKind::Value) return fail(e, Why::Dependent);
+                *out = value_of_arg(s, arg);
+                return true;
+            }
+            case DeclKind::Enumerator:
+            case DeclKind::Var: {
+                Why why = Why::None;
+                if (!decl_value(s, decl, inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
+                return true;
+            }
+            case DeclKind::UsingDecl:
+                if (d.target == 0) return fail(e, Why::Dependent);
+                decl = value_decl(s, d.target);
+                {
+                    bool outside = false;
+                    inst = owner_inst(s, decl, inst, &outside);
+                    if (outside) return fail(e, Why::Template);
+                }
+                continue;
+            case DeclKind::VarTemplate: {
+                u32 less = name_tok + 1;
+                if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return fail(e, Why::Constant);
+                Temp temp = temp_begin(&s->scratch);
+                Array<TArg> args = {};
+                args.init(&s->scratch, 8);
+                Why why = Why::None;
+                bool ok = read_template_args(s, less, e->env, &args, &why) &&
+                          variable_template_value(s, template_key(s, decl), inst, args.data, args.count, out, &why);
+                temp_end(temp);
+                if (!ok) return fail(e, why == Why::None ? Why::Constant : why);
+                return true;
+            }
+            default: return fail(e, Why::Constant);
+        }
+    }
+    (void)depth;
+    return fail(e, Why::Constant);
+}
+
+// (pack op ...) and (... op pack): the operand once for each element of its packs.
+bool eval_fold(Eval* e, const Node& n, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (n.first == 0 || n.first != n.last) return fail(e, Why::Constant);  // (a op ... op b)
+    Tok op = static_cast<Tok>(n.op);
+    u32 close = skip_group(s, n.tok, s->p->toks.count);
+    u32 packs[8] = {};
+    u32 found = 0;
+    u32 count = 0;
+    if (!find_packs(s, n.tok, close, e->env, packs, 8, &found, &count)) return fail(e, Why::Dependent);
+    if (count == 0) {
+        if (op == Tok::AmpAmp) {
+            *out = bool_value(s, true);
+            return true;
+        }
+        if (op == Tok::PipePipe) {
+            *out = bool_value(s, false);
+            return true;
+        }
+        return fail(e, Why::Substitution);
+    }
+    Value acc = {};
+    for (u32 i = 0; i < count; ++i) {
+        pack_begin(s, packs, found, e->env, i);
+        Value one = {};
+        bool ok = eval(e, n.first, &one, depth + 1);
+        pack_end(s, found);
+        if (!ok) return false;
+        if (op == Tok::AmpAmp || op == Tok::PipePipe) {
+            bool truth = is_true(one);
+            acc = bool_value(s, truth);
+            if (truth == (op == Tok::PipePipe)) break;
+        } else if (i == 0 || op == Tok::Comma) {
+            acc = one;
+        } else if (!apply_binary(s, op, acc, one, &acc)) {
+            return fail(e, Why::Constant);
+        }
+    }
+    *out = acc;
+    return true;
+}
+
+// ---- calls of constexpr functions -----------------------------------------------------------
+//
+// A small part of constant evaluation: functions whose bodies are returns, ifs and local
+// constants of integer type, called with integer arguments. Anything else (loops, arrays,
+// objects, references that are written through) fails with Why::Call.
+
+enum class Flow : u8 { Next, Return, Fail };
+
+Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 128) {
+        fail(e, Why::Call);
+        return Flow::Fail;
+    }
+    const Node n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Null: return Flow::Next;
+        case NodeKind::Body:
+        case NodeKind::Compound:
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (p->nodes.data[child].kind == NodeKind::MemInit) {
+                    fail(e, Why::Call);
+                    return Flow::Fail;
+                }
+                Flow flow = exec(e, child, result, depth + 1);
+                if (flow != Flow::Next) return flow;
+            }
+            return Flow::Next;
+        case NodeKind::Return:
+            if (n.first == 0 || !eval(e, n.first, result, depth + 1)) {
+                fail(e, Why::Call);
+                return Flow::Fail;
+            }
+            return Flow::Return;
+        case NodeKind::If: {
+            bool has_init = (n.reserved & 1) != 0;
+            bool has_else = (n.reserved & 2) != 0;
+            u32 child = n.first;
+            bool taken = true;
+            if (n.op == 2 || n.op == 3) {
+                // "if consteval": this is a constant evaluation.
+                taken = n.op == 2;
+            } else {
+                if (has_init || child == 0) {
+                    fail(e, Why::Call);
+                    return Flow::Fail;
+                }
+                Value cond = {};
+                if (!eval(e, child, &cond, depth + 1)) return Flow::Fail;
+                taken = is_true(cond);
+                child = p->nodes.data[child].next;
+            }
+            u32 then_node = child;
+            u32 else_node = has_else && then_node != 0 ? p->nodes.data[then_node].next : 0;
+            if (taken) return exec(e, then_node, result, depth + 1);
+            return else_node != 0 ? exec(e, else_node, result, depth + 1) : Flow::Next;
+        }
+        case NodeKind::DeclStmt: {
+            // Local constants: each gets its value now. Types, and declarations inside them,
+            // need nothing.
+            for (u32 decl = n.ref; decl < n.extra; ++decl) {
+                const Decl& d = p->decls.data[decl];
+                if (d.parent != n.last) continue;
+                if (d.kind == DeclKind::Typedef || d.kind == DeclKind::UsingDecl || d.kind == DeclKind::Class || d.kind == DeclKind::Enum ||
+                    d.kind == DeclKind::Enumerator) {
+                    continue;
+                }
+                if (d.kind != DeclKind::Var || d.init == 0 || e->frame == nullptr || e->frame->count >= e->frame->cap) {
+                    fail(e, Why::Call);
+                    return Flow::Fail;
+                }
+                u32 init = d.init;
+                const Node in = p->nodes.data[init];
+                if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last) init = in.first;
+                Value v = {};
+                if (!eval(e, init, &v, depth + 1)) return Flow::Fail;
+                // As its declared type holds it, if that is an integer type this stage can read.
+                QualType type = e->env.inst != 0 || !decl_is_dependent(s, decl) ? decl_type(s, decl, e->env.inst) : 0;
+                if (type != 0 && !is_unresolved(s, type)) {
+                    const Type ct = canonical_type(s, type);
+                    if (ct.kind != TypeKind::Builtin && ct.kind != TypeKind::Enum) {
+                        fail(e, Why::Call);
+                        return Flow::Fail;
+                    }
+                    bool ok = false;
+                    Value converted = convert_to(s, v, type, &ok);
+                    if (ok) v = converted;
+                }
+                e->frame->decls[e->frame->count] = decl;
+                e->frame->values[e->frame->count] = v;
+                ++e->frame->count;
+            }
+            return Flow::Next;
+        }
+        default:
+            fail(e, Why::Call);
+            return Flow::Fail;
+    }
+}
+
+bool is_constexpr_function(const Sema* s, u32 fn) {
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr) return false;
+    for (u32 t = sx->spec_first; t < sx->spec_end; ++t) {
+        Kw k = kw_at(s, t);
+        if (k == Kw::constexpr_ || k == Kw::consteval_) return true;
+    }
+    return false;
+}
+
+// f(args): the one constexpr function of that name that takes that many arguments, run on the
+// arguments' values.
+bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (n.first == 0 || e->calls >= 32) return fail(e, Why::Call);
+    const Node callee = p->nodes.data[n.first];
+    if (callee.kind != NodeKind::Name) return fail(e, Why::Call);
+    u32 found = 0;
+    u32 inst = 0;
+    {
+        Why saved = e->why;
+        if (!resolve_name(e, callee, &found, &inst)) {
+            // Which function is meant is not known: that is a call this stage cannot make.
+            if (e->why == Why::Constant) e->why = saved == Why::None ? Why::Call : saved;
+            return false;
+        }
+    }
+    // The arguments' values.
+    Value args[16];  // plain-data-ok: filled below up to `argc`
+    u32 argc = 0;
+    for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (argc >= 16 || p->nodes.data[arg].kind == NodeKind::Pack) return fail(e, Why::Call);
+        if (!eval(e, arg, &args[argc], depth + 1)) {
+            if (e->why == Why::Constant) e->why = Why::Call;
+            return false;
+        }
+        ++argc;
+    }
+    // The template arguments written in the call, if any.
+    Temp args_temp = temp_begin(&s->scratch);
+    Array<TArg> written = {};
+    written.init(&s->scratch, 8);
+    {
+        u32 less = callee.tok + 1;
+        Why why = Why::None;
+        bool ok = true;
+        if (tok_is(s, less, Tok::Less) && skip_template_args(s, less) != 0) ok = read_template_args(s, less, e->env, &written, &why);
+        for (u32 i = 0; ok && i < written.count; ++i) {
+            if (written.data[i].kind == ArgKind::Type) written.data[i].type = canonical(s, written.data[i].type);
+            if (arg_is_dependent(s, written.data[i])) ok = false;
+        }
+        if (!ok) {
+            temp_end(args_temp);
+            return fail(e, why == Why::None ? Why::Call : why);
+        }
+    }
+    // The candidates: the functions of that name declared in the same scope that take this many
+    // arguments, each of an integer type or of a type the call's arguments decide. Overload
+    // resolution proper needs the arguments' types; here there must be just one candidate.
+    u32 chosen = 0;
+    u32 body_inst = 0;
+    QualType fn_type = 0;
+    bool ambiguous = false;
+    u32 scope = p->decls.data[found].scope;
+    u32 steps = 0;
+    for (u32 x = found; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl d = p->decls.data[x];
+        if (d.scope != scope || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) continue;
+        u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+        if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) continue;
+        if (d.kind != DeclKind::FunctionTemplate && written.count != 0) continue;
+        u32 params = 0;
+        bool pack = false;
+        for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind != DeclKind::Param) continue;
+            ++params;
+            if (p->decls.data[c].flags & kDeclPack) pack = true;
+        }
+        // Default arguments are not filled in: the counts must agree.
+        if (pack || argc != params) continue;
+        // The instance the body is read in: for a template, one that holds the arguments
+        // written in the call. A template parameter that is deduced has none there, and a
+        // function parameter declared with it keeps the value it is given.
+        u32 candidate_inst = d.kind == DeclKind::FunctionTemplate ? function_template_inst(s, x, inst, written.data, written.count) : inst;
+        QualType type = decl_type(s, fn, candidate_inst);
+        const Type ft = type != 0 ? canonical_type(s, type) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c != argc) continue;
+        bool viable = true;
+        for (u32 i = 0; i < argc && viable; ++i) {
+            QualType pt = canonical(s, s->type_lists.data[ft.b + i]);
+            Type ct = type_of(s, pt);
+            if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) ct = canonical_type(s, ct.a);
+            viable = ct.kind == TypeKind::Param || ct.kind == TypeKind::Enum || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
+        }
+        if (!viable) continue;
+        if (p->decls.data[fn].init == 0) continue;  // declared here, defined elsewhere or not at all: not followed
+        if (chosen != 0) ambiguous = true;
+        chosen = fn;
+        body_inst = candidate_inst;
+        fn_type = type;
+    }
+    temp_end(args_temp);
+    if (chosen == 0 || ambiguous || !is_constexpr_function(s, chosen)) return fail(e, Why::Call);
+    const Decl fd = p->decls.data[chosen];
+    // Arguments as the parameters' types hold them.
+    const Type ft = canonical_type(s, fn_type);
+    for (u32 i = 0; i < argc; ++i) {
+        QualType pt = s->type_lists.data[ft.b + i];
+        if (is_unresolved(s, pt)) continue;
+        const Type ct = canonical_type(s, pt);
+        QualType target = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef ? ct.a : pt;
+        bool ok = false;
+        Value converted = convert_to(s, args[i], target, &ok);
+        if (!ok) return fail(e, Why::Call);
+        args[i] = converted;
+    }
+    Temp temp = temp_begin(&s->scratch);
+    Frame frame = {};
+    frame.cap = 64;
+    frame.decls = push_array<u32>(&s->scratch, frame.cap);
+    frame.values = push_array<Value>(&s->scratch, frame.cap);
+    for (u32 c = fd.first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param || frame.count >= argc) continue;
+        frame.decls[frame.count] = c;
+        frame.values[frame.count] = args[frame.count];
+        ++frame.count;
+    }
+    Eval inner = {s, Env{body_inst, chosen}, Why::None, &frame, e->calls + 1};
+    Value result = {};
+    Flow flow = exec(&inner, fd.init, &result, depth + 1);
+    temp_end(temp);
+    if (flow != Flow::Return) return fail(e, inner.why == Why::None || inner.why == Why::Constant ? Why::Call : inner.why);
+    // As the return type holds it.
+    if (!is_unresolved(s, ft.a)) {
+        bool ok = false;
+        Value converted = convert_to(s, result, ft.a, &ok);
+        if (!ok) return fail(e, Why::Call);
+        result = converted;
+    }
+    *out = result;
+    return true;
+}
+
+bool eval(Eval* e, u32 node, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (node == 0 || depth > 256) return fail(e, Why::Constant);
+    const Node n = s->p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: return eval_number(s, n.tok, out) || fail(e, Why::Constant);
+        case NodeKind::Char: return eval_char(s, n.tok, out) || fail(e, Why::Constant);
+        case NodeKind::Bool:
+            *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
+            return true;
+        case NodeKind::Paren: return eval(e, n.first, out, depth + 1);
         case NodeKind::Unary: {
             Value v = {};
-            if (!eval(s, n.first, &v, depth + 1)) return false;
+            if (!eval(e, n.first, &v, depth + 1)) return false;
             switch (static_cast<Tok>(n.op)) {
-                case Tok::Plus: *out = v; return true;
+                case Tok::Plus:
+                    *out = make_value(v.bits, v.width, v.is_unsigned);
+                    return true;
                 case Tok::Minus: *out = make_value(0 - v.bits, v.width, v.is_unsigned); return true;
                 case Tok::Tilde: *out = make_value(~v.bits, v.width, v.is_unsigned); return true;
-                case Tok::Exclaim: *out = int_value(is_true(v) ? 0 : 1); return true;
-                default: return false;
+                case Tok::Exclaim: *out = bool_value(s, !is_true(v)); return true;
+                default: return fail(e, Why::Constant);
             }
         }
         case NodeKind::Binary: {
             Tok op = static_cast<Tok>(n.op);
             Value a = {};
-            if (!eval(s, n.first, &a, depth + 1)) return false;
+            if (!eval(e, n.first, &a, depth + 1)) return false;
             u32 right = s->p->nodes.data[n.first].next;
             if (op == Tok::AmpAmp && !is_true(a)) {
-                *out = int_value(0);
+                *out = bool_value(s, false);
                 return true;
             }
             if (op == Tok::PipePipe && is_true(a)) {
-                *out = int_value(1);
+                *out = bool_value(s, true);
                 return true;
             }
             Value b = {};
-            if (!eval(s, right, &b, depth + 1)) return false;
+            if (!eval(e, right, &b, depth + 1)) return false;
             if (op == Tok::AmpAmp || op == Tok::PipePipe) {
-                *out = int_value(is_true(b) ? 1 : 0);
+                *out = bool_value(s, is_true(b));
                 return true;
             }
-            if (op == Tok::LessLess || op == Tok::GreaterGreater) {
-                u64 shift = b.bits;
-                if (shift >= a.width) return false;
-                if (op == Tok::LessLess) {
-                    *out = make_value(a.bits << shift, a.width, a.is_unsigned);
-                } else if (a.is_unsigned) {
-                    *out = make_value(a.bits >> shift, a.width, true);
-                } else {
-                    *out = make_value(static_cast<u64>(as_signed(a) >> shift), a.width, false);
-                }
-                return true;
-            }
-            common(&a, &b);
-            bool u = a.is_unsigned;
-            switch (op) {
-                case Tok::Plus: *out = make_value(a.bits + b.bits, a.width, u); return true;
-                case Tok::Minus: *out = make_value(a.bits - b.bits, a.width, u); return true;
-                case Tok::Star: *out = make_value(a.bits * b.bits, a.width, u); return true;
-                case Tok::Slash:
-                case Tok::Percent: {
-                    if (b.bits == 0) return false;
-                    u64 r = 0;
-                    if (u) {
-                        r = op == Tok::Slash ? a.bits / b.bits : a.bits % b.bits;
-                    } else {
-                        i64 x = as_signed(a);
-                        i64 y = as_signed(b);
-                        if (y == -1) {
-                            r = op == Tok::Slash ? 0 - static_cast<u64>(x) : 0;
-                        } else {
-                            r = static_cast<u64>(op == Tok::Slash ? x / y : x % y);
-                        }
-                    }
-                    *out = make_value(r, a.width, u);
-                    return true;
-                }
-                case Tok::Amp: *out = make_value(a.bits & b.bits, a.width, u); return true;
-                case Tok::Pipe: *out = make_value(a.bits | b.bits, a.width, u); return true;
-                case Tok::Caret: *out = make_value(a.bits ^ b.bits, a.width, u); return true;
-                case Tok::EqualEqual: *out = int_value(a.bits == b.bits); return true;
-                case Tok::ExclaimEqual: *out = int_value(a.bits != b.bits); return true;
-                case Tok::Less: *out = int_value(u ? a.bits < b.bits : as_signed(a) < as_signed(b)); return true;
-                case Tok::Greater: *out = int_value(u ? a.bits > b.bits : as_signed(a) > as_signed(b)); return true;
-                case Tok::LessEqual: *out = int_value(u ? a.bits <= b.bits : as_signed(a) <= as_signed(b)); return true;
-                case Tok::GreaterEqual: *out = int_value(u ? a.bits >= b.bits : as_signed(a) >= as_signed(b)); return true;
-                default: return false;
-            }
+            return apply_binary(s, op, a, b, out) || fail(e, Why::Constant);
         }
         case NodeKind::Conditional: {
             Value c = {};
-            if (!eval(s, n.first, &c, depth + 1)) return false;
+            if (!eval(e, n.first, &c, depth + 1)) return false;
             u32 yes = s->p->nodes.data[n.first].next;
             u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
-            Value a = {};
-            Value b = {};
-            if (!eval(s, yes, &a, depth + 1) || !eval(s, no, &b, depth + 1)) return false;
-            common(&a, &b);
-            *out = is_true(c) ? a : b;
-            return true;
+            // Only the branch taken has to be a constant.
+            return eval(e, is_true(c) ? yes : no, out, depth + 1);
         }
-        case NodeKind::Comma: {
-            u32 last = n.last;
-            return eval(s, last, out, depth + 1);
-        }
-        case NodeKind::Name: {
-            u32 decl = n.ref;
-            if (decl == 0) return false;
-            const Decl& d = s->p->decls.data[decl];
-            if (d.kind == DeclKind::Enumerator) return enumerator_value(s, decl, out);
-            if (d.kind == DeclKind::UsingDecl && d.target != 0 && s->p->decls.data[d.target].kind == DeclKind::Enumerator) {
-                return enumerator_value(s, d.target, out);
-            }
-            if (d.kind != DeclKind::Var || d.init == 0) return false;
-            DeclInfo* info = info_of(s, decl);
-            if (info->state & kInfoValueBusy) return false;
-            QualType type = sema_decl_type(s, decl);
-            if (type == 0 || !(qt_quals(canonical(s, type)) & kQualConst)) {
-                // constexpr makes it const too.
-                const DeclSyntax* syntax = syntax_or_null(s, decl);
-                bool is_constexpr = false;
-                for (u32 t = syntax != nullptr ? syntax->spec_first : 0; syntax != nullptr && t < syntax->spec_end; ++t) {
-                    if (kw_at(s, t) == Kw::constexpr_) is_constexpr = true;
-                }
-                if (!is_constexpr) return false;
-            }
-            info->state |= kInfoValueBusy;
-            u32 init = d.init;
-            const Node& in = s->p->nodes.data[init];
-            if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last) init = in.first;
-            Value v = {};
-            bool ok = eval(s, init, &v, depth + 1);
-            info = info_of(s, decl);
-            info->state = static_cast<u8>(info->state & ~kInfoValueBusy);
-            if (!ok) return false;
-            bool converted = false;
-            *out = convert_to(s, v, type, &converted);
-            return converted;
-        }
+        case NodeKind::Comma: return eval(e, n.last, out, depth + 1);
+        case NodeKind::Name: return eval_name(e, n, out, depth);
         case NodeKind::Sizeof:
         case NodeKind::Alignof: {
             u32 child = n.first;
-            if (child == 0) return false;
-            const Node& c = s->p->nodes.data[child];
-            QualType type = c.kind == NodeKind::Type ? read_type_id(s, c.tok, c.extra) : expression_type(s, child, depth + 1);
-            if (type == 0) return false;
+            if (child == 0) return fail(e, Why::Constant);
+            const Node c = s->p->nodes.data[child];
+            QualType type = c.kind == NodeKind::Type ? read_type_id(s, c.tok, c.extra, e->env) : expression_type(e, child, depth + 1);
+            if (type == 0) return fail(e, Why::Constant);
+            if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
             // sizeof of a reference is the size of what it refers to.
-            const Type& canon = canonical_type(s, type);
+            const Type canon = canonical_type(s, type);
             if (canon.kind == TypeKind::LValueRef || canon.kind == TypeKind::RValueRef) type = canon.a;
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
-            if (!sema_size_align(s, type, &size, &align, &why)) return false;
+            if (!sema_size_align(s, type, &size, &align, &why)) return fail(e, why == Why::None ? Why::Constant : why);
             *out = make_value(n.kind == NodeKind::Sizeof ? size : align, 64, true);
+            return true;
+        }
+        case NodeKind::SizeofPack: {
+            // sizeof...(Ts): the parameter is the token inside the parentheses.
+            u32 name_tok = n.tok + 3;
+            u32 decl = name_tok < s->p->toks.count && tok_is(s, n.tok + 1, Tok::Ellipsis) ? s->p->tok_ref.data[name_tok] : 0;
+            TArg arg = {};
+            if (decl == 0 || !is_template_param(s->p->decls.data[decl].kind) || !find_whole_binding(s, e->env.inst, decl, &arg) ||
+                arg.kind != ArgKind::Pack) {
+                return fail(e, Why::Dependent);
+            }
+            for (u32 i = 0; i < pack_count(arg); ++i) {
+                if (s->targs.data[pack_first(arg) + i].kind == ArgKind::Expansion) return fail(e, Why::Dependent);
+            }
+            *out = make_value(pack_count(arg), 64, true);
+            return true;
+        }
+        case NodeKind::Fold: return eval_fold(e, n, out, depth);
+        case NodeKind::TypeTrait: {
+            Why why = Why::None;
+            if (!eval_type_trait(s, node, e->env, out, &why)) return fail(e, why == Why::None ? Why::Trait : why);
             return true;
         }
         case NodeKind::NamedCast:
         case NodeKind::CStyleCast:
         case NodeKind::Construct: {
             u32 type_node = n.first;
-            if (type_node == 0 || s->p->nodes.data[type_node].kind != NodeKind::Type) return false;
-            u32 operand = s->p->nodes.data[type_node].next;
-            if (operand == 0) return false;
-            const Node& tn = s->p->nodes.data[type_node];
-            QualType type = read_type_id(s, tn.tok, tn.extra);
-            if (type == 0) return false;
+            if (type_node == 0 || s->p->nodes.data[type_node].kind != NodeKind::Type) return fail(e, Why::Constant);
+            const Node tn = s->p->nodes.data[type_node];
+            u32 operand = tn.next;
+            QualType type = read_type_id(s, tn.tok, tn.extra, e->env);
+            if (type == 0) return fail(e, Why::Constant);
+            if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
             Value v = {};
-            if (!eval(s, operand, &v, depth + 1)) return false;
+            if (operand == 0) {
+                // "T()": zero.
+                if (n.kind != NodeKind::Construct) return fail(e, Why::Constant);
+                v = int_value(0);
+            } else {
+                const Node on = s->p->nodes.data[operand];
+                if (on.next != 0) return fail(e, Why::Constant);
+                if (on.kind == NodeKind::InitList && on.first == 0) {
+                    v = int_value(0);
+                } else if (!eval(e, operand, &v, depth + 1)) {
+                    return false;
+                }
+            }
             bool ok = false;
             *out = convert_to(s, v, type, &ok);
-            return ok;
+            return ok || fail(e, Why::Constant);
         }
         case NodeKind::InitList: {
-            if (n.first != 0 && n.first == n.last) return eval(s, n.first, out, depth + 1);
-            return false;
+            if (n.first != 0 && n.first == n.last) return eval(e, n.first, out, depth + 1);
+            return fail(e, Why::Constant);
         }
-        default: return false;
+        case NodeKind::Call: return eval_call(e, n, out, depth);
+        case NodeKind::Requires: return fail(e, Why::Constraint);
+        default: return fail(e, Why::Constant);
     }
 }
 
-bool enumerator_value(Sema* s, u32 decl, Value* out) {
-    DeclInfo* info = info_of(s, decl);
+bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     const Parser* p = s->p;
     u32 parent = p->decls.data[decl].parent;
-    QualType under = parent != 0 && p->decls.data[parent].kind == DeclKind::Enum ? sema_decl_type(s, parent) : type_builtin(s, Builtin::Int);
-    if (!(info->state & kInfoValueDone)) {
-        if (info->state & kInfoValueBusy) return false;
+    bool in_enum = parent != 0 && p->decls.data[parent].kind == DeclKind::Enum;
+    QualType under = in_enum ? decl_type(s, parent, inst) : type_builtin(s, Builtin::Int);
+    if (under == 0 || is_unresolved(s, under)) {
+        *why = under != 0 ? unresolved_why(s, under) : Why::Syntax;
+        return false;
+    }
+    if (!(info_of(s, decl, inst)->state & kInfoValueDone)) {
+        if (info_of(s, decl, inst)->state & kInfoValueBusy) {
+            *why = Why::Cycle;
+            return false;
+        }
         // The enumerators of the enum, in order, up to this one.
-        Value previous = {};
+        u64 previous = 0;
         bool have_previous = false;
-        for (u32 one = parent != 0 ? p->decls.data[parent].first_child : decl; one != 0; one = p->decls.data[one].next) {
+        for (u32 one = in_enum ? p->decls.data[parent].first_child : decl; one != 0; one = p->decls.data[one].next) {
             if (p->decls.data[one].kind != DeclKind::Enumerator) continue;
-            DeclInfo* oi = info_of(s, one);
-            Value v = {};
-            if (oi->state & kInfoValueDone) {
-                v = make_value(oi->value, 64, false);
-            } else {
+            DeclInfo* oi = info_of(s, one, inst);
+            if (!(oi->state & kInfoValueDone)) {
+                if (oi->state & kInfoValueFailed) {
+                    *why = oi->why;
+                    return false;
+                }
                 oi->state |= kInfoValueBusy;
                 u32 init = p->decls.data[one].init;
                 bool ok = true;
+                u64 bits = 0;
+                Why reason = Why::None;
                 if (init != 0) {
-                    ok = eval(s, init, &v, 1);
-                    if (ok) v.bits = v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v));
+                    Eval e = {s, Env{inst, one}, Why::None, nullptr, 0};
+                    Value v = {};
+                    ok = eval(&e, init, &v, 1);
+                    reason = e.why;
+                    if (ok) bits = v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v));
                 } else if (have_previous) {
-                    v = make_value(previous.bits + 1, 64, false);
-                } else {
-                    v = make_value(0, 64, false);
+                    bits = previous + 1;
                 }
-                oi = info_of(s, one);
-                oi->state = static_cast<u8>(oi->state & ~kInfoValueBusy);
-                if (!ok) return false;
-                oi->value = v.bits;
+                oi = info_of(s, one, inst);
+                oi->state = static_cast<u16>(oi->state & ~kInfoValueBusy);
+                if (!ok) {
+                    oi->state |= kInfoValueFailed;
+                    oi->why = reason == Why::None ? Why::Constant : reason;
+                    *why = oi->why;
+                    return false;
+                }
+                oi->value = bits;
                 oi->state |= kInfoValueDone;
             }
-            previous = make_value(oi->value, 64, false);
+            previous = oi->value;
             have_previous = true;
             if (one == decl) break;
         }
-        info = info_of(s, decl);
-        if (!(info->state & kInfoValueDone)) return false;
+        if (!(info_of(s, decl, inst)->state & kInfoValueDone)) {
+            *why = Why::Constant;
+            return false;
+        }
     }
     bool ok = false;
-    Value v = make_value(info->value, 64, false);
+    Value v = make_value(info_of(s, decl, inst)->value, 64, false);
     *out = convert_to(s, v, under, &ok);
+    if (in_enum) out->type = type_enum(s, tag_key(s, parent), inst);
+    if (!ok) *why = Why::Constant;
     return ok;
+}
+
+bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
+    const Parser* p = s->p;
+    {
+        DeclInfo* info = info_of(s, decl, inst);
+        if (info->state & kInfoValueDone) {
+            *out = make_value(info->value, 64, false);
+            bool ok = false;
+            if (info->value_type != 0) {
+                Value typed = convert_to(s, *out, info->value_type, &ok);
+                if (ok) *out = typed;
+            }
+            return true;
+        }
+        if (info->state & kInfoValueFailed) {
+            *why = info->why;
+            return false;
+        }
+        if (info->state & kInfoValueBusy) {
+            *why = Why::Cycle;
+            return false;
+        }
+    }
+    Why reason = Why::None;
+    bool ok = false;
+    Value result = {};
+    QualType result_type = 0;
+    const Decl d = p->decls.data[decl];
+    if (d.init == 0) {
+        reason = Why::Constant;
+    } else {
+        QualType type = decl_type(s, decl, inst);
+        bool is_auto = type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto;
+        bool is_const = type != 0 && !is_unresolved(s, type) && (qt_quals(canonical(s, type)) & kQualConst) != 0;
+        if (!is_const) {
+            // constexpr makes it const too.
+            const DeclSyntax* syntax = syntax_or_null(s, decl);
+            for (u32 t = syntax != nullptr ? syntax->spec_first : 0; syntax != nullptr && t < syntax->spec_end; ++t) {
+                if (kw_at(s, t) == Kw::constexpr_) is_const = true;
+            }
+        }
+        if (type == 0 || (is_unresolved(s, type) && !is_auto)) {
+            reason = type != 0 ? unresolved_why(s, type) : Why::Syntax;
+        } else if (!is_const) {
+            reason = Why::Constant;
+        } else {
+            info_of(s, decl, inst)->state |= kInfoValueBusy;
+            u32 init = d.init;
+            const Node in = p->nodes.data[init];
+            if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last) init = in.first;
+            Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0};
+            Value v = {};
+            ok = eval(&e, init, &v, 1);
+            reason = e.why;
+            info_of(s, decl, inst)->state &= static_cast<u16>(~kInfoValueBusy);
+            if (ok) {
+                if (is_auto) {
+                    result = v;
+                    result_type = v.type;
+                } else {
+                    result = convert_to(s, v, type, &ok);
+                    result_type = type_of(s, type).canonical;
+                    if (!ok) reason = Why::Constant;
+                }
+            }
+        }
+    }
+    DeclInfo* info = info_of(s, decl, inst);
+    if (!ok) {
+        info->state |= kInfoValueFailed;
+        info->why = reason == Why::None ? Why::Constant : reason;
+        *why = info->why;
+        return false;
+    }
+    info->value = result.width == 64 || result.is_unsigned ? result.bits : static_cast<u64>(value_signed(result));
+    info->value_type = result_type;
+    info->state |= kInfoValueDone;
+    *out = result;
+    return true;
 }
 
 }  // namespace
 
-bool eval_node(Sema* s, u32 node, Value* out) { return eval(s, node, out, 0); }
+bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    if (eval(&e, node, out, 0)) return true;
+    *why = e.why == Why::None ? Why::Constant : e.why;
+    return false;
+}
+
+bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
+    switch (s->p->decls.data[decl].kind) {
+        case DeclKind::Enumerator: return enumerator_value(s, decl, inst, out, why);
+        case DeclKind::Var: return variable_value(s, decl, inst, out, why);
+        default:
+            *why = Why::Constant;
+            return false;
+    }
+}
 
 Value value_convert(const Sema* s, Value v, QualType to) {
     bool ok = false;

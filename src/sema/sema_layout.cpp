@@ -5,6 +5,10 @@
 // the fields and push everything after them back, #pragma pack and /Zp cap field alignment,
 // __declspec(align) sets a required alignment that pack cannot lower, and an empty class has
 // size 1 but contributes no size as a base.
+//
+// A class is laid out in an instance: its definition's tokens are read with the template
+// parameters around it standing for that instance's arguments, so one definition gives a
+// layout for each specialization that needs one.
 #include <cstring>
 
 #include "sema/sema_internal.h"
@@ -12,11 +16,6 @@
 namespace uc {
 
 namespace {
-
-struct BaseSpec {
-    u32 decl;  // the base's definition
-    bool is_virtual;
-};
 
 struct FieldInfo {
     u32 decl;         // a Field, or an anonymous member's Class
@@ -31,7 +30,7 @@ struct FieldInfo {
 };
 
 struct Facts {
-    BaseSpec bases[64];
+    const BaseSpec* bases;
     u32 base_count;
     bool polymorphic;
     bool new_slot;       // a virtual function that overrides nothing
@@ -43,13 +42,18 @@ bool fail(Why* out, Why why) {
     return false;
 }
 
+bool same_entity(Entity a, Entity b) { return a.decl == b.decl && a.inst == b.inst; }
+Entity entity_of(const BaseSpec& base) { return Entity{base.decl, base.inst}; }
+Entity entity_of(const BasePlace& base) { return Entity{base.decl, base.inst}; }
+
 // ---- bases ----------------------------------------------------------------------------------
 
-// The direct bases of class definition `def`, read from its base clause.
-bool read_bases(Sema* s, u32 def, BaseSpec* out, u32 cap, u32* count, Why* why) {
+// The direct bases of class definition `def` in `inst`, read from its base clause.
+bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why) {
     *count = 0;
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return fail(why, Why::Syntax);
+    Env env = {inst, def};
     u32 end = sx->spec_end;
     u32 t = sx->spec_first + 1;
     while (t < end && !tok_is(s, t, Tok::Colon)) {
@@ -82,15 +86,38 @@ bool read_bases(Sema* s, u32 def, BaseSpec* out, u32 cap, u32* count, Why* why) 
                 break;
             }
         }
-        QualType type = read_type_name_at(s, &t, end);
-        if (t < end && tok_is(s, t, Tok::Ellipsis)) return fail(why, Why::Dependent);
-        if (is_unresolved(s, type)) return fail(why, unresolved_why(s, type));
-        const Type& c = canonical_type(s, type);
-        if (c.kind != TypeKind::Record) return fail(why, Why::Syntax);
-        u32 base_def = tag_definition(s, c.a);
-        if (base_def == 0) return fail(why, Why::Incomplete);
-        if (*count >= cap) return fail(why, Why::Syntax);
-        out[(*count)++] = BaseSpec{base_def, is_virtual};
+        u32 name_first = t;
+        QualType type = read_type_name_at(s, &t, end, env);
+        u32 name_end = t;
+        u32 packs[8] = {};
+        u32 found = 0;
+        u32 elements = 1;
+        bool expands = t < end && tok_is(s, t, Tok::Ellipsis);
+        if (expands) {
+            // "Bases...": one base for each element of the pack.
+            ++t;
+            if (!find_packs(s, name_first, name_end, env, packs, 8, &found, &elements)) return fail(why, Why::Dependent);
+        }
+        for (u32 i = 0; i < elements; ++i) {
+            if (expands) {
+                pack_begin(s, packs, found, env, i);
+                u32 at = name_first;
+                type = read_type_name_at(s, &at, name_end, env);
+                pack_end(s, found);
+            }
+            if (is_unresolved(s, type)) return fail(why, unresolved_why(s, type));
+            const Type c = canonical_type(s, type);
+            if (c.kind != TypeKind::Record) return fail(why, Why::Substitution);
+            u32 base_def = 0;
+            u32 base_env = 0;
+            if (!class_pattern(s, c.a, c.d, &base_def, &base_env, why)) return false;
+            if (*count >= cap) return fail(why, Why::Syntax);
+            BaseSpec spec = {};
+            spec.decl = c.a;
+            spec.inst = c.d;
+            spec.is_virtual = is_virtual ? 1 : 0;
+            out[(*count)++] = spec;
+        }
         if (t < end && tok_is(s, t, Tok::Comma)) {
             ++t;
             continue;
@@ -102,15 +129,15 @@ bool read_bases(Sema* s, u32 def, BaseSpec* out, u32 cap, u32* count, Why* why) 
 
 // ---- virtual functions ----------------------------------------------------------------------
 
-bool same_signature(Sema* s, u32 a, u32 b, bool* unknown) {
-    QualType ta = sema_decl_type(s, a);
-    QualType tb = sema_decl_type(s, b);
+bool same_signature(Sema* s, Entity a, Entity b, bool* unknown) {
+    QualType ta = decl_type(s, a.decl, a.inst);
+    QualType tb = decl_type(s, b.decl, b.inst);
     if (ta == 0 || tb == 0) {
         *unknown = true;
         return false;
     }
-    const Type& fa = canonical_type(s, ta);
-    const Type& fb = canonical_type(s, tb);
+    const Type fa = canonical_type(s, ta);
+    const Type fb = canonical_type(s, tb);
     if (fa.kind != TypeKind::Function || fb.kind != TypeKind::Function) {
         if (fa.kind == TypeKind::Unresolved || fb.kind == TypeKind::Unresolved) *unknown = true;
         return false;
@@ -123,40 +150,46 @@ bool same_signature(Sema* s, u32 a, u32 b, bool* unknown) {
         if (pa == pb) continue;
         if (!is_unresolved(s, pa) || !is_unresolved(s, pb)) return false;
         if (!same_type_as_written(s, pa, pb, 0)) {
-            // Two spellings of types not instantiated yet may still be the same type.
+            // Two spellings of types that are not known may still be the same type.
             *unknown = true;
             return false;
         }
     }
     // A conversion function converts to its return type, which is part of its name.
-    if (s->p->decls.data[a].name == kNameConversion && fa.a != fb.a && !same_type_as_written(s, fa.a, fb.a, 0)) return false;
+    if (s->p->decls.data[a.decl].name == kNameConversion && fa.a != fb.a && !same_type_as_written(s, fa.a, fb.a, 0)) return false;
     return true;
 }
 
-u8 method_facts(Sema* s, u32 fn, bool* unknown);
+u8 method_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 
-// Adds to `out` the methods of the bases of `cls` that `fn` overrides: on each path up, the
-// first class that declares a matching virtual function.
-void find_overridden(Sema* s, u32 cls, u32 fn, Array<u32>* out, bool* unknown, u32 depth) {
+// Adds to `out` the methods of the bases of class definition `cls` (in `inst`) that `fn`
+// overrides: on each path up, the first class that declares a matching virtual function.
+void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth) {
     if (depth > 64) return;
-    BaseSpec bases[64];  // plain-data-ok: read_bases fills `count`
+    const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;
-    if (!read_bases(s, cls, bases, 64, &count, &why)) {
+    if (!class_bases(s, cls, inst, &bases, &count, &why)) {
         *unknown = true;
         return;
     }
     const Parser* p = s->p;
-    u32 name = p->decls.data[fn].name;
+    u32 name = p->decls.data[fn.decl].name;
     for (u32 i = 0; i < count; ++i) {
-        u32 base = bases[i].decl;
+        u32 base = 0;
+        u32 base_inst = 0;
+        if (!class_pattern(s, bases[i].decl, bases[i].inst, &base, &base_inst, &why)) {
+            *unknown = true;
+            continue;
+        }
         bool found = false;
         for (u32 m = p->decls.data[base].first_child; m != 0; m = p->decls.data[m].next) {
             const Decl& md = p->decls.data[m];
             if (md.kind != DeclKind::Function || md.name != name || (md.flags & kDeclFriend)) continue;
-            if (name == kNameDestructor || same_signature(s, fn, m, unknown)) {
-                if (method_facts(s, m, unknown) & kFactVirtual) {
-                    out->push(m);
+            Entity method = {m, base_inst};
+            if (name == kNameDestructor || same_signature(s, fn, method, unknown)) {
+                if (method_facts(s, m, base_inst, unknown) & kFactVirtual) {
+                    out->push(method);
                     found = true;
                 }
             }
@@ -170,36 +203,42 @@ void find_overridden(Sema* s, u32 cls, u32 fn, Array<u32>* out, bool* unknown, u
                 }
                 if (declared) continue;
             }
-            find_overridden(s, base, fn, out, unknown, depth + 1);
+            find_overridden(s, base, base_inst, fn, out, unknown, depth + 1);
         }
     }
 }
 
-u8 method_facts(Sema* s, u32 fn, bool* unknown) {
-    DeclInfo* info = info_of(s, fn);
-    if (info->state & kInfoVirtualDone) return info->facts & (kFactVirtual | kFactOverrides);
+u8 method_facts(Sema* s, u32 fn, u32 inst, bool* unknown) {
+    {
+        DeclInfo* info = info_of(s, fn, inst);
+        if (info->state & kInfoVirtualDone) {
+            if (info->facts & kFactOverrideUnknown) *unknown = true;
+            return info->facts & (kFactVirtual | kFactOverrides);
+        }
+    }
     const Parser* p = s->p;
-    const Decl& d = p->decls.data[fn];
+    const Decl d = p->decls.data[fn];
     u8 facts = 0;
     const DeclSyntax* sx = syntax_or_null(s, fn);
     u32 extra = sx != nullptr ? sx->extra : 0;
     bool is_method = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class && !(d.flags & kDeclFriend);
+    bool unsure = false;
     if (is_method && ((extra & kSyntaxOverride) || ((extra & kSyntaxFinal) && !(extra & kSyntaxVirtual)))) {
         // "override", or "final" without "virtual": it overrides something, or the program is wrong.
         facts = kFactVirtual | kFactOverrides;
     } else if (is_method && !(extra & kSyntaxStatic) && d.name != kNameConstructor) {
         if (extra & kSyntaxVirtual) facts |= kFactVirtual;
         Temp temp = temp_begin(&s->scratch);
-        Array<u32> overridden = {};
+        Array<Entity> overridden = {};
         overridden.init(&s->scratch);
-        bool unsure = false;
-        find_overridden(s, d.parent, fn, &overridden, &unsure, 0);
+        Entity self = {fn, inst};
+        find_overridden(s, d.parent, inst, self, &overridden, &unsure, 0);
         if (overridden.count != 0) facts |= kFactVirtual | kFactOverrides;
         temp_end(temp);
         if (unsure) *unknown = true;
     }
-    info = info_of(s, fn);
-    info->facts = static_cast<u8>(info->facts | facts);
+    DeclInfo* info = info_of(s, fn, inst);
+    info->facts = static_cast<u8>(info->facts | facts | (unsure ? kFactOverrideUnknown : 0));
     info->state |= kInfoVirtualDone;
     return facts;
 }
@@ -224,11 +263,12 @@ u32 pack_at(const Sema* s, u32 tok) {
 // The alignment a field's type requires (a typedef or class with an alignment attribute), or 0.
 u32 required_by_type(Sema* s, QualType t) {
     for (u32 steps = 0; t != 0 && steps < 64; ++steps) {
-        const Type& ty = type_of(s, t);
+        const Type ty = type_of(s, t);
         switch (ty.kind) {
             case TypeKind::Typedef: {
                 // An alignment attribute on a typedef sets the alignment, lower or higher.
-                u32 own = info_of(s, ty.a)->align;
+                if (info_of(s, ty.a, ty.d)->facts & kFactAlignUnknown) return ~0u;
+                u32 own = info_of(s, ty.a, ty.d)->align;
                 if (own != 0) return own;
                 t = ty.b;
                 break;
@@ -236,12 +276,10 @@ u32 required_by_type(Sema* s, QualType t) {
             case TypeKind::Written: t = ty.a; break;
             case TypeKind::Array: t = ty.a; break;
             case TypeKind::Record: {
-                u32 def = tag_definition(s, ty.a);
-                if (def == 0) return 0;
                 Why why = Why::None;
-                const RecordLayout* layout = sema_layout(s, def, &why);
+                const RecordLayout* layout = layout_of(s, ty.a, ty.d, &why);
                 // AlignedAttr on the class: its declared alignment.
-                if (layout != nullptr && info_of(s, def)->align != 0) return layout->align;
+                if (layout != nullptr && info_of(s, layout->decl, layout->inst)->align != 0) return layout->align;
                 return 0;
             }
             default: return 0;
@@ -251,10 +289,10 @@ u32 required_by_type(Sema* s, QualType t) {
 }
 
 const RecordLayout* record_of(Sema* s, QualType t, Why* why) {
-    const Type* c = &canonical_type(s, t);
-    while (c->kind == TypeKind::Array) c = &canonical_type(s, c->a);
-    if (c->kind != TypeKind::Record) return nullptr;
-    return sema_layout(s, c->a, why);
+    Type c = canonical_type(s, t);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record) return nullptr;
+    return layout_of(s, c.a, c.d, why);
 }
 
 bool is_bitfield(const Sema* s, u32 field) {
@@ -274,8 +312,8 @@ struct Builder {
     u64 vbptr_offset;
     u64 pointer_size;
     u64 pointer_align;
-    u32 primary_base;
-    u32 shared_vbptr_base;
+    Entity primary_base;
+    Entity shared_vbptr_base;
     u32 remaining_bits;
     bool is_union;
     bool last_nonzero_bitfield;
@@ -324,19 +362,19 @@ Element field_element(Builder* b, const FieldInfo& f) {
     return e;
 }
 
-void place_base(Builder* b, u32 decl, const RecordLayout* layout, const RecordLayout** previous) {
+void place_base(Builder* b, Entity base, const RecordLayout* layout, const RecordLayout** previous) {
     if (*previous != nullptr && ((*previous)->flags & kLayoutEndsWithZeroSized) && (layout->flags & kLayoutLeadsWithZeroSized)) ++b->size;
     Element e = base_element(b, layout);
     u64 offset = b->size = align_to(b->size, e.align);
-    b->places[b->place_count++] = BasePlace{decl, static_cast<u32>(offset), 0, 0, 0};
+    b->places[b->place_count++] = BasePlace{base.decl, base.inst, static_cast<u32>(offset), 0, 0, 0};
     b->size += layout->nv_size;
     b->data_size = b->size;
     *previous = layout;
 }
 
-u64 base_offset(const Builder* b, u32 decl) {
+u64 base_offset(const Builder* b, Entity base) {
     for (u32 i = 0; i < b->place_count; ++i) {
-        if (b->places[i].decl == decl && !b->places[i].is_virtual) return b->places[i].offset;
+        if (same_entity(entity_of(b->places[i]), base) && !b->places[i].is_virtual) return b->places[i].offset;
     }
     return 0;
 }
@@ -394,18 +432,21 @@ void layout_field(Builder* b, const FieldInfo& f, u32 index) {
     b->size = max_of<u64>(b->size, offset + e.size);
 }
 
-// Whether a virtual base (or one of its non-virtual bases) is among `marked`.
-bool requires_vtordisp(Sema* s, u32 base, const Array<u32>& marked, u32 depth) {
-    for (u32 m : marked) {
-        if (m == base) return true;
-    }
-    if (depth > 64) return false;
-    BaseSpec bases[64];  // plain-data-ok: read_bases fills `count`
-    u32 count = 0;
+// Whether a virtual base (or one of its non-virtual bases) is among `marked`, which holds
+// class definitions with the instance their members are in.
+bool requires_vtordisp(Sema* s, Entity base, const Array<Entity>& marked, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
     Why why = Why::None;
-    if (!read_bases(s, base, bases, 64, &count, &why)) return false;
+    if (depth > 64 || !class_pattern(s, base.decl, base.inst, &def, &env, &why)) return false;
+    for (Entity m : marked) {
+        if (m.decl == def && m.inst == env) return true;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
     for (u32 i = 0; i < count; ++i) {
-        if (!bases[i].is_virtual && requires_vtordisp(s, bases[i].decl, marked, depth + 1)) return true;
+        if (!bases[i].is_virtual && requires_vtordisp(s, entity_of(bases[i]), marked, depth + 1)) return true;
     }
     return false;
 }
@@ -455,8 +496,7 @@ u32 leading_attributes(const Sema* s, u32 key) {
     return t;
 }
 
-// Inside an explicit specialization of a class template: clang names it with the template's
-// arguments, which this stage does not print.
+// Inside an explicit specialization of a class template.
 bool in_specialization(const Sema* s, u32 decl) {
     const Parser* p = s->p;
     for (u32 sc = p->decls.data[decl].scope; sc > 1; sc = p->scopes.data[sc].parent) {
@@ -466,34 +506,43 @@ bool in_specialization(const Sema* s, u32 decl) {
     return false;
 }
 
-bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
+bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* why) {
     const Parser* p = s->p;
-    const Decl& d = p->decls.data[def];
-    if (decl_is_dependent(s, def)) return fail(why, (d.flags & kDeclTemplated) ? Why::Template : Why::Dependent);
-    if ((d.flags & kDeclSpecialization) || in_specialization(s, def)) return fail(why, Why::Template);
+    const Decl d = p->decls.data[def];
+    if (inst == 0) {
+        if (decl_is_dependent(s, def)) return fail(why, (d.flags & kDeclTemplated) ? Why::Template : Why::Dependent);
+        // An explicit specialization and what is inside it are laid out as that instance.
+        if ((d.flags & kDeclSpecialization) || in_specialization(s, def)) return fail(why, Why::Template);
+    }
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return fail(why, Why::Syntax);
+    if (s->depth > 100) return fail(why, Why::Cycle);
+    ++s->depth;
 
     Temp temp = temp_begin(&s->scratch);
     bool ok = true;
     Facts* facts = push_struct_zero<Facts>(&s->scratch);
     // ---- what the class is made of ----
-    if (!read_bases(s, def, facts->bases, 64, &facts->base_count, why)) ok = false;
+    if (!class_bases(s, def, inst, &facts->bases, &facts->base_count, why)) ok = false;
+    if (ok && facts->base_count > 64) ok = fail(why, Why::Syntax);
     const RecordLayout* base_layouts[64] = {};
     for (u32 i = 0; ok && i < facts->base_count; ++i) {
-        base_layouts[i] = sema_layout(s, facts->bases[i].decl, why);
+        base_layouts[i] = layout_of(s, facts->bases[i].decl, facts->bases[i].inst, why);
         if (base_layouts[i] == nullptr) ok = false;
         if (ok && (base_layouts[i]->flags & kLayoutPolymorphic)) facts->polymorphic = true;
     }
+    if (!ok && s->options.trace != nullptr) trace_not_laid_out(s, def, inst, 0, *why);
+    u32 culprit = 0;
     Array<FieldInfo> fields = {};
     fields.init(&s->scratch);
     bool unknown_override = false;
     for (u32 c = d.first_child; ok && c != 0; c = p->decls.data[c].next) {
-        const Decl& member = p->decls.data[c];
+        const Decl member = p->decls.data[c];
+        culprit = c;
         if (member.kind == DeclKind::Field || (member.kind == DeclKind::Class && member.reserved == kClassAnonymousMember)) {
             FieldInfo f = {};
             f.decl = c;
-            f.type = member.kind == DeclKind::Field ? sema_decl_type(s, c) : type_record(s, tag_key(s, c));
+            f.type = member.kind == DeclKind::Field ? decl_type(s, c, inst) : type_record(s, tag_key(s, c), inst);
             if (f.type == 0) {
                 ok = fail(why, Why::Syntax);
                 break;
@@ -502,7 +551,11 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
                 ok = fail(why, unresolved_why(s, f.type));
                 break;
             }
-            if (member.kind == DeclKind::Field && (info_of(s, c)->facts & kFactNoUniqueAddress)) {
+            if (member.kind == DeclKind::Field && (info_of(s, c, inst)->facts & kFactAlignUnknown)) {
+                ok = fail(why, info_of(s, c, inst)->why);
+                break;
+            }
+            if (member.kind == DeclKind::Field && (info_of(s, c, inst)->facts & kFactNoUniqueAddress)) {
                 ok = fail(why, Why::NoUniqueAddress);
                 break;
             }
@@ -510,14 +563,19 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
                 ok = false;
                 break;
             }
-            if (member.kind == DeclKind::Field) f.own_align = info_of(s, c)->align;
+            if (member.kind == DeclKind::Field) f.own_align = info_of(s, c, inst)->align;
             f.type_required = required_by_type(s, f.type);
+            if (f.type_required == ~0u) {
+                ok = fail(why, Why::Constant);
+                break;
+            }
             f.record = record_of(s, f.type, why);
             f.is_bitfield = member.kind == DeclKind::Field && is_bitfield(s, c);
             if (f.is_bitfield) {
                 Value v = {};
-                if (!eval_node(s, syntax_or_null(s, c)->extra, &v)) {
-                    ok = fail(why, Why::Constant);
+                Why reason = Why::None;
+                if (!eval_node(s, syntax_or_null(s, c)->extra, Env{inst, c}, &v, &reason)) {
+                    ok = fail(why, reason);
                     break;
                 }
                 f.width = static_cast<u32>(v.bits);
@@ -525,34 +583,52 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
             fields.push(f);
         } else if (member.kind == DeclKind::Function && !(member.flags & kDeclFriend)) {
             if (member.name == kNameConstructor || member.name == kNameDestructor) facts->user_ctor_dtor = true;
-            u8 m = method_facts(s, c, &unknown_override);
+            u8 m = method_facts(s, c, inst, &unknown_override);
             if (m & kFactVirtual) facts->polymorphic = true;
             if ((m & kFactVirtual) && !(m & kFactOverrides)) facts->new_slot = true;
         } else if (member.kind == DeclKind::FunctionTemplate && (member.name == kNameConstructor || member.name == kNameDestructor)) {
             facts->user_ctor_dtor = true;
         }
     }
-    if (ok && unknown_override) ok = fail(why, Why::Override);
+    if (ok && unknown_override) {
+        culprit = 0;
+        ok = fail(why, Why::Override);
+    }
     if (!ok) {
+        if (s->options.trace != nullptr && (culprit != 0 || *why == Why::Override)) trace_not_laid_out(s, def, inst, culprit, *why);
         temp_end(temp);
+        --s->depth;
+        return false;
+    }
+
+    // The class's own alignment: if it is written and cannot be evaluated, there is no layout.
+    Env env = {inst, def};
+    Why align_why = Why::None;
+    u32 own_align = read_align_attributes(s, sx->spec_first, sx->spec_end, env, nullptr, &align_why);
+    own_align = max_of(own_align, read_align_attributes(s, leading_attributes(s, sx->spec_first), sx->spec_first, env, nullptr, &align_why));
+    if (align_why != Why::None) {
+        if (s->options.trace != nullptr) trace_not_laid_out(s, def, inst, 0, align_why);
+        *why = align_why;
+        temp_end(temp);
+        --s->depth;
         return false;
     }
 
     // ---- the virtual bases, in clang's order ----
-    Array<u32> vbases = {};
+    Array<Entity> vbases = {};
     vbases.init(&s->scratch);
     for (u32 i = 0; i < facts->base_count; ++i) {
         const RecordLayout* bl = base_layouts[i];
         for (u32 v = 0; v < bl->vbase_count; ++v) {
-            u32 vb = s->bases.data[bl->first_base + bl->base_count - bl->vbase_count + v].decl;
+            Entity vb = entity_of(s->bases.data[bl->first_base + bl->base_count - bl->vbase_count + v]);
             bool seen = false;
-            for (u32 x : vbases) seen = seen || x == vb;
+            for (Entity x : vbases) seen = seen || same_entity(x, vb);
             if (!seen) vbases.push(vb);
         }
         if (facts->bases[i].is_virtual) {
             bool seen = false;
-            for (u32 x : vbases) seen = seen || x == facts->bases[i].decl;
-            if (!seen) vbases.push(facts->bases[i].decl);
+            for (Entity x : vbases) seen = seen || same_entity(x, entity_of(facts->bases[i]));
+            if (!seen) vbases.push(entity_of(facts->bases[i]));
         }
     }
 
@@ -580,46 +656,46 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
             b.has_vbptr = true;
             continue;
         }
-        if (b.shared_vbptr_base == 0 && (bl->flags & kLayoutVbptr)) {
-            b.shared_vbptr_base = facts->bases[i].decl;
+        if (b.shared_vbptr_base.decl == 0 && (bl->flags & kLayoutVbptr)) {
+            b.shared_vbptr_base = entity_of(facts->bases[i]);
             b.has_vbptr = true;
         }
-        bool extendable = (bl->flags & kLayoutOwnVfptr) || bl->primary_base != 0;
+        bool extendable = (bl->flags & kLayoutOwnVfptr) || bl->primary_base.decl != 0;
         if (!extendable) continue;
-        if (b.primary_base == 0) {
-            b.primary_base = facts->bases[i].decl;
+        if (b.primary_base.decl == 0) {
+            b.primary_base = entity_of(facts->bases[i]);
             b.leads_zero = (bl->flags & kLayoutLeadsWithZeroSized) != 0;
         }
-        place_base(&b, facts->bases[i].decl, bl, &previous);
+        place_base(&b, entity_of(facts->bases[i]), bl, &previous);
     }
     if (facts->polymorphic) {
         if (!polymorphic_base) {
             b.has_own_vfptr = true;
-        } else if (b.primary_base == 0 && facts->new_slot) {
+        } else if (b.primary_base.decl == 0 && facts->new_slot) {
             b.has_own_vfptr = true;
         }
     }
-    bool check_leading = b.primary_base == 0;
+    bool check_leading = b.primary_base.decl == 0;
     for (u32 i = 0; i < facts->base_count; ++i) {
         if (facts->bases[i].is_virtual) continue;
         const RecordLayout* bl = base_layouts[i];
-        bool extendable = (bl->flags & kLayoutOwnVfptr) || bl->primary_base != 0;
+        bool extendable = (bl->flags & kLayoutOwnVfptr) || bl->primary_base.decl != 0;
         if (extendable) {
-            b.vbptr_offset = base_offset(&b, facts->bases[i].decl) + bl->nv_size;
+            b.vbptr_offset = base_offset(&b, entity_of(facts->bases[i])) + bl->nv_size;
             continue;
         }
         if (check_leading) {
             check_leading = false;
             b.leads_zero = (bl->flags & kLayoutLeadsWithZeroSized) != 0;
         }
-        place_base(&b, facts->bases[i].decl, bl, &previous);
-        b.vbptr_offset = base_offset(&b, facts->bases[i].decl) + bl->nv_size;
+        place_base(&b, entity_of(facts->bases[i]), bl, &previous);
+        b.vbptr_offset = base_offset(&b, entity_of(facts->bases[i])) + bl->nv_size;
     }
     if (!b.has_vbptr) {
         b.vbptr_offset = ~0ull;
-    } else if (b.shared_vbptr_base != 0) {
+    } else if (b.shared_vbptr_base.decl != 0) {
         Why w = Why::None;
-        const RecordLayout* shared = sema_layout(s, b.shared_vbptr_base, &w);
+        const RecordLayout* shared = layout_of(s, b.shared_vbptr_base.decl, b.shared_vbptr_base.inst, &w);
         b.vbptr_offset = base_offset(&b, b.shared_vbptr_base) + shared->vbptr_offset;
     }
 
@@ -627,7 +703,7 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
     for (u32 i = 0; i < fields.count; ++i) layout_field(&b, fields.data[i], i);
 
     // injectVBPtr
-    if (b.has_vbptr && b.shared_vbptr_base == 0) {
+    if (b.has_vbptr && b.shared_vbptr_base.decl == 0) {
         u64 site = b.vbptr_offset;
         b.vbptr_offset = align_to(b.vbptr_offset, b.pointer_align);
         u64 field_start = b.vbptr_offset + b.pointer_size;
@@ -646,14 +722,12 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
         for (u32 i = 0; i < b.field_count; ++i) b.field_offsets[i] += shift * 8;
         for (u32 i = 0; i < b.place_count; ++i) b.places[i].offset += static_cast<u32>(shift);
     }
-    if (b.has_own_vfptr || (b.has_vbptr && b.shared_vbptr_base == 0)) b.alignment = max_of(b.alignment, b.pointer_align);
+    if (b.has_own_vfptr || (b.has_vbptr && b.shared_vbptr_base.decl == 0)) b.alignment = max_of(b.alignment, b.pointer_align);
     u64 rounding = b.alignment;
     if (b.max_field_align != 0) rounding = min_of(rounding, b.max_field_align);
     b.size = align_to(b.size, rounding);
     b.nv_size = b.size;
-    u32 own_align = read_align_attributes(s, sx->spec_first, sx->spec_end, nullptr);
-    own_align = max_of(own_align, read_align_attributes(s, leading_attributes(s, sx->spec_first), sx->spec_first, nullptr));
-    info_of(s, def)->align = own_align;
+    info_of(s, def, inst)->align = own_align;
     b.required_align = max_of<u64>(b.required_align, own_align);
 
     // layoutVirtualBases
@@ -662,26 +736,28 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
         u64 vtordisp_size = 4;
         u64 vtordisp_align = vtordisp_size;
         if (b.max_field_align != 0) vtordisp_align = min_of(vtordisp_align, b.max_field_align);
-        for (u32 vb : vbases) {
+        for (Entity vb : vbases) {
             Why w = Why::None;
-            const RecordLayout* bl = sema_layout(s, vb, &w);
+            const RecordLayout* bl = layout_of(s, vb.decl, vb.inst, &w);
             b.required_align = max_of<u64>(b.required_align, bl->required_align);
         }
         vtordisp_align = max_of(vtordisp_align, b.required_align);
         // computeVtorDispSet
-        Array<u32> with_vtordisp = {};
+        Array<Entity> with_vtordisp = {};
         with_vtordisp.init(&s->scratch);
         for (u32 i = 0; i < facts->base_count; ++i) {
             const RecordLayout* bl = base_layouts[i];
             for (u32 v = 0; v < bl->vbase_count; ++v) {
                 const BasePlace& place = s->bases.data[bl->first_base + bl->base_count - bl->vbase_count + v];
-                if (place.vtordisp) with_vtordisp.push(place.decl);
+                if (place.vtordisp) with_vtordisp.push(entity_of(place));
             }
         }
         if (facts->user_ctor_dtor) {
-            Array<u32> marked = {};
+            // The classes whose virtual functions this class overrides: definitions, with the
+            // instance their members are in.
+            Array<Entity> marked = {};
             marked.init(&s->scratch);
-            Array<u32> work = {};
+            Array<Entity> work = {};
             work.init(&s->scratch);
             for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
                 const Decl& member = p->decls.data[c];
@@ -689,40 +765,40 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
                 const DeclSyntax* msx = syntax_or_null(s, c);
                 if (msx != nullptr && (msx->extra & kSyntaxPure)) continue;
                 bool unknown = false;
-                if (method_facts(s, c, &unknown) & kFactVirtual) work.push(c);
+                if (method_facts(s, c, inst, &unknown) & kFactVirtual) work.push(Entity{c, inst});
             }
             for (u32 guard = 0; work.count != 0 && guard < 100000; ++guard) {
-                u32 md = work.pop();
-                Array<u32> overridden = {};
+                Entity md = work.pop();
+                Array<Entity> overridden = {};
                 overridden.init(&s->scratch);
                 bool unknown = false;
-                u32 parent = p->decls.data[md].parent;
-                find_overridden(s, parent, md, &overridden, &unknown, 0);
+                u32 parent = p->decls.data[md.decl].parent;
+                find_overridden(s, parent, md.inst, md, &overridden, &unknown, 0);
                 if (overridden.count == 0) {
-                    marked.push(parent);
+                    marked.push(Entity{parent, md.inst});
                 } else {
-                    for (u32 o : overridden) work.push(o);
+                    for (Entity o : overridden) work.push(o);
                 }
             }
-            for (u32 vb : vbases) {
+            for (Entity vb : vbases) {
                 bool already = false;
-                for (u32 x : with_vtordisp) already = already || x == vb;
+                for (Entity x : with_vtordisp) already = already || same_entity(x, vb);
                 if (!already && requires_vtordisp(s, vb, marked, 0)) with_vtordisp.push(vb);
             }
         }
         const RecordLayout* prev = nullptr;
-        for (u32 vb : vbases) {
+        for (Entity vb : vbases) {
             Why w = Why::None;
-            const RecordLayout* bl = sema_layout(s, vb, &w);
+            const RecordLayout* bl = layout_of(s, vb.decl, vb.inst, &w);
             bool vtordisp = false;
-            for (u32 x : with_vtordisp) vtordisp = vtordisp || x == vb;
+            for (Entity x : with_vtordisp) vtordisp = vtordisp || same_entity(x, vb);
             if ((prev != nullptr && (prev->flags & kLayoutEndsWithZeroSized) && (bl->flags & kLayoutLeadsWithZeroSized)) || vtordisp) {
                 b.size = align_to(b.size, vtordisp_align) + vtordisp_size;
                 b.alignment = max_of(vtordisp_align, b.alignment);
             }
             Element e = base_element(&b, bl);
             u64 offset = align_to(b.size, e.align);
-            b.places[b.place_count++] = BasePlace{vb, static_cast<u32>(offset), 1, static_cast<u8>(vtordisp ? 1 : 0), 0};
+            b.places[b.place_count++] = BasePlace{vb.decl, vb.inst, static_cast<u32>(offset), 1, static_cast<u8>(vtordisp ? 1 : 0), 0};
             b.size = offset + bl->nv_size;
             prev = bl;
         }
@@ -753,6 +829,8 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
     }
     *out = {};
     out->decl = def;
+    out->inst = inst;
+    out->name_decl = name_decl;
     out->size = static_cast<u32>(b.size);
     out->align = static_cast<u32>(b.alignment);
     out->nv_size = static_cast<u32>(b.nv_size);
@@ -782,7 +860,7 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
     for (u32 i = 0; i < facts->base_count; ++i) {
         if (facts->bases[i].is_virtual) continue;
         for (u32 j = 0; j < nv_places; ++j) {
-            if (b.places[j].decl == facts->bases[i].decl) {
+            if (same_entity(entity_of(b.places[j]), entity_of(facts->bases[i]))) {
                 s->bases.push(b.places[j]);
                 break;
             }
@@ -792,18 +870,68 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
     out->base_count = s->bases.count - out->first_base;
     out->vbase_count = b.place_count - nv_places;
     temp_end(temp);
+    --s->depth;
     return true;
 }
 
 }  // namespace
 
-const RecordLayout* sema_layout(Sema* s, u32 class_decl, Why* why) {
-    u32 def = tag_definition(s, class_decl);
-    if (def == 0) {
-        *why = Why::Incomplete;
-        return nullptr;
+bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, Why* why) {
+    {
+        DeclInfo* info = info_of(s, def, inst);
+        if (info->state & kInfoBasesDone) {
+            *out = s->base_specs.data + info->first_base;
+            *count = info->base_count;
+            *why = info->base_why;
+            return info->base_why == Why::None;
+        }
+        if (info->state & kInfoBasesBusy) {
+            *why = Why::Cycle;
+            return false;
+        }
+        info->state |= kInfoBasesBusy;
     }
-    DeclInfo* info = info_of(s, def);
+    BaseSpec list[64];  // plain-data-ok: read_bases fills `n`
+    u32 n = 0;
+    Why reason = Why::None;
+    bool ok = read_bases(s, def, inst, list, 64, &n, &reason);
+    DeclInfo* info = info_of(s, def, inst);
+    info->first_base = s->base_specs.count;
+    info->base_count = ok ? n : 0;
+    if (ok && n != 0) s->base_specs.append(list, n);
+    info->base_why = ok ? Why::None : (reason == Why::None ? Why::Syntax : reason);
+    info->state = static_cast<u16>((info->state & ~kInfoBasesBusy) | kInfoBasesDone);
+    *out = s->base_specs.data + info->first_base;
+    *count = info->base_count;
+    *why = info->base_why;
+    return ok;
+}
+
+bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth) {
+    if (base.decl == derived.decl && base.inst == derived.inst) {
+        *result = true;
+        return true;
+    }
+    *result = false;
+    if (depth > 64) return fail(why, Why::Cycle);
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, why)) return false;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (!is_base_of(s, base, Entity{bases[i].decl, bases[i].inst}, result, why, depth + 1)) return false;
+        if (*result) return true;
+    }
+    return true;
+}
+
+const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, class_decl, inst, &def, &env, why)) return nullptr;
+    DeclInfo* info = info_of(s, def, env);
     if (info->state & kInfoLayoutDone) {
         *why = info->why;
         return info->layout != 0 ? &s->layouts.data[info->layout - 1] : nullptr;
@@ -815,9 +943,9 @@ const RecordLayout* sema_layout(Sema* s, u32 class_decl, Why* why) {
     info->state |= kInfoLayoutBusy;
     RecordLayout layout = {};
     Why reason = Why::None;
-    bool ok = build(s, def, &layout, &reason);
-    info = info_of(s, def);
-    info->state = static_cast<u8>((info->state & ~kInfoLayoutBusy) | kInfoLayoutDone);
+    bool ok = build(s, def, env, class_decl, &layout, &reason);
+    info = info_of(s, def, env);
+    info->state = static_cast<u16>((info->state & ~kInfoLayoutBusy) | kInfoLayoutDone);
     if (!ok) {
         info->why = reason == Why::None ? Why::Syntax : reason;
         *why = info->why;
@@ -826,6 +954,35 @@ const RecordLayout* sema_layout(Sema* s, u32 class_decl, Why* why) {
     info->layout = s->layouts.push(layout) + 1;
     info->why = Why::None;
     return &s->layouts.data[info->layout - 1];
+}
+
+const RecordLayout* sema_layout(Sema* s, u32 class_decl, Why* why) {
+    const Decl& d = s->p->decls.data[class_decl];
+    if (is_explicit_specialization(s, class_decl)) {
+        // An explicit specialization: the instance its arguments name.
+        u32 inst = specialization_inst(s, class_decl);
+        if (inst == 0) {
+            *why = Why::Template;
+            return nullptr;
+        }
+        return layout_of(s, s->p->decls.data[s->insts.data[inst].tmpl].target, inst, why);
+    }
+    bool outside = false;
+    u32 inst = owner_inst(s, class_decl, 0, &outside);
+    if (outside) {
+        *why = (d.flags & kDeclTemplated) ? Why::Template : Why::Dependent;
+        return nullptr;
+    }
+    return layout_of(s, tag_key(s, class_decl), inst, why);
+}
+
+const RecordLayout* sema_type_layout(Sema* s, QualType record, Why* why) {
+    const Type c = canonical_type(s, record);
+    if (c.kind != TypeKind::Record) {
+        *why = is_unresolved(s, record) ? unresolved_why(s, record) : Why::Syntax;
+        return nullptr;
+    }
+    return layout_of(s, c.a, c.d, why);
 }
 
 }  // namespace uc

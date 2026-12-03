@@ -1,4 +1,4 @@
-// Semantic analysis, first stage: types.
+// Semantic analysis: types, constants, record layouts, and the instantiation of class templates.
 //
 // Reads what the parser built (parse.h) and gives each declaration its type: the decl-specifiers
 // and declarator are read again from the tokens, with the names in them taken from what the
@@ -6,9 +6,11 @@
 // types come constant expressions (array bounds, enumerator values, bit-field widths) and the
 // layout of records, which follows the Microsoft ABI as clang-cl does.
 //
-// Templates are not instantiated yet: a type that names a template specialization, or that
-// depends on a template parameter, is Unresolved, and so is anything this stage does not
-// understand. A record whose layout needs an Unresolved type is not laid out, and says why.
+// A template is instantiated by reading the same tokens again with its parameters bound: an
+// Inst is a template with its arguments, and every declaration inside the template is then a
+// pair (declaration, instance). Nothing is copied or substituted ahead of time. What depends on
+// a parameter that has no argument yet, and what this stage does not understand, is Unresolved;
+// a record whose layout needs an Unresolved type is not laid out, and says why.
 // See docs/frontend.md.
 #pragma once
 
@@ -33,13 +35,20 @@ enum class TypeKind : u8 {
     MemberPointer,  // a: the pointee, b: the class (a Record QualType)
     Array,          // a: the element, b: the bound; kTypeIncomplete if none was written
     Function,       // a: the return type, b: the first parameter in Sema::type_lists, c: their count
-    Record,         // a: the Class declaration
-    Enum,           // a: the Enum declaration
-    Typedef,        // a: the Typedef declaration, b: the type it names
+    Record,         // a: the Class declaration, d: the instance. For a specialization of a class
+                    // template, `a` is the class of the template's first declaration and `d` the
+                    // specialization; for a class inside one, `d` is the instance it is in.
+    Enum,           // a: the Enum declaration, d: the instance it is in
+    Typedef,        // a: the Typedef declaration, b: the type it names, d: the instance it is in
     Vector,         // a: the element, b: the size in bytes (GNU vector_size)
     Unresolved,     // a: why (Why), b: a token it was written at
     Written,        // a type named in the source: a: the type, [b, c) the tokens that name it,
-                    // which is how clang prints it ("N::Int", "struct X")
+                    // which is how clang prints it ("N::Int", "struct X"), d: the instance they
+                    // were read in
+    Param,          // a template type parameter that has no argument: a: its declaration
+    DependentArray, // an array whose bound is a template parameter: a: the element, b: the
+                    // parameter, or 0 if the bound is some other expression
+    PackExpansion,  // "T..." in a list of types: a: the pattern
 };
 
 enum class Builtin : u8 {
@@ -55,15 +64,15 @@ enum : u16 {
     kTypeRefLValue = 1 << 4,   // Function: &
     kTypeRefRValue = 1 << 5,   // Function: &&
     kTypeNoProto = 1 << 6,     // Function: written with no parameter list at all (never in C++)
-    kTypeUnresolvedPart = 1 << 15,  // an Unresolved type is part of it
+    kTypeUnresolvedPart = 1 << 15,  // an Unresolved type, or a parameter without an argument, is part of it
 };
 
-// Why a type, or a layout, is not known.
+// Why a type, a value or a layout is not known.
 enum class Why : u16 {
     None,
-    Template,         // names a template specialization: instantiation does not exist yet
-    Dependent,        // depends on a template parameter
-    Decltype,         // decltype, typeof, __underlying_type
+    Template,         // names a template in a way this stage does not follow
+    Dependent,        // depends on a template parameter that has no argument
+    Decltype,         // decltype, typeof
     Auto,             // a placeholder type
     UnknownName,      // a name the parser did not resolve to a type
     Syntax,           // tokens this stage does not read
@@ -73,6 +82,11 @@ enum class Why : u16 {
     NoUniqueAddress,  // [[msvc::no_unique_address]]
     MemberPointer,    // a member pointer whose inheritance model is not known
     Override,         // which virtual functions override others could not be decided
+    Substitution,     // the arguments do not fit: the language's "substitution failure", which
+                      // is an answer and not a gap
+    Trait,            // a type trait this stage does not compute
+    Call,             // a constant expression that calls a function
+    Constraint,       // a requires-clause
     Count,
 };
 
@@ -83,15 +97,89 @@ struct Type {
     u32 a;
     u32 b;
     u32 c;
+    u32 d;
     QualType canonical;  // the type without typedefs, qualifiers included
     u32 next;            // the next type with the same hash
 };
 UC_ASSERT_PLAIN_DATA(Type);
 
+// ---- templates ------------------------------------------------------------------------------
+
+enum class ArgKind : u8 {
+    None,
+    Type,        // type
+    Value,       // value: the bits, sign-extended to 64; type: the parameter's type, or the expression's
+    Template,    // value: the template's key declaration | the instance it is a member of << 32
+    Pack,        // the arguments of a parameter pack: value: first << 32 | count, in Sema::targs
+    // Only while a parameter has no argument (a partial specialization's own arguments):
+    ValueParam,  // a template value parameter: value is its declaration
+    Expansion,   // "pattern...": the pattern is Sema::targs[value]
+    Dependent,   // some other expression that depends on parameters, or that could not be
+                 // evaluated: value is why (Why)
+};
+
+// One template argument.
+struct TArg {
+    ArgKind kind;
+    u8 reserved;
+    u16 reserved2;
+    QualType type;
+    u64 value;
+};
+UC_ASSERT_PLAIN_DATA(TArg);
+
+enum : u8 {
+    kInstDependent = 1 << 0,   // an argument is not known: it is a type's name, never instantiated
+    kInstBusy = 1 << 1,        // its definition is being chosen
+    kInstChosen = 1 << 2,      // `pattern` and the bindings are set, or `why` says why not
+    kInstRaw = 1 << 3,         // the arguments are as written, not matched to the parameters
+                               // ("A<Ts...>" before Ts is known)
+    kInstOptionalArgs = 1 << 4,  // a trailing value argument is its parameter's default: clang prints
+                                 // it or not by which mention of the specialization it saw first
+};
+
+// A template with its arguments: a specialization of a class template, an alias template or a
+// variable template. Made once for each list of arguments.
+struct Inst {
+    u32 tmpl;        // the template's first declaration (or a template template parameter that
+                     // has no argument)
+    u32 parent;      // the instance the template is a member of, or 0
+    u32 first_arg;   // the arguments, one for each parameter of the template: Sema::targs
+    u32 arg_count;
+    u32 pattern;     // the definition it is instantiated from: the template's own, or a
+                     // specialization's
+    u32 first_bind;  // the arguments of the pattern's own parameters, by position: Sema::targs
+    u32 bind_count;
+    u32 next;        // the next instance with the same hash
+    u16 depth;       // how many instances it is inside
+    u8 flags;
+    u8 written;      // how many arguments were written where it was first named, + 1
+    Why why;         // why no definition could be chosen
+    u16 shown;       // how many arguments its printed name has, + 1, once that is worked out
+};
+UC_ASSERT_PLAIN_DATA(Inst);
+
+// A class template, alias template or variable template, by its first declaration.
+struct TemplateInfo {
+    u32 key;
+    u32 first_decl;  // its declarations, chained by Sema::link
+    u32 first_spec;  // its explicit and partial specializations, chained by Sema::link
+    u32 definition;  // the declaration that defines it, or 0
+};
+UC_ASSERT_PLAIN_DATA(TemplateInfo);
+
+// A declaration in an instance.
+struct Entity {
+    u32 decl;
+    u32 inst;
+};
+UC_ASSERT_PLAIN_DATA(Entity);
+
 // ---- layouts --------------------------------------------------------------------------------
 
 struct BasePlace {
     u32 decl;      // the base's Class
+    u32 inst;      // and the instance it is in
     u32 offset;    // bytes from the start of the derived object
     u8 is_virtual;
     u8 vtordisp;   // a virtual base with a vtordisp in front of it
@@ -111,7 +199,9 @@ enum : u16 {
 };
 
 struct RecordLayout {
-    u32 decl;
+    u32 decl;              // the definition laid out
+    u32 inst;              // the instance its members are read in
+    u32 name_decl;         // what it is called: the Record type's declaration
     u16 flags;
     u16 reserved;
     u32 size;
@@ -120,8 +210,8 @@ struct RecordLayout {
     u32 required_align;
     u32 data_size;
     u32 vbptr_offset;
-    u32 primary_base;      // the base whose vfptr is shared, or 0
-    u32 shared_vbptr_base; // the base whose vbptr is shared, or 0
+    Entity primary_base;      // the base whose vfptr is shared, or 0
+    Entity shared_vbptr_base; // the base whose vbptr is shared, or 0
     u32 first_field;       // fields: Sema::field_decls/field_offsets [first_field, first_field + field_count)
     u32 field_count;
     u32 first_base;        // direct non-virtual bases, then all virtual bases: Sema::bases
@@ -132,64 +222,127 @@ UC_ASSERT_PLAIN_DATA(RecordLayout);
 
 // ---- per declaration ------------------------------------------------------------------------
 
-enum : u8 {
+enum : u16 {
     kInfoTypeBusy = 1 << 0,
     kInfoTypeDone = 1 << 1,
     kInfoLayoutBusy = 1 << 2,
     kInfoLayoutDone = 1 << 3,
     kInfoValueBusy = 1 << 4,
     kInfoValueDone = 1 << 5,
-    kInfoVirtualDone = 1 << 6,  // Function: `virtual_state` holds the answer
+    kInfoVirtualDone = 1 << 6,  // Function: `facts` holds the answer
+    kInfoBasesBusy = 1 << 7,
+    kInfoBasesDone = 1 << 8,    // Class: `first_base`, `base_count` and `base_why` are set
+    kInfoListed = 1 << 9,       // Class: in Sema::completed
+    kInfoValueFailed = 1 << 10, // the value was asked for and is not known: `why`
+    kInfoFactsDone = 1 << 11,   // Class: `class_facts` is set
+    kInfoFactsBusy = 1 << 12,
 };
 
 enum : u8 {
     kFactVirtual = 1 << 0,          // Function: virtual
     kFactOverrides = 1 << 1,        // Function: overrides a virtual function of a base
     kFactNoUniqueAddress = 1 << 2,  // Field: [[msvc::no_unique_address]]
+    kFactOverrideUnknown = 1 << 3,  // Function: what it overrides could not be decided
+    kFactAlignUnknown = 1 << 4,     // Field: it has an alignas that could not be evaluated: `why`
 };
 
+// What sema knows about a declaration, or about a declaration in an instance.
 struct DeclInfo {
     QualType type;    // Var, Field, Function, Typedef: the declared type. Enum: the underlying type.
     u32 layout;       // Class: its RecordLayout + 1, or 0
-    u8 state;
+    u16 state;
     u8 facts;         // kFact
-    Why why;          // Class: why there is no layout
+    u8 reserved;
+    Why why;          // Class: why there is no layout. A value: why it is not known.
+    Why base_why;     // Class: why its bases are not known
     u32 align;        // Field, Typedef, Class: alignas / __declspec(align) / aligned, in bytes
     u64 value;        // Enumerator: its value; a constant Var: its value
+    QualType value_type;
+    u32 first_base;   // Class: its direct bases, in Sema::base_specs
+    u32 base_count;
+    u32 class_facts;  // Class: kClass flags, for the type traits
 };
 UC_ASSERT_PLAIN_DATA(DeclInfo);
+
+// A direct base of a class.
+struct BaseSpec {
+    u32 decl;  // the base's Class (the Record type's declaration)
+    u32 inst;
+    u8 is_virtual;
+    u8 reserved;
+    u16 reserved2;
+};
+UC_ASSERT_PLAIN_DATA(BaseSpec);
 
 struct SemaStats {
     u64 types;
     u64 records;            // classes that would be laid out (complete, not templates)
     u64 laid_out;
     u64 not_laid_out[static_cast<u32>(Why::Count)];
+    u64 instances;          // template specializations made
+    u64 instance_records;   // records in an instance that were completed
+    u64 instance_laid_out;
 };
 UC_ASSERT_PLAIN_DATA(SemaStats);
 
 struct SemaOptions {
     u32 default_pack;  // /Zp: the maximum field alignment when no #pragma pack says otherwise, 0 for none
+    Arena* trace;      // if set, each record that cannot be laid out adds a line here saying what stopped it
+    // How sema_dump_layouts prints a specialization's value argument that equals its parameter's
+    // default: clang prints it or not depending on which mention of the specialization it saw
+    // first. 0: printed if it was written at the mention this analysis saw first, which is
+    // clang's rule but not always clang's order. 1: printed between "`[" and "]`", for a
+    // comparison that accepts both.
+    u32 mark_defaulted_values;
 };
+
+// While a pack expansion is read once for each element: a parameter pack and its element.
+struct PackSub {
+    u32 param;
+    TArg arg;
+};
+UC_ASSERT_PLAIN_DATA(PackSub);
 
 struct Sema {
     Parser* p;
     SemaOptions options;
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
-    // `types` and `layouts` each have an arena of their own, so they grow in place and a
-    // reference to one of their elements stays good while more are made.
+    // These tables each have an arena of their own, so they grow in place and a reference to one
+    // of their elements stays good while more are made.
     Arena type_arena;
     Arena layout_arena;
+    Arena info_arena;
+    Arena inst_arena;
+    Arena targ_arena;
     Array<Type> types;            // [0] unused
     HashMap<u64, u32> type_hash;  // a type's hash to the latest type with it
     Array<QualType> type_lists;   // function parameter types
-    Array<DeclInfo> info;         // by declaration
+    Array<DeclInfo> info;         // by declaration, then one for each (declaration, instance) asked about
+    HashMap<u64, u32> info_index; // instance << 32 | declaration to its DeclInfo
     Array<RecordLayout> layouts;
     Array<u32> field_decls;       // by layout, the fields in order (an anonymous member's Class too)
     Array<u64> field_offsets;     // in bits
     Array<BasePlace> bases;
+    Array<BaseSpec> base_specs;
     Array<u32> work;              // scratch
     QualType builtin[32];         // by Builtin
+    // Templates.
+    Array<Inst> insts;            // [0] unused
+    HashMap<u64, u32> inst_hash;  // an instance's hash to the latest instance with it
+    Array<TArg> targs;            // [0] unused
+    Array<TemplateInfo> templates;      // [0] unused
+    HashMap<u32, u32> template_index;   // a template's key declaration to its TemplateInfo
+    Array<u32> key_of;            // by declaration: a template's key declaration, once asked for
+    Array<u32> link;              // by declaration: the next declaration, or specialization, of the same template
+    Array<u32> param_pos;         // by template parameter: its index in its list + 1, | (depth + 1) << 16 once known
+    HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance
+    HashMap<u32, u32> inst_specs; // an instance to the explicit specialization that declares it, or 0
+    HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
+    Array<Entity> completed;      // classes in an instance whose definition was needed, in order
+    Array<PackSub> pack_subs;
+    HashMap<u32, u32> trait_ids;  // an identifier to the type trait it names
+    u32 depth;                    // instantiations in progress, to stop a runaway
     SemaStats stats;
 };
 UC_ASSERT_PLAIN_DATA(Sema);
@@ -203,6 +356,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 QualType sema_decl_type(Sema* s, u32 decl);
 // The layout of a complete class, or null with *why saying what is missing.
 const RecordLayout* sema_layout(Sema* s, u32 class_decl, Why* why);
+// The same for a record type, which may be a template's specialization.
+const RecordLayout* sema_type_layout(Sema* s, QualType record, Why* why);
 
 const Type& type_of(const Sema* s, QualType t);
 inline QualType canonical(const Sema* s, QualType t) { return type_of(s, t).canonical | qt_quals(t); }
@@ -215,7 +370,7 @@ void sema_print_type(Sema* s, QualType t, Arena* out);
 
 // Writes the layout of every record that would be laid out, as clang's
 // -fdump-record-layouts-complete does, and for each one that is not, a line
-// "*** Not laid out <reason> <name>".
+// "*** Not laid out <reason> <name>". The records of template specializations follow the others.
 Str sema_dump_layouts(Sema* s, Arena* arena);
 
 const char* why_name(Why why);

@@ -1,9 +1,11 @@
 // Test tool: preprocesses, parses and analyses translation units and writes the layout of their
 // records in clang's -fdump-record-layouts-complete format, for tools/sema/compare_layouts.py.
 //
-//   sema_dump --jobs <list> [--passes <n>]
+//   sema_dump --jobs <list> [--passes <n>] [--trace <file>]
 //       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
 //       All jobs run in one session. Prints one line of timing and counts per job, then totals.
+//       With --trace, <file> gets a line for each record that could not be laid out, saying
+//       which member or base stopped it and why.
 //
 // A test tool: it uses stdio, which the compiler itself does not.
 #include "pp_job.h"
@@ -18,25 +20,29 @@ static double seconds_since(std::chrono::steady_clock::time_point t0) {
 
 int main(int argc, char** argv) {
     const char* list_path = nullptr;
+    const char* trace_path = nullptr;
     int passes = 1;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
             list_path = argv[++i];
         } else if (strcmp(argv[i], "--passes") == 0 && i + 1 < argc) {
             passes = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
+            trace_path = argv[++i];
         } else {
             list_path = nullptr;
             break;
         }
     }
     if (!list_path) {
-        fprintf(stderr, "usage: sema_dump --jobs <list> [--passes <n>]\n");
+        fprintf(stderr, "usage: sema_dump --jobs <list> [--passes <n>] [--trace <file>]\n");
         return 2;
     }
 
     Arena arena = {};
     Arena job_arena = {};
     Arena out_arena = {};
+    Arena trace_arena = {};
     PpSession session = {};
     Pp pp = {};
     Parser parser = {};
@@ -44,7 +50,8 @@ int main(int argc, char** argv) {
     KeywordTable keywords = {};
     if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "sema_dump"}) ||
         !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "sema_dump jobs"}) ||
-        !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "sema_dump output"}) || !pp_session_init(&session) ||
+        !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "sema_dump output"}) ||
+        !arena_init(&trace_arena, {.reserve_size = gigabytes(4), .name = "sema_dump trace"}) || !pp_session_init(&session) ||
         !pp_init(&pp, &session)) {
         fprintf(stderr, "sema_dump: cannot reserve memory\n");
         return 2;
@@ -83,6 +90,8 @@ int main(int argc, char** argv) {
         double total_sema = 0;
         u64 total_records = 0;
         u64 total_laid_out = 0;
+        u64 total_instances = 0;
+        u64 total_instances_laid_out = 0;
         for (const Job& job : jobs) {
             auto t0 = std::chrono::steady_clock::now();
             if (!pp_begin(&pp, job.options)) {
@@ -97,6 +106,8 @@ int main(int argc, char** argv) {
             auto t1 = std::chrono::steady_clock::now();
             SemaOptions options = {};
             options.default_pack = job.pack;
+            if (trace_path != nullptr && last) options.trace = &trace_arena;
+            options.mark_defaulted_values = 1;
             sema_begin(&sema, &parser, options);
             arena_reset(&out_arena);
             Str text = sema_dump_layouts(&sema, &out_arena);
@@ -105,10 +116,13 @@ int main(int argc, char** argv) {
             total_sema += sema_seconds;
             total_records += sema.stats.records;
             total_laid_out += sema.stats.laid_out;
+            total_instances += sema.stats.instance_records;
+            total_instances_laid_out += sema.stats.instance_laid_out;
             if (!last) continue;
-            printf("job %s parse %.4f sema %.4f records %llu laid_out %llu types %llu", job.job_path.data, parse_seconds, sema_seconds,
-                   static_cast<unsigned long long>(sema.stats.records), static_cast<unsigned long long>(sema.stats.laid_out),
-                   static_cast<unsigned long long>(sema.stats.types));
+            printf("job %s parse %.4f sema %.4f records %llu laid_out %llu instances %llu laid_out %llu types %llu", job.job_path.data,
+                   parse_seconds, sema_seconds, static_cast<unsigned long long>(sema.stats.records),
+                   static_cast<unsigned long long>(sema.stats.laid_out), static_cast<unsigned long long>(sema.stats.instance_records),
+                   static_cast<unsigned long long>(sema.stats.instance_laid_out), static_cast<unsigned long long>(sema.stats.types));
             for (u32 w = 1; w < static_cast<u32>(Why::Count); ++w) {
                 if (sema.stats.not_laid_out[w] != 0) {
                     printf(" %s %llu", why_name(static_cast<Why>(w)), static_cast<unsigned long long>(sema.stats.not_laid_out[w]));
@@ -124,8 +138,18 @@ int main(int argc, char** argv) {
             fwrite(text.data, 1, text.len, out);
             fclose(out);
         }
-        printf("pass %d parse %.4f sema %.4f records %llu laid_out %llu\n", pass, total_parse, total_sema,
-               static_cast<unsigned long long>(total_records), static_cast<unsigned long long>(total_laid_out));
+        printf("pass %d parse %.4f sema %.4f records %llu laid_out %llu instances %llu laid_out %llu\n", pass, total_parse, total_sema,
+               static_cast<unsigned long long>(total_records), static_cast<unsigned long long>(total_laid_out),
+               static_cast<unsigned long long>(total_instances), static_cast<unsigned long long>(total_instances_laid_out));
+    }
+    if (trace_path != nullptr) {
+        FILE* out = fopen(trace_path, "wb");
+        if (!out) {
+            fprintf(stderr, "sema_dump: cannot write %s\n", trace_path);
+            return 2;
+        }
+        fwrite(trace_arena.base, 1, trace_arena.pos, out);
+        fclose(out);
     }
     return failed;
 }

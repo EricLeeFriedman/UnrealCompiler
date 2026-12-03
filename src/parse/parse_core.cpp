@@ -224,6 +224,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->syntax.init(&p->arena);
     p->closers.init(&p->arena, 1 << 14);
     p->bounds.init(&p->arena, 1 << 10);
+    p->targ_nodes.init(&p->arena, 1 << 12);
     Decl none = {};
     p->decls.push(none);
     Scope no_scope = {};

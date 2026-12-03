@@ -121,6 +121,7 @@ bool parse_template_args(Parser* p) {
     if (!at_greater(p)) {
         for (;;) {
             // A type if it can be one, else an expression.
+            u32 arg_first = p->pos;
             Mark mark = look_begin(p);
             bool is_type = parse_type_id(p, DeclCtx::TypeId) && (at(p, Tok::Comma) || at_greater(p) || at(p, Tok::Ellipsis));
             look_end(p, mark);
@@ -135,18 +136,27 @@ bool parse_template_args(Parser* p) {
                     ok = false;
                     break;
                 }
-            } else if (at(p, Tok::LBrace) ? !parse_braced_init_list(p) : !parse_constant_expression(p)) {
-                ok = false;
-                break;
+            } else {
+                p->node = 0;
+                if (at(p, Tok::LBrace) ? !parse_braced_init_list(p) : !parse_constant_expression(p)) {
+                    ok = false;
+                    break;
+                }
+                // For semantic analysis: the argument is an expression, and this is its tree.
+                u32* slot = p->targ_nodes.find_or_add(arg_first, 0);
+                if (p->node != 0) *slot = p->node;
             }
             eat(p, Tok::Ellipsis);
             if (!eat(p, Tok::Comma)) break;
         }
     }
     p->no_greater = saved;
-    if (!ok || !close_angle(p)) return false;
-    // A ">>" that closed two lists is now the second ">": the outer list ends after it.
-    p->closers.put(open, p->pos);
+    if (!ok) return false;
+    bool whole = tk(p) == Tok::Greater;
+    if (!close_angle(p)) return false;
+    // A ">>" that closed two lists is now the second ">": the outer list ends after it, and
+    // this one has no closing token of its own.
+    p->closers.put(open, p->pos | (whole ? 0 : kCloserSplit));
     return true;
 }
 
@@ -987,7 +997,11 @@ bool parse_cast_expression(Parser* p) {
                 if (made != 0) p->nodes.data[made].kind = NodeKind::SizeofPack;
                 bump(p);
                 if (!expect(p, Tok::LParen, "expected '(' after sizeof...")) return false;
-                if (at_ident(p)) bump(p);
+                if (at_ident(p)) {
+                    // The pack, for semantic analysis.
+                    p->tok_ref.data[p->pos] = lookup_unqualified(p, cur(p).ident);
+                    bump(p);
+                }
                 p->node = made;
                 return expect(p, Tok::RParen, "expected ')'");
             }

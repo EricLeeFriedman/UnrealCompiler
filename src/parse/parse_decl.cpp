@@ -930,6 +930,8 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     // "friend int f<>(int);": for parse_dump_declarations.
     if (ds->is_friend && d->has_template_args && kind == DeclKind::Function) made->reserved = 2;
     if (guide_for != 0) made->target = guide_for;
+    // A specialization of a variable template: semantic analysis finds it from the template.
+    if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) made->target = d->name_decl;
     if (kind == DeclKind::Typedef) {
         if (ds->is_dependent) {
             made->flags |= kDeclDependent;
@@ -1418,8 +1420,27 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     ds->is_dependent = true;
                     continue;
                 }
+                case Kw::underlying_type: {
+                    if (ds->has_type) {
+                        done = true;
+                        break;
+                    }
+                    // __underlying_type(T): the operand is a type, read so its names are looked up.
+                    bump(p);
+                    if (!expect(p, Tok::LParen, "expected '(' after __underlying_type")) {
+                        ok = false;
+                        break;
+                    }
+                    u32 saved = nest_begin(p);
+                    ok = parse_type_id(p, DeclCtx::TypeOnly);
+                    nest_end(p, saved);
+                    ok = ok && expect(p, Tok::RParen, "expected ')' after __underlying_type's operand");
+                    if (!ok) break;
+                    ds->has_type = true;
+                    ds->is_dependent = true;
+                    continue;
+                }
                 case Kw::typeof_:
-                case Kw::underlying_type:
                 case Kw::atomic_:
                     if (ds->has_type) {
                         done = true;
@@ -1603,9 +1624,15 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
             adopt(p, &inner.params, decl);
             if (inner.scope != 0 && decl != 0) p->scopes.data[inner.scope].owner = decl;
             if (eat(p, Tok::Equal)) {
+                u32 default_first = p->pos;
                 NameInfo n = {};
                 ok = parse_name(p, &n, kNameWantType);
                 if (!ok) break;
+                if (decl != 0) {
+                    DeclSyntax* syntax = syntax_of(p, decl);
+                    syntax->spec_first = default_first;
+                    syntax->spec_end = p->pos;
+                }
             }
         } else {
             bool type_param = false;
@@ -1644,10 +1671,16 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 }
                 u32 decl = declare(p, DeclKind::TemplateTypeParam, name, name_tok, head->scope, pack ? kDeclPack : 0);
                 if (eat(p, Tok::Equal)) {
+                    u32 default_first = p->pos;
                     ParentSave inner = parent_begin(p, decl);
                     ok = parse_type_id(p, DeclCtx::TypeOnly);
                     parent_end(p, inner);
                     if (!ok) break;
+                    if (decl != 0) {
+                        DeclSyntax* syntax = syntax_of(p, decl);
+                        syntax->spec_first = default_first;
+                        syntax->spec_end = p->pos;
+                    }
                 }
             } else {
                 DeclSpec ds = {};
@@ -1661,11 +1694,20 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                                    head->scope, d.is_pack ? kDeclPack : 0);
                 adopt(p, &ds.orphans, decl);
                 adopt(p, &d.params, decl);
+                if (decl != 0) {
+                    DeclSyntax* syntax = syntax_of(p, decl);
+                    syntax->spec_first = ds.first_tok;
+                    syntax->spec_end = ds.end_tok;
+                    syntax->decl_first = d.first_tok;
+                    syntax->decl_end = d.end_tok;
+                }
                 if (eat(p, Tok::Equal)) {
                     ParentSave inner = parent_begin(p, decl);
+                    p->node = 0;
                     ok = at(p, Tok::LBrace) ? parse_braced_init_list(p) : parse_constant_expression(p);
                     parent_end(p, inner);
                     if (!ok) break;
+                    if (decl != 0) p->decls.data[decl].init = p->node;
                 }
             }
         }

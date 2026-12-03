@@ -12,11 +12,13 @@ The forced includes are passed to clang as "-Xclang -include" so that clang read
 given /FI, the driver picks up a precompiled header next to the file by itself, and the records
 inside it are then not printed.
 
-Each record of clang's is put in one group: template specializations and lambdas, which our side
-does not instantiate yet; records ours lays out, compared line by line; records ours names but
-cannot lay out, counted by reason; and records ours does not have at all. A record that is laid
-out differs either in its layout (an offset, a size, the vfptr or vbptr, the bases) or only in how
-a field's type is spelled.
+Each record of clang's is put in one group: records ours lays out, compared line by line; records
+ours names but cannot lay out, counted by reason; and records ours does not have at all. A record
+that is laid out differs either in its layout (an offset, a size, the vfptr or vbptr, the bases)
+or only in how a field's type is spelled. Template specializations are counted apart from the
+others: ours instantiates a class template only where a record's layout or a constant needs it,
+and clang also where a function body does, so most of clang's specializations are missing from
+ours. Lambdas' closure classes are not laid out by ours at all.
 
 Options: --only NAME keeps the compiles whose source path contains NAME; --reuse-clang keeps
 clang's dumps from an earlier run; --show N describes the first N differences of each kind.
@@ -106,16 +108,97 @@ def layout_key(line):
     return offset, tail
 
 
+OPEN, CLOSE = "`[", "]`"
+
+
+def forms(text):
+    """Every way a line of ours can read. sema_dump writes a specialization's value argument
+    that equals its parameter's default between `[ and ]`: clang prints such an argument or
+    leaves it out depending on which mention of the specialization it saw first."""
+    if OPEN not in text:
+        return (text,)
+
+    def expand(t):
+        i = t.find(OPEN)
+        if i < 0:
+            yield t
+            return
+        depth, j = 0, i
+        while j < len(t):
+            if t.startswith(OPEN, j):
+                depth += 1
+                j += 2
+            elif t.startswith(CLOSE, j):
+                depth -= 1
+                j += 2
+                if depth == 0:
+                    break
+            else:
+                j += 1
+        inner, rest = t[i + 2:j - 2], t[j:]
+        for r in expand(rest):
+            yield t[:i] + r
+            for x in expand(inner):
+                yield t[:i] + x + r
+
+    out = set()
+    for form in expand(text):
+        while ">>" in form:
+            form = form.replace(">>", "> >")
+        out.add(form)
+    return tuple(out)
+
+
 def compare(theirs, ours):
     """'same', 'types' (only type spellings differ) or 'layout'."""
-    if theirs == ours:
-        return "same"
     if len(theirs) != len(ours):
         return "layout"
+    verdict = "same"
     for a, b in zip(theirs, ours):
-        if layout_key(a) != layout_key(b):
+        if a == b:
+            continue
+        variants = forms(b)
+        if a in variants:
+            continue
+        key = layout_key(a)
+        if not any(key == layout_key(v) for v in variants):
             return "layout"
-    return "types"
+        verdict = "types"
+    return verdict
+
+
+def classify(theirs, ours, skipped):
+    """Pairs clang's records with ours by name. Returns a list of (name, verdict, clang's lines,
+    ours) and the list of ours that clang does not have. The verdict is 'same', 'types',
+    'layout', 'not laid out' (ours is then the reason) or 'missing'."""
+    laid = collections.defaultdict(list)
+    entries = []
+    for name, body in ours:
+        entry = [name, body, False]
+        entries.append(entry)
+        for form in forms(name):
+            laid[form].append(entry)
+    not_laid = collections.defaultdict(list)
+    for reason, name in skipped:
+        entry = [reason, False]
+        for form in forms(name):
+            not_laid[form].append(entry)
+    results = []
+    for name, body in theirs:
+        mine = next((e for e in laid.get(name, ()) if not e[2]), None)
+        if mine is not None:
+            mine[2] = True
+            results.append((name, compare(body, mine[1]), body, mine[1]))
+            continue
+        # A class inside a function template is laid out once for each instantiation.
+        skip = next((e for e in not_laid.get(name, ()) if not e[1] or e[0] == "in-template"), None)
+        if skip is not None:
+            skip[1] = True
+            results.append((name, "not laid out", body, skip[0]))
+        else:
+            results.append((name, "missing", body, []))
+    extras = [(e[0], e[1]) for e in entries if not e[2]]
+    return results, extras
 
 
 def main():
@@ -208,19 +291,14 @@ def main():
             print("  " + line)
 
     totals = collections.Counter()
-    reasons = collections.Counter()
+    reasons = {"plain": collections.Counter(), "template": collections.Counter()}
     examples = collections.defaultdict(list)
+    missing_names = collections.Counter()
     for job in jobs:
         theirs, _ = read_records(job["clang_out"])
         ours, skipped = read_records(job["ours"])
-        laid = collections.defaultdict(list)
-        for name, body in ours:
-            laid[name].append(body)
-        not_laid = collections.defaultdict(list)
-        for reason, name in skipped:
-            not_laid[name].append(reason)
-        used = collections.Counter()
-        for name, body in theirs:
+        results, extras = classify(theirs, ours, skipped)
+        for name, verdict, body, mine in results:
             totals["clang"] += 1
             if name.startswith("struct __NSConstantString_tag"):
                 totals["implicit"] += 1
@@ -228,43 +306,36 @@ def main():
             if "(lambda at" in name:
                 totals["lambda"] += 1
                 continue
-            if "<" in name:
-                totals["template"] += 1
-                continue
-            totals["plain"] += 1
-            if used[name] < len(laid[name]):
-                mine = laid[name][used[name]]
-                used[name] += 1
-                verdict = compare(body, mine)
-                totals[verdict] += 1
-                if verdict != "same" and len(examples[verdict]) < args.show:
-                    examples[verdict].append((job["name"], name, body, mine))
-            elif not_laid[name]:
-                # A class inside a function template is laid out once for each instantiation.
-                reason = not_laid[name][0] if not_laid[name][0] == "in-template" else not_laid[name].pop(0)
-                totals["not laid out"] += 1
-                reasons[reason] += 1
-            else:
-                totals["missing"] += 1
-                if len(examples["missing"]) < args.show:
+            group = "template" if "<" in name else "plain"
+            totals[group] += 1
+            totals[group, verdict] += 1
+            if verdict == "not laid out":
+                reasons[group][mine] += 1
+            elif verdict == "missing":
+                if group == "template":
+                    missing_names[name.split("<", 1)[0]] += 1
+                elif len(examples["missing"]) < args.show:
                     examples["missing"].append((job["name"], name, body, []))
-        for name, bodies in laid.items():
-            extra = len(bodies) - used[name]
-            if extra > 0:
-                totals["extra"] += extra
-                if len(examples["extra"]) < args.show:
-                    examples["extra"].append((job["name"], name, [], bodies[used[name]]))
+            elif verdict != "same" and len(examples[verdict]) < args.show:
+                examples[verdict].append((job["name"], name, body, mine))
+        for name, body in extras:
+            group = "template" if "<" in name else "plain"
+            totals[group, "extra"] += 1
+            if len(examples["extra"]) < args.show:
+                examples["extra"].append((job["name"], name, [], body))
 
     print(f"compiles: {len(jobs)}, clang {clang_cpu:.1f} s CPU, ours {ours_cpu:.1f} s CPU (one process)")
-    print(f"records clang laid out: {totals['clang']}")
-    print(f"  template specializations: {totals['template']}, lambdas: {totals['lambda']}, implicit: {totals['implicit']}")
-    print(f"  others: {totals['plain']}")
-    print(f"    laid out by us and the same: {totals['same']}")
-    print(f"    the same but for how a type is spelled: {totals['types']}")
-    print(f"    different layout: {totals['layout']}")
-    print(f"    not laid out by us: {totals['not laid out']}  " + ", ".join(f"{r} {n}" for r, n in reasons.most_common()))
-    print(f"    missing from ours: {totals['missing']}")
-    print(f"  laid out by us and not by clang: {totals['extra']}")
+    print(f"records clang laid out: {totals['clang']}  (lambdas: {totals['lambda']}, implicit: {totals['implicit']})")
+    for group, title in (("plain", "not template specializations"), ("template", "template specializations")):
+        print(f"  {title}: {totals[group]}")
+        print(f"    laid out by us and the same: {totals[group, 'same']}")
+        print(f"    the same but for how a type is spelled: {totals[group, 'types']}")
+        print(f"    different layout: {totals[group, 'layout']}")
+        print(f"    not laid out by us: {totals[group, 'not laid out']}  " + ", ".join(f"{r} {n}" for r, n in reasons[group].most_common()))
+        print(f"    missing from ours: {totals[group, 'missing']}")
+        print(f"    laid out by us and not by clang: {totals[group, 'extra']}")
+    if args.show and missing_names:
+        print("  templates most often missing: " + ", ".join(f"{n} {c}" for n, c in missing_names.most_common(12)))
     for kind in ("layout", "types", "missing", "extra"):
         for job_name, name, body, mine in examples[kind]:
             print(f"\n--- {kind}: {name}  ({job_name})")
@@ -272,9 +343,9 @@ def main():
             for i in range(max(len(body), len(mine))):
                 a = body[i] if i < len(body) else ""
                 b = mine[i] if i < len(mine) else ""
-                mark = "  " if a == b else "!="
+                mark = "  " if a in forms(b) else "!="
                 print(f"  {a:<{width}}  {mark}  {b}")
-    return 1 if totals["layout"] or totals["missing"] else 0
+    return 1 if totals["plain", "layout"] or totals["template", "layout"] or totals["plain", "missing"] else 0
 
 
 if __name__ == "__main__":

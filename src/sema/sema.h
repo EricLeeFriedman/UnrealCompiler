@@ -342,6 +342,8 @@ struct Sema {
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
+    HashMap<u64, u64> deductions;       // a hash of a function template and a call's argument types to what
+                                        //   deduce_call made of them: instance << 2 | its result + 1
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an
                                         //   instance with none of the template's own arguments (deduce_call)
     HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance

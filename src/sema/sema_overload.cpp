@@ -566,8 +566,21 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             if (template_param_rejects(s, s->type_lists.data[wt.b + i], args[i])) return;
         }
         // With its arguments deduced from the call, a template is a function like any other.
+        // Remembered by the template and the arguments' types: the same calls come again and
+        // again (every operator== template for each comparison), and each deduction makes an
+        // instance. The key is a 64-bit hash of them.
         u32 made = 0;
-        int r = deduce_call(s, decl, inst, set->written, set->written_count, args, argc, &made);
+        int r = 0;
+        u64 key = hash_u64((u64{decl} << 32) | inst);
+        for (u32 i = 0; i < argc; ++i) key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}));
+        const u64* known = set->written_count == 0 ? s->deductions.find(key) : nullptr;
+        if (known != nullptr) {
+            r = static_cast<int>(*known & 3) - 1;
+            made = static_cast<u32>(*known >> 2);
+        } else {
+            r = deduce_call(s, decl, inst, set->written, set->written_count, args, argc, &made);
+            if (set->written_count == 0) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
+        }
         if (r == 0) return;
         if (r == 1) {
             inst = made;

@@ -170,6 +170,21 @@ def split_top(text, separator):
     return [part.strip() for part in parts if part.strip()]
 
 
+def constructor_signature(text):
+    """The parameter types of the constructor a CXXConstructExpr line names: "(" and the types,
+    ";" between them, ")". "*" if the line names none."""
+    signature = next((q for q in reversed(QUOTED.findall(text)) if q.startswith("void (")), None)
+    if signature is None:
+        return "*"
+    depth = 0
+    end = 5
+    for end in range(5, len(signature)):
+        depth += (signature[end] == "(") - (signature[end] == ")")
+        if depth == 0:
+            break
+    return "(" + ";".join(part.replace(" ", "~") for part in split_top(signature[6:end], ",")) + ")"
+
+
 def constructor_note(variable):
     """For a VarDecl: "(" and the parameter types of the constructor that initializes it, ";"
     between them, ")"; "-" if no constructor does; "*" if clang has not resolved it (in a
@@ -179,15 +194,7 @@ def constructor_note(variable):
         if expression.kind in UNRESOLVED or type_note(expression.text) == "@*":
             return "*"
         if expression.kind in ("CXXConstructExpr", "CXXTemporaryObjectExpr") and " elidable" not in expression.text:
-            signature = next((q for q in reversed(QUOTED.findall(expression.text)) if q.startswith("void (")), None)
-            if signature is None:
-                return "*"
-            depth = 0
-            for end in range(5, len(signature)):
-                depth += (signature[end] == "(") - (signature[end] == ")")
-                if depth == 0:
-                    break
-            return "(" + ";".join(part.replace(" ", "~") for part in split_top(signature[6:end], ",")) + ")"
+            return constructor_signature(expression.text)
         if expression.kind not in PASSED_THROUGH and " elidable" not in expression.text:
             return "-"
         expression = next((c for c in expression.children if is_code(c.kind)), None)
@@ -213,6 +220,20 @@ def walk(root, out, types=False):
         word = STATEMENTS.get(kind)
         if word:
             out.append(word + note(n.text) if word in EXPRESSIONS else word)
+            if types and kind == "CXXNewExpr":
+                # The object it makes: by a constructor, if it is of class type.
+                made = next((c for c in children if c.kind == "CXXConstructExpr"), None)
+                if made is not None:
+                    out.append("Make@" + constructor_signature(made.text))
+        elif types and kind == "CXXTemporaryObjectExpr":
+            out.append("Make@" + constructor_signature(n.text))
+        elif types and kind == "CXXFunctionalCastExpr":
+            # "T(a)": a constructor's call if that is what converts a to T.
+            made = children[0] if children else None
+            while made is not None and made.kind in ("CXXBindTemporaryExpr", "ImplicitCastExpr", "MaterializeTemporaryExpr"):
+                made = made.children[0] if made.children else None
+            if made is not None and made.kind == "CXXConstructExpr" and " elidable" not in made.text:
+                out.append("Make@" + constructor_signature(made.text))
         elif kind == "CXXThisExpr":
             if " implicit" not in n.text:
                 out.append("This" + note(n.text))

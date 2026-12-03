@@ -965,8 +965,8 @@ says `virtual`, `override` or `final`; one that overrides without saying so is n
 name ours writes must be one of clang's. 6 cases, 147 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
 `<functional>`, `<chrono>`), 4,900 of the 4,964 names ours writes are clang's, 1,400 of them
-members of specializations. The other 64 are destructors, which clang's dump names by another
-variant, and 14 declarations that clang's own copy of the headers does not have.
+members of specializations. Of the other 64, 50 are destructors, which clang's dump names by
+another variant, and 14 are declarations that clang's own copy of the headers does not have.
 
 ### How clang names a specialization
 

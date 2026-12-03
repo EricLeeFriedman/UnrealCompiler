@@ -689,6 +689,9 @@ struct SpecPattern {
 };
 
 // A requires-clause between "template <...>" and the declaration of `decl`.
+u32 leading_requires(const Sema* s, u32 decl);
+int clause_holds(Sema* s, u32 tok, Env env);
+
 bool has_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
@@ -810,8 +813,14 @@ Found match_spec(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32
             } else if (!args_equal(s, bound.data, bound.count, args, count)) {
                 result = Found::No;
             } else if (has_requires(s, spec)) {
-                *why = Why::Constraint;
-                result = Found::Unknown;
+                // "template <...> requires C struct A<...>": the clause, with what was deduced.
+                int holds = clause_holds(s, leading_requires(s, spec), Env{temp_id, spec});
+                if (holds < 0) {
+                    *why = Why::Constraint;
+                    result = Found::Unknown;
+                } else {
+                    result = holds != 0 ? Found::Yes : Found::No;
+                }
             } else {
                 result = Found::Yes;
             }

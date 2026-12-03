@@ -529,8 +529,22 @@ int requirement_holds(Eval* e, const Node& r) {
     }
     const Type c = canonical_type(s, qualifier);
     if (c.kind != TypeKind::Record) {
-        // "int::x" names nothing; an enum's enumerators are not looked up here.
+        // "int::x" names nothing. "E::x" names an enumerator, if the enum has one of that name:
+        // if it has none the requirement fails; if it has one, what follows is not judged.
         if (c.kind == TypeKind::Enum) {
+            bool defined = false;
+            bool has = false;
+            // Every declaration of the enum, the latest first: one of them may define it.
+            const u32* latest = p->names.find((u64{p->decls.data[c.a].scope} << 32) | p->decls.data[c.a].name);
+            for (u32 x = latest != nullptr ? *latest : c.a; x != 0 && !defined; x = p->decls.data[x].prev_named) {
+                const Decl& d = p->decls.data[x];
+                if (d.kind != DeclKind::Enum || tag_key(s, x) != tag_key(s, c.a) || !(d.flags & kDeclDefinition)) continue;
+                defined = true;
+                for (u32 child = d.first_child; child != 0; child = p->decls.data[child].next) {
+                    if (p->decls.data[child].kind == DeclKind::Enumerator && p->decls.data[child].name == name.ident) has = true;
+                }
+            }
+            if (defined && !has) return 0;
             fail(e, Why::Constraint);
             return -1;
         }
@@ -1104,7 +1118,23 @@ bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
         // The instance the body is read in: for a template, one that holds the arguments
         // written in the call. A template parameter that is deduced has none there, and a
         // function parameter declared with it keeps the value it is given.
-        u32 candidate_inst = d.kind == DeclKind::FunctionTemplate ? function_template_inst(s, x, inst, written.data, written.count) : inst;
+        u32 candidate_inst = inst;
+        if (d.kind == DeclKind::FunctionTemplate) {
+            // Its other parameters deduced from the arguments, as far as a value says what type
+            // it has: that is where a template's constraint takes it away ("Max(T, U)" with
+            // T and U required to differ). If that is not decided, the written ones alone.
+            Expr typed[16] = {};
+            bool all_typed = true;
+            for (u32 i = 0; i < argc; ++i) {
+                const Value& v = args[i];
+                if (v.object != 0) all_typed = false;
+                typed[i].type = v.type != 0 ? v.type : type_builtin(s, v.width == 64 ? (v.is_unsigned ? Builtin::ULongLong : Builtin::LongLong) : (v.is_unsigned ? Builtin::UInt : Builtin::Int));
+            }
+            u32 made = 0;
+            int deduced = all_typed ? deduce_call(s, x, inst, written.data, written.count, typed, argc, &made) : -1;
+            if (deduced == 0) continue;
+            candidate_inst = deduced == 1 ? made : function_template_inst(s, x, inst, written.data, written.count);
+        }
         QualType type = decl_type(s, fn, candidate_inst);
         const Type ft = type != 0 ? canonical_type(s, type) : Type{};
         if (ft.kind != TypeKind::Function || ft.c != argc) continue;

@@ -566,3 +566,22 @@ struct All {
     TVariantStorage<char, int, Big> v1; TVariantStorage<short> v2; TVariantStorage<char, double> v3; TVariantStorage<int*, char[3]> v4;
     char s1[sum_to(10)]; char s2[count_bits(0xF0F1u)]; char s3[first_over(10)]; char s4[skip_odd(9)]; char s5[table(2)]; char s6[table(7)]; char s7[fill(3)];
 };
+
+==== constrained_specializations
+typedef unsigned long long uint64; typedef unsigned int uint32; typedef unsigned char uint8;
+enum class EPipe : uint8 { A = 1, B = 2, Num = 2 };
+inline constexpr uint32 GetCount() { return uint32(EPipe::Num); }
+template <class E, uint32 A> struct TAlignedElement { alignas(A) E e; };
+template <typename E, uint32 N, uint32 Alignment> class TStatic { public: E Elements[N]; };
+template <typename E, uint32 N, uint32 Alignment> requires(Alignment != uint32(-1))
+class TStatic<E, N, Alignment> : public TStatic<TAlignedElement<E, Alignment>, N, uint32(-1)> {};
+template <class E> struct TPipes : TStatic<E, GetCount(), uint32(-1)> { using Base = TStatic<E, GetCount(), uint32(-1)>; };
+template <bool B> struct Sz { char c[B ? 8 : 2]; };
+enum Plain { bHasState, Other };
+enum class Scoped { One };
+struct WithState { static constexpr bool bHasState = true; };
+template <class T> constexpr bool HasState() { if constexpr (requires { T::bHasState; }) { return true; } else { return false; } }
+struct All {
+    TPipes<int> p; TStatic<int, 3, uint32(-1)> q; TStatic<char, 3, 8> r; TStatic<int, GetCount(), uint32(-1)> s;
+    Sz<HasState<Scoped>()> e1; Sz<HasState<WithState>()> e2; Sz<HasState<int>()> e3;
+};

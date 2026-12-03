@@ -414,12 +414,17 @@ bool string_units(Sema* s, const PpToken& t, u32 unit, u64* out) {
     return ok;
 }
 
-Expr string_type(Sema* s, const Node& n) {
+// `suffixed`: nullptr to refuse a literal with a suffix of the program's own; else it is set to
+// the token that has one, 0 if none does, and the type is the string's without it.
+Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
     // Adjacent literals are one string; a prefix on any of them is the string's.
     Builtin element = Builtin::Char;
     for (u32 t = n.tok; t < n.extra; ++t) {
         const PpToken& tok = tok_at(s, t);
-        if (tok.flags & kTokHasUdSuffix) return unknown();
+        if (tok.flags & kTokHasUdSuffix) {
+            if (suffixed == nullptr) return unknown();
+            *suffixed = t;
+        }
         switch (tok.kind) {
             case Tok::StringLiteral: break;
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
@@ -475,6 +480,25 @@ Expr function_name_type(Typer* t, const Node& n) {
     }
     Builtin element = wide ? Builtin::WChar : Builtin::Char;
     return lvalue(type_array(s, type_builtin(s, element) | kQualConst, length + 1, false));
+}
+
+// "abc"_x: what the literal operator _x returns for the string's first character and its length.
+Expr literal_operator_expr(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    u32 suffixed = 0;
+    Expr text = string_type(s, n, &suffixed);
+    if (text.type == 0 || suffixed == 0 || t->function == 0) return unknown();
+    const Type array = type_of(s, text.type);
+    Expr args[2] = {};
+    args[0] = prvalue(type_pointer(s, array.a));
+    args[1] = prvalue(type_builtin(s, Builtin::ULongLong));
+    Temp temp = temp_begin(&s->scratch);
+    Str spelling = pp_spelling(s->p->pp, &s->scratch, tok_at(s, suffixed));
+    u64 at = spelling.len;
+    while (at != 0 && spelling.data[at - 1] != '"') --at;
+    OverloadResult r = resolve_literal_operator(s, t->function, Str{spelling.data + at, spelling.len - at}, args, 2);
+    temp_end(temp);
+    return r.kind == Overload::Chosen ? r.value : unknown();
 }
 
 }  // namespace
@@ -1127,17 +1151,51 @@ bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* c
 }
 
 // The declaration of a member named at `n.tok`, looked up in the object's class.
+// At "operator": the name of the operator function written, "operator==", "operator()" or
+// "operator new"; 0 for the others (a conversion, a literal operator).
+u32 operator_name_at(Sema* s, u32 tok) {
+    if (kw_at(s, tok) != Kw::operator_) return 0;
+    const PpToken& next = tok_at(s, tok + 1);
+    Kw word = kw_of(next);
+    if (word == Kw::new_ || word == Kw::delete_) {
+        bool array = tok_is(s, tok + 2, Tok::LSquare) && tok_is(s, tok + 3, Tok::RSquare);
+        if (word == Kw::new_) return array ? kNameOperatorNewArray : kNameOperatorNew;
+        return array ? kNameOperatorDeleteArray : kNameOperatorDelete;
+    }
+    if (next.kind == Tok::LParen) return tok_is(s, tok + 2, Tok::RParen) ? kNameOperatorCall : 0;
+    if (next.kind == Tok::LSquare) return tok_is(s, tok + 2, Tok::RSquare) ? kNameOperatorSubscript : 0;
+    switch (next.kind) {
+        case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Caret:
+        case Tok::Amp: case Tok::Pipe: case Tok::Tilde: case Tok::Exclaim: case Tok::Equal: case Tok::Less:
+        case Tok::Greater: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:
+        case Tok::PercentEqual: case Tok::CaretEqual: case Tok::AmpEqual: case Tok::PipeEqual: case Tok::LessLess:
+        case Tok::GreaterGreater: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::EqualEqual:
+        case Tok::ExclaimEqual: case Tok::LessEqual: case Tok::GreaterEqual: case Tok::Spaceship: case Tok::AmpAmp:
+        case Tok::PipePipe: case Tok::PlusPlus: case Tok::MinusMinus: case Tok::Comma: case Tok::ArrowStar:
+        case Tok::Arrow:
+            return kNameOperatorTok + static_cast<u32>(next.kind);
+        default: return 0;
+    }
+}
+
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, n.tok);
-    if (name.kind != Tok::Identifier || name.reserved != 0 || n.first == 0) return false;
-    // "a.B::c" and "a.c<T>": not followed.
+    if (n.first == 0) return false;
+    // "a.operator==(b)": the operator function by its name.
+    u32 ident = operator_name_at(s, n.tok);
+    if (ident == 0) {
+        if (name.kind != Tok::Identifier || name.reserved != 0) return false;
+        // "a.c<T>": not followed.
+        if (tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) return false;
+        ident = name.ident;
+    }
+    // "a.B::c": not followed.
     if (n.tok > 0 && tok_is(s, n.tok - 1, Tok::ColonColon)) return false;
-    if (tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) return false;
     Entity cls = {};
     if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
     Why why = Why::None;
-    return lookup_in_class(s, cls.decl, cls.inst, name.ident, decl, inst, &why, 0) == Found::Yes;
+    return lookup_in_class(s, cls.decl, cls.inst, ident, decl, inst, &why, 0) == Found::Yes;
 }
 
 Expr member_expr(Typer* t, const Node& n, u32 depth) {
@@ -1179,8 +1237,15 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth) {
         return of_declared(s, *result, false);
     }
     if (c.kind == TypeKind::Record) return member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc, call);
-    if (c.kind == TypeKind::Pointer) c = canonical_type(s, c.a);
+    // A function, or a pointer to one: what the type says it returns. The arguments are not
+    // looked at: there is nothing to choose between.
+    QualType function = canonical(s, object.type);
+    if (c.kind == TypeKind::Pointer) {
+        function = canonical(s, c.a);
+        c = type_of(s, function);
+    }
     if (c.kind != TypeKind::Function) return unknown();
+    if (call != 0) s->callees.put(call, (u64{0xFFFFFFFCu} << 32) | qt_index(function));
     return of_declared(s, c.a, false);
 }
 
@@ -1202,6 +1267,9 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_clz", Builtin::Int},          {"__builtin_clzll", Builtin::Int},
         {"__builtin_ctz", Builtin::Int},          {"__builtin_ctzll", Builtin::Int},
         {"__builtin_is_constant_evaluated", Builtin::Bool},
+        {"__builtin_isgreater", Builtin::Int},    {"__builtin_isgreaterequal", Builtin::Int},
+        {"__builtin_isless", Builtin::Int},       {"__builtin_islessequal", Builtin::Int},
+        {"__builtin_islessgreater", Builtin::Int}, {"__builtin_isunordered", Builtin::Int},
     };
     for (const Known& k : known) {
         if (text.len == std::strlen(k.name) && std::memcmp(text.data, k.name, text.len) == 0) return prvalue(type_builtin(s, k.result));
@@ -1242,14 +1310,42 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             if (target->ref == 0) return unknown();
             written_less = target->tok + 1;
         }
-        if (target->ref == 0 && (target->extra == 0 || target->extra == target->tok)) {
-            Expr builtin = builtin_call(s, target->tok);
+        // "operator==(a, b)" and the like, which the parser looks nothing up for: in a member
+        // function, the class's own operator of that name, if it has one.
+        u32 operator_name = 0;
+        bool own_operator = false;
+        bool plain = target->extra == 0 || target->extra == target->tok;
+        // "::operator delete(p)": the global one, which is the only one outside the classes.
+        bool global = !plain && target->extra + 1 == target->tok && tok_is(s, target->extra, Tok::ColonColon);
+        if (target->ref == 0 && global) {
+            u32 name = operator_name_at(s, target->tok);
+            if (name >= kNameOperatorNew && name <= kNameOperatorDeleteArray) operator_name = name;
+        }
+        if (target->ref == 0 && plain) {
+            operator_name = operator_name_at(s, target->tok);
+            if (operator_name != 0 && t->cls != 0) {
+                if (!t->this_known) return unknown();
+                const Type own = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
+                Why why = Why::None;
+                Found in_class = lookup_in_class(s, own.a, own.d, operator_name, &found, &inst, &why, 0);
+                if (in_class == Found::Unknown) return unknown();
+                own_operator = in_class == Found::Yes;
+            }
+        }
+        if (!own_operator && target->ref == 0 && (plain || operator_name != 0)) {
+            Expr builtin = operator_name == 0 ? builtin_call(s, target->tok) : unknown();
             if (builtin.type != 0) {
                 s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);  // the compiler's own: no function to name
                 return builtin;
             }
             // A name no declaration is in sight for: one the arguments' namespaces have.
-            const PpToken& name = tok_at(s, target->tok);
+            PpToken name = tok_at(s, target->tok);
+            if (operator_name != 0) {
+                // An operator function by its name: looked up as any name is.
+                name.kind = Tok::Identifier;
+                name.reserved = 0;
+                name.ident = operator_name;
+            }
             if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > kMaxCallArgs) return unknown();
             Expr adl_args[kMaxCallArgs] = {};
             u32 adl_at = 0;
@@ -1263,7 +1359,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
             return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
         }
-        if (!resolve_name(t, *target, &found, &inst)) return unknown();
+        if (!own_operator && !resolve_name(t, *target, &found, &inst)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
         if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return call_object(t, node_key(t, node), n.first, argc, depth);
         // An unqualified call also looks in the namespaces of its arguments' types: with an
@@ -1805,7 +1901,8 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
         case NodeKind::Char: return char_type(s, n.tok);
         case NodeKind::String: {
             Expr e = string_type(s, n);
-            return e.type != 0 ? e : function_name_type(t, n);
+            if (e.type == 0) e = function_name_type(t, n);
+            return e.type != 0 ? e : literal_operator_expr(t, n);
         }
         case NodeKind::Bool: return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Nullptr: {
@@ -2388,7 +2485,8 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
     }
     u32 fn = static_cast<u32>(*chosen);
     u32 inst = static_cast<u32>(*chosen >> 32);
-    QualType type = expr_decl_type(s, fn, inst);
+    // Called through a pointer to function: the low word is the function type.
+    QualType type = inst == 0xFFFFFFFCu ? QualType{fn << 3} : expr_decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return str_lit(" Call@?");
     const Type ft = canonical_type(s, type);
     u32 argc = 0;
@@ -2461,6 +2559,17 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         if (callee.kind == NodeKind::Name || callee.kind == NodeKind::Member) {
             const PpToken& tok = tok_at(s, callee.tok);
             if (tok.kind == Tok::Identifier) name = ident_text(s, tok.ident);
+        } else {
+            switch (callee.kind) {
+                case NodeKind::Call: name = str_lit("(call)"); break;
+                case NodeKind::Subscript: name = str_lit("(subscript)"); break;
+                case NodeKind::Unary: name = str_lit("(unary)"); break;
+                case NodeKind::Binary: name = str_lit("(binary)"); break;
+                case NodeKind::Lambda: name = str_lit("(lambda)"); break;
+                case NodeKind::Construct: name = str_lit("(construct)"); break;
+                case NodeKind::Conditional: name = str_lit("(conditional)"); break;
+                default: break;
+            }
         }
         u64 start = scratch->pos;
         put_text(scratch, call);

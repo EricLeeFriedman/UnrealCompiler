@@ -450,7 +450,10 @@ expressions without one says how much is left. What it does:
   with its namespaces and classes for `__FUNCTION__`, as clang-cl spells it, alone for the
   other two. That is for a function with a plain name, a constructor or a destructor, outside
   templates and lambdas; `__FUNCSIG__` and the rest are not typed. A string literal with a
-  suffix of the program's own (`"..."_SV`) is a call of a literal operator, not followed yet.
+  suffix of the program's own (`"..."_SV`) is a call of a literal operator: the one declared
+  with that suffix that unqualified lookup finds, chosen for the string's first character and
+  its length, and the literal's type is what it returns. A number or a character with such a
+  suffix is not followed yet.
 - **Names.** A variable, parameter, enumerator or function is what its declaration says; a
   reference names what it refers to; a named rvalue reference is an lvalue. A field named in a
   member function has the qualifiers of `*this` unless it is `mutable`. A qualified name is looked
@@ -469,6 +472,12 @@ expressions without one says how much is left. What it does:
   that need no argument types: the only declaration of a name that takes that many arguments, or,
   of a const and a non-const member function with the same parameters, the one for the object;
   and a class that declares no `operator=` has the one that returns a reference to it.
+  A call through a pointer or a reference to a function (a variable, a member, a cast, another
+  call's result) returns what the function type says; there is nothing to choose. An operator
+  function called by its name, which the parser looks nothing up for, is looked up here:
+  `operator==(o)` in a member function is the class's own if it has one, else the one
+  unqualified lookup and the arguments' namespaces give; `x.operator()(1)` is the member; and
+  `operator new`, `operator delete` and their array forms likewise, `::operator delete(p)` too.
 - **Inside a template** that has no arguments, what does not depend on its parameters. There
   `decl_type` says only that a declaration is dependent, so `decl_type_written` reads the type
   of a variable, parameter, field or function all the same: it comes out whole if no parameter
@@ -675,15 +684,15 @@ spellings differ, the names clang kept are looked up among the typedefs our anal
 one we print with it. Those are counted apart, as "the same by names": a weaker check than the
 same spelling, since a typedef inside a template is accepted for any type.
 
-On the 72 compiles, 83,338 function bodies outside the precompiled headers, 283,770 expressions
+On the 72 compiles, 83,338 function bodies outside the precompiled headers, 283,813 expressions
 that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 252,224 | 88.9% |
+| The same type and value category, spelled the same | 252,294 | 88.9% |
 | The same by names | 17,063 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 14,483 | 5.1% |
+| Not typed by us | 14,456 | 5.1% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -717,7 +726,7 @@ written: every lambda is spelled alike).
 | Ours too | 1,959 |
 | Expressions in those: the same as clang's | 7,344 of 7,439 |
 | Different | 0 |
-| Calls in those: the same function | 3,485 of 4,115 |
+| Calls in those: the same function | 3,511 of 4,115 |
 | Different | 0 |
 | Variables and objects made in those: the same constructor | 1,129 of 1,211 |
 | Different | 0 |
@@ -734,9 +743,9 @@ by the inner expression.
 
 | 31,850 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 29,081 | 91.3% |
+| The same constructor, or none in both | 29,092 | 91.3% |
 | Different | 0 | |
-| Not resolved by us | 2,769 | 8.7% |
+| Not resolved by us | 2,758 | 8.7% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -749,11 +758,11 @@ the function we chose, and the two lists are compared call by call wherever a bo
 number of calls in both (a call of a conversion function, which nothing in the source stands
 for, is left out of clang's). Calls clang left unresolved in a template are not counted.
 
-| 84,522 calls | | |
+| 84,390 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 76,921 | 91.0% |
+| The same function, by its parameters' types | 77,946 | 92.4% |
 | Different | 0 | |
-| Not resolved by us | 7,601 | 9.0% |
+| Not resolved by us | 6,444 | 7.6% |
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -770,11 +779,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 24 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 25 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments: 881 expressions, 174 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name: 931 expressions, 208 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.

@@ -409,6 +409,15 @@ constraint takes away is not a candidate (`FMath::Max<uint64>(16, alignof(T))` h
 name are resolved for arguments that are each a `T(...)`. `TIsEnumClass` asks whether an enum
 converts to `int` that way.
 
+An expression in a requires-expression that is not `T::member` is judged by the expression
+typer (`requirement_expr`, with `expr_valid`, as Unreal's own concepts are): typed with the
+concept's arguments, where the requires-expression's parameters are its names, and for
+`{ e } -> C` the type constraint is asked of `decltype((e))`. Unreal's generic `operator==`
+is declared for two types of which one has a `UEOpEquals` member taking the other
+(`requires(L& Lhs, R& Rhs) { { Lhs.UEOpEquals(Rhs) } -> CSameAs<bool>; }`), and is a candidate
+of every comparison; it is now ruled in or out for most: the comparisons it leaves undecided
+on the 72 compiles fall from 2,326 to 544.
+
 A requires-expression is evaluated requirement by requirement, as far as each can be judged
 (`E::name` for an enum holds only if the enum has that enumerator):
 `typename T::X;` holds if the type can be named; `requires C;` if the constant is true;
@@ -731,7 +740,7 @@ written by a macro, which clang names by the line the macro is used on and we by
 the macro's definition, and 30 are `TDelegate<void (bool)>`, which clang prints with its default
 second argument in one translation unit.
 
-`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 27 small translation units
+`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 28 small translation units
 covering each rule above (7 of them templates: instances, specializations, constants, packs,
 members and bases, traits, constexpr calls), `tools/sema/gen_unit_cases.py` asks clang for their
 layouts, and the test requires the same text from us. Hand-written tests cover the reasons a
@@ -854,7 +863,7 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 33 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 34 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved

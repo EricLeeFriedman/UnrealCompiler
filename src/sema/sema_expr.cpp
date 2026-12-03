@@ -2269,6 +2269,15 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (all <= 0) return all;
             Expr e = type_expr(t, node, 0);
             if (t->invalid) return 0;
+            if (e.type == 0 && callee.kind == NodeKind::Member) {
+                // "x.f()" where x is no class, or "x->f()" where x points to none: no member.
+                Expr object = type_expr(t, callee.first, 0);
+                Type oc = object.type != 0 ? canonical_type(s, object.type) : Type{};
+                bool arrow = callee.op == static_cast<u16>(Tok::Arrow);
+                if (arrow && oc.kind == TypeKind::Pointer) oc = canonical_type(s, oc.a);
+                bool scalar = oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || (oc.kind == TypeKind::Pointer && !arrow);
+                if (scalar) return 0;
+            }
             return e.type != 0 ? 1 : -1;
         }
         case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign: {
@@ -2367,6 +2376,30 @@ QualType decltype_type(Sema* s, u32 tok, Env env) {
     }
     --s->unevaluated;
     return out;
+}
+
+int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
+    if (node == 0 || s->unevaluated > 8) return -1;
+    // A typer with no function: the names the expression can use are the requires-expression's
+    // own parameters and what is declared around the concept, which is where lookup starts.
+    Typer t = {};
+    t.s = s;
+    t.env = env;
+    t.function = env.of;
+    t.body_inst = env.inst;
+    t.judging = true;
+    ++s->unevaluated;
+    int holds = expr_valid(&t, node, 0);
+    if (holds == 1) {
+        Expr e = type_expr(&t, node, 0);
+        if (e.type == 0 || is_unresolved(s, e.type)) {
+            holds = -1;
+        } else {
+            *of_expression = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
+        }
+    }
+    --s->unevaluated;
+    return holds;
 }
 
 int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32 count) {

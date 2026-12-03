@@ -506,6 +506,39 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
     return true;
 }
 
+// "{ e } -> C<A>": whether C<decltype((e)), A> holds, for the type `of_expression` that
+// decltype((e)) is. 1, 0, or -1 with the reason in the Eval.
+int type_constraint_holds(Eval* e, const Node& r, QualType of_expression) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Why why = Why::None;
+    // The concept's name is the last name before its arguments, or the last token.
+    u32 less = 0;
+    for (u32 tok = r.ref; tok < r.extra && less == 0; ++tok) {
+        if (tok_is(s, tok, Tok::Less) && skip_template_args(s, tok) != 0) less = tok;
+    }
+    u32 concept_tok = less != 0 ? less - 1 : r.extra - 1;
+    u32 concept_decl = concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0;
+    if (concept_decl == 0 || p->decls.data[concept_decl].kind != DeclKind::Concept) {
+        fail(e, Why::Constraint);
+        return -1;
+    }
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 8);
+    TArg first = {};
+    first.kind = ArgKind::Type;
+    first.type = of_expression;
+    args.push(first);
+    bool ok = less == 0 || read_template_args(s, less, e->env, &args, &why);
+    Value v = {};
+    bool evaluated = ok && eval_concept(e, concept_decl, args.data, args.count, &v);
+    temp_end(temp);
+    if (!ok) fail(e, why == Why::None ? Why::Constraint : why);
+    if (!evaluated) return -1;
+    return v.bits != 0 ? 1 : 0;
+}
+
 // Whether one requirement of a requires-expression holds: 1, 0, or -1 with the reason in the
 // Eval if that is not decided here. An expression is only judged where it is a qualified name,
 // "T::member": valid if the class has the member. Other expressions are not judged.
@@ -544,6 +577,13 @@ int requirement_holds(Eval* e, const Node& r) {
     }
     const PpToken& name = tok_at(s, n.tok);
     if (n.kind != NodeKind::Name || end != n.tok || end <= n.extra + 1 || name.kind != Tok::Identifier || name.reserved != 0) {
+        // Any other expression: whether the expression typer finds it well-formed with the
+        // arguments, as far as that is certain, and for "{ e } -> C" what decltype((e)) is.
+        QualType of_expression = 0;
+        int holds = requirement_expr(s, r.first, e->env, &of_expression);
+        if (holds == 0) return 0;
+        if (holds == 1 && (r.op != 2 || r.ref == 0)) return 1;
+        if (holds == 1 && of_expression != 0) return type_constraint_holds(e, r, of_expression);
         fail(e, Why::Constraint);
         return -1;
     }
@@ -612,31 +652,7 @@ int requirement_holds(Eval* e, const Node& r) {
     const Type dc = canonical_type(s, declared);
     QualType of_expression = dc.kind == TypeKind::LValueRef || dc.kind == TypeKind::RValueRef ? type_reference(s, dc.a, false)
                                                                                              : type_reference(s, canonical(s, declared), false);
-    // The concept's name is the last name before its arguments, or the last token.
-    u32 less = 0;
-    for (u32 tok = r.ref; tok < r.extra && less == 0; ++tok) {
-        if (tok_is(s, tok, Tok::Less) && skip_template_args(s, tok) != 0) less = tok;
-    }
-    u32 concept_tok = less != 0 ? less - 1 : r.extra - 1;
-    u32 concept_decl = concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0;
-    if (concept_decl == 0 || p->decls.data[concept_decl].kind != DeclKind::Concept) {
-        fail(e, Why::Constraint);
-        return -1;
-    }
-    Temp temp = temp_begin(&s->scratch);
-    Array<TArg> args = {};
-    args.init(&s->scratch, 8);
-    TArg first = {};
-    first.kind = ArgKind::Type;
-    first.type = of_expression;
-    args.push(first);
-    bool ok = less == 0 || read_template_args(s, less, e->env, &args, &why);
-    Value v = {};
-    bool evaluated = ok && eval_concept(e, concept_decl, args.data, args.count, &v);
-    temp_end(temp);
-    if (!ok) fail(e, why == Why::None ? Why::Constraint : why);
-    if (!evaluated) return -1;
-    return v.bits != 0 ? 1 : 0;
+    return type_constraint_holds(e, r, of_expression);
 }
 
 bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {

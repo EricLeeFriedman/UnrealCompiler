@@ -294,6 +294,10 @@ int expr_converts(Sema* s, const Expr& value, QualType to);
 // expression typer, where it is written inside a function and its operand has a type there.
 // 0 if not.
 QualType decltype_type(Sema* s, u32 tok, Env env);
+// For a requirement of a requires-expression: whether the expression at `node` is well-formed
+// read in `env` (the concept with its arguments), as far as that is certain: 1, 0 or -1. With
+// 1, *of_expression is what decltype((expression)) is.
+int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression);
 // Whether a class models one of Unreal's concepts for these template arguments: whether the
 // expressions in the "decltype" that its member template "Requires" returns are well-formed
 // with them, which is what TModels_V asks through &Concept::template Requires<Args...>.

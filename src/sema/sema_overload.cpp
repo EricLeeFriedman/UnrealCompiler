@@ -1059,7 +1059,11 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // specialized, where that can be told.
     if (a.is_template != b.is_template) return a.is_template ? 1 : -1;
     if (a.is_template) {
-        if (a.tmpl == 0 || b.tmpl == 0 || a.reversed || b.reversed || a.conv_count != b.conv_count) return 0;
+        if (a.tmpl == 0 || b.tmpl == 0 || a.conv_count != b.conv_count) return 0;
+        // One template, as written and with its operands swapped ("a == b" where both are the
+        // template's own kind): the operator as written.
+        if (a.tmpl == b.tmpl && a.reversed != b.reversed) return a.reversed ? 1 : -1;
+        if (a.reversed || b.reversed) return 0;
         if (a.has_object != b.has_object) return 0;
         return function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
     }

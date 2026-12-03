@@ -777,10 +777,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 254,124 | 89.5% |
+| The same type and value category, spelled the same | 254,135 | 89.5% |
 | The same by names | 17,081 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,608 | 4.4% |
+| Not typed by us | 12,597 | 4.4% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -866,13 +866,15 @@ is no template. Bodies with a comparison that C++20 rewrites (`a != b` through
 
 | 14,773 overloaded operators, where either side names a function | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 12,823 | 86.8% |
+| The same function, by its parameters' types | 13,225 | 89.5% |
 | Different | 0 | |
-| Not decided by us | 1,950 | 13.2% |
+| Not decided by us | 1,548 | 10.5% |
 
-Of the 1,950: 1,012 are ones where we find no operator function though clang does, 588 are
-ambiguous by the rules followed, and 350 are assignments to a class that declares its own
-`operator=` where the choice is not certain.
+Of the 1,548: 1,005 have an operand we give no type or find no operator function for, 350 are
+assignments to a class that declares its own `operator=` where the choice is not certain, and
+193 are ambiguous by the rules followed. Of one function template as written and with its
+operands swapped, which C++20 tries for `==`, the one as written is chosen (`a == b` where
+both sides are the template's own kind, as with Unreal's generic `operator==`).
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -889,7 +891,7 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 37 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 38 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved

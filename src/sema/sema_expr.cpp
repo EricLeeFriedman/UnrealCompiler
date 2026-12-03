@@ -2374,7 +2374,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             }
             return all;
         }
-        case NodeKind::Number: case NodeKind::Char: case NodeKind::Bool: case NodeKind::Nullptr:
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::Bool: case NodeKind::Nullptr: case NodeKind::This:
+        case NodeKind::String:
             return type_expr(t, node, 0).type != 0 ? 1 : -1;
         case NodeKind::Name: {
             Expr e = type_expr(t, node, 0);

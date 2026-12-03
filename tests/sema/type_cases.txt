@@ -770,3 +770,23 @@ Str make();
 void appends(Str a, Str b, View v, const char* text) {
     a += b; a += make(); a += text; a += v; a += "lit"; a += 'c';
 }
+
+==== reversed_templates
+namespace UE { template <class A, class B> concept CSameAs = __is_same(A, B); }
+template <typename L, typename R> concept CWithEq = requires(L& Lhs, R& Rhs) { { Lhs.UEOpEquals(Rhs) } -> UE::CSameAs<bool>; };
+template <typename L, typename R> requires CWithEq<L, R> || CWithEq<R, L>
+constexpr bool operator==(const L& Lhs, const R& Rhs) { return true; }
+enum EName { NAME_None };
+struct Minimal { int i; };
+struct FName {
+    bool UEOpEquals(FName o) const;
+    bool UEOpEquals(EName e) const;
+    static bool Equals(FName a, const char* b);
+    static bool Equals(FName a, Minimal b);
+    template <typename T> auto UEOpEquals(T Rhs) const -> decltype(FName::Equals(*this, Rhs));
+    int i;
+};
+struct Ptr { bool UEOpEquals(const Ptr& o) const; };
+void reversed_templates(FName a, const FName b, Ptr p, Ptr q, EName e, const char* text, Minimal m) {
+    !(a == b); !(p == q); !(a == e); !(a == text); !(a == m); !(b == b);
+}

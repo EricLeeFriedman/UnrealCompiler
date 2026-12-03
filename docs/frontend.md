@@ -520,7 +520,9 @@ arguments, as the language does:
   beyond an exact match (a reference or pointer to a more qualified type, `T&&` taking an
   lvalue as a reference, `TFoo<T>` for an argument derived from a `TFoo`). Arguments written at
   the call (`Cast<T>(x)`) come first; a parameter nothing was deduced for takes its default
-  argument. Then the template's constraints are evaluated with the arguments in place: a
+  argument. A function parameter pack at the end, `Args&&... args`, takes the arguments left:
+  each is matched against the pack's pattern, and the template's packs get one element for
+  each (none, if no argument is left). Then the template's constraints are evaluated with the arguments in place: a
   requires-clause that is a constant expression (the parser now keeps its tree; `UE_REQUIRES`
   expands to one), a concept that is one, and `enable_if`-style failures in a default argument,
   a value parameter's type or the function's type, which take the template out of the running.
@@ -538,8 +540,8 @@ arguments, as the language does:
 
 What is not modelled is never guessed at. A conversion this cannot judge (a constructor
 template, pointers that differ more than one level in), or a function template whose arguments
-are not deduced here (a parameter pack, a requires-expression, a type parameter written with a
-concept, a match that fails by a rule not followed), makes a candidate a "maybe". Such a
+are not deduced here (a parameter pack that is not last, a requires-expression, a type parameter
+written with a concept, a match that fails by a rule not followed), makes a candidate a "maybe". Such a
 template is only ruled out where that is certain: a parameter that does not depend on the
 template's parameters cannot take the argument, or a parameter `TFoo<T>` meets an argument that
 is neither a `TFoo` nor derived from one. Which of two templates is the more specialized is not
@@ -713,9 +715,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,522 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 74,783 | 88.5% |
+| The same function, by its parameters' types | 75,164 | 88.9% |
 | Different | 0 | |
-| Not resolved by us | 9,739 | 11.5% |
+| Not resolved by us | 9,358 | 11.1% |
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -732,11 +734,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 20 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 21 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls: 766 expressions, 159 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs: 779 expressions, 159 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.

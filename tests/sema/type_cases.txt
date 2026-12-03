@@ -412,3 +412,17 @@ void qualified(int i, double d) {
     -Space::inside(i); -Space::Type::make(i); -Space::Alias::make(i); -::Space::inside(1);
     __debugbreak(); -__builtin_expect(i, 0);
 }
+
+==== parameter_packs
+struct S { S(); S(int, double); int v; };
+template <class T, class... Args> T* Make(Args&&... args);
+template <class... Ts> int count(Ts... values);
+template <class... Ts> long printf_like(const char* format, Ts... values);
+template <class T, class... Rest> T first(T a, Rest... rest);
+template <class... Ts> struct Tuple {};
+template <class... Ts> Tuple<Ts...> tie(const Ts&... values);
+template <class... Ts> short pointers(Ts*... values);
+void packs(S s, int i, const double d, const char* text) {
+    Make<S>(i, d)->v; Make<S>()->v; Make<S>(s)->v; -count(); -count(i); -count(i, d, text); -printf_like("x"); -printf_like("x", i, s);
+    -first(i); -first(d, i, s); tie(i, d); tie(); -pointers(&i, text, &s); -pointers();
+}

@@ -640,3 +640,16 @@ void decltype_types(int i, const int& cr, L l, const char16_t* name) {
 }
 template <class T> long tf(T t) { using X = decltype(GetChecker("x", t)); -X::Check(false, 0, "x"); decltype(t) u = t; -u; return 0; }
 void decltype_user() { tf(1); }
+
+==== inherited_constructors
+struct Base { Base(); Base(int); Base(const char*, double); explicit Base(double*); Base(const Base&); };
+struct D1 : Base { using Base::Base; int extra; };
+template <class T> struct TB { TB(T); TB(T, T); TB(const TB&); template <class U> TB(U*, int); };
+template <class T> struct TD : TB<T> { using Super = TB<T>; using Super::Super; };
+struct D2 : TB<long> { using TB<long>::TB; D2(const char*); };
+void inherited_constructors(int i, double d, double* pd, D1 other, TD<short> ts) {
+    D1 a(1); D1 b("x", d); D1 c(pd); D1 e = 3; D1 g(other); D1 h;
+    TD<int> t1(i); TD<int> t2(i, i); TD<short> t3(ts); TD<int> t4(&d, 1);
+    D2 u(5L); D2 v("s"); D2 w(1L, 2L);
+    D1(7); TD<int>(1, 2);
+}

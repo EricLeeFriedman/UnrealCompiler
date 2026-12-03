@@ -599,8 +599,11 @@ arguments, as the language does:
   constructor unless it declares either of those, a copy assignment operator or a destructor.
   `T x = a` leaves the explicit ones out. Where no constructor is called, none is named: an
   aggregate's braces, a value of the class that simply is the object (`T x = f();`), a
-  conversion function's result. A class with a constructor taking `std::initializer_list`
-  initialized with braces, and one that inherits its base's constructors, are left undecided.
+  conversion function's result. A class that inherits its base's constructors
+  (`using Base::Base;`, `using Super::Super;`, `using TBase<T>::TBase;`) has them as candidates
+  beside its own, all but the base's default, copy and move constructors; that is for a class
+  with one base, which is then the one meant, whose base inherits none itself. A class with a
+  constructor taking `std::initializer_list` initialized with braces is left undecided.
 
 A parameter nothing is deduced from, `TFoo<TIdentity<T>::Type>`, takes no part in deduction:
 the other arguments say what `T` is, and the argument is then converted to the parameter's
@@ -765,12 +768,12 @@ written: every lambda is spelled alike).
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 2,352 |
-| Expressions in those: the same as clang's | 9,410 of 9,521 |
+| Ours too | 2,419 |
+| Expressions in those: the same as clang's | 10,702 of 10,813 |
 | Different | 0 |
-| Calls in those: the same function | 4,826 of 5,410 |
+| Calls in those: the same function | 4,978 of 5,600 |
 | Different | 0 |
-| Variables and objects made in those: the same constructor | 1,410 of 1,429 |
+| Variables and objects made in those: the same constructor | 1,453 of 1,467 |
 | Different | 0 |
 
 The rest of clang's are bodies we do not ask for yet: those reached through a conversion, a
@@ -783,11 +786,11 @@ parameter types for each variable, or `-`; and a word of its own for an object a
 makes, compared like the calls wherever a body has as many in both. `T(T(a))` makes one object,
 by the inner expression.
 
-| 31,852 variables declared and objects made by an expression, in the paired bodies | | |
+| 31,843 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 30,343 | 95.3% |
+| The same constructor, or none in both | 30,453 | 95.6% |
 | Different | 0 | |
-| Not resolved by us | 1,509 | 4.7% |
+| Not resolved by us | 1,390 | 4.4% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -821,11 +824,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 29 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 30 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`, functions declared after a call, parameters nothing is deduced from, `decltype`: 1,014 expressions, 253 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`, functions declared after a call, parameters nothing is deduced from, `decltype`, inherited constructors: 1,026 expressions, 253 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
@@ -894,7 +897,7 @@ clang does and ours leaves out, so the two numbers say little yet.
 ## Next: conversions and closure types
 
 Which conversions an argument goes through (clang's dump names them: the constructor or
-conversion function, and the kind of each standard conversion), inherited constructors,
+conversion function, and the kind of each standard conversion),
 destructors, the return type of a function declared `auto`, parameter packs in
 deduction, closure types for lambdas, then constexpr evaluation proper and requires-expressions.
 The checks stay the same: the 14,981 expressions without a type and the 2.6 million specializations clang instantiates from

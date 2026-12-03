@@ -478,11 +478,18 @@ expressions without one says how much is left. What it does:
   `[x = e]` has the type `auto x = e` would, const likewise, and `[&x = e]` is `e` itself; `e`
   is an expression of what is around the lambda. Lambdas inside lambdas apply their captures
   in turn. The lambda's own parameters and locals are ordinary ones.
+- **A lambda itself** is an object of a type of its own (`TypeKind::Closure`: the lambda and
+  the instance its body is typed in). Calling one returns the type written after `->`, or what
+  its body returns first, as `auto` would have it, or nothing; that is worked out where the
+  lambda is written, where its body's names mean what they do, and kept. A template deduces the
+  type like any other, so `Run([&](int x) { ... })` has an instance, whose body calls the
+  lambda. A lambda with an `auto` parameter is a template and is not followed. Whether a lambda
+  converts to a pointer to function, or to a class through a constructor template (`TFunction`),
+  is not judged.
 
 Not typed: a call or an operator that a function template with a parameter pack could take,
 unless the answer does not depend on it (below); in a template, whatever depends on a parameter,
-and `this`, whose type is the template's own class; and a lambda itself, whose closure type is
-not made yet, so neither is a call of one.
+and `this`, whose type is the template's own class.
 
 ### The bodies of template instances
 
@@ -657,10 +664,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 251,997 | 88.8% |
-| The same by names | 17,043 | 6.0% |
+| The same type and value category, spelled the same | 252,214 | 88.9% |
+| The same by names | 17,063 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 14,730 | 5.2% |
+| Not typed by us | 14,493 | 5.1% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -686,16 +693,17 @@ instantiated from a template of the translation unit itself (not of the precompi
 under the template; `sema_dump --types` writes ours after the other bodies. Two are the same
 instance if they have the same name and words, the same function type, are members of the same
 class template specialization (clang lists a specialization's arguments under it), and, for a
-function template's, have the same template arguments.
+function template's, have the same template arguments (a lambda among them by where it is
+written: every lambda is spelled alike).
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 1,783 |
-| Expressions in those: the same as clang's | 6,606 of 6,690 |
+| Ours too | 1,938 |
+| Expressions in those: the same as clang's | 7,166 of 7,262 |
 | Different | 0 |
-| Calls in those: the same function | 3,039 of 3,608 |
+| Calls in those: the same function | 3,374 of 4,024 |
 | Different | 0 |
-| Variables and objects made in those: the same constructor | 1,004 of 1,084 |
+| Variables and objects made in those: the same constructor | 1,104 of 1,186 |
 | Different | 0 |
 
 The rest of clang's are bodies we do not ask for yet: those reached through a conversion, a
@@ -710,9 +718,9 @@ by the inner expression.
 
 | 31,850 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 24,808 | 77.9% |
+| The same constructor, or none in both | 24,988 | 78.5% |
 | Different | 0 | |
-| Not resolved by us | 7,042 | 22.1% |
+| Not resolved by us | 6,862 | 21.5% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -727,9 +735,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,522 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 75,164 | 88.9% |
+| The same function, by its parameters' types | 75,722 | 89.6% |
 | Different | 0 | |
-| Not resolved by us | 9,358 | 11.1% |
+| Not resolved by us | 8,800 | 10.4% |
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -746,11 +754,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 21 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 22 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls, parameter packs: 779 expressions, 159 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs, closures: 817 expressions, 159 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
@@ -800,7 +808,7 @@ clang does and ours leaves out, so the two numbers say little yet.
   floating-point constants are not evaluated.
 - **`#pragma vtordisp`, `/vd`, `__single_inheritance` and `#pragma pointers_to_members`** are not
   followed: the defaults are assumed.
-- **Lambdas'** closure classes are not laid out.
+- **Lambdas'** closure classes are not laid out, and their conversions are not judged.
 - **Expressions** that depend on a template's parameters, lambdas themselves, and calls and
   operators that a function template with a parameter pack could take have no type (above).
 - **Overload resolution** does not order two templates by specialization, does not deduce

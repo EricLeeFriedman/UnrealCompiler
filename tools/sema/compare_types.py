@@ -328,6 +328,14 @@ def compare_rows(ours, theirs, typedefs):
                 yield name, a, at, verdict, mine, "", their, ""
 
 
+LAMBDA_AT = re.compile(r"\(lambda~at~([^()]*?):(\d+)(?::\d+)?\)")
+
+
+def lambdas_in(text):
+    """Where the lambdas a type names are written: (file name, line) of each. Ours has no column."""
+    return [(re.split(r"[\/]", path)[-1].lower(), line) for path, line in LAMBDA_AT.findall(text)]
+
+
 def same_specialization(mine, theirs, typedefs):
     """Whether "Name<a;b>" of ours and of clang's name one class template specialization: the
     same template and arguments, where an argument written "*" is not compared."""
@@ -342,6 +350,8 @@ def same_specialization(mine, theirs, typedefs):
     for x, y in zip(my_list, their_list):
         if x == "*" or y == "*" or x == y:
             continue
+        if lambdas_in(x) != lambdas_in(y):
+            return False  # two lambdas are two types, though both are spelled "(lambda at ...)"
         x_tokens, y_tokens = tokens_of(x), tokens_of(y)
         if x_tokens != y_tokens and not same_by_names(y_tokens, x_tokens, typedefs):
             return False

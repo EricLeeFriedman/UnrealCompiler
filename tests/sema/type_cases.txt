@@ -426,3 +426,25 @@ void packs(S s, int i, const double d, const char* text) {
     Make<S>(i, d)->v; Make<S>()->v; Make<S>(s)->v; -count(); -count(i); -count(i, d, text); -printf_like("x"); -printf_like("x", i, s);
     -first(i); -first(d, i, s); tie(i, d); tie(); -pointers(&i, text, &s); -pointers();
 }
+
+==== closures
+struct S { int v; };
+template <class F> int run(F&& f) { return f(2) + 1; }
+template <class F> auto call_with(F f, S& s) { return f(s); }
+struct Fn { template <class F> Fn(F f) {} };
+void take(Fn);
+void closures(S s, int i) {
+    auto add = [](int a, int b) { return a + b; };
+    auto get = [&] { return s; };
+    auto ptr = [&]() -> const S* { return &s; };
+    auto none = [i] { };
+    auto dbl = [](double d) { return d * 2; };
+    auto ref = [&]() -> S& { return s; };
+    auto text = [] { return "abc"; };
+    auto early = [&](int n) { if (n > 0) { return n * 2.5f; } return 0.0f; };
+    -add(1, 2); get().v; ptr()->v; none(); -dbl(1); -[](int x) { return x; }(3); ref().v = 1; *text(); -early(i);
+    -run([](int x) { return x * 2; }); -run([&](int x) { return i + x; });
+    take(add); Fn made(add); Fn copy = [] { return 1; };
+    auto nested = [&] { auto inner = [&](int k) { return k + i; }; return inner(1); };
+    -nested();
+}

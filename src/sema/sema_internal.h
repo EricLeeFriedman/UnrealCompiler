@@ -30,6 +30,7 @@ QualType type_unresolved(Sema* s, Why why, u32 tok);
 QualType type_param(Sema* s, u32 param);
 QualType type_dependent_array(Sema* s, QualType element, u32 param);
 QualType type_pack_expansion(Sema* s, QualType pattern);
+QualType type_closure(Sema* s, u32 lambda, u32 inst);
 // `type` as named by tokens [first, end) read in `inst`: sugar that prints those tokens.
 QualType type_written(Sema* s, QualType type, u32 first, u32 end, u32 inst);
 // Adds cv-qualifiers; on an array they go to the element, as the language says.

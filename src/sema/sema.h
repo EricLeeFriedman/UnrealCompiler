@@ -50,6 +50,8 @@ enum class TypeKind : u8 {
     DependentArray, // an array whose bound is a template parameter: a: the element, b: the
                     // parameter, or 0 if the bound is some other expression
     PackExpansion,  // "T..." in a list of types: a: the pattern
+    Closure,        // the class of a lambda's object: a: the Lambda node, d: the instance its body
+                    // is typed in. Nothing is known of it but how it is called.
 };
 
 enum class Builtin : u8 {
@@ -342,6 +344,8 @@ struct Sema {
                                   //   was resolved to: instance << 32 | declaration
     HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
+    HashMap<u64, QualType> closure_results;  // a Lambda node | instance << 32 to what calling it returns;
+                                             //   0 while that is worked out or if it is not known
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u64, u32> body_inst_index;  // instance << 32 | function to its place in body_insts + 1

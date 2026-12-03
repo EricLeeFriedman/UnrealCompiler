@@ -168,7 +168,8 @@ enum class NodeKind : u8 {
     Typeid,        // and __uuidof
     TypeTrait,     // __is_class(T) and the like; `tok` is the keyword
     Builtin,       // __builtin_offsetof and the other built-ins with their own syntax
-    Lambda,        // init-captures' initializers, then the body
+    Lambda,        // init-captures' initializers, then the body; `ref` is its first parameter's
+                   // declaration and `op` how many it has (they follow one another by Decl::next)
     InitList,
     Designator,    // ".name = value" or "[index] = value" in an InitList; the value is the last child
     Throw,

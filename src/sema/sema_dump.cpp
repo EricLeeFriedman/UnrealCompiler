@@ -774,6 +774,11 @@ void put_type(Sema* s, Buf* out, QualType t, Str declarator, bool brief) {
             break;
         }
         case TypeKind::Unresolved: put_unresolved(s, out, ty.b); break;
+        case TypeKind::Closure:
+            put(out, "(lambda at ");
+            put_place(s, out, s->p->nodes.data[ty.a].tok);
+            put(out, ")");
+            break;
         case TypeKind::Param: {
             const Decl& pd = s->p->decls.data[ty.a];
             if (pd.name != 0 && pd.name < kNameSpecial) put(out, ident_text(s, pd.name));

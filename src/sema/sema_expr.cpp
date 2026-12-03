@@ -714,6 +714,101 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
     return captured(t, decl, result, owner + 1);
 }
 
+// The first "return" of a lambda's body that returns a value, not looking inside lambdas
+// nested in it: *found is set if a return is found at all. Returns the returned expression,
+// or 0.
+u32 first_return(const Parser* p, u32 node, bool* found, u32 depth) {
+    if (node == 0 || depth > 64) return 0;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) return 0;
+    if (n.kind == NodeKind::Return) {
+        *found = true;
+        return n.first;
+    }
+    switch (n.kind) {
+        case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do: case NodeKind::For:
+        case NodeKind::RangeFor: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default: case NodeKind::Try: case NodeKind::Handler:
+        case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally:
+            break;
+        default: return 0;  // an expression or a declaration: no statement inside
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        NodeKind kind = p->nodes.data[child].kind;
+        bool statement = kind == NodeKind::Compound || kind == NodeKind::If || kind == NodeKind::Switch || kind == NodeKind::While ||
+                         kind == NodeKind::Do || kind == NodeKind::For || kind == NodeKind::RangeFor || kind == NodeKind::Label ||
+                         kind == NodeKind::Case || kind == NodeKind::Default || kind == NodeKind::Try || kind == NodeKind::Handler ||
+                         kind == NodeKind::SehTry || kind == NodeKind::SehExcept || kind == NodeKind::SehFinally || kind == NodeKind::Return;
+        if (!statement) continue;
+        u32 value = first_return(p, child, found, depth + 1);
+        if (value != 0) return value;
+    }
+    return 0;
+}
+
+// What calling the lambda at Node `lambda` returns: the type written after "->", or the type
+// of what its body returns first, as "auto" would have it; void if it returns nothing. Worked
+// out where the lambda is written, with `t` the typer there, and kept. 0 if it is not known.
+QualType closure_result(Typer* t, u32 lambda, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u64 key = node_key(t, lambda);
+    if (const QualType* known = s->closure_results.find(key)) return *known;
+    s->closure_results.put(key, 0);
+    const Node n = p->nodes.data[lambda];
+    QualType result = 0;
+    // A parameter declared auto makes it a template: not followed.
+    bool generic = false;
+    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+        QualType type = expr_decl_type(s, param, t->body_inst != 0 ? t->env.inst : 0);
+        if (type == 0 || is_unresolved(s, type)) generic = true;
+    }
+    // "-> T" between the parameters and the body.
+    u32 limit = p->toks.count;
+    u32 tok = skip_group(s, n.tok, limit);
+    if (tok < limit && tok_is(s, tok, Tok::Less)) {
+        generic = true;  // "[]<class T>(T x)"
+    }
+    if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
+    u32 arrow = 0;
+    u32 body_tok = 0;
+    for (u32 steps = 0; tok < limit && steps < 256; ++tok, ++steps) {
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::LBrace) {
+            body_tok = tok;
+            break;
+        }
+        if (kind == Tok::Arrow && arrow == 0) arrow = tok;
+        if (kind == Tok::LParen || kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
+        if (kind == Tok::Less) {
+            u32 after = skip_template_args(s, tok);
+            if (after != 0) tok = after - 1;
+        }
+    }
+    if (!generic && arrow != 0 && body_tok != 0) {
+        QualType written = read_type_id(s, arrow + 1, body_tok, t->env);
+        if (written != 0 && !is_unresolved(s, written)) result = written;
+    } else if (!generic && body_tok != 0 && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
+        bool found = false;
+        u32 value = first_return(p, n.last, &found, 0);
+        if (value == 0) {
+            result = type_builtin(s, Builtin::Void);
+        } else if (t->lambda_count < 8) {
+            // The returned expression is one of the lambda's body.
+            Typer inner = *t;
+            inner.lambdas[inner.lambda_count++] = lambda;
+            Expr e = type_expr(&inner, value, depth + 1);
+            if (e.type != 0) {
+                const Type c = canonical_type(s, e.type);
+                result = canonical(s, e.type) & ~kQualMask;
+                if (c.kind == TypeKind::Array) result = type_pointer(s, c.a);
+                if (c.kind == TypeKind::Function) result = type_pointer(s, result);
+            }
+        }
+    }
+    s->closure_results.put(key, result);
+    return result;
+}
+
 // What a declaration is as an expression.
 Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
     Sema* s = t->s;
@@ -1036,6 +1131,14 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth) {
     Expr object = type_expr(t, callee, depth + 1);
     if (object.type == 0) return unknown();
     Type c = canonical_type(s, object.type);
+    if (c.kind == TypeKind::Closure) {
+        // A lambda's object: what its body returns, if it takes that many arguments. The
+        // result was worked out where the lambda is written.
+        const QualType* result = s->closure_results.find((u64{c.d} << 32) | c.a);
+        if (result == nullptr || *result == 0 || s->p->nodes.data[c.a].op != argc) return unknown();
+        if (call != 0) s->callees.put(call, (u64{0xFFFFFFFDu} << 32) | qt_index(canonical(s, object.type)));
+        return of_declared(s, *result, false);
+    }
     if (c.kind == TypeKind::Record) return member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc, call);
     if (c.kind == TypeKind::Pointer) c = canonical_type(s, c.a);
     if (c.kind != TypeKind::Function) return unknown();
@@ -1685,6 +1788,12 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
         case NodeKind::Name: return name_expr(t, n, depth);
         case NodeKind::Member: return member_expr(t, n, depth);
         case NodeKind::Call: return call_expr(t, node, n, depth);
+        case NodeKind::Lambda: {
+            // Its object, of a class of its own. What calling it returns is worked out here,
+            // where its body's names mean what they do.
+            closure_result(t, node, depth);
+            return prvalue(type_closure(s, node, t->body_inst));
+        }
         case NodeKind::Subscript: {
             u32 index_node = p->nodes.data[n.first].next;
             if (index_node == 0 || p->nodes.data[index_node].next != 0) return unknown();
@@ -2193,6 +2302,34 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
     }
     if ((*chosen >> 32) == 0xFFFFFFFEu) return str_lit(" Call@*");
+    if ((*chosen >> 32) == 0xFFFFFFFDu) {
+        // A lambda's object called: its parameters' types.
+        const Type closure = s->types.data[static_cast<u32>(*chosen)];
+        const Node lambda = p->nodes.data[closure.a];
+        u64 from = scratch->pos;
+        std::memcpy(arena_push(scratch, 7, 1), " Call@(", 7);
+        u64 at = scratch->pos;
+        u32 index = 0;
+        for (u32 param = lambda.ref; param != 0 && index < lambda.op; param = p->decls.data[param].next, ++index) {
+            if (index != 0) *static_cast<char*>(arena_push(scratch, 1, 1)) = ';';
+            QualType type = expr_decl_type(s, param, closure.d);
+            if (type == 0 || is_unresolved(s, type)) return str_lit(" Call@?closure");
+            type = canonical(s, type);
+            const Type pt = type_of(s, type);
+            if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) {
+                type = canonical(s, pt.a);
+            } else {
+                type &= ~kQualMask;
+            }
+            sema_print_type(s, type, scratch);
+        }
+        *static_cast<char*>(arena_push(scratch, 1, 1)) = ')';
+        char* text = reinterpret_cast<char*>(scratch->base);
+        for (u64 i = at; i < scratch->pos; ++i) {
+            if (text[i] == ' ') text[i] = '~';
+        }
+        return Str{text + from, scratch->pos - from};
+    }
     if ((*chosen >> 32) == 0xFFFFFFFFu) {
         const char* why = overload_why_name(static_cast<u8>(*chosen));
         u64 length = std::strlen(why);

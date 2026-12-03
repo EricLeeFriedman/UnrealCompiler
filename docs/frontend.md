@@ -541,6 +541,10 @@ expressions without one says how much is left. What it does:
   that need no argument types: the only declaration of a name that takes that many arguments, or,
   of a const and a non-const member function with the same parameters, the one for the object;
   and a class that declares no `operator=` has the one that returns a reference to it.
+  A call of an object of class type is its `operator()`: the only one that takes that many
+  arguments, or the one overload resolution chooses for their types. `TFunctionRef<R(P...)>`
+  declares `R operator()(P... params) const` with the class's own pack, which in an instance is
+  a function of exactly that many parameters.
   A call through a pointer or a reference to a function (a variable, a member, a cast, another
   call's result) returns what the function type says; there is nothing to choose. An operator
   function called by its name, which the parser looks nothing up for, is looked up here:
@@ -777,10 +781,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 254,135 | 89.5% |
-| The same by names | 17,081 | 6.0% |
+| The same type and value category, spelled the same | 254,141 | 89.5% |
+| The same by names | 17,083 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,597 | 4.4% |
+| Not typed by us | 12,589 | 4.4% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -848,9 +852,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,384 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 80,214 | 95.1% |
+| The same function, by its parameters' types | 80,233 | 95.1% |
 | Different | 0 | |
-| Not resolved by us | 4,170 | 4.9% |
+| Not resolved by us | 4,151 | 4.9% |
 
 An overloaded operator is a call too, and is checked the same way: `sema_dump --types` writes
 `$(a;b)` after the word of an operator expression that calls an operator function (its
@@ -866,11 +870,11 @@ is no template. Bodies with a comparison that C++20 rewrites (`a != b` through
 
 | 14,773 overloaded operators, where either side names a function | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 13,225 | 89.5% |
+| The same function, by its parameters' types | 13,229 | 89.5% |
 | Different | 0 | |
-| Not decided by us | 1,548 | 10.5% |
+| Not decided by us | 1,544 | 10.5% |
 
-Of the 1,548: 1,005 have an operand we give no type or find no operator function for, 350 are
+Of the 1,544: 1,001 have an operand we give no type or find no operator function for, 350 are
 assignments to a class that declares its own `operator=` where the choice is not certain, and
 193 are ambiguous by the rules followed. Of one function template as written and with its
 operands swapped, which C++20 tries for `==`, the one as written is chosen (`a == b` where
@@ -891,7 +895,7 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 38 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 39 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved

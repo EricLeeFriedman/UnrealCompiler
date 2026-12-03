@@ -790,3 +790,13 @@ struct Ptr { bool UEOpEquals(const Ptr& o) const; };
 void reversed_templates(FName a, const FName b, Ptr p, Ptr q, EName e, const char* text, Minimal m) {
     !(a == b); !(p == q); !(a == e); !(a == text); !(a == m); !(b == b);
 }
+
+==== callable_objects
+struct Str { int n; const char* operator*() const; };
+template <class F> struct TFunctionRef;
+template <class R, class... P> struct TFunctionRef<R(P...)> { R operator()(P... params) const; };
+struct Multi { int operator()(int) const; long operator()(double) const; short operator()(int, int) const; };
+template <class T> struct TDelegate { template <class... A> T Execute(A... a) const; T operator()(T a, T b) const; };
+void callables(TFunctionRef<Str(double)> convert, TFunctionRef<void()> none, TFunctionRef<int(int, const Str&)> two, Multi m, TDelegate<int> d, Str s) {
+    *convert(1.5); none(); -two(1, s); -m(1); -m(2.5); -m(1, 2); -d(1, 2); convert(2).n;
+}

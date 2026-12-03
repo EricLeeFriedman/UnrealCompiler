@@ -492,6 +492,7 @@ struct Set {
     const TArg* written;  // the template arguments the call writes, "f<int>(x)"
     u32 written_count;
     Str suffix;        // for a literal operator: the suffix it must be declared with
+    u32 using_depth;   // how many using-declarations deep the declarations being added are
     bool overflow;     // more candidates than are looked at: nothing is decided
 };
 
@@ -750,6 +751,36 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             if (again) continue;
         }
         ++set->declared;
+        if (d.kind == DeclKind::UsingDecl && set->using_depth < 8) {
+            // "using Base::f;" in a class: the base's functions of that name are candidates
+            // here, called on this class's object. The first base that has the name is taken
+            // for the one written. In a namespace: the functions the declaration names.
+            u32 found = 0;
+            u32 found_inst = 0;
+            bool follow = false;
+            if (p->scopes.data[scope].kind == ScopeKind::Class && p->scopes.data[scope].owner != 0) {
+                const BaseSpec* bases = nullptr;
+                u32 count = 0;
+                Why why = Why::None;
+                if (class_bases(s, p->scopes.data[scope].owner, inst, &bases, &count, &why)) {
+                    Found in_base = Found::No;
+                    for (u32 i = 0; i < count && in_base == Found::No; ++i) {
+                        in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &found, &found_inst, &why, 0);
+                    }
+                    follow = in_base == Found::Yes;
+                }
+            } else if (d.target != 0 && !decl_is_dependent(s, x)) {
+                found = d.target;
+                follow = true;
+            }
+            DeclKind named = follow ? p->decls.data[found].kind : DeclKind::None;
+            if (named == DeclKind::Function || named == DeclKind::FunctionTemplate || named == DeclKind::UsingDecl) {
+                ++set->using_depth;
+                add_scope_candidates(set, found, found_inst, object, args, argc, reversed, true, nullptr, 0);
+                --set->using_depth;
+                continue;
+            }
+        }
         add_candidate(set, x, inst, object, args, argc, reversed);
     }
 }

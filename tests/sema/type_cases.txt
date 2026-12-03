@@ -539,3 +539,38 @@ void called_otherwise(S s, Fn fn, void* raw, short (&ref)(int), int (*table[4])(
     operator delete(raw); operator delete[](raw); *(char*)operator new(4); *(char*)operator new[](4); *(char*)operator new(4, 2);
     -__builtin_isless(1.0, 2.0);
 }
+
+==== using_members
+enum class Order { relaxed, seq };
+struct L { int v; };
+template <class T> struct Storage {
+    T load(Order o = Order::seq) const noexcept;
+    void store(T v, Order o = Order::seq) noexcept;
+    T fetch_add(T v, Order o = Order::seq) noexcept;
+    short only_base(int);
+};
+template <class T> struct Atomic : Storage<T> {
+    using Base = Storage<T>;
+    using Base::load;
+    T load(Order o = Order::seq) const volatile noexcept;
+    using Base::store;
+    void store(T v, Order o = Order::seq) volatile noexcept;
+    using Base::fetch_add;
+    using Base::only_base;
+    long only_base(const char*);
+};
+struct Plain { int get(int); };
+struct More : Plain { using Plain::get; long get(double); };
+struct Frame {
+    template <class T> void Step(void* r);
+    template <class T> T& Ref(void* r);
+    template <class T, class U> U Conv(T t);
+    template <class T> static T Make();
+};
+struct Holder { Atomic<int> a; Atomic<bool> b; bool locked() const { return b.load(Order::relaxed); } };
+void using_members(Holder& h, const Holder& c, volatile Atomic<int>& va, More m, Frame fr, Frame* pf, void* r) {
+    -h.a.load(); -h.a.load(Order::relaxed); h.a.store(1); h.a.store(2, Order::relaxed); -h.a.fetch_add(1, Order::relaxed);
+    -c.a.load(Order::relaxed); h.b.store(true); -va.load(); va.store(3); -h.a.only_base(1); -h.a.only_base("x");
+    -m.get(1); -m.get(1.5);
+    fr.Step<L>(r); fr.Ref<L>(r).v; pf->Ref<int>(r) = 1; -fr.Conv<L, short>(L{}); -pf->Conv<int, long>(2.5); fr.Make<L>().v;
+}

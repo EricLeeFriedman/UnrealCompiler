@@ -1178,7 +1178,9 @@ u32 operator_name_at(Sema* s, u32 tok) {
     }
 }
 
-bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth) {
+// `written_less`: nullptr to refuse "a.c<T>"; else it is set to the "<" of the template
+// arguments written after the member's name, 0 if there are none.
+bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less = nullptr) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, n.tok);
     if (n.first == 0) return false;
@@ -1186,8 +1188,11 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     u32 ident = operator_name_at(s, n.tok);
     if (ident == 0) {
         if (name.kind != Tok::Identifier || name.reserved != 0) return false;
-        // "a.c<T>": not followed.
-        if (tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) return false;
+        // "a.c<T>": for whoever takes the arguments.
+        if (tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) {
+            if (written_less == nullptr) return false;
+            *written_less = n.tok + 1;
+        }
         ident = name.ident;
     }
     // "a.B::c": not followed.
@@ -1383,7 +1388,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         }
     } else if (target->kind == NodeKind::Member) {
         u8 category = kLvalue;
-        if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth)) return unknown();
+        if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth, &written_less)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Field || kind == DeclKind::Var) return call_object(t, node_key(t, node), n.first, argc, depth);
         if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return unknown();

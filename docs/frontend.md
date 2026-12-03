@@ -13,7 +13,8 @@ its own, against clang, on the files the benchmark compiles.
 | Parser: statements and expressions | done | clang's tree (`-ast-dump`), function body for function body |
 | Semantic analysis: types, constants, record layout | done | clang's record layouts (`-fdump-record-layouts-complete`), line for line |
 | Semantic analysis: class templates | done where a layout or a constant asks for an instantiation | the same dump: the layouts of the specializations |
-| Semantic analysis: expressions with types, overloads, function templates, constexpr | next | the specializations still missing, mangled names, diagnostics |
+| Semantic analysis: the types of expressions | done for what needs no overload resolution, outside lambdas, and in a template for what does not depend on its parameters | clang's tree (`-ast-dump`): the type and value category of each expression |
+| Semantic analysis: overloads, function templates, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
 | IR, then LLVM | not started | runtime behaviour, object files |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
@@ -420,6 +421,57 @@ canonical type; where a parameter's type is not known, the same spelling naming 
 declarations counts as the same type, and two different spellings leave the question open: that
 class is not laid out rather than laid out wrong.
 
+### The types of expressions
+
+`sema_expr.cpp` gives an expression of a function body its type and its value category (lvalue,
+xvalue or prvalue) from the parser's tree. It answers only where the answer does not depend on
+choosing between overloads by the types of the arguments; anything else has no type, and neither
+has what is built from it. So an answer that is given is meant to be right, and the count of
+expressions without one says how much is left. What it does:
+
+- **Literals.** An integer literal takes the first of the types its suffix and base allow that
+  holds its value (`0x80000000` is `unsigned int`, `2147483648` is `long long`, `1i64` too); a
+  string literal is an lvalue array of const characters whose bound counts code units, so escapes,
+  raw strings, adjacent literals and UTF-8, UTF-16 and UTF-32 encoding are all followed. One that
+  initializes an array of characters is instead a prvalue of the array's type, as clang has it.
+- **Names.** A variable, parameter, enumerator or function is what its declaration says; a
+  reference names what it refers to; a named rvalue reference is an lvalue. A field named in a
+  member function has the qualifiers of `*this` unless it is `mutable`. A qualified name is looked
+  up again through the type its qualifier names, because the parser, without types, takes
+  `TMathUtil<double>::MaxReal` for whichever declaration of that name it saw. `auto x = e`,
+  `auto& x`, `auto* x` and `auto&& x` are deduced from `e`.
+- **Member access.** `a.m` and `p->m` look `m` up in the class of the object and its bases,
+  through anonymous structs and unions, in the instance of a template if it is one. A field has
+  the object's qualifiers, and is an xvalue if the object is not an lvalue.
+- **Built-in operators**, with the integral promotions (a bit-field by its width), the usual
+  arithmetic conversions, pointer arithmetic, and the conditional operator's rules for two
+  glvalues of one type.
+- **Casts, `new`, `sizeof`, `this`** and the like, from the type that is written.
+- **Calls** where the function is decided by how many arguments there are: the only declaration
+  of that name that takes that many, or, of a const and a non-const member function with the same
+  parameters, the one for the object. If several fit and all return the same type, that type is
+  the answer without choosing. `operator[]`, `operator()`, `operator->` and `operator=` are
+  always members, so they are found the same way in the object's class; a class that declares no
+  `operator=` has the one that returns a reference to it.
+- **Inside a template** that has no arguments, what does not depend on its parameters. There
+  `decl_type` says only that a declaration is dependent, so `decl_type_written` reads the type
+  of a variable, parameter, field or function all the same: it comes out whole if no parameter
+  is in it (`int Count` in `TArray<T>`), and the expressions made of such declarations are typed
+  as anywhere else. A call with an argument that has no type is left alone, since it is not
+  decided until the template is instantiated. A name inherited from an instance of another
+  template is looked up again in the bases, as for a qualified name.
+
+Not typed: an operator with an operand of class type (other than those four), or of enum type
+where an overloaded operator could be meant; a call that needs the arguments' types to choose; a
+call of a function template; an unqualified call with an argument of class or enum type, which
+argument-dependent lookup could send elsewhere; in a template, whatever depends on a parameter,
+and `this`, whose type is the template's own class; and everything inside a lambda except
+literals and casts.
+
+Two things a declaration's type now takes from its initializer, since expressions need them: an
+array declared without a bound gets it from its string literal or its braces, and a `constexpr`
+variable is const.
+
 ### How it is checked
 
 `clang-cl -fsyntax-only -Xclang -fdump-record-layouts-complete` prints the layout of every record
@@ -482,6 +534,62 @@ members and bases, traits, constexpr calls), `tools/sema/gen_unit_cases.py` asks
 layouts, and the test requires the same text from us. Hand-written tests cover the reasons a
 record is not laid out, that a template is instantiated once and only on demand, and the trace.
 
+### How the types of expressions are checked
+
+`tools/sema/compare_types.py` gives each of the 72 compiles to `clang-cl -Xclang -ast-dump`, as
+`tools/parse/compare_bodies.py` does, and reduces each written function body to the same line of
+words; each word that stands for an expression (a literal, an operator, a cast, `sizeof`, `new`,
+`this`) now carries the type and value category clang gave it. `sema_dump --types` writes the
+same line from our analysis, the bodies are paired as before, and the types are compared word
+for word. Names, calls and member accesses have no word of their own; they are checked through
+the operators and casts they are operands of.
+
+```bat
+python tools\sema\compare_layouts.py --sema-dump build\tests\sema\Release\sema_dump.exe --quick-cache bench-results\quick-cache\clang
+python tools\sema\compare_types.py --sema-dump build\tests\sema\Release\sema_dump.exe --quick-cache bench-results\quick-cache\clang
+```
+
+(The first leaves the job files the second reads.) clang's dump takes the typedefs off only the
+outside of a type: for a `const TCHAR *` it prints that, not `const wchar_t *`. So where the two
+spellings differ, the names clang kept are looked up among the typedefs our analysis found
+(`sema_dump --types` lists them), and a name clang wrote without its namespace is taken for the
+one we print with it. Those are counted apart, as "the same by names": a weaker check than the
+same spelling, since a typedef inside a template is accepted for any type.
+
+On the 72 compiles, 83,338 function bodies outside the precompiled headers, 283,770 expressions
+that clang gives a type that does not depend on a template parameter:
+
+| | Expressions | |
+|---|---:|---:|
+| The same type and value category, spelled the same | 232,265 | 81.8% |
+| The same by names | 13,347 | 4.7% |
+| Different | 0 | |
+| Not typed by us | 38,158 | 13.4% |
+
+What stopped the ones not typed, by the innermost operand that has no type:
+
+| Why | Expressions | Needs |
+|---|---:|---|
+| An operator with a class or enum operand | 16,496 | overload resolution |
+| In a template: `this` | 5,609 | a type for a template's own class |
+| In a template: a cast or `new` of a type that depends on a parameter | 2,544 | the same |
+| In a template: a name, call or operator that depends on a parameter | 4,136 | instantiating the body |
+| Inside a lambda | 4,142 | lambdas: captures, the closure's call operator |
+| A call that the number of arguments does not decide, or of a function template | 3,021 | overload resolution, template argument deduction |
+| A name the parser found no declaration for | 864 | name lookup with types |
+| A class's `operator[]` that the number of arguments does not decide | 432 | overload resolution |
+| Others (a variable or field whose type is not known, a lambda as an operand, an intrinsic) | 914 | |
+
+In a template clang gives a bit-field's own type where an instantiation would promote it by its
+width, and so do we there.
+
+`tests/sema/type_cases.txt` holds 12 small translation units for the unit tests (literals,
+arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
+calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
+their class: 434 expressions).
+`tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
+and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
+
 ### How clang names a specialization
 
 A record's name is how the comparison finds it, so it has to be clang's, and clang's rules are
@@ -504,7 +612,9 @@ not all obvious:
 ### Speed
 
 `sema_dump` analyses the 72 compiles in one process and on one thread: 19 s of CPU to preprocess
-and parse and 7.5 s for semantic analysis, 388,000 instantiations included. clang-cl took
+and parse and 7.5 s for semantic analysis, 388,000 instantiations included. Typing the
+expressions of every function body instead (`--types`, which lays out only the records the
+expressions ask about) takes 5.8 s. clang-cl took
 1,150 s of CPU for the same compiles with the layout dump, but its time includes everything
 clang does and ours leaves out, so the two numbers say little yet.
 
@@ -524,13 +634,17 @@ clang does and ours leaves out, so the two numbers say little yet.
 - **`#pragma vtordisp`, `/vd`, `__single_inheritance` and `#pragma pointers_to_members`** are not
   followed: the defaults are assumed.
 - **Lambdas'** closure classes are not laid out.
+- **Expressions** that need overload resolution, those inside lambdas, and those that depend on
+  a template's parameters have no type (above).
+- **`__ptr32`, `__sptr`, `__uptr` and `__unaligned`** on a pointer are not part of its type.
 - **An unnamed class written by a macro** is named by the line in the macro's definition, not
   the line the macro is used on.
 
-## Next: expressions
+## Next: overloads and function templates
 
-Types for expressions, name lookup that knows them, overload resolution and function template
-instantiation, then constexpr evaluation proper and concepts. The check stays the same: the 2.6
-million specializations clang instantiates from function bodies are what it will be measured on,
-and the records still not laid out say which piece each needs. After them, mangled names,
-diagnostics and finally the object file.
+Overload resolution (implicit conversion sequences, ranking, operators on classes and enums,
+argument-dependent lookup), then the bodies of templates and their instantiation with deduced
+arguments, lambdas, constexpr evaluation proper and concepts. The checks stay the same: the
+38,158 expressions without a type and the 2.6 million specializations clang instantiates from
+function bodies are what it will be measured on, and the records still not laid out say which
+piece each needs. After them, mangled names, diagnostics and finally the object file.

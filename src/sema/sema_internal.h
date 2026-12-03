@@ -48,6 +48,10 @@ inline const Type& canonical_type(const Sema* s, QualType t) { return type_of(s,
 DeclInfo* info_of(Sema* s, u32 decl, u32 inst);
 // The type of a declaration in an instance.
 QualType decl_type(Sema* s, u32 decl, u32 inst);
+// The type of a variable, parameter, field or function as it is written, also inside a template
+// that has no arguments: there decl_type says only that it is dependent, and this reads it, so
+// it is Unresolved only if it does depend on a parameter of the template.
+QualType decl_type_written(Sema* s, u32 decl);
 // The declaration that stands for a class or enum as a type: its first declaration in its scope.
 u32 tag_key(Sema* s, u32 decl);
 // The definition of the class or enum `key` names, or 0.
@@ -172,6 +176,12 @@ inline i64 value_signed(Value v) {
 bool builtin_is_integer(Builtin b);
 bool builtin_is_signed(Builtin b);
 u32 builtin_size(Builtin b);
+
+// ---- expressions (sema_expr.cpp) ------------------------------------------------------------
+
+// The type of a variable declared as an array without a bound, with the bound its initializer
+// gives it; `type` as it is if the initializer does not say.
+QualType array_from_initializer(Sema* s, u32 decl, QualType type);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 

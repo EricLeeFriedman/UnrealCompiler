@@ -1,11 +1,15 @@
 // Test tool: preprocesses, parses and analyses translation units and writes the layout of their
 // records in clang's -fdump-record-layouts-complete format, for tools/sema/compare_layouts.py.
 //
-//   sema_dump --jobs <list> [--passes <n>] [--trace <file>]
+//   sema_dump --jobs <list> [--passes <n>] [--trace <file>] [--types]
 //       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
 //       All jobs run in one session. Prints one line of timing and counts per job, then totals.
 //       With --trace, <file> gets a line for each record that could not be laid out, saying
 //       which member or base stopped it and why.
+//
+//       With --types, the layouts are not written: <output file>.types gets each function
+//       body's line with the types of its expressions, and <output file>.typedefs the
+//       typedefs, for tools/sema/compare_types.py.
 //
 // A test tool: it uses stdio, which the compiler itself does not.
 #include "pp_job.h"
@@ -22,11 +26,14 @@ int main(int argc, char** argv) {
     const char* list_path = nullptr;
     const char* trace_path = nullptr;
     int passes = 1;
+    bool types = false;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
             list_path = argv[++i];
         } else if (strcmp(argv[i], "--passes") == 0 && i + 1 < argc) {
             passes = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--types") == 0) {
+            types = true;
         } else if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
             trace_path = argv[++i];
         } else {
@@ -35,7 +42,7 @@ int main(int argc, char** argv) {
         }
     }
     if (!list_path) {
-        fprintf(stderr, "usage: sema_dump --jobs <list> [--passes <n>] [--trace <file>]\n");
+        fprintf(stderr, "usage: sema_dump --jobs <list> [--passes <n>] [--trace <file>] [--types]\n");
         return 2;
     }
 
@@ -107,10 +114,10 @@ int main(int argc, char** argv) {
             SemaOptions options = {};
             options.default_pack = job.pack;
             if (trace_path != nullptr && last) options.trace = &trace_arena;
-            options.mark_defaulted_values = 1;
+            options.mark_defaulted_values = types ? 0 : 1;
             sema_begin(&sema, &parser, options);
             arena_reset(&out_arena);
-            Str text = sema_dump_layouts(&sema, &out_arena);
+            Str text = types ? sema_dump_expression_types(&sema, &out_arena) : sema_dump_layouts(&sema, &out_arena);
             double sema_seconds = seconds_since(t1);
             total_parse += parse_seconds;
             total_sema += sema_seconds;
@@ -130,9 +137,23 @@ int main(int argc, char** argv) {
             }
             printf(" errors %u\n", parser.error_count + pp.error_count);
             if (!ok || pp.error_count != 0) failed = 1;
-            FILE* out = fopen(job.out_path.data, "wb");
+            char out_path[1024] = {};
+            snprintf(out_path, sizeof(out_path), "%s%s", job.out_path.data, types ? ".types" : "");
+            if (types) {
+                char list_path_out[1024] = {};
+                snprintf(list_path_out, sizeof(list_path_out), "%s.typedefs", job.out_path.data);
+                Str typedefs = sema_dump_typedefs(&sema, &out_arena);
+                FILE* list_out = fopen(list_path_out, "wb");
+                if (!list_out) {
+                    fprintf(stderr, "sema_dump: cannot write %s\n", list_path_out);
+                    return 2;
+                }
+                fwrite(typedefs.data, 1, typedefs.len, list_out);
+                fclose(list_out);
+            }
+            FILE* out = fopen(out_path, "wb");
             if (!out) {
-                fprintf(stderr, "sema_dump: cannot write %s\n", job.out_path.data);
+                fprintf(stderr, "sema_dump: cannot write %s\n", out_path);
                 return 2;
             }
             fwrite(text.data, 1, text.len, out);

@@ -8,6 +8,9 @@
 // The hand-written tests after it cover what clang's dump does not show: records that are not
 // laid out and why, when a template is instantiated, how a defaulted argument is printed, and a
 // Sema used for one translation unit after another.
+//
+// sema_type_cases.inc is the same for the types of expressions: tools/sema/gen_type_cases.py
+// makes it from type_cases.txt, and tools/sema/compare_types.py checks whole translation units.
 #include <cstdio>
 
 #include "base/arena.h"
@@ -26,6 +29,14 @@ struct Case {
 };
 
 #include "sema_cases.inc"
+
+struct TypeCase {
+    const char* name;
+    const char* text;
+    const char* expected;  // sema_dump_expression_types' lines, checked against clang's -ast-dump when generated
+};
+
+#include "sema_type_cases.inc"
 
 #ifdef _WIN32
 const char kRoot[] = "C:\\uct";
@@ -241,6 +252,46 @@ TEST(sema_layouts_match_clang_on_every_case) {
             fail(__FILE__, __LINE__, actual.data);
         }
     }
+    fixture_end(&f);
+}
+
+TEST(sema_expression_types_match_clang_on_every_case) {
+    Fixture f = {};
+    fixture_begin(&f);
+    for (const TypeCase& c : kTypeCases) {
+        bool ok = analyse(&f, c.text);
+        arena_reset(&f.out_arena);
+        Str actual = sema_dump_expression_types(&f.sema, &f.out_arena);
+        if (!ok || !str_eq(actual, to_str(c.expected))) {
+            fail(__FILE__, __LINE__, c.name);
+            fail(__FILE__, __LINE__, c.expected);
+            fail(__FILE__, __LINE__, push_str(&f.arena, actual).data);
+        }
+    }
+    fixture_end(&f);
+}
+
+TEST(sema_gives_an_array_its_bound_from_its_initializer) {
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "const char text[] = \"abcd\";\nint numbers[] = {1, 2, 3};\nconst wchar_t wide[] = L\"ab\";\nextern int open[];\n"
+                      "void f() { sizeof(text); sizeof(numbers); sizeof(wide); }\n"));
+    arena_reset(&f.out_arena);
+    Str actual = sema_dump_expression_types(&f.sema, &f.out_arena);
+    CHECK(str_eq(actual, str_lit("f\tCompound Sizeof@unsigned~long~long Sizeof@unsigned~long~long Sizeof@unsigned~long~long\n")));
+    // The declared types themselves.
+    u32 found = 0;
+    for (u32 decl = 1; decl < f.parser.decls.count; ++decl) {
+        if (f.parser.decls.data[decl].kind != DeclKind::Var) continue;
+        QualType type = sema_decl_type(&f.sema, decl);
+        const Type& array = type_of(&f.sema, type_of(&f.sema, type).canonical);
+        CHECK(array.kind == TypeKind::Array);
+        u64 want[] = {5, 3, 3, 0};
+        CHECK_EQ(array.b, want[found]);
+        CHECK_EQ((array.flags & kTypeIncomplete) != 0, found == 3);
+        ++found;
+    }
+    CHECK_EQ(found, 4u);
     fixture_end(&f);
 }
 

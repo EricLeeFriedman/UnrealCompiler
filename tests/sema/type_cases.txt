@@ -1,0 +1,206 @@
+Expression type unit-test cases. tools/sema/gen_type_cases.py gives each to clang-cl (C++20,
+-ast-dump) and to sema_dump --types, requires that every expression our analysis types has the
+type and value category clang gave it, and writes tests/sema/sema_type_cases.inc with our lines;
+test_sema.cpp then requires the same lines from our analysis.
+
+A case starts at "==== name" and runs to the next one. Text before the first case, like this,
+is ignored. A case must compile as C++20 without any header.
+
+==== literals
+void literals() {
+    1; 1u; 1l; 1ul; 1ll; 1ull; 1i64; 1ui64; 0x7fffffff; 0x80000000; 0xffffffff; 0x100000000; 2147483648; 4294967296u;
+    017; 0b101; 1'000'000; 9223372036854775807; 0x8000000000000000;
+    1.0; 1.0f; 1.0l; 1e3; 1e-3f; .5; 5.; 0x1p3; 0x1.8p1f;
+    'a'; L'a'; u8'a'; u'a'; U'a'; '\n'; '\x41'; 'ab';
+    "abc"; L"abc"; u8"abc"; u"abc"; U"abc"; ""; "a" "bc"; "a\n\t\\"; "\x41\101"; R"(a\b)"; R"x(()x"; L"\u00e9"; u8"\u00e9"; u"\U0001F600";
+    true; false; nullptr;
+}
+
+==== arithmetic
+void arithmetic(char c, signed char sc, unsigned char uc, short s, unsigned short us, int i, unsigned u, long l, unsigned long ul,
+                long long ll, unsigned long long ull, float f, double d, long double ld, bool b, wchar_t w, char16_t c16, char32_t c32) {
+    c + c; sc + uc; s + us; i + u; i + l; u + l; l + ul; l + ll; ul + ll; ll + ull; i + f; f + d; d + ld; b + b; w + w; c16 + c16; c32 + i;
+    i - u; i * d; i / i; i % u; u << i; c << ull; ll >> c; i & u; i | l; i ^ ull;
+    -c; +c; ~c; -u; ~ull; -f; !i; !d; +b; -b; ~us;
+    i < u; f == d; i != 0; c >= 'a'; b && i; d || f;
+    i, d; (i, f, c);
+}
+
+==== enums
+enum Plain { A, B };
+enum Sized : unsigned char { C, D };
+enum Wide : long long { E, F };
+enum class Scoped { G, H };
+enum class ScopedShort : short { I, J };
+void enums(Plain p, Sized s, Wide w, Scoped sc, ScopedShort ss) {
+    A; C; E; Scoped::G; ScopedShort::I;
+    p == A; s == C; sc == Scoped::G; sc != sc; ss < ScopedShort::J; p < B;
+    p = B; sc = Scoped::H;
+    (int)p; (Scoped)1; static_cast<int>(sc); static_cast<Plain>(1);
+    true ? p : p; true ? sc : Scoped::H; true ? A : B;
+}
+
+==== pointers_and_arrays
+struct S { int x; };
+void pointers(int* p, const int* cp, int** pp, S* sp, void* vp, int a[], int n) {
+    int arr[4];
+    int grid[2][3];
+    const char text[] = "abc";
+    char buffer[8] = "abc";
+    int counted[] = {1, 2, 3};
+    *p; *cp; **pp; &p; &*p; &arr; &arr[0]; &grid; *arr; *grid; **grid;
+    p + 1; 1 + p; p - 1; p - p; cp - p; arr + 1; grid + 1; a + n;
+    p[0]; arr[1]; grid[1]; grid[1][2]; 2[arr]; cp[n]; text[0]; buffer[1]; counted[2];
+    p == cp; p != nullptr; p == 0; p < p; !p; p && cp;
+    sizeof(arr); sizeof arr; sizeof(int); sizeof(text); sizeof(buffer); sizeof(counted); alignof(S); sizeof(S);
+    ++p; --p; p++; p--; p += 2; p -= n;
+    sp->x; (*sp).x; &sp->x; sp[1].x;
+    vp == p; (int*)vp; (char*)p; (void)p;
+}
+
+==== value_categories
+struct P { int x; int& r; static int s; int a[2]; };
+int g;
+int f();
+int& lf();
+int&& xf();
+const int cf();
+P pf();
+P& plf();
+P&& pxf();
+void categories(int i, int& r, int&& rr, const int ci, P p) {
+    i; r; rr; ci; g; f(); lf(); xf(); cf(); pf(); plf(); pxf();
+    p.x; p.r; p.s; pf().x; pf().r; pf().s; plf().x; pxf().x; pxf().r; p.a; pf().a; pf().a[0]; pxf().a[1];
+    ++i; --i; i++; i--; i = 1; i += 1; (i); (i = 2); *&i;
+    true ? i : i; true ? i : r; true ? i : ci; true ? i : 1; true ? xf() : xf(); true ? i : xf(); true ? 1 : 2.0;
+    static_cast<int&>(i); static_cast<int&&>(i); static_cast<int>(i); (int&)i; (int&&)i; (const int&)i; const_cast<int&>(ci);
+    i, r; r, 1;
+}
+
+==== members_and_this
+struct Base { int base_field; void base_method(); int base_value() const; };
+struct Derived : Base {
+    int field; const int const_field; mutable int mutable_field; int& ref_field; unsigned bits : 3; unsigned wide : 32; long long big : 40;
+    static int shared; static const int kLimit = 4;
+    int value() const;
+    int& access();
+    const int& access() const;
+    static int make();
+    void method() {
+        this; *this; field; const_field; mutable_field; ref_field; shared; kLimit; base_field; this->field; this->base_field;
+        bits; wide; big; bits + 1; wide + 1; big + 1; -bits; ~wide; bits << 1; bits = 1; +bits;
+        value(); access(); make(); base_value(); this->value(); this->access(); Derived::make(); Base::base_value();
+        field = 1; this->field += 2; &field; &Derived::field; &Derived::shared; &Derived::value; &Derived::make;
+    }
+    void const_method() const {
+        this; *this; field; const_field; mutable_field; ref_field; shared; base_field; this->field; bits;
+        value(); access(); this->access(); mutable_field = 1;
+    }
+    Derived();
+};
+void outside(Derived d, const Derived cd, Derived* pd, const Derived* cpd) {
+    d.field; cd.field; pd->field; cpd->field; d.mutable_field; cd.mutable_field; cd.ref_field; cd.shared; d.base_field; cd.base_field;
+    d.access(); cd.access(); pd->access(); cpd->access(); d.value(); cd.value(); d.bits; cd.bits; d.kLimit; Derived::kLimit; Derived::shared;
+}
+
+==== member_operators
+struct Item { int v; };
+struct Box {
+    Item& operator[](int);
+    const Item& operator[](int) const;
+    Item* operator->();
+    const Item* operator->() const;
+    int operator()(int, int);
+    double operator()(int) const;
+    Box& operator=(const Box&);
+    Box& operator=(int);
+};
+struct Plain { int v; };
+struct Handle { Box* operator->() const; };
+struct Odd { void operator=(int); };
+void member_operators(Box b, const Box cb, Plain p, Plain q, Handle h, Odd o) {
+    b[0]; cb[0]; b[0].v; cb[1].v; b->v; cb->v; b(1, 2); cb(1); b = cb; b = 1; (b = cb)[0];
+    p = q; (p = q).v; h->operator[](0); o = 1;
+}
+
+==== calls
+int one();
+int one(int);
+float two(int);
+float two(float);
+int three(int, int = 0);
+void variadic(const char*, ...);
+int (*pointer)(int);
+extern int (&reference)(int);
+typedef long (*Callback)(void*);
+Callback get_callback();
+namespace N { struct T {}; int adl(T); bool same(int); bool same(double); }
+struct Obj { int method(); int method(int); long over(int); short over(double); static char st(); int (*fp)(int); };
+void calls(Obj o, N::T t) {
+    one(); one(1); two(1); three(1); three(1, 2); variadic("a", 1, 2.0); pointer(1); (*pointer)(1); reference(1); get_callback()(nullptr);
+    o.method(); o.method(1); o.over(1); o.st(); Obj::st(); o.fp(1); adl(t); N::adl(t); N::same(1);
+    __debugbreak(); __builtin_expect(1, 0);
+    &three; three; *three; &variadic;
+}
+
+==== casts_and_new
+struct C { C(); C(int); int v; };
+typedef int Int;
+using Ptr = const char*;
+void casts(int i, double d, const void* cv, C c) {
+    (Int)d; (Ptr)cv; (const Ptr)cv; static_cast<double>(i); reinterpret_cast<long long>(cv); const_cast<void*>(cv); static_cast<const C&>(c); static_cast<C&&>(c);
+    (const int)i; (volatile int)i; (const C)c; static_cast<const int>(i); (int[3]){1, 2, 3};
+    new int; new int(1); new int[3]; new int[i]; new C; new C(1); new C[2]; new const int(1); new int*; new Ptr;
+    delete new int; delete[] new int[3];
+    sizeof(C); sizeof c; sizeof(i + d); alignof(double); noexcept(i); __is_class(C);
+}
+
+==== variables_and_auto
+struct V { int x; };
+V make_v();
+const V& const_v();
+int global_array[] = {1, 2};
+const char* names[] = {"a", "b", "c"};
+constexpr int kOne = 1;
+void variables() {
+    auto a = 1; auto b = 1.0f; auto c = make_v(); auto d = const_v(); auto& e = const_v(); const auto f = 2; auto* g = &a; const auto* h = &a;
+    auto&& i = a; auto&& j = 1; auto k = "text"; auto l = global_array; auto& m = global_array; static constexpr char n[] = "four"; auto o{3};
+    constexpr float p = 2.0f;
+    a; b; c; d; e; f; g; h; i; j; k; l; m; n; o; p; kOne; global_array; names; names[1];
+    c.x; d.x; e.x; *g; *h; l[0]; m[1]; sizeof(n); sizeof(global_array); sizeof(names);
+    true ? kOne : a; true ? kOne : kOne; true ? p : p;
+}
+
+==== templates_and_lambdas
+template <class T> struct Vec { T* data; T& operator[](int); const T& operator[](int) const; int size() const; T first; static int count; };
+template <class T> struct Numbers { static const T Max; };
+using NumbersD = Numbers<double>;
+template <class T> T twice(T t) { return t + t + 1; }
+template <class T> struct Wrap {
+    int plain;
+    T held;
+    int method(int i) { return i + plain + sizeof(T) + (int)1.0; }
+};
+template <class T> struct Deep {
+    int count; const int limit; T item; static int total; unsigned bits : 4;
+    int size() const { return count; }
+    int grow(int by) { count += by; bits + 1; return count + limit + total + size(); }
+    bool full() const { count; limit; return count >= limit && item == item; }
+    void fill(T value) { item = value; count = (int)sizeof(value); int local = count * 2; local++; &local; &count; }
+};
+template <class T> int free_template(int n, T t, const char* text) { int twice = n * 2; *text; text[n]; return twice + (int)t; }
+void uses(Vec<int> v, const Vec<double> cv, Vec<Vec<char>> vv) {
+    v[0]; cv[0]; vv[0]; vv[0][1]; v.size(); v.data; cv.data; *v.data; v.first; cv.first; vv.first.first; Vec<int>::count; NumbersD::Max; -NumbersD::Max;
+    v.data[1] = 2; vv[1].data[0];
+    auto lambda = [&](int n) { return n + v.size() + 1; };
+    int outer = 1;
+    [=] { return outer + 2; };
+}
+
+==== out_of_class_members
+namespace N { struct A { int x; static int s; void f() const; static int g(); A& h(); struct In { int y; int k(); }; }; }
+void N::A::f() const { this; x; s; g(); -x; s + 1; }
+int N::A::g() { return s + 1; }
+N::A& N::A::h() { x = 1; return *this; }
+int N::A::In::k() { return y + 1; }
+struct B : N::A { int z; int m() { return x + z; } };

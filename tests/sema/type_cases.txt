@@ -725,3 +725,17 @@ void requirement_expressions(Ptr a, Ptr b, int* raw, Plain p, Plain q, E e1, E e
     sizeof(Sz<CHasSize<Ptr>>); sizeof(Sz<CHasSize<Plain>>); sizeof(Sz<CHasSize<int>>); sizeof(Sz<CAddable<int>>); sizeof(Sz<CAddable<Plain>>);
     sizeof(Sz<CCallable<Plain>>); sizeof(Sz<CCallable<Ptr>>); sizeof(Sz<CWithEq<IntEq, IntEq>>); sizeof(Sz<CWithEq<Ptr, Ptr>>);
 }
+
+==== operator_functions
+struct V { int x; V operator+(const V& o) const; V& operator+=(const V& o); bool operator==(const V& o) const; V operator-() const; V& operator++(); V operator++(int); bool operator<(const V& o) const; };
+V operator*(const V& a, double k);
+V operator*(double k, const V& a);
+bool operator!(const V& a);
+struct W { int y; };
+bool operator==(const W& a, int b);
+enum class E { a, b };
+E operator|(E a, E b);
+struct Ar { Ar& operator<<(int& v); }; Ar& operator<<(Ar& a, V& v);
+void operators(V a, V b, W w, E e, Ar ar, int i) {
+    a + b; a += b; !(a == b); -a; ++a; a++; !(a < b); a * 2.0; 2.0 * a; !a; !(w == 1); e | e; ar << i << a; i + 1; a = b;
+}

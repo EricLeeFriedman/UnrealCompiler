@@ -33,6 +33,8 @@ struct Typer {
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
     bool this_known;    // the class is not a template: "this" has a type that can be written
     QualType this_type; // in an instance: the class "this" points to; 0 where it is tag_key(cls)
+    u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
+                        // operator_expr decides is kept under it. 0 where nothing is kept
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
 };
@@ -1659,6 +1661,13 @@ bool same_result(Sema* s, const Expr& a, const Expr& b) {
 // operator. `name` is the operator function's name; `rewritten`, if not 0, the name of the
 // operator C++20 falls back on (operator== for "!=", operator<=> for "<"), whose result is then
 // turned into a bool. A postfix "++" has a second operand, the int the language gives it.
+// What operator_expr decided for the operator expression being typed: the function it calls,
+// or why that is not known. Kept in Sema::callees, as a call's is.
+void note_operator(Typer* t, u32 fn, u32 inst, u8 why) {
+    if (t->op_key == 0) return;
+    t->s->callees.put(t->op_key, fn != 0 ? (u64{inst} << 32) | fn : (u64{0xFFFFFFFFu} << 32) | why);
+}
+
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     bool any_class = false;
@@ -1698,8 +1707,14 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual);
     if (r.kind == Overload::None && rewritten != 0) {
         OverloadResult other = resolve_operator(s, t->function, rewritten, operands, count, true);
-        if (other.kind == Overload::Unknown) return unknown();
+        if (other.kind == Overload::Unknown) {
+            note_operator(t, 0, 0, other.why);
+            return unknown();
+        }
         if (other.kind == Overload::Chosen) judge_chosen(t, other.decl);
+        // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
+        if (other.kind == Overload::Chosen) note_operator(t, other.decl, other.inst, kWhyNone);
+        if (other.kind == Overload::AllReturn) note_operator(t, 0, 0, kWhyAmbiguous);
         if (other.kind != Overload::None) return prvalue(type_builtin(s, Builtin::Bool));
     }
     switch (r.kind) {
@@ -1714,13 +1729,18 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             // built-in operator would need one for a class operand.
             if (possible == 0 || r.worst == 1 || (any_class && r.worst < 3)) {
                 want_body(s, r.decl, r.inst);
+                note_operator(t, r.decl, r.inst, kWhyNone);
                 return r.value;
             }
+            note_operator(t, 0, 0, kWhyConversion);  // the function or the built-in operator: not decided
             return same_result(s, r.value, builtin) ? r.value : unknown();
         case Overload::AllReturn:
+            note_operator(t, 0, 0, kWhyAmbiguous);
             if (possible == 0) return r.value;
             return same_result(s, r.value, builtin) ? r.value : unknown();
-        default: return unknown();
+        default:
+            note_operator(t, 0, 0, r.why);
+            return unknown();
     }
 }
 
@@ -1815,6 +1835,13 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         if (ca.kind == TypeKind::Record) {
             if (t->in_template && operands[1].type == 0) return unknown();
             Expr quick = class_assignment(s, operands[0]);
+            if (quick.type != 0 && operands[1].type != 0 && t->op_key != 0) {
+                // The assignment operator the class is given: for an lvalue of the class
+                // itself, the one that copies. Which it is for anything else is not worked out.
+                QualType self = canonical(s, operands[0].type) & ~kQualMask;
+                bool copies = operands[1].category == kLvalue && (canonical(s, operands[1].type) & ~kQualMask) == self;
+                s->callees.put(t->op_key, copies ? (u64{0xFFFFFFFBu} << 32) | qt_index(self) : (u64{0xFFFFFFFFu} << 32) | kWhyClass);
+            }
             if (quick.type != 0 || operands[1].type == 0) return quick;
             return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
         }
@@ -1955,7 +1982,18 @@ Expr new_expr(Typer* t, const Node& n) {
     return prvalue(type_pointer(s, canonical(s, type)));
 }
 
+Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth);
+
+// The operator being decided is the innermost one: an operand's own typing keeps its key apart.
 Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
+    u64 outer = t->op_key;
+    t->op_key = 0;
+    Expr e = type_expr_uncached_inner(t, node, depth);
+    t->op_key = outer;
+    return e;
+}
+
+Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
@@ -2027,22 +2065,41 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
             if (canonical_type(s, object.type).kind == TypeKind::Array && object.category == kXvalue) e.category = kXvalue;
             return e;
         }
-        case NodeKind::Unary: return n.first != 0 ? unary_expr(t, n, depth) : unknown();
+        case NodeKind::Unary: {
+            if (n.first == 0) return unknown();
+            t->op_key = node_key(t, node);
+            Expr e = unary_expr(t, n, depth);
+            t->op_key = 0;
+            return e;
+        }
         case NodeKind::Postfix: {
             // "x++" is operator++ with an int after x.
             Expr operands[2] = {type_expr(t, n.first, depth + 1), prvalue(type_builtin(s, Builtin::Int))};
             if (operands[0].type == 0) return unknown();
             Tok op = static_cast<Tok>(n.op);
-            return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
+            t->op_key = node_key(t, node);
+            Expr e = operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
+            t->op_key = 0;
+            return e;
         }
-        case NodeKind::Binary: return binary_expr(t, n, depth);
+        case NodeKind::Binary: {
+            t->op_key = node_key(t, node);
+            Expr e = binary_expr(t, n, depth);
+            t->op_key = 0;
+            return e;
+        }
         case NodeKind::Comma: {
             u32 right_node = p->nodes.data[n.first].next;
             Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
             if (operands[0].type == 0 || operands[1].type == 0) return unknown();
             return operator_expr(t, Tok::Comma, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, 0);
         }
-        case NodeKind::Assign: return assign_expr(t, n, depth);
+        case NodeKind::Assign: {
+            t->op_key = node_key(t, node);
+            Expr e = assign_expr(t, n, depth);
+            t->op_key = 0;
+            return e;
+        }
         case NodeKind::Conditional: return conditional_expr(t, n, depth);
         case NodeKind::CStyleCast:
         case NodeKind::NamedCast:
@@ -2859,6 +2916,47 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
     return Str{text + start, scratch->pos - start};
 }
 
+// After the type of an operator expression that calls an operator function: "$" and the
+// function's parameter types as a call's are written, "(a;b)"; "$?" and why if which function
+// is not decided. Nothing for a built-in operator.
+static void put_operator(Sema* s, Typer* t, u32 node, Arena* out) {
+    NodeKind kind = s->p->nodes.data[node].kind;
+    if (kind != NodeKind::Unary && kind != NodeKind::Postfix && kind != NodeKind::Binary && kind != NodeKind::Assign) return;
+    const u64* chosen = s->callees.find(node_key(t, node));
+    if (chosen == nullptr) return;
+    if ((*chosen >> 32) == 0xFFFFFFFFu) {
+        put_text(out, str_lit("$?"));
+        put_text(out, str_from_cstr(overload_why_name(static_cast<u8>(*chosen))));
+        return;
+    }
+    if ((*chosen >> 32) == 0xFFFFFFFBu) {
+        // The copy assignment operator a class is given: it takes a const reference to the class.
+        put_text(out, str_lit("$("));
+        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 3} | kQualConst, out);
+        put_text(out, str_lit(")"));
+        return;
+    }
+    QualType type = expr_decl_type(s, static_cast<u32>(*chosen), static_cast<u32>(*chosen >> 32));
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function) {
+        put_text(out, str_lit("$?type"));
+        return;
+    }
+    put_text(out, str_lit("$("));
+    for (u32 i = 0; i < ft.c; ++i) {
+        if (i != 0) put_text(out, str_lit(";"));
+        QualType param = canonical(s, s->type_lists.data[ft.b + i]);
+        const Type pt = type_of(s, param);
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) {
+            param = canonical(s, pt.a);
+        } else {
+            param &= ~kQualMask;
+        }
+        sema_print_type(s, param, out);
+    }
+    put_text(out, str_lit(")"));
+}
+
 // What sema_dump_expression_types writes after an expression's word: "@", its type as
 // sema_print_type writes it with "~" for each space, and "#L" for an lvalue or "#X" for an
 // xvalue. "@?" if the type is not known.
@@ -3022,6 +3120,7 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
     *static_cast<char*>(arena_push(scratch, 1, 1)) = '@';
     sema_print_type(s, canonical(s, e.type), scratch);
     if (e.category != kPrvalue) std::memcpy(arena_push(scratch, 2, 1), e.category == kLvalue ? "#L" : "#X", 2);
+    put_operator(s, &a->typer, node, scratch);
     char* text = reinterpret_cast<char*>(scratch->base) + start;
     u64 len = scratch->pos - start;
     for (u64 i = 0; i < len; ++i) {

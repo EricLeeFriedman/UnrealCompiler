@@ -209,12 +209,14 @@ def load(path, instances=False):
         if instances:
             _, type_name, specialization, own, short = (name.split(" ", 4) + ["?", "?", "?", "?"])[:5]
             name = short + " " + type_name + " " + specialization + " " + own
-        parts = [split_note(w) for w in words.split()]
+        # An operator's word may end in "$" and the function it calls: "$(a;b)", or "$?why".
+        split = [w.partition("$") for w in words.split()]
+        parts = [(split_note(w), op or None) for w, _, op in split]
         # The calls are compared apart: they are no part of what pairs two bodies up.
-        calls = [p[1] for p in parts if p[0] == "Call"]
-        makes = [p[1] for p in parts if p[0] == "Make"]
-        parts = [p for p in parts if p[0] not in ("Call", "Make")]
-        rows.append((name, tuple(p[0] for p in parts), parts, calls, makes))
+        calls = [p[1] for p, _ in parts if p[0] == "Call"]
+        makes = [p[1] for p, _ in parts if p[0] == "Make"]
+        parts = [(p, op) for p, op in parts if p[0] not in ("Call", "Make")]
+        rows.append((name, tuple(p[0] for p, _ in parts), [p for p, _ in parts], calls, makes, [op for _, op in parts]))
     return rows
 
 
@@ -241,7 +243,19 @@ def compare_rows(ours, theirs, typedefs):
             a = ours[block.a + k][2]
             b = theirs[block.b + k][2]
             yield name, a, 0, "paired", None, "", None, ""
+            my_ops = ours[block.a + k][5]
+            their_ops = theirs[block.b + k][5]
             for at, ((word, mine, my_category), (_, their, their_category)) in enumerate(zip(a, b)):
+                # The function an overloaded operator calls, where either side names one.
+                my_op, their_op = my_ops[at], their_ops[at]
+                if their_op and their_op != "*":
+                    if my_op is None or my_op.startswith("?"):
+                        verdict = "operator not resolved"
+                    else:
+                        verdict = "operator same" if same_parameters(my_op, their_op, typedefs) else "operator different"
+                    yield name, a, at, verdict, my_op or "?built-in", "", their_op, ""
+                elif their_op is None and my_op and not my_op.startswith("?") and their is not None and their != "*":
+                    yield name, a, at, "operator different", my_op, "", "(built-in)", ""
                 if word == "DeclStmt":
                     # The constructor that initializes each variable declared.
                     if mine is None or their is None:
@@ -392,6 +406,8 @@ def same_parameters(mine, theirs, typedefs):
     if len(my_list) != len(their_list):
         return False
     for x, y in zip(my_list, their_list):
+        if y == "*":
+            continue  # a type clang's line does not give whole
         x_tokens, y_tokens = tokens_of(x), tokens_of(y)
         if x_tokens != y_tokens and not same_by_names(y_tokens, x_tokens, typedefs):
             # A parameter taken by value may be declared const, which is not part of the
@@ -404,8 +420,8 @@ def same_parameters(mine, theirs, typedefs):
 
 
 def describe(name, a, at, verdict, mine, my_category, their, their_category):
-    if verdict.startswith("call") or verdict.startswith("constructor"):
-        return (f"{name}, {'call' if verdict.startswith('call') else 'declaration at word'} {at}: {verdict}\n"
+    if verdict.startswith("call") or verdict.startswith("constructor") or verdict.startswith("operator"):
+        return (f"{name}, {'call' if verdict.startswith('call') else 'word'} {at}: {verdict}\n"
                 f"    ours:  {mine.replace('~', ' ')}\n"
                 f"    clang: {their.replace('~', ' ')}")
     return (f"{name}, word {at}: {verdict}\n"
@@ -494,14 +510,14 @@ def main():
             if verdict == "paired":
                 paired += 1
                 continue
-            if verdict.startswith("call") or verdict.startswith("constructor"):
+            if verdict.startswith("call") or verdict.startswith("constructor") or verdict.startswith("operator"):
                 call_counts[verdict] += 1
                 if verdict.endswith("not resolved"):
                     why, _, called = mine[1:].partition(":")
                     call_causes[verdict.split()[0] + ": " + (why or "?")] += 1
-                    if called:
+                    if called and not verdict.startswith("operator"):
                         call_names[why + " " + called] += 1
-                if verdict in ("call different", "constructor different"):
+                if verdict in ("call different", "constructor different", "operator different"):
                     key = (mine, their)
                     if shown[verdict] < args.show and key not in seen:
                         seen.add(key)
@@ -560,6 +576,11 @@ def main():
     for verdict, text in (("constructor same", "the same constructor, or none in both"), ("constructor different", "different"),
                           ("constructor not resolved", "not resolved by us")):
         print(f"    {text:<45}{call_counts[verdict]:>10}  {100.0 * call_counts[verdict] / max(1, constructors):5.1f}%")
+    operators = call_counts["operator same"] + call_counts["operator different"] + call_counts["operator not resolved"]
+    print(f"\n    {operators} overloaded operators in those bodies, where either side names the function called:")
+    for verdict, text in (("operator same", "the same function, by its parameters' types"), ("operator different", "different"),
+                          ("operator not resolved", "not resolved by us")):
+        print(f"    {text:<45}{call_counts[verdict]:>10}  {100.0 * call_counts[verdict] / max(1, operators):5.1f}%")
     print("\n    why the calls and constructors not resolved were not:")
     for text, n in call_causes.most_common():
         print(f"    {n:>8}  {text}")
@@ -575,6 +596,7 @@ def main():
         for text, n in untyped.most_common(args.show_untyped):
             print(f"    {n:>8}  {text.replace('~', ' ')}")
     wrong = counts["different"] + counts["different category"] + call_counts["call different"] + call_counts["constructor different"]
+    wrong += call_counts["operator different"]
     wrong += inst_counts["different"] + inst_counts["different category"] + inst_counts["call different"] + inst_counts["constructor different"]
     return 1 if wrong else 0
 

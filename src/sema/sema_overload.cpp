@@ -1291,6 +1291,33 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const
     return out;
 }
 
+// Whether class definition `def` has a using-declaration that inherits a base's constructors:
+// "using Base::Base;", or through a typedef of the base, "using Super::Super;".
+static bool inherits_constructors(Sema* s, u32 def) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& u = p->decls.data[child];
+        if (u.kind != DeclKind::UsingDecl) continue;
+        if (u.flags & kDeclInheriting) return true;
+        const PpToken& last = tok_at(s, u.tok);
+        if (u.tok >= 2 && last.kind == Tok::Identifier && tok_is(s, u.tok - 1, Tok::ColonColon)) {
+            // "Base::Base", or "TBase<T>::TBase": the name before the template arguments.
+            u32 at = u.tok - 2;
+            if (tok_is(s, at, Tok::Greater)) {
+                u32 depth = 0;
+                for (u32 steps = 0; at > 0 && steps < 256; --at, ++steps) {
+                    if (tok_is(s, at, Tok::Greater)) ++depth;
+                    if (tok_is(s, at, Tok::Less) && --depth == 0) break;
+                }
+                if (at > 0) --at;
+            }
+            const PpToken& before = tok_at(s, at);
+            if (before.kind == Tok::Identifier && before.ident == last.ident) return true;
+        }
+    }
+    return false;
+}
+
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
@@ -1345,18 +1372,20 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
             if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) takes_list = true;
         }
     }
-    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
-        // A using-declaration that inherits a base's constructors: "using Base::Base;", or
-        // through a typedef of the base, "using Super::Super;".
-        const Decl& u = p->decls.data[child];
-        if (u.kind != DeclKind::UsingDecl) continue;
+    // A using-declaration that inherits a base's constructors: they are candidates too, where
+    // the class has one base, which is then the one meant, and that base inherits none itself.
+    bool inherits = inherits_constructors(s, def);
+    u32 base_def = 0;
+    u32 base_env = 0;
+    QualType base_self = 0;
+    if (inherits) {
         out.why = kWhyInherited;
-        if (u.flags & kDeclInheriting) return out;
-        const PpToken& last = tok_at(s, u.tok);
-        if (u.tok >= 2 && last.kind == Tok::Identifier && tok_is(s, u.tok - 1, Tok::ColonColon)) {
-            const PpToken& before = tok_at(s, u.tok - 2);
-            if (before.kind == Tok::Identifier && before.ident == last.ident) return out;
-        }
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_bases(s, def, env, &bases, &base_count, &why) || base_count != 1) return out;
+        if (!class_pattern(s, bases[0].decl, bases[0].inst, &base_def, &base_env, &why)) return out;
+        base_self = canonical(s, type_record(s, bases[0].decl, bases[0].inst)) & ~kQualMask;
+        if (inherits_constructors(s, base_def) || p->decls.data[base_def].own_scope == 0) return out;
         out.why = kWhyTooMany;
     }
     bool same_class_argument = argc == 1 && (canonical(s, args[0].type) & ~kQualMask) == self;
@@ -1397,6 +1426,50 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
             }
         }
         if (!again) add_candidate(&set, x, env, nullptr, args, argc, false);
+    }
+    // The base's constructors it inherits: all but the ones that copy or move the base.
+    if (inherits) {
+        u32 base_scope = p->decls.data[base_def].own_scope;
+        const u32* base_found = p->names.find((u64{base_scope} << 32) | kNameConstructor);
+        u32 base_steps = 0;
+        for (u32 x = base_found != nullptr ? *base_found : 0; x != 0; x = p->decls.data[x].prev_named) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != base_scope) continue;
+            if (++base_steps > 256) {
+                set.overflow = true;
+                break;
+            }
+            u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+            if (copy_init && fn != 0 && has_keyword(s, fn, Kw::explicit_)) continue;
+            bool again = false;
+            if (d.kind == DeclKind::Function) {
+                QualType type = decl_type(s, x, base_env);
+                if (type == 0 || is_unresolved(s, type)) {
+                    set.overflow = true;
+                    break;
+                }
+                const Type ft = canonical_type(s, type);
+                if (ft.kind == TypeKind::Function && ft.c != 0) {
+                    const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+                    u32 count = 0;
+                    bool pack = false;
+                    u32 needed = required_params(s, x, &count, &pack);
+                    if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && needed <= 1 &&
+                        (canonical(s, first.a) & ~kQualMask) == base_self) {
+                        continue;
+                    }
+                    if (needed == 0 && argc == 0) continue;  // nor its default constructor
+                }
+                if (ft.kind == TypeKind::Function && ft.c == 0) continue;
+                for (u32 i = 0; i < set.list.count; ++i) {
+                    const Candidate& have = set.list.data[i];
+                    if (have.is_template || have.decl == 0) continue;
+                    QualType other = decl_type(s, have.decl, have.inst);
+                    if (other != 0 && canonical(s, other) == canonical(s, type)) again = true;
+                }
+            }
+            if (!again) add_candidate(&set, x, base_env, nullptr, args, argc, false);
+        }
     }
     // The constructors the class is given.
     QualType nothing = type_builtin(s, Builtin::Void);

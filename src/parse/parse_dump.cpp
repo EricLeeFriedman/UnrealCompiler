@@ -277,11 +277,11 @@ Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds) {
             put(&out, str_from_cstr(kKindNames[static_cast<u32>(d.kind)]));
             // A using-declaration that inherits constructors: clang names it by a type, as
             // its type checking sees that type.
-            if (d.kind == DeclKind::UsingDecl && d.reserved != 0) put(&out, str_lit("OfConstructors"));
+            if (d.kind == DeclKind::UsingDecl && (d.reserved & 0xF) != 0) put(&out, str_lit("OfConstructors"));
             // A friend that names a function template's specialization: clang lists the
             // specialization it made, with the template's parameter names and, if it went on to
             // instantiate the body, everything in that.
-            if (d.kind == DeclKind::Function && d.reserved == 2) put(&out, str_lit("OfFriend"));
+            if (d.kind == DeclKind::Function && (d.reserved & 0xF) == 2) put(&out, str_lit("OfFriend"));
             // A static data member of a class template: clang lists it again wherever it
             // instantiated it, which the comparison has to tell from a member of a plain class.
             if (d.kind == DeclKind::Var) {

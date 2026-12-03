@@ -5,6 +5,7 @@ add_library(uc_sema STATIC
     sema_dump.cpp
     sema_internal.h
     sema_layout.cpp
+    sema_mangle.cpp
     sema_resolve.cpp
     sema_template.cpp
     sema_expr.cpp

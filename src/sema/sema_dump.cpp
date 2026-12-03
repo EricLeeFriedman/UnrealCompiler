@@ -176,6 +176,7 @@ const char* class_keyword(Sema* s, u32 def) {
     if (d.flags & kDeclUnion) return "union";
     const DeclSyntax* sx = syntax_or_null(s, def);
     u32 key = sx != nullptr ? sx->spec_first : 0;
+    bool found = key != 0;  // token 0 can be the key too: the first class of a translation unit
     if (key == 0 && d.tok != 0 && !(d.flags & kDeclHidden)) {
         // A declaration without a body: the class-key is before the name and its qualifiers.
         u32 t = d.tok;
@@ -184,13 +185,14 @@ const char* class_keyword(Sema* s, u32 def) {
             Kw k = kw_at(s, t);
             if (k == Kw::class_ || k == Kw::struct_ || k == Kw::interface_ || k == Kw::union_) {
                 key = t;
+                found = true;
                 break;
             }
             Tok kind = tok_at(s, t).kind;
             if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace || kind == Tok::Comma || kind == Tok::Equal) break;
         }
     }
-    if (key != 0) {
+    if (found) {
         Kw k = kw_at(s, key);
         if (k == Kw::class_) return "class";
         if (k == Kw::interface_) return "__interface";
@@ -1014,6 +1016,8 @@ void put_not_laid_out(Sema* s, Arena* arena, Why why, u32 decl, u32 inst, bool n
 }
 
 }  // namespace
+
+const char* sema_class_keyword(Sema* s, u32 def) { return class_keyword(s, def); }
 
 void trace_not_laid_out(Sema* s, u32 def, u32 inst, u32 member, Why why) {
     Arena* out = s->options.trace;

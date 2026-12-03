@@ -220,6 +220,7 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
 bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, bool standalone, bool in_statement) {
     u32 key_tok = p->pos;
     bool is_union = at_kw(p, Kw::union_);
+    bool is_class = at_kw(p, Kw::class_);
     bump(p);
     skip_attributes(p);
     NameInfo n = {};
@@ -364,6 +365,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
 
     u32 class_scope = scope_push(p, ScopeKind::Class, cls);
     p->decls.data[cls].own_scope = class_scope;
+    // A class's members are private until it says otherwise; a struct's and a union's public.
+    if (class_scope != 0) p->scopes.data[class_scope].flags = static_cast<u8>(p->scopes.data[class_scope].flags | ((is_class ? kDeclPrivate : kDeclPublic) << 2));
     if (qualified && found != 0 && !has_args && !c.is_specialization) {
         // "struct A::B { ... };": the B declared inside A is this one.
         u32 declared = p->decls.data[found].kind == DeclKind::ClassTemplate ? p->decls.data[found].target : found;
@@ -935,7 +938,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (ds->is_static) syntax->extra |= kSyntaxStatic;
     Decl* made = &p->decls.data[decl];
     // "friend int f<>(int);": for parse_dump_declarations.
-    if (ds->is_friend && d->has_template_args && kind == DeclKind::Function) made->reserved = 2;
+    if (ds->is_friend && d->has_template_args && kind == DeclKind::Function) made->reserved |= 2;
     if (guide_for != 0) made->target = guide_for;
     // A specialization of a variable template: semantic analysis finds it from the template.
     if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) made->target = d->name_decl;
@@ -1198,7 +1201,7 @@ bool parse_using(Parser* p) {
                    : constructors ? declare_unnamed(p, DeclKind::UsingDecl, n.name, n.name_tok, scope, flags | kDeclInheriting)
                                   : declare(p, DeclKind::UsingDecl, n.name, n.name_tok, scope, flags);
         if (decl != 0) p->decls.data[decl].target = n.decl;
-        if (decl != 0 && constructors) p->decls.data[decl].reserved = 1;  // for parse_dump_declarations
+        if (decl != 0 && constructors) p->decls.data[decl].reserved |= 1;  // for parse_dump_declarations
         if (decl != 0 && constructors && heir == 0) {
             // In a template they go by the name of the class inherited from, whatever alias named
             // it here: `target` is the class the first name stands for, if it is an alias.
@@ -1924,13 +1927,24 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
             }
             case Kw::extern_:
                 if (peek(p).kind == Tok::StringLiteral) {
+                    // extern "C" and extern "C++": what is declared inside has that linkage.
+                    bool is_c = peek(p).length == 3;
+                    u32 saved_linkage = p->c_linkage;
                     bump(p);
                     bump(p);
-                    if (!eat(p, Tok::LBrace)) return parse_declaration(p, ctx);
-                    while (!at(p, Tok::RBrace)) {
-                        if (at(p, Tok::Eof)) return fail(p, "expected '}' to end the linkage specification");
-                        if (!parse_declaration(p, ctx)) return false;
+                    p->c_linkage = is_c ? 1 : 0;
+                    if (!eat(p, Tok::LBrace)) {
+                        bool ok = parse_declaration(p, ctx);
+                        p->c_linkage = saved_linkage;
+                        return ok;
                     }
+                    while (!at(p, Tok::RBrace)) {
+                        if (at(p, Tok::Eof) || !parse_declaration(p, ctx)) {
+                            p->c_linkage = saved_linkage;
+                            return at(p, Tok::Eof) ? fail(p, "expected '}' to end the linkage specification") : false;
+                        }
+                    }
+                    p->c_linkage = saved_linkage;
                     bump(p);
                     return true;
                 }
@@ -1950,6 +1964,12 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
             case Kw::private_:
             case Kw::protected_:
                 if (ctx == DeclCtx::Class) {
+                    Kw access = kw(p);
+                    u8 code = access == Kw::public_ ? kDeclPublic : access == Kw::protected_ ? kDeclProtected : kDeclPrivate;
+                    if (p->tentative == 0 && p->scopes.data[p->scope].kind == ScopeKind::Class) {
+                        Scope* sc = &p->scopes.data[p->scope];
+                        sc->flags = static_cast<u8>((sc->flags & ~kScopeAccessMask) | (code << 2));
+                    }
                     bump(p);
                     skip_attributes(p);
                     return expect(p, Tok::Colon, "expected ':' after the access specifier");

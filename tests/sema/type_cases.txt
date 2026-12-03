@@ -448,3 +448,31 @@ void closures(S s, int i) {
     auto nested = [&] { auto inner = [&](int k) { return k + i; }; return inner(1); };
     -nested();
 }
+
+==== template_order
+struct Math {
+    template <class T> static short Two(T a, T b);
+    template <class T, class U> static long Two(T a, U b);
+    template <class T> static T Max(T a, T b);
+    template <class T, class... O> static T Max(T a, O... o);
+    template <class T> short Mem(T* a);
+    template <class T> long Mem(T a);
+};
+struct L { int v; };
+template <class T> const L& Desc();
+template <class T> inline const L& Desc() { static L l; return l; }
+template <class T> char Same(T a);
+template <class T> char Same(T b);
+template <class T> short Junk(const T&);
+template <class T> long Junk(const volatile T&);
+template <class R, class... A> char Junk(R (*)(A...));
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using Type = T; };
+template <class T> struct IsInt { static const bool Value = false; };
+template <> struct IsInt<int> { static const bool Value = true; };
+template <class T, typename EnableIf<IsInt<T>::Value>::Type* = nullptr> short Hash(T value);
+template <class T, typename EnableIf<!IsInt<T>::Value>::Type* = nullptr> long Hash(T value);
+void template_order(int i, double d, Math m, const volatile int cv) {
+    -Math::Two(i, i); -Math::Two(i, d); -Math::Max(i, i); -Math::Max(d, d, d); -Math::Max(i, d); -m.Mem(&i); -m.Mem(i);
+    Desc<int>().v; -Same(i); -Junk(i); -Junk(cv); -Hash(i); -Hash(d);
+}

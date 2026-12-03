@@ -128,6 +128,15 @@ u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 
 // not decided here.
 struct Expr;
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst);
+// Which of two function templates is the more specialized for a call with `argc` arguments, by
+// whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`
+// is, 0 if neither or both. For templates outside every class template.
+int function_template_order(Sema* s, u32 a, u32 b, u32 argc);
+// Whether function templates `a` and `b` look like two declarations of one template: in one
+// scope, with as many template parameters and function parameters, each one's parameter types
+// deducible from the other's, and no constraint on either. Two that a call finds both viable
+// and that pass this are one template, or the call would be ambiguous.
+bool function_template_again(Sema* s, u32 a, u32 b);
 // The value of a variable template's specialization.
 struct Value;
 bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, Value* out, Why* why);

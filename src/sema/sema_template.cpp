@@ -1045,6 +1045,112 @@ bool is_constrained_param(const Sema* s, u32 param) {
 
 }  // namespace
 
+namespace {
+
+// Whether function template `general`'s first `argc` parameter types can be deduced from
+// `special`'s: then `special` is at least as specialized. References and top-level qualifiers
+// are taken off both sides first, as the language has it for this comparison.
+bool deducible_from(Sema* s, u32 general, u32 special, u32 argc) {
+    const Parser* p = s->p;
+    u32 general_fn = p->decls.data[general].target;
+    u32 special_fn = p->decls.data[special].target;
+    if (general_fn == 0 || special_fn == 0) return false;
+    QualType general_type = decl_type_written(s, general_fn);
+    QualType special_type = decl_type_written(s, special_fn);
+    const Type gt = general_type != 0 ? type_of(s, type_of(s, general_type).canonical) : Type{};
+    const Type st = special_type != 0 ? type_of(s, type_of(s, special_type).canonical) : Type{};
+    if (gt.kind != TypeKind::Function || st.kind != TypeKind::Function) return false;
+    Deduction d = {};
+    deduction_begin(s, &d, general);
+    if (d.count == 0 || d.count >= kMaxParams) return false;
+    for (u32 i = 0; i < argc; ++i) {
+        if (i >= gt.c || i >= st.c) return false;
+        QualType pattern = canonical(s, s->type_lists.data[gt.b + i]);
+        QualType from = canonical(s, s->type_lists.data[st.b + i]);
+        const Type pt = type_of(s, pattern);
+        const Type ft = type_of(s, from);
+        // A parameter pack takes whatever is left, and nothing but a pack is deduced from one:
+        // so of two templates alike up to here, the one without the pack is the more specialized.
+        if (pt.kind == TypeKind::PackExpansion) return i + 1 == gt.c;
+        if (ft.kind == TypeKind::PackExpansion) return false;
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pattern = canonical(s, pt.a);
+        if (ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef) from = canonical(s, ft.a);
+        pattern &= ~kQualMask;
+        from &= ~kQualMask;
+        if (!is_unresolved(s, pattern)) {
+            if (pattern != from) return false;
+            continue;
+        }
+        if (!deduce_type(&d, pattern, from, 0)) return false;
+    }
+    return true;
+}
+
+// For two function templates each deducible from the other: which has the more qualifiers
+// under its reference parameters, where both parameters are references. -1 if `a` has more
+// somewhere and fewer nowhere, which makes it the more specialized (`const volatile T&` takes
+// less than `const T&` does); 1 if `b`; 0 if they are alike; 2 if each has more somewhere.
+int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc) {
+    const Parser* p = s->p;
+    const Type at = type_of(s, type_of(s, decl_type_written(s, p->decls.data[a].target)).canonical);
+    const Type bt = type_of(s, type_of(s, decl_type_written(s, p->decls.data[b].target)).canonical);
+    bool a_fewer = false;
+    bool b_fewer = false;
+    for (u32 i = 0; i < argc && i < at.c && i < bt.c; ++i) {
+        const Type ap = type_of(s, canonical(s, s->type_lists.data[at.b + i]));
+        const Type bp = type_of(s, canonical(s, s->type_lists.data[bt.b + i]));
+        bool a_ref = ap.kind == TypeKind::LValueRef || ap.kind == TypeKind::RValueRef;
+        bool b_ref = bp.kind == TypeKind::LValueRef || bp.kind == TypeKind::RValueRef;
+        if (!a_ref || !b_ref) continue;
+        u32 aq = canonical(s, ap.a) & kQualMask;
+        u32 bq = canonical(s, bp.a) & kQualMask;
+        if (aq == bq) continue;
+        if ((aq & bq) == aq) {
+            a_fewer = true;
+        } else if ((aq & bq) == bq) {
+            b_fewer = true;
+        } else {
+            return 2;
+        }
+    }
+    if (a_fewer && b_fewer) return 2;
+    return a_fewer ? 1 : b_fewer ? -1 : 0;
+}
+
+}  // namespace
+
+bool function_template_again(Sema* s, u32 a, u32 b) {
+    const Parser* p = s->p;
+    u32 a_fn = p->decls.data[a].target;
+    u32 b_fn = p->decls.data[b].target;
+    if (a_fn == 0 || b_fn == 0 || p->decls.data[a].scope != p->decls.data[b].scope) return false;
+    if (leading_requires(s, a_fn) != 0 || trailing_requires(s, a_fn) != 0 || leading_requires(s, b_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
+    QualType a_type = decl_type_written(s, a_fn);
+    QualType b_type = decl_type_written(s, b_fn);
+    const Type at = a_type != 0 ? type_of(s, type_of(s, a_type).canonical) : Type{};
+    const Type bt = b_type != 0 ? type_of(s, type_of(s, b_type).canonical) : Type{};
+    if (at.kind != TypeKind::Function || bt.kind != TypeKind::Function || at.c != bt.c) return false;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    if (da.count != db.count) return false;
+    for (u32 i = 0; i < da.count; ++i) {
+        if (is_constrained_param(s, da.params[i]) || is_constrained_param(s, db.params[i])) return false;
+    }
+    if (at.c == 0) return true;
+    return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
+}
+
+int function_template_order(Sema* s, u32 a, u32 b, u32 argc) {
+    bool a_from_b = deducible_from(s, a, b, argc);  // b is at least as specialized as a
+    bool b_from_a = deducible_from(s, b, a, argc);
+    if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
+    if (!a_from_b) return 0;
+    int order = reference_qualifier_order(s, a, b, argc);
+    return order == 2 ? 0 : order;
+}
+
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     u32 fn = p->decls.data[tmpl].target;
@@ -1179,7 +1285,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (is_unresolved(s, value_type)) return unresolved_why(s, value_type) == Why::Substitution ? 0 : -1;
             Value v = {};
             Why w = Why::None;
-            if (!eval_node(s, pd.init, env, &v, &w)) return w == Why::Substitution ? 0 : -1;
+            if (p->nodes.data[pd.init].kind == NodeKind::Nullptr) {
+                v.width = 64;  // "T* = nullptr": a null pointer is the value 0
+                v.is_unsigned = true;
+            } else if (!eval_node(s, pd.init, env, &v, &w)) {
+                return w == Why::Substitution ? 0 : -1;
+            }
             TArg value = {};
             value.kind = ArgKind::Value;
             value.type = canonical(s, value_type);

@@ -279,6 +279,9 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
 // class is given without declaring them. Overload::None if no constructor is meant: an
 // aggregate initialized with braces. `braces` for "T{a}" and "T x{a}".
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces);
+// The literal operator a literal with `suffix` calls from inside `function`, by unqualified
+// lookup: `args` are what the literal passes, a string's first character and its length.
+OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const Expr* args, u32 argc);
 // What a class object is where a built-in operator needs a number, an enum or a pointer: the
 // result of its conversion function to one. 1 with *out if the class and its bases have exactly
 // one such type to convert to (`explicit_too` counts explicit ones, as a condition does), 0 if

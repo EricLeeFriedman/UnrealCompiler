@@ -491,8 +491,31 @@ struct Set {
     u32 declared;      // how many declarations were looked at, whether or not they can take the arguments
     const TArg* written;  // the template arguments the call writes, "f<int>(x)"
     u32 written_count;
+    Str suffix;        // for a literal operator: the suffix it must be declared with
     bool overflow;     // more candidates than are looked at: nothing is decided
 };
+
+// Whether `decl`, a literal operator or a template of one, is declared with `suffix`:
+// operator""_x, where the suffix is part of the string's token, or operator"" _x.
+bool has_literal_suffix(Sema* s, u32 decl, Str suffix) {
+    const Parser* p = s->p;
+    u32 fn = p->decls.data[decl].kind == DeclKind::FunctionTemplate ? p->decls.data[decl].target : decl;
+    u32 tok = fn != 0 ? p->decls.data[fn].tok : 0;
+    if (tok == 0 || tok + 2 >= p->toks.count || p->decls.data[fn].name != kNameLiteralOperator) return false;
+    const PpToken& literal = p->toks.data[tok + 1];
+    if (literal.kind != Tok::StringLiteral) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Str spelling = pp_spelling(p->pp, &s->scratch, literal);
+    bool same = false;
+    if (spelling.len > 2) {
+        same = str_eq(Str{spelling.data + 2, spelling.len - 2}, suffix);
+    } else {
+        const PpToken& name = p->toks.data[tok + 2];
+        same = name.kind == Tok::Identifier && str_eq(ident_text(s, name.ident), suffix);
+    }
+    temp_end(temp);
+    return same;
+}
 
 bool is_static_member(Sema* s, u32 fn) {
     const DeclSyntax* sx = syntax_or_null(s, fn);
@@ -702,6 +725,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         if (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate && d.kind != DeclKind::UsingDecl) continue;
         // The function a template declares is the template's, not a candidate of its own.
         if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) continue;
+        if (set->suffix.len != 0 && (d.kind == DeclKind::UsingDecl || !has_literal_suffix(s, x, set->suffix))) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
         bool is_friend = (d.flags & kDeclFriend) != 0 || (fn != 0 && (p->decls.data[fn].flags & kDeclFriend) != 0);
         if (is_friend && !friends_too) {
@@ -1108,6 +1132,22 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         bool is_member = first != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Class;
         add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
     }
+    out = choose(&set);
+    temp_end(temp);
+    return out;
+}
+
+OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const Expr* args, u32 argc) {
+    OverloadResult out = {};
+    out.kind = Overload::Unknown;
+    out.why = kWhyArgument;
+    if (suffix.len == 0 || function == 0) return out;
+    Temp temp = temp_begin(&s->scratch);
+    Set set = {};
+    set.s = s;
+    set.suffix = suffix;
+    set.list.init(&s->scratch, 16);
+    add_nonmember_candidates(&set, function, kNameLiteralOperator, args, argc, false);
     out = choose(&set);
     temp_end(temp);
     return out;

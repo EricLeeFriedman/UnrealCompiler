@@ -241,7 +241,7 @@ def walk(root, out, types=False):
             out.append("String" + note(n.text))
             continue
         elif kind == "UserDefinedLiteral":
-            out.append(first_literal(n) + note(""))
+            out.append(first_literal(n) + note(n.text))
             continue
         elif kind == "UnaryOperator":
             m = FIXITY.search(n.text)

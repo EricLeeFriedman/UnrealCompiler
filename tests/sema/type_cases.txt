@@ -498,3 +498,44 @@ void many_arguments(int i, double d) {
     Wide v = Wide(1, 2, 3, 4, 5, 6, 7, 8, i, "j");
     -ten(1, 2, 3, 4, 5, 6, 7, 8, i, d); -ten(1, 2, 3, 4, 5, 6, 7, 8, i, "j");
 }
+
+==== called_otherwise
+struct View { const char16_t* p; unsigned long long n; int len() const; };
+struct AView { const char* p; };
+namespace Lit {
+    constexpr View operator""_SV(const char16_t* s, unsigned long long n) { return View{s, n}; }
+    constexpr AView operator""_SV(const char* s, unsigned long long n) { return AView{s}; }
+    constexpr long operator"" _other(const char16_t* s, unsigned long long n) { return 0; }
+}
+using namespace Lit;
+void take(View);
+struct S { int (*fp)(int, double); int v; };
+typedef long (*Fn)(const S&, ...);
+short plain(int);
+Fn get();
+void* operator new(unsigned long long size);
+void* operator new(unsigned long long size, int tag);
+void* operator new[](unsigned long long size);
+void operator delete(void* p) noexcept;
+void operator delete[](void* p) noexcept;
+struct P {
+    S* operator->() const;
+    S& operator*() const { return *operator->(); }
+    int operator()(int) const;
+    int call() const { return operator()(1) + this->operator()(2); }
+    P& operator=(const P&);
+    P& set(const P& o) { return operator=(o); }
+    bool operator==(const P&) const;
+    bool ne(const P& o) const { return !operator==(o); }
+    void* operator new(unsigned long long size) { return ::operator new(size, 1); }
+    void operator delete(void* p) { ::operator delete(p); }
+    void* again(unsigned long long n) { return operator new(n); }
+};
+bool operator<(const S&, const S&);
+void called_otherwise(S s, Fn fn, void* raw, short (&ref)(int), int (*table[4])(char), P p) {
+    u"abc"_SV.len(); "abc"_SV.p; -u"x"_other; take(u"abc" u"def"_SV); View v = u"q"_SV;
+    -s.fp(1, 2); -fn(s); -static_cast<Fn>(raw)(s); -(*fn)(s); -ref('a'); -table[1]('c'); -get()(s); -(&plain)(1); -(*plain)(2);
+    !operator<(s, s); -p.operator()(3); p.operator->()->v;
+    operator delete(raw); operator delete[](raw); *(char*)operator new(4); *(char*)operator new[](4); *(char*)operator new(4, 2);
+    -__builtin_isless(1.0, 2.0);
+}

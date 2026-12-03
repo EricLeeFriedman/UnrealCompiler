@@ -472,11 +472,13 @@ enum : u8 { kViable, kMaybe };
 struct Candidate {
     u32 decl;
     u32 inst;
+    u32 tmpl;          // the function template it is an instance of, if it is outside every class template; else 0
     QualType result;   // what it returns, 0 if that is not known
     u8 state;
     bool is_template;
     bool reversed;     // an operator== tried with its operands swapped
     u8 implicit;       // a constructor the class does not declare: kImplicit, and `decl` is 0
+    bool has_object;   // the first conversion is the object's a member is called on, not an argument's
     Conv conv[kMaxArgs + 1];
     u32 conv_count;
 };
@@ -601,6 +603,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         }
         if (r == 0) return;
         if (r == 1) {
+            if (inst == 0) c.tmpl = decl;
             inst = made;
             c.inst = made;
             deduced = true;
@@ -645,9 +648,11 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         oc.ref_quals = static_cast<u8>(fq);
         oc.perfect = oq == fq;
         c.conv[c.conv_count++] = oc;
+        c.has_object = true;
     } else if (object != nullptr) {
         c.conv[c.conv_count++] = conv_of(Rank::Exact);  // a static member: the object does not matter
         c.conv[0].perfect = true;
+        c.has_object = true;
     }
     bool maybe = c.is_template && !deduced;
     for (u32 i = 0; i < argc; ++i) {
@@ -695,6 +700,8 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             return;
         }
         if (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate && d.kind != DeclKind::UsingDecl) continue;
+        // The function a template declares is the template's, not a candidate of its own.
+        if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
         bool is_friend = (d.flags & kDeclFriend) != 0 || (fn != 0 && (p->decls.data[fn].flags & kDeclFriend) != 0);
         if (is_friend && !friends_too) {
@@ -905,7 +912,7 @@ void add_member_candidates(Set* set, u32 name, const Expr* object, const Expr* a
 
 // -1 if candidate `a` is better than `b`, 1 if `b` is, 0 if neither. Both are viable, with as
 // many conversions.
-int compare_candidates(const Candidate& a, const Candidate& b) {
+int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     bool a_better = false;
     bool b_better = false;
     u32 n = min_of(a.conv_count, b.conv_count);
@@ -919,10 +926,14 @@ int compare_candidates(const Candidate& a, const Candidate& b) {
     }
     if (a_better != b_better) return a_better ? -1 : 1;
     if (a_better) return 0;
-    // A function that is not a template before one that is. Which of two templates is the more
-    // specialized is not worked out: neither wins.
+    // A function that is not a template before one that is; of two templates, the more
+    // specialized, where that can be told.
     if (a.is_template != b.is_template) return a.is_template ? 1 : -1;
-    if (a.is_template) return 0;
+    if (a.is_template) {
+        if (a.tmpl == 0 || b.tmpl == 0 || a.reversed || b.reversed || a.conv_count != b.conv_count) return 0;
+        if (a.has_object != b.has_object) return 0;
+        return function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
+    }
     if (a.reversed != b.reversed) return a.reversed ? 1 : -1;  // the operator as written, before the rewritten one
     return 0;
 }
@@ -963,7 +974,12 @@ OverloadResult choose(Set* set) {
             const Candidate& other = set->list.data[k];
             if (k == i || other.state != kViable) continue;
             if (other.decl == c.decl && other.inst == c.inst && other.reversed == c.reversed && other.implicit == c.implicit) continue;
-            wins = compare_candidates(c, other) < 0;
+            // A template declared twice: the declaration found first, the later one, stands for both.
+            if (k > i && c.tmpl != 0 && other.tmpl != 0 && c.reversed == other.reversed && c.result != 0 && other.result != 0 &&
+                canonical(s, c.result) == canonical(s, other.result) && function_template_again(s, c.tmpl, other.tmpl)) {
+                continue;
+            }
+            wins = compare_candidates(s, c, other) < 0;
         }
         if (wins) {
             best = i;
@@ -990,7 +1006,7 @@ OverloadResult choose(Set* set) {
                         best_case.conv[i].rank = Rank::User;
                     }
                 }
-                if (beats_maybes) beats_maybes = compare_candidates(c, best_case) < 0;
+                if (beats_maybes) beats_maybes = compare_candidates(s, c, best_case) < 0;
             }
         }
         if (beats_maybes && c.result != 0) {

@@ -2402,7 +2402,24 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
     }
     a->typer.lambda_count = min_of<u32>(lambda_count, 8);
     for (u32 i = 0; i < a->typer.lambda_count; ++i) a->typer.lambdas[i] = lambdas[i];
-    if (s->p->nodes.data[node].kind == NodeKind::Call) return annotate_call(s, &a->typer, node, scratch);
+    if (s->p->nodes.data[node].kind == NodeKind::Call) {
+        Str call = annotate_call(s, &a->typer, node, scratch);
+        if (call.len < 7 || std::memcmp(call.data, " Call@?", 7) != 0) return call;
+        // Not resolved: the reason, then ":" and the name called, for whoever counts them.
+        const Parser* p = s->p;
+        Node callee = p->nodes.data[p->nodes.data[node].first];
+        while (callee.kind == NodeKind::Paren && callee.first != 0) callee = p->nodes.data[callee.first];
+        Str name = str_lit("-");
+        if (callee.kind == NodeKind::Name || callee.kind == NodeKind::Member) {
+            const PpToken& tok = tok_at(s, callee.tok);
+            if (tok.kind == Tok::Identifier) name = ident_text(s, tok.ident);
+        }
+        u64 start = scratch->pos;
+        put_text(scratch, call);
+        put_text(scratch, str_lit(":"));
+        put_text(scratch, name);
+        return Str{reinterpret_cast<const char*>(scratch->base) + start, scratch->pos - start};
+    }
     if (s->p->nodes.data[node].kind == NodeKind::DeclStmt) return annotate_declarations(s, &a->typer, node, scratch);
     if (s->p->nodes.data[node].kind == NodeKind::Construct) return annotate_construction(s, &a->typer, node, scratch);
     if (s->p->nodes.data[node].kind == NodeKind::Name) {

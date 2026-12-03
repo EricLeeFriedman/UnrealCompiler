@@ -424,6 +424,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
     parser.add_argument("--show", type=int, default=5, help="how many of each kind of difference to describe")
     parser.add_argument("--show-untyped", type=int, default=0, help="how many kinds of expression ours did not type to list")
+    parser.add_argument("--show-unresolved", type=int, default=0, help="how many of the calls most often not resolved to list")
     parser.add_argument("--reuse-clang", action="store_true", help="keep clang's lines from an earlier run")
     args = parser.parse_args()
 
@@ -475,6 +476,7 @@ def main():
     counts = collections.Counter()
     call_counts = collections.Counter()
     call_causes = collections.Counter()
+    call_names = collections.Counter()
     inst_counts = collections.Counter()
     by_word = collections.defaultdict(collections.Counter)
     untyped = collections.Counter()
@@ -495,7 +497,10 @@ def main():
             if verdict.startswith("call") or verdict.startswith("constructor"):
                 call_counts[verdict] += 1
                 if verdict.endswith("not resolved"):
-                    call_causes[verdict.split()[0] + ": " + (mine[1:] or "?")] += 1
+                    why, _, called = mine[1:].partition(":")
+                    call_causes[verdict.split()[0] + ": " + (why or "?")] += 1
+                    if called:
+                        call_names[why + " " + called] += 1
                 if verdict in ("call different", "constructor different"):
                     key = (mine, their)
                     if shown[verdict] < args.show and key not in seen:
@@ -558,6 +563,10 @@ def main():
     print("\n    why the calls and constructors not resolved were not:")
     for text, n in call_causes.most_common():
         print(f"    {n:>8}  {text}")
+    if args.show_unresolved:
+        print("\n    the calls most often not resolved (why, the name called):")
+        for text, n in call_names.most_common(args.show_unresolved):
+            print(f"    {n:>8}  {text}")
     print("\n    what stopped the ones not typed (the innermost operand without a type):")
     for text, n in causes.most_common():
         print(f"    {n:>8}  {text}")

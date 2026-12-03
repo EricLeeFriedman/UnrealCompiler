@@ -560,8 +560,18 @@ are not deduced here (a parameter pack that is not last, a requires-expression, 
 written with a concept, a match that fails by a rule not followed), makes a candidate a "maybe". Such a
 template is only ruled out where that is certain: a parameter that does not depend on the
 template's parameters cannot take the argument, or a parameter `TFoo<T>` meets an argument that
-is neither a `TFoo` nor derived from one. Which of two templates is the more specialized is not
-worked out either: neither wins. With a maybe in play, the answer is given only if it does not
+is neither a `TFoo` nor derived from one.
+
+Of two function templates that take the arguments equally well, the more specialized wins: the
+one whose parameter types the other's can be deduced from, and not the other way round
+(`f(T, T)` before `f(T, U)`, `f(T*)` before `f(T)`). A template without a parameter pack is
+before one that ends in a pack, and where each is deducible from the other, the one with more
+qualifiers under its reference parameters is (`const volatile T&` before `const T&`). Which is
+the more constrained is not worked out: neither wins. A template declared twice in one scope
+(declared, then defined) is one candidate; two are taken for one template when they have as
+many template and function parameters, each is deducible from the other, they return the same
+type for this call and neither is constrained. A value parameter that defaults to `nullptr`
+(`TEnableIf<...>::Type* = nullptr`) is deduced as the null pointer. With a maybe in play, the answer is given only if it does not
 depend on it: a candidate that takes every argument exactly cannot be beaten; neither can one
 that beats each maybe even if the maybe's unjudged conversions turn out as well as they can
 (one through a constructor that may or may not exist is at best a user-defined conversion,
@@ -701,7 +711,7 @@ written: every lambda is spelled alike).
 | Ours too | 1,938 |
 | Expressions in those: the same as clang's | 7,166 of 7,262 |
 | Different | 0 |
-| Calls in those: the same function | 3,374 of 4,024 |
+| Calls in those: the same function | 3,396 of 4,024 |
 | Different | 0 |
 | Variables and objects made in those: the same constructor | 1,104 of 1,186 |
 | Different | 0 |
@@ -718,9 +728,9 @@ by the inner expression.
 
 | 31,850 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 24,988 | 78.5% |
+| The same constructor, or none in both | 25,035 | 78.6% |
 | Different | 0 | |
-| Not resolved by us | 6,862 | 21.5% |
+| Not resolved by us | 6,815 | 21.4% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -735,9 +745,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,522 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 75,722 | 89.6% |
+| The same function, by its parameters' types | 76,882 | 91.0% |
 | Different | 0 | |
-| Not resolved by us | 8,800 | 10.4% |
+| Not resolved by us | 7,640 | 9.0% |
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -754,11 +764,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 22 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 23 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls, parameter packs, closures: 817 expressions, 159 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates: 830 expressions, 172 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.

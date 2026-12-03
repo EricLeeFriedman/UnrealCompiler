@@ -510,7 +510,10 @@ expressions without one says how much is left. What it does:
   (`R` in `FColor`, `X` in a vector, each a member of a struct in a union), is looked up in the
   class: the parser finds no declaration for it.
 - **Two vectors of one type** (GNU `vector_size`, which the SSE headers are written with) give
-  that type under `+ - * / & | ^`.
+  that type under `+ - * / & | ^`, and `v[i]` is one of a vector's elements.
+- **A member function of a class template that is specialized on its own**, outside the class
+  (`template <> bool TVector2<float>::SafeNormalize(float) { ... }`), is typed in the instance of
+  the class its qualified name says, not as a template's body.
 - **Casts, `new`, `sizeof`, `this`** and the like, from the type that is written.
   `__builtin_offsetof` is a `size_t`.
 - **Calls and overloaded operators**, by overload resolution (below). First the cheap answers
@@ -753,10 +756,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 253,955 | 89.5% |
+| The same type and value category, spelled the same | 253,984 | 89.5% |
 | The same by names | 17,081 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,777 | 4.5% |
+| Not typed by us | 12,748 | 4.5% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -805,11 +808,11 @@ parameter types for each variable, or `-`; and a word of its own for an object a
 makes, compared like the calls wherever a body has as many in both. `T(T(a))` makes one object,
 by the inner expression.
 
-| 31,843 variables declared and objects made by an expression, in the paired bodies | | |
+| 31,944 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 30,492 | 95.8% |
+| The same constructor, or none in both | 30,568 | 95.7% |
 | Different | 0 | |
-| Not resolved by us | 1,351 | 4.2% |
+| Not resolved by us | 1,376 | 4.3% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -824,9 +827,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,384 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 80,140 | 95.0% |
+| The same function, by its parameters' types | 80,177 | 95.0% |
 | Different | 0 | |
-| Not resolved by us | 4,244 | 5.0% |
+| Not resolved by us | 4,207 | 5.0% |
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -843,11 +846,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 31 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 32 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`, functions declared after a call, parameters nothing is deduced from, `decltype`, inherited constructors, members of unnamed structs: 1,049 expressions, 254 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`, functions declared after a call, parameters nothing is deduced from, `decltype`, inherited constructors, members of unnamed structs, member specializations: 1,066 expressions, 256 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.

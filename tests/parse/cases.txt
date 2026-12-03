@@ -326,3 +326,87 @@ struct Bits {
     union { struct { unsigned count; unsigned stride; }; void* scene; };
     struct Info;
 };
+
+==== statements
+int g(int);
+struct Guard { Guard(); ~Guard(); int v; };
+int flow(int n, int* p) {
+    if (n > 3) return 1; else if (n < 0) { n = -n; }
+    if (int k = g(n); k != 0) n += k;
+    if (Guard* q = nullptr) { return q->v; }
+    while (n > 0) --n;
+    do { n++; } while (n < 10);
+    for (int i = 0, j = 1; i < n; ++i, j *= 2) { if (i == j) continue; if (i > 100) break; }
+    for (;;) { break; }
+    for (n = 0; n < 3;) n += 1;
+    switch (n) { case 0: n = 1; [[fallthrough]]; case 1: case 2: return 2; default: break; }
+    switch (int s = n; s) { default:; }
+again:
+    if (p[0] == 0) goto again;
+    ;
+    { int inner = 3; n = inner; }
+    return n;
+}
+void ranges(int (&a)[4]) {
+    for (int v : a) g(v);
+    for (int i = 0; auto& v : a) { v = i++; }
+    int total = 0;
+    for (const int& v : a) total += v;
+}
+int tries() try { throw 1; } catch (int e) { return e; } catch (...) { return 0; }
+void more_tries() {
+    try { g(1); } catch (const Guard& x) { g(x.v); } catch (...) { throw; }
+}
+struct Init { int a; int b; Init() : a(1), b(a + 1) { a = b; } Init(int) try : a(0), b(0) {} catch (...) {} };
+
+==== expressions
+struct V { int x; int y; V operator+(const V& o) const; V& operator+=(const V& o); bool operator<(const V& o) const; int operator[](int) const; int operator()(int, int) const; V& operator++(); V operator++(int); V* operator->(); explicit operator bool() const; };
+int h(int, int);
+template <class T> T make();
+template <class T, class U> struct Pair { static const int value = 1; };
+int arithmetic(int a, int b, int* p, V v, V w) {
+    int r = a + b * 2 - (a % 3) / 1;
+    r = a << 2 | b >> 1 & 0xff ^ ~a;
+    r += a, r -= b, r *= 2, r /= 3, r %= 5, r <<= 1, r >>= 1, r &= 7, r |= 8, r ^= 9;
+    bool t = a < b && b <= a || a > b || a >= b || a == b || a != b || !a;
+    r = t ? a : b ? 1 : 2;
+    r = -a + +b - *p + (&a == p) + sizeof(int) + sizeof a + sizeof(a) + alignof(V) + noexcept(h(1, 2));
+    ++r; --r; r++; r--; ++*p; (*p)++;
+    v += w; ++v; v++; V s = v + w; bool lt = v < w; r = v[1] + v(1, 2) + v->x + (v ? 1 : 0);
+    r = h(a, b) + make<int>() + Pair<int, V>::value + (a < b > 0);
+    return r;
+}
+struct Base { virtual ~Base(); }; struct Derived : Base { int d; };
+void casts(Base* base, const int* ci, double d) {
+    int i = (int)d + int(d) + int{1} + static_cast<int>(d);
+    Derived* dp = dynamic_cast<Derived*>(base);
+    int* m = const_cast<int*>(ci);
+    long long bits = reinterpret_cast<long long>(m);
+    const char* name = &typeid(*base) == &typeid(int) ? "a" "b" : __func__;
+    wchar_t wide = L'x'; char c = 'c'; bool yes = true, no = false; void* null = nullptr; float fl = 1.5f;
+    (void)i; (void)dp; (void)bits; (void)name; (void)wide; (void)c; (void)yes; (void)no; (void)null; (void)fl;
+}
+void* operator new(decltype(sizeof 0), void* at) noexcept;
+void news(int n) {
+    int* one = new int;
+    int* init = new int(3);
+    int* many = new int[n + 1];
+    V* braced = new V{1, 2};
+    char buffer[16];
+    V* placed = new (buffer) V{3, 4};
+    V* grid = ::new V[n]();
+    delete one; delete init; delete[] many; ::delete braced; delete[] grid;
+    (void)placed;
+}
+template <class... Ts> int count(Ts... ts) { return sizeof...(Ts) + sizeof...(ts) + (ts + ...) + (0 + ... + ts) + h(ts...) ; }
+int lambdas(int a) {
+    auto plain = [] { return 1; };
+    auto capture = [a, &plain](int b) mutable -> int { a += b; return a + plain(); };
+    auto generic = [=](auto x, auto... rest) { return x + a + sizeof...(rest); };
+    int list[] = {1, 2, a};
+    V designated = {.x = 1, .y = list[0]};
+    return capture(2) + generic(1) + [](int z) { return z * z; }(3) + designated.x;
+}
+struct Thrower { int member; void f() { if (this->member) throw this; int Thrower::* pm = &Thrower::member; this->*pm = 1; Thrower* q = this; q->*pm = (*q).*pm; } };
+int compound() { return __extension__ ({ int y = 2; y + 1; }); }
+int traits() { return __is_class(V) + __is_base_of(Base, Derived) + __builtin_offsetof(V, y) + __alignof(int); }

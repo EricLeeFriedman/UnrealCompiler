@@ -9,7 +9,8 @@ its own, against clang, on the files the benchmark compiles.
 |---|---|---|
 | Lexer: text to tokens | done | clang's raw token dump, token for token |
 | Preprocessor: includes, macros, conditionals | done | `clang -E`, token for token |
-| Parser, part 1: declarations and scopes | done | clang's list of declarations (`-ast-list`), name for name |
+| Parser: declarations and scopes | done | clang's list of declarations (`-ast-list`), name for name |
+| Parser: statements and expressions | done | clang's tree (`-ast-dump`), function body for function body |
 | Semantic analysis: types, templates, overloads | next | record layouts, mangled names, diagnostics |
 | IR, then LLVM | not started | runtime behaviour, object files |
 
@@ -182,19 +183,26 @@ None of these occurred in the 72 compiles.
   gives (macro redefinition, extra tokens after a directive) are not produced.
 - **Modules and `#embed`** are not implemented.
 
-## The parser, part 1 (`src/parse`)
+## The parser (`src/parse`)
 
-`parse_translation_unit` reads a translation unit's tokens from the preprocessor and builds the
-tree of its declarations: namespaces, classes, enums, functions with their parameters and
+`parse_translation_unit` reads a translation unit's tokens from the preprocessor and builds two
+things.
+
+**The tree of declarations**: namespaces, classes, enums, functions with their parameters and
 locals, templates with their parameters, aliases, using-declarations. Every declaration is a
-32-bit index into one array, with its kind, name, scope and parent.
+32-bit index into one array, with its kind, name, scope and parent. This much is needed before
+anything else can be parsed at all: `a * b;` declares `b` if `a` is a type, and `x < y > z`
+names a template only if `x` is one. So the parser keeps scopes and looks names up as it goes:
+through enclosing scopes, base classes, using-directives, inline namespaces and the classes a
+qualified name goes through.
 
-It recognises the whole language, statements and expressions included, but keeps only the
-declarations. That much is needed before anything else can be parsed at all: `a * b;` declares
-`b` if `a` is a type, and `x < y > z` names a template only if `x` is one. So the parser keeps
-scopes and looks names up as it goes: through enclosing scopes, base classes, using-directives,
-inline namespaces and the classes a qualified name goes through. It does not build statement or
-expression nodes and computes no types. Those come with semantic analysis.
+**The syntax tree of what the declarations hold**: a function's body, a variable's initializer,
+a default argument. Statements and expressions are `Node`s in one array, each with its kind, its
+token, and its children as a list of 32-bit indices; a declaration's `init` is the root of its
+tree. A node says what was written, not what it means: `a + b` is a `Binary` whether `+` is
+built in or an overloaded operator, and a type inside an expression (`sizeof(T)`, a cast's
+target) is kept as the range of tokens it was written with. The parser computes no types. Those
+come with semantic analysis, which reads this tree.
 
 - **Member function bodies wait.** Inside a class, function bodies, default arguments and
   default member initializers are skipped and parsed when the class is complete, as the
@@ -206,7 +214,8 @@ expression nodes and computes no types. Those come with semantic analysis.
   `p.get<int>(1)` a call of a member template when `p`'s type depends on a template parameter?
   The parser answers from what it knows (is any template named `get`?) and counts the answer in
   `ParseStats`, so the places semantic analysis has to settle are known. Over the 72 compiles
-  it guessed 14,384 member templates and 4,045 templates, and no type.
+  it guessed 14,384 member templates and 7,454 templates, and no type.
+- **Nothing is built while looking ahead.** Nodes are made only on the reading that is kept.
 
 ### How it is checked
 
@@ -230,10 +239,30 @@ parser does not do. The comparison accepts these and counts them:
 | `friend int f<>(...)`: clang lists the specialization it instantiated | 246 |
 | Unnamed parameters of a lambda in a default argument, listed again where the function is declared again | 2 |
 
-`tests/parse` holds the unit tests that run everywhere: `cases.txt` is 28 small translation
-units, `tools/parse/gen_unit_cases.py` asks clang for the declarations of each, and the test
-requires the same list from us. Hand-written tests cover syntax errors, the type-or-value
-decisions, the guesses and the deferred bodies.
+The syntax tree is checked against clang's own. `clang-cl -fsyntax-only -Xclang -ast-dump`
+prints clang's tree; a compile that uses a precompiled header prints only the code that is not
+in it. `tools/parse/compare_bodies.py` reduces every function body there that was written (not
+instantiated) to one line, the statements, operators and literals in the order they are written,
+and `parse_dump --bodies` writes the same line from our tree.
+
+| Compiles | Function bodies compared | Bodies that differ | Bodies only one side has |
+|---|---|---|---|
+| The 72 quick-benchmark compiles, outside their precompiled headers | 83,338 | 0 | 0 |
+| The compile that makes Core's precompiled header, up to where clang's dumper crashes | 8,229 | 0 | 0 |
+
+What a line leaves out, because clang's tree has it only after type checking or in another
+shape: names, calls, member access, subscripts, parentheses, constructor initializers and the
+inside of types. 273 more bodies were not compared because clang's tree has their operands in
+another order than they are written (`a != b` rewritten to use `operator==`, the atomic
+builtins). Most of the code is inside the precompiled headers, and clang 20's dumper crashes at
+the same point in all seven compiles that make them (`--pch`), so the 8,229 are the standard library, the
+intrinsics headers and the start of Core; the rest of the engine's headers is covered where the
+72 compiles include headers their precompiled header does not.
+
+`tests/parse` holds the unit tests that run everywhere: `cases.txt` is 30 small translation
+units, `tools/parse/gen_unit_cases.py` asks clang for the declarations and the function bodies
+of each, and the test requires the same from us. Hand-written tests cover syntax errors, the
+type-or-value decisions, the guesses and the deferred bodies.
 
 ### Speed
 
@@ -248,10 +277,16 @@ The two rows do not do the same work: clang's includes semantic analysis and tem
 instantiation, which is most of a frontend's time and which we have not written. The comparison
 only says the part that exists is not slow. Nothing here has been profiled yet.
 
+Building the syntax tree did not change the parser's time measurably: the same build with node
+creation switched off parsed the 72 compiles in the same time, within the run-to-run noise.
+
 ### Known differences from clang
 
 - **No types.** Overloads are not told apart, nothing is instantiated, and no semantic error
   is reported: the parser accepts programs clang rejects.
+- **Not in the tree yet**: the inside of a requires-expression, of an MSVC `__asm { }` block
+  and of `__if_exists`, and expressions inside a type (an array bound in a cast's type, a
+  template argument). They are parsed and checked for syntax, but no nodes are kept.
 - **Guesses** (above) are right on everything in the 72 compiles, but they are guesses.
 - **Which arguments depend on a template parameter** is not followed. Two rules about how
   clang names a declaration ask for it (an inherited constructor's using-declaration, a friend
@@ -264,5 +299,5 @@ only says the part that exists is not slow. Nothing here has been profiled yet.
 ## Next: semantic analysis
 
 Types, name lookup that knows them, overload resolution and templates, on top of the
-declaration tree. The check moves from names to what a compile must agree on: record layouts,
+declaration tree and the syntax tree. The check moves from names to what a compile must agree on: record layouts,
 mangled names and diagnostics, and finally the object file.

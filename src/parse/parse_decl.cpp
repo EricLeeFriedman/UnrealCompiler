@@ -170,6 +170,7 @@ bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
     p->head_count = 0;
     p->scope = body_scope;
     bool ok = parse_function_body(p);
+    if (ok) p->decls.data[decl].init = p->node;
     p->scope = saved_scope;
     p->head_first = saved_first;
     p->head_count = saved_count;
@@ -572,6 +573,7 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             ok = parse_initializer_clause(p);
             parent_end(p, saved);
             if (!ok) break;
+            if (param != 0) p->decls.data[param].init = p->node;
         }
         if (at(p, Tok::Ellipsis)) {
             // "int..." without a comma: a C variadic function.
@@ -760,9 +762,11 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             if (flags & kDeclaratorConversion) break;
             bump(p);
             u32 saved = nest_begin(p);
+            p->node = 0;
             bool ok = at(p, Tok::RSquare) || parse_assignment_expression(p);
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::RSquare, "expected ']' after the array bound")) return false;
+            if (d->first_bound == 0) d->first_bound = p->node;
             if (*first == 0) *first = 2;
         } else if (skip_attributes(p)) {
             continue;
@@ -939,16 +943,21 @@ bool at_binding(const Parser* p, const DeclSpec* ds) {
 bool parse_initializer(Parser* p, u32 decl) {
     ParentSave saved = parent_begin(p, decl);
     bool ok = true;
+    p->node = 0;
     if (eat(p, Tok::Equal)) {
         ok = parse_initializer_clause(p);
     } else if (at(p, Tok::LBrace)) {
         ok = parse_braced_init_list(p);
     } else if (at(p, Tok::LParen)) {
+        u32 made = node_new(p, NodeKind::ParenInit, p->pos);
         bump(p);
         u32 saved_greater = nest_begin(p);
         ok = parse_expression_list(p, Tok::RParen);
         nest_end(p, saved_greater);
+        node_add(p, made, p->node);
+        p->node = made;
     }
+    if (ok && decl != 0) p->decls.data[decl].init = p->node;
     parent_end(p, saved);
     return ok;
 }
@@ -1631,6 +1640,7 @@ bool run_deferred(Parser* p, u32 from) {
         p->scope = later.scope;
         p->parent = later.parent;
         ok = parse_function_body(p);
+        if (ok && later.parent != 0) p->decls.data[later.parent].init = p->node;
         ++p->stats.deferred_bodies;
     }
     p->deferred.truncate(from);

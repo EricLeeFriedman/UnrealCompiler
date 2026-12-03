@@ -22,9 +22,14 @@ int main(int argc, char** argv) {
     const char* list_path = nullptr;
     int passes = 1;
     bool kinds = false;
+    bool bodies = false;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--kinds") == 0) {
             kinds = true;
+            continue;
+        }
+        if (strcmp(argv[i], "--bodies") == 0) {
+            bodies = true;
             continue;
         }
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
@@ -146,6 +151,23 @@ int main(int argc, char** argv) {
             }
             fwrite(text.data, 1, text.len, out);
             fclose(out);
+            if (bodies) {
+                // Next to the declarations: "<out>.bodies".
+                arena_reset(&out_arena);
+                text = parse_dump_bodies(&parser, &out_arena);
+                Temp temp = temp_begin(&arena);
+                char* path = push_array<char>(&arena, job.out_path.len + 8);
+                memcpy(path, job.out_path.data, job.out_path.len);
+                memcpy(path + job.out_path.len, ".bodies", 8);
+                out = fopen(path, "wb");
+                if (!out) {
+                    fprintf(stderr, "parse_dump: cannot write %s\n", path);
+                    return 2;
+                }
+                fwrite(text.data, 1, text.len, out);
+                fclose(out);
+                temp_end(temp);
+            }
         }
         printf("pass %d pp %.4f parse %.4f tokens %llu decls %llu\n", pass, total_pp, total_parse,
                static_cast<unsigned long long>(total_tokens), static_cast<unsigned long long>(total_decls));

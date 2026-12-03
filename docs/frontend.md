@@ -478,6 +478,10 @@ expressions without one says how much is left. What it does:
   `operator==(o)` in a member function is the class's own if it has one, else the one
   unqualified lookup and the arguments' namespaces give; `x.operator()(1)` is the member; and
   `operator new`, `operator delete` and their array forms likewise, `::operator delete(p)` too.
+  A member template called with arguments written, `x.Get<T>(a)`, takes them first, as a
+  function template called by its name does. A class's `using Base::f;` makes the base's
+  functions of that name candidates beside the class's own (`std::atomic`'s `load` and `store`
+  are declared so); the first base that has the name is taken for the one written.
 - **Inside a template** that has no arguments, what does not depend on its parameters. There
   `decl_type` says only that a declaration is dependent, so `decl_type_written` reads the type
   of a variable, parameter, field or function all the same: it comes out whole if no parameter
@@ -689,10 +693,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 252,294 | 88.9% |
+| The same type and value category, spelled the same | 252,595 | 89.0% |
 | The same by names | 17,063 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 14,456 | 5.1% |
+| Not typed by us | 14,155 | 5.0% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -723,12 +727,12 @@ written: every lambda is spelled alike).
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 1,959 |
-| Expressions in those: the same as clang's | 7,344 of 7,439 |
+| Ours too | 2,346 |
+| Expressions in those: the same as clang's | 9,383 of 9,478 |
 | Different | 0 |
-| Calls in those: the same function | 3,511 of 4,115 |
+| Calls in those: the same function | 4,600 of 5,389 |
 | Different | 0 |
-| Variables and objects made in those: the same constructor | 1,129 of 1,211 |
+| Variables and objects made in those: the same constructor | 1,279 of 1,423 |
 | Different | 0 |
 
 The rest of clang's are bodies we do not ask for yet: those reached through a conversion, a
@@ -743,9 +747,9 @@ by the inner expression.
 
 | 31,850 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 29,092 | 91.3% |
+| The same constructor, or none in both | 29,155 | 91.5% |
 | Different | 0 | |
-| Not resolved by us | 2,758 | 8.7% |
+| Not resolved by us | 2,695 | 8.5% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -760,9 +764,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,390 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 77,946 | 92.4% |
+| The same function, by its parameters' types | 78,770 | 93.3% |
 | Different | 0 | |
-| Not resolved by us | 6,444 | 7.6% |
+| Not resolved by us | 5,620 | 6.7% |
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -779,11 +783,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 25 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 26 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name: 931 expressions, 208 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`: 953 expressions, 227 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.

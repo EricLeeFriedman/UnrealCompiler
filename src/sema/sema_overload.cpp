@@ -990,8 +990,8 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     return out;
 }
 
-OverloadResult resolve_call(Sema* s, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc, bool with_adl,
-                            const TArg* written, u32 written_count) {
+OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc,
+                            bool unqualified, const TArg* written, u32 written_count) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     for (u32 i = 0; i < argc; ++i) {
@@ -1005,20 +1005,16 @@ OverloadResult resolve_call(Sema* s, u32 first, u32 name, u32 inst, const Expr* 
     set.list.init(&s->scratch, 32);
     set.written = written;
     set.written_count = written_count;
-    add_scope_candidates(&set, first, inst, object, args, argc, false, true, nullptr, 0);
-    if (with_adl) {
-        // The functions of that name in the arguments' namespaces, other than the scope the
-        // name was found in. (Unqualified lookup stopped at that scope: `first` is its latest.)
-        Associated assoc = {};
-        for (u32 i = 0; i < argc; ++i) associate_type(s, &assoc, args[i].type, 0);
-        if (assoc.unknown) set.overflow = true;
-        u32 own = first != 0 ? p->decls.data[first].scope : 0;
-        for (u32 i = 0; i < assoc.scope_count; ++i) {
-            if (assoc.scopes[i] == own) continue;
-            const u32* found = p->names.find((u64{assoc.scopes[i]} << 32) | name);
-            if (found == nullptr || *found == 0) continue;
-            add_scope_candidates(&set, *found, 0, nullptr, args, argc, false, false, assoc.defs, assoc.class_count);
-        }
+    if (unqualified) {
+        // The name is looked up again from the function the call is in: the parser's lookup
+        // takes a function declared only as a friend for visible, which it is not, and stops
+        // at it. Then the arguments' namespaces.
+        add_nonmember_candidates(&set, function, name, args, argc, false);
+    } else {
+        // A member, or a qualified name: the declarations where lookup found it. A friend
+        // declared in a namespace is not found by a qualified name.
+        bool is_member = first != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Class;
+        add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
     }
     out = choose(&set);
     temp_end(temp);

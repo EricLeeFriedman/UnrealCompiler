@@ -615,10 +615,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 251,711 | 88.7% |
-| The same by names | 17,046 | 6.0% |
+| The same type and value category, spelled the same | 251,746 | 88.7% |
+| The same by names | 17,043 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 15,013 | 5.3% |
+| Not typed by us | 14,981 | 5.3% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -639,11 +639,32 @@ operand; before template arguments were deduced, 20,331; before lambdas' bodies,
 In a template clang gives a bit-field's own type where an instantiation would promote it by its
 width, and so do we there.
 
-`tests/sema/type_cases.txt` holds 16 small translation units for the unit tests (literals,
+**Which function a call means** is checked too, since the type a call returns says little about
+it: every `GetTypeHash` returns `uint32`. clang's dump wraps each argument of a call in the
+conversion to its parameter, so the type on the argument's own line is the parameter's type (what
+a reference parameter refers to). `sema_dump --types` writes, for each call, those types from
+the function we chose, and the two lists are compared call by call wherever a body has the same
+number of calls in both (a call of a conversion function, which nothing in the source stands
+for, is left out of clang's). Calls clang left unresolved in a template are not counted.
+
+| 92,510 calls | | |
+|---|---:|---:|
+| The same function, by its parameters' types | 74,087 | 80.1% |
+| Different | 0 | |
+| Not resolved by us | 18,423 | 19.9% |
+
+Not resolved are the calls whose type was given without choosing (every candidate returns the
+same), those with an argument that has no type, and those a template with a parameter pack could
+take. The first run of this check found 24 calls that returned the right type from the wrong
+function: a friend written in a class was taken for a member of it, and for visible to ordinary
+lookup, which it is not; unqualified calls now look the name up themselves, from the function
+the call is in.
+
+`tests/sema/type_cases.txt` holds 17 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
-their class, overloaded operators, overloaded calls, function templates, lambdas: 641
-expressions).
+their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
+calls: 653 expressions and 139 calls).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
 
@@ -671,7 +692,7 @@ not all obvious:
 `sema_dump` analyses the 72 compiles in one process and on one thread: 19 s of CPU to preprocess
 and parse and 7.5 s for semantic analysis, 388,000 instantiations included. Typing the
 expressions of every function body instead (`--types`, which lays out only the records the
-expressions ask about) takes 11 s, 5 s of it overload resolution: every `operator==` in sight
+expressions ask about) takes 14.6 s, 9 s of it overload resolution: every `operator==` in sight
 is looked at for each comparison of a class, which an index by parameter type would avoid. clang-cl took
 1,150 s of CPU for the same compiles with the layout dump, but its time includes everything
 clang does and ours leaves out, so the two numbers say little yet.

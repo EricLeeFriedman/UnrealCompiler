@@ -307,3 +307,40 @@ struct Owner {
         [=] { int own = local; own = 2; &own; };
     }
 };
+
+==== resolved_calls
+namespace std {
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct Str { Str(const wchar_t*); };
+template <class T, std::enable_if_t<__is_scalar(T)>* = nullptr> unsigned hash(T);
+struct Key {
+    unsigned value;
+    friend unsigned hash(const Key& key) { return hash(key.value); }
+};
+struct Handle { Handle(const Key&); };
+unsigned hash(Handle);
+struct Reader {
+    void fail(const Str&);
+    template <class T> void fail(const T&);
+    template <class T, int N> void note(const T (&)[N]);
+    void note(const Str&);
+    int at(int) const;
+    int& at(int);
+    void both() { at(1); fail(L"x"); }
+    void both() const { at(1); }
+};
+template <class T> struct View { template <class C> View(const C&); };
+struct Arr {};
+void weights(View<int>, int);
+template <class C> void weights(const C&, int);
+float two(int);
+float two(float);
+void variadic(const char*, ...);
+void by_value(const int, int* const, Key);
+void resolved(Key k, Reader r, const Reader cr, Arr a, int i, short s, int* p) {
+    hash(k); hash(i); hash(p); r.fail(L"abc"); r.fail(Str(L"x")); r.note(L"abc"); weights(a, 1);
+    two(1); two(1.5f); two(s); variadic("a", 1, 2.0); by_value(i, p, k); r.at(i); cr.at(s);
+}

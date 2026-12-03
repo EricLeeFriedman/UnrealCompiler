@@ -151,6 +151,9 @@ def same_by_names(theirs, ours, typedefs):
                     at = qualifier_end(theirs, at)
                 if at < len(theirs):
                     for meaning in typedefs.get(theirs[at], ()):
+                        if meaning == ("*",):
+                            stack.extend((at + 1, end + 1) for end in balanced_ends(ours, j) if end < len(ours) and ours[end] == theirs[i])
+                            continue
                         end = j + len(meaning)
                         if ours[j:end] == meaning and end < len(ours) and ours[end] == theirs[i]:
                             stack.append((at + 1, end + 1))
@@ -160,6 +163,16 @@ def same_by_names(theirs, ours, typedefs):
             if end:
                 stack.append((i, end))
     return False
+
+
+def without_top_const(tokens):
+    """A type's words without a const at its top: "T *const" and "const int", not "const T *"."""
+    if tokens and tokens[-1] == "const":
+        return tokens[:-1]
+    is_vector = len(tokens) > 1 and tokens[1] == "__attribute__"  # a GNU vector type's own parentheses
+    if tokens and tokens[0] == "const" and (is_vector or not any(t in ("*", "&", "&&", "(", "[") for t in tokens)):
+        return tokens[1:]
+    return tokens
 
 
 def split_note(word):
@@ -179,7 +192,10 @@ def load(path):
     for line in open(path, encoding="utf-8", errors="replace").read().split("\n")[:-1]:
         name, _, words = line.partition("\t")
         parts = [split_note(w) for w in words.split()]
-        rows.append((name, tuple(p[0] for p in parts), parts))
+        # The calls are compared apart: they are no part of what pairs two bodies up.
+        calls = [p[1] for p in parts if p[0] == "Call"]
+        parts = [p for p in parts if p[0] != "Call"]
+        rows.append((name, tuple(p[0] for p in parts), parts, calls))
     return rows
 
 
@@ -199,7 +215,7 @@ def compare_rows(ours, theirs, typedefs):
     the types word by word. Yields (name, our words, index, verdict, our type, our category,
     clang's type, clang's category) for each expression clang typed, and once for each pair of
     bodies with the verdict "paired"."""
-    matcher = difflib.SequenceMatcher(None, [(n, w) for n, w, _ in ours], [(n, w) for n, w, _ in theirs], autojunk=False)
+    matcher = difflib.SequenceMatcher(None, [(r[0], r[1]) for r in ours], [(r[0], r[1]) for r in theirs], autojunk=False)
     for block in matcher.get_matching_blocks():
         for k in range(block.size):
             name = ours[block.a + k][0]
@@ -222,9 +238,46 @@ def compare_rows(ours, theirs, typedefs):
                     if verdict != "different" and my_category != their_category:
                         verdict = "different category"
                 yield name, a, at, verdict, mine, my_category, their, their_category
+            # The calls: which function each one means, by the types its parameters give the arguments.
+            my_calls = ours[block.a + k][3]
+            their_calls = theirs[block.b + k][3]
+            if len(my_calls) != len(their_calls):
+                if their_calls:
+                    yield name, a, 0, "calls not aligned", str(len(my_calls)), "", str(len(their_calls)), ""
+                continue
+            for at, (mine, their) in enumerate(zip(my_calls, their_calls)):
+                if their == "*":
+                    continue
+                if mine == "?":
+                    verdict = "call not resolved"
+                else:
+                    mine_list = [x for x in mine[1:-1].split(";") if x]
+                    their_list = [x for x in their[1:-1].split(";") if x]
+                    if mine_list and mine_list[-1] == "...":
+                        # What an ellipsis takes: only the parameters before it are compared.
+                        mine_list.pop()
+                        their_list = their_list[:len(mine_list)] if len(their_list) >= len(mine_list) else their_list + ["?"]
+                    verdict = "call same" if len(mine_list) == len(their_list) else "call different"
+                    for x, y in zip(mine_list, their_list):
+                        if y == "*" or verdict == "call different":
+                            continue
+                        # clang's argument keeps a const at the top that a parameter taken by
+                        # value does not have ("(T* const)p"): it does not count.
+                        x_tokens, y_tokens = tokens_of(x), tokens_of(y)
+                        if x_tokens == y_tokens or same_by_names(y_tokens, x_tokens, typedefs):
+                            continue
+                        y_plain = without_top_const(y_tokens)
+                        x_plain = without_top_const(x_tokens)
+                        if x_plain != y_plain and not same_by_names(y_plain, x_plain, typedefs):
+                            verdict = "call different"
+                yield name, a, at, verdict, mine, "", their, ""
 
 
 def describe(name, a, at, verdict, mine, my_category, their, their_category):
+    if verdict.startswith("call"):
+        return (f"{name}, call {at}: {verdict}\n"
+                f"    ours:  {mine.replace('~', ' ')}\n"
+                f"    clang: {their.replace('~', ' ')}")
     return (f"{name}, word {at}: {verdict}\n"
             "    words: " + " ".join(w for w, _, _ in a[max(0, at - 6):at]) + " >>> " + " ".join(w for w, _, _ in a[at:at + 6]) + "\n"
             f"    ours:  {mine.replace('~', ' ')} {my_category}\n"
@@ -290,6 +343,7 @@ def main():
             print("sema_dump: " + line)
 
     counts = collections.Counter()
+    call_counts = collections.Counter()
     by_word = collections.defaultdict(collections.Counter)
     untyped = collections.Counter()
     causes = collections.Counter()
@@ -305,6 +359,15 @@ def main():
         for name, a, at, verdict, mine, my_category, their, their_category in compare_rows(ours, theirs, typedefs):
             if verdict == "paired":
                 paired += 1
+                continue
+            if verdict.startswith("call"):
+                call_counts[verdict] += 1
+                if verdict == "call different":
+                    key = (mine, their)
+                    if shown[verdict] < args.show and key not in seen:
+                        seen.add(key)
+                        shown[verdict] += 1
+                        print(f"\n{job['source']}: " + describe(name, a, at, verdict, mine, my_category, their, their_category))
                 continue
             word = a[at][0]
             kind = word.split(":")[0]
@@ -329,6 +392,10 @@ def main():
     for kind in sorted(by_word, key=lambda k: -sum(by_word[k].values())):
         c = by_word[kind]
         print(f"    {kind:<12}{c['same']:>10}{c['same by names']:>10}{c['different']:>10}{c['different category']:>10}{c['not typed']:>10}")
+    calls = call_counts["call same"] + call_counts["call different"] + call_counts["call not resolved"]
+    print(f"\n    {calls} calls in bodies where ours and clang's line up ({call_counts['calls not aligned']} bodies where they do not):")
+    for verdict, text in (("call same", "the same function, by its parameters' types"), ("call different", "different"), ("call not resolved", "not resolved by us")):
+        print(f"    {text:<45}{call_counts[verdict]:>10}  {100.0 * call_counts[verdict] / max(1, calls):5.1f}%")
     print("\n    what stopped the ones not typed (the innermost operand without a type):")
     for text, n in causes.most_common():
         print(f"    {n:>8}  {text}")
@@ -336,7 +403,7 @@ def main():
         print("\n    most common expressions ours did not type (word, clang's type):")
         for text, n in untyped.most_common(args.show_untyped):
             print(f"    {n:>8}  {text.replace('~', ' ')}")
-    return 1 if counts["different"] or counts["different category"] else 0
+    return 1 if counts["different"] or counts["different category"] or call_counts["call different"] else 0
 
 
 if __name__ == "__main__":

@@ -131,6 +131,25 @@ def type_note(text):
     return "@" + name.replace(" ", "~") + {None: "", " lvalue": "#L", " xvalue": "#X"}[m.group(3)]
 
 
+def call_note(call, arguments):
+    """"Call@(" and the type each argument of a call has once it is converted for its parameter
+    (the type on the argument's own line: clang wraps the argument in the conversion), ";" between
+    them, ")". An argument whose type cannot be compared is "*"; default arguments are left out.
+    "Call@*" for a call clang has not resolved: one that depends on a template's parameters."""
+    if type_note(call.text) == "@*":
+        return "Call@*"
+    names = []
+    for argument in arguments:
+        if argument.kind == "CXXDefaultArgExpr":
+            break
+        m = TYPE.match(argument.text)
+        name = (m.group(2) or m.group(1)) if m else ""
+        # A type with a character in it ("A<'x'>") ends early at the quote: not compared.
+        cut_short = name.count("<") != name.count(">") or name.count("(") != name.count(")")
+        names.append("*" if not name or name.startswith("<") or cut_short else name.replace(" ", "~"))
+    return "Call@(" + ";".join(names) + ")"
+
+
 def walk(root, out, types=False):
     """Appends the words of a statement or expression. Returns False if it cannot be compared.
 
@@ -168,9 +187,18 @@ def walk(root, out, types=False):
         elif kind in ("BinaryOperator", "CompoundAssignOperator"):
             op = operator_of(n.text)
             out.append(("Assign:" if op in ASSIGNMENTS else "Binary:") + op + note(n.text))
+        elif types and kind == "CallExpr":
+            out.append(call_note(n, children[1:]))
+        elif types and kind == "CXXMemberCallExpr":
+            # Not the call of a conversion function, which nothing in the source stands for.
+            callee = children[0].text if children else ""
+            if not re.search(r"(\.|->)operator [A-Za-z_]", callee):
+                out.append(call_note(n, children[1:]))
         elif kind == "CXXOperatorCallExpr":
             op = operator_of(n.text)
             operands = children[1:]
+            if op == "()" and types:
+                out.append(call_note(n, children[2:]))
             if op in ("()", "[]", "->"):
                 pass
             elif op in ("++", "--"):

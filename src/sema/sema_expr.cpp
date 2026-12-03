@@ -816,7 +816,9 @@ Expr name_expr(Typer* t, const Node& n, u32 depth) {
 // functions, the one for an object with `object_quals`. If several can take that many and all
 // return the same type, any of them: the answer wanted is that type. 0 if a template or a
 // using-declaration is among them, or more is needed: that is overload resolution's to decide.
-u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals) {
+// *certain is cleared where the function returned is only one of several that return the same.
+u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool* certain) {
+    *certain = true;
     const Parser* p = s->p;
     u32 scope = p->decls.data[first].scope;
     // The functions of that name, by type: one function may be declared more than once, and
@@ -883,6 +885,7 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals) {
     for (u32 i = 1; i < fit_count; ++i) {
         if (canonical(s, type_of(s, types[fits[i]]).a) != canonical(s, result)) return 0;
     }
+    *certain = false;
     return decls[fits[0]];
 }
 
@@ -896,13 +899,16 @@ Expr call_result(Sema* s, u32 fn, u32 inst) {
 
 // The result of calling the member operator `name` (operator[], operator(), operator->) of a
 // class object with `argc` arguments. Those are always members, so the class's own say.
-Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc) {
+// `call`, if not 0, is the Call node this is the meaning of: the function is noted for it.
+Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u32 call = 0) {
     u32 found = 0;
     u32 inst = 0;
     Why why = Why::None;
     if (lookup_in_class(s, cls.decl, cls.inst, name, &found, &inst, &why, 0) != Found::Yes) return unknown();
-    u32 fn = pick_function(s, found, inst, argc, quals);
+    bool certain = false;
+    u32 fn = pick_function(s, found, inst, argc, quals, &certain);
     if (fn == 0) return unknown();
+    if (call != 0 && certain) s->callees.put(call, (u64{inst} << 32) | fn);
     return call_result(s, fn, inst);
 }
 
@@ -973,12 +979,12 @@ Expr member_expr(Typer* t, const Node& n, u32 depth) {
 
 // A call of something that is not a function's name: a pointer or reference to a function, or
 // an object with operator().
-Expr call_object(Typer* t, u32 callee, u32 argc, u32 depth) {
+Expr call_object(Typer* t, u32 call, u32 callee, u32 argc, u32 depth) {
     Sema* s = t->s;
     Expr object = type_expr(t, callee, depth + 1);
     if (object.type == 0) return unknown();
     Type c = canonical_type(s, object.type);
-    if (c.kind == TypeKind::Record) return member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc);
+    if (c.kind == TypeKind::Record) return member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc, call);
     if (c.kind == TypeKind::Pointer) c = canonical_type(s, c.a);
     if (c.kind != TypeKind::Function) return unknown();
     return of_declared(s, c.a, false);
@@ -1009,7 +1015,7 @@ Expr builtin_call(Sema* s, u32 tok) {
     return unknown();
 }
 
-Expr call_expr(Typer* t, const Node& n, u32 depth) {
+Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (n.first == 0) return unknown();
@@ -1026,6 +1032,7 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
     u32 inst = 0;
     u32 object_quals = 0;
     bool with_adl = false;
+    Expr by_count = {};    // what the call returns, where the number of arguments alone says
     u32 written_less = 0;  // the "<" of template arguments written after the function's name
     Expr object = {};
     const Expr* object_or_null = nullptr;
@@ -1054,16 +1061,18 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
                 if (adl_args[adl_at].type == 0) return unknown();
                 ++adl_at;
             }
-            OverloadResult r = resolve_call(s, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
+            OverloadResult r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
+            if (r.kind == Overload::Chosen) s->callees.put(node, (u64{r.inst} << 32) | r.decl);
             return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
         }
         if (!resolve_name(t, *target, &found, &inst)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
-        if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return call_object(t, n.first, argc, depth);
+        if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return call_object(t, node, n.first, argc, depth);
         // An unqualified call also looks in the namespaces of its arguments' types: with an
         // argument of class or enum type, another function may be found there.
         bool qualified = target->extra != 0 && target->extra != target->tok;
-        bool is_member = p->decls.data[found].parent != 0 && p->decls.data[p->decls.data[found].parent].kind == DeclKind::Class;
+        // A member: declared in a class's scope. A friend written in a class is not one.
+        bool is_member = p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && !(p->decls.data[found].flags & kDeclFriend);
         if (is_member) {
             // Called on "*this".
             object_quals = t->is_const ? u32{kQualConst} : 0u;
@@ -1071,21 +1080,18 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
             if (t->this_known) object = lvalue(type_record(s, tag_key(s, t->cls), 0) | object_quals);
         }
         if (!qualified && !is_member && !(p->decls.data[found].flags & kDeclLocal)) {
-            // An unqualified call also looks in the namespaces of its arguments' types: with an
-            // argument of class or enum type, more functions may be found there.
+            // An unqualified call of a function that is not a member: which functions are
+            // meant depends on the arguments' types too, whose namespaces are looked in.
+            with_adl = true;
             for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
-                Expr a = type_expr(t, arg, depth + 1);
-                if (a.type == 0) return unknown();
-                Type c = canonical_type(s, a.type);
-                while (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array) c = canonical_type(s, c.a);
-                if (c.kind != TypeKind::Builtin) with_adl = true;
+                if (type_expr(t, arg, depth + 1).type == 0) return unknown();
             }
         }
     } else if (target->kind == NodeKind::Member) {
         u8 category = kLvalue;
         if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
-        if (kind == DeclKind::Field || kind == DeclKind::Var) return call_object(t, n.first, argc, depth);
+        if (kind == DeclKind::Field || kind == DeclKind::Var) return call_object(t, node, n.first, argc, depth);
         if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return unknown();
         // The object: through "->", what the pointer points to.
         object_or_null = &object;
@@ -1096,20 +1102,40 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
         }
         object = written;
     } else {
-        return call_object(t, n.first, argc, depth);
+        return call_object(t, node, n.first, argc, depth);
     }
-    if (!with_adl && written_less == 0) {
-        // Decided by how many arguments there are?
-        u32 fn = pick_function(s, found, inst, argc, object_quals);
-        if (fn != 0) return call_result(s, fn, inst);
+    // Decided by how many arguments there are? Not for an unqualified call, unless nothing but
+    // the declarations lookup found can be meant: no argument has a namespace to look in, and
+    // none of the declarations is a friend's, which lookup should not have found.
+    bool by_count_ok = written_less == 0;
+    if (with_adl && by_count_ok) {
+        for (u32 arg = callee.next; arg != 0 && by_count_ok; arg = p->nodes.data[arg].next) {
+            Type c = canonical_type(s, type_expr(t, arg, depth + 1).type);
+            while (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+            by_count_ok = c.kind == TypeKind::Builtin;
+        }
+        u32 scope = p->decls.data[found].scope;
+        for (u32 x = found, steps = 0; x != 0 && by_count_ok && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+            if (p->decls.data[x].scope == scope && (p->decls.data[x].flags & kDeclFriend)) by_count_ok = false;
+        }
+    }
+    if (by_count_ok) {
+        bool certain = false;
+        u32 fn = pick_function(s, found, inst, argc, object_quals, &certain);
+        if (fn != 0 && certain) {
+            s->callees.put(node, (u64{inst} << 32) | fn);
+            return call_result(s, fn, inst);
+        }
+        // What the call returns is known, if not yet which function it is.
+        if (fn != 0) by_count = call_result(s, fn, inst);
     }
     // By the arguments' types.
     Expr args[8] = {};
-    if (argc > 8) return unknown();
+    if (argc > 8) return by_count;
     u32 at = 0;
     for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
         args[at] = type_expr(t, arg, depth + 1);
-        if (args[at].type == 0) return unknown();
+        if (args[at].type == 0) return by_count;
         ++at;
     }
     OverloadResult r = {};
@@ -1120,13 +1146,14 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
         Why why = Why::None;
         // The arguments are copied to Sema::targs by whoever keeps them.
         if (read_template_args(s, written_less, t->env, &written, &why)) {
-            r = resolve_call(s, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, written.data, written.count);
+            r = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, written.data, written.count);
         }
         temp_end(temp);
     } else {
-        r = resolve_call(s, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
+        r = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
     }
-    return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
+    if (r.kind == Overload::Chosen) s->callees.put(node, (u64{r.inst} << 32) | r.decl);
+    return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : by_count;
 }
 
 // ---- operators ------------------------------------------------------------------------------
@@ -1597,7 +1624,7 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
     switch (n.kind) {
         case NodeKind::Name: return name_expr(t, n, depth);
         case NodeKind::Member: return member_expr(t, n, depth);
-        case NodeKind::Call: return call_expr(t, n, depth);
+        case NodeKind::Call: return call_expr(t, node, n, depth);
         case NodeKind::Subscript: {
             u32 index_node = p->nodes.data[n.first].next;
             if (index_node == 0 || p->nodes.data[index_node].next != 0) return unknown();
@@ -1734,6 +1761,45 @@ Expr expr_of_declared(Sema* s, QualType type, bool is_object) { return of_declar
 Builtin expr_promoted(Sema* s, const Expr& e) { return promoted(s, e); }
 bool expr_is_scoped_enum(Sema* s, const Type& c) { return is_scoped_enum(s, c); }
 
+// What sema_dump_expression_types writes for a call: " Call@(" and, for each argument, the type
+// the chosen function's parameter gives it (what the parameter is, or refers to), then ")";
+// " Call@?" if the function is not known.
+static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
+    const Parser* p = s->p;
+    type_expr(t, node, 0);
+    const u64* chosen = s->callees.find(node);
+    if (chosen == nullptr) return str_lit(" Call@?");
+    u32 fn = static_cast<u32>(*chosen);
+    u32 inst = static_cast<u32>(*chosen >> 32);
+    QualType type = expr_decl_type(s, fn, inst);
+    if (type == 0 || is_unresolved(s, type)) return str_lit(" Call@?");
+    const Type ft = canonical_type(s, type);
+    u32 argc = 0;
+    for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next) ++argc;
+    u64 start = scratch->pos;
+    std::memcpy(arena_push(scratch, 7, 1), " Call@(", 7);
+    u64 types_at = scratch->pos;
+    for (u32 i = 0; i < argc && i < ft.c; ++i) {
+        if (i != 0) *static_cast<char*>(arena_push(scratch, 1, 1)) = ';';
+        QualType param = canonical(s, s->type_lists.data[ft.b + i]);
+        const Type pt = type_of(s, param);
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) {
+            param = canonical(s, pt.a);
+        } else {
+            param &= ~kQualMask;
+        }
+        sema_print_type(s, param, scratch);
+    }
+    // The arguments an ellipsis takes have no parameter.
+    if (argc > ft.c) std::memcpy(arena_push(scratch, 4, 1), ft.c != 0 ? ";..." : "...", ft.c != 0 ? 4 : 3);
+    *static_cast<char*>(arena_push(scratch, 1, 1)) = ')';
+    char* text = reinterpret_cast<char*>(scratch->base);
+    for (u64 i = types_at; i < scratch->pos; ++i) {
+        if (text[i] == ' ') text[i] = '~';
+    }
+    return Str{text + start, scratch->pos - start};
+}
+
 // What sema_dump_expression_types writes after an expression's word: "@", its type as
 // sema_print_type writes it with "~" for each space, and "#L" for an lvalue or "#X" for an
 // xvalue. "@?" if the type is not known.
@@ -1746,6 +1812,7 @@ static Str annotate_expression(void* context, u32 node, u32 function, const u32*
     }
     a->typer.lambda_count = min_of<u32>(lambda_count, 8);
     for (u32 i = 0; i < a->typer.lambda_count; ++i) a->typer.lambdas[i] = lambdas[i];
+    if (s->p->nodes.data[node].kind == NodeKind::Call) return annotate_call(s, &a->typer, node, scratch);
     Expr e = type_expr(&a->typer, node, 0);
     if (e.type == 0) {
         // What stopped it: the innermost operand that has no type.

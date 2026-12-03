@@ -234,12 +234,14 @@ UC_ASSERT_PLAIN_DATA(OverloadResult);
 // members, found from function `function` and through the operands' namespaces. With
 // `with_reversed`, also with the two operands swapped, as C++20 tries operator==.
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
-// The function a call of `name` means, among the declarations of that name from `first` in its
-// scope (0 if lookup found none) and, `with_adl`, those in the arguments' namespaces. `object`
-// is what a member function is called on, or null. `written` are the template arguments the
-// call gives the name, "f<int>(x)": only templates are then meant.
-OverloadResult resolve_call(Sema* s, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc, bool with_adl,
-                            const TArg* written, u32 written_count);
+// The function a call of `name` means. `unqualified`: among the functions of that name that
+// unqualified lookup finds from function `function` and those in the arguments' namespaces.
+// Otherwise among the declarations of the name from `first` in its scope: a class's members, or
+// what a qualified name names. `object` is what a member function is called on, or null.
+// `written` are the template arguments the call gives the name, "f<int>(x)": only templates are
+// then meant.
+OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc,
+                            bool unqualified, const TArg* written, u32 written_count);
 // What a class object is where a built-in operator needs a number, an enum or a pointer: the
 // result of its conversion function to one. 1 with *out if the class and its bases have exactly
 // one such type to convert to (`explicit_too` counts explicit ones, as a condition does), 0 if

@@ -1248,6 +1248,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (!is_unresolved(s, param)) continue;
         if (args[i].type == 0) return -1;
         if (deduce_from_argument(&d, param, args[i])) continue;
+        // Not matched, where nothing is deduced: the argument is converted to the parameter's
+        // type once the other arguments have said what that is.
+        if (!names_deducible(s, param, 0)) continue;
         // Not matched. A parameter whose template arguments are all written takes no part in
         // deduction: the argument is converted to it, which is checked once the function's type
         // is made. Otherwise the match may fail by a rule not followed here, so the template

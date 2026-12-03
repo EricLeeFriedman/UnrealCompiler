@@ -595,8 +595,14 @@ arguments, as the language does:
   conversion function's result. A class with a constructor taking `std::initializer_list`
   initialized with braces, and one that inherits its base's constructors, are left undecided.
 
+A parameter nothing is deduced from, `TFoo<TIdentity<T>::Type>`, takes no part in deduction:
+the other arguments say what `T` is, and the argument is then converted to the parameter's
+type (`FString::Printf`'s format string is one: a class made from the literal, with the
+arguments' types in it). A class made from an argument through a constructor template is
+judged by deducing the template for that one argument.
+
 What is not modelled is never guessed at. A conversion this cannot judge (a constructor
-template, pointers that differ more than one level in), or a function template whose arguments
+template whose arguments are not deduced, pointers that differ more than one level in), or a function template whose arguments
 are not deduced here (a parameter pack that is not last, a requires-expression, a type parameter
 written with a concept, a match that fails by a rule not followed), makes a candidate a "maybe". Such a
 template is only ruled out where that is certain: a parameter that does not depend on the
@@ -668,7 +674,7 @@ Why records are not laid out, both columns together:
 
 | Reason | Records | What it needs |
 |---|---|---|
-| A class inside a function template (clang lays one out for each instantiation) | 37,205 | function templates |
+| A class inside a function template, which clang lays out once for each instantiation (35,000 of them are the empty struct a deprecation macro writes) | 37,205 | more function bodies instantiated |
 | A concept or requires-expression whose expressions are not all judged (a constructor call, an assignment to a class, a call that is not resolved) | 7,871 | more of the expression typer's rules made certain |
 | A constant that needs a function called: a constexpr function with a loop, an array or an object (`TVariant` takes the largest of its types' sizes that way) | 4,215 | constexpr evaluation |
 | Other constants | 202 | |
@@ -718,10 +724,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 252,596 | 89.0% |
-| The same by names | 17,063 | 6.0% |
+| The same type and value category, spelled the same | 252,607 | 89.0% |
+| The same by names | 17,074 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 14,154 | 5.0% |
+| Not typed by us | 14,132 | 5.0% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -752,12 +758,12 @@ written: every lambda is spelled alike).
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 2,346 |
-| Expressions in those: the same as clang's | 9,383 of 9,478 |
+| Ours too | 2,352 |
+| Expressions in those: the same as clang's | 9,410 of 9,521 |
 | Different | 0 |
-| Calls in those: the same function | 4,598 of 5,389 |
+| Calls in those: the same function | 4,708 of 5,410 |
 | Different | 0 |
-| Variables and objects made in those: the same constructor | 1,279 of 1,423 |
+| Variables and objects made in those: the same constructor | 1,288 of 1,429 |
 | Different | 0 |
 
 The rest of clang's are bodies we do not ask for yet: those reached through a conversion, a
@@ -772,9 +778,9 @@ by the inner expression.
 
 | 31,850 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 29,155 | 91.5% |
+| The same constructor, or none in both | 29,208 | 91.7% |
 | Different | 0 | |
-| Not resolved by us | 2,695 | 8.5% |
+| Not resolved by us | 2,642 | 8.3% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -789,9 +795,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,390 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 79,061 | 93.7% |
+| The same function, by its parameters' types | 79,281 | 93.9% |
 | Different | 0 | |
-| Not resolved by us | 5,329 | 6.3% |
+| Not resolved by us | 5,109 | 6.1% |
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -808,11 +814,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 27 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 28 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`, functions declared after a call: 962 expressions, 235 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`, functions declared after a call, parameters nothing is deduced from: 984 expressions, 248 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.

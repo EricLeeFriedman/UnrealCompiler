@@ -586,3 +586,37 @@ long early(int);
 namespace N { char later(In); }
 long later(L);
 void declared_later(int i, L l, N::In in) { -early(i); plain(i); through(in); -later(l); }
+
+==== not_deduced
+template <class T> struct TIdentity { using Type = T; };
+template <class T> using TIdentity_T = typename TIdentity<T>::Type;
+template <class C, class... A> struct Checked {
+    const C* text;
+    template <int N> Checked(const C (&fmt)[N]) : text(fmt) {}
+};
+template <class C, class... A> using TChecked = Checked<C, TIdentity_T<A>...>;
+struct One1 { One1(const char*); };
+template <class T> struct Box { Box(const char*); };
+template <class... Types> short P1(TChecked<char, Types...> fmt, Types... args);
+template <class... Types> short P2(Checked<char, TIdentity_T<Types>...> fmt, Types... args);
+template <class T> short P3(Checked<char, TIdentity_T<T>> fmt, T arg);
+template <class T> short P4(Box<TIdentity_T<T>> fmt, T arg);
+template <class... Types> short P5(One1 fmt, Types... args);
+template <class... Types> short P6(Checked<char> fmt, Types... args);
+struct Str {
+    template <class... Types> static Str Printf(TChecked<char16_t, Types...> fmt, Types... args);
+    template <class... Types> static Str Printf(TChecked<char, Types...> fmt, Types... args);
+    template <class... Types> Str& Appendf(TChecked<char16_t, Types...> fmt, Types... args);
+    int len;
+};
+template <class T> short Same(TIdentity_T<T> a, T b);
+struct FromAny { template <class T> FromAny(T value); };
+struct FromPtr { template <class T> FromPtr(T* value); };
+long take_any(FromAny a);
+long take_ptr(FromPtr a);
+short take_ptr(long a);
+void not_deduced(int i, const char16_t* name, Str s, int* p) {
+    -P1("a", i); -P2("a", i); -P3("a", i); -P4("a", i); -P5("a", i); -P6("a", i);
+    Str::Printf(u"plain").len; Str::Printf(u"%d %s", i, name).len; Str::Printf("%d", i).len; s.Appendf(u"%d", i).len; -Same(1.5, i);
+    -take_any(i); -take_any(name); -take_ptr(p); -take_ptr(i);
+}

@@ -150,6 +150,25 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         if (++steps > 128) return Rank::Unknown;
+        if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->decls.data[d.target].kind == DeclKind::Function && depth < 4) {
+            // A constructor template: with its arguments deduced from the one argument, a
+            // constructor like any other.
+            u32 fn = d.target;
+            if (has_keyword(s, x, Kw::explicit_) || has_keyword(s, fn, Kw::explicit_)) continue;
+            u32 made = 0;
+            int deduced = deduce_call(s, x, env, nullptr, 0, &arg, 1, &made);
+            if (deduced == 0) continue;
+            QualType type = deduced == 1 ? decl_type(s, fn, made) : 0;
+            const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+            if (ft.kind != TypeKind::Function || ft.c != 1) {
+                unknown = true;
+                continue;
+            }
+            Conv c = convert(s, arg, s->type_lists.data[ft.b], false, false, depth + 1);
+            if (c.rank == Rank::Unknown) unknown = true;
+            if (c.rank != Rank::None && c.rank != Rank::Unknown) any = true;
+            continue;
+        }
         if (d.kind != DeclKind::Function) {
             unknown = true;  // a constructor template: what it takes is deduced
             continue;
@@ -533,6 +552,48 @@ bool is_member_function(Sema* s, u32 fn) {
     return p->scopes.data[d.scope].kind == ScopeKind::Class;
 }
 
+// Whether type `t`, written with a template's parameters, names one where an argument's type
+// would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
+// "TIdentity<T>::Type", where the parameter is only used.
+bool type_names_deducible(Sema* s, QualType t, u32 depth);
+
+bool arg_names_deducible(Sema* s, TArg arg, u32 depth) {
+    if (depth > 16) return true;
+    if (arg.kind == ArgKind::Expansion) return arg_names_deducible(s, s->targs.data[arg.value], depth + 1);  // "pattern..."
+    if (arg.kind == ArgKind::Pack) {
+        u32 first = static_cast<u32>(arg.value >> 32);
+        u32 count = static_cast<u32>(arg.value);
+        for (u32 i = 0; i < count; ++i) {
+            if (arg_names_deducible(s, s->targs.data[first + i], depth + 1)) return true;
+        }
+        return false;
+    }
+    if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template) return false;  // nothing of the template's in it
+    if (arg.kind != ArgKind::Type) return true;
+    return is_unresolved(s, arg.type) && type_names_deducible(s, arg.type, depth + 1);
+}
+
+bool type_names_deducible(Sema* s, QualType t, u32 depth) {
+    if (t == 0 || depth > 16) return true;
+    const Type c = type_of(s, type_of(s, t).canonical);
+    switch (c.kind) {
+        case TypeKind::Param: return true;
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
+        case TypeKind::DependentArray: case TypeKind::PackExpansion:
+            return type_names_deducible(s, c.a, depth + 1);
+        case TypeKind::Unresolved: return false;
+        case TypeKind::Record: {
+            if (c.d == 0) return false;
+            const Inst& in = s->insts.data[c.d];
+            for (u32 i = 0; i < in.arg_count; ++i) {
+                if (arg_names_deducible(s, s->targs.data[in.first_arg + i], depth + 1)) return true;
+            }
+            return false;
+        }
+        default: return true;
+    }
+}
+
 // A function template's parameter against an argument, without deducing: whether the argument
 // could not possibly be taken. A parameter that does not depend on the template's parameters
 // is judged as any other; one that is a specialization of a class template, "const TFoo<T>&",
@@ -549,6 +610,9 @@ bool template_param_rejects(Sema* s, QualType param, const Expr& arg) {
         return at.kind != TypeKind::Record;  // a class may convert to a pointer where T is not deduced
     }
     if (pt.kind != TypeKind::Record) return false;
+    // "TFoo<TIdentity<T>::Type>": nothing is deduced from the argument, which may then be
+    // anything that converts to the class once T is known.
+    if (!type_names_deducible(s, param, 0)) return false;
     if (at.kind != TypeKind::Record) return true;
     // The argument's class and its bases: is any a specialization of the parameter's template?
     Entity stack[64] = {};
@@ -1180,6 +1244,8 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     temp_end(temp);
     return out;
 }
+
+bool names_deducible(Sema* s, QualType t, u32 depth) { return type_names_deducible(s, t, depth); }
 
 int expr_converts(Sema* s, const Expr& value, QualType to) {
     Conv c = convert_argument(s, value, to);

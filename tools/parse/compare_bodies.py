@@ -112,9 +112,31 @@ def is_code(kind):
     return kind.endswith(("Stmt", "Expr", "Operator", "Literal")) or kind in ("ExprWithCleanups", "word")
 
 
-def walk(root, out):
-    """Appends the words of a statement or expression. Returns False if it cannot be compared."""
+TYPE = re.compile(r"^\w+ 0x[0-9a-f]+ <.*?> '([^']*)'(?::'([^']*)')?( lvalue| xvalue)?")
+# The words that stand for an expression: tools/sema/compare_types.py compares their types.
+EXPRESSIONS = {"Number", "Char", "String", "Bool", "Nullptr", "Cond", "CCast", "NamedCast", "New", "Delete", "SizeofPack", "Noexcept",
+               "Typeid", "TypeTrait", "Throw"}
+
+
+def type_note(text):
+    """"@" and the type on an expression's line (without its sugar at the top, where clang gives
+    that), spaces as "~", then "#L" for an lvalue and "#X" for an xvalue. "@*" if the line has
+    no type that can be compared: a dependent one, a placeholder."""
+    m = TYPE.match(text)
+    if not m:
+        return "@*"
+    name = m.group(2) or m.group(1)
+    if not name or name.startswith("<"):
+        return "@*"
+    return "@" + name.replace(" ", "~") + {None: "", " lvalue": "#L", " xvalue": "#X"}[m.group(3)]
+
+
+def walk(root, out, types=False):
+    """Appends the words of a statement or expression. Returns False if it cannot be compared.
+
+    With `types`, a word that stands for an expression is followed by type_note of its line."""
     comparable = True
+    note = type_note if types else (lambda text: "")
     stack = [root]
     while stack:
         n = stack.pop()
@@ -127,47 +149,47 @@ def walk(root, out):
         children = n.children
         word = STATEMENTS.get(kind)
         if word:
-            out.append(word)
+            out.append(word + note(n.text) if word in EXPRESSIONS else word)
         elif kind == "CXXThisExpr":
             if " implicit" not in n.text:
-                out.append("This")
+                out.append("This" + note(n.text))
         elif kind == "PredefinedExpr":
-            out.append("String")
+            out.append("String" + note(n.text))
             continue
         elif kind == "UserDefinedLiteral":
-            out.append(first_literal(n))
+            out.append(first_literal(n) + note(""))
             continue
         elif kind == "UnaryOperator":
             m = FIXITY.search(n.text)
             if m:
-                out.append(("Postfix:" if m.group(1) == "postfix" else "Unary:") + m.group(2))
+                out.append(("Postfix:" if m.group(1) == "postfix" else "Unary:") + m.group(2) + note(n.text))
         elif kind == "AddrLabelExpr":
-            out.append("Unary:&&")
+            out.append("Unary:&&" + note(n.text))
         elif kind in ("BinaryOperator", "CompoundAssignOperator"):
             op = operator_of(n.text)
-            out.append(("Assign:" if op in ASSIGNMENTS else "Binary:") + op)
+            out.append(("Assign:" if op in ASSIGNMENTS else "Binary:") + op + note(n.text))
         elif kind == "CXXOperatorCallExpr":
             op = operator_of(n.text)
             operands = children[1:]
             if op in ("()", "[]", "->"):
                 pass
             elif op in ("++", "--"):
-                out.append(("Postfix:" if len(operands) == 2 else "Unary:") + op)
+                out.append(("Postfix:" if len(operands) == 2 else "Unary:") + op + note(n.text))
                 operands = operands[:1]  # a postfix one has a made-up second operand
             elif len(operands) == 1:
-                out.append("Unary:" + op)
+                out.append("Unary:" + op + note(n.text))
             elif op in ASSIGNMENTS:
-                out.append("Assign:" + op)
+                out.append("Assign:" + op + note(n.text))
             else:
-                out.append("Binary:" + op)
+                out.append("Binary:" + op + note(n.text))
             children = operands
         elif kind in ("CXXRewrittenBinaryOperator", "AtomicExpr"):
             comparable = False  # clang has the operands in another order than they are written
         elif kind == "UnaryExprOrTypeTraitExpr":
             if " sizeof" in n.text:
-                out.append("Sizeof")
+                out.append("Sizeof" + note(n.text))
             elif "alignof" in n.text:
-                out.append("Alignof")
+                out.append("Alignof" + note(n.text))
         elif kind == "LambdaExpr":
             out.append("Lambda")
             children = [c for c in children[-1:] if c.kind == "CompoundStmt"]
@@ -211,18 +233,19 @@ def function_name(text):
     return head.split()[-1] if head.split() else "?"
 
 
-def body_of(rows, result):
+def body_of(rows, result, types=False):
     n = read_tree(rows)
     body = [c for c in n.children if c.kind in ("CompoundStmt", "CXXTryStmt")]
     defaulted = " default" in n.text.rsplit("'", 1)[-1]  # "= default" has a body clang made
     if body and not defaulted and " implicit " not in n.text.split("'", 1)[0]:
         words = []
-        ok = walk(body[0], words)
+        ok = walk(body[0], words, types)
         result.append((function_name(n.text), words if ok else None))
 
 
-def bodies_of(lines):
+def bodies_of(lines, types=False):
     """(name, words or None) for each written function body outside other functions, in order.
+    With `types`, the words are as walk makes them with it.
 
     Reads the dump a line at a time, keeping only one function's lines: a whole dump can be
     gigabytes."""
@@ -237,7 +260,7 @@ def bodies_of(lines):
             if depth > rows[0][0]:
                 rows.append((depth, text))
                 continue
-            body_of(rows, result)
+            body_of(rows, result, types)
             rows = None
         if skip is not None:
             if depth > skip:
@@ -253,7 +276,7 @@ def bodies_of(lines):
         elif not is_declaration(kind):
             skip = depth  # a type or an initializer: what a lambda there holds is not listed
     if rows is not None:
-        body_of(rows, result)
+        body_of(rows, result, types)
     return result
 
 

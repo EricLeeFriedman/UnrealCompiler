@@ -1516,19 +1516,24 @@ bool read_template_name(Sema* s, u32 first, u32 end, Env env, u32* tmpl, u32* pa
     return true;
 }
 
-QualType decl_type(Sema* s, u32 decl, u32 inst) {
+// decl_type's work. With `as_written`, for a declaration inside a template that has no
+// arguments: its type is read all the same, and comes out whole if it does not depend on the
+// template's parameters; nothing is remembered in the declaration's DeclInfo.
+static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (decl == 0 || decl >= s->p->decls.count) return 0;
     DeclInfo* info = info_of(s, decl, inst);
-    if (info->state & kInfoTypeDone) return info->type;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
-    info->state |= kInfoTypeBusy;
+    if (!as_written) {
+        if (info->state & kInfoTypeDone) return info->type;
+        if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
+        info->state |= kInfoTypeBusy;
+    }
     QualType result = 0;
     u32 align = 0;
     const DeclSyntax* syntax = syntax_or_null(s, decl);
     Env env = {inst, decl};
-    bool dependent = inst == 0 && decl_is_dependent(s, decl);
+    bool dependent = !as_written && inst == 0 && decl_is_dependent(s, decl);
     switch (d.kind) {
         case DeclKind::Class:
             if ((d.flags & kDeclHidden) && d.target != 0) {
@@ -1550,6 +1555,7 @@ QualType decl_type(Sema* s, u32 decl, u32 inst) {
             }
             break;
         case DeclKind::Var:
+        case DeclKind::Param:
         case DeclKind::Field:
         case DeclKind::Function:
         case DeclKind::Typedef:
@@ -1584,6 +1590,26 @@ QualType decl_type(Sema* s, u32 decl, u32 inst) {
             Reader dr = {s, syntax->decl_first, syntax->decl_end, d.name != 0 ? d.tok : 0, env, false};
             bool named = false;
             result = read_declarator(&dr, base, &named);
+            if (d.kind == DeclKind::Param && result != 0 && !is_unresolved(s, result)) {
+                // A parameter declared as an array or a function is a pointer to it.
+                const Type c = canonical_type(s, result);
+                if (c.kind == TypeKind::Array) result = type_pointer(s, c.a);
+                if (c.kind == TypeKind::Function) result = type_pointer(s, result);
+            }
+            if (d.kind == DeclKind::Var) {
+                // A constexpr variable is const, whether or not that is written.
+                bool is_constexpr = false;
+                for (u32 tok = syntax->spec_first; tok < syntax->spec_end && !is_constexpr; ++tok) {
+                    Tok kind = tok_at(s, tok).kind;
+                    if (kind == Tok::Less || kind == Tok::LParen) break;  // inside the type: not looked at
+                    is_constexpr = kw_at(s, tok) == Kw::constexpr_;
+                }
+                if (is_constexpr && result != 0 && !is_unresolved(s, result)) {
+                    TypeKind kind = canonical_type(s, result).kind;
+                    if (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) result = add_quals(s, result, kQualConst);
+                }
+                if (d.init != 0) result = array_from_initializer(s, decl, result);
+            }
             if (d.kind == DeclKind::Typedef) {
                 u32 size = 0;
                 bool elements = false;
@@ -1603,10 +1629,25 @@ QualType decl_type(Sema* s, u32 decl, u32 inst) {
         }
         default: break;
     }
+    if (as_written) return result;
     info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);
     info->state = static_cast<u16>((info->state & ~kInfoTypeBusy) | kInfoTypeDone);
+    return result;
+}
+
+QualType decl_type(Sema* s, u32 decl, u32 inst) { return read_decl_type(s, decl, inst, false); }
+
+QualType decl_type_written(Sema* s, u32 decl) {
+    if (decl == 0 || decl >= s->p->decls.count) return 0;
+    DeclKind kind = s->p->decls.data[decl].kind;
+    bool has_declarator = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || kind == DeclKind::Function;
+    if (!has_declarator || !decl_is_dependent(s, decl)) return decl_type(s, decl, 0);
+    if (const QualType* known = s->written_types.find(decl)) return *known;
+    s->written_types.put(decl, type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok));
+    QualType result = read_decl_type(s, decl, 0, true);
+    s->written_types.put(decl, result);
     return result;
 }
 

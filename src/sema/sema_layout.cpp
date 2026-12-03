@@ -27,6 +27,9 @@ struct FieldInfo {
     u32 width;        // a bit-field's width
     bool is_bitfield;
     const RecordLayout* record;  // the layout of the field's (element) record type, if any
+    bool is_record;       // the type is a class, not an array of one
+    bool no_unique_address;  // [[msvc::no_unique_address]] on a class or an array of one
+    bool overlapping;     // ... and the class is empty with no fields: the field takes no room
 };
 
 struct Facts {
@@ -432,6 +435,131 @@ void layout_field(Builder* b, const FieldInfo& f, u32 index) {
     b->size = max_of<u64>(b->size, offset + e.size);
 }
 
+// ---- [[msvc::no_unique_address]] ------------------------------------------------------------
+//
+// clang's EmptySubobjectMap, as its Microsoft layout uses it: the empty classes inside the
+// fields placed so far, by offset. A field is not placed where it would put an empty class at
+// the offset of another object of the same class. Only fields are entered, not bases.
+
+struct EmptyAt {
+    const RecordLayout* cls;
+    u64 offset;
+};
+
+struct EmptyMap {
+    Sema* s;
+    Array<EmptyAt> entries;
+    u64 largest;     // the size of the largest empty class among the direct bases and field types
+    u64 max_offset;  // the highest offset entered
+};
+
+const RecordLayout* layout_of_entity(Sema* s, u32 decl, u32 inst) {
+    Why why = Why::None;
+    return layout_of(s, decl, inst, &why);
+}
+
+// The class of a field of `layout` if its type is a class or an array of one, with the number
+// of elements (1 for a class) and the size of each.
+const RecordLayout* field_class(Sema* s, const RecordLayout* layout, u32 index, u64* count, u64* element_size) {
+    u32 field = s->field_decls.data[layout->first_field + index];
+    const Decl& fd = s->p->decls.data[field];
+    QualType type = fd.kind == DeclKind::Field ? decl_type(s, field, layout->inst) : type_record(s, tag_key(s, field), layout->inst);
+    const DeclSyntax* sx = syntax_or_null(s, field);
+    if (fd.kind == DeclKind::Field && sx != nullptr && sx->extra != 0) return nullptr;  // a bit-field
+    Type c = canonical_type(s, type);
+    u64 elements = 1;
+    while (c.kind == TypeKind::Array) {
+        elements *= c.b;
+        c = canonical_type(s, c.a);
+    }
+    if (c.kind != TypeKind::Record) return nullptr;
+    const RecordLayout* cls = layout_of_entity(s, c.a, c.d);
+    if (cls == nullptr) return nullptr;
+    *count = elements;
+    *element_size = cls->size;
+    return cls;
+}
+
+bool empty_map_can_place(EmptyMap* map, const RecordLayout* cls, u64 offset, bool most_derived, u32 depth) {
+    Sema* s = map->s;
+    if (depth > 64 || offset > map->max_offset || map->entries.count == 0) return true;
+    if (cls->flags & kLayoutEmpty) {
+        for (const EmptyAt& e : map->entries) {
+            if (e.cls == cls && e.offset == offset) return false;
+        }
+    }
+    u32 base_count = most_derived ? cls->base_count : cls->base_count - cls->vbase_count;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BasePlace base = s->bases.data[cls->first_base + i];
+        const RecordLayout* base_layout = layout_of_entity(s, base.decl, base.inst);
+        if (base_layout != nullptr && !empty_map_can_place(map, base_layout, offset + base.offset, false, depth + 1)) return false;
+    }
+    for (u32 i = 0; i < cls->field_count; ++i) {
+        u64 count = 0;
+        u64 element_size = 0;
+        const RecordLayout* field = field_class(s, cls, i, &count, &element_size);
+        if (field == nullptr) continue;
+        u64 at = offset + s->field_offsets.data[cls->first_field + i] / 8;
+        for (u64 k = 0; k < count; ++k, at += element_size) {
+            if (at > map->max_offset) break;
+            if (!empty_map_can_place(map, field, at, true, depth + 1)) return false;
+        }
+    }
+    return true;
+}
+
+void empty_map_add(EmptyMap* map, const RecordLayout* cls, u64 offset, bool overlapping, bool most_derived, u32 depth) {
+    Sema* s = map->s;
+    // What a field that is not overlapping holds can only meet an empty object near the start.
+    if (depth > 64 || (!overlapping && offset >= map->largest)) return;
+    if (cls->flags & kLayoutEmpty) {
+        map->entries.push(EmptyAt{cls, offset});
+        map->max_offset = max_of(map->max_offset, offset);
+    }
+    u32 base_count = most_derived ? cls->base_count : cls->base_count - cls->vbase_count;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BasePlace base = s->bases.data[cls->first_base + i];
+        const RecordLayout* base_layout = layout_of_entity(s, base.decl, base.inst);
+        if (base_layout != nullptr) empty_map_add(map, base_layout, offset + base.offset, overlapping, false, depth + 1);
+    }
+    for (u32 i = 0; i < cls->field_count; ++i) {
+        u64 count = 0;
+        u64 element_size = 0;
+        const RecordLayout* field = field_class(s, cls, i, &count, &element_size);
+        if (field == nullptr) continue;
+        u64 at = offset + s->field_offsets.data[cls->first_field + i] / 8;
+        for (u64 k = 0; k < count && k < 65536; ++k, at += element_size) {
+            if (!overlapping && at >= map->largest) break;
+            empty_map_add(map, field, at, overlapping, true, depth + 1);
+        }
+    }
+}
+
+// The elements of a field that is a class or an array of one: how many, and the size of each.
+u64 field_elements(const FieldInfo& f, u64* element_size) {
+    *element_size = f.record->size;
+    return f.is_record || f.record->size == 0 ? 1 : f.size / f.record->size;
+}
+
+bool empty_map_can_place_field(EmptyMap* map, const FieldInfo& f, u64 offset) {
+    u64 element_size = 0;
+    u64 count = field_elements(f, &element_size);
+    for (u64 k = 0; k < count; ++k, offset += element_size) {
+        if (offset > map->max_offset || map->entries.count == 0) return true;
+        if (!empty_map_can_place(map, f.record, offset, true, 0)) return false;
+    }
+    return true;
+}
+
+void empty_map_add_field(EmptyMap* map, const FieldInfo& f, u64 offset) {
+    u64 element_size = 0;
+    u64 count = field_elements(f, &element_size);
+    for (u64 k = 0; k < count && k < 65536; ++k, offset += element_size) {
+        if (!f.no_unique_address && offset >= map->largest) return;
+        empty_map_add(map, f.record, offset, f.no_unique_address, true, 0);
+    }
+}
+
 // Whether a virtual base (or one of its non-virtual bases) is among `marked`, which holds
 // class definitions with the instance their members are in.
 bool requires_vtordisp(Sema* s, Entity base, const Array<Entity>& marked, u32 depth) {
@@ -536,6 +664,7 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     Array<FieldInfo> fields = {};
     fields.init(&s->scratch);
     bool unknown_override = false;
+    bool any_no_unique_address = false;
     for (u32 c = d.first_child; ok && c != 0; c = p->decls.data[c].next) {
         const Decl member = p->decls.data[c];
         culprit = c;
@@ -555,10 +684,6 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
                 ok = fail(why, info_of(s, c, inst)->why);
                 break;
             }
-            if (member.kind == DeclKind::Field && (info_of(s, c, inst)->facts & kFactNoUniqueAddress)) {
-                ok = fail(why, Why::NoUniqueAddress);
-                break;
-            }
             if (!sema_size_align(s, f.type, &f.size, &f.align, why)) {
                 ok = false;
                 break;
@@ -570,6 +695,14 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
                 break;
             }
             f.record = record_of(s, f.type, why);
+            f.is_record = canonical_type(s, f.type).kind == TypeKind::Record;
+            if (member.kind == DeclKind::Field && f.record != nullptr && (info_of(s, c, inst)->facts & kFactNoUniqueAddress)) {
+                f.no_unique_address = true;
+                // clang's FieldDecl::isPotentiallyOverlapping, and what its Microsoft layout asks
+                // on top: an empty class that has no fields of its own.
+                f.overlapping = f.is_record && (f.record->flags & kLayoutEmpty) && f.record->field_count == 0;
+                any_no_unique_address = true;
+            }
             f.is_bitfield = member.kind == DeclKind::Field && is_bitfield(s, c);
             if (f.is_bitfield) {
                 Value v = {};
@@ -700,7 +833,46 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     }
 
     // layoutFields
-    for (u32 i = 0; i < fields.count; ++i) layout_field(&b, fields.data[i], i);
+    if (!any_no_unique_address) {
+        for (u32 i = 0; i < fields.count; ++i) layout_field(&b, fields.data[i], i);
+    } else {
+        // With [[msvc::no_unique_address]] fields can share an offset, and clang keeps a map of
+        // where empty classes sit so that two of one type never do (EmptySubobjectMap).
+        EmptyMap map = {};
+        map.s = s;
+        map.entries.init(&s->scratch);
+        for (u32 i = 0; i < facts->base_count; ++i) {
+            if (base_layouts[i]->flags & kLayoutEmpty) map.largest = max_of<u64>(map.largest, base_layouts[i]->size);
+        }
+        for (u32 i = 0; i < fields.count; ++i) {
+            const RecordLayout* record = fields.data[i].record;
+            if (record != nullptr && (record->flags & kLayoutEmpty)) map.largest = max_of<u64>(map.largest, record->size);
+        }
+        for (u32 i = 0; i < fields.count; ++i) {
+            const FieldInfo& f = fields.data[i];
+            if (f.is_bitfield || b.is_union || f.record == nullptr) {
+                layout_field(&b, f, i);
+                continue;
+            }
+            b.last_nonzero_bitfield = false;
+            Element e = field_element(&b, f);
+            b.alignment = max_of<u64>(b.alignment, e.align);
+            u64 offset = f.overlapping ? 0 : align_to(b.data_size, e.align);
+            for (u32 guard = 0; guard < 4096 && !empty_map_can_place_field(&map, f, offset); ++guard) {
+                // MSVC goes to the end of the data only when there are base classes; otherwise
+                // it steps on by the alignment.
+                if (offset == 0 && b.data_size != 0 && facts->base_count != 0) {
+                    offset = align_to(b.data_size, e.align);
+                } else {
+                    offset += e.align;
+                }
+            }
+            empty_map_add_field(&map, f, offset);
+            b.field_offsets[i] = offset * 8;
+            if (!f.overlapping) b.data_size = max_of<u64>(b.data_size, offset + e.size);
+            b.size = max_of<u64>(b.size, offset + e.size);
+        }
+    }
 
     // injectVBPtr
     if (b.has_vbptr && b.shared_vbptr_base.decl == 0) {
@@ -822,7 +994,12 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     // ---- results ----
     bool empty = !facts->polymorphic && vbases.count == 0;
     for (u32 i = 0; empty && i < fields.count; ++i) {
-        if (!(fields.data[i].is_bitfield && fields.data[i].width == 0)) empty = false;
+        // A field of no size: a bit-field of no width, or under the Microsoft rules a
+        // no_unique_address field of an empty class that has no class for a field.
+        const FieldInfo& f = fields.data[i];
+        bool zero_size = f.is_bitfield && f.width == 0;
+        if (f.no_unique_address && f.is_record && (f.record->flags & kLayoutEmpty) && !(f.record->flags & kLayoutRecordField)) zero_size = true;
+        if (!zero_size) empty = false;
     }
     for (u32 i = 0; empty && i < facts->base_count; ++i) {
         if (!(base_layouts[i]->flags & kLayoutEmpty)) empty = false;
@@ -848,6 +1025,9 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     if (facts->polymorphic) flags |= kLayoutPolymorphic;
     if (b.is_union) flags |= kLayoutUnion;
     if (facts->user_ctor_dtor) flags |= kLayoutUserCtorDtor;
+    for (u32 i = 0; i < fields.count; ++i) {
+        if (fields.data[i].is_record) flags |= kLayoutRecordField;
+    }
     out->flags = flags;
     out->first_field = s->field_decls.count;
     out->field_count = fields.count;

@@ -1039,6 +1039,36 @@ void sema_print_type(Sema* s, QualType t, Arena* out) {
     temp_end(temp);
 }
 
+Str sema_dump_typedefs(Sema* s, Arena* arena) {
+    u64 start = arena->pos;
+    const Parser* p = s->p;
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Typedef || d.name == 0 || d.name >= kNameSpecial) continue;
+        // One inside a template stands for another type in each instance: "*".
+        bool known = !decl_is_dependent(s, decl);
+        QualType type = known ? decl_type(s, decl, 0) : 0;
+        if (known && (type == 0 || is_unresolved(s, type))) continue;
+        Temp temp = temp_begin(&s->scratch);
+        Buf b = buf_new(s);
+        if (known) {
+            put_qualified(s, &b, decl, 0, false, false);
+        } else {
+            put(&b, ident_text(s, d.name));
+        }
+        put(&b, "\t");
+        if (known) {
+            put_type(s, &b, canonical(s, type), Str{}, false);
+        } else {
+            put(&b, "*");
+        }
+        put(&b, "\n");
+        put(arena, text_of(&b));
+        temp_end(temp);
+    }
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
 Str sema_dump_layouts(Sema* s, Arena* arena) {
     u64 start = arena->pos;
     const Parser* p = s->p;

@@ -595,6 +595,13 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
                             pd.is_pack ? kDeclPack : 0);
         adopt(p, &ds.orphans, param);
         adopt(p, &pd.params, param);
+        if (param != 0) {
+            DeclSyntax* syntax = syntax_of(p, param);
+            syntax->spec_first = ds.first_tok;
+            syntax->spec_end = ds.end_tok;
+            syntax->decl_first = pd.first_tok;
+            syntax->decl_end = pd.end_tok;
+        }
         if (eat(p, Tok::Equal)) {
             ParentSave saved = parent_begin(p, param);
             ok = parse_initializer_clause(p);

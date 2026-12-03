@@ -1620,6 +1620,20 @@ bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u3
 
 // ---- members --------------------------------------------------------------------------------
 
+// A member `name` of the anonymous structs and unions that are members of class definition
+// `def`: their members are named as if they were the class's own.
+static u32 lookup_anonymous(const Parser* p, u32 def, u32 name, u32 depth) {
+    if (depth > 8) return 0;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Class || d.reserved != kClassAnonymousMember || d.own_scope == 0) continue;
+        const u32* found = p->names.find((u64{d.own_scope} << 32) | name);
+        if (found != nullptr && *found != 0) return *found;
+        if (u32 inner = lookup_anonymous(p, child, name, depth + 1)) return inner;
+    }
+    return 0;
+}
+
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth) {
     const Parser* p = s->p;
     if (depth > 64) {
@@ -1633,6 +1647,11 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
     if (found != nullptr && *found != 0) {
         *decl = *found;
+        *member_inst = env;
+        return Found::Yes;
+    }
+    if (u32 inner = lookup_anonymous(p, def, name, 0)) {
+        *decl = inner;
         *member_inst = env;
         return Found::Yes;
     }

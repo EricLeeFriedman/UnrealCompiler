@@ -1,4 +1,5 @@
-// Semantic analysis: types, constants, record layouts, and the instantiation of class templates.
+// Semantic analysis: types, constants, record layouts, the instantiation of class templates, and
+// the types of expressions.
 //
 // Reads what the parser built (parse.h) and gives each declaration its type: the decl-specifiers
 // and declarator are read again from the tokens, with the names in them taken from what the
@@ -196,6 +197,7 @@ enum : u16 {
     kLayoutPolymorphic = 1 << 5,
     kLayoutUnion = 1 << 6,
     kLayoutUserCtorDtor = 1 << 7,        // a user-declared constructor or destructor
+    kLayoutRecordField = 1 << 8,         // a field's type is a class (not an array of one)
 };
 
 struct RecordLayout {
@@ -336,6 +338,9 @@ struct Sema {
     Array<u32> key_of;            // by declaration: a template's key declaration, once asked for
     Array<u32> link;              // by declaration: the next declaration, or specialization, of the same template
     Array<u32> param_pos;         // by template parameter: its index in its list + 1, | (depth + 1) << 16 once known
+    HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
+    HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
+                                       //   implicit conversion sequence between them (sema_overload.cpp)
     HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance
     HashMap<u32, u32> inst_specs; // an instance to the explicit specialization that declares it, or 0
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
@@ -343,6 +348,10 @@ struct Sema {
     Array<PackSub> pack_subs;
     HashMap<u32, u32> trait_ids;  // an identifier to the type trait it names
     u32 depth;                    // instantiations in progress, to stop a runaway
+    // Expressions, by Node, once asked about (sema_expr.cpp).
+    Array<QualType> expr_types;   // the type; 1 if it is not known, 0 if not asked yet
+    Array<u8> expr_info;          // the value category, and 4 for a null pointer constant
+    Array<u8> expr_bits;          // a bit-field's width + 1
     SemaStats stats;
 };
 UC_ASSERT_PLAIN_DATA(Sema);
@@ -373,6 +382,13 @@ void sema_print_type(Sema* s, QualType t, Arena* out);
 // "*** Not laid out <reason> <name>". The records of template specializations follow the others.
 Str sema_dump_layouts(Sema* s, Arena* arena);
 
+// Writes parse_dump_bodies' line for each function body, with each expression's word followed
+// by "@" and the expression's type (spaces as "~", "#L" after an lvalue's and "#X" after an
+// xvalue's), or, where the type is not known, by "@?" and a word for the innermost operand that
+// stopped it ("Call.FunctionTemplate"). For checking against clang's -ast-dump.
+Str sema_dump_expression_types(Sema* s, Arena* arena);
+// Writes a line for each typedef outside templates: its name, a tab, the type it stands for.
+Str sema_dump_typedefs(Sema* s, Arena* arena);
 const char* why_name(Why why);
 
 }  // namespace uc

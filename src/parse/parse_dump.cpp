@@ -378,14 +378,40 @@ const char* body_word(NodeKind kind) {
     }
 }
 
-void put_body(Parser* p, Out* out, u32 root) {
+bool is_expression_word(NodeKind kind) {
+    switch (kind) {
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::String: case NodeKind::Bool: case NodeKind::Nullptr: case NodeKind::This:
+        case NodeKind::Conditional: case NodeKind::CStyleCast: case NodeKind::NamedCast: case NodeKind::New: case NodeKind::Delete:
+        case NodeKind::Sizeof: case NodeKind::SizeofPack: case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::Typeid:
+        case NodeKind::TypeTrait: case NodeKind::Throw: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary:
+        case NodeKind::Comma: case NodeKind::Assign:
+            return true;
+        default: return false;
+    }
+}
+
+// On put_body's stack: the body of a lambda ends here.
+const u32 kLambdaEnd = 0xFFFFFFFFu;
+
+struct Annotator {
+    BodyAnnotation annotate;
+    void* context;
+    u32 function;
+};
+
+void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
     Temp temp = temp_begin(out->scratch);
     Array<u32> stack = {};
     stack.init(out->scratch);
     stack.push(root);
     u32 kids[4] = {};
+    u32 lambdas = 0;  // lambda bodies the current node is inside
     while (stack.count != 0) {
         u32 id = stack.pop();
+        if (id == kLambdaEnd) {
+            --lambdas;
+            continue;
+        }
         const Node& n = p->nodes.data[id];
         const char* word = body_word(n.kind);
         if (word != nullptr) {
@@ -413,6 +439,11 @@ void put_body(Parser* p, Out* out, u32 root) {
                 put_token(p, out, n.tok);
                 break;
             default: break;
+        }
+        if (annotator.annotate != nullptr && is_expression_word(n.kind)) {
+            Temp note = temp_begin(out->scratch);
+            put(out, annotator.annotate(annotator.context, id, lambdas == 0 ? annotator.function : 0, out->scratch));
+            temp_end(note);
         }
         switch (n.kind) {
             case NodeKind::Requires:
@@ -460,7 +491,11 @@ void put_body(Parser* p, Out* out, u32 root) {
             }
             case NodeKind::Lambda:
                 // Only the body.
-                if (n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) stack.push(n.last);
+                if (n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
+                    ++lambdas;
+                    stack.push(kLambdaEnd);
+                    stack.push(n.last);
+                }
                 continue;
             default: break;
         }
@@ -478,7 +513,7 @@ void put_body(Parser* p, Out* out, u32 root) {
 
 }  // namespace
 
-Str parse_dump_bodies(Parser* p, Arena* arena) {
+Str parse_dump_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context) {
     Out out = {};
     out.arena = arena;
     out.scratch = &p->arena;
@@ -500,7 +535,7 @@ Str parse_dump_bodies(Parser* p, Arena* arena) {
             const Node& body = p->nodes.data[d.init];
             if (body.op != 0) put(&out, str_lit(" Try"));
             for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) {
-                if (p->nodes.data[child].kind != NodeKind::MemInit) put_body(p, &out, child);
+                if (p->nodes.data[child].kind != NodeKind::MemInit) put_body(p, &out, child, Annotator{annotate, context, decl});
             }
             out.data[words_at] = '\t';
             put(&out, str_lit("\n"));

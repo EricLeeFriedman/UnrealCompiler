@@ -308,8 +308,8 @@ UC_ASSERT_PLAIN_DATA(TemplateHead);
 // Where a declaration's type is written, so semantic analysis can read it from the tokens:
 // the parser records the ranges, the names it looked up and the expressions inside.
 //
-//   Var, Field, Function, Typedef   [spec_first, spec_end) the decl-specifiers (for an alias,
-//                                   the type after "="), [decl_first, decl_end) the declarator,
+//   Var, Field, Function, Typedef,  [spec_first, spec_end) the decl-specifiers (for an alias,
+//   Param                           the type after "="), [decl_first, decl_end) the declarator,
 //                                   which ends before a function's "override", "= 0" or body
 //   Class                           spec_first is the class-key, spec_end the "{", decl_end the
 //                                   token after the "}"
@@ -425,7 +425,11 @@ Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds);
 // Writes one line for each function body that is not inside another function: the function's
 // name, a tab, and the body's statements, operators and literals in the order they are
 // written. tools/parse/compare_bodies.py makes the same lines from clang's -ast-dump.
-Str parse_dump_bodies(Parser* p, Arena* arena);
+// With `annotate`, each word that stands for an expression is followed by what the function
+// returns for that expression's Node (semantic analysis gives "@" and the expression's type);
+// the text it returns may be on `scratch`. `function` is 0 for an expression inside a lambda.
+using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, Arena* scratch);
+Str parse_dump_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr);
 
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);

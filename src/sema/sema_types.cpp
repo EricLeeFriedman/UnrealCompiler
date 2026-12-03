@@ -461,6 +461,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->pack_subs.init(&s->arena);
     s->trait_ids.init(&s->arena, 1 << 8);
     s->spec_insts.init(&s->arena);
+    s->written_types.init(&s->arena);
+    for (HashMap<u64, u64>& cache : s->conversions) cache.init(&s->arena);
     s->inst_specs.init(&s->arena);
     s->spec_args.init(&s->arena);
     Type none = {};

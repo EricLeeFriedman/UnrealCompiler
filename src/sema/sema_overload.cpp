@@ -1191,6 +1191,22 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     for (u32 i = 0; i < count; ++i) {
         if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return out;
     }
+    // Remembered: the same operator meets the same operand types over and over, and each time
+    // every operator function of that name in sight is a candidate. The answer depends on the
+    // operands and on the namespace the expression is in, which is where lookup starts.
+    const Parser* p = s->p;
+    u32 scope = function != 0 ? p->decls.data[function].scope : 0;
+    while (scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
+    u64 key = hash_u64((u64{name} << 32) | scope) ^ (with_reversed ? 0x9E3779B97F4A7C15ull : 0);
+    for (u32 i = 0; i < count; ++i) {
+        u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};
+        key = hash_u64(key ^ operand ^ (u64{i} << 60));
+    }
+    const u32 words = (sizeof(OverloadResult) + 7) / 8;
+    if (const u32* known = s->operator_results.find(key)) {
+        std::memcpy(static_cast<void*>(&out), s->operator_result_words.data + *known, sizeof(OverloadResult));
+        return out;
+    }
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
     set.s = s;
@@ -1206,6 +1222,13 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     }
     out = choose(&set);
     temp_end(temp);
+    // Not an answer that is unknown inside a concept's question, where depth can cut one short.
+    if (s->unevaluated == 0 || out.kind != Overload::Unknown) {
+        u32 at = s->operator_result_words.count;
+        for (u32 i = 0; i < words; ++i) s->operator_result_words.push(0);
+        std::memcpy(static_cast<void*>(s->operator_result_words.data + at), &out, sizeof(OverloadResult));
+        s->operator_results.put(key, at);
+    }
     return out;
 }
 

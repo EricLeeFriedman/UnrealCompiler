@@ -352,6 +352,9 @@ struct Sema {
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
+    HashMap<u64, u32> operator_results;  // a hash of an operator's name, the namespace it is used in and
+                                         //   its operands' types, to where resolve_operator's answer is kept
+    Array<u64> operator_result_words;    // those answers, each in as many words as it takes
     HashMap<u64, u64> models;           // a hash of a concept class and template arguments to what
                                         //   requires_member_models said of them, + 1
     u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared

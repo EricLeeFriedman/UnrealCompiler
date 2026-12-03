@@ -994,7 +994,16 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             }
         }
     }
-    if (n.ref == 0) return false;
+    if (n.ref == 0) {
+        // A name the parser found no declaration for: in a member function, a member of an
+        // unnamed struct or union inside the class, whose members are the class's own.
+        const PpToken& name = tok_at(s, n.tok);
+        bool plain = n.extra == 0 || n.extra == n.tok;
+        if (!plain || t->cls == 0 || !t->this_known || name.kind != Tok::Identifier || name.reserved != 0) return false;
+        const Type own = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
+        Why why = Why::None;
+        return own.kind == TypeKind::Record && lookup_in_class(s, own.a, own.d, name.ident, decl, inst, &why, 0) == Found::Yes;
+    }
     bool outside = false;
     *inst = owner_inst(s, n.ref, t->env.inst, &outside);
     *decl = n.ref;
@@ -1553,6 +1562,17 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
     bool enum_a = ca.kind == TypeKind::Enum;
     bool enum_b = cb.kind == TypeKind::Enum;
     bool scoped = (enum_a && is_scoped_enum(s, ca)) || (enum_b && is_scoped_enum(s, cb));
+    // Two vectors of one type (GNU vector_size, which the SSE headers are written with): the
+    // arithmetic and bitwise operators work element by element and give that type.
+    if (ca.kind == TypeKind::Vector && cb.kind == TypeKind::Vector) {
+        QualType va = canonical(s, a.type) & ~kQualMask;
+        QualType vb = canonical(s, b.type) & ~kQualMask;
+        switch (op) {
+            case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
+                return va == vb ? prvalue(va) : unknown();
+            default: break;
+        }
+    }
     QualType da = decayed(s, a);
     QualType db = decayed(s, b);
     bool pointer_a = canonical_type(s, da).kind == TypeKind::Pointer;

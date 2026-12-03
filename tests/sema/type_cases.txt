@@ -653,3 +653,16 @@ void inherited_constructors(int i, double d, double* pd, D1 other, TD<short> ts)
     D2 u(5L); D2 v("s"); D2 w(1L, 2L);
     D1(7); TD<int>(1, 2);
 }
+
+==== anonymous_members
+typedef float v4 __attribute__((__vector_size__(16)));
+typedef long long v2 __attribute__((__vector_size__(16)));
+struct C {
+    union { struct { unsigned char B, G, R, A; }; unsigned Bits; };
+    unsigned packed() const { return (A << 24) | (R << 16) | (G << 8) | (B << 0); }
+    bool same(const C& o) const { return Bits == o.Bits; }
+};
+template <class T> struct V { union { struct { T X, Y; }; T XY[2]; }; T dot(const V& o) const { return X * o.X + Y * o.Y; } };
+void anonymous_members(v4 a, v4 b, v2 c, v2 d, V<double> v) {
+    a + b; a - b; a * b; a / b; c & d; c | d; c ^ d; -v.dot(v);
+}

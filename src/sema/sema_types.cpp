@@ -463,6 +463,9 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->spec_insts.init(&s->arena);
     s->written_types.init(&s->arena);
     s->callees.init(&s->arena, 1 << 10);
+    s->inst_exprs.init(&s->arena, 1 << 10);
+    s->body_insts.init(&s->arena, 64);
+    s->body_inst_index.init(&s->arena, 1 << 8);
     s->deduction_insts.init(&s->arena);
     s->deductions.init(&s->arena, 1 << 10);
     for (HashMap<u64, u64>& cache : s->conversions) cache.init(&s->arena);

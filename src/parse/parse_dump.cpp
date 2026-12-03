@@ -442,7 +442,7 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
                 break;
             default: break;
         }
-        if (annotator.annotate != nullptr && (is_expression_word(n.kind) || n.kind == NodeKind::Call)) {
+        if (annotator.annotate != nullptr && (is_expression_word(n.kind) || n.kind == NodeKind::Call || n.kind == NodeKind::Name)) {
             Temp note = temp_begin(out->scratch);
             put(out, annotator.annotate(annotator.context, id, annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
             temp_end(note);
@@ -516,6 +516,40 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
 
 }  // namespace
 
+// A function's name as the dump has it, then a tab, its body's words and a newline.
+static void put_function(Parser* p, Out* out, u32 decl, BodyAnnotation annotate, void* context) {
+    const Decl& d = p->decls.data[decl];
+    // Every operator function is "operator": clang writes a conversion's with its type.
+    u64 name_at = out->len;
+    put_name(p, out, decl, false);
+    if (out->len - name_at > 8 && std::memcmp(out->data + name_at, "operator", 8) == 0) {
+        arena_reset_to(out->arena, arena_pos(out->arena) - (out->len - name_at - 8));
+        out->len = name_at + 8;
+    }
+    // The block, and a function-try-block's handlers: not the member initializers,
+    // which clang lists in the order of the members. Each word is written after a
+    // space, and the first of those becomes the tab.
+    u64 words_at = out->len;
+    const Node& body = p->nodes.data[d.init];
+    if (body.op != 0) put(out, str_lit(" Try"));
+    for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) {
+        if (p->nodes.data[child].kind != NodeKind::MemInit) put_body(p, out, child, Annotator{annotate, context, decl});
+    }
+    if (out->len == words_at) put(out, str_lit(" "));  // no words at all
+    out->data[words_at] = '\t';
+    put(out, str_lit("\n"));
+}
+
+Str parse_dump_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context) {
+    Out out = {};
+    out.arena = arena;
+    out.scratch = &p->arena;
+    const Decl& d = p->decls.data[function];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return Str{};
+    put_function(p, &out, function, annotate, context);
+    return Str{out.data, out.len};
+}
+
 Str parse_dump_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context) {
     Out out = {};
     out.arena = arena;
@@ -524,24 +558,7 @@ Str parse_dump_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* co
     while (decl != 0) {
         const Decl& d = p->decls.data[decl];
         if (d.kind == DeclKind::Function && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body && !inside_function(p, d.scope)) {
-            // Every operator function is "operator": clang writes a conversion's with its type.
-            u64 name_at = out.len;
-            put_name(p, &out, decl, false);
-            if (out.len - name_at > 8 && std::memcmp(out.data + name_at, "operator", 8) == 0) {
-                arena_reset_to(arena, arena_pos(arena) - (out.len - name_at - 8));
-                out.len = name_at + 8;
-            }
-            // The block, and a function-try-block's handlers: not the member initializers,
-            // which clang lists in the order of the members. Each word is written after a
-            // space, and the first of those becomes the tab.
-            u64 words_at = out.len;
-            const Node& body = p->nodes.data[d.init];
-            if (body.op != 0) put(&out, str_lit(" Try"));
-            for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) {
-                if (p->nodes.data[child].kind != NodeKind::MemInit) put_body(p, &out, child, Annotator{annotate, context, decl});
-            }
-            out.data[words_at] = '\t';
-            put(&out, str_lit("\n"));
+            put_function(p, &out, decl, annotate, context);
         }
         if (d.first_child != 0) {
             decl = d.first_child;

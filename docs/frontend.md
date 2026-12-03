@@ -15,7 +15,8 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: class templates | done where a layout or a constant asks for an instantiation | the same dump: the layouts of the specializations |
 | Semantic analysis: the types of expressions | done, in lambdas' bodies too, and in a template for what does not depend on its parameters | clang's tree (`-ast-dump`): the type and value category of each expression |
 | Semantic analysis: overload resolution | done, with template arguments deduced for calls of function templates | the same dump |
-| Semantic analysis: function templates' bodies, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
+| Semantic analysis: the bodies of template instances | done for the functions calls and operators resolve to | clang's dump of the bodies it instantiated |
+| Semantic analysis: constructors and conversions, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
 | IR, then LLVM | not started | runtime behaviour, object files |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
@@ -473,6 +474,20 @@ unless the answer does not depend on it (below); in a template, whatever depends
 and `this`, whose type is the template's own class; and a lambda itself, whose closure type is
 not made yet, so neither is a call of one.
 
+### The bodies of template instances
+
+A call or an operator that resolves to a function in an instance (a function template with its
+arguments deduced, or a member of a class template's specialization) asks for that function's
+body in that instance, if the body is in the translation unit (`Sema::body_insts`). The body is
+then typed like any other, with the instance as its environment: the function's parameters and
+locals, the fields of its class and `this` are read with the instance's arguments, and a
+template's value parameter is the value it stands for. Typing one body asks for the bodies its
+own calls resolve to, so the list grows until nothing new is asked for. One body is kept for
+each list of arguments, though deduction makes a new instance at each call.
+
+Expression types are remembered by node for a body as written, and by node and instance for an
+instantiated one.
+
 ### Overload resolution
 
 `sema_overload.cpp` chooses the function a call or an operator means from the types of the
@@ -639,6 +654,24 @@ operand; before template arguments were deduced, 20,331; before lambdas' bodies,
 In a template clang gives a bit-field's own type where an instantiation would promote it by its
 width, and so do we there.
 
+**The bodies of template instances** are compared the same way. clang's dump lists each body it
+instantiated from a template of the translation unit itself (not of the precompiled header)
+under the template; `sema_dump --types` writes ours after the other bodies. Two are the same
+instance if they have the same name and words, the same function type, are members of the same
+class template specialization (clang lists a specialization's arguments under it), and, for a
+function template's, have the same template arguments.
+
+| 7,581 instantiated bodies in clang's dump | |
+|---|---:|
+| Ours too | 1,430 |
+| Expressions in those: the same as clang's | 4,454 of 4,812 |
+| Different | 0 |
+| Calls in those: the same function | 2,095 of 2,748 |
+| Different | 0 |
+
+The rest of clang's are bodies we do not ask for yet: those reached through a constructor, a
+conversion, a destructor or a call we did not resolve.
+
 **Which function a call means** is checked too, since the type a call returns says little about
 it: every `GetTypeHash` returns `uint32`. clang's dump wraps each argument of a call in the
 conversion to its parameter, so the type on the argument's own line is the parameter's type (what
@@ -660,11 +693,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 17 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 18 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls: 653 expressions and 139 calls).
+calls, instantiated bodies: 691 expressions and 159 calls, 16 of the bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
 
@@ -692,7 +725,8 @@ not all obvious:
 `sema_dump` analyses the 72 compiles in one process and on one thread: 19 s of CPU to preprocess
 and parse and 7.5 s for semantic analysis, 388,000 instantiations included. Typing the
 expressions of every function body instead (`--types`, which lays out only the records the
-expressions ask about) takes 14.6 s, 9 s of it overload resolution: every `operator==` in sight
+expressions ask about) and the bodies of the instances they call takes 21 s, 9 s of it overload
+resolution: every `operator==` in sight
 is looked at for each comparison of a class, which an index by parameter type would avoid. clang-cl took
 1,150 s of CPU for the same compiles with the layout dump, but its time includes everything
 clang does and ours leaves out, so the two numbers say little yet.
@@ -723,11 +757,11 @@ clang does and ours leaves out, so the two numbers say little yet.
 - **An unnamed class written by a macro** is named by the line in the macro's definition, not
   the line the macro is used on.
 
-## Next: function templates' bodies and closure types
+## Next: constructors, conversions and closure types
 
-The instantiation of function templates' bodies (which also gives `auto` its return type),
-parameter packs in deduction, a type for a template's own class and parameters, closure types
-for lambdas, then constexpr evaluation proper and requires-expressions. The checks stay the
-same: the 15,013 expressions without a type and the 2.6 million specializations clang instantiates from
+Which constructor an initialization means and which conversions an argument goes through (clang's
+dump names both), destructors, the return type of a function declared `auto`, parameter packs in
+deduction, closure types for lambdas, then constexpr evaluation proper and requires-expressions.
+The checks stay the same: the 14,981 expressions without a type and the 2.6 million specializations clang instantiates from
 function bodies are what it will be measured on, and the records still not laid out say which
 piece each needs. After them, mangled names, diagnostics and finally the object file.

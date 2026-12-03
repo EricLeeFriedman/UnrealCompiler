@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "pp"))
 sys.path.insert(0, os.path.join(HERE, "..", "parse"))
 from compare_bodies import bodies_of  # noqa: E402
-from compare_types import compare_rows, describe, load, load_typedefs  # noqa: E402
+from compare_types import compare_rows, describe, load, load_typedefs, pair_instances  # noqa: E402
 
 # tools/pp/gen_unit_cases.py, by its path: tools/parse and this folder have files of that name too.
 _spec = importlib.util.spec_from_file_location("pp_gen_unit_cases", os.path.join(HERE, "..", "pp", "gen_unit_cases.py"))
@@ -92,7 +92,16 @@ def main():
             theirs = load(clang_path)
             ours = load(ours_path + ".types")
             paired = 0
-            for name, a, at, verdict, mine, my_category, their, their_category in compare_rows(ours, theirs, load_typedefs(ours_path + ".typedefs")):
+            typedefs = load_typedefs(ours_path + ".typedefs")
+            # The bodies of template instances: all of ours must be among clang's.
+            my_instances = load(ours_path + ".types", instances=True)
+            both, clangs = pair_instances(my_instances, load(clang_path, instances=True), typedefs)
+            if len(both) != len(my_instances):
+                failed += 1
+                missing = [row[0] for row in my_instances if row not in both]
+                print(f"case {case['name']}: clang has no instance like ours: {missing[0]}")
+            verdicts = list(compare_rows(ours, theirs, typedefs)) + [v for v in compare_rows(both, clangs, typedefs) if v[3] != "paired"]
+            for name, a, at, verdict, mine, my_category, their, their_category in verdicts:
                 if verdict == "paired":
                     paired += 1
                     continue

@@ -1403,6 +1403,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                             break;
                         }
                     }
+                    u32 decltype_tok = p->pos;
                     bump(p);
                     if (!expect(p, Tok::LParen, "expected '(' after decltype")) {
                         ok = false;
@@ -1414,6 +1415,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         ds->is_auto = true;
                     } else {
                         ok = parse_expression(p);
+                        if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(decltype_tok, p->node);
                     }
                     nest_end(p, saved);
                     ok = ok && expect(p, Tok::RParen, "expected ')' after decltype's operand");

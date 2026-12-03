@@ -574,3 +574,15 @@ void using_members(Holder& h, const Holder& c, volatile Atomic<int>& va, More m,
     -m.get(1); -m.get(1.5);
     fr.Step<L>(r); fr.Ref<L>(r).v; pf->Ref<int>(r) = 1; -fr.Conv<L, short>(L{}); -pf->Conv<int, long>(2.5); fr.Make<L>().v;
 }
+
+==== declared_later
+struct L { int v; };
+namespace N { struct In { int v; }; }
+short early(long);
+template <class T> int through(T t) { -later(t); return 0; }
+template <class T> int plain(T t) { -early(t); return 0; }
+void before(int i, N::In in) { -early(i); plain(i); }
+long early(int);
+namespace N { char later(In); }
+long later(L);
+void declared_later(int i, L l, N::In in) { -early(i); plain(i); through(in); -later(l); }

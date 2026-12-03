@@ -498,3 +498,43 @@ struct Holder {
     Opt<Plain> a; Opt<With> b; Opt<Off> c; Opt<Derived> d; Opt<int> e; Opt<int*> f; Opt<WrongType> g;
     Probe<Plain> p1; Probe<Sized> p2; Probe<int> p3;
 };
+
+==== models
+namespace UE::Core::Private {
+    template <typename Concept, typename... Ts> static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+    template <typename Concept, typename... Ts> static char (&ModelsResolve(...))[1];
+}
+template <typename Concept, typename... Args>
+constexpr bool TModels_V = sizeof(UE::Core::Private::ModelsResolve<Concept, Args...>(0)) == 2;
+template <typename Concept, typename... Args> struct TModels { static constexpr bool Value = TModels_V<Concept, Args...>; };
+
+struct UScriptStruct;
+struct CStaticStructProvider { template <typename T> auto Requires(UScriptStruct*& StructRef) -> decltype(StructRef = T::StaticStruct()); };
+struct CEq { template <typename T, typename U> auto Requires(bool& Result, const T& A, const U& B) -> decltype(Result = A == B, Result = B == A, Result = A != B, Result = B != A); };
+struct CHash { template <typename T> auto Requires(unsigned& Result, const T& Val) -> decltype(Result = GetTypeHash(Val)); };
+struct CNeg { template <typename T> auto Requires(const T& Val) -> decltype(-Val); };
+struct CInc { template <typename T> auto Requires(T& Val) -> decltype(++Val, Val++); };
+struct CAdd { template <typename C> auto Requires(C& Container, typename C::ElementType& Element) -> decltype(Container.Add(Element)); };
+struct CDeref { template <typename T> auto Requires(const T& Val) -> decltype(*Val); };
+
+struct Has { static UScriptStruct* StaticStruct(); bool operator==(const Has&) const; };
+struct HasWrong { static int StaticStruct(); };
+struct None {};
+struct Hashed { int v; };
+unsigned GetTypeHash(const Hashed&);
+unsigned GetTypeHash(int);
+struct Arr { using ElementType = int; void Add(const int&); };
+struct ArrNoAdd { using ElementType = int; };
+struct Del { bool operator==(const Del&) const = delete; };
+enum class E { a };
+
+template <bool B> struct Sz { char c[B ? 8 : 2]; };
+struct All {
+    Sz<TModels_V<CStaticStructProvider, Has>> a1; Sz<TModels_V<CStaticStructProvider, HasWrong>> a2; Sz<TModels_V<CStaticStructProvider, None>> a3; Sz<TModels_V<CStaticStructProvider, int>> a4;
+    Sz<TModels_V<CEq, Has, Has>> b1; Sz<TModels_V<CEq, None, None>> b2; Sz<TModels_V<CEq, int, long>> b3; Sz<TModels_V<CEq, int*, None>> b4; Sz<TModels_V<CEq, Del, Del>> b5; Sz<TModels_V<CEq, E, E>> b6;
+    Sz<TModels_V<CHash, Hashed>> c1; Sz<TModels_V<CHash, None>> c2; Sz<TModels_V<CHash, int>> c3; Sz<TModels_V<CHash, short>> c4;
+    Sz<TModels_V<CNeg, int>> d1; Sz<TModels_V<CNeg, None>> d2; Sz<TModels_V<CNeg, int*>> d3;
+    Sz<TModels_V<CInc, int>> e1; Sz<TModels_V<CInc, None>> e2; Sz<TModels_V<CInc, int*>> e3;
+    Sz<TModels_V<CAdd, Arr>> f1; Sz<TModels_V<CAdd, ArrNoAdd>> f2; Sz<TModels_V<CAdd, None>> f3; Sz<TModels<CAdd, Arr>::Value> f4;
+    Sz<TModels_V<CDeref, int*>> g1; Sz<TModels_V<CDeref, int>> g2; Sz<TModels_V<CDeref, None>> g3;
+};

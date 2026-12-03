@@ -1944,8 +1944,49 @@ bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why*
     return true;
 }
 
+// Unreal's TModels_V<Concept, Args...>, the variable template at namespace scope: whether the
+// concept's Requires<Args...> can be named, which the template asks by overload resolution on
+// the address of that member. Answered directly: 1 with *out, 0 with *why, -1 if `tmpl` is not
+// that template.
+static int models_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* out, Why* why) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[tmpl];
+    if (d.name == 0 || d.name >= kNameSpecial || count == 0 || args[0].kind != ArgKind::Type) return -1;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || p->scopes.data[d.scope].parent != 0) return -1;
+    if (!str_eq(ident_text(s, d.name), str_lit("TModels_V"))) return -1;
+    u64 key = hash_u64(args[0].type);
+    for (u32 i = 1; i < count; ++i) {
+        if (args[i].kind != ArgKind::Type) return -1;
+        key = hash_u64(key ^ (u64{canonical(s, args[i].type)} << 8) ^ i);
+    }
+    int holds = 0;
+    if (const u64* known = s->models.find(key)) {
+        holds = static_cast<int>(*known) - 1;
+    } else {
+        // Not known while it is being worked out: one that asks about itself gets no answer,
+        // and neither does one many concepts deep.
+        if (s->unevaluated > 8) {
+            *why = Why::Constraint;
+            return 0;
+        }
+        s->models.put(key, 0);
+        holds = requires_member_models(s, args[0].type, args + 1, count - 1);
+        s->models.put(key, static_cast<u64>(holds + 1));
+    }
+    if (holds < 0) {
+        *why = Why::Constraint;
+        return 0;
+    }
+    *out = {};
+    out->bits = static_cast<u64>(holds);
+    out->width = 32;
+    out->type = type_builtin(s, Builtin::Bool);
+    return 1;
+}
+
 bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, Value* out, Why* why) {
     const Parser* p = s->p;
+    if (int known = models_value(s, tmpl, args, count, out, why); known >= 0) return known == 1;
     const TemplateInfo* ti = info_or_null(s, tmpl);
     if (ti == nullptr) {
         *why = Why::Template;

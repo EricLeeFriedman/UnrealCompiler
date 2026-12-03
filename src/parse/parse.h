@@ -391,6 +391,7 @@ struct Parser {
     HashMap<u32, u32> targ_nodes;   // a template argument that is an expression: its first token to
                                     //   its Node (0 if it was only parsed while looking ahead)
     HashMap<u32, u32> requires_clauses;  // a requires-clause's "requires" token to its expression's Node
+    HashMap<u32, u32> decltypes;    // a decl-specifier's "decltype" token to its operand's Node
     Array<PackChange> packs;        // #pragma pack, in token order
 
     u32 pos;            // the current token

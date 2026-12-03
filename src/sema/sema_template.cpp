@@ -1973,15 +1973,21 @@ static int models_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* o
     }
     int holds = 0;
     if (const u64* known = s->models.find(key)) {
+        if (*known == 3) {
+            // Asked about while it is being worked out: a variable is not a constant inside its
+            // own initializer, so whatever asks (a template's enable_if, as a rule) fails to
+            // substitute, and the question is answered without it.
+            *why = Why::Substitution;
+            return 0;
+        }
         holds = static_cast<int>(*known) - 1;
     } else {
-        // Not known while it is being worked out: one that asks about itself gets no answer,
-        // and neither does one many concepts deep.
+        // One many concepts deep gets no answer.
         if (s->unevaluated > 8) {
             *why = Why::Constraint;
             return 0;
         }
-        s->models.put(key, 0);
+        s->models.put(key, 3);
         holds = requires_member_models(s, args[0].type, args + 1, count - 1);
         s->models.put(key, static_cast<u64>(holds + 1));
     }

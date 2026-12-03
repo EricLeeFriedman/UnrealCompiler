@@ -277,6 +277,8 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth);
 bool eval_call(Eval* e, const Node& n, Value* out, u32 depth);
 
 // The type of an expression, as far as sizeof needs it: names, subscripts, dereferences.
+bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst);
+
 QualType expression_type(Eval* e, u32 node, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 64) return 0;
@@ -300,6 +302,42 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             const Type& c = canonical_type(s, inner);
             if (c.kind == TypeKind::Array || c.kind == TypeKind::Pointer) return c.a;
             return 0;
+        }
+        case NodeKind::Construct: {
+            // "T()", "T(x)": a T.
+            const Node type_node = n.first != 0 ? s->p->nodes.data[n.first] : Node{};
+            if (type_node.kind != NodeKind::Type) return 0;
+            return read_type_id(s, type_node.tok, type_node.extra, e->env);
+        }
+        case NodeKind::Call: {
+            // "f(T())", as "sizeof(Resolve(T()))" asks which overload takes a T: the functions of
+            // that name where it was found, chosen for arguments that are each a "T(...)".
+            if (n.first == 0) return 0;
+            const Node callee = s->p->nodes.data[n.first];
+            if (callee.kind != NodeKind::Name) return 0;
+            u32 found = 0;
+            u32 inst = 0;
+            Why saved = e->why;
+            bool named = resolve_name(e, callee, &found, &inst);
+            e->why = saved;
+            if (!named) return 0;
+            DeclKind kind = s->p->decls.data[found].kind;
+            if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return 0;
+            Expr args[8] = {};
+            u32 argc = 0;
+            for (u32 arg = callee.next; arg != 0; arg = s->p->nodes.data[arg].next) {
+                if (argc == 8 || s->p->nodes.data[arg].kind != NodeKind::Construct) return 0;
+                QualType type = expression_type(e, arg, depth + 1);
+                if (type == 0 || is_unresolved(s, type)) return 0;
+                const Type c = canonical_type(s, type);
+                if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return 0;
+                args[argc].type = type;
+                args[argc].category = kPrvalue;
+                ++argc;
+            }
+            OverloadResult r = resolve_call(s, 0, found, s->p->decls.data[found].name, inst, nullptr, args, argc, false, nullptr, 0);
+            if (r.kind != Overload::Chosen && r.kind != Overload::AllReturn) return 0;
+            return r.value.type;
         }
         default: return 0;
     }

@@ -409,9 +409,10 @@ void sema_print_type(Sema* s, QualType t, Arena* out);
 Str sema_dump_layouts(Sema* s, Arena* arena);
 
 // The name declaration `decl` (a function or a variable) has in an object file, the Microsoft
-// way, written to `out`. False, with nothing written, for what is not mangled yet: see
+// way, written to `out`. `inst` is the instance it is a member of: a class template's
+// specialization, or 0. False, with nothing written, for what is not mangled yet: see
 // sema_mangle.cpp.
-bool sema_mangle(Sema* s, u32 decl, Arena* out);
+bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out);
 // A line with sema_mangle's name for each function and variable of a namespace or a class that
 // it can name. For checking against clang's names.
 Str sema_dump_mangled(Sema* s, Arena* arena);

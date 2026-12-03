@@ -57,7 +57,7 @@ DECLARATOR = {"*", "&", "&&", "const", "volatile"}
 def tokens_of(text):
     """A type's spelling as the words that matter: no class keywords, no spaces, C's "_Bool" as
     "bool" and "(void)" as "()", none of Microsoft's words for a pointer's size."""
-    text = KEYWORDS.sub("", text.replace("~", " ")).replace("_Bool", "bool").replace("(void)", "()")
+    text = KEYWORDS.sub("", text.replace("~", " ")).replace("_Bool", "bool").replace("(void)", "()").replace("std::nullptr_t", "nullptr_t")
     return tuple("(unnamed)" if t[0] == "(" and len(t) > 1 else t for t in TOKENS.findall(text) if t not in POINTER_WORDS)
 
 

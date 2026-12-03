@@ -20,12 +20,23 @@ struct Frame {
     u32 cap;
 };
 
+// The elements of the local arrays of the calls in progress. An array is a cell that holds its
+// length, then its elements; a pointer into it is Value::object, the first element's index, and
+// Value::bits, which element.
+struct Cells {
+    Value* data;
+    u32 count;
+    u32 cap;
+    u32 steps;  // statements run in loops, to stop one that does not end
+};
+
 struct Eval {
     Sema* s;
     Env env;
     Why why;       // the first reason an evaluation failed
     Frame* frame;  // inside a call: its parameters and locals
     u32 calls;     // calls in progress
+    Cells* cells;  // inside a call: where local arrays are
 };
 
 bool fail(Eval* e, Why why) {
@@ -698,11 +709,103 @@ bool eval_fold(Eval* e, const Node& n, Value* out, u32 depth) {
 
 // ---- calls of constexpr functions -----------------------------------------------------------
 //
-// A small part of constant evaluation: functions whose bodies are returns, ifs and local
-// constants of integer type, called with integer arguments. Anything else (loops, arrays,
-// objects, references that are written through) fails with Why::Call.
+// A part of constant evaluation: functions whose bodies are returns, ifs, loops, and local
+// variables and arrays of integer type that are assigned to, called with integers and with
+// pointers into such arrays. Anything else (objects, references that are written through,
+// pointers to anything but a local array) fails with Why::Call.
 
-enum class Flow : u8 { Next, Return, Fail };
+enum class Flow : u8 { Next, Return, Fail, Break, Continue };
+
+// A value as the place it is stored in holds it: that place's width and signedness, and its
+// type if it is a bool, an enum or a character.
+Value stored_as(const Value& slot, const Value& v) {
+    u64 bits = v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v));
+    Value out = make_value(bits, slot.width != 0 ? slot.width : v.width, slot.width != 0 ? slot.is_unsigned : v.is_unsigned);
+    out.type = slot.type;
+    return out;
+}
+
+bool eval(Eval* e, u32 node, Value* out, u32 depth);
+
+// Where a local variable or an element of a local array is kept, for an expression that names
+// one: "x", "a[i]", "p[i]". Null, having failed, for anything else.
+Value* place_of(Eval* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 64 || e->frame == nullptr) {
+        fail(e, Why::Call);
+        return nullptr;
+    }
+    const Node n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren) return place_of(e, n.first, depth + 1);
+    if (n.kind == NodeKind::Name && n.ref != 0) {
+        for (u32 i = e->frame->count; i-- > 0;) {
+            if (e->frame->decls[i] != n.ref) continue;
+            if (e->frame->values[i].object != 0) break;  // an array, or a pointer: not assigned to
+            return &e->frame->values[i];
+        }
+    }
+    if (n.kind == NodeKind::Subscript && n.first != 0 && e->cells != nullptr) {
+        u32 index_node = p->nodes.data[n.first].next;
+        Value base = {};
+        Value index = {};
+        if (index_node == 0 || p->nodes.data[index_node].next != 0 || !eval(e, n.first, &base, depth + 1) || !eval(e, index_node, &index, depth + 1)) {
+            fail(e, Why::Call);
+            return nullptr;
+        }
+        if (base.object != 0 && base.object <= e->cells->count && index.object == 0) {
+            u64 length = e->cells->data[base.object - 1].bits;
+            u64 at = base.bits + (index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index)));
+            if (at < length) return &e->cells->data[base.object + at];
+        }
+    }
+    fail(e, Why::Call);
+    return nullptr;
+}
+
+// "x = v", "x += v", "++x", "x++": the place written, and the expression's own value in *out.
+bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
+    Sema* s = e->s;
+    Tok op = static_cast<Tok>(n.op);
+    Value* place = place_of(e, n.first, depth + 1);
+    if (place == nullptr) return false;
+    if (n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) {
+        Value before = *place;
+        Value after = {};
+        if (!apply_binary(s, op == Tok::PlusPlus ? Tok::Plus : Tok::Minus, before, int_value(1), &after)) return fail(e, Why::Call);
+        *place = stored_as(before, after);
+        *out = n.kind == NodeKind::Postfix ? before : *place;
+        return true;
+    }
+    Value value = {};
+    if (!eval(e, s->p->nodes.data[n.first].next, &value, depth + 1)) return false;
+    if (value.object != 0) return fail(e, Why::Call);
+    // The place again: evaluating the value may have declared nothing, but it is cheap to be sure.
+    place = place_of(e, n.first, depth + 1);
+    if (place == nullptr) return false;
+    if (op != Tok::Equal) {
+        Tok plain = Tok::None;
+        switch (op) {
+            case Tok::PlusEqual: plain = Tok::Plus; break;
+            case Tok::MinusEqual: plain = Tok::Minus; break;
+            case Tok::StarEqual: plain = Tok::Star; break;
+            case Tok::SlashEqual: plain = Tok::Slash; break;
+            case Tok::PercentEqual: plain = Tok::Percent; break;
+            case Tok::AmpEqual: plain = Tok::Amp; break;
+            case Tok::PipeEqual: plain = Tok::Pipe; break;
+            case Tok::CaretEqual: plain = Tok::Caret; break;
+            case Tok::LessLessEqual: plain = Tok::LessLess; break;
+            case Tok::GreaterGreaterEqual: plain = Tok::GreaterGreater; break;
+            default: return fail(e, Why::Call);
+        }
+        Value combined = {};
+        if (!apply_binary(s, plain, *place, value, &combined)) return fail(e, Why::Call);
+        value = combined;
+    }
+    *place = stored_as(*place, value);
+    *out = *place;
+    return true;
+}
 
 Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
     Sema* s = e->s;
@@ -770,11 +873,60 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                 }
                 u32 init = d.init;
                 const Node in = p->nodes.data[init];
+                QualType type = e->env.inst != 0 || !decl_is_dependent(s, decl) ? decl_type(s, decl, e->env.inst) : 0;
+                if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array) {
+                    // An array of integers, from its braces: "{a, b}", or "{sizeof(Ts)...}" with
+                    // one element for each of the pack's.
+                    const Type array = canonical_type(s, type);
+                    Cells* cells = e->cells;
+                    if (in.kind != NodeKind::InitList || cells == nullptr || cells->count >= cells->cap) {
+                        fail(e, Why::Call);
+                        return Flow::Fail;
+                    }
+                    u32 base = cells->count++;
+                    u64 length = 0;
+                    for (u32 child = in.first; child != 0; child = p->nodes.data[child].next) {
+                        const Node c = p->nodes.data[child];
+                        u32 pattern = child;
+                        u32 packs[8] = {};
+                        u32 found = 0;
+                        u32 count = 1;
+                        if (c.kind == NodeKind::Pack) {
+                            // The pack is named in the type "sizeof" or "alignof" is of.
+                            pattern = c.first;
+                            const Node pn = pattern != 0 ? p->nodes.data[pattern] : Node{};
+                            const Node tn = (pn.kind == NodeKind::Sizeof || pn.kind == NodeKind::Alignof) && pn.first != 0 ? p->nodes.data[pn.first] : Node{};
+                            if (tn.kind != NodeKind::Type || !find_packs(s, tn.tok, tn.extra, e->env, packs, 8, &found, &count)) {
+                                fail(e, Why::Call);
+                                return Flow::Fail;
+                            }
+                        }
+                        for (u32 i = 0; i < count; ++i) {
+                            Value element = {};
+                            if (found != 0) pack_begin(s, packs, found, e->env, i);
+                            bool ok = eval(e, pattern, &element, depth + 1);
+                            if (found != 0) pack_end(s, found);
+                            if (ok && !is_unresolved(s, array.a)) element = convert_to(s, element, array.a, &ok);
+                            if (!ok || element.object != 0 || cells->count >= cells->cap) {
+                                fail(e, Why::Call);
+                                return Flow::Fail;
+                            }
+                            cells->data[cells->count++] = element;
+                            ++length;
+                        }
+                    }
+                    cells->data[base] = make_value(length, 64, true);
+                    Value pointer = make_value(0, 64, true);
+                    pointer.object = base + 1;
+                    e->frame->decls[e->frame->count] = decl;
+                    e->frame->values[e->frame->count] = pointer;
+                    ++e->frame->count;
+                    continue;
+                }
                 if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last) init = in.first;
                 Value v = {};
                 if (!eval(e, init, &v, depth + 1)) return Flow::Fail;
                 // As its declared type holds it, if that is an integer type this stage can read.
-                QualType type = e->env.inst != 0 || !decl_is_dependent(s, decl) ? decl_type(s, decl, e->env.inst) : 0;
                 if (type != 0 && !is_unresolved(s, type)) {
                     const Type ct = canonical_type(s, type);
                     if (ct.kind != TypeKind::Builtin && ct.kind != TypeKind::Enum) {
@@ -788,6 +940,77 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                 e->frame->decls[e->frame->count] = decl;
                 e->frame->values[e->frame->count] = v;
                 ++e->frame->count;
+            }
+            return Flow::Next;
+        }
+        case NodeKind::Break: return Flow::Break;
+        case NodeKind::Continue: return Flow::Continue;
+        case NodeKind::For:
+        case NodeKind::While:
+        case NodeKind::Do: {
+            // For: init, condition, increment, body, an absent one a None. While: condition,
+            // body. Do: body, condition.
+            u32 init = 0;
+            u32 cond = 0;
+            u32 step = 0;
+            u32 body = 0;
+            if (n.kind == NodeKind::For) {
+                init = n.first;
+                cond = init != 0 ? p->nodes.data[init].next : 0;
+                step = cond != 0 ? p->nodes.data[cond].next : 0;
+                body = step != 0 ? p->nodes.data[step].next : 0;
+                if (body == 0 || p->nodes.data[body].next != 0) {
+                    fail(e, Why::Call);
+                    return Flow::Fail;
+                }
+            } else if (n.kind == NodeKind::While) {
+                cond = n.first;
+                body = cond != 0 ? p->nodes.data[cond].next : 0;
+            } else {
+                body = n.first;
+                cond = body != 0 ? p->nodes.data[body].next : 0;
+            }
+            if (body == 0 || cond == 0 || e->cells == nullptr) {
+                fail(e, Why::Call);
+                return Flow::Fail;
+            }
+            if (init != 0 && p->nodes.data[init].kind != NodeKind::None) {
+                Flow flow = exec(e, init, result, depth + 1);
+                if (flow != Flow::Next) return flow == Flow::Return ? flow : Flow::Fail;
+            }
+            for (bool first = true;; first = false) {
+                if (++e->cells->steps > 1000000) {
+                    fail(e, Why::Call);
+                    return Flow::Fail;
+                }
+                if (!(first && n.kind == NodeKind::Do) && p->nodes.data[cond].kind != NodeKind::None) {
+                    Value holds = {};
+                    if (p->nodes.data[cond].kind == NodeKind::DeclStmt || !eval(e, cond, &holds, depth + 1)) {
+                        fail(e, Why::Call);
+                        return Flow::Fail;
+                    }
+                    if (!is_true(holds)) break;
+                }
+                Flow flow = exec(e, body, result, depth + 1);
+                if (flow == Flow::Return || flow == Flow::Fail) return flow;
+                if (flow == Flow::Break) break;
+                if (step != 0 && p->nodes.data[step].kind != NodeKind::None) {
+                    Value ignored = {};
+                    if (!eval(e, step, &ignored, depth + 1)) {
+                        fail(e, Why::Call);
+                        return Flow::Fail;
+                    }
+                }
+            }
+            return Flow::Next;
+        }
+        case NodeKind::Assign: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Comma: case NodeKind::Paren:
+        case NodeKind::Call: {
+            // An expression as a statement: for what it writes.
+            Value ignored = {};
+            if (!eval(e, node, &ignored, depth + 1)) {
+                fail(e, Why::Call);
+                return Flow::Fail;
             }
             return Flow::Next;
         }
@@ -890,6 +1113,11 @@ bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
             QualType pt = canonical(s, s->type_lists.data[ft.b + i]);
             Type ct = type_of(s, pt);
             if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) ct = canonical_type(s, ct.a);
+            if (args[i].object != 0 || ct.kind == TypeKind::Pointer || ct.kind == TypeKind::Array) {
+                // A pointer into a local array, for a parameter that is a pointer.
+                viable = args[i].object != 0 && (ct.kind == TypeKind::Pointer || ct.kind == TypeKind::Array);
+                continue;
+            }
             viable = ct.kind == TypeKind::Param || ct.kind == TypeKind::Enum || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
         }
         if (!viable) continue;
@@ -906,7 +1134,7 @@ bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
     const Type ft = canonical_type(s, fn_type);
     for (u32 i = 0; i < argc; ++i) {
         QualType pt = s->type_lists.data[ft.b + i];
-        if (is_unresolved(s, pt)) continue;
+        if (is_unresolved(s, pt) || args[i].object != 0) continue;
         const Type ct = canonical_type(s, pt);
         QualType target = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef ? ct.a : pt;
         bool ok = false;
@@ -925,11 +1153,23 @@ bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
         frame.values[frame.count] = args[frame.count];
         ++frame.count;
     }
-    Eval inner = {s, Env{body_inst, chosen}, Why::None, &frame, e->calls + 1};
+    // The local arrays: one store for the outermost call and those it makes, so that a pointer
+    // into an array can be passed down.
+    Cells own = {};
+    Cells* cells = e->cells;
+    if (cells == nullptr) {
+        own.cap = 1024;
+        own.data = push_array<Value>(&s->scratch, own.cap);
+        cells = &own;
+    }
+    u32 cells_before = cells->count;
+    Eval inner = {s, Env{body_inst, chosen}, Why::None, &frame, e->calls + 1, cells};
     Value result = {};
     Flow flow = exec(&inner, fd.init, &result, depth + 1);
+    cells->count = cells_before;  // this call's arrays are gone
     temp_end(temp);
     if (flow != Flow::Return) return fail(e, inner.why == Why::None || inner.why == Why::Constant ? Why::Call : inner.why);
+    if (result.object != 0) return fail(e, Why::Call);
     // As the return type holds it.
     if (!is_unresolved(s, ft.a)) {
         bool ok = false;
@@ -952,7 +1192,17 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
             return true;
         case NodeKind::Paren: return eval(e, n.first, out, depth + 1);
+        case NodeKind::Assign:
+        case NodeKind::Postfix:
+            return eval_write(e, n, out, depth);
+        case NodeKind::Subscript: {
+            Value* place = place_of(e, node, depth + 1);
+            if (place == nullptr) return false;
+            *out = *place;
+            return true;
+        }
         case NodeKind::Unary: {
+            if (static_cast<Tok>(n.op) == Tok::PlusPlus || static_cast<Tok>(n.op) == Tok::MinusMinus) return eval_write(e, n, out, depth);
             Value v = {};
             if (!eval(e, n.first, &v, depth + 1)) return false;
             switch (static_cast<Tok>(n.op)) {

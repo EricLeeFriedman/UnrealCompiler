@@ -262,7 +262,7 @@ const char* builtin_name(Builtin b) {
         case Builtin::LongDouble: return "long double";
         case Builtin::Float128: return "__float128";
         case Builtin::BFloat16: return "__bf16";
-        case Builtin::NullPtr: return "std::nullptr_t";
+        case Builtin::NullPtr: return "nullptr_t";  // as clang's record layouts spell it, like "_Bool"
         default: return "?";
     }
 }

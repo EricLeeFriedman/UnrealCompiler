@@ -13,9 +13,9 @@ its own, against clang, on the files the benchmark compiles.
 | Parser: statements and expressions | done | clang's tree (`-ast-dump`), function body for function body |
 | Semantic analysis: types, constants, record layout | done | clang's record layouts (`-fdump-record-layouts-complete`), line for line |
 | Semantic analysis: class templates | done where a layout or a constant asks for an instantiation | the same dump: the layouts of the specializations |
-| Semantic analysis: the types of expressions | done outside lambdas, and in a template for what does not depend on its parameters | clang's tree (`-ast-dump`): the type and value category of each expression |
+| Semantic analysis: the types of expressions | done, in lambdas' bodies too, and in a template for what does not depend on its parameters | clang's tree (`-ast-dump`): the type and value category of each expression |
 | Semantic analysis: overload resolution | done, with template arguments deduced for calls of function templates | the same dump |
-| Semantic analysis: function templates' bodies, lambdas, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
+| Semantic analysis: function templates' bodies, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
 | IR, then LLVM | not started | runtime behaviour, object files |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
@@ -460,10 +460,18 @@ expressions without one says how much is left. What it does:
   decided until the template is instantiated. A name inherited from an instance of another
   template is looked up again in the bases, as for a qualified name.
 
+- **Inside a lambda's body**, a local variable or parameter of the function around it is what
+  the lambda's capture list makes it: captured by copy (by name, or by the default `=`), the
+  name is the closure's copy, which is const unless the lambda is `mutable`; captured by
+  reference, or not captured (a static local), it is the variable itself. An init-capture
+  `[x = e]` has the type `auto x = e` would, const likewise, and `[&x = e]` is `e` itself; `e`
+  is an expression of what is around the lambda. Lambdas inside lambdas apply their captures
+  in turn. The lambda's own parameters and locals are ordinary ones.
+
 Not typed: a call or an operator that a function template with a parameter pack could take,
 unless the answer does not depend on it (below); in a template, whatever depends on a parameter,
-and `this`, whose type is the template's own class; and everything inside a lambda except
-literals and casts.
+and `this`, whose type is the template's own class; and a lambda itself, whose closure type is
+not made yet, so neither is a call of one.
 
 ### Overload resolution
 
@@ -607,34 +615,35 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 249,269 | 87.8% |
-| The same by names | 15,618 | 5.5% |
+| The same type and value category, spelled the same | 251,711 | 88.7% |
+| The same by names | 17,046 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 18,883 | 6.7% |
+| Not typed by us | 15,013 | 5.3% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
 | Why | Expressions | Needs |
 |---|---:|---|
-| In a template: `this` | 5,609 | a type for a template's own class |
-| Inside a lambda | 4,142 | lambdas: captures, the closure's call operator |
-| In a template: a cast or `new` of a type that depends on a parameter | 2,544 | a type for a template's parameters |
-| In a template: a name, call or operator that depends on a parameter | 2,345 | instantiating the body |
+| In a template: `this` | 5,621 | a type for a template's own class |
+| In a template: a cast or `new` of a type that depends on a parameter | 2,609 | a type for a template's parameters |
+| In a template: a name, call or operator that depends on a parameter | 2,439 | instantiating the body |
 | An operator that a template with a pack or a requires-expression could take, or with a conversion not judged | 1,357 | parameter packs, requires-expressions |
 | A call the same way, or of a function that returns `auto` | 1,069 | the same, and the types of function bodies |
 | A name the parser found no declaration for | 1,021 | name lookup with types |
-| Others (a variable or field whose type is not known, a lambda as an operand) | 796 | |
+| A lambda as an operand, or a call of one | 261 | closure types |
+| Others (a variable or field whose type is not known) | 636 | |
 
 Before overload resolution, 38,158 were not typed, 16,496 of them operators with a class or enum
-operand; before template arguments were deduced, 20,331.
+operand; before template arguments were deduced, 20,331; before lambdas' bodies, 18,883.
 
 In a template clang gives a bit-field's own type where an instantiation would promote it by its
 width, and so do we there.
 
-`tests/sema/type_cases.txt` holds 15 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 16 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
-their class, overloaded operators, overloaded calls, function templates: 559 expressions).
+their class, overloaded operators, overloaded calls, function templates, lambdas: 641
+expressions).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
 
@@ -683,7 +692,7 @@ clang does and ours leaves out, so the two numbers say little yet.
 - **`#pragma vtordisp`, `/vd`, `__single_inheritance` and `#pragma pointers_to_members`** are not
   followed: the defaults are assumed.
 - **Lambdas'** closure classes are not laid out.
-- **Expressions** inside lambdas, those that depend on a template's parameters, and calls and
+- **Expressions** that depend on a template's parameters, lambdas themselves, and calls and
   operators that a function template with a parameter pack could take have no type (above).
 - **Overload resolution** does not order two templates by specialization, does not deduce
   parameter packs or evaluate requires-expressions, does not tell two conversions
@@ -693,11 +702,11 @@ clang does and ours leaves out, so the two numbers say little yet.
 - **An unnamed class written by a macro** is named by the line in the macro's definition, not
   the line the macro is used on.
 
-## Next: function templates' bodies and lambdas
+## Next: function templates' bodies and closure types
 
 The instantiation of function templates' bodies (which also gives `auto` its return type),
-parameter packs in deduction, a type for a template's own class and parameters, lambdas, then
-constexpr evaluation proper and requires-expressions. The checks stay the same: the 18,883
-expressions without a type and the 2.6 million specializations clang instantiates from
+parameter packs in deduction, a type for a template's own class and parameters, closure types
+for lambdas, then constexpr evaluation proper and requires-expressions. The checks stay the
+same: the 15,013 expressions without a type and the 2.6 million specializations clang instantiates from
 function bodies are what it will be measured on, and the records still not laid out say which
 piece each needs. After them, mangled names, diagnostics and finally the object file.

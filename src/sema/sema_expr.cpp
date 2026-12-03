@@ -27,7 +27,8 @@ struct Typer {
     u32 cls;            // the class the function is a member of: its definition, or 0
     u32 cls_inst;
     bool is_const;      // a const member function
-    bool in_lambda;     // inside a lambda: only literals and casts have types
+    u32 lambdas[8];     // the Lambda nodes the expression is in the body of, outermost first
+    u32 lambda_count;
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
     bool this_known;    // the class is not a template: "this" has a type that can be written
 };
@@ -545,6 +546,139 @@ Expr field_expr(Sema* s, u32 field, u32 inst, u32 object_quals) {
     return e;
 }
 
+// ---- lambdas --------------------------------------------------------------------------------
+
+// How the lambda at Node `lambda` captures the variable named `name`: 0 not at all, 1 by copy,
+// 2 by reference. From its capture list, "[=, &x, y]".
+u32 capture_mode(Sema* s, u32 lambda, u32 name) {
+    u32 open = s->p->nodes.data[lambda].tok;
+    u32 end = skip_group(s, open, s->p->toks.count);
+    u32 by_default = 0;
+    for (u32 tok = open + 1; tok + 1 < end; ++tok) {
+        const PpToken& t = tok_at(s, tok);
+        bool starts = tok == open + 1 || tok_is(s, tok - 1, Tok::Comma);
+        Tok next = tok_at(s, tok + 1).kind;
+        if (starts && (t.kind == Tok::Amp || t.kind == Tok::Equal) && (next == Tok::Comma || next == Tok::RSquare)) {
+            by_default = t.kind == Tok::Amp ? 2 : 1;
+            continue;
+        }
+        if (t.kind == Tok::LParen || t.kind == Tok::LBrace || t.kind == Tok::LSquare) {
+            tok = skip_group(s, tok, end) - 1;  // an init-capture's initializer
+            continue;
+        }
+        if (t.kind == Tok::Equal) {
+            // "x = init": on to the next capture.
+            for (++tok; tok + 1 < end; ++tok) {
+                Tok k = tok_at(s, tok).kind;
+                if (k == Tok::LParen || k == Tok::LBrace || k == Tok::LSquare) {
+                    tok = skip_group(s, tok, end) - 1;
+                } else if (k == Tok::Less) {
+                    u32 after = skip_template_args(s, tok);
+                    if (after != 0 && after < end) tok = after - 1;
+                } else if (k == Tok::Comma) {
+                    break;
+                }
+            }
+            continue;
+        }
+        if (t.kind != Tok::Identifier || t.reserved != 0 || t.ident != name) continue;
+        if (next == Tok::Equal || next == Tok::LBrace || next == Tok::LParen) continue;  // an init-capture of that name
+        return tok_is(s, tok - 1, Tok::Amp) ? 2 : 1;
+    }
+    return by_default;
+}
+
+// Whether the lambda is declared mutable: its call operator is then not const.
+bool lambda_is_mutable(Sema* s, u32 lambda) {
+    u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, s->p->toks.count);
+    u32 limit = s->p->toks.count;
+    if (tok < limit && tok_is(s, tok, Tok::Less)) {
+        u32 after = skip_template_args(s, tok);
+        if (after != 0) tok = after;
+    }
+    if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
+    for (u32 steps = 0; tok < limit && steps < 64; ++tok, ++steps) {
+        const PpToken& t = tok_at(s, tok);
+        if (t.kind == Tok::LBrace || t.kind == Tok::Arrow) return false;
+        if (kw_of(t) == Kw::mutable_) return true;
+        if (t.kind == Tok::LParen || t.kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
+    }
+    return false;
+}
+
+// A local variable or parameter named inside lambdas it was declared outside of: what the
+// name is there. Captured by copy, it names the closure's copy, which is const unless the
+// lambda is mutable; captured by reference, or not captured, the variable itself. `from` is
+// the first of the typer's lambdas to look at.
+Expr captured(Typer* t, u32 decl, Expr e, u32 from) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (e.type == 0 || from >= t->lambda_count) return e;
+    const Decl& d = p->decls.data[decl];
+    if (!(d.flags & kDeclLocal) || d.name == 0 || d.name >= kNameSpecial) return e;
+    // A static local is not captured.
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end; ++tok) {
+        Kw k = kw_at(s, tok);
+        if (k == Kw::static_ || k == Kw::extern_ || k == Kw::thread_local_) return e;
+    }
+    for (u32 i = from; i < t->lambda_count; ++i) {
+        u32 lambda = t->lambdas[i];
+        if (d.tok > p->nodes.data[lambda].tok) continue;  // declared inside it
+        if (capture_mode(s, lambda, d.name) == 1 && !lambda_is_mutable(s, lambda)) {
+            e.type = add_quals(s, e.type, kQualConst);
+            e.bit_width = 0;
+        }
+    }
+    return e;
+}
+
+// "[x = init]" and "[&x = init]": whether a variable is one a lambda's capture list declares.
+bool is_init_capture(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0) return false;
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Function || scope.owner != 0 || scope.reserved == kScopeOfLambda) return false;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    return sx == nullptr || (sx->spec_first == 0 && sx->decl_end == 0);
+}
+
+Expr init_capture(Typer* t, u32 decl, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    // The lambda that declares it: the innermost one that starts before it.
+    u32 owner = t->lambda_count;
+    for (u32 i = 0; i < t->lambda_count; ++i) {
+        if (p->nodes.data[t->lambdas[i]].tok < d.tok) owner = i;
+    }
+    if (owner == t->lambda_count || depth > 48) return unknown();
+    // Its initializer is an expression of what is around that lambda.
+    Typer outer = *t;
+    outer.lambda_count = owner;
+    u32 init = d.init;
+    const Node in = p->nodes.data[init];
+    if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+        if (in.first == 0 || in.first != in.last) return unknown();
+        init = in.first;
+    }
+    Expr e = type_expr(&outer, init, depth + 1);
+    if (e.type == 0) return unknown();
+    Expr result = unknown();
+    if (tok_is(s, d.tok - 1, Tok::Amp)) {
+        result = lvalue(canonical(s, e.type));
+    } else {
+        const Type c = canonical_type(s, e.type);
+        QualType type = canonical(s, e.type) & ~kQualMask;
+        if (c.kind == TypeKind::Array) type = type_pointer(s, c.a);
+        if (c.kind == TypeKind::Function) type = type_pointer(s, type);
+        if (!lambda_is_mutable(s, t->lambdas[owner])) type = add_quals(s, type, kQualConst);
+        result = lvalue(type);
+    }
+    return captured(t, decl, result, owner + 1);
+}
+
 // What a declaration is as an expression.
 Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
     Sema* s = t->s;
@@ -553,11 +687,19 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
         const Decl d = p->decls.data[decl];
         switch (d.kind) {
             case DeclKind::Var: {
+                if (t->lambda_count != 0 && is_init_capture(s, decl)) return init_capture(t, decl, depth);
                 QualType type = expr_decl_type(s, decl, inst);
-                if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto) return auto_variable(t, decl, depth);
-                return of_declared(s, type, true);
+                if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto) {
+                    // Its initializer is an expression of where it is declared: inside only
+                    // those of the lambdas that start before it.
+                    Typer there = *t;
+                    there.lambda_count = 0;
+                    while (there.lambda_count < t->lambda_count && p->nodes.data[t->lambdas[there.lambda_count]].tok < d.tok) ++there.lambda_count;
+                    return captured(t, decl, auto_variable(&there, decl, depth), 0);
+                }
+                return captured(t, decl, of_declared(s, type, true), 0);
             }
-            case DeclKind::Param: return of_declared(s, expr_decl_type(s, decl, inst), true);
+            case DeclKind::Param: return captured(t, decl, of_declared(s, expr_decl_type(s, decl, inst), true), 0);
             case DeclKind::Field: {
                 // An implicit "this->": only in a member function of the field's class or of a
                 // class derived from it.
@@ -605,7 +747,7 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
 // types, could not know. False if it is not known.
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
-    if (n.ref == 0 || t->in_lambda) return false;
+    if (n.ref == 0) return false;
     if (n.extra != 0 && n.extra != n.tok) {
         u32 end = n.tok;
         while (end > n.extra && !tok_is(s, end - 1, Tok::ColonColon)) --end;  // "A::template f", "A::operator+"
@@ -870,7 +1012,7 @@ Expr builtin_call(Sema* s, u32 tok) {
 Expr call_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (n.first == 0 || t->in_lambda) return unknown();
+    if (n.first == 0) return unknown();
     const Node callee = p->nodes.data[n.first];
     u32 argc = 0;
     for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
@@ -1387,7 +1529,6 @@ Expr cast_expr(Typer* t, const Node& n) {
 
 Expr new_expr(Typer* t, const Node& n) {
     Sema* s = t->s;
-    if (t->in_lambda) return unknown();
     u32 type_node = 0;
     for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
         if (s->p->nodes.data[child].kind == NodeKind::Type) type_node = child;
@@ -1452,18 +1593,6 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Extension: return n.first != 0 && kw_at(s, n.tok) == Kw::extension ? type_expr(t, n.first, depth + 1) : unknown();
         default: break;
-    }
-    if (t->in_lambda) {
-        // In a lambda nothing but the literals above is known; a few things have a type
-        // whatever their operands are, and a cast to a type that is known has that type.
-        switch (n.kind) {
-            case NodeKind::CStyleCast:
-            case NodeKind::NamedCast: return cast_expr(t, n);
-            case NodeKind::Sizeof: case NodeKind::Alignof: case NodeKind::SizeofPack: return prvalue(type_builtin(s, Builtin::ULongLong));
-            case NodeKind::Noexcept: case NodeKind::TypeTrait: return prvalue(type_builtin(s, Builtin::Bool));
-            case NodeKind::Throw: case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));
-            default: return unknown();
-        }
     }
     switch (n.kind) {
         case NodeKind::Name: return name_expr(t, n, depth);
@@ -1557,11 +1686,6 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
     *t = {};
     t->s = s;
     t->function = function;
-    if (function == 0) {
-        // Inside a lambda: its parameters, captures and "this" are another stage's.
-        t->in_lambda = true;
-        return;
-    }
     bool outside = false;
     u32 inst = owner_inst(s, function, 0, &outside);
     t->env = Env{inst, function};
@@ -1613,16 +1737,17 @@ bool expr_is_scoped_enum(Sema* s, const Type& c) { return is_scoped_enum(s, c); 
 // What sema_dump_expression_types writes after an expression's word: "@", its type as
 // sema_print_type writes it with "~" for each space, and "#L" for an lvalue or "#X" for an
 // xvalue. "@?" if the type is not known.
-static Str annotate_expression(void* context, u32 node, u32 function, Arena* scratch) {
+static Str annotate_expression(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
     Annotation* a = static_cast<Annotation*>(context);
     Sema* s = a->s;
-    if (a->function != function || function == 0) {
+    if (a->function != function) {
         typer_begin(s, &a->typer, function);
         a->function = function;
     }
+    a->typer.lambda_count = min_of<u32>(lambda_count, 8);
+    for (u32 i = 0; i < a->typer.lambda_count; ++i) a->typer.lambdas[i] = lambdas[i];
     Expr e = type_expr(&a->typer, node, 0);
     if (e.type == 0) {
-        if (a->typer.in_lambda) return str_lit("@?lambda");
         // What stopped it: the innermost operand that has no type.
         const Parser* p = s->p;
         for (bool deeper = true; deeper;) {
@@ -1683,7 +1808,7 @@ static Str annotate_expression(void* context, u32 node, u32 function, Arena* scr
             case NodeKind::Builtin: what = "Builtin"; break;
             default: break;
         }
-        const char* where = a->typer.in_template ? "template:" : "";
+        const char* where = a->typer.in_template ? "template:" : a->typer.lambda_count != 0 ? "lambda:" : "";
         u64 w_len = std::strlen(where);
         u64 a_len = std::strlen(what);
         u64 b_len = std::strlen(detail);

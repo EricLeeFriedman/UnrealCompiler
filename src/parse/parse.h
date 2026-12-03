@@ -428,8 +428,9 @@ Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds);
 // written. tools/parse/compare_bodies.py makes the same lines from clang's -ast-dump.
 // With `annotate`, each word that stands for an expression is followed by what the function
 // returns for that expression's Node (semantic analysis gives "@" and the expression's type);
-// the text it returns may be on `scratch`. `function` is 0 for an expression inside a lambda.
-using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, Arena* scratch);
+// the text it returns may be on `scratch`. `lambdas` are the Lambda nodes the expression is in
+// the body of, outermost first.
+using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
 Str parse_dump_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr);
 
 // "file:line" of a token, for messages.

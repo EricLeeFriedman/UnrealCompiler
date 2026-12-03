@@ -280,3 +280,30 @@ void templates(int i, double d, const char* text, Box<int> box, Wide<short> wide
     -forward_like(i); -forward_like(1); -forward_like(ci); -plain_or_template(i); -plain_or_template(d); -plain_or_template('c');
     box == box; (box + 1).value; -pointee(numbers); *address(ci);
 }
+
+==== lambdas
+struct Item { int value; };
+int global_count;
+struct Owner {
+    int field;
+    void method(int param, Item item, const Item constant, int* pointer) {
+        int local = 1;
+        static int kept = 2;
+        const int fixed = 3;
+        int& reference = local;
+        int array[4];
+        [=] { local + 1; param + 1; item.value; -local; *pointer; reference + 1; array[1]; kept = 4; fixed + 1; field + 1; global_count = 1; &local; };
+        [&] { local = 2; param + 1; item.value = 3; &local; reference = 4; array[1] = 5; field = 6; constant.value; };
+        [=]() mutable { local = 2; item.value = 3; &local; array[1] = 5; };
+        [local, &param] { local + param; &local; &param; param = 1; };
+        [&, local] { local + param; &local; &param; item.value = 1; };
+        [copy = local, &alias = local, sum = local + 1.5, text = "abc"] { copy + 1; alias = 2; sum + 1; *text; &copy; &alias; };
+        [copy = item]() mutable { copy.value = 1; &copy; };
+        [](int a, double b, Item* c) { a + b; c->value = a; &a; };
+        [=] { [=] { local + 1; &local; }; [&] { &local; &param; }; };
+        [&] { [=] { &local; item.value; }; [&] { local = 1; }; };
+        [=](int local) { local = 5; &local; };
+        auto inner = [&] { return local; };
+        [=] { int own = local; own = 2; &own; };
+    }
+};

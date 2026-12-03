@@ -929,6 +929,13 @@ one after another, `$$V` if it has none. Names and types inside the specializati
 numbered apart from those around it, and the whole is then one name there, written by its
 place if it comes again.
 
+A member of a class template's specialization is named in its instance
+(`sema_mangle(decl, inst)`): its types are read with the instance's arguments, and the
+specialization is one of its scopes, `?Num@?$TArray@H@@QEBAHXZ`. A class or an enum inside a
+specialization is named by its own name with the specialization among its scopes.
+`sema_dump --mangle` lays every record out first and then names the functions and static
+variables of each specialization that instantiated.
+
 Things the first runs on real headers taught, each now a unit case:
 
 - A function's name is its first declaration's: the parameters as written there, and whether
@@ -948,19 +955,18 @@ The parser records what this needs and did not keep: the access each member is d
 (`kDeclPrivate`, `kDeclProtected`, `kDeclPublic` in `Decl::reserved`) and whether a
 declaration is inside `extern "C"` (`kDeclCLinkage`).
 
-Not mangled yet, and not guessed: a function or a variable that is a template's
-specialization or is inside one, a class inside a specialization, array types, member pointers, conversion functions, friends defined in a class, and
+Not mangled yet, and not guessed: a function or a variable template's own specialization
+(`??$f@H@@...`), a member template, array types, member pointers, conversion functions, friends defined in a class, and
 anything in an unnamed namespace or a function. A member function is taken for virtual if it
 says `virtual`, `override` or `final`; one that overrides without saying so is not found.
 
 `tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
-name ours writes must be one of clang's. 5 cases, 90 names. On the C and C++ runtime headers
+name ours writes must be one of clang's. 6 cases, 147 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
-`<functional>`, `<chrono>`), 3,515 of the 3,555 names ours writes are clang's. Of the other 40,
-26 are destructors, which clang's dump names by another variant, and 14 are declarations that
-clang's own copy of the headers does not have. Those headers have few names with a
-specialization in them that is not itself in a template, so the unit cases carry that part.
+`<functional>`, `<chrono>`), 4,900 of the 4,964 names ours writes are clang's, 1,400 of them
+members of specializations. The other 64 are destructors, which clang's dump names by another
+variant, and 14 declarations that clang's own copy of the headers does not have.
 
 ### How clang names a specialization
 

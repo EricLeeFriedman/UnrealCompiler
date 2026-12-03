@@ -25,6 +25,7 @@ struct Mangler {
     u32 name_count;
     QualType types[10];  // the parameter types written so far that take more than one character
     u32 type_count;
+    u32 inst;            // the instance the declaration being named is a member of, or 0
 };
 
 void put(Mangler* m, char c) { *static_cast<char*>(arena_push(m->out, 1, 1)) = c; }
@@ -46,10 +47,15 @@ void put_name(Mangler* m, Str name) {
     put(m, '@');
 }
 
+bool put_template_name(Mangler* m, Str name, u32 inst);
+
 // The names of what `decl` is declared inside, innermost first, and the "@" that ends them.
-// False for anything inside a function, a template or an unnamed namespace.
-bool put_scope(Mangler* m, u32 decl) {
-    const Parser* p = m->s->p;
+// `inst` is the instance `decl` is read in: a class template among the scopes is then the
+// specialization that instance is of, named with its arguments. False for anything inside a
+// function, an unnamed namespace, or a template that `inst` has no arguments for.
+bool put_scope(Mangler* m, u32 decl, u32 inst) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
     u32 sc = p->decls.data[decl].scope;
     for (u32 steps = 0; sc != 0 && p->scopes.data[sc].parent != 0; ++steps) {
         const Scope& scope = p->scopes.data[sc];
@@ -57,8 +63,21 @@ bool put_scope(Mangler* m, u32 decl) {
         if (scope.kind != ScopeKind::Namespace && scope.kind != ScopeKind::Class) return false;
         const Decl& owner = p->decls.data[scope.owner];
         if (owner.name == 0 || owner.name >= kNameSpecial) return false;
-        if (scope.kind == ScopeKind::Class && (owner.flags & (kDeclTemplated | kDeclSpecialization))) return false;
-        put_name(m, ident_text(m->s, owner.name));
+        if (scope.kind == ScopeKind::Class && (owner.flags & (kDeclTemplated | kDeclSpecialization))) {
+            // The specialization: the instance, among `inst` and those around it, this class
+            // is the pattern of.
+            u32 cls_inst = 0;
+            for (u32 i = inst; i != 0 && cls_inst == 0; i = s->insts.data[i].parent) {
+                if (s->insts.data[i].pattern == scope.owner) cls_inst = i;
+            }
+            if (cls_inst == 0) return false;
+            const Inst& in = s->insts.data[cls_inst];
+            if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || in.arg_count == 0) return false;
+            if (!put_template_name(m, ident_text(s, owner.name), cls_inst)) return false;
+            inst = in.parent;
+        } else {
+            put_name(m, ident_text(s, owner.name));
+        }
         sc = owner.scope;
     }
     put(m, '@');
@@ -116,7 +135,6 @@ const char* builtin_code(Builtin b) {
 char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualConst) ? 1 : 0) + ((quals & kQualVolatile) ? 2 : 0)); }
 
 bool put_type(Mangler* m, QualType type, bool is_parameter);
-bool put_scope(Mangler* m, u32 decl);
 
 // One template argument: a type as it is, with "$$C" and its qualifiers before one that has
 // them; a value as "$0" and the number. A pack's arguments one after another, "$$V" if it has
@@ -221,7 +239,7 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0) {
             }
             u32 own = 0;
             if (declared != 0) {
-                QualType written = decl_type(s, declared, 0);
+                QualType written = decl_type(s, declared, m->inst);
                 if (written != 0 && !is_unresolved(s, written)) own = qt_quals(canonical(s, written)) & (kQualConst | kQualVolatile);
                 // "T a[]" is "T* const a" in a name.
                 if (written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Array) own |= kQualConst;
@@ -301,14 +319,20 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
         case TypeKind::Enum: {
             const Decl& d = p->decls.data[c.a];
             if (d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclLocal)) return false;
-            // A class template's specialization, where the template is not a member of
-            // another's: named with its arguments. A class inside one is not followed.
+            // A class template's specialization is named with its arguments; a class or an
+            // enum inside one by its own name, with the specialization among its scopes.
             bool specialization = false;
+            u32 around = 0;  // the instance its scopes are read in
             if (c.d != 0) {
                 const Inst& in = s->insts.data[c.d];
-                if (c.kind != TypeKind::Record || in.parent != 0 || in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return false;
-                if (tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, c.a)) return false;
-                specialization = true;
+                bool own = c.kind == TypeKind::Record && in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate &&
+                           tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, c.a);
+                if (own) {
+                    specialization = true;
+                    around = in.parent;
+                } else {
+                    around = c.d;
+                }
             } else if (d.flags & (kDeclTemplated | kDeclSpecialization)) {
                 return false;
             }
@@ -327,7 +351,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             } else {
                 put_name(m, ident_text(s, d.name));
             }
-            return put_scope(m, c.a);
+            return put_scope(m, c.a, around);
         }
         default: return false;
     }
@@ -335,16 +359,16 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
 
 // The declaration of member function `fn` inside its class: itself, or for a definition
 // written outside the class, the declaration there with the same type.
-u32 in_class_declaration(Sema* s, u32 fn, u32 cls) {
+u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
     const Parser* p = s->p;
     if (p->decls.data[fn].parent == cls) return fn;
-    QualType type = decl_type(s, fn, 0);
+    QualType type = decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return 0;
     const u32* latest = p->names.find((u64{p->decls.data[fn].scope} << 32) | p->decls.data[fn].name);
     for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (x == fn || d.kind != DeclKind::Function || d.parent != cls) continue;
-        QualType other = decl_type(s, x, 0);
+        QualType other = decl_type(s, x, inst);
         if (other != 0 && !is_unresolved(s, other) && canonical(s, other) == canonical(s, type)) return x;
     }
     return 0;
@@ -428,7 +452,7 @@ bool mangle_function(Mangler* m, u32 fn) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
-    QualType type = decl_type(s, fn, 0);
+    QualType type = decl_type(s, fn, m->inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type ft = canonical_type(s, type);
     if (ft.kind != TypeKind::Function) return false;
@@ -444,14 +468,14 @@ bool mangle_function(Mangler* m, u32 fn) {
         put(m, '?');
         put(m, str_from_cstr(code));
     }
-    if (!put_scope(m, fn)) return false;
+    if (!put_scope(m, fn, m->inst)) return false;
     bool special = d.name == kNameConstructor || d.name == kNameDestructor;
     if (!is_member) {
         put(m, 'Y');
         return put_function(m, ft, false, first_declaration(s, fn));
     }
     // A member: by its access, and whether it is static or virtual.
-    u32 declared = in_class_declaration(s, fn, scope.owner);
+    u32 declared = in_class_declaration(s, fn, scope.owner, m->inst);
     if (declared == 0) return false;
     const DeclSyntax* sx = syntax_or_null(s, declared);
     u32 extra = sx != nullptr ? sx->extra : 0;
@@ -477,7 +501,7 @@ bool mangle_variable(Mangler* m, u32 var) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     if (d.name == 0 || d.name >= kNameSpecial) return false;
-    QualType type = decl_type(s, var, 0);
+    QualType type = decl_type(s, var, m->inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     QualType q = canonical(s, type);
     const Type c = type_of(s, q);
@@ -487,7 +511,7 @@ bool mangle_variable(Mangler* m, u32 var) {
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const) return false;
     put(m, '?');
     put_name(m, ident_text(s, d.name));
-    if (!put_scope(m, var)) return false;
+    if (!put_scope(m, var, m->inst)) return false;
     if (p->scopes.data[d.scope].kind == ScopeKind::Class) {
         u8 access = d.reserved & kDeclAccessMask;
         if (access == 0) return false;
@@ -507,15 +531,18 @@ bool mangle_variable(Mangler* m, u32 var) {
 
 }  // namespace
 
-bool sema_mangle(Sema* s, u32 decl, Arena* out) {
+bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) return false;
-    if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden | kDeclLambda)) return false;
-    if (decl_is_dependent(s, decl)) return false;
+    if (d.flags & (kDeclSpecialization | kDeclLocal | kDeclHidden | kDeclLambda)) return false;
+    // A member of a class template is named in an instance; a template of its own is not yet.
+    if (inst == 0 && ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl))) return false;
+    if (inst != 0 && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) return false;
     Mangler m = {};
     m.s = s;
     m.out = out;
+    m.inst = inst;
     u64 start = out->pos;
     bool ok = false;
     // A function declared static is the translation unit's own, and is mangled whatever
@@ -541,12 +568,32 @@ bool sema_mangle(Sema* s, u32 decl, Arena* out) {
 Str sema_dump_mangled(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     u64 start = arena->pos;
+    // Every record laid out first, for the specializations that instantiates: their members
+    // are named below. What it writes is dropped.
+    sema_dump_layouts(s, arena);
+    arena->pos = start;
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         const Decl& d = p->decls.data[decl];
         if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) continue;
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (where != ScopeKind::Namespace && where != ScopeKind::Class) continue;
-        if (sema_mangle(s, decl, arena)) *static_cast<char*>(arena_push(arena, 1, 1)) = '\n';
+        if (sema_mangle(s, decl, 0, arena)) *static_cast<char*>(arena_push(arena, 1, 1)) = '\n';
+    }
+    // The members of the class template specializations that were instantiated: the functions
+    // and static variables each one's definition declares.
+    for (u32 inst = 1; inst < s->insts.count; ++inst) {
+        const Inst in = s->insts.data[inst];
+        if (!(in.flags & kInstChosen) || (in.flags & (kInstDependent | kInstRaw)) || in.pattern == 0 || in.arg_count == 0 || in.parent != 0) continue;
+        if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || p->decls.data[in.pattern].kind != DeclKind::Class) continue;
+        bool known = true;
+        for (u32 i = 0; i < in.arg_count && known; ++i) known = !arg_is_dependent(s, s->targs.data[in.first_arg + i]);
+        if (!known) continue;
+        for (u32 member = p->decls.data[in.pattern].first_child; member != 0; member = p->decls.data[member].next) {
+            const Decl& d = p->decls.data[member];
+            if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) continue;
+            if (p->scopes.data[d.scope].owner != in.pattern) continue;
+            if (sema_mangle(s, member, inst, arena)) *static_cast<char*>(arena_push(arena, 1, 1)) = '\n';
+        }
     }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

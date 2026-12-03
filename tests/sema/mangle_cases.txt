@@ -49,3 +49,18 @@ void declared_then_defined(const char* message); void declared_then_defined(cons
 unsigned leaf(unsigned index, unsigned long long values[]); int bounds(int table[4], const char names[][8]);
 extern "C" { void c_then_static(void); } static inline void c_then_static(void) {}
 namespace N { struct S { void member(int* p); }; } void N::S::member(int* const p) {}
+
+==== members_of_specializations
+namespace UE { struct Name {}; }
+template <class T> struct TArray {
+    TArray(); ~TArray(); TArray(const TArray&); TArray& operator=(const TArray&);
+    int Num() const; T& operator[](int); const T& operator[](int) const; void Add(const T&); void Add(T&&);
+    static TArray Empty(); bool operator==(const TArray&) const; T* begin(); static int Count; T* data;
+    struct Iter { T* p; Iter& operator++(); bool Done(const TArray&) const; };
+    Iter Find(const T&, TArray<TArray<T>>*) const;
+protected: virtual void Grow(int); private: void Check() const; static const T* Null;
+};
+template <class K, class V> class TMap { public: V& FindOrAdd(const K&); TArray<K> Keys() const; void Put(K, V, TMap&); };
+template <class T, int N> struct TStatic { T& At(int); static int Size(); };
+struct Holder { TArray<int> a; TArray<UE::Name> b; TMap<int, UE::Name> m; TStatic<char, 16> s; TArray<TArray<int>> nested; TArray<int>::Iter it; };
+int size_check = sizeof(Holder);

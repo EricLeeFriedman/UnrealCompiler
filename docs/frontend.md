@@ -521,8 +521,12 @@ expressions without one says how much is left. What it does:
   is declared one; any other expression is its type, as an lvalue reference if it is an lvalue
   and an rvalue reference if it is an xvalue. So `using X = decltype(f(a, b));` names what `f`
   returns for those arguments, and `X::g()` is looked up in it; in a template's instance, a
-  typedef declared in the body is read with the instance's arguments. Not in a function's own
-  declaration (`auto f(T x) -> decltype(g(x))`), and not outside functions.
+  typedef declared in the body is read with the instance's arguments. A function template's
+  trailing return type, `auto operator+=(T&& s) -> decltype(Append(Forward<T>(s)))`, is typed
+  with the instance's arguments once they are deduced, by a typer set up by hand (the usual
+  one reads the function's type to begin, which this is); if the operand is ill-formed with
+  them the type is a substitution failure, and the template does not take the call. Not
+  outside functions.
 - **A member of an unnamed struct or union** inside a class, named alone in a member function
   (`R` in `FColor`, `X` in a vector, each a member of a struct in a union), is looked up in the
   class: the parser finds no declaration for it.
@@ -773,10 +777,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 254,026 | 89.5% |
+| The same type and value category, spelled the same | 254,124 | 89.5% |
 | The same by names | 17,081 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,706 | 4.5% |
+| Not typed by us | 12,608 | 4.4% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -827,9 +831,9 @@ by the inner expression.
 
 | 31,944 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 30,568 | 95.7% |
+| The same constructor, or none in both | 30,575 | 95.7% |
 | Different | 0 | |
-| Not resolved by us | 1,376 | 4.3% |
+| Not resolved by us | 1,369 | 4.3% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -844,27 +848,31 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,384 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 80,177 | 95.0% |
+| The same function, by its parameters' types | 80,214 | 95.1% |
 | Different | 0 | |
-| Not resolved by us | 4,207 | 5.0% |
+| Not resolved by us | 4,170 | 4.9% |
 
 An overloaded operator is a call too, and is checked the same way: `sema_dump --types` writes
 `$(a;b)` after the word of an operator expression that calls an operator function (its
 parameters' types; a member's are the operands after its object), `$?why` if which function is
 not decided, and nothing for a built-in operator; `compare_bodies.py` writes the same from
-clang's `CXXOperatorCallExpr`. A class's own copy assignment, which it is given without
-declaring it, is `$(const T)`. Bodies with a comparison that C++20 rewrites (`a != b` through
+clang's `CXXOperatorCallExpr`. For `a = b` with a class that declares no `operator=`, the
+operator the class is given: the one that copies, `$(const T)`, for an lvalue of the class or
+of one derived from it, and the one that moves, `$(T)`, for anything else, unless the class
+declares a copy constructor, a move constructor or a destructor and so has none. For a class
+that declares its own, the one overload resolution chooses if it takes the value exactly and
+is no template. Bodies with a comparison that C++20 rewrites (`a != b` through
 `operator==`) are left out, as they are for types: clang lists their operands in another order.
 
 | 14,773 overloaded operators, where either side names a function | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 11,073 | 75.0% |
+| The same function, by its parameters' types | 12,823 | 86.8% |
 | Different | 0 | |
-| Not decided by us | 3,700 | 25.0% |
+| Not decided by us | 1,950 | 13.2% |
 
-Of the 3,700: 1,996 are assignments to a class from something that is not an lvalue of it
-(which of the class's own assignment operators that is, is not worked out), 1,116 are ones
-our typer answers without choosing a function, and 588 are ambiguous by the rules followed.
+Of the 1,950: 1,012 are ones where we find no operator function though clang does, 588 are
+ambiguous by the rules followed, and 350 are assignments to a class that declares its own
+`operator=` where the choice is not certain.
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -881,7 +889,7 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 35 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 37 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved

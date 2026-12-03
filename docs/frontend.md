@@ -16,7 +16,8 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: the types of expressions | done, in lambdas' bodies too, and in a template for what does not depend on its parameters | clang's tree (`-ast-dump`): the type and value category of each expression |
 | Semantic analysis: overload resolution | done, with template arguments deduced for calls of function templates | the same dump |
 | Semantic analysis: the bodies of template instances | done for the functions calls and operators resolve to | clang's dump of the bodies it instantiated |
-| Semantic analysis: constructors and conversions, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
+| Semantic analysis: constructors | done for the variables a function declares | the constructor clang's dump names for each |
+| Semantic analysis: conversions, destructors, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
 | IR, then LLVM | not started | runtime behaviour, object files |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
@@ -526,6 +527,15 @@ arguments, as the language does:
   What is left is an instance in which the function's declaration is read like any other, and
   the function competes as a candidate; one that is not a template wins a tie against it.
 
+- **Constructors.** `resolve_constructor` chooses among a class's constructors the same way,
+  with the ones the class is given without declaring them: a default constructor if it
+  declares none, a copy constructor unless it declares a copy or move constructor, a move
+  constructor unless it declares either of those, a copy assignment operator or a destructor.
+  `T x = a` leaves the explicit ones out. Where no constructor is called, none is named: an
+  aggregate's braces, a value of the class that simply is the object (`T x = f();`), a
+  conversion function's result. A class with a constructor taking `std::initializer_list`
+  initialized with braces, and one that inherits its base's constructors, are left undecided.
+
 What is not modelled is never guessed at. A conversion this cannot judge (a constructor
 template, pointers that differ more than one level in), or a function template whose arguments
 are not deduced here (a parameter pack, a requires-expression, a type parameter written with a
@@ -534,8 +544,11 @@ template is only ruled out where that is certain: a parameter that does not depe
 template's parameters cannot take the argument, or a parameter `TFoo<T>` meets an argument that
 is neither a `TFoo` nor derived from one. Which of two templates is the more specialized is not
 worked out either: neither wins. With a maybe in play, the answer is given only if it does not
-depend on it: a candidate that takes every argument exactly cannot be beaten, and if every
-candidate that could be chosen returns the same type, that type is the answer whichever is.
+depend on it: a candidate that takes every argument exactly cannot be beaten; neither can one
+that beats each maybe even if the maybe's unjudged conversions turn out as well as they can
+(one through a constructor that may or may not exist is at best a user-defined conversion,
+which any standard conversion beats); and if every candidate that could be chosen returns the
+same type, that type is the answer whichever is.
 
 Two things a declaration's type now takes from its initializer, since expressions need them: an
 array declared without a bound gets it from its string literal or its braces, and a `constexpr`
@@ -630,10 +643,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 251,746 | 88.7% |
+| The same type and value category, spelled the same | 251,907 | 88.8% |
 | The same by names | 17,043 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 14,981 | 5.3% |
+| Not typed by us | 14,820 | 5.2% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -663,14 +676,27 @@ function template's, have the same template arguments.
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 1,430 |
-| Expressions in those: the same as clang's | 4,454 of 4,812 |
+| Ours too | 1,685 |
+| Expressions in those: the same as clang's | 6,073 of 6,477 |
 | Different | 0 |
-| Calls in those: the same function | 2,095 of 2,748 |
+| Calls in those: the same function | 2,793 of 3,847 |
+| Different | 0 |
+| Variables in those: the same constructor | 768 of 869 |
 | Different | 0 |
 
-The rest of clang's are bodies we do not ask for yet: those reached through a constructor, a
-conversion, a destructor or a call we did not resolve.
+The rest of clang's are bodies we do not ask for yet: those reached through a conversion, a
+destructor, a temporary's constructor or a call we did not resolve.
+
+**Which constructor initializes each variable** a function declares: clang's dump has a
+`CXXConstructExpr` with the constructor's type under the variable, or none where no constructor
+is called. `sema_dump --types` writes the same after each `DeclStmt`: the chosen constructor's
+parameter types, or `-`.
+
+| 21,271 variables declared in the paired bodies | | |
+|---|---:|---:|
+| The same constructor, or none in both | 18,407 | 86.5% |
+| Different | 0 | |
+| Not resolved by us | 2,864 | 13.5% |
 
 **Which function a call means** is checked too, since the type a call returns says little about
 it: every `GetTypeHash` returns `uint32`. clang's dump wraps each argument of a call in the
@@ -682,9 +708,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 92,510 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 74,087 | 80.1% |
+| The same function, by its parameters' types | 74,378 | 80.4% |
 | Different | 0 | |
-| Not resolved by us | 18,423 | 19.9% |
+| Not resolved by us | 18,132 | 19.6% |
 
 Not resolved are the calls whose type was given without choosing (every candidate returns the
 same), those with an argument that has no type, and those a template with a parameter pack could
@@ -693,11 +719,12 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 18 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 19 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies: 691 expressions and 159 calls, 16 of the bodies instantiated).
+calls, instantiated bodies, constructors: 710 expressions, 159 calls and each variable's constructor, 16 of the
+bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
 
@@ -725,7 +752,7 @@ not all obvious:
 `sema_dump` analyses the 72 compiles in one process and on one thread: 19 s of CPU to preprocess
 and parse and 7.5 s for semantic analysis, 388,000 instantiations included. Typing the
 expressions of every function body instead (`--types`, which lays out only the records the
-expressions ask about) and the bodies of the instances they call takes 21 s, 9 s of it overload
+expressions ask about) and the bodies of the instances they call takes 22 s, 9 s of it overload
 resolution: every `operator==` in sight
 is looked at for each comparison of a class, which an index by parameter type would avoid. clang-cl took
 1,150 s of CPU for the same compiles with the layout dump, but its time includes everything
@@ -757,10 +784,10 @@ clang does and ours leaves out, so the two numbers say little yet.
 - **An unnamed class written by a macro** is named by the line in the macro's definition, not
   the line the macro is used on.
 
-## Next: constructors, conversions and closure types
+## Next: conversions, temporaries and closure types
 
-Which constructor an initialization means and which conversions an argument goes through (clang's
-dump names both), destructors, the return type of a function declared `auto`, parameter packs in
+Which conversions an argument goes through and which constructor makes a temporary or a `new`
+object (clang's dump names them), inherited constructors, destructors, the return type of a function declared `auto`, parameter packs in
 deduction, closure types for lambdas, then constexpr evaluation proper and requires-expressions.
 The checks stay the same: the 14,981 expressions without a type and the 2.6 million specializations clang instantiates from
 function bodies are what it will be measured on, and the records still not laid out say which

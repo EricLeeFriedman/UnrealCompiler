@@ -442,7 +442,7 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
                 break;
             default: break;
         }
-        if (annotator.annotate != nullptr && (is_expression_word(n.kind) || n.kind == NodeKind::Call || n.kind == NodeKind::Name)) {
+        if (annotator.annotate != nullptr && (is_expression_word(n.kind) || n.kind == NodeKind::Call || n.kind == NodeKind::Name || n.kind == NodeKind::DeclStmt)) {
             Temp note = temp_begin(out->scratch);
             put(out, annotator.annotate(annotator.context, id, annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
             temp_end(note);

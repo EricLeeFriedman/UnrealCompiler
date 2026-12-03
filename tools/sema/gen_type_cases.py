@@ -106,9 +106,11 @@ def main():
                     paired += 1
                     continue
                 counts[verdict] += 1
-                if verdict.startswith("different") or verdict in ("call different", "calls not aligned"):
+                if verdict.startswith("different") or verdict in ("call different", "calls not aligned", "constructor different"):
                     failed += 1
                     print(f"case {case['name']}: " + describe(name, a, at, verdict, mine, my_category, their, their_category))
+                elif verdict == "constructor not resolved" and args.show_untyped:
+                    print(f"case {case['name']}: {name}, word {at}: a variable's constructor is {their.replace('~', ' ')}, not resolved")
                 elif verdict == "not typed" and args.show_untyped:
                     print(f"case {case['name']}: {name}, word {at}: {a[at][0]} is {their.replace('~', ' ')} {their_category}, not typed ({mine[1:]})")
             if paired != len(theirs) or paired != len(ours):

@@ -431,7 +431,7 @@ Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds);
 // the text it returns may be on `scratch`. `lambdas` are the Lambda nodes the expression is in
 // the body of, outermost first. The function is also asked about each Call and Name, which have
 // no word of their own: what it returns for one is a word and all (" Call@(int;char)"), or
-// nothing.
+// nothing; and about each DeclStmt, for what follows that word.
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
 Str parse_dump_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr);
 // The same line for one function that has a body, whatever it is inside.

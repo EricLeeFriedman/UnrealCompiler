@@ -678,3 +678,29 @@ template <class T> struct TV {
 template <> inline bool TV<float>::SafeNormalize(float tolerance) { X = tolerance; this->Y = X; return this->len() > 0 && len() > 1; }
 template <> inline TV<double> TV<double>::operator-() const { TV<double> r; r.X = -X; r.Y = -this->Y; return r; }
 float vec(v4 a) { return a[0] + a[3]; }
+
+==== concept_asks_itself
+namespace std { template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; }
+namespace UE::Core::Private {
+    template <typename Concept, typename... Ts> static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+    template <typename Concept, typename... Ts> static char (&ModelsResolve(...))[1];
+}
+template <typename Concept, typename... Args> constexpr bool TModels_V = sizeof(UE::Core::Private::ModelsResolve<Concept, Args...>(0)) == 2;
+template <typename DestType> struct CInsertable { template <typename T> auto Requires(DestType Dest, T& Val) -> decltype(Dest << Val); };
+struct FName { int i; }; struct FField; struct Slot {};
+struct FArchive {
+    virtual FArchive& operator<<(FName& Value);
+    virtual FArchive& operator<<(FField*& Value);
+    inline friend FArchive& operator<<(FArchive& Ar, int& Value) { return Ar; }
+    virtual ~FArchive();
+};
+struct OnlySlot { int v; }; void operator<<(Slot s, OnlySlot& v);
+struct Neither { int v; };
+template <typename T, std::enable_if_t<!TModels_V<CInsertable<FArchive&>, T> && TModels_V<CInsertable<Slot>, T>, int> = 0>
+FArchive& operator<<(FArchive& Ar, T& Obj);
+template <bool B> struct Sz { char c[B ? 8 : 2]; };
+struct S { int a; FName name; FField* field; OnlySlot only; Neither neither; };
+void concept_asks_itself(FArchive& Ar, S& s) {
+    Ar << s.a; Ar << s.name; Ar << s.field; Ar << s.only;
+    sizeof(Sz<TModels_V<CInsertable<FArchive&>, int>>); sizeof(Sz<TModels_V<CInsertable<FArchive&>, OnlySlot>>); sizeof(Sz<TModels_V<CInsertable<FArchive&>, Neither>>); sizeof(Sz<TModels_V<CInsertable<FArchive&>, FField*>>);
+}

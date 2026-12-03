@@ -405,6 +405,10 @@ the arguments' types, as far as a value says what type it has, so that a templat
 constraint takes away is not a candidate (`FMath::Max<uint64>(16, alignof(T))` has a
 `Max(T, U)` beside `Max(T, T)`, for T and U that differ).
 
+`sizeof(f(T()))` in a constant is the size of what the chosen `f` returns: the functions of that
+name are resolved for arguments that are each a `T(...)`. `TIsEnumClass` asks whether an enum
+converts to `int` that way.
+
 A requires-expression is evaluated requirement by requirement, as far as each can be judged
 (`E::name` for an enum holds only if the enum has that enumerator):
 `typename T::X;` holds if the type can be named; `requires C;` if the constant is true;
@@ -430,8 +434,12 @@ not convert to what it is assigned to, a placeholder parameter whose type cannot
 and otherwise not known, which fails as any constant that is not known does. Only the kinds of
 expression whose every rule is followed are judged: names, literals, calls by name, operators,
 assignment to something that is not a class, and a cast to the operand's own type. Functions
-the operands name are not wanted as bodies: nothing is evaluated. A concept that asks about
-itself, or about concepts more than 8 deep, is not known.
+the operands name are not wanted as bodies: nothing is evaluated. A concept asked about while
+it is being worked out fails whatever asks: a variable is not a constant inside its own
+initializer, so the template whose `enable_if` asks does not substitute, and the question is
+answered without it. (The adapter `operator<<(FArchive&, T&)` is declared for a `T` that
+`FArchive` cannot already take, which asks whether `Ar << Value` is valid while that is being
+decided.) Concepts more than 8 deep are not known.
 
 The compiler's type traits (`sema_traits.cpp`): the ones that ask what kind of type something
 is are answered from the type; `__is_base_of`, `__is_empty`, `__is_polymorphic`, `__is_final`
@@ -723,7 +731,7 @@ written by a macro, which clang names by the line the macro is used on and we by
 the macro's definition, and 30 are `TDelegate<void (bool)>`, which clang prints with its default
 second argument in one translation unit.
 
-`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 26 small translation units
+`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 27 small translation units
 covering each rule above (7 of them templates: instances, specializations, constants, packs,
 members and bases, traits, constexpr calls), `tools/sema/gen_unit_cases.py` asks clang for their
 layouts, and the test requires the same text from us. Hand-written tests cover the reasons a
@@ -756,10 +764,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 253,984 | 89.5% |
+| The same type and value category, spelled the same | 254,026 | 89.5% |
 | The same by names | 17,081 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,748 | 4.5% |
+| Not typed by us | 12,706 | 4.5% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -846,7 +854,7 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 32 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 33 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved

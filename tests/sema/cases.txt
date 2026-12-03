@@ -585,3 +585,19 @@ struct All {
     TPipes<int> p; TStatic<int, 3, uint32(-1)> q; TStatic<char, 3, 8> r; TStatic<int, GetCount(), uint32(-1)> s;
     Sz<HasState<Scoped>()> e1; Sz<HasState<WithState>()> e2; Sz<HasState<int>()> e3;
 };
+
+==== sizeof_call
+template <typename... T> struct TAnd;
+template <bool L, typename... R> struct TAndValue { static constexpr bool Value = TAnd<R...>::Value; };
+template <typename... R> struct TAndValue<false, R...> { static constexpr bool Value = false; };
+template <typename L, typename... R> struct TAnd<L, R...> : TAndValue<L::Value, R...> {};
+template <> struct TAnd<> { static constexpr bool Value = true; };
+template <typename T> struct TNot { static constexpr bool Value = !T::Value; };
+template <typename T> struct TConv { static char (&Resolve(int))[2]; static char Resolve(...); enum { Value = sizeof(Resolve(T())) - 1 }; };
+template <typename T> struct TIsEnumClass { enum { Value = TAndValue<__is_enum(T), TNot<TConv<T>>>::Value }; };
+enum Old { O1 }; enum class New { N1 }; struct Cls { int v; }; struct ToInt { operator int() const; };
+template <bool B> struct Sz { char c[B ? 8 : 2]; };
+struct All {
+    Sz<TIsEnumClass<Old>::Value> a; Sz<TIsEnumClass<New>::Value> b; Sz<TIsEnumClass<Cls>::Value> c; Sz<TIsEnumClass<int*>::Value> d; Sz<TIsEnumClass<int>::Value> e;
+    Sz<TConv<Old>::Value> f; Sz<TConv<New>::Value> g; Sz<TConv<Cls>::Value> h; Sz<TConv<ToInt>::Value> i; Sz<TConv<double>::Value> j; Sz<TConv<int*>::Value> k;
+};

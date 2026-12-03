@@ -1,0 +1,34 @@
+==== functions_and_variables
+namespace N { struct S { int f(int, const char*) const; static void g(S&, S*); S(); ~S(); bool operator==(const S&) const; virtual void v(S, S, int*, int*); protected: long p(); private: static int count; int q(double) volatile; public: operator int() const; S& operator+=(const S&); void* operator new(unsigned long long); };
+  void free(double, unsigned long long); int var; class C { public: enum Kind { K1 }; Kind kind() const; union U { int i; }; U u(C*, const C&, C&&); }; }
+void plain(); int global; enum class E { a }; void takes(E, N::S, const N::S&, void (*)(int));
+const int kc = 3; int* ptr; const char* text; char* const cptr = nullptr; N::S object; E scoped; double& ref = *(double*)0; bool flag; wchar_t wide; long long big; unsigned char byte;
+extern "C" { void c_function(int); int c_variable; } extern "C" int c_single(double);
+N::S returns(); const N::S returns_const(); N::S& returns_ref(); E returns_enum(); void (*returns_fp())(int); void variadic(int, ...); void many(N::S*, N::S*, N::S*, const char*, const char*);
+unsigned short us(signed char, short, unsigned, long, unsigned long, float, long double, char16_t, char32_t, char8_t, decltype(nullptr));
+
+==== members
+class Widget {
+public:
+    Widget(int); Widget(const Widget&); virtual ~Widget();
+    virtual int Paint(const Widget* parent, bool force) const;
+    static Widget* Create(const char* name, unsigned flags);
+    Widget& operator=(const Widget&); bool operator<(const Widget&) const; int operator[](int) const; int operator()(int, int);
+    Widget* operator->(); Widget& operator++(); Widget operator++(int); bool operator!() const; void operator delete(void*);
+    struct Slot { int index; Slot* Next(Slot*) const; };
+protected:
+    virtual void Tick(float dt); static int Count; void Helper(Slot&, const Slot&, Slot*, Slot*);
+private:
+    int Private(long long, unsigned long long) volatile; static const char* Name; void Final() const volatile;
+};
+namespace Outer { namespace Inner { struct Deep { void f(Deep, Deep*, Outer::Inner::Deep&); }; Deep make(Deep); } inline namespace V1 { int versioned(double); } }
+bool operator==(const Widget&, const Widget&); Widget operator+(Widget, int); void* operator new(unsigned long long, int);
+
+==== parameters_as_declared
+typedef unsigned long long size_t_; struct Flag { int v; };
+size_t_ append(size_t_ value, const unsigned char* const first, const size_t_ count);
+int copy_s(void* const destination, size_t_ const destination_size, void const* const source, size_t_ const source_size);
+bool test(const Flag* const flag); bool test(const volatile Flag* const flag); void clear(Flag* const, Flag* volatile, Flag* const volatile, Flag*);
+void by_value(const int, const Flag, const double, int, Flag, double);
+extern "C" { static inline wchar_t* legacy(wchar_t* const text, const wchar_t* const delimiters) { return text; } int plain_c(int); }
+extern "C++" { int back_to_cpp(int); }

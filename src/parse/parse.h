@@ -239,6 +239,8 @@ enum : u8 {
     kScopeDependentBase = 1 << 0,  // a class with a base that depends on template parameters
     kScopeTemplated = 1 << 1,      // inside a template: names may be dependent
     kScopeComplete = 1 << 2,
+    // A class's scope: the access its next member is declared with, a kDeclAccess value << 2.
+    kScopeAccessMask = 3 << 6,
 };
 
 // Scope::reserved of a lambda's parameter scope.
@@ -342,6 +344,15 @@ enum : u32 {
     kSyntaxDeleted = 1 << 5,   // "= delete"
 };
 
+// Decl::reserved of a Function, FunctionTemplate, Var or Field, in its high bits: the access it
+// is declared with in its class (0 outside a class), and whether it is declared with C linkage.
+// The low bits are parse_dump's notes.
+inline constexpr u8 kDeclPrivate = 1 << 4;
+inline constexpr u8 kDeclProtected = 2 << 4;
+inline constexpr u8 kDeclPublic = 3 << 4;
+inline constexpr u8 kDeclAccessMask = 3 << 4;
+inline constexpr u8 kDeclCLinkage = 1 << 6;
+
 // Decl::reserved of a Class: an unnamed struct or union that is a member object of the class
 // it is written in ("union { int a; float b; };").
 inline constexpr u8 kClassAnonymousMember = 1;
@@ -400,6 +411,7 @@ struct Parser {
     ChildList* orphans; // if set, new declarations are collected here instead (a declarator's parameters)
     ChildList* late_tags;  // if set, where "class X" in a type declares X (inside a base clause)
     u32 tentative;      // > 0: looking ahead; nothing is declared and errors only fail the attempt
+    u32 c_linkage;      // > 0: inside extern "C"
     u32 class_depth;    // classes being defined around the current token
     u32 template_depth; // template parameter lists around the current token
     u32 no_greater;     // > 0: a top-level '>' ends the expression (inside template arguments)

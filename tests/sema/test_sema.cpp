@@ -38,6 +38,9 @@ struct TypeCase {
 
 #include "sema_type_cases.inc"
 
+// The same shape: `expected` is sema_dump_mangled's lines, checked against clang's names when generated.
+#include "sema_mangle_cases.inc"
+
 #ifdef _WIN32
 const char kRoot[] = "C:\\uct";
 #else
@@ -250,6 +253,22 @@ TEST(sema_layouts_match_clang_on_every_case) {
             fail(__FILE__, __LINE__, c.name);
             fail(__FILE__, __LINE__, c.expected);
             fail(__FILE__, __LINE__, actual.data);
+        }
+    }
+    fixture_end(&f);
+}
+
+TEST(sema_mangled_names_match_clang_on_every_case) {
+    Fixture f = {};
+    fixture_begin(&f);
+    for (const TypeCase& c : kMangleCases) {
+        bool ok = analyse(&f, c.text);
+        arena_reset(&f.out_arena);
+        Str actual = sema_dump_mangled(&f.sema, &f.out_arena);
+        if (!ok || !str_eq(actual, to_str(c.expected))) {
+            fail(__FILE__, __LINE__, c.name);
+            fail(__FILE__, __LINE__, c.expected);
+            fail(__FILE__, __LINE__, push_str(&f.arena, actual).data);
         }
     }
     fixture_end(&f);

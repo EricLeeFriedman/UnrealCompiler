@@ -408,6 +408,14 @@ void sema_print_type(Sema* s, QualType t, Arena* out);
 // "*** Not laid out <reason> <name>". The records of template specializations follow the others.
 Str sema_dump_layouts(Sema* s, Arena* arena);
 
+// The name declaration `decl` (a function or a variable) has in an object file, the Microsoft
+// way, written to `out`. False, with nothing written, for what is not mangled yet: see
+// sema_mangle.cpp.
+bool sema_mangle(Sema* s, u32 decl, Arena* out);
+// A line with sema_mangle's name for each function and variable of a namespace or a class that
+// it can name. For checking against clang's names.
+Str sema_dump_mangled(Sema* s, Arena* arena);
+
 // Writes parse_dump_bodies' line for each function body, with each expression's word followed
 // by "@" and the expression's type (spaces as "~", "#L" after an lvalue's and "#X" after an
 // xvalue's), or, where the type is not known, by "@?" and a word for the innermost operand that

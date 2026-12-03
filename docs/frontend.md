@@ -904,6 +904,48 @@ bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
 
+### Mangled names
+
+`sema_mangle.cpp` writes the name a function or a variable has in an object file, the Microsoft
+way, as cl.exe and clang-cl do: `?f@S@N@@QEBAHH@Z` for `int N::S::f(int) const`. It is the
+first thing code generation needs, and it is checked on its own.
+
+A name is `?`, the entity's own name (an operator's code for an operator function, `?0` and
+`?1` for a constructor and a destructor), the names of what it is inside from the innermost
+out, `@`, and then what it is. For a function: `Y` for one that is not a member, or a letter
+for a member's access and whether it is static or virtual, then for a non-static member `E`
+and the qualifiers of `this`; the calling convention; the return type (a class or an enum
+returned by value with its qualifiers before it, `?A`); and the parameter types, `X` if there
+are none, `Z` after an ellipsis. For a variable: `3`, or its access if it is a static member,
+its type, and after a pointer or a reference `E` and the qualifiers of what it points to. A
+name or a parameter type written before is written again as one digit, its place among the
+first ten.
+
+Three things the first run on real headers taught, each now a unit case:
+
+- A parameter that is a pointer keeps the qualifiers it is declared with (`T* const p` is
+  `QEA`, not `PEA`), though they are no part of the function's type. They are read from the
+  parameter's declaration.
+- An earlier parameter type is named by its place only if it is the same type as declared:
+  `size_t` and `const size_t` are two, though both are written `_K`.
+- A function declared `static` inside `extern "C"` is mangled: C linkage is for names other
+  translation units can see.
+
+The parser records what this needs and did not keep: the access each member is declared with
+(`kDeclPrivate`, `kDeclProtected`, `kDeclPublic` in `Decl::reserved`) and whether a
+declaration is inside `extern "C"` (`kDeclCLinkage`).
+
+Not mangled yet, and not guessed: anything that is a template's specialization or is inside
+one, array types, member pointers, conversion functions, friends defined in a class, and
+anything in an unnamed namespace or a function. A member function is taken for virtual if it
+says `virtual`, `override` or `final`; one that overrides without saying so is not found.
+
+`tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
+`mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
+name ours writes must be one of clang's. 3 cases, 74 names. On the C and C++ runtime headers
+(`<cmath>`, `<cstring>`, `<atomic>`, `<new>`), 1,281 of the 1,285 names ours writes are
+clang's; the other 4 are destructors, which clang's dump names by another variant.
+
 ### How clang names a specialization
 
 A record's name is how the comparison finds it, so it has to be clang's, and clang's rules are

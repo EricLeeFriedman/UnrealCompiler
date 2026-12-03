@@ -317,6 +317,8 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
 
 // ---- printing (sema_dump.cpp) ---------------------------------------------------------------
 
+// "struct", "class", "union" or "__interface": the key class `def` is declared with.
+const char* sema_class_keyword(Sema* s, u32 def);
 // For SemaOptions::trace: a line saying that class definition `def` in `inst` is not laid out
 // because of `member` (a field, or 0 for a base), and why.
 void trace_not_laid_out(Sema* s, u32 def, u32 inst, u32 member, Why why);

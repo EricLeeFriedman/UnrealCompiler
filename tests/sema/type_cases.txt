@@ -244,3 +244,103 @@ void calls(D d, const D cd, M::T t, O o, const O co, int* ip, short sh, float fl
     -found(t); -found(t, 1); -by_enum(M::e);
     -o.m(1); -o.m(1.5); -co.m(1); -O::s(1); -O::s("x"); -o.s(2);
 }
+
+==== function_templates
+template <class T> struct Box { T value; };
+template <class T> struct Wide : Box<T> {};
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using Type = T; };
+template <bool B> concept Holds = B;
+template <class T> T same(T);
+template <class T> T* address(T&);
+template <class T> const T& constant(const T&);
+template <class T> T pointee(T*);
+template <class T> T read(const T*);
+template <class T> T unbox(const Box<T>&);
+template <class T, class U> U second(T, U);
+template <class T, int N> T element(T (&)[N]);
+template <class To, class From> To convert(From);
+template <class T, class U = long> U with_default(T);
+template <class T> typename EnableIf<sizeof(T) == 4, char>::Type only_four(T);
+template <class T> typename EnableIf<sizeof(T) != 4, short>::Type only_four(T);
+template <class T> requires (sizeof(T) == 1) && Holds<true> bool small(T);
+template <class T> requires (sizeof(T) > 1) && Holds<true> long small(T);
+template <class T> T&& forward_like(T&&);
+int plain_or_template(int);
+template <class T> long plain_or_template(T);
+template <class T> bool operator==(const Box<T>&, const Box<T>&);
+template <class T> Box<T> operator+(const Box<T>&, T);
+struct Maker { template <class T> T make(); template <class T> T* pointer(T&); };
+void templates(int i, double d, const char* text, Box<int> box, Wide<short> wide, int numbers[], Maker maker) {
+    int array[3];
+    const int ci = 0;
+    -same(i); -same(d); *same(text); -same('c'); *address(i); *address(d); -constant(i); -constant(1.5); -pointee(text); -pointee(&i);
+    -read(&i); -read(text); -unbox(box); -unbox(wide); -second(i, d); -second(d, 'c'); -element(array); -convert<long>(i); -convert<char, int>(d);
+    -with_default(i); -with_default<int, short>(i); -only_four(i); -only_four(d); !small('c'); -small(i);
+    -forward_like(i); -forward_like(1); -forward_like(ci); -plain_or_template(i); -plain_or_template(d); -plain_or_template('c');
+    box == box; (box + 1).value; -pointee(numbers); *address(ci);
+}
+
+==== lambdas
+struct Item { int value; };
+int global_count;
+struct Owner {
+    int field;
+    void method(int param, Item item, const Item constant, int* pointer) {
+        int local = 1;
+        static int kept = 2;
+        const int fixed = 3;
+        int& reference = local;
+        int array[4];
+        [=] { local + 1; param + 1; item.value; -local; *pointer; reference + 1; array[1]; kept = 4; fixed + 1; field + 1; global_count = 1; &local; };
+        [&] { local = 2; param + 1; item.value = 3; &local; reference = 4; array[1] = 5; field = 6; constant.value; };
+        [=]() mutable { local = 2; item.value = 3; &local; array[1] = 5; };
+        [local, &param] { local + param; &local; &param; param = 1; };
+        [&, local] { local + param; &local; &param; item.value = 1; };
+        [copy = local, &alias = local, sum = local + 1.5, text = "abc"] { copy + 1; alias = 2; sum + 1; *text; &copy; &alias; };
+        [copy = item]() mutable { copy.value = 1; &copy; };
+        [](int a, double b, Item* c) { a + b; c->value = a; &a; };
+        [=] { [=] { local + 1; &local; }; [&] { &local; &param; }; };
+        [&] { [=] { &local; item.value; }; [&] { local = 1; }; };
+        [=](int local) { local = 5; &local; };
+        auto inner = [&] { return local; };
+        [=] { int own = local; own = 2; &own; };
+    }
+};
+
+==== resolved_calls
+namespace std {
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct Str { Str(const wchar_t*); };
+template <class T, std::enable_if_t<__is_scalar(T)>* = nullptr> unsigned hash(T);
+struct Key {
+    unsigned value;
+    friend unsigned hash(const Key& key) { return hash(key.value); }
+};
+struct Handle { Handle(const Key&); };
+unsigned hash(Handle);
+struct Reader {
+    void fail(const Str&);
+    template <class T> void fail(const T&);
+    template <class T, int N> void note(const T (&)[N]);
+    void note(const Str&);
+    int at(int) const;
+    int& at(int);
+    void both() { at(1); fail(L"x"); }
+    void both() const { at(1); }
+};
+template <class T> struct View { template <class C> View(const C&); };
+struct Arr {};
+void weights(View<int>, int);
+template <class C> void weights(const C&, int);
+float two(int);
+float two(float);
+void variadic(const char*, ...);
+void by_value(const int, int* const, Key);
+void resolved(Key k, Reader r, const Reader cr, Arr a, int i, short s, int* p) {
+    hash(k); hash(i); hash(p); r.fail(L"abc"); r.fail(Str(L"x")); r.note(L"abc"); weights(a, 1);
+    two(1); two(1.5f); two(s); variadic("a", 1, 2.0); by_value(i, p, k); r.at(i); cr.at(s);
+}

@@ -405,11 +405,13 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
     stack.init(out->scratch);
     stack.push(root);
     u32 kids[4] = {};
-    u32 lambdas = 0;  // lambda bodies the current node is inside
+    enum : u32 { kMaxLambdas = 8 };
+    u32 lambdas[kMaxLambdas] = {};  // the lambdas whose bodies the current node is inside
+    u32 lambda_count = 0;           // may be more than are kept
     while (stack.count != 0) {
         u32 id = stack.pop();
         if (id == kLambdaEnd) {
-            --lambdas;
+            --lambda_count;
             continue;
         }
         const Node& n = p->nodes.data[id];
@@ -440,9 +442,9 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
                 break;
             default: break;
         }
-        if (annotator.annotate != nullptr && is_expression_word(n.kind)) {
+        if (annotator.annotate != nullptr && (is_expression_word(n.kind) || n.kind == NodeKind::Call)) {
             Temp note = temp_begin(out->scratch);
-            put(out, annotator.annotate(annotator.context, id, lambdas == 0 ? annotator.function : 0, out->scratch));
+            put(out, annotator.annotate(annotator.context, id, annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
             temp_end(note);
         }
         switch (n.kind) {
@@ -492,7 +494,8 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
             case NodeKind::Lambda:
                 // Only the body.
                 if (n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
-                    ++lambdas;
+                    if (lambda_count < kMaxLambdas) lambdas[lambda_count] = id;
+                    ++lambda_count;
                     stack.push(kLambdaEnd);
                     stack.push(n.last);
                 }

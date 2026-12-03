@@ -469,6 +469,8 @@ struct Set {
     Sema* s;
     Array<Candidate> list;
     u32 declared;      // how many declarations were looked at, whether or not they can take the arguments
+    const TArg* written;  // the template arguments the call writes, "f<int>(x)"
+    u32 written_count;
     bool overflow;     // more candidates than are looked at: nothing is decided
 };
 
@@ -554,9 +556,43 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         return;
     }
     c.decl = fn;
-    QualType type = c.is_template ? decl_type_written(s, fn) : expr_decl_type(s, fn, inst);
+    bool deduced = false;
+    if (c.is_template) {
+        // First what is cheap to see: a parameter that could not take its argument whatever
+        // the template's arguments are.
+        QualType written_type = decl_type_written(s, fn);
+        const Type wt = written_type != 0 ? type_of(s, type_of(s, written_type).canonical) : Type{};
+        for (u32 i = 0; wt.kind == TypeKind::Function && i < argc && i < wt.c; ++i) {
+            if (template_param_rejects(s, s->type_lists.data[wt.b + i], args[i])) return;
+        }
+        // With its arguments deduced from the call, a template is a function like any other.
+        // Remembered by the template and the arguments' types: the same calls come again and
+        // again (every operator== template for each comparison), and each deduction makes an
+        // instance. The key is a 64-bit hash of them.
+        u32 made = 0;
+        int r = 0;
+        u64 key = hash_u64((u64{decl} << 32) | inst);
+        for (u32 i = 0; i < argc; ++i) key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}));
+        const u64* known = set->written_count == 0 ? s->deductions.find(key) : nullptr;
+        if (known != nullptr) {
+            r = static_cast<int>(*known & 3) - 1;
+            made = static_cast<u32>(*known >> 2);
+        } else {
+            r = deduce_call(s, decl, inst, set->written, set->written_count, args, argc, &made);
+            if (set->written_count == 0) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
+        }
+        if (r == 0) return;
+        if (r == 1) {
+            inst = made;
+            c.inst = made;
+            deduced = true;
+        }
+    } else if (set->written_count != 0) {
+        return;  // "f<int>(x)" is not a function that is not a template
+    }
+    QualType type = c.is_template && !deduced ? decl_type_written(s, fn) : expr_decl_type(s, fn, inst);
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
-    if (ft.kind != TypeKind::Function || (!c.is_template && is_unresolved(s, type))) {
+    if (ft.kind != TypeKind::Function || ((!c.is_template || deduced) && is_unresolved(s, type))) {
         set->list.push(c);
         return;
     }
@@ -595,12 +631,12 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         c.conv[c.conv_count++] = conv_of(Rank::Exact);  // a static member: the object does not matter
         c.conv[0].perfect = true;
     }
-    bool maybe = c.is_template;
+    bool maybe = c.is_template && !deduced;
     for (u32 i = 0; i < argc; ++i) {
         Conv conv = conv_of(Rank::Ellipsis);
         if (i < ft.c) {
             QualType param = s->type_lists.data[ft.b + i];
-            if (c.is_template) {
+            if (c.is_template && !deduced) {
                 if (template_param_rejects(s, param, args[i])) {
                     return;
                 }
@@ -864,6 +900,10 @@ int compare_candidates(const Candidate& a, const Candidate& b) {
     }
     if (a_better != b_better) return a_better ? -1 : 1;
     if (a_better) return 0;
+    // A function that is not a template before one that is. Which of two templates is the more
+    // specialized is not worked out: neither wins.
+    if (a.is_template != b.is_template) return a.is_template ? 1 : -1;
+    if (a.is_template) return 0;
     if (a.reversed != b.reversed) return a.reversed ? 1 : -1;  // the operator as written, before the rewritten one
     return 0;
 }
@@ -963,7 +1003,8 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     return out;
 }
 
-OverloadResult resolve_call(Sema* s, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc, bool with_adl) {
+OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc,
+                            bool unqualified, const TArg* written, u32 written_count) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     for (u32 i = 0; i < argc; ++i) {
@@ -975,20 +1016,18 @@ OverloadResult resolve_call(Sema* s, u32 first, u32 name, u32 inst, const Expr* 
     Set set = {};
     set.s = s;
     set.list.init(&s->scratch, 32);
-    add_scope_candidates(&set, first, inst, object, args, argc, false, true, nullptr, 0);
-    if (with_adl) {
-        // The functions of that name in the arguments' namespaces, other than the scope the
-        // name was found in. (Unqualified lookup stopped at that scope: `first` is its latest.)
-        Associated assoc = {};
-        for (u32 i = 0; i < argc; ++i) associate_type(s, &assoc, args[i].type, 0);
-        if (assoc.unknown) set.overflow = true;
-        u32 own = first != 0 ? p->decls.data[first].scope : 0;
-        for (u32 i = 0; i < assoc.scope_count; ++i) {
-            if (assoc.scopes[i] == own) continue;
-            const u32* found = p->names.find((u64{assoc.scopes[i]} << 32) | name);
-            if (found == nullptr || *found == 0) continue;
-            add_scope_candidates(&set, *found, 0, nullptr, args, argc, false, false, assoc.defs, assoc.class_count);
-        }
+    set.written = written;
+    set.written_count = written_count;
+    if (unqualified) {
+        // The name is looked up again from the function the call is in: the parser's lookup
+        // takes a function declared only as a friend for visible, which it is not, and stops
+        // at it. Then the arguments' namespaces.
+        add_nonmember_candidates(&set, function, name, args, argc, false);
+    } else {
+        // A member, or a qualified name: the declarations where lookup found it. A friend
+        // declared in a namespace is not found by a qualified name.
+        bool is_member = first != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Class;
+        add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
     }
     out = choose(&set);
     temp_end(temp);

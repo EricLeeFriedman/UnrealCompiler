@@ -927,6 +927,222 @@ QualType builtin_template(Sema* s, u32 tmpl, const TArg* args, u32 count, u32 to
 
 }  // namespace
 
+// ---- deducing a function template's arguments from a call ------------------------------------
+
+namespace {
+
+// One parameter type of the function against one argument of the call. What the language
+// allows beyond an exact match is tried in turn: a reference or a pointer to a more qualified
+// type than the argument's, and a specialization "TFoo<T>" for an argument derived from one.
+bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
+    Sema* s = d->s;
+    QualType pattern = canonical(s, param);
+    QualType from = canonical(s, arg.type);
+    const Type pt = type_of(s, pattern);
+    bool is_ref = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
+    if (is_ref) {
+        pattern = canonical(s, pt.a);
+        const Type inner = type_of(s, pattern);
+        // "T&&" with T the template's own: an lvalue argument makes T a reference to it.
+        bool forwarding = pt.kind == TypeKind::RValueRef && inner.kind == TypeKind::Param && qt_quals(pattern) == 0 && slot_of(d, inner.a) >= 0;
+        if (forwarding && arg.category == kLvalue) from = type_reference(s, from, false);
+        // A reference to a more qualified type binds too.
+        if (!forwarding) from |= qt_quals(pattern);
+    } else {
+        // By value: an array or a function is a pointer, and qualifiers do not count.
+        const Type ft = type_of(s, from);
+        if (ft.kind == TypeKind::Array) from = type_pointer(s, ft.a);
+        if (ft.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
+        from &= ~kQualMask;
+        pattern &= ~kQualMask;
+    }
+    TArg saved[kMaxParams];  // plain-data-ok: copied from the slots on the next line
+    std::memcpy(static_cast<void*>(saved), d->slots, sizeof(saved));
+    if (deduce_type(d, pattern, from, 0)) return true;
+    std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+    const Type ppt = type_of(s, pattern);
+    const Type fpt = type_of(s, from);
+    if (ppt.kind == TypeKind::Pointer && fpt.kind == TypeKind::Pointer) {
+        // "const T*" from "int*".
+        QualType pointee = canonical(s, fpt.a) | qt_quals(canonical(s, ppt.a));
+        if (deduce_type(d, pattern, type_pointer(s, pointee) | qt_quals(from), 0)) return true;
+        std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+    }
+    if (ppt.kind == TypeKind::Record && fpt.kind == TypeKind::Record) {
+        // A base of the argument's class that is a specialization of the parameter's template.
+        Entity stack[64] = {};
+        u32 count = 0;
+        stack[count++] = Entity{fpt.a, fpt.d};
+        for (u32 next = 0; next < count; ++next) {
+            u32 def = 0;
+            u32 env = 0;
+            Why why = Why::None;
+            if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) continue;
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+            for (u32 i = 0; i < base_count; ++i) {
+                if (bases[i].decl == ppt.a) {
+                    if (deduce_type(d, pattern, type_record(s, bases[i].decl, bases[i].inst) | qt_quals(from), 0)) return true;
+                    std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+                }
+                if (count < 64) stack[count++] = Entity{bases[i].decl, bases[i].inst};
+            }
+        }
+    }
+    return false;
+}
+
+// The "requires" token of a clause after the declarator of function `fn`, or 0.
+u32 trailing_requires(const Sema* s, u32 fn) {
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr) return 0;
+    for (u32 tok = sx->decl_end, steps = 0; tok < s->p->toks.count && steps < 16; ++tok, ++steps) {
+        const PpToken& t = tok_at(s, tok);
+        if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::Equal || t.kind == Tok::Colon) return 0;
+        if (kw_of(t) == Kw::requires_) return tok;
+    }
+    return 0;
+}
+
+// The "requires" token of a clause between "template <...>" and the declaration of `decl`, or 0.
+u32 leading_requires(const Sema* s, u32 decl) {
+    u32 tok = s->p->decls.data[decl].tok;
+    for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
+        --tok;
+        const PpToken& t = tok_at(s, tok);
+        if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::RBrace) return 0;
+        Kw k = kw_of(t);
+        if (k == Kw::requires_) return tok;
+        if (k == Kw::template_) return 0;
+    }
+    return 0;
+}
+
+// Whether the requires-clause at `tok` holds in `env`: 1, 0, or -1 if it is not evaluated (a
+// requires-expression, a concept this does not follow). 1 if there is no clause.
+int clause_holds(Sema* s, u32 tok, Env env) {
+    if (tok == 0) return 1;
+    const u32* node = s->p->requires_clauses.find(tok);
+    if (node == nullptr || *node == 0) return -1;
+    Value v = {};
+    Why why = Why::None;
+    if (!eval_node(s, *node, env, &v, &why)) return why == Why::Substitution ? 0 : -1;
+    return v.bits != 0 ? 1 : 0;
+}
+
+// A type parameter written with a concept, "template <std::integral T>": the constraint is not
+// evaluated.
+bool is_constrained_param(const Sema* s, u32 param) {
+    const Decl& d = s->p->decls.data[param];
+    if (d.kind != DeclKind::TemplateTypeParam) return false;
+    u32 tok = d.tok;
+    if (d.name != 0 && tok > 0) --tok;
+    if (tok > 0 && tok_is(s, tok, Tok::Ellipsis)) --tok;
+    Kw k = kw_at(s, tok);
+    return k != Kw::class_ && k != Kw::typename_;
+}
+
+}  // namespace
+
+int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
+    const Parser* p = s->p;
+    u32 fn = p->decls.data[tmpl].target;
+    if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return -1;
+    Deduction d = {};
+    deduction_begin(s, &d, tmpl);
+    if (d.count == 0 || d.count >= kMaxParams || written_count > d.count) return -1;
+    for (u32 i = 0; i < d.count; ++i) {
+        if (p->decls.data[d.params[i]].flags & kDeclPack) return -1;  // a parameter pack
+        if (is_constrained_param(s, d.params[i])) return -1;
+    }
+    for (u32 i = 0; i < written_count; ++i) {
+        if (written[i].kind != ArgKind::Type && written[i].kind != ArgKind::Value && written[i].kind != ArgKind::Template) return -1;
+        d.slots[i] = written[i];
+    }
+    // The function's type with the template's own parameters still in it. For a member of a
+    // class template's instance, the instance's arguments are in place.
+    QualType type = 0;
+    if (parent == 0) {
+        type = decl_type_written(s, fn);
+    } else {
+        u64 key = (u64{tmpl} << 32) | parent;
+        const u32* known = s->deduction_insts.find(key);
+        u32 open = known != nullptr ? *known : temp_inst(s, tmpl, parent, nullptr, 0);
+        if (known == nullptr) s->deduction_insts.put(key, open);
+        type = decl_type(s, fn, open);
+    }
+    const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
+    if (ft.kind != TypeKind::Function) return -1;
+    u32 declared = 0;
+    u32 needed = 0;
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& pd = p->decls.data[c];
+        if (pd.kind != DeclKind::Param) continue;
+        const Scope& ps = p->scopes.data[pd.scope];
+        if (ps.kind != ScopeKind::Function || ps.owner != fn) continue;
+        if (pd.flags & kDeclPack) return -1;
+        ++declared;
+        if (pd.init == 0) needed = declared;
+    }
+    if (declared != ft.c) return -1;
+    if (argc < needed || (argc > declared && !(ft.flags & kTypeVariadic))) return 0;
+    for (u32 i = 0; i < argc && i < ft.c; ++i) {
+        QualType param = s->type_lists.data[ft.b + i];
+        if (!is_unresolved(s, param)) continue;
+        if (args[i].type == 0) return -1;
+        if (deduce_from_argument(&d, param, args[i])) continue;
+        // Not matched. A parameter whose template arguments are all written takes no part in
+        // deduction: the argument is converted to it, which is checked once the function's type
+        // is made. Otherwise the match may fail by a rule not followed here, so the template
+        // is not ruled out.
+        if (written_count == 0) return -1;
+    }
+    // A parameter nothing was deduced for takes its default argument; one that has none
+    // cannot be deduced, and the template does not take the call.
+    for (u32 i = 0; i < d.count; ++i) {
+        if (d.slots[i].kind != ArgKind::None) continue;
+        u32 param = d.params[i];
+        const Decl& pd = p->decls.data[param];
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        u32 temp = temp_inst(s, tmpl, parent, d.slots, i);
+        Env env = {temp, param};
+        if (pd.kind == DeclKind::TemplateTypeParam) {
+            if (sx == nullptr || sx->spec_first == 0) return 0;
+            QualType def = read_type_id(s, sx->spec_first, sx->spec_end, env);
+            if (def == 0) return -1;
+            if (is_unresolved(s, def)) return unresolved_why(s, def) == Why::Substitution ? 0 : -1;
+            d.slots[i] = type_arg(canonical(s, def));
+        } else if (pd.kind == DeclKind::TemplateValueParam) {
+            if (pd.init == 0) return 0;
+            // Its type first: "std::enable_if_t<C, int> = 0" takes the template away if C is false.
+            QualType value_type = decl_type(s, param, temp);
+            if (value_type == 0) return -1;
+            if (is_unresolved(s, value_type)) return unresolved_why(s, value_type) == Why::Substitution ? 0 : -1;
+            Value v = {};
+            Why w = Why::None;
+            if (!eval_node(s, pd.init, env, &v, &w)) return w == Why::Substitution ? 0 : -1;
+            TArg value = {};
+            value.kind = ArgKind::Value;
+            value.type = canonical(s, value_type);
+            value.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            d.slots[i] = value;
+        } else {
+            return -1;
+        }
+    }
+    u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
+    // Its constraints, with the arguments in place.
+    int holds = clause_holds(s, leading_requires(s, fn), Env{inst, fn});
+    if (holds == 1) holds = clause_holds(s, trailing_requires(s, fn), Env{inst, fn});
+    if (holds != 1) return holds;
+    QualType made = decl_type(s, fn, inst);
+    if (made == 0) return -1;
+    if (is_unresolved(s, made)) return unresolved_why(s, made) == Why::Substitution ? 0 : -1;
+    *inst_out = inst;
+    return 1;
+}
+
 // ---- the tables -----------------------------------------------------------------------------
 
 u32 template_key(Sema* s, u32 decl) {

@@ -120,6 +120,13 @@ u32 specialization_inst(Sema* s, u32 class_decl);
 // An instance for reading a function template's body with the template arguments a call
 // writes: its parameters after those have no argument. Not shared: one is made for each call.
 u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count);
+// The arguments of function template `tmpl` (a member of instance `parent`, or 0) for a call
+// with these arguments, after any that are written: 1 with *inst an instance for reading the
+// function's declaration with them, 0 if the template cannot take the call (too few or too
+// many arguments, a parameter that cannot be deduced, a substitution failure), -1 if that is
+// not decided here.
+struct Expr;
+int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst);
 // The value of a variable template's specialization.
 struct Value;
 bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, Value* out, Why* why);
@@ -227,10 +234,14 @@ UC_ASSERT_PLAIN_DATA(OverloadResult);
 // members, found from function `function` and through the operands' namespaces. With
 // `with_reversed`, also with the two operands swapped, as C++20 tries operator==.
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
-// The function a call of `name` means, among the declarations of that name from `first` in its
-// scope (0 if lookup found none) and, `with_adl`, those in the arguments' namespaces. `object`
-// is what a member function is called on, or null.
-OverloadResult resolve_call(Sema* s, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc, bool with_adl);
+// The function a call of `name` means. `unqualified`: among the functions of that name that
+// unqualified lookup finds from function `function` and those in the arguments' namespaces.
+// Otherwise among the declarations of the name from `first` in its scope: a class's members, or
+// what a qualified name names. `object` is what a member function is called on, or null.
+// `written` are the template arguments the call gives the name, "f<int>(x)": only templates are
+// then meant.
+OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc,
+                            bool unqualified, const TArg* written, u32 written_count);
 // What a class object is where a built-in operator needs a number, an enum or a pointer: the
 // result of its conversion function to one. 1 with *out if the class and its bases have exactly
 // one such type to convert to (`explicit_too` counts explicit ones, as a condition does), 0 if

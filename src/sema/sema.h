@@ -338,9 +338,14 @@ struct Sema {
     Array<u32> key_of;            // by declaration: a template's key declaration, once asked for
     Array<u32> link;              // by declaration: the next declaration, or specialization, of the same template
     Array<u32> param_pos;         // by template parameter: its index in its list + 1, | (depth + 1) << 16 once known
+    HashMap<u32, u64> callees;    // a Call node to the function it was resolved to: instance << 32 | declaration
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
+    HashMap<u64, u64> deductions;       // a hash of a function template and a call's argument types to what
+                                        //   deduce_call made of them: instance << 2 | its result + 1
+    HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an
+                                        //   instance with none of the template's own arguments (deduce_call)
     HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance
     HashMap<u32, u32> inst_specs; // an instance to the explicit specialization that declares it, or 0
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count

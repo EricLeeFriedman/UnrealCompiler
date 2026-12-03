@@ -658,9 +658,13 @@ void put_written(Sema* s, Buf* out, u32 first, u32 end, u32 inst, u32 depth) {
         bool word = tok.kind == Tok::Identifier || tok.kind == Tok::Number;
         if (space && word) put(out, " ");
         if (tok.kind == Tok::Star || tok.kind == Tok::Amp || tok.kind == Tok::AmpAmp) put(out, " ");
-        Temp temp = temp_begin(&s->scratch);
-        put(out, pp_spelling(s->p->pp, &s->scratch, tok));
-        temp_end(temp);
+        if (kw_of(tok) == Kw::bool_) {
+            put(out, "_Bool");  // a type's name here, which clang's layout dump spells the C way
+        } else {
+            Temp temp = temp_begin(&s->scratch);
+            put(out, pp_spelling(s->p->pp, &s->scratch, tok));
+            temp_end(temp);
+        }
         space = word;
         ++t;
     }

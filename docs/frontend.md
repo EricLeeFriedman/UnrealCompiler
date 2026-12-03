@@ -290,7 +290,7 @@ creation switched off parsed the 72 compiles in the same time, within the run-to
 
 - **No types.** Overloads are not told apart, nothing is instantiated, and no semantic error
   is reported: the parser accepts programs clang rejects.
-- **Not in the tree yet**: the inside of a requires-expression, of an MSVC `__asm { }` block
+- **Not in the tree yet**: the inside of an MSVC `__asm { }` block
   and of `__if_exists`, and expressions inside a type (an array bound in a cast's type, a
   template argument). They are parsed and checked for syntax, but no nodes are kept.
 - **Guesses** (above) are right on everything in the 72 compiles, but they are guesses.
@@ -390,6 +390,15 @@ A call of a constexpr function is evaluated if the function's body is made of re
 local constants of integer type, and there is exactly one function of that name that takes
 that many integer arguments (overload resolution proper needs the arguments' types). That is
 enough for `FMath::Max<uint64>(16, alignof(T))`; a loop, an array or an object is not followed.
+
+A requires-expression is evaluated requirement by requirement, as far as each can be judged:
+`typename T::X;` holds if the type can be named; `requires C;` if the constant is true;
+`T::member;` if the class has the member, and `{ T::member } -> Concept<A>;` if it does and
+`Concept<decltype((T::member)), A>` holds. An expression of any other shape is not judged: the
+whole is then true only if nothing else is, false if another requirement is known not to hold,
+and otherwise not known. A concept is its constraint-expression with the arguments in place.
+This is what `TOptional` needs to choose its layout: whether its type declares
+`bHasIntrusiveUnsetOptionalState`.
 
 The compiler's type traits (`sema_traits.cpp`): the ones that ask what kind of type something
 is are answered from the type; `__is_base_of`, `__is_empty`, `__is_polymorphic`, `__is_final`
@@ -579,12 +588,12 @@ Results on the MainGear desktop, clang 20.1.8, 2026-12-03:
 | Records clang laid out, in the 72 compiles | Not specializations | Template specializations |
 |---|---|---|
 | All (lambdas' closure classes, 99,239, left out) | 373,231 | 2,991,256 |
-| Laid out by us, identical to clang's | 320,479 | 389,536 |
-| Laid out by us, the same but for how a field's type is spelled | 32 | 121 |
+| Laid out by us, identical to clang's | 324,232 | 407,921 |
+| Laid out by us, the same but for how a field's type is spelled | 35 | 121 |
 | Laid out by us, different layout | 0 | 0 |
-| Named by us and not laid out | 52,720 | 14,960 |
-| Not instantiated by us | 0 | 2,586,639 |
-| Laid out by us and not by clang | 0 | 150 |
+| Named by us and not laid out | 48,964 | 12,973 |
+| Not instantiated by us | 0 | 2,570,241 |
+| Laid out by us and not by clang | 0 | 159 |
 
 Before class templates, 207,638 of the first column were laid out: most of the 112,841 more
 have a field or base that is a specialization.
@@ -602,17 +611,20 @@ Why records are not laid out, both columns together:
 | Reason | Records | What it needs |
 |---|---|---|
 | A class inside a function template (clang lays one out for each instantiation) | 37,205 | function templates |
-| A requires-expression (`TOptional` asks whether its type has an unset state) | 13,609 | concepts |
-| A constant that needs overload resolution over function templates (`TModels`, which `TSet` and `TMap` ask through `THasTypeLayout`) | 12,826 | expressions with types, overloads |
-| A constexpr function with a loop, an array or an object (`TVariant` takes the largest of its types' sizes that way) | 3,960 | constexpr evaluation |
+| A constant that needs overload resolution over function templates (`TModels`, which `TSet` and `TMap` ask through `THasTypeLayout`) | 13,167 | the expression typer in constant evaluation |
+| A requires-expression that asks more than whether a member exists | 7,507 | whether an expression is valid |
+| A constexpr function with a loop, an array or an object (`TVariant` takes the largest of its types' sizes that way) | 3,978 | constexpr evaluation |
 | Others (a class that is only declared, decltype) | 80 | |
 
-The 150 that only we lay out are records clang names another way: 120 are unnamed unions
+Requires-expressions of the kind `TOptional` uses, which ask whether a type has a member or a
+member type, are evaluated (below); that laid out 22,138 more records than before.
+
+The 159 that only we lay out are records clang names another way: 120 are unnamed unions
 written by a macro, which clang names by the line the macro is used on and we by the line in
 the macro's definition, and 30 are `TDelegate<void (bool)>`, which clang prints with its default
 second argument in one translation unit.
 
-`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 22 small translation units
+`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 23 small translation units
 covering each rule above (7 of them templates: instances, specializations, constants, packs,
 members and bases, traits, constexpr calls), `tools/sema/gen_unit_cases.py` asks clang for their
 layouts, and the test requires the same text from us. Hand-written tests cover the reasons a
@@ -777,10 +789,10 @@ clang does and ours leaves out, so the two numbers say little yet.
 
 - **Where templates are instantiated.** Only where a layout or a constant needs one (above).
   Instantiating a class does not instantiate its members' declarations.
-- **Expression SFINAE and requires-expressions** are not evaluated: a constant or a
-  specialization that depends on one is not known. Neither is a requires-clause on a partial
-  specialization, which leaves the specializations of that template that it could match
-  without a definition.
+- **Expression SFINAE** is not evaluated, and a **requires-expression** only where it asks
+  whether a type has a member or a member type: a constant or a specialization that depends on
+  more is not known. Neither is a requires-clause on a partial specialization, which leaves the
+  specializations of that template that it could match without a definition.
 - **Type traits** that need overload resolution (`__is_constructible` and `__is_convertible_to`
   of classes with constructors or conversion functions, `__is_assignable` of classes) are not
   answered.

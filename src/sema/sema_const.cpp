@@ -437,6 +437,145 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
 
 // An id-expression: an enumerator, a constant variable, a template value parameter, or a
 // variable template's specialization.
+// The value of concept `decl` for the arguments. A concept with a parameter pack, or with
+// other than one argument for each parameter, is not followed.
+bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 init = p->decls.data[decl].init;
+    if (init == 0) return fail(e, Why::Constraint);
+    u32 params[64];  // plain-data-ok: template_params fills `count`
+    u32 count = template_params(s, decl, params, 64);
+    if (count != arg_count) return fail(e, Why::Constraint);
+    for (u32 i = 0; i < count; ++i) {
+        if (p->decls.data[params[i]].flags & kDeclPack) return fail(e, Why::Constraint);
+        if (args[i].kind != ArgKind::Type && args[i].kind != ArgKind::Value) return fail(e, Why::Constraint);
+    }
+    u32 inst = function_template_inst(s, decl, 0, args, arg_count);
+    Why inner = Why::None;
+    if (!eval_node(s, init, Env{inst, decl}, out, &inner)) return fail(e, inner == Why::None ? Why::Constraint : inner);
+    return true;
+}
+
+// Whether one requirement of a requires-expression holds: 1, 0, or -1 with the reason in the
+// Eval if that is not decided here. An expression is only judged where it is a qualified name,
+// "T::member": valid if the class has the member. Other expressions are not judged.
+int requirement_holds(Eval* e, const Node& r) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (r.op == 1) {
+        QualType type = read_type_id(s, r.tok, r.extra, e->env);
+        if (type == 0) return fail(e, Why::Constraint) ? 1 : -1;
+        if (!is_unresolved(s, type)) return 1;
+        Why why = unresolved_why(s, type);
+        if (why == Why::Substitution) return 0;
+        fail(e, why == Why::None ? Why::Constraint : why);
+        return -1;
+    }
+    if (r.first == 0) {
+        fail(e, Why::Constraint);
+        return -1;
+    }
+    if (r.op == 3) {
+        Value v = {};
+        Why why = Why::None;
+        if (!eval_node(s, r.first, e->env, &v, &why)) {
+            if (why == Why::Substitution) return 0;
+            fail(e, why == Why::None ? Why::Constraint : why);
+            return -1;
+        }
+        return v.bits != 0 ? 1 : 0;
+    }
+    // An expression: "T::member", possibly in parentheses.
+    Node n = p->nodes.data[r.first];
+    while (n.kind == NodeKind::Paren && n.first != 0) n = p->nodes.data[n.first];
+    u32 end = n.tok;
+    if (n.kind == NodeKind::Name && n.extra != 0 && n.extra != n.tok) {
+        while (end > n.extra && !tok_is(s, end - 1, Tok::ColonColon)) --end;
+    }
+    const PpToken& name = tok_at(s, n.tok);
+    if (n.kind != NodeKind::Name || end != n.tok || end <= n.extra + 1 || name.kind != Tok::Identifier || name.reserved != 0) {
+        fail(e, Why::Constraint);
+        return -1;
+    }
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, n.extra, end - 1, e->env, &qualifier, &is_namespace, &why)) {
+        if (why == Why::Substitution) return 0;
+        fail(e, why == Why::None ? Why::Constraint : why);
+        return -1;
+    }
+    if (is_namespace || qualifier == 0) {
+        fail(e, Why::Constraint);
+        return -1;
+    }
+    if (is_unresolved(s, qualifier)) {
+        Why unresolved = unresolved_why(s, qualifier);
+        if (unresolved == Why::Substitution) return 0;
+        fail(e, unresolved == Why::None ? Why::Constraint : unresolved);
+        return -1;
+    }
+    const Type c = canonical_type(s, qualifier);
+    if (c.kind != TypeKind::Record) {
+        // "int::x" names nothing; an enum's enumerators are not looked up here.
+        if (c.kind == TypeKind::Enum) {
+            fail(e, Why::Constraint);
+            return -1;
+        }
+        return 0;
+    }
+    u32 decl = 0;
+    u32 inst = 0;
+    Found found = lookup_in_class(s, c.a, c.d, name.ident, &decl, &inst, &why, 0);
+    if (found == Found::No) return 0;
+    if (found == Found::Unknown) {
+        fail(e, why == Why::None ? Why::Constraint : why);
+        return -1;
+    }
+    if (r.op != 2 || r.ref == 0) return 1;
+    // "{ e } -> C<A>": C<decltype((e)), A> must hold. The member's declared type says what
+    // decltype((e)) is: a variable or field is an lvalue of it.
+    DeclKind kind = p->decls.data[decl].kind;
+    if (kind != DeclKind::Var && kind != DeclKind::Field) {
+        fail(e, Why::Constraint);
+        return -1;
+    }
+    QualType declared = decl_type(s, decl, inst);
+    if (declared == 0 || is_unresolved(s, declared)) {
+        fail(e, declared != 0 ? unresolved_why(s, declared) : Why::Constraint);
+        return -1;
+    }
+    const Type dc = canonical_type(s, declared);
+    QualType of_expression = dc.kind == TypeKind::LValueRef || dc.kind == TypeKind::RValueRef ? type_reference(s, dc.a, false)
+                                                                                             : type_reference(s, canonical(s, declared), false);
+    // The concept's name is the last name before its arguments, or the last token.
+    u32 less = 0;
+    for (u32 tok = r.ref; tok < r.extra && less == 0; ++tok) {
+        if (tok_is(s, tok, Tok::Less) && skip_template_args(s, tok) != 0) less = tok;
+    }
+    u32 concept_tok = less != 0 ? less - 1 : r.extra - 1;
+    u32 concept_decl = concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0;
+    if (concept_decl == 0 || p->decls.data[concept_decl].kind != DeclKind::Concept) {
+        fail(e, Why::Constraint);
+        return -1;
+    }
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 8);
+    TArg first = {};
+    first.kind = ArgKind::Type;
+    first.type = of_expression;
+    args.push(first);
+    bool ok = less == 0 || read_template_args(s, less, e->env, &args, &why);
+    Value v = {};
+    bool evaluated = ok && eval_concept(e, concept_decl, args.data, args.count, &v);
+    temp_end(temp);
+    if (!ok) fail(e, why == Why::None ? Why::Constraint : why);
+    if (!evaluated) return -1;
+    return v.bits != 0 ? 1 : 0;
+}
+
 bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -451,30 +590,18 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
         }
     }
     if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Concept) {
-        // "C<T, 3>": the concept's expression with the arguments for its parameters. A concept
-        // with a parameter pack, or with fewer arguments than parameters, is not followed.
+        // "C<T, 3>": the concept's expression with the arguments for its parameters.
         u32 less = name_tok + 1;
-        u32 init = p->decls.data[n.ref].init;
-        if (init == 0 || !tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return fail(e, Why::Constraint);
-        u32 params[64];  // plain-data-ok: template_params fills `count`
-        u32 count = template_params(s, n.ref, params, 64);
-        for (u32 i = 0; i < count; ++i) {
-            if (p->decls.data[params[i]].flags & kDeclPack) return fail(e, Why::Constraint);
-        }
+        if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return fail(e, Why::Constraint);
         Temp temp = temp_begin(&s->scratch);
         Array<TArg> args = {};
         args.init(&s->scratch, 8);
         Why why = Why::None;
         bool ok = read_template_args(s, less, e->env, &args, &why);
-        bool usable = ok && args.count == count;
-        for (u32 i = 0; usable && i < args.count; ++i) usable = args.data[i].kind == ArgKind::Type || args.data[i].kind == ArgKind::Value;
-        u32 inst_of_concept = usable ? function_template_inst(s, n.ref, 0, args.data, args.count) : 0;
+        bool held = ok && eval_concept(e, n.ref, args.data, args.count, out);
         temp_end(temp);
         if (!ok) return fail(e, why == Why::None ? Why::Constraint : why);
-        if (!usable) return fail(e, Why::Constraint);
-        Why inner = Why::None;
-        if (!eval_node(s, init, Env{inst_of_concept, n.ref}, out, &inner)) return fail(e, inner == Why::None ? Why::Constraint : inner);
-        return true;
+        return held;
     }
     u32 decl = 0;
     u32 inst = 0;
@@ -941,7 +1068,30 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             return fail(e, Why::Constant);
         }
         case NodeKind::Call: return eval_call(e, n, out, depth);
-        case NodeKind::Requires: return fail(e, Why::Constraint);
+        case NodeKind::Requires: {
+            // Every requirement must hold. One that is not judged leaves the whole undecided,
+            // unless another is known not to hold.
+            bool undecided = false;
+            Why undecided_why = Why::Constraint;
+            for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
+                const Node r = s->p->nodes.data[child];
+                if (r.kind != NodeKind::Requirement) return fail(e, Why::Constraint);
+                int holds = requirement_holds(e, r);
+                if (holds == 0) {
+                    *out = make_value(0, 32, false);
+                    out->type = type_builtin(s, Builtin::Bool);
+                    return true;
+                }
+                if (holds < 0) {
+                    undecided = true;
+                    undecided_why = e->why == Why::None ? Why::Constraint : e->why;
+                }
+            }
+            if (undecided) return fail(e, undecided_why);
+            *out = make_value(1, 32, false);
+            out->type = type_builtin(s, Builtin::Bool);
+            return true;
+        }
         default: return fail(e, Why::Constant);
     }
 }

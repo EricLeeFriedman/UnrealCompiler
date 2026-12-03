@@ -288,6 +288,10 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const
 bool names_deducible(Sema* s, QualType t, u32 depth);
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
+// The type "decltype(operand)" names, for the "decltype" at token `tok` read in `env`: from the
+// expression typer, where it is written inside a function and its operand has a type there.
+// 0 if not.
+QualType decltype_type(Sema* s, u32 tok, Env env);
 // Whether a class models one of Unreal's concepts for these template arguments: whether the
 // expressions in the "decltype" that its member template "Requires" returns are well-formed
 // with them, which is what TModels_V asks through &Concept::template Requires<Args...>.

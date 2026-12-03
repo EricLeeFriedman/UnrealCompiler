@@ -282,6 +282,10 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
 // lookup: `args` are what the literal passes, a string's first character and its length.
 OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const Expr* args, u32 argc);
+// Whether type `t`, written with a template's parameters, names one where an argument's type
+// would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
+// "TIdentity<T>::Type", where the parameter is only used.
+bool names_deducible(Sema* s, QualType t, u32 depth);
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
 // Whether a class models one of Unreal's concepts for these template arguments: whether the

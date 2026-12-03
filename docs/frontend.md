@@ -848,6 +848,24 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 | Different | 0 | |
 | Not resolved by us | 4,207 | 5.0% |
 
+An overloaded operator is a call too, and is checked the same way: `sema_dump --types` writes
+`$(a;b)` after the word of an operator expression that calls an operator function (its
+parameters' types; a member's are the operands after its object), `$?why` if which function is
+not decided, and nothing for a built-in operator; `compare_bodies.py` writes the same from
+clang's `CXXOperatorCallExpr`. A class's own copy assignment, which it is given without
+declaring it, is `$(const T)`. Bodies with a comparison that C++20 rewrites (`a != b` through
+`operator==`) are left out, as they are for types: clang lists their operands in another order.
+
+| 14,773 overloaded operators, where either side names a function | | |
+|---|---:|---:|
+| The same function, by its parameters' types | 11,073 | 75.0% |
+| Different | 0 | |
+| Not decided by us | 3,700 | 25.0% |
+
+Of the 3,700: 1,996 are assignments to a class from something that is not an lvalue of it
+(which of the class's own assignment operators that is, is not worked out), 1,116 are ones
+our typer answers without choosing a function, and 588 are ambiguous by the rules followed.
+
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
 why each unresolved call or constructor was not resolved. The largest: an argument without a
@@ -863,7 +881,7 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 34 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 35 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved

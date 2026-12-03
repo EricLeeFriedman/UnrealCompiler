@@ -131,6 +131,13 @@ def type_note(text):
     return "@" + name.replace(" ", "~") + {None: "", " lvalue": "#L", " xvalue": "#X"}[m.group(3)]
 
 
+def callee_text(node):
+    """The line of the declaration a callee names: under the conversions clang wraps it in."""
+    while node.kind != "DeclRefExpr" and node.children:
+        node = node.children[0]
+    return node.text
+
+
 def call_note(call, arguments):
     """"Call@(" and the type each argument of a call has once it is converted for its parameter
     (the type on the argument's own line: clang wraps the argument in the conversion), ";" between
@@ -264,17 +271,23 @@ def walk(root, out, types=False):
             operands = children[1:]
             if op == "()" and types:
                 out.append(call_note(n, children[2:]))
+            # The function called, as a call's is noted: "$(a;b)" after the word. A member
+            # function's parameters are the operands after the first, which is its object.
+            called = ""
+            if types and children:
+                member = "CXXMethod" in callee_text(children[0])
+                called = "$" + call_note(n, operands[1:] if member else operands)[len("Call@"):]
             if op in ("()", "[]", "->"):
                 pass
             elif op in ("++", "--"):
-                out.append(("Postfix:" if len(operands) == 2 else "Unary:") + op + note(n.text))
+                out.append(("Postfix:" if len(operands) == 2 else "Unary:") + op + note(n.text) + called)
                 operands = operands[:1]  # a postfix one has a made-up second operand
             elif len(operands) == 1:
-                out.append("Unary:" + op + note(n.text))
+                out.append("Unary:" + op + note(n.text) + called)
             elif op in ASSIGNMENTS:
-                out.append("Assign:" + op + note(n.text))
+                out.append("Assign:" + op + note(n.text) + called)
             else:
-                out.append("Binary:" + op + note(n.text))
+                out.append("Binary:" + op + note(n.text) + called)
             children = operands
         elif kind in ("CXXRewrittenBinaryOperator", "AtomicExpr"):
             comparable = False  # clang has the operands in another order than they are written

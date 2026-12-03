@@ -106,7 +106,7 @@ def main():
                     paired += 1
                     continue
                 counts[verdict] += 1
-                if verdict.startswith("different") or verdict in ("call different", "calls not aligned", "constructor different"):
+                if verdict.startswith("different") or verdict in ("call different", "calls not aligned", "constructor different", "operator different"):
                     failed += 1
                     print(f"case {case['name']}: " + describe(name, a, at, verdict, mine, my_category, their, their_category))
                 elif verdict == "constructor not resolved" and args.show_untyped:
@@ -116,7 +116,7 @@ def main():
             if paired != len(theirs) or paired != len(ours):
                 failed += 1
                 print(f"case {case['name']}: {len(ours)} function bodies of ours and {len(theirs)} of clang's, {paired} with the same words")
-                for (n1, w1, _, _, _), (n2, w2, _, _, _) in zip(ours, theirs):
+                for (n1, w1, *_), (n2, w2, *_) in zip(ours, theirs):
                     if (n1, w1) != (n2, w2):
                         print(f"    ours:  {n1} {' '.join(w1)}\n    clang: {n2} {' '.join(w2)}")
                         break

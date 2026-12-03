@@ -557,7 +557,7 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             break;
         }
         Declarator pd = {};
-        if (!parse_declarator(p, &pd, strict ? kDeclaratorStrict : 0)) {
+        if (!parse_declarator(p, &pd, strict ? u32{kDeclaratorStrict} : 0u)) {
             ok = false;
             break;
         }
@@ -666,7 +666,6 @@ bool parse_pointer_operators(Parser* p, bool* any) {
 bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) {
     bool pointers = false;
     if (!parse_pointer_operators(p, &pointers)) return false;
-    bool named_here = false;
     if (!(flags & (kDeclaratorConversion | kDeclaratorNew))) {
         if (eat(p, Tok::Ellipsis)) d->is_pack = true;
         if (at(p, Tok::LParen) && is_grouping(p, flags)) {
@@ -698,7 +697,6 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
                 d->redirect_scope = redirect;
             }
-            named_here = true;
             skip_attributes(p);
         } else if (flags & kDeclaratorNamed) {
             return fail(p, "expected a name in the declaration");

@@ -123,7 +123,7 @@ struct Decl {
     u32 first_child;
     u32 last_child;
     // A function: its body. A variable, field or parameter: its initializer or default
-    // argument. A Node, or 0.
+    // argument. A concept: its constraint-expression. A Node, or 0.
     u32 init;
 };
 UC_ASSERT_PLAIN_DATA(Decl);
@@ -385,6 +385,7 @@ struct Parser {
     HashMap<u32, u32> bounds;       // an array bound's "[" to the bound's Node
     HashMap<u32, u32> targ_nodes;   // a template argument that is an expression: its first token to
                                     //   its Node (0 if it was only parsed while looking ahead)
+    HashMap<u32, u32> requires_clauses;  // a requires-clause's "requires" token to its expression's Node
     Array<PackChange> packs;        // #pragma pack, in token order
 
     u32 pos;            // the current token

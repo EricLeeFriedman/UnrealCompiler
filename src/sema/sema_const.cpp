@@ -450,6 +450,32 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
             }
         }
     }
+    if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Concept) {
+        // "C<T, 3>": the concept's expression with the arguments for its parameters. A concept
+        // with a parameter pack, or with fewer arguments than parameters, is not followed.
+        u32 less = name_tok + 1;
+        u32 init = p->decls.data[n.ref].init;
+        if (init == 0 || !tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return fail(e, Why::Constraint);
+        u32 params[64];  // plain-data-ok: template_params fills `count`
+        u32 count = template_params(s, n.ref, params, 64);
+        for (u32 i = 0; i < count; ++i) {
+            if (p->decls.data[params[i]].flags & kDeclPack) return fail(e, Why::Constraint);
+        }
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> args = {};
+        args.init(&s->scratch, 8);
+        Why why = Why::None;
+        bool ok = read_template_args(s, less, e->env, &args, &why);
+        bool usable = ok && args.count == count;
+        for (u32 i = 0; usable && i < args.count; ++i) usable = args.data[i].kind == ArgKind::Type || args.data[i].kind == ArgKind::Value;
+        u32 inst_of_concept = usable ? function_template_inst(s, n.ref, 0, args.data, args.count) : 0;
+        temp_end(temp);
+        if (!ok) return fail(e, why == Why::None ? Why::Constraint : why);
+        if (!usable) return fail(e, Why::Constraint);
+        Why inner = Why::None;
+        if (!eval_node(s, init, Env{inst_of_concept, n.ref}, out, &inner)) return fail(e, inner == Why::None ? Why::Constraint : inner);
+        return true;
+    }
     u32 decl = 0;
     u32 inst = 0;
     if (!resolve_name(e, n, &decl, &inst)) return false;

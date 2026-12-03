@@ -884,6 +884,7 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
     u32 inst = 0;
     u32 object_quals = 0;
     bool with_adl = false;
+    u32 written_less = 0;  // the "<" of template arguments written after the function's name
     Expr object = {};
     const Expr* object_or_null = nullptr;
     const Node* target = &callee;
@@ -893,8 +894,11 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
         target = &inner;
     }
     if (target->kind == NodeKind::Name) {
-        // Template arguments written: a function template.
-        if (tok_is(s, target->tok + 1, Tok::Less) && skip_template_args(s, target->tok + 1) != 0) return unknown();
+        // Template arguments written, "f<int>(x)": a function template, with those arguments first.
+        if (tok_is(s, target->tok + 1, Tok::Less) && skip_template_args(s, target->tok + 1) != 0) {
+            if (target->ref == 0) return unknown();
+            written_less = target->tok + 1;
+        }
         if (target->ref == 0 && (target->extra == 0 || target->extra == target->tok)) {
             Expr builtin = builtin_call(s, target->tok);
             if (builtin.type != 0) return builtin;
@@ -908,7 +912,7 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
                 if (adl_args[adl_at].type == 0) return unknown();
                 ++adl_at;
             }
-            OverloadResult r = resolve_call(s, 0, name.ident, 0, nullptr, adl_args, argc, true);
+            OverloadResult r = resolve_call(s, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
             return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
         }
         if (!resolve_name(t, *target, &found, &inst)) return unknown();
@@ -952,7 +956,7 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
     } else {
         return call_object(t, n.first, argc, depth);
     }
-    if (!with_adl) {
+    if (!with_adl && written_less == 0) {
         // Decided by how many arguments there are?
         u32 fn = pick_function(s, found, inst, argc, object_quals);
         if (fn != 0) return call_result(s, fn, inst);
@@ -966,7 +970,20 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
         if (args[at].type == 0) return unknown();
         ++at;
     }
-    OverloadResult r = resolve_call(s, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl);
+    OverloadResult r = {};
+    if (written_less != 0) {
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> written = {};
+        written.init(&s->scratch, 8);
+        Why why = Why::None;
+        // The arguments are copied to Sema::targs by whoever keeps them.
+        if (read_template_args(s, written_less, t->env, &written, &why)) {
+            r = resolve_call(s, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, written.data, written.count);
+        }
+        temp_end(temp);
+    } else {
+        r = resolve_call(s, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
+    }
     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
 }
 

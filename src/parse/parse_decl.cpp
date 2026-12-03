@@ -1269,8 +1269,9 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
             adopt(p, &c.own, concept_decl);
             claim_set_owner(p, c, concept_decl);
             ParentSave saved = parent_begin(p, concept_decl);
-            ok = expect(p, Tok::Equal, "expected '=' after the concept's name") && parse_assignment_expression(p) &&
-                 expect(p, Tok::Semi, "expected ';' after the concept");
+            ok = expect(p, Tok::Equal, "expected '=' after the concept's name") && parse_assignment_expression(p);
+            if (ok && concept_decl != 0) p->decls.data[concept_decl].init = p->node;
+            ok = ok && expect(p, Tok::Semi, "expected ';' after the concept");
             parent_end(p, saved);
         }
     } else if (ok) {

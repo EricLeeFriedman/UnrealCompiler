@@ -1264,18 +1264,33 @@ bool parse_conditional_tail(Parser* p) {
 
 }  // namespace
 
-// The tree keeps nothing of a requires-clause yet.
+// The clause's expression is kept in Parser::requires_clauses, by the "requires" token.
 bool parse_requires_clause(Parser* p) {
+    u32 requires_tok = p->pos;
     bump(p);  // requires
-    // constraint-logical-or-expression: primaries joined by && and ||.
+    // constraint-logical-or-expression: primaries joined by && and ||, && binding tighter.
+    u32 any = 0;       // the alternatives before the last "||"
+    u32 any_tok = 0;
+    u32 all = 0;       // the primaries since then
+    u32 all_tok = 0;
     for (;;) {
         if (!parse_primary(p)) return false;
         // A call or member access cannot follow a primary here without parentheses, but
         // template arguments were taken with the name.
-        if (at(p, Tok::AmpAmp) || at(p, Tok::PipePipe)) {
+        all = all != 0 ? node_binary(p, NodeKind::Binary, all_tok, all, p->node) : p->node;
+        if (at(p, Tok::AmpAmp)) {
+            all_tok = p->pos;
             bump(p);
             continue;
         }
+        any = any != 0 ? node_binary(p, NodeKind::Binary, any_tok, any, all) : all;
+        all = 0;
+        if (at(p, Tok::PipePipe)) {
+            any_tok = p->pos;
+            bump(p);
+            continue;
+        }
+        if (p->tentative == 0 && any != 0) p->requires_clauses.put(requires_tok, any);
         p->node = 0;
         return true;
     }

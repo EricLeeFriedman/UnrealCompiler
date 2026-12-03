@@ -14,8 +14,8 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: types, constants, record layout | done | clang's record layouts (`-fdump-record-layouts-complete`), line for line |
 | Semantic analysis: class templates | done where a layout or a constant asks for an instantiation | the same dump: the layouts of the specializations |
 | Semantic analysis: the types of expressions | done outside lambdas, and in a template for what does not depend on its parameters | clang's tree (`-ast-dump`): the type and value category of each expression |
-| Semantic analysis: overload resolution | done for functions that are not templates | the same dump |
-| Semantic analysis: function templates, lambdas, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
+| Semantic analysis: overload resolution | done, with template arguments deduced for calls of function templates | the same dump |
+| Semantic analysis: function templates' bodies, lambdas, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
 | IR, then LLVM | not started | runtime behaviour, object files |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
@@ -460,9 +460,10 @@ expressions without one says how much is left. What it does:
   decided until the template is instantiated. A name inherited from an instance of another
   template is looked up again in the bases, as for a qualified name.
 
-Not typed: a call or an operator that a function template could take, unless the answer does
-not depend on it (below); in a template, whatever depends on a parameter, and `this`, whose type
-is the template's own class; and everything inside a lambda except literals and casts.
+Not typed: a call or an operator that a function template with a parameter pack could take,
+unless the answer does not depend on it (below); in a template, whatever depends on a parameter,
+and `this`, whose type is the template's own class; and everything inside a lambda except
+literals and casts.
 
 ### Overload resolution
 
@@ -489,15 +490,29 @@ arguments, as the language does:
   needs no constructor or conversion function where the built-in operator would need a class
   operand converted.
 
+- **Function templates.** `deduce_call` deduces a template's arguments from the call's: each
+  parameter type of the function, written with the template's parameters, is matched against
+  its argument's type by the matcher partial specializations use, with what a call allows
+  beyond an exact match (a reference or pointer to a more qualified type, `T&&` taking an
+  lvalue as a reference, `TFoo<T>` for an argument derived from a `TFoo`). Arguments written at
+  the call (`Cast<T>(x)`) come first; a parameter nothing was deduced for takes its default
+  argument. Then the template's constraints are evaluated with the arguments in place: a
+  requires-clause that is a constant expression (the parser now keeps its tree; `UE_REQUIRES`
+  expands to one), a concept that is one, and `enable_if`-style failures in a default argument,
+  a value parameter's type or the function's type, which take the template out of the running.
+  What is left is an instance in which the function's declaration is read like any other, and
+  the function competes as a candidate; one that is not a template wins a tie against it.
+
 What is not modelled is never guessed at. A conversion this cannot judge (a constructor
-template, pointers that differ more than one level in), or a function template that could take
-the arguments (its parameters are not deduced yet), makes a candidate a "maybe". A function
+template, pointers that differ more than one level in), or a function template whose arguments
+are not deduced here (a parameter pack, a requires-expression, a type parameter written with a
+concept, a match that fails by a rule not followed), makes a candidate a "maybe". Such a
 template is only ruled out where that is certain: a parameter that does not depend on the
 template's parameters cannot take the argument, or a parameter `TFoo<T>` meets an argument that
-is neither a `TFoo` nor derived from one. With a maybe in play, the answer is given only if it
-does not depend on it: a candidate that takes every argument exactly cannot be beaten, and if
-every candidate that could be chosen returns the same type, that type is the answer whichever
-is.
+is neither a `TFoo` nor derived from one. Which of two templates is the more specialized is not
+worked out either: neither wins. With a maybe in play, the answer is given only if it does not
+depend on it: a candidate that takes every argument exactly cannot be beaten, and if every
+candidate that could be chosen returns the same type, that type is the answer whichever is.
 
 Two things a declaration's type now takes from its initializer, since expressions need them: an
 array declared without a bound gets it from its string literal or its braces, and a `constexpr`
@@ -592,10 +607,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 247,894 | 87.4% |
-| The same by names | 15,545 | 5.5% |
+| The same type and value category, spelled the same | 249,269 | 87.8% |
+| The same by names | 15,618 | 5.5% |
 | Different | 0 | |
-| Not typed by us | 20,331 | 7.2% |
+| Not typed by us | 18,883 | 6.7% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -603,23 +618,23 @@ What stopped the ones not typed, by the innermost operand that has no type:
 |---|---:|---|
 | In a template: `this` | 5,609 | a type for a template's own class |
 | Inside a lambda | 4,142 | lambdas: captures, the closure's call operator |
-| In a template: a name, call or operator that depends on a parameter | 2,563 | instantiating the body |
 | In a template: a cast or `new` of a type that depends on a parameter | 2,544 | a type for a template's parameters |
-| An operator that a function template could take, or with a conversion not judged | 1,841 | template argument deduction |
-| A call the same way | 1,810 | the same |
+| In a template: a name, call or operator that depends on a parameter | 2,345 | instantiating the body |
+| An operator that a template with a pack or a requires-expression could take, or with a conversion not judged | 1,357 | parameter packs, requires-expressions |
+| A call the same way, or of a function that returns `auto` | 1,069 | the same, and the types of function bodies |
 | A name the parser found no declaration for | 1,021 | name lookup with types |
-| Others (a variable or field whose type is not known, a lambda as an operand) | 801 | |
+| Others (a variable or field whose type is not known, a lambda as an operand) | 796 | |
 
-Before overload resolution, 38,158 were not typed: 16,496 of them operators with a class or enum
-operand.
+Before overload resolution, 38,158 were not typed, 16,496 of them operators with a class or enum
+operand; before template arguments were deduced, 20,331.
 
 In a template clang gives a bit-field's own type where an instantiation would promote it by its
 width, and so do we there.
 
-`tests/sema/type_cases.txt` holds 14 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 15 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
-their class, overloaded operators, overloaded calls: 514 expressions).
+their class, overloaded operators, overloaded calls, function templates: 559 expressions).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.
 
@@ -647,7 +662,7 @@ not all obvious:
 `sema_dump` analyses the 72 compiles in one process and on one thread: 19 s of CPU to preprocess
 and parse and 7.5 s for semantic analysis, 388,000 instantiations included. Typing the
 expressions of every function body instead (`--types`, which lays out only the records the
-expressions ask about) takes 9.9 s, 4 s of it overload resolution: every `operator==` in sight
+expressions ask about) takes 11 s, 5 s of it overload resolution: every `operator==` in sight
 is looked at for each comparison of a class, which an index by parameter type would avoid. clang-cl took
 1,150 s of CPU for the same compiles with the layout dump, but its time includes everything
 clang does and ours leaves out, so the two numbers say little yet.
@@ -669,18 +684,20 @@ clang does and ours leaves out, so the two numbers say little yet.
   followed: the defaults are assumed.
 - **Lambdas'** closure classes are not laid out.
 - **Expressions** inside lambdas, those that depend on a template's parameters, and calls and
-  operators that a function template could take have no type (above).
-- **Overload resolution** does not deduce template arguments, does not tell two conversions
+  operators that a function template with a parameter pack could take have no type (above).
+- **Overload resolution** does not order two templates by specialization, does not deduce
+  parameter packs or evaluate requires-expressions, does not tell two conversions
   through different constructors or conversion functions apart, and takes a function declared
   only as a friend for visible to a call whose name the parser resolved to it.
 - **`__ptr32`, `__sptr`, `__uptr` and `__unaligned`** on a pointer are not part of its type.
 - **An unnamed class written by a macro** is named by the line in the macro's definition, not
   the line the macro is used on.
 
-## Next: function templates and lambdas
+## Next: function templates' bodies and lambdas
 
-Template argument deduction and the instantiation of function templates' bodies, a type for a
-template's own class and parameters, lambdas, then constexpr evaluation proper and concepts.
-The checks stay the same: the 20,331 expressions without a type and the 2.6 million specializations clang instantiates from
+The instantiation of function templates' bodies (which also gives `auto` its return type),
+parameter packs in deduction, a type for a template's own class and parameters, lambdas, then
+constexpr evaluation proper and requires-expressions. The checks stay the same: the 18,883
+expressions without a type and the 2.6 million specializations clang instantiates from
 function bodies are what it will be measured on, and the records still not laid out say which
 piece each needs. After them, mangled names, diagnostics and finally the object file.

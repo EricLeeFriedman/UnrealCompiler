@@ -261,6 +261,14 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         c.perfect = true;
         return c;
     }
+    if (f.kind == TypeKind::Closure && t.kind != TypeKind::Record) {
+        // A lambda that captures nothing converts to a pointer to function; whether this one
+        // does, and to which, is not worked out. It is a conversion function's doing if so.
+        Conv c = conv_of(t.kind == TypeKind::Closure ? Rank::None : Rank::Unknown);
+        c.user_at_best = true;
+        return c;
+    }
+    if (t.kind == TypeKind::Closure) return conv_of(Rank::None);
     if (t.kind == TypeKind::Record) {
         if (f.kind == TypeKind::Record) {
             int d = base_distance(s, Entity{f.a, f.d}, Entity{t.a, t.d}, 0);
@@ -770,6 +778,7 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
             break;
         }
         case TypeKind::Builtin: break;
+        case TypeKind::Closure: break;  // its function's namespace, strictly: not looked in
         default: a->unknown = true; break;
     }
 }

@@ -160,6 +160,8 @@ QualType type_pack_expansion(Sema* s, QualType pattern) {
     return make(s, TypeKind::PackExpansion, Builtin::None, 0, pattern, 0, 0, nullptr, 0, c);
 }
 
+QualType type_closure(Sema* s, u32 lambda, u32 inst) { return make(s, TypeKind::Closure, Builtin::None, 0, lambda, 0, 0, nullptr, 0, 0, inst); }
+
 QualType type_vector(Sema* s, QualType element, u32 bytes) {
     QualType canon = canonical(s, element);
     QualType c = canon == element ? 0 : type_vector(s, canon, bytes);
@@ -464,6 +466,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->written_types.init(&s->arena);
     s->callees.init(&s->arena, 1 << 10);
     s->inst_exprs.init(&s->arena, 1 << 10);
+    s->closure_results.init(&s->arena, 1 << 8);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->deduction_insts.init(&s->arena);

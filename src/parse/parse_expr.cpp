@@ -1133,6 +1133,16 @@ bool parse_lambda(Parser* p) {
     if (ok && at(p, Tok::LParen)) {
         ok = parse_parameter_clause(p, &d, true);
         if (ok) {
+            // The parameters are found again from the Lambda node: the first, and how many.
+            if (made != 0) {
+                u32 count = 0;
+                for (u32 one = d.params.first; one != 0; one = p->decls.data[one].next) {
+                    ++count;
+                    if (one == d.params.last) break;
+                }
+                p->nodes.data[made].ref = d.params.first;
+                p->nodes.data[made].op = static_cast<u16>(min_of<u32>(count, 0xFFFF));
+            }
             give(p, &d.params);
             if (p->tentative == 0) p->scopes.data[d.proto_scope].reserved = kScopeOfLambda;
         }

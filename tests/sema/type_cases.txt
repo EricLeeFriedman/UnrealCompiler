@@ -620,3 +620,23 @@ void not_deduced(int i, const char16_t* name, Str s, int* p) {
     Str::Printf(u"plain").len; Str::Printf(u"%d %s", i, name).len; Str::Printf("%d", i).len; s.Appendf(u"%d", i).len; -Same(1.5, i);
     -take_any(i); -take_any(name); -take_ptr(p); -take_ptr(i);
 }
+
+==== decltype_types
+struct L { int v; static short Check(bool, int); };
+template <class C, class... A> struct Checker { static long Check(bool inside, int pos, const C* fmt); };
+template <class C, class... A> Checker<C, A...> GetChecker(const C*, A...);
+L make();
+L& ref();
+void decltype_types(int i, const int& cr, L l, const char16_t* name) {
+    decltype(i) a = 1; decltype((i)) b = i; decltype(cr) c = i; decltype(make()) d; decltype(ref()) e = l; decltype(i + 1.5) g = 2;
+    -a; -b; -c; d.v; e.v; -g;
+    using Local = decltype(make());
+    -Local::Check(false, 0);
+    using FChecker = decltype(GetChecker(u"%d %s", i, name));
+    -FChecker::Check(false, 0, u"%d %s");
+    using Fc2 = decltype(GetChecker("x"));
+    -Fc2::Check(false, 0, "x");
+    decltype(l.v) h = 3; -h;
+}
+template <class T> long tf(T t) { using X = decltype(GetChecker("x", t)); -X::Check(false, 0, "x"); decltype(t) u = t; -u; return 0; }
+void decltype_user() { tf(1); }

@@ -484,6 +484,13 @@ expressions without one says how much is left. What it does:
 - **Built-in operators**, with the integral promotions (a bit-field by its width), the usual
   arithmetic conversions, pointer arithmetic, and the conditional operator's rules for two
   glvalues of one type.
+- **`decltype(expression)`** written inside a function is a type the typer gives
+  (`decltype_type`): a name or a member access alone is its declared type, a reference if it
+  is declared one; any other expression is its type, as an lvalue reference if it is an lvalue
+  and an rvalue reference if it is an xvalue. So `using X = decltype(f(a, b));` names what `f`
+  returns for those arguments, and `X::g()` is looked up in it; in a template's instance, a
+  typedef declared in the body is read with the instance's arguments. Not in a function's own
+  declaration (`auto f(T x) -> decltype(g(x))`), and not outside functions.
 - **Casts, `new`, `sizeof`, `this`** and the like, from the type that is written.
   `__builtin_offsetof` is a `size_t`.
 - **Calls and overloaded operators**, by overload resolution (below). First the cheap answers
@@ -724,10 +731,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 252,607 | 89.0% |
+| The same type and value category, spelled the same | 252,616 | 89.0% |
 | The same by names | 17,074 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 14,132 | 5.0% |
+| Not typed by us | 14,123 | 5.0% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -761,9 +768,9 @@ written: every lambda is spelled alike).
 | Ours too | 2,352 |
 | Expressions in those: the same as clang's | 9,410 of 9,521 |
 | Different | 0 |
-| Calls in those: the same function | 4,708 of 5,410 |
+| Calls in those: the same function | 4,826 of 5,410 |
 | Different | 0 |
-| Variables and objects made in those: the same constructor | 1,288 of 1,429 |
+| Variables and objects made in those: the same constructor | 1,410 of 1,429 |
 | Different | 0 |
 
 The rest of clang's are bodies we do not ask for yet: those reached through a conversion, a
@@ -776,11 +783,11 @@ parameter types for each variable, or `-`; and a word of its own for an object a
 makes, compared like the calls wherever a body has as many in both. `T(T(a))` makes one object,
 by the inner expression.
 
-| 31,850 variables declared and objects made by an expression, in the paired bodies | | |
+| 31,852 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 29,208 | 91.7% |
+| The same constructor, or none in both | 30,343 | 95.3% |
 | Different | 0 | |
-| Not resolved by us | 2,642 | 8.3% |
+| Not resolved by us | 1,509 | 4.7% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -795,9 +802,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,390 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 79,281 | 93.9% |
+| The same function, by its parameters' types | 79,888 | 94.7% |
 | Different | 0 | |
-| Not resolved by us | 5,109 | 6.1% |
+| Not resolved by us | 4,502 | 5.3% |
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -814,11 +821,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 28 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 29 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`, functions declared after a call, parameters nothing is deduced from: 984 expressions, 248 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments, calls that are not of a plain name, members brought in by `using`, functions declared after a call, parameters nothing is deduced from, `decltype`: 1,014 expressions, 253 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.

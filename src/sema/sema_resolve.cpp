@@ -504,6 +504,11 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                 if (d.flags & kDeclHidden) return named_type(s, hidden_typedef(s, decl), tok);
                 bool outside = false;
                 u32 owner = owner_inst(s, decl, inst, &outside);
+                // One declared in a function's body is read with the arguments its body is.
+                if ((d.flags & kDeclLocal) && inst != 0 && (owner == 0 || outside)) {
+                    owner = inst;
+                    outside = false;
+                }
                 if (outside) return named_late(s, tok);
                 QualType under = decl_type(s, decl, owner);
                 if (under == 0) return named_none(s, Why::Syntax, tok);
@@ -895,7 +900,12 @@ QualType read_specifiers(Reader* r) {
                         r->pos = sub.pos;
                         null = false;
                     }
-                    named = null ? type_written(s, type_builtin(s, Builtin::NullPtr), t, after, r->env.inst) : type_unresolved(s, Why::Decltype, t);
+                    if (null) {
+                        named = type_written(s, type_builtin(s, Builtin::NullPtr), t, after, r->env.inst);
+                    } else {
+                        QualType operand = r->pos == after ? decltype_type(s, t, r->env) : 0;
+                        named = operand != 0 ? operand : type_unresolved(s, Why::Decltype, t);
+                    }
                     continue;
                 }
                 case Kw::auto_:

@@ -2254,6 +2254,59 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
 
 }  // namespace
 
+QualType decltype_type(Sema* s, u32 tok, Env env) {
+    const Parser* p = s->p;
+    const u32* kept = p->decltypes.find(tok);
+    if (kept == nullptr || *kept == 0 || s->unevaluated > 8) return 0;
+    // The function it is written in: its parameters and locals are what the operand names.
+    u32 fn = env.of;
+    while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
+    if (fn == 0) return 0;
+    // Not in the function's own declaration, "auto f(T x) -> decltype(g(x))": the typer reads
+    // the function's type to begin.
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr || (tok >= sx->spec_first && tok < sx->decl_end)) return 0;
+    Typer t = {};
+    if (env.inst != 0) {
+        typer_begin_inst(s, &t, fn, env.inst);
+    } else {
+        typer_begin(s, &t, fn);
+    }
+    ++s->unevaluated;
+    const Node n = p->nodes.data[*kept];
+    QualType out = 0;
+    if (n.kind == NodeKind::Name) {
+        // A name alone: the type its declaration gives it, a reference if it is declared one.
+        u32 decl = 0;
+        u32 inst = 0;
+        if (resolve_name(&t, n, &decl, &inst)) {
+            DeclKind kind = p->decls.data[decl].kind;
+            if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field) {
+                QualType declared = expr_decl_type(s, decl, inst);
+                if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+            }
+        }
+    } else if (n.kind == NodeKind::Member) {
+        // A member access alone: the member's declared type.
+        u32 decl = 0;
+        u32 inst = 0;
+        u32 quals = 0;
+        u8 category = kLvalue;
+        if (member_decl(&t, n, &decl, &inst, &quals, &category, 0) && p->decls.data[decl].kind == DeclKind::Field) {
+            QualType declared = expr_decl_type(s, decl, inst);
+            if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+        }
+    } else {
+        // Any other expression: its type, as a reference if it is an lvalue or an xvalue.
+        Expr e = type_expr(&t, *kept, 0);
+        if (e.type != 0 && !is_unresolved(s, e.type)) {
+            out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
+        }
+    }
+    --s->unevaluated;
+    return out;
+}
+
 int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32 count) {
     const Parser* p = s->p;
     if (concept_type == 0 || is_unresolved(s, concept_type)) return -1;

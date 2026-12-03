@@ -64,3 +64,70 @@ template <class K, class V> class TMap { public: V& FindOrAdd(const K&); TArray<
 template <class T, int N> struct TStatic { T& At(int); static int Size(); };
 struct Holder { TArray<int> a; TArray<UE::Name> b; TMap<int, UE::Name> m; TStatic<char, 16> s; TArray<TArray<int>> nested; TArray<int>::Iter it; };
 int size_check = sizeof(Holder);
+==== function_templates
+namespace N { struct S { int a; }; enum E { e0, e1 }; }
+template <class T> struct Box { T v; template <class U> U as(U u) const { return u; } static int count; void plain() {} };
+template <class T> T id(T x) { return x; }
+template <class T, class U> void two(T, U, T) {}
+template <class T> void ptr(T* p, const T& r) {}
+template <int K> int num() { return K; }
+template <int K> void numv() {}
+template <class... Ts> void pack(Ts... xs) {}
+template <class T> T noarg() { return T(); }
+template <class T> void box(Box<T> b, Box<T>* p) {}
+namespace N { template <class T> bool eq(const T& a, const T& b) { return true; } template <class T> void tmpl_in(T, S) {} }
+struct M { template <class T> void put(T x) {} template <class T> static T make() { return T(); } template <class T> M& operator<<(T x) { return *this; } };
+template <class T, class U = int> U dflt(T t) { return U(); }
+template <N::E e> void en() {}
+template <bool B> void bo() {}
+void use() {
+    id(1); id(2.0); id<char>('a'); N::S s; id(s); id(&s);
+    two(1, 2.0f, 3); ptr(&s, s);
+    num<3>(); num<-1>(); num<0>(); num<100>(); numv<5>();
+    pack(); pack(1); pack(1, 2.0, 'c');
+    noarg<int>(); noarg<N::S>();
+    Box<int> b; box(b, &b); b.as(1.5); b.as<N::S>(s); b.plain();
+    N::eq(1, 2); N::tmpl_in(1, s);
+    M m; m.put(1); m.put(s); M::make<int>(); m << 1 << 2.0;
+    dflt(1); dflt<int, char>(1);
+    en<N::e1>(); bo<true>(); bo<false>();
+    id(b); id<const int&>(1);
+    two(b, b, b); two(s, &s, s);
+}
+
+==== member_templates
+template <class T> struct Vec { template <class U> void add(const U& u, T t) {} template <class U> Vec(U u) {} template <class U> Vec& operator=(const U&) { return *this; } template <class U> static void sfn(U*) {} 
+  struct In { template <class W> void w(W, T) {} }; };
+namespace A { namespace B { template <class T> struct Q { template <class U, class V> U conv(V v, Q<T>& q, Q<U>* p) { return U(); } }; } }
+struct Ops { template <class T> bool operator==(const T&) const { return true; } template <class T> void operator()(T) {} template <class T> int operator[](T) { return 0; } };
+template <class T> bool operator!=(const Ops&, const T&) { return true; }
+template <class F> void call(F f) { f(1); }
+void fp(int) {}
+template <class T, int N> void arr(T (&a)[N]) {}
+template <template <class> class TT, class T> void tt(TT<T> x) {}
+template <class T> void cv(const T x, T* const p, const T* q, volatile T* v) {}
+template <class T> void rr(T&& x) {}
+template <class T> void fnp(T (*f)(T)) {}
+template <unsigned long long K> void big() {}
+template <class T> T longs(long, unsigned long, long long, short, unsigned char, signed char, wchar_t, char16_t, bool, float, long double, T) { return T(); }
+void use2() {
+    Vec<int> v(1.0); v.add('c', 1); v = 2.0; Vec<int>::sfn(&v); Vec<int>::In in; in.w(1.0f, 2);
+    A::B::Q<int> q; A::B::Q<char> qc; q.conv<char, double>(1.0, q, &qc);
+    Ops o; o == 1; o(2.0); o[3u]; o != 'c';
+    call(fp); call(&fp);
+    int a[3]; arr(a);
+    tt(v);
+    int i = 0; cv(1, &i, &i, &i); rr(i); rr(1); rr(static_cast<const int&>(i));
+    fnp<int>(nullptr);
+    big<0x123456789ULL>(); big<10>(); big<11>(); big<16>();
+    longs(1L, 2UL, 3LL, (short)1, (unsigned char)1, (signed char)1, L'a', u'a', true, 1.0f, 1.0L, 1u);
+}
+
+==== arrays_and_pointers_to_pointers
+void arrs(int (*p)[4], const char (&r)[2][3], int (*const q)[5]) {}
+template <class T, int N, int M> void arr2(const T (&a)[N][M]) {}
+void use3() { const char c[2][3] = {}; arr2(c); }
+void pp(int* const* a, const char* const& b, int* volatile* c, int** d, int* const* const e) {}
+int* const* gpp;
+template <class T> void cr(const T& a, const T* b) {}
+void use4() { int* p = 0; const char* q = 0; cr(p, &p); cr(q, &q); }

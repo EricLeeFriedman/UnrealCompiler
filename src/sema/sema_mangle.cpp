@@ -6,10 +6,11 @@
 // parameter types; for a variable its storage and type. A name or a parameter type written
 // before is written again as one digit, its place among the first ten.
 //
-// What is mangled so far: functions and variables that are not templates and are not inside
-// one, with built-in types, pointers, references, classes, enums and pointers to functions.
-// Anything else (a template's specialization, an array type, an unnamed namespace, a member
-// pointer) is not mangled: sema_mangle says so, and nothing is guessed.
+// What is mangled so far: functions and variables, the members of class templates'
+// specializations and function templates' specializations, with built-in types, pointers,
+// references, classes, enums, pointers to functions and to arrays. Anything else (a variable
+// template, an unnamed namespace, a member pointer, a conversion function) is not mangled:
+// sema_mangle says so, and nothing is guessed.
 #include "sema/sema_internal.h"
 
 #include <cstring>
@@ -47,7 +48,7 @@ void put_name(Mangler* m, Str name) {
     put(m, '@');
 }
 
-bool put_template_name(Mangler* m, Str name, u32 inst);
+bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 
 // The names of what `decl` is declared inside, innermost first, and the "@" that ends them.
 // `inst` is the instance `decl` is read in: a class template among the scopes is then the
@@ -73,7 +74,7 @@ bool put_scope(Mangler* m, u32 decl, u32 inst) {
             if (cls_inst == 0) return false;
             const Inst& in = s->insts.data[cls_inst];
             if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || in.arg_count == 0) return false;
-            if (!put_template_name(m, ident_text(s, owner.name), cls_inst)) return false;
+            if (!put_template_name(m, owner.name, cls_inst, false)) return false;
             inst = in.parent;
         } else {
             put_name(m, ident_text(s, owner.name));
@@ -156,8 +157,10 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             return put_type(m, pointer ? q : q & ~kQualMask, false);
         }
         case ArgKind::Value: {
+            // (A literal given for a parameter of a function template has no type here: an
+            // integer.)
             const Type vt = arg.type != 0 ? canonical_type(s, arg.type) : Type{};
-            if (vt.kind != TypeKind::Builtin && vt.kind != TypeKind::Enum) return false;
+            if (arg.type != 0 && vt.kind != TypeKind::Builtin && vt.kind != TypeKind::Enum) return false;
             if (vt.kind == TypeKind::Builtin && (vt.builtin == Builtin::NullPtr || vt.builtin == Builtin::Float || vt.builtin == Builtin::Double)) return false;
             put(m, str_lit("$0"));
             put_number(m, static_cast<i64>(arg.value));
@@ -176,10 +179,12 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
     }
 }
 
-// The name of a class template's specialization: "?$", the template's name, its arguments,
-// "@". The names and types inside it are numbered apart from those around it, and the whole
-// is then one name there, written by its place if it comes again.
-bool put_template_name(Mangler* m, Str name, u32 inst) {
+const char* operator_code(u32 name);
+
+// The name of a template's specialization: "?$", the template's name, its arguments, "@". The
+// names and types inside it are numbered apart from those around it. A class template's is
+// then one name there, written by its place if it comes again; a function template's is not.
+bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
     Sema* s = m->s;
     const Inst in = s->insts.data[inst];
     Mangler outer = *m;
@@ -187,15 +192,28 @@ bool put_template_name(Mangler* m, Str name, u32 inst) {
     m->name_count = 0;
     m->type_count = 0;
     put(m, str_lit("?$"));
-    put_name(m, name);
     bool ok = true;
-    for (u32 i = 0; i < in.arg_count && ok; ++i) ok = put_template_arg(m, s->targs.data[in.first_arg + i], 0);
+    if (name != 0 && name < kNameSpecial) {
+        put_name(m, ident_text(s, name));
+    } else {
+        const char* code = operator_code(name);
+        ok = code != nullptr;
+        if (ok) {
+            put(m, '?');
+            put(m, str_from_cstr(code));
+        }
+    }
+    // A function template's arguments are those of its own parameters.
+    u32 first = is_function ? in.first_bind : in.first_arg;
+    u32 count = is_function ? in.bind_count : in.arg_count;
+    for (u32 i = 0; i < count && ok; ++i) ok = put_template_arg(m, s->targs.data[first + i], 0);
     put(m, '@');
     std::memcpy(static_cast<void*>(m->names), outer.names, sizeof(outer.names));
     std::memcpy(static_cast<void*>(m->types), outer.types, sizeof(outer.types));
     m->name_count = outer.name_count;
     m->type_count = outer.type_count;
     if (!ok) return false;
+    if (is_function) return true;
     Str whole = Str{reinterpret_cast<const char*>(m->out->base) + start, m->out->pos - start};
     for (u32 i = 0; i < m->name_count; ++i) {
         if (str_eq(m->names[i], whole)) {
@@ -296,7 +314,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
         case TypeKind::RValueRef: {
             QualType pointee = canonical(s, c.a);
             const Type pc = type_of(s, pointee);
-            if (pc.kind == TypeKind::Array || pc.kind == TypeKind::MemberPointer) return false;
+            if (pc.kind == TypeKind::MemberPointer) return false;
             if (c.kind == TypeKind::Pointer) {
                 // "P" a pointer, "Q" a const one, "R" volatile, "S" both.
                 u32 own = is_parameter ? 0 : qt_quals(q);
@@ -312,8 +330,31 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 return put_function(m, pc, false);
             }
             put(m, 'E');  // a 64-bit pointer
+            if (pc.kind == TypeKind::Array) {
+                // An array pointed to: "AY", how many bounds it has, each bound, the element,
+                // with "$$C" and its qualifiers before one that has them.
+                u64 bounds[8] = {};
+                u32 count = 0;
+                QualType element = pointee;
+                for (;;) {
+                    const Type ec = type_of(s, element);
+                    if (ec.kind != TypeKind::Array) break;
+                    if (count == 8 || (ec.flags & kTypeIncomplete)) return false;
+                    bounds[count++] = ec.b;
+                    element = canonical(s, ec.a);
+                }
+                put(m, str_lit("AY"));
+                put_number(m, count);
+                for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
+                if (qt_quals(element) & (kQualConst | kQualVolatile)) {
+                    put(m, str_lit("$$C"));
+                    put(m, qualifier_code(qt_quals(element)));
+                }
+                return put_type(m, element & ~kQualMask, false);
+            }
             put(m, qualifier_code(qt_quals(pointee)));
-            return put_type(m, pointee & ~kQualMask, false);
+            // A pointer pointed to says its own qualifiers again, in its letter.
+            return put_type(m, pc.kind == TypeKind::Pointer ? pointee : pointee & ~kQualMask, false);
         }
         case TypeKind::Record:
         case TypeKind::Enum: {
@@ -347,7 +388,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
             }
             if (specialization) {
-                if (!put_template_name(m, ident_text(s, d.name), c.d)) return false;
+                if (!put_template_name(m, d.name, c.d, false)) return false;
             } else {
                 put_name(m, ident_text(s, d.name));
             }
@@ -456,11 +497,24 @@ bool mangle_function(Mangler* m, u32 fn) {
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type ft = canonical_type(s, type);
     if (ft.kind != TypeKind::Function) return false;
-    const Scope& scope = p->scopes.data[d.scope];
+    // A function template's specialization: `fn` is the template's function, read in the
+    // instance that holds its arguments. What it is inside is what the template is inside,
+    // read in the instance around that one.
+    u32 tmpl = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate ? d.parent : 0;
+    u32 around = m->inst;
+    if (tmpl != 0) {
+        const Inst& own = s->insts.data[m->inst];
+        if (m->inst == 0 || own.tmpl == 0 || template_key(s, own.tmpl) != template_key(s, tmpl)) return false;
+        around = own.parent;
+    }
+    u32 placed = tmpl != 0 ? tmpl : fn;  // the declaration whose scope is the function's
+    const Scope& scope = p->scopes.data[p->decls.data[placed].scope];
     bool is_member = scope.kind == ScopeKind::Class;
-    if (d.flags & kDeclFriend) return false;  // a member of the namespace around its class: not followed
+    if ((d.flags | p->decls.data[placed].flags) & kDeclFriend) return false;  // a member of the namespace around its class: not followed
     put(m, '?');
-    if (d.name != 0 && d.name < kNameSpecial) {
+    if (tmpl != 0) {
+        if (!put_template_name(m, d.name, m->inst, true)) return false;
+    } else if (d.name != 0 && d.name < kNameSpecial) {
         put_name(m, ident_text(s, d.name));
     } else {
         const char* code = operator_code(d.name);
@@ -468,18 +522,18 @@ bool mangle_function(Mangler* m, u32 fn) {
         put(m, '?');
         put(m, str_from_cstr(code));
     }
-    if (!put_scope(m, fn, m->inst)) return false;
+    if (!put_scope(m, placed, around)) return false;
     bool special = d.name == kNameConstructor || d.name == kNameDestructor;
     if (!is_member) {
         put(m, 'Y');
-        return put_function(m, ft, false, first_declaration(s, fn));
+        return put_function(m, ft, false, tmpl != 0 ? fn : first_declaration(s, fn));
     }
     // A member: by its access, and whether it is static or virtual.
-    u32 declared = in_class_declaration(s, fn, scope.owner, m->inst);
+    u32 declared = tmpl != 0 ? (p->decls.data[tmpl].parent == scope.owner ? fn : 0) : in_class_declaration(s, fn, scope.owner, m->inst);
     if (declared == 0) return false;
     const DeclSyntax* sx = syntax_or_null(s, declared);
     u32 extra = sx != nullptr ? sx->extra : 0;
-    u8 access = p->decls.data[declared].reserved & kDeclAccessMask;
+    u8 access = (p->decls.data[declared].reserved | p->decls.data[placed].reserved) & kDeclAccessMask;
     if (access == 0) return false;
     char code = access == kDeclPrivate ? 'A' : access == kDeclProtected ? 'I' : 'Q';
     bool is_static = (extra & kSyntaxStatic) != 0 || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
@@ -536,9 +590,18 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) return false;
     if (d.flags & (kDeclSpecialization | kDeclLocal | kDeclHidden | kDeclLambda)) return false;
-    // A member of a class template is named in an instance; a template of its own is not yet.
+    // A member of a class template, or a function template's function, is named in an instance.
     if (inst == 0 && ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl))) return false;
-    if (inst != 0 && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) return false;
+    for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
+        const Inst& in = s->insts.data[i];
+        if (in.flags & (kInstDependent | kInstRaw)) return false;
+        for (u32 k = 0; k < in.arg_count; ++k) {
+            if (arg_is_dependent(s, s->targs.data[in.first_arg + k])) return false;
+        }
+        for (u32 k = 0; k < in.bind_count; ++k) {
+            if (arg_is_dependent(s, s->targs.data[in.first_bind + k])) return false;
+        }
+    }
     Mangler m = {};
     m.s = s;
     m.out = out;
@@ -570,7 +633,10 @@ Str sema_dump_mangled(Sema* s, Arena* arena) {
     u64 start = arena->pos;
     // Every record laid out first, for the specializations that instantiates: their members
     // are named below. What it writes is dropped.
+    // Every body typed too, which finds the function templates' specializations that calls
+    // resolved to and the classes only a body names.
     sema_dump_layouts(s, arena);
+    sema_dump_expression_types(s, arena);
     arena->pos = start;
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         const Decl& d = p->decls.data[decl];
@@ -594,6 +660,13 @@ Str sema_dump_mangled(Sema* s, Arena* arena) {
             if (p->scopes.data[d.scope].owner != in.pattern) continue;
             if (sema_mangle(s, member, inst, arena)) *static_cast<char*>(arena_push(arena, 1, 1)) = '\n';
         }
+    }
+    // The function templates' specializations that calls resolved to.
+    for (u32 i = 0; i < s->body_insts.count; ++i) {
+        Entity body = s->body_insts.data[i];
+        const Inst& in = s->insts.data[body.inst];
+        if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::FunctionTemplate) continue;
+        if (sema_mangle(s, body.decl, body.inst, arena)) *static_cast<char*>(arena_push(arena, 1, 1)) = '\n';
     }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

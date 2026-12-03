@@ -61,6 +61,20 @@ void judge_chosen(Typer* t, u32 fn) {
     if (sx != nullptr && (sx->extra & kSyntaxDeleted)) t->invalid = true;
 }
 
+// Whether two lists of template arguments are the same, a type however it was written: the
+// arguments written for a function template keep their spelling, and are a new type each time.
+bool same_args(Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
+    if (na != nb) return false;
+    for (u32 i = 0; i < na; ++i) {
+        if (a[i].kind == ArgKind::Type && b[i].kind == ArgKind::Type && a[i].type != 0 && b[i].type != 0) {
+            if (canonical(s, a[i].type) != canonical(s, b[i].type)) return false;
+        } else if (!args_equal(s, a + i, 1, b + i, 1)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // A function in a template's instance that an expression means: if its body is here, the body
 // is wanted in that instance.
 void want_body(Sema* s, u32 fn, u32 inst) {
@@ -75,8 +89,8 @@ void want_body(Sema* s, u32 fn, u32 inst) {
         const Inst& a = s->insts.data[have.inst];
         const Inst& b = s->insts.data[inst];
         if (a.tmpl == b.tmpl && a.parent == b.parent && a.bind_count == b.bind_count && a.arg_count == b.arg_count &&
-            args_equal(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count) &&
-            args_equal(s, s->targs.data + a.first_arg, a.arg_count, s->targs.data + b.first_arg, b.arg_count)) {
+            same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count) &&
+            same_args(s, s->targs.data + a.first_arg, a.arg_count, s->targs.data + b.first_arg, b.arg_count)) {
             return;
         }
     }

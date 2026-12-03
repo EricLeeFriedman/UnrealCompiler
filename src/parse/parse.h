@@ -1,10 +1,11 @@
-// The parser: a translation unit's tokens to its declarations.
+// The parser: a translation unit's tokens to its declarations and their syntax trees.
 //
-// This is the first part of the parser. It recognises the whole language (declarations,
-// statements, expressions, templates) and builds the tree of declarations with their scopes,
-// which is what telling a type from a value, and so parsing C++ at all, needs. It does not
-// build statement or expression nodes yet and does not compute types; those come with
-// semantic analysis. See docs/frontend.md.
+// It recognises the whole language and builds the tree of declarations with their scopes,
+// which is what telling a type from a value, and so parsing C++ at all, needs, and for each
+// function body, initializer and default argument the tree of its statements and expressions
+// (Node). A Node says what was written, not what it means, and a type inside an expression is
+// kept as its range of tokens: the parser does not compute types. Those come with semantic
+// analysis. See docs/frontend.md.
 //
 // Where the grammar depends on something only types can answer (is `a.f < b > (c)` a call of
 // a member template?), the parser decides from what it does know and counts the decision in
@@ -121,8 +122,109 @@ struct Decl {
     u32 next;         // the next one written inside the same parent
     u32 first_child;
     u32 last_child;
+    // A function: its body. A variable, field or parameter: its initializer or default
+    // argument. A Node, or 0.
+    u32 init;
 };
 UC_ASSERT_PLAIN_DATA(Decl);
+
+// ---- statements and expressions -------------------------------------------------------------
+
+// The syntax tree of function bodies and initializers: what is written, before any type is
+// known. So "a(b)" is a Call whether a is a function, an object with operator() or, where the
+// parser could not tell, a type; and a type is only the tokens it is written with.
+enum class NodeKind : u8 {
+    None,
+    // Expressions.
+    Number,        // an integer or floating literal
+    Char,
+    String,        // one or more adjacent literals; `extra` is the token after the last
+    Bool,
+    Nullptr,
+    This,
+    Name,          // an id-expression; `ref` is the declaration lookup found, or 0
+    Paren,
+    Unary,         // `op` is the operator's Tok; also a GNU "&&label"
+    Postfix,       // x++ and x--
+    Binary,
+    Assign,
+    Conditional,
+    Comma,
+    Call,          // the callee, then the arguments
+    Subscript,
+    Member,        // `op` is Period or Arrow; the object is the child, `tok` the member's name
+    CStyleCast,    // a Type, then the operand
+    CompoundLiteral,  // (T){...}, a C extension: a Type, then an InitList
+    NamedCast,     // static_cast and its kind; `tok` is the keyword; a Type, then the operand
+    Construct,     // T(args), T{args}: a Type, then the arguments or an InitList
+    New,           // a NewPlacement if there are placement arguments, the Type, the first array
+                   // bound if any, then a ParenInit or InitList if there is an initializer
+    NewPlacement,
+    Delete,        // `op` 1 if "delete[]"
+    Sizeof,        // of a Type or an expression
+    SizeofPack,
+    Alignof,
+    Noexcept,
+    Typeid,        // and __uuidof
+    TypeTrait,     // __is_class(T) and the like; `tok` is the keyword
+    Builtin,       // __builtin_offsetof and the other built-ins with their own syntax
+    Lambda,        // init-captures' initializers, then the body
+    InitList,
+    Designator,    // ".name = value" or "[index] = value" in an InitList; the value is the last child
+    Throw,
+    CoAwait,
+    CoYield,
+    Requires,
+    Fold,
+    StmtExpr,      // GNU ({ ... })
+    Pack,          // "x..." as an argument
+    Extension,     // __extension__ x, __real x, __imag x
+    Type,          // a type as written: tokens [tok, extra)
+    // Statements.
+    Compound,
+    Null,
+    DeclStmt,      // declarations [ref, extra) of Parser::decls were made by it; it has no
+                   // children, and `last` is the declaration its own are written inside
+    Label,
+    Case,          // the value (two for a GNU range), then the statement
+    Default,
+    If,            // `op` 1: if constexpr, 2: if consteval, 3: if !consteval
+    Switch,
+    While,
+    Do,
+    For,           // init, condition, increment, body; an absent one is a None
+    RangeFor,      // the declaration, the range, the body, after an optional init
+    Return,
+    CoReturn,
+    Break,
+    Continue,
+    Goto,          // `op` 1 if computed
+    Try,           // the block, then Handlers
+    Handler,       // the exception declaration (a DeclStmt, absent for "..."), then the block
+    SehTry,
+    SehExcept,
+    SehFinally,
+    SehLeave,
+    Asm,
+    MsIfExists,
+    // A function's body.
+    Body,          // MemInits, then the block; `op` 1 for a function-try-block, with its Handlers
+    MemInit,       // `tok` is the first token of the member's or base's name
+    ParenInit,     // "T x(a, b)": the arguments
+};
+
+struct Node {
+    NodeKind kind;
+    u8 reserved;
+    u16 op;
+    u32 tok;    // the token that says most about it: an operator, a keyword, a name
+    u32 first;  // children, in source order
+    u32 last;
+    u32 next;   // the next child of the same parent
+    u32 ref;
+    u32 extra;
+};
+UC_ASSERT_PLAIN_DATA(Node);
 
 // Redirect: what follows a qualified declarator-id ("void A::f() ..."); its parent is the
 // scope the qualifier names.
@@ -173,6 +275,7 @@ struct ParseStats {
     u64 guessed_member_templates;  // a.f<...>( taken as a call of a member template
     u64 guessed_templates;         // an undeclared name followed by <...>( taken as a template
     u64 guessed_types;             // an undeclared name taken as a type because of what follows it
+    u64 nodes;
 };
 UC_ASSERT_PLAIN_DATA(ParseStats);
 
@@ -211,6 +314,8 @@ struct Parser {
     Array<Decl> decls;    // [0] unused
     Arena scope_arena;
     Array<Scope> scopes;  // [0] unused; [1] is the global namespace
+    Arena node_arena;
+    Array<Node> nodes;    // [0] unused
     Array<ScopeLink> links;
     HashMap<u64, u32> names;        // (scope << 32 | name) to the latest Decl
     HashMap<u32, u32> template_names;  // identifiers declared as a template anywhere
@@ -235,6 +340,7 @@ struct Parser {
     u32 error_count;
     u32 global_decl;    // the translation unit
     u32 explicit_instantiation;  // > 0: inside "template declaration" without <...>
+    u32 node;           // what the last expression or statement parsed made; 0 while looking ahead
     bool lookup_dependent;  // the last failed lookup passed a dependent base
     ParseStats stats;
 };
@@ -256,6 +362,10 @@ bool parse_translation_unit_tokens(Parser* p);
 // (after tools/parse/compare_with_clang.py's normalisation). For checking against clang.
 // With `kinds`, each line is followed by a tab and the kind of declaration.
 Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds);
+// Writes one line for each function body that is not inside another function: the function's
+// name, a tab, and the body's statements, operators and literals in the order they are
+// written. tools/parse/compare_bodies.py makes the same lines from clang's -ast-dump.
+Str parse_dump_bodies(Parser* p, Arena* arena);
 
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);

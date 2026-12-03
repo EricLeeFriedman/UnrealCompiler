@@ -5,38 +5,63 @@ namespace uc {
 
 namespace {
 
-// After "(" of if, switch or while: [init-statement] condition, up to the ")".
-bool parse_condition(Parser* p, bool allow_init) {
+// A declaration in a statement's place: leaves a DeclStmt.
+bool parse_declaration_statement(Parser* p) {
+    u32 tok = p->pos;
+    u64 first = p->decls.count;
+    bool ok = parse_declaration(p, DeclCtx::Block);
+    p->node = node_decls(p, tok, first);
+    return ok;
+}
+
+// After "(" of if, switch or while: [init-statement] condition, up to the ")". Both become
+// children of `parent`; *has_init says whether there was an init-statement.
+bool parse_condition(Parser* p, bool allow_init, u32 parent, bool* has_init) {
     for (u32 part = 0; part < 2; ++part) {
-        if (allow_init && part == 0 && eat(p, Tok::Semi)) continue;
+        if (allow_init && part == 0 && at(p, Tok::Semi)) {
+            node_add(p, parent, node_new(p, NodeKind::Null, p->pos));
+            bump(p);
+            *has_init = true;
+            continue;
+        }
         bool ok = true;
         if (at_kw(p, Kw::using_)) {
             // An alias declaration as the init-statement; it takes its own ";".
-            if (!parse_declaration(p, DeclCtx::Block)) return false;
+            if (!parse_declaration_statement(p)) return false;
+            node_add(p, parent, p->node);
+            *has_init = true;
             continue;
         }
         if (starts_declaration(p)) {
+            u32 tok = p->pos;
+            u64 first = p->decls.count;
             ok = parse_condition_declaration(p);
+            p->node = node_decls(p, tok, first);
         } else {
             ok = parse_expression(p);
         }
         if (!ok) return false;
+        node_add(p, parent, p->node);
         if (!(allow_init && part == 0 && eat(p, Tok::Semi))) break;
+        *has_init = true;
     }
     return expect(p, Tok::RParen, "expected ')' after the condition");
 }
 
 bool parse_declaration_or_expression_statement(Parser* p) {
-    if (starts_declaration(p)) return parse_declaration(p, DeclCtx::Block);
+    if (starts_declaration(p)) return parse_declaration_statement(p);
     return parse_expression(p) && expect(p, Tok::Semi, "expected ';' after the expression");
 }
 
 bool parse_for(Parser* p) {
+    u32 for_tok = p->pos;
     bump(p);  // for
     if (!expect(p, Tok::LParen, "expected '(' after for")) return false;
     u32 saved_greater = nest_begin(p);
     bool ok = true;
     bool range = false;
+    u32 parts[2] = {};
+    u32 range_decl = 0;
     // Up to two parts may come before a range-for's declaration: "for (init; decl : range)".
     for (u32 part = 0; ok && part < 2 && !range; ++part) {
         if (eat(p, Tok::Semi)) {
@@ -44,32 +69,61 @@ bool parse_for(Parser* p) {
             continue;
         }
         if (at_kw(p, Kw::using_)) {
-            ok = parse_declaration(p, DeclCtx::Block);
+            ok = parse_declaration_statement(p);
+            parts[part] = p->node;
         } else if (starts_declaration(p)) {
+            u32 tok = p->pos;
+            u64 first = p->decls.count;
             ok = parse_simple_declaration(p, DeclCtx::Block, kEndFor, &range);
+            u32 made = node_decls(p, tok, first);
+            if (range) {
+                range_decl = made;
+            } else {
+                parts[part] = made;
+            }
         } else {
-            ok = parse_expression(p) && expect(p, Tok::Semi, "expected ';' in the for statement");
+            ok = parse_expression(p);
+            parts[part] = p->node;
+            ok = ok && expect(p, Tok::Semi, "expected ';' in the for statement");
         }
         if (part == 1) break;
     }
+    u32 made = node_new(p, range ? NodeKind::RangeFor : NodeKind::For, for_tok);
     if (ok && range) {
+        if (parts[0] != 0) {
+            node_add(p, made, parts[0]);
+            if (made != 0) p->nodes.data[made].reserved = 1;
+        }
+        node_add(p, made, range_decl);
         bump(p);  // :
         ok = parse_initializer_clause(p);
+        node_add(p, made, p->node);
     } else if (ok) {
+        node_add(p, made, parts[0] != 0 ? parts[0] : node_new(p, NodeKind::None, for_tok));
+        node_add(p, made, parts[1] != 0 ? parts[1] : node_new(p, NodeKind::None, for_tok));
+        p->node = 0;
         if (!at(p, Tok::RParen)) ok = parse_expression(p);
+        node_add(p, made, p->node != 0 ? p->node : node_new(p, NodeKind::None, for_tok));
     }
     nest_end(p, saved_greater);
-    return ok && expect(p, Tok::RParen, "expected ')' after the for statement's head") && parse_statement(p);
+    ok = ok && expect(p, Tok::RParen, "expected ')' after the for statement's head") && parse_statement(p);
+    node_add(p, made, p->node);
+    p->node = made;
+    return ok;
 }
 
-bool parse_handlers(Parser* p) {
+// The handlers after a try block become children of `parent`.
+bool parse_handlers(Parser* p, u32 parent) {
     while (at_kw(p, Kw::catch_)) {
+        u32 made = node_new(p, NodeKind::Handler, p->pos);
         bump(p);
         if (!expect(p, Tok::LParen, "expected '(' after catch")) return false;
         u32 outer_scope = p->scope;
         scope_push(p, ScopeKind::Block, 0);
         bool ok = true;
         if (!eat(p, Tok::Ellipsis)) {
+            u32 tok = p->pos;
+            u64 first = p->decls.count;
             DeclSpec ds = {};
             ok = parse_decl_specifiers(p, &ds, DeclCtx::Param) && (ds.has_type || fail(p, "expected the exception's type"));
             Declarator d = {};
@@ -78,11 +132,14 @@ bool parse_handlers(Parser* p) {
                 u32 decl = declare(p, DeclKind::Var, d.has_name ? d.name : 0, d.has_name ? d.name_tok : ds.first_tok, p->scope, 0);
                 adopt(p, &ds.orphans, decl);
                 adopt(p, &d.params, decl);
+                node_add(p, made, node_decls(p, tok, first));
             }
         }
         ok = ok && expect(p, Tok::RParen, "expected ')' after the exception declaration") && parse_compound_statement(p);
         p->scope = outer_scope;
         if (!ok) return false;
+        node_add(p, made, p->node);
+        node_add(p, parent, made);
     }
     return true;
 }
@@ -90,11 +147,29 @@ bool parse_handlers(Parser* p) {
 // A statement in its own scope: the body of an if, a loop.
 bool parse_substatement(Parser* p) { return parse_statement(p); }
 
+// A statement that is a keyword and ";".
+bool parse_keyword_statement(Parser* p, NodeKind kind) {
+    p->node = node_new(p, kind, p->pos);
+    bump(p);
+    return expect(p, Tok::Semi, "expected ';'");
+}
+
+// What a label, case or default is put in front of: a statement, or nothing before "}".
+bool parse_labelled(Parser* p, u32 made) {
+    bool has_statement = !at(p, Tok::RBrace);
+    bool ok = !has_statement || parse_statement(p);
+    if (ok && has_statement) node_add(p, made, p->node);
+    p->node = made;
+    return ok;
+}
+
 }  // namespace
 
 bool parse_compound_statement(Parser* p) {
     if (!at(p, Tok::LBrace)) return fail(p, "expected '{'");
+    p->node = 0;
     if (p->tentative != 0) return skip_balanced(p);
+    u32 made = node_new(p, NodeKind::Compound, p->pos);
     bump(p);
     u32 outer_scope = p->scope;
     u32 saved_greater = nest_begin(p);
@@ -106,17 +181,22 @@ bool parse_compound_statement(Parser* p) {
             break;
         }
         ok = parse_statement(p);
+        if (ok) node_add(p, made, p->node);
     }
     if (ok) bump(p);
     p->scope = outer_scope;
     nest_end(p, saved_greater);
+    p->node = made;
     return ok;
 }
 
 bool parse_function_body(Parser* p) {
+    u32 made = node_new(p, NodeKind::Body, p->pos);
     bool is_try = eat_kw(p, Kw::try_);
+    if (is_try && made != 0) p->nodes.data[made].op = 1;
     if (eat(p, Tok::Colon)) {
         for (;;) {
+            u32 init = node_new(p, NodeKind::MemInit, p->pos);
             NameInfo n = {};
             if (at_kw(p, Kw::decltype_)) {
                 bump(p);
@@ -124,6 +204,10 @@ bool parse_function_body(Parser* p) {
             } else {
                 eat_kw(p, Kw::typename_);
                 if (!parse_name(p, &n, kNameWantType)) return false;
+            }
+            if (init != 0) {
+                p->nodes.data[init].ref = n.decl;
+                p->nodes.data[init].extra = p->pos;
             }
             if (at(p, Tok::LParen)) {
                 bump(p);
@@ -136,12 +220,17 @@ bool parse_function_body(Parser* p) {
             } else {
                 return fail(p, "expected '(' or '{' in the member initializer");
             }
+            node_add(p, init, p->node);
+            node_add(p, made, init);
             eat(p, Tok::Ellipsis);
             if (!eat(p, Tok::Comma)) break;
         }
     }
     if (!parse_compound_statement(p)) return false;
-    return !is_try || parse_handlers(p);
+    node_add(p, made, p->node);
+    bool ok = !is_try || parse_handlers(p, made);
+    p->node = made;
+    return ok;
 }
 
 bool parse_statement(Parser* p) {
@@ -150,82 +239,115 @@ bool parse_statement(Parser* p) {
     switch (t.kind) {
         case Tok::LBrace: return parse_compound_statement(p);
         case Tok::Semi:
+            p->node = node_new(p, NodeKind::Null, p->pos);
             bump(p);
             return true;
         case Tok::Identifier: break;
         case Tok::ColonColon: return parse_declaration_or_expression_statement(p);
         default: return parse_expression(p) && expect(p, Tok::Semi, "expected ';' after the expression");
     }
+    u32 first = p->pos;
     switch (kw_of(t)) {
         case Kw::none:
             if (peek(p).kind == Tok::Colon) {
                 // A label.
+                u32 made = node_new(p, NodeKind::Label, first);
                 bump(p);
                 bump(p);
                 skip_attributes(p);
-                return at(p, Tok::RBrace) || parse_statement(p);
+                return parse_labelled(p, made);
             }
             return parse_declaration_or_expression_statement(p);
         case Kw::case_: {
+            u32 made = node_new(p, NodeKind::Case, first);
             bump(p);
             u32 saved = nest_begin(p);
             bool ok = parse_constant_expression(p);
-            if (ok && eat(p, Tok::Ellipsis)) ok = parse_constant_expression(p);  // GNU: case 1 ... 3
+            node_add(p, made, p->node);
+            if (ok && eat(p, Tok::Ellipsis)) {  // GNU: case 1 ... 3
+                ok = parse_constant_expression(p);
+                node_add(p, made, p->node);
+                if (made != 0) p->nodes.data[made].op = 1;
+            }
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::Colon, "expected ':' after case")) return false;
-            return at(p, Tok::RBrace) || parse_statement(p);
+            return parse_labelled(p, made);
         }
-        case Kw::default_:
+        case Kw::default_: {
+            u32 made = node_new(p, NodeKind::Default, first);
             bump(p);
             if (!expect(p, Tok::Colon, "expected ':' after default")) return false;
-            return at(p, Tok::RBrace) || parse_statement(p);
+            return parse_labelled(p, made);
+        }
         case Kw::if_: {
+            u32 made = node_new(p, NodeKind::If, first);
             bump(p);
-            eat_kw(p, Kw::constexpr_);
+            u16 form = eat_kw(p, Kw::constexpr_) ? 1 : 0;
             u32 outer_scope = p->scope;
             scope_push(p, ScopeKind::Block, 0);
             bool ok = true;
+            bool has_init = false;
             if (at(p, Tok::Exclaim) || at_kw(p, Kw::consteval_)) {
-                eat(p, Tok::Exclaim);
+                form = eat(p, Tok::Exclaim) ? 3 : 2;
                 bump(p);  // consteval
                 ok = parse_compound_statement(p);
+                node_add(p, made, p->node);
             } else {
                 ok = expect(p, Tok::LParen, "expected '(' after if");
                 if (ok) {
                     u32 saved = nest_begin(p);
-                    ok = parse_condition(p, true);
+                    ok = parse_condition(p, true, made, &has_init);
                     nest_end(p, saved);
                 }
                 ok = ok && parse_substatement(p);
+                if (ok) node_add(p, made, p->node);
             }
-            if (ok && eat_kw(p, Kw::else_)) ok = parse_substatement(p);
+            bool has_else = ok && eat_kw(p, Kw::else_);
+            if (has_else) {
+                ok = parse_substatement(p);
+                if (ok) node_add(p, made, p->node);
+            }
+            if (made != 0) {
+                p->nodes.data[made].op = form;
+                p->nodes.data[made].reserved = static_cast<u8>((has_init ? 1 : 0) | (has_else ? 2 : 0));
+            }
             p->scope = outer_scope;
+            p->node = made;
             return ok;
         }
         case Kw::switch_:
         case Kw::while_: {
             bool is_switch = kw_of(t) == Kw::switch_;
+            u32 made = node_new(p, is_switch ? NodeKind::Switch : NodeKind::While, first);
             bump(p);
             u32 outer_scope = p->scope;
             scope_push(p, ScopeKind::Block, 0);
             bool ok = expect(p, Tok::LParen, "expected '('");
+            bool has_init = false;
             if (ok) {
                 u32 saved = nest_begin(p);
-                ok = parse_condition(p, is_switch);
+                ok = parse_condition(p, is_switch, made, &has_init);
                 nest_end(p, saved);
             }
             ok = ok && parse_substatement(p);
+            if (ok) node_add(p, made, p->node);
+            if (made != 0 && has_init) p->nodes.data[made].reserved = 1;
             p->scope = outer_scope;
+            p->node = made;
             return ok;
         }
         case Kw::do_: {
+            u32 made = node_new(p, NodeKind::Do, first);
             bump(p);
             if (!parse_substatement(p)) return false;
+            node_add(p, made, p->node);
             if (!eat_kw(p, Kw::while_)) return fail(p, "expected while after the do statement's body");
             if (!expect(p, Tok::LParen, "expected '(' after while")) return false;
             u32 saved = nest_begin(p);
             bool ok = parse_expression(p);
             nest_end(p, saved);
+            node_add(p, made, p->node);
+            p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'") && expect(p, Tok::Semi, "expected ';' after the do statement");
         }
         case Kw::for_: {
@@ -236,57 +358,132 @@ bool parse_statement(Parser* p) {
             return ok;
         }
         case Kw::return_:
-        case Kw::co_return_:
+        case Kw::co_return_: {
+            u32 made = node_new(p, kw_of(t) == Kw::return_ ? NodeKind::Return : NodeKind::CoReturn, first);
             bump(p);
-            if (!at(p, Tok::Semi) && !parse_initializer_clause(p)) return false;
-            // "return a, b;"
-            while (eat(p, Tok::Comma)) {
-                if (!parse_assignment_expression(p)) return false;
+            if (!at(p, Tok::Semi)) {
+                if (!parse_initializer_clause(p)) return false;
+                u32 value = p->node;
+                // "return a, b;"
+                while (at(p, Tok::Comma)) {
+                    u32 op_tok = p->pos;
+                    bump(p);
+                    if (!parse_assignment_expression(p)) return false;
+                    u32 comma = node_new(p, NodeKind::Comma, op_tok);
+                    if (comma != 0) p->nodes.data[comma].op = static_cast<u16>(Tok::Comma);
+                    node_add(p, comma, value);
+                    node_add(p, comma, p->node);
+                    value = comma;
+                }
+                node_add(p, made, value);
             }
+            p->node = made;
             return expect(p, Tok::Semi, "expected ';' after return");
-        case Kw::break_:
-        case Kw::continue_:
-        case Kw::seh_leave:
-            bump(p);
-            return expect(p, Tok::Semi, "expected ';'");
-        case Kw::goto_:
+        }
+        case Kw::break_: return parse_keyword_statement(p, NodeKind::Break);
+        case Kw::continue_: return parse_keyword_statement(p, NodeKind::Continue);
+        case Kw::seh_leave: return parse_keyword_statement(p, NodeKind::SehLeave);
+        case Kw::goto_: {
+            u32 made = node_new(p, NodeKind::Goto, first);
             bump(p);
             if (eat(p, Tok::Star)) {
                 if (!parse_expression(p)) return false;
+                node_add(p, made, p->node);
+                if (made != 0) p->nodes.data[made].op = 1;
             } else if (at_ident(p)) {
+                if (made != 0) p->nodes.data[made].extra = p->pos;
                 bump(p);
             } else {
                 return fail(p, "expected a label after goto");
             }
+            p->node = made;
             return expect(p, Tok::Semi, "expected ';' after goto");
-        case Kw::try_:
-            bump(p);
-            return parse_compound_statement(p) && parse_handlers(p);
-        case Kw::seh_try:
+        }
+        case Kw::try_: {
+            u32 made = node_new(p, NodeKind::Try, first);
             bump(p);
             if (!parse_compound_statement(p)) return false;
-            if (eat_kw(p, Kw::seh_except)) {
+            node_add(p, made, p->node);
+            bool ok = parse_handlers(p, made);
+            p->node = made;
+            return ok;
+        }
+        case Kw::seh_try: {
+            u32 made = node_new(p, NodeKind::SehTry, first);
+            bump(p);
+            if (!parse_compound_statement(p)) return false;
+            node_add(p, made, p->node);
+            if (at_kw(p, Kw::seh_except)) {
+                u32 handler = node_new(p, NodeKind::SehExcept, p->pos);
+                bump(p);
                 if (!expect(p, Tok::LParen, "expected '(' after __except")) return false;
                 u32 saved = nest_begin(p);
                 bool ok = parse_expression(p);
                 nest_end(p, saved);
-                return ok && expect(p, Tok::RParen, "expected ')'") && parse_compound_statement(p);
+                node_add(p, handler, p->node);
+                ok = ok && expect(p, Tok::RParen, "expected ')'") && parse_compound_statement(p);
+                node_add(p, handler, p->node);
+                node_add(p, made, handler);
+                p->node = made;
+                return ok;
             }
-            if (eat_kw(p, Kw::seh_finally)) return parse_compound_statement(p);
+            if (at_kw(p, Kw::seh_finally)) {
+                u32 handler = node_new(p, NodeKind::SehFinally, p->pos);
+                bump(p);
+                bool ok = parse_compound_statement(p);
+                node_add(p, handler, p->node);
+                node_add(p, made, handler);
+                p->node = made;
+                return ok;
+            }
             return fail(p, "expected __except or __finally");
+        }
         case Kw::asm_:
+            p->node = node_new(p, NodeKind::Asm, first);
             bump(p);
             while (at_kw(p, Kw::volatile_) || at_kw(p, Kw::inline_) || at_kw(p, Kw::goto_)) bump(p);
-            if (!(at(p, Tok::LParen) || at(p, Tok::LBrace)) || !skip_balanced(p)) return fail(p, "expected the asm statement's text");
+            if (at(p, Tok::LParen)) {
+                // The GNU form: "text" : outputs : inputs : clobbers : labels. An output or an
+                // input is [name] "constraint" (expression).
+                u32 made = p->node;
+                bump(p);
+                u32 saved = nest_begin(p);
+                while (is_string_literal(tk(p))) bump(p);
+                u32 section = 0;
+                bool ok = true;
+                while (ok && (at(p, Tok::Colon) || at(p, Tok::ColonColon))) {
+                    section += at(p, Tok::ColonColon) ? 2 : 1;
+                    bump(p);
+                    if (section > 2) {
+                        while (!at(p, Tok::RParen) && !at(p, Tok::Colon) && !at(p, Tok::ColonColon) && !at(p, Tok::Eof)) bump(p);
+                        continue;
+                    }
+                    while (ok && (at(p, Tok::LSquare) || is_string_literal(tk(p)))) {
+                        if (at(p, Tok::LSquare) && !skip_balanced(p)) ok = false;
+                        while (is_string_literal(tk(p))) bump(p);
+                        ok = ok && expect(p, Tok::LParen, "expected '(' before an asm operand") && parse_expression(p);
+                        if (ok) node_add(p, made, p->node);
+                        ok = ok && expect(p, Tok::RParen, "expected ')' after an asm operand");
+                        if (!eat(p, Tok::Comma)) break;
+                    }
+                }
+                nest_end(p, saved);
+                if (!ok || !expect(p, Tok::RParen, "expected ')' after the asm statement")) return false;
+                p->node = made;
+            } else if (!at(p, Tok::LBrace) || !skip_balanced(p)) {
+                return fail(p, "expected the asm statement's text");
+            }
             eat(p, Tok::Semi);
             return true;
         case Kw::if_exists:
         case Kw::if_not_exists:
+            p->node = node_new(p, NodeKind::MsIfExists, first);
             bump(p);
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '('");
             if (!at(p, Tok::LBrace) || !skip_balanced(p)) return fail(p, "expected '{'");
             return true;
         case Kw::label:
+            p->node = node_new(p, NodeKind::Null, first);
             while (!at(p, Tok::Semi) && !at(p, Tok::Eof)) bump(p);
             return expect(p, Tok::Semi, "expected ';'");
         default: return parse_declaration_or_expression_statement(p);

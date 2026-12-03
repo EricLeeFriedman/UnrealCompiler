@@ -61,7 +61,8 @@ bool parser_init(Parser* p, const KeywordTable* keywords) {
     if (!arena_init(&p->arena, {.reserve_size = gigabytes(8), .name = "parser"}) ||
         !arena_init(&p->tok_arena, {.reserve_size = gigabytes(8), .name = "parser tokens"}) ||
         !arena_init(&p->decl_arena, {.reserve_size = gigabytes(8), .name = "parser declarations"}) ||
-        !arena_init(&p->scope_arena, {.reserve_size = gigabytes(4), .name = "parser scopes"})) {
+        !arena_init(&p->scope_arena, {.reserve_size = gigabytes(4), .name = "parser scopes"}) ||
+        !arena_init(&p->node_arena, {.reserve_size = gigabytes(8), .name = "parser nodes"})) {
         parser_destroy(p);
         return false;
     }
@@ -75,16 +76,19 @@ void parser_begin(Parser* p, Pp* pp) {
     Arena tok_arena = p->tok_arena;
     Arena decl_arena = p->decl_arena;
     Arena scope_arena = p->scope_arena;
+    Arena node_arena = p->node_arena;
     *p = {};
     p->keywords = keywords;
     p->arena = arena;
     p->tok_arena = tok_arena;
     p->decl_arena = decl_arena;
     p->scope_arena = scope_arena;
+    p->node_arena = node_arena;
     arena_reset(&p->arena);
     arena_reset(&p->tok_arena);
     arena_reset(&p->decl_arena);
     arena_reset(&p->scope_arena);
+    arena_reset(&p->node_arena);
     p->pp = pp;
 
     // The tokens, without pragmas, with keywords marked and alternative tokens made operators.
@@ -115,6 +119,9 @@ void parser_begin(Parser* p, Pp* pp) {
 
     p->decls.init(&p->decl_arena);
     p->scopes.init(&p->scope_arena);
+    p->nodes.init(&p->node_arena);
+    Node no_node = {};
+    p->nodes.push(no_node);
     p->links.init(&p->arena);
     p->names.init(&p->arena, 1 << 16);
     p->template_names.init(&p->arena, 1 << 12);
@@ -155,6 +162,7 @@ void parser_destroy(Parser* p) {
     if (p->arena.base) arena_destroy(&p->arena);
     if (p->tok_arena.base) arena_destroy(&p->tok_arena);
     if (p->decl_arena.base) arena_destroy(&p->decl_arena);
+    if (p->node_arena.base) arena_destroy(&p->node_arena);
     if (p->scope_arena.base) arena_destroy(&p->scope_arena);
     *p = {};
 }
@@ -316,6 +324,37 @@ bool scope_is_templated(const Parser* p, u32 scope) { return (p->scopes.data[sco
 u32 scope_class(const Parser* p, u32 scope) {
     scope = scope_for_declaration(p, scope);
     return p->scopes.data[scope].kind == ScopeKind::Class ? scope : 0;
+}
+
+// ---- nodes ----------------------------------------------------------------------------------
+
+u32 node_new(Parser* p, NodeKind kind, u32 tok) {
+    if (p->tentative != 0) return 0;
+    Node n = {};
+    n.kind = kind;
+    n.tok = tok;
+    u32 id = static_cast<u32>(p->nodes.count);
+    p->nodes.push(n);
+    return id;
+}
+
+void node_add(Parser* p, u32 parent, u32 child) {
+    if (parent == 0 || child == 0) return;
+    Node* to = &p->nodes.data[parent];
+    if (to->last != 0) {
+        p->nodes.data[to->last].next = child;
+    } else {
+        to->first = child;
+    }
+    u32 last = child;
+    while (p->nodes.data[last].next != 0) last = p->nodes.data[last].next;
+    to->last = last;
+}
+
+u32 node_wrap(Parser* p, NodeKind kind, u32 tok, u32 child) {
+    u32 id = node_new(p, kind, tok);
+    node_add(p, id, child);
+    return id;
 }
 
 // ---- declarations ---------------------------------------------------------------------------

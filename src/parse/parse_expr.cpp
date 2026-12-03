@@ -38,11 +38,6 @@ bool is_builtin_type_keyword(Kw k) {
     }
 }
 
-bool is_string_literal(Tok kind) {
-    return kind == Tok::StringLiteral || kind == Tok::WideStringLiteral || kind == Tok::Utf8StringLiteral ||
-           kind == Tok::Utf16StringLiteral || kind == Tok::Utf32StringLiteral;
-}
-
 // operator+, operator new[], operator int, operator""_x: after "operator".
 bool parse_operator_id(Parser* p, NameInfo* out) {
     bump(p);  // operator
@@ -110,7 +105,7 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
 // it is taken as one if it parses as one and a call follows.
 bool guess_template_args(Parser* p) {
     Mark mark = look_begin(p);
-    bool ok = parse_template_args(p) && at(p, Tok::LParen);
+    bool ok = parse_template_args(p) && (at(p, Tok::LParen) || at(p, Tok::ColonColon));
     look_end(p, mark);
     return ok;
 }
@@ -294,9 +289,12 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     if (template_keyword || (mode & kNameWantType)) {
                         take = true;
                     } else if (!(mode & kNameNoGuess) &&
-                               (p->template_names.contains(name) || (kind == NameKind::Unknown && p->class_depth != 0)) &&
+                               (p->template_names.contains(name) ||
+                                (kind == NameKind::Unknown && (p->class_depth != 0 || (!qualified && !(mode & kNameMember))))) &&
                                guess_template_args(p)) {
-                        // A template declared somewhere, or a member the class declares further down.
+                        // A template declared somewhere, a member the class declares further
+                        // down, or a name nothing declares yet: a function template that is
+                        // found when the call is instantiated.
                         take = true;
                         if (mode & kNameMember) {
                             ++p->stats.guessed_member_templates;
@@ -412,6 +410,16 @@ bool is_assignment_operator(Tok kind) {
 
 bool is_fold_operator(Tok kind) { return binary_precedence(kind) != 0 || is_assignment_operator(kind) || kind == Tok::Comma; }
 
+// A node with an operator and two operands.
+u32 node_binary(Parser* p, NodeKind kind, u32 op_tok, u32 left, u32 right) {
+    u32 id = node_new(p, kind, op_tok);
+    if (id == 0) return 0;
+    p->nodes.data[id].op = static_cast<u16>(p->toks.data[op_tok].kind);
+    node_add(p, id, left);
+    node_add(p, id, right);
+    return id;
+}
+
 // "(" type-id ")" starts here, with only a known type inside.
 bool paren_holds_type(Parser* p) {
     Mark mark = look_begin(p);
@@ -444,17 +452,37 @@ bool paren_is_cast(Parser* p) {
     return ok;
 }
 
-// After a type in an expression: T(args) or T{args}.
-bool parse_functional_cast_tail(Parser* p) {
+// "(" type-id ")" with the "(" taken: leaves the Type.
+bool parse_type_in_parens(Parser* p, DeclCtx ctx) {
+    u32 first = p->pos;
+    u32 saved = nest_begin(p);
+    bool ok = parse_type_id(p, ctx);
+    nest_end(p, saved);
+    p->node = ok ? node_type(p, first) : 0;
+    return ok && expect(p, Tok::RParen, "expected ')'");
+}
+
+// After a type in an expression: T(args) or T{args}. `type` is the Type's node.
+bool parse_functional_cast_tail(Parser* p, u32 type) {
     if (at(p, Tok::LParen)) {
+        u32 made = node_wrap(p, NodeKind::Construct, p->pos, type);
         bump(p);
         u32 saved = nest_begin(p);
         bool ok = parse_expression_list(p, Tok::RParen);
         nest_end(p, saved);
+        node_add(p, made, p->node);
+        p->node = made;
         return ok;
     }
-    if (at(p, Tok::LBrace)) return parse_braced_init_list(p);
+    if (at(p, Tok::LBrace)) {
+        u32 made = node_wrap(p, NodeKind::Construct, p->pos, type);
+        bool ok = parse_braced_init_list(p);
+        node_add(p, made, p->node);
+        p->node = made;
+        return ok;
+    }
     // A type where a value should be. Something that only types can explain; let it pass.
+    p->node = type;
     return true;
 }
 
@@ -463,7 +491,9 @@ bool parse_paren_type_or_expression(Parser* p) {
     u32 saved = nest_begin(p);
     bool ok;
     if (peek_type_id(p, DeclCtx::TypeId, Tok::RParen)) {
+        u32 first = p->pos;
         ok = parse_type_id(p, DeclCtx::TypeId);
+        p->node = ok ? node_type(p, first) : 0;
     } else {
         ok = parse_expression(p);
     }
@@ -472,6 +502,7 @@ bool parse_paren_type_or_expression(Parser* p) {
 }
 
 bool parse_new(Parser* p) {
+    u32 made = node_new(p, NodeKind::New, p->pos);
     bump(p);  // new
     u32 saved = nest_begin(p);
     bool ok = true;
@@ -479,83 +510,148 @@ bool parse_new(Parser* p) {
     if (at(p, Tok::LParen)) {
         if (paren_holds_type(p)) {
             bump(p);
-            ok = parse_type_id(p, DeclCtx::TypeOnly) && expect(p, Tok::RParen, "expected ')'");
+            u32 first = p->pos;
+            ok = parse_type_id(p, DeclCtx::TypeOnly);
+            if (ok) node_add(p, made, node_type(p, first));
+            ok = ok && expect(p, Tok::RParen, "expected ')'");
             typed = true;
         } else {
             // Placement arguments.
+            u32 placement = node_new(p, NodeKind::NewPlacement, p->pos);
             bump(p);
             ok = parse_expression_list(p, Tok::RParen);
+            if (ok) {
+                node_add(p, placement, p->node);
+                node_add(p, made, placement);
+            }
             if (ok && at(p, Tok::LParen) && paren_holds_type(p)) {
                 bump(p);
-                ok = parse_type_id(p, DeclCtx::TypeOnly) && expect(p, Tok::RParen, "expected ')'");
+                u32 first = p->pos;
+                ok = parse_type_id(p, DeclCtx::TypeOnly);
+                if (ok) node_add(p, made, node_type(p, first));
+                ok = ok && expect(p, Tok::RParen, "expected ')'");
                 typed = true;
             }
         }
     }
     if (ok && !typed) {
+        u32 first = p->pos;
         DeclSpec ds = {};
         ok = parse_decl_specifiers(p, &ds, DeclCtx::TypeOnly);
         if (ok && !ds.has_type) ok = fail(p, "expected a type after new");
-        if (ok) {
-            Declarator d = {};
-            ok = parse_declarator(p, &d, kDeclaratorAbstract | kDeclaratorNew);
-        }
+        Declarator d = {};
+        if (ok) ok = parse_declarator(p, &d, kDeclaratorAbstract | kDeclaratorNew);
         give(p, &ds.orphans);
+        if (ok) {
+            node_add(p, made, node_type(p, first));
+            node_add(p, made, d.first_bound);
+        }
     }
     if (ok) {
         if (at(p, Tok::LParen)) {
+            u32 init = node_new(p, NodeKind::ParenInit, p->pos);
             bump(p);
             ok = parse_expression_list(p, Tok::RParen);
+            if (ok) {
+                node_add(p, init, p->node);
+                node_add(p, made, init);
+            }
         } else if (at(p, Tok::LBrace)) {
             ok = parse_braced_init_list(p);
+            if (ok) node_add(p, made, p->node);
         }
     }
     nest_end(p, saved);
+    p->node = made;
     return ok;
+}
+
+// A built-in with a keyword and its operands in parentheses, each a type or an expression.
+bool parse_builtin_operands(Parser* p, NodeKind kind, const char* shape) {
+    u32 made = node_new(p, kind, p->pos);
+    bump(p);
+    if (!expect(p, Tok::LParen, "expected '('")) return false;
+    u32 saved = nest_begin(p);
+    bool ok = true;
+    for (u32 i = 0; ok && shape[i] != 0; ++i) {
+        if (i != 0) ok = expect(p, Tok::Comma, "expected ','");
+        if (!ok) break;
+        if (shape[i] == 't') {
+            u32 first = p->pos;
+            ok = parse_type_id(p, DeclCtx::TypeOnly);
+            if (ok) node_add(p, made, node_type(p, first));
+        } else {
+            ok = parse_assignment_expression(p);
+            if (ok) node_add(p, made, p->node);
+        }
+    }
+    nest_end(p, saved);
+    p->node = made;
+    return ok && expect(p, Tok::RParen, "expected ')'");
 }
 
 bool parse_primary(Parser* p) {
     const PpToken& t = cur(p);
     switch (t.kind) {
         case Tok::Number:
+            p->node = node_new(p, NodeKind::Number, p->pos);
+            bump(p);
+            return true;
         case Tok::CharConstant:
         case Tok::WideCharConstant:
         case Tok::Utf8CharConstant:
         case Tok::Utf16CharConstant:
         case Tok::Utf32CharConstant:
+            p->node = node_new(p, NodeKind::Char, p->pos);
             bump(p);
             return true;
         case Tok::StringLiteral:
         case Tok::WideStringLiteral:
         case Tok::Utf8StringLiteral:
         case Tok::Utf16StringLiteral:
-        case Tok::Utf32StringLiteral:
+        case Tok::Utf32StringLiteral: {
+            u32 made = node_new(p, NodeKind::String, p->pos);
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) bump(p);
+            if (made != 0) p->nodes.data[made].extra = p->pos;
+            p->node = made;
             return true;
+        }
         case Tok::LParen: {
+            u32 open = p->pos;
             bump(p);
             u32 saved = nest_begin(p);
             bool ok = true;
+            u32 made = 0;
             if (at(p, Tok::LBrace)) {
                 // A GNU statement expression.
                 ok = parse_compound_statement(p);
+                made = node_wrap(p, NodeKind::StmtExpr, open, p->node);
             } else if (at(p, Tok::Ellipsis)) {
                 // ( ... op e )
+                made = node_new(p, NodeKind::Fold, open);
                 bump(p);
                 if (!is_fold_operator(tk(p))) {
                     ok = fail(p, "expected an operator in a fold expression");
                 } else {
+                    if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                     bump(p);
                     ok = parse_cast_expression(p);
+                    u32 operand = p->node;
                     while (ok && binary_precedence(tk(p)) != 0) {
+                        u32 op_tok = p->pos;
                         bump(p);
                         ok = parse_cast_expression(p);
+                        operand = node_binary(p, NodeKind::Binary, op_tok, operand, p->node);
                     }
+                    node_add(p, made, operand);
                 }
             } else {
                 ok = parse_expression(p);
+                u32 inner = p->node;
                 if (ok && is_fold_operator(tk(p)) && peek(p).kind == Tok::Ellipsis) {
                     // ( e op ... ) and ( e op ... op e )
+                    made = node_wrap(p, NodeKind::Fold, open, inner);
+                    if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                     bump(p);
                     bump(p);
                     if (!at(p, Tok::RParen)) {
@@ -564,11 +660,15 @@ bool parse_primary(Parser* p) {
                         } else {
                             bump(p);
                             ok = parse_assignment_expression(p);
+                            node_add(p, made, p->node);
                         }
                     }
+                } else {
+                    made = node_wrap(p, NodeKind::Paren, open, inner);
                 }
             }
             nest_end(p, saved);
+            p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'");
         }
         case Tok::LSquare: return parse_lambda(p);
@@ -579,6 +679,7 @@ bool parse_primary(Parser* p) {
         default: return fail(p, "expected an expression");
     }
 
+    u32 first = p->pos;
     switch (kw_of(t)) {
         case Kw::none:
         case Kw::operator_:
@@ -586,31 +687,51 @@ bool parse_primary(Parser* p) {
             NameInfo n = {};
             if (!parse_name(p, &n, 0)) return false;
             if (n.kind == NameKind::Type || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
-                return parse_functional_cast_tail(p);
+                return parse_functional_cast_tail(p, node_type(p, first));
             }
+            u32 made = node_new(p, NodeKind::Name, n.name_tok);
+            if (made != 0) {
+                p->nodes.data[made].ref = n.decl;
+                p->nodes.data[made].extra = first;
+            }
+            p->node = made;
             return true;
         }
-        case Kw::func_name:
+        case Kw::func_name: {
             // __FUNCTION__ and its kind join with string literals around them.
+            u32 made = node_new(p, NodeKind::String, p->pos);
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) bump(p);
+            if (made != 0) p->nodes.data[made].extra = p->pos;
+            p->node = made;
             return true;
+        }
         case Kw::this_:
+            p->node = node_new(p, NodeKind::This, p->pos);
+            bump(p);
+            return true;
         case Kw::true_:
         case Kw::false_:
+            p->node = node_new(p, NodeKind::Bool, p->pos);
+            bump(p);
+            return true;
         case Kw::nullptr_:
         case Kw::null:
+            p->node = node_new(p, NodeKind::Nullptr, p->pos);
+            bump(p);
+            return true;
         case Kw::noop:
+            p->node = node_new(p, NodeKind::Builtin, p->pos);
             bump(p);
             return true;
         case Kw::typename_: {
             bump(p);
             NameInfo n = {};
             if (!parse_name(p, &n, kNameWantType)) return false;
-            return parse_functional_cast_tail(p);
+            return parse_functional_cast_tail(p, node_type(p, first));
         }
         case Kw::auto_:
             bump(p);
-            return parse_functional_cast_tail(p);
+            return parse_functional_cast_tail(p, node_type(p, first));
         case Kw::decltype_: {
             bump(p);
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '(' after decltype");
@@ -618,32 +739,46 @@ bool parse_primary(Parser* p) {
                 bump(p);
                 NameInfo n = {};
                 if (!parse_name(p, &n, kNameAfterDependent)) return false;
+                u32 made = node_new(p, NodeKind::Name, n.name_tok);
+                if (made != 0) p->nodes.data[made].extra = first;
+                p->node = made;
                 return true;
             }
-            return parse_functional_cast_tail(p);
+            return parse_functional_cast_tail(p, node_type(p, first));
         }
         case Kw::static_cast_:
         case Kw::dynamic_cast_:
         case Kw::const_cast_:
         case Kw::reinterpret_cast_: {
+            u32 made = node_new(p, NodeKind::NamedCast, p->pos);
             bump(p);
             if (!expect(p, Tok::Less, "expected '<' after a cast keyword")) return false;
             u32 saved = p->no_greater;
             p->no_greater = 1;
+            u32 type_first = p->pos;
             bool ok = parse_type_id(p, DeclCtx::TypeOnly);
             p->no_greater = saved;
+            if (ok) node_add(p, made, node_type(p, type_first));
             if (!ok || !close_angle(p)) return false;
             if (!expect(p, Tok::LParen, "expected '(' after a cast's type")) return false;
             saved = nest_begin(p);
             ok = parse_expression(p);
             nest_end(p, saved);
+            node_add(p, made, p->node);
+            p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'");
         }
         case Kw::typeid_:
-        case Kw::uuidof:
+        case Kw::uuidof: {
+            u32 made = node_new(p, NodeKind::Typeid, p->pos);
             bump(p);
-            return parse_paren_type_or_expression(p);
+            bool ok = parse_paren_type_or_expression(p);
+            node_add(p, made, p->node);
+            p->node = made;
+            return ok;
+        }
         case Kw::type_trait: {
+            u32 made = node_new(p, NodeKind::TypeTrait, p->pos);
             bump(p);
             if (!expect(p, Tok::LParen, "expected '(' after a type trait")) return false;
             u32 saved = nest_begin(p);
@@ -652,18 +787,30 @@ bool parse_primary(Parser* p) {
                 Mark mark = look_begin(p);
                 bool is_type = parse_type_id(p, DeclCtx::TypeOnly) && (at(p, Tok::Comma) || at(p, Tok::RParen) || at(p, Tok::Ellipsis));
                 look_end(p, mark);
-                ok = is_type ? parse_type_id(p, DeclCtx::TypeOnly) : parse_assignment_expression(p);
+                if (is_type) {
+                    u32 type_first = p->pos;
+                    ok = parse_type_id(p, DeclCtx::TypeOnly);
+                    if (ok) node_add(p, made, node_type(p, type_first));
+                } else {
+                    ok = parse_assignment_expression(p);
+                    if (ok) node_add(p, made, p->node);
+                }
                 eat(p, Tok::Ellipsis);
                 if (!eat(p, Tok::Comma)) break;
             }
             nest_end(p, saved);
+            p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'");
         }
         case Kw::builtin_offsetof: {
+            u32 made = node_new(p, NodeKind::Builtin, p->pos);
             bump(p);
             if (!expect(p, Tok::LParen, "expected '('")) return false;
             u32 saved = nest_begin(p);
-            bool ok = parse_type_id(p, DeclCtx::TypeOnly) && expect(p, Tok::Comma, "expected ','");
+            u32 type_first = p->pos;
+            bool ok = parse_type_id(p, DeclCtx::TypeOnly);
+            if (ok) node_add(p, made, node_type(p, type_first));
+            ok = ok && expect(p, Tok::Comma, "expected ','");
             // The member designator: name, then .name and [index] parts.
             if (ok && at_ident(p)) bump(p);
             while (ok && (at(p, Tok::Period) || at(p, Tok::LSquare))) {
@@ -672,41 +819,25 @@ bool parse_primary(Parser* p) {
                 } else {
                     bump(p);
                     ok = parse_expression(p) && expect(p, Tok::RSquare, "expected ']'");
+                    if (ok) node_add(p, made, p->node);
                 }
             }
             nest_end(p, saved);
+            p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'");
         }
-        case Kw::builtin_va_arg: {
-            bump(p);
-            if (!expect(p, Tok::LParen, "expected '('")) return false;
-            u32 saved = nest_begin(p);
-            bool ok = parse_assignment_expression(p) && expect(p, Tok::Comma, "expected ','") && parse_type_id(p, DeclCtx::TypeOnly);
-            nest_end(p, saved);
-            return ok && expect(p, Tok::RParen, "expected ')'");
-        }
-        case Kw::builtin_bit_cast: {
-            bump(p);
-            if (!expect(p, Tok::LParen, "expected '('")) return false;
-            u32 saved = nest_begin(p);
-            bool ok = parse_type_id(p, DeclCtx::TypeOnly) && expect(p, Tok::Comma, "expected ','") && parse_assignment_expression(p);
-            nest_end(p, saved);
-            return ok && expect(p, Tok::RParen, "expected ')'");
-        }
-        case Kw::builtin_types_compatible_p: {
-            bump(p);
-            if (!expect(p, Tok::LParen, "expected '('")) return false;
-            u32 saved = nest_begin(p);
-            bool ok = parse_type_id(p, DeclCtx::TypeOnly) && expect(p, Tok::Comma, "expected ','") && parse_type_id(p, DeclCtx::TypeOnly);
-            nest_end(p, saved);
-            return ok && expect(p, Tok::RParen, "expected ')'");
-        }
+        case Kw::builtin_va_arg: return parse_builtin_operands(p, NodeKind::Builtin, "et");
+        case Kw::builtin_bit_cast: return parse_builtin_operands(p, NodeKind::Builtin, "te");
+        case Kw::builtin_types_compatible_p: return parse_builtin_operands(p, NodeKind::Builtin, "tt");
         case Kw::builtin_choose_expr: {
+            u32 made = node_new(p, NodeKind::Builtin, p->pos);
             bump(p);
             if (!expect(p, Tok::LParen, "expected '('")) return false;
             u32 saved = nest_begin(p);
             bool ok = parse_expression_list(p, Tok::RParen);
             nest_end(p, saved);
+            node_add(p, made, p->node);
+            p->node = made;
             return ok;
         }
         case Kw::requires_: return parse_requires_expression(p);
@@ -714,44 +845,93 @@ bool parse_primary(Parser* p) {
     }
     if (is_builtin_type_keyword(kw_of(t))) {
         while (is_builtin_type_keyword(kw(p))) bump(p);
-        return parse_functional_cast_tail(p);
+        return parse_functional_cast_tail(p, node_type(p, first));
     }
     return fail(p, "expected an expression");
 }
 
 bool parse_postfix(Parser* p) {
     if (!parse_primary(p)) return false;
+    u32 left = p->node;
     for (;;) {
         switch (tk(p)) {
             case Tok::LSquare: {
+                u32 made = node_wrap(p, NodeKind::Subscript, p->pos, left);
                 bump(p);
                 u32 saved = nest_begin(p);
+                p->node = 0;
                 bool ok = at(p, Tok::RSquare) || parse_expression_list(p, Tok::RSquare);
                 if (ok && p->toks.data[p->pos - 1].kind != Tok::RSquare) ok = expect(p, Tok::RSquare, "expected ']'");
                 nest_end(p, saved);
                 if (!ok) return false;
+                node_add(p, made, p->node);
+                left = made;
                 break;
             }
             case Tok::LParen: {
+                u32 made = node_wrap(p, NodeKind::Call, p->pos, left);
                 bump(p);
                 u32 saved = nest_begin(p);
                 bool ok = parse_expression_list(p, Tok::RParen);
                 nest_end(p, saved);
                 if (!ok) return false;
+                node_add(p, made, p->node);
+                left = made;
                 break;
             }
             case Tok::Period:
             case Tok::Arrow: {
+                u32 made = node_wrap(p, NodeKind::Member, p->pos, left);
+                if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                 bump(p);
                 NameInfo n = {};
                 if (!parse_name(p, &n, kNameMember)) return false;
+                if (made != 0) {
+                    p->nodes.data[made].extra = p->nodes.data[made].tok;
+                    p->nodes.data[made].tok = n.name_tok;
+                    p->nodes.data[made].ref = n.decl;
+                }
+                left = made;
                 break;
             }
             case Tok::PlusPlus:
-            case Tok::MinusMinus: bump(p); break;
-            default: return true;
+            case Tok::MinusMinus: {
+                u32 made = node_wrap(p, NodeKind::Postfix, p->pos, left);
+                if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
+                bump(p);
+                left = made;
+                break;
+            }
+            default:
+                p->node = left;
+                return true;
         }
     }
+}
+
+// An operator or keyword in front of a cast-expression.
+bool parse_prefixed(Parser* p, NodeKind kind) {
+    u32 made = node_new(p, kind, p->pos);
+    if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
+    bump(p);
+    bool ok = parse_cast_expression(p);
+    node_add(p, made, p->node);
+    p->node = made;
+    return ok;
+}
+
+// sizeof and alignof, after the keyword: a type in parentheses or an expression.
+bool parse_size_operand(Parser* p, u32 made) {
+    bool ok = true;
+    if (at(p, Tok::LParen) && paren_holds_type(p)) {
+        bump(p);
+        ok = parse_type_in_parens(p, DeclCtx::TypeId);
+    } else {
+        ok = parse_cast_expression(p);
+    }
+    node_add(p, made, p->node);
+    p->node = made;
+    return ok;
 }
 
 bool parse_cast_expression(Parser* p) {
@@ -759,21 +939,27 @@ bool parse_cast_expression(Parser* p) {
     switch (t.kind) {
         case Tok::PlusPlus: case Tok::MinusMinus: case Tok::Star: case Tok::Amp: case Tok::Plus: case Tok::Minus:
         case Tok::Exclaim: case Tok::Tilde:
-            bump(p);
-            return parse_cast_expression(p);
+            return parse_prefixed(p, NodeKind::Unary);
         case Tok::AmpAmp:
             // The address of a label, a GNU extension.
-            bump(p);
-            return parse_cast_expression(p);
+            return parse_prefixed(p, NodeKind::Unary);
         case Tok::LParen:
             if (paren_is_cast(p)) {
+                u32 made = node_new(p, NodeKind::CStyleCast, p->pos);
                 bump(p);
-                u32 saved = nest_begin(p);
-                bool ok = parse_type_id(p, DeclCtx::TypeId);
-                nest_end(p, saved);
-                if (!ok || !expect(p, Tok::RParen, "expected ')'")) return false;
-                if (at(p, Tok::LBrace)) return parse_braced_init_list(p);  // a compound literal
-                return parse_cast_expression(p);
+                if (!parse_type_in_parens(p, DeclCtx::TypeId)) return false;
+                node_add(p, made, p->node);
+                // A compound literal, or the operand.
+                bool ok = false;
+                if (at(p, Tok::LBrace)) {
+                    if (made != 0) p->nodes.data[made].kind = NodeKind::CompoundLiteral;
+                    ok = parse_braced_init_list(p);
+                } else {
+                    ok = parse_cast_expression(p);
+                }
+                node_add(p, made, p->node);
+                p->node = made;
+                return ok;
             }
             return parse_postfix(p);
         case Tok::ColonColon: {
@@ -788,72 +974,77 @@ bool parse_cast_expression(Parser* p) {
         default: return parse_postfix(p);
     }
     switch (kw_of(t)) {
-        case Kw::sizeof_:
+        case Kw::sizeof_: {
+            u32 made = node_new(p, NodeKind::Sizeof, p->pos);
             bump(p);
             if (at(p, Tok::Ellipsis)) {
+                if (made != 0) p->nodes.data[made].kind = NodeKind::SizeofPack;
                 bump(p);
                 if (!expect(p, Tok::LParen, "expected '(' after sizeof...")) return false;
                 if (at_ident(p)) bump(p);
+                p->node = made;
                 return expect(p, Tok::RParen, "expected ')'");
             }
-            if (at(p, Tok::LParen) && paren_holds_type(p)) {
-                bump(p);
-                u32 saved = nest_begin(p);
-                bool ok = parse_type_id(p, DeclCtx::TypeId);
-                nest_end(p, saved);
-                return ok && expect(p, Tok::RParen, "expected ')'");
-            }
-            return parse_cast_expression(p);
-        case Kw::alignof_:
+            return parse_size_operand(p, made);
+        }
+        case Kw::alignof_: {
+            u32 made = node_new(p, NodeKind::Alignof, p->pos);
             bump(p);
-            if (at(p, Tok::LParen) && paren_holds_type(p)) {
-                bump(p);
-                u32 saved = nest_begin(p);
-                bool ok = parse_type_id(p, DeclCtx::TypeId);
-                nest_end(p, saved);
-                return ok && expect(p, Tok::RParen, "expected ')'");
-            }
-            return parse_cast_expression(p);
+            return parse_size_operand(p, made);
+        }
         case Kw::noexcept_: {
+            u32 made = node_new(p, NodeKind::Noexcept, p->pos);
             bump(p);
             if (!expect(p, Tok::LParen, "expected '(' after noexcept")) return false;
             u32 saved = nest_begin(p);
             bool ok = parse_expression(p);
             nest_end(p, saved);
+            node_add(p, made, p->node);
+            p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'");
         }
         case Kw::new_: return parse_new(p);
-        case Kw::delete_:
+        case Kw::delete_: {
+            u32 made = node_new(p, NodeKind::Delete, p->pos);
             bump(p);
             if (at(p, Tok::LSquare) && peek(p).kind == Tok::RSquare) {
+                if (made != 0) p->nodes.data[made].op = 1;
                 bump(p);
                 bump(p);
             }
-            return parse_cast_expression(p);
-        case Kw::co_await_:
+            bool ok = parse_cast_expression(p);
+            node_add(p, made, p->node);
+            p->node = made;
+            return ok;
+        }
+        case Kw::co_await_: return parse_prefixed(p, NodeKind::CoAwait);
         case Kw::extension:
         case Kw::real:
-        case Kw::imag:
-            bump(p);
-            return parse_cast_expression(p);
+        case Kw::imag: return parse_prefixed(p, NodeKind::Extension);
         default: return parse_postfix(p);
     }
 }
 
 bool parse_binary(Parser* p, int min_precedence) {
     if (!parse_cast_expression(p)) return false;
+    u32 left = p->node;
     for (;;) {
         Tok op = tk(p);
         int precedence = binary_precedence(op);
-        if (precedence == 0 || precedence < min_precedence) return true;
-        if (p->no_greater != 0 && (op == Tok::Greater || op == Tok::GreaterGreater)) return true;
-        if (peek(p).kind == Tok::Ellipsis) return true;  // a fold expression's operator
+        if (precedence == 0 || precedence < min_precedence || (p->no_greater != 0 && (op == Tok::Greater || op == Tok::GreaterGreater)) ||
+            peek(p).kind == Tok::Ellipsis) {  // the last: a fold expression's operator
+            p->node = left;
+            return true;
+        }
+        u32 op_tok = p->pos;
         bump(p);
         if (!parse_binary(p, precedence + 1)) return false;
+        left = node_binary(p, NodeKind::Binary, op_tok, left, p->node);
     }
 }
 
 bool parse_lambda(Parser* p) {
+    u32 made = node_new(p, NodeKind::Lambda, p->pos);
     u32 outer_scope = p->scope;
     u32 saved_greater = nest_begin(p);
     scope_push(p, ScopeKind::Function, 0);
@@ -891,9 +1082,13 @@ bool parse_lambda(Parser* p) {
                 } else if (at(p, Tok::LBrace)) {
                     ok = parse_braced_init_list(p);
                 } else {
+                    u32 init = node_new(p, NodeKind::ParenInit, p->pos);
                     bump(p);
                     ok = parse_expression_list(p, Tok::RParen);
+                    node_add(p, init, p->node);
+                    p->node = init;
                 }
+                if (ok && var != 0) p->decls.data[var].init = p->node;
                 p->parent = saved_parent;
                 p->orphans = saved_orphans;
             }
@@ -958,10 +1153,12 @@ bool parse_lambda(Parser* p) {
                 p->scope = d.proto_scope;
             }
             ok = parse_compound_statement(p);
+            node_add(p, made, p->node);
         }
     }
     p->scope = outer_scope;
     nest_end(p, saved_greater);
+    p->node = made;
     return ok;
 }
 
@@ -975,7 +1172,9 @@ static void declare_copy(Parser* p, u32 decl) {
     parent_end(p, saved);
 }
 
+// The requirements are parsed for what they declare; the tree keeps one node for the whole.
 bool parse_requires_expression(Parser* p) {
+    u32 made = node_new(p, NodeKind::Requires, p->pos);
     bump(p);  // requires
     u32 outer_scope = p->scope;
     u32 saved_greater = nest_begin(p);
@@ -1025,11 +1224,27 @@ bool parse_requires_expression(Parser* p) {
     ok = ok && expect(p, Tok::RBrace, "expected '}'");
     p->scope = outer_scope;
     nest_end(p, saved_greater);
+    p->node = made;
+    return ok;
+}
+
+// The "? b : c" after a condition that is in p->node.
+bool parse_conditional_tail(Parser* p) {
+    u32 made = node_wrap(p, NodeKind::Conditional, p->pos, p->node);
+    bump(p);
+    u32 saved = nest_begin(p);
+    bool ok = parse_expression(p);
+    nest_end(p, saved);
+    node_add(p, made, p->node);
+    ok = ok && expect(p, Tok::Colon, "expected ':' in a conditional expression") && parse_assignment_expression(p);
+    node_add(p, made, p->node);
+    p->node = made;
     return ok;
 }
 
 }  // namespace
 
+// The tree keeps nothing of a requires-clause yet.
 bool parse_requires_clause(Parser* p) {
     bump(p);  // requires
     // constraint-logical-or-expression: primaries joined by && and ||.
@@ -1041,55 +1256,66 @@ bool parse_requires_clause(Parser* p) {
             bump(p);
             continue;
         }
+        p->node = 0;
         return true;
     }
 }
 
 bool parse_constant_expression(Parser* p) {
     if (!parse_binary(p, 4)) return false;
-    if (at(p, Tok::Question)) {
-        bump(p);
-        u32 saved = nest_begin(p);
-        bool ok = parse_expression(p);
-        nest_end(p, saved);
-        return ok && expect(p, Tok::Colon, "expected ':' in a conditional expression") && parse_assignment_expression(p);
-    }
+    if (at(p, Tok::Question)) return parse_conditional_tail(p);
     return true;
 }
 
 bool parse_assignment_expression(Parser* p) {
     if (at_kw(p, Kw::throw_)) {
+        u32 made = node_new(p, NodeKind::Throw, p->pos);
         bump(p);
         switch (tk(p)) {
-            case Tok::Semi: case Tok::RParen: case Tok::Comma: case Tok::RSquare: case Tok::RBrace: case Tok::Colon: return true;
-            default: return parse_assignment_expression(p);
+            case Tok::Semi: case Tok::RParen: case Tok::Comma: case Tok::RSquare: case Tok::RBrace: case Tok::Colon:
+                p->node = made;
+                return true;
+            default: break;
         }
+        bool ok = parse_assignment_expression(p);
+        node_add(p, made, p->node);
+        p->node = made;
+        return ok;
     }
     if (at_kw(p, Kw::co_yield_)) {
+        u32 made = node_new(p, NodeKind::CoYield, p->pos);
         bump(p);
-        return parse_initializer_clause(p);
+        bool ok = parse_initializer_clause(p);
+        node_add(p, made, p->node);
+        p->node = made;
+        return ok;
     }
     if (!parse_binary(p, 4)) return false;
-    if (at(p, Tok::Question)) {
-        bump(p);
-        u32 saved = nest_begin(p);
-        bool ok = parse_expression(p);
-        nest_end(p, saved);
-        return ok && expect(p, Tok::Colon, "expected ':' in a conditional expression") && parse_assignment_expression(p);
-    }
+    if (at(p, Tok::Question)) return parse_conditional_tail(p);
     if (is_assignment_operator(tk(p))) {
         if (p->no_greater != 0 && tk(p) == Tok::GreaterGreaterEqual) return true;
+        u32 left = p->node;
+        u32 op_tok = p->pos;
         bump(p);
-        return parse_initializer_clause(p);
+        bool ok = parse_initializer_clause(p);
+        p->node = node_binary(p, NodeKind::Assign, op_tok, left, p->node);
+        return ok;
     }
     return true;
 }
 
 bool parse_expression(Parser* p) {
+    if (!parse_assignment_expression(p)) return false;
+    u32 left = p->node;
     for (;;) {
-        if (!parse_assignment_expression(p)) return false;
-        if (!at(p, Tok::Comma) || peek(p).kind == Tok::Ellipsis) return true;
+        if (!at(p, Tok::Comma) || peek(p).kind == Tok::Ellipsis) {
+            p->node = left;
+            return true;
+        }
+        u32 op_tok = p->pos;
         bump(p);
+        if (!parse_assignment_expression(p)) return false;
+        left = node_binary(p, NodeKind::Comma, op_tok, left, p->node);
     }
 }
 
@@ -1099,42 +1325,74 @@ bool parse_initializer_clause(Parser* p) {
 }
 
 bool parse_braced_init_list(Parser* p) {
+    u32 made = node_new(p, NodeKind::InitList, p->pos);
     if (!expect(p, Tok::LBrace, "expected '{'")) return false;
     u32 saved = nest_begin(p);
     bool ok = true;
     while (ok && !at(p, Tok::RBrace)) {
         // Designators: .name = value, .name{value}, [index] = value.
+        u32 designator = 0;
         if (at(p, Tok::Period) && is_ident(peek(p))) {
             bump(p);
+            designator = node_new(p, NodeKind::Designator, p->pos);
             bump(p);
             if (at(p, Tok::Equal)) bump(p);
         } else if (at(p, Tok::LSquare) && !(peek(p).kind == Tok::RSquare || peek(p).kind == Tok::Amp || peek(p).kind == Tok::Equal)) {
             // "[expr] =" is a designator; "[captures]" starts a lambda. Try the designator.
             Mark mark = look_begin(p);
             bump(p);
-            bool designator = parse_constant_expression(p) && at(p, Tok::RSquare) && peek(p).kind == Tok::Equal;
+            bool is_designator = parse_constant_expression(p) && at(p, Tok::RSquare) && peek(p).kind == Tok::Equal;
             look_end(p, mark);
-            if (designator) {
+            if (is_designator) {
+                designator = node_new(p, NodeKind::Designator, p->pos);
                 bump(p);
-                ok = parse_constant_expression(p) && expect(p, Tok::RSquare, "expected ']'") && expect(p, Tok::Equal, "expected '='");
+                ok = parse_constant_expression(p);
+                node_add(p, designator, p->node);
+                ok = ok && expect(p, Tok::RSquare, "expected ']'") && expect(p, Tok::Equal, "expected '='");
                 if (!ok) break;
             }
         }
         ok = parse_initializer_clause(p);
-        eat(p, Tok::Ellipsis);
+        u32 element = p->node;
+        if (designator != 0) {
+            node_add(p, designator, element);
+            element = designator;
+        }
+        if (at(p, Tok::Ellipsis)) {
+            element = node_wrap(p, NodeKind::Pack, p->pos, element);
+            bump(p);
+        }
+        if (ok) node_add(p, made, element);
         if (!eat(p, Tok::Comma)) break;
     }
     nest_end(p, saved);
+    p->node = made;
     return ok && expect(p, Tok::RBrace, "expected '}'");
 }
 
 bool parse_expression_list(Parser* p, Tok closer) {
+    p->node = 0;
     if (eat(p, closer)) return true;
+    u32 first = 0;
+    u32 last = 0;
     for (;;) {
         if (!parse_initializer_clause(p)) return false;
-        eat(p, Tok::Ellipsis);
+        u32 element = p->node;
+        if (at(p, Tok::Ellipsis)) {
+            element = node_wrap(p, NodeKind::Pack, p->pos, element);
+            bump(p);
+        }
+        if (element != 0) {
+            if (last != 0) {
+                p->nodes.data[last].next = element;
+            } else {
+                first = element;
+            }
+            last = element;
+        }
         if (!eat(p, Tok::Comma)) break;
     }
+    p->node = first;
     if (closer == Tok::RParen) return expect(p, Tok::RParen, "expected ')'");
     return expect(p, closer, "expected ']'");
 }

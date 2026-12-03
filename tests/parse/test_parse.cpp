@@ -1,9 +1,10 @@
 // Unit tests for the parser.
 //
 // Most of it is the generated table parse_cases.inc: small translation units, each with the
-// list of declarations clang 20 (clang-cl, C++20) makes of it. tools/parse/gen_unit_cases.py
-// makes the table from cases.txt, and tools/parse/compare_with_clang.py checks the same thing
-// on whole Unreal translation units. A case's text is held in memory, so nothing here reads
+// list of declarations clang 20 (clang-cl, C++20) makes of it and a line for each function body
+// in it, made from clang's tree. tools/parse/gen_unit_cases.py makes the table from cases.txt,
+// and tools/parse/compare_with_clang.py and compare_bodies.py check the same things on whole
+// Unreal translation units. A case's text is held in memory, so nothing here reads
 // the disk and the tests run with the heap sealed like any other.
 //
 // The hand-written tests after it cover what clang's list does not show: syntax errors, the
@@ -21,6 +22,7 @@ struct Case {
     const char* name;
     const char* text;
     const char* expected;  // clang's declarations, one per line
+    const char* bodies;    // clang's function bodies, one per line, as parse_dump_bodies writes them
 };
 
 #include "parse_cases.inc"
@@ -33,6 +35,7 @@ const char kRoot[] = "/uct";
 
 struct Fixture {
     Arena arena;
+    Arena body_arena;  // parse_dump_bodies wants an arena nothing else pushes on
     PpSession session;
     Pp pp;
     KeywordTable keywords;
@@ -55,6 +58,7 @@ Str join_path(Fixture* f, Str a, Str b) {
 
 void fixture_begin(Fixture* f) {
     REQUIRE(arena_init(&f->arena, {.reserve_size = megabytes(64), .name = "parse test"}));
+    REQUIRE(arena_init(&f->body_arena, {.reserve_size = megabytes(64), .name = "parse test bodies"}));
     REQUIRE(pp_session_init(&f->session));
     REQUIRE(pp_init(&f->pp, &f->session));
     keyword_table_init(&f->keywords, &f->session, &f->arena);
@@ -65,6 +69,7 @@ void fixture_end(Fixture* f) {
     parser_destroy(&f->parser);
     pp_destroy(&f->pp);
     pp_session_destroy(&f->session);
+    arena_destroy(&f->body_arena);
     arena_destroy(&f->arena);
 }
 
@@ -129,6 +134,16 @@ TEST(parse_matches_clang_on_every_case) {
             fail(__FILE__, __LINE__, c.expected);
             fail(__FILE__, __LINE__, actual.data);
             for (const ParseDiag& diag : f.parser.diags) fail(__FILE__, __LINE__, diag.message);
+        }
+        arena_reset(&f.body_arena);
+        Str bodies = parse_dump_bodies(&f.parser, &f.body_arena);
+        if (ok && !str_eq(bodies, to_str(c.bodies))) {
+            fail(__FILE__, __LINE__, c.name);
+            fail(__FILE__, __LINE__, c.bodies);
+            char* text = push_array<char>(&f.arena, bodies.len + 1);
+            if (bodies.len != 0) memcpy(text, bodies.data, bodies.len);
+            text[bodies.len] = 0;
+            fail(__FILE__, __LINE__, text);
         }
         // None of the cases needs a guess: everything in them is declared before it is used.
         CHECK_EQ(f.parser.stats.guessed_templates, 0u);

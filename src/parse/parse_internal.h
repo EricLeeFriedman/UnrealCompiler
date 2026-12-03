@@ -13,6 +13,10 @@ inline const PpToken& peek(const Parser* p, u32 n = 1) {
     return p->toks.data[i < p->toks.count ? i : p->toks.count - 1];
 }
 inline Tok tk(const Parser* p) { return cur(p).kind; }
+inline bool is_string_literal(Tok kind) {
+    return kind == Tok::StringLiteral || kind == Tok::WideStringLiteral || kind == Tok::Utf8StringLiteral ||
+           kind == Tok::Utf16StringLiteral || kind == Tok::Utf32StringLiteral;
+}
 inline Kw kw_of(const PpToken& t) { return static_cast<Kw>(t.reserved); }
 inline Kw kw(const Parser* p) { return kw_of(cur(p)); }
 inline bool at(const Parser* p, Tok kind) { return cur(p).kind == kind; }
@@ -241,6 +245,7 @@ struct Declarator {
     bool has_trailing_return;
     bool is_binding;
     bool auto_params;     // a parameter's type is a placeholder: an abbreviated function template
+    u32 first_bound;      // the Node of the first array bound that has one
 };
 UC_ASSERT_PLAIN_DATA(Declarator);
 
@@ -265,6 +270,32 @@ bool run_deferred(Parser* p, u32 from);
 
 // ---- expressions and statements -------------------------------------------------------------
 
+// A new node; 0 while looking ahead, when nothing is built.
+u32 node_new(Parser* p, NodeKind kind, u32 tok);
+// Makes `child`, and the nodes chained after it by `next`, the last children of `parent`.
+// Nothing happens if either is 0.
+void node_add(Parser* p, u32 parent, u32 child);
+// A new node with one child.
+u32 node_wrap(Parser* p, NodeKind kind, u32 tok, u32 child);
+// A Type node for the tokens [first, p->pos).
+inline u32 node_type(Parser* p, u32 first) {
+    u32 id = node_new(p, NodeKind::Type, first);
+    if (id != 0) p->nodes.data[id].extra = p->pos;
+    return id;
+}
+// A DeclStmt for the declarations made since there were `first` of them.
+inline u32 node_decls(Parser* p, u32 tok, u64 first) {
+    u32 id = node_new(p, NodeKind::DeclStmt, tok);
+    if (id != 0) {
+        p->nodes.data[id].ref = static_cast<u32>(first);
+        p->nodes.data[id].extra = static_cast<u32>(p->decls.count);
+        p->nodes.data[id].last = p->parent;
+    }
+    return id;
+}
+
+// Each of these leaves what it parsed in p->node. parse_expression_list leaves the first of
+// the clauses, chained by `next`.
 bool parse_expression(Parser* p);             // with the comma operator
 bool parse_assignment_expression(Parser* p);  // without it
 bool parse_constant_expression(Parser* p);    // a conditional-expression

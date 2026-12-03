@@ -316,4 +316,204 @@ Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds) {
     return Str{out.data, out.len};
 }
 
+namespace {
+
+bool inside_function(const Parser* p, u32 scope) {
+    for (u32 s = scope; s > 1; s = p->scopes.data[s].parent) {
+        ScopeKind kind = p->scopes.data[s].kind;
+        if (kind == ScopeKind::Block) return true;
+        if (kind == ScopeKind::Function && (p->scopes.data[s].owner != 0 || p->scopes.data[s].reserved == kScopeOfLambda)) return true;
+    }
+    return false;
+}
+
+const char* body_word(NodeKind kind) {
+    switch (kind) {
+        case NodeKind::Number: return "Number";
+        case NodeKind::Char: return "Char";
+        case NodeKind::String: return "String";
+        case NodeKind::Bool: return "Bool";
+        case NodeKind::Nullptr: return "Nullptr";
+        case NodeKind::This: return "This";
+        case NodeKind::Conditional: return "Cond";
+        case NodeKind::CStyleCast: return "CCast";
+        case NodeKind::NamedCast: return "NamedCast";
+        case NodeKind::New: return "New";
+        case NodeKind::Delete: return "Delete";
+        case NodeKind::Sizeof: return "Sizeof";
+        case NodeKind::SizeofPack: return "SizeofPack";
+        case NodeKind::Alignof: return "Alignof";
+        case NodeKind::Noexcept: return "Noexcept";
+        case NodeKind::Typeid: return "Typeid";
+        case NodeKind::TypeTrait: return "TypeTrait";
+        case NodeKind::Lambda: return "Lambda";
+        case NodeKind::Throw: return "Throw";
+        case NodeKind::Fold: return "Fold";
+        case NodeKind::StmtExpr: return "StmtExpr";
+        case NodeKind::Compound: return "Compound";
+        case NodeKind::Null: return "Null";
+        case NodeKind::DeclStmt: return "DeclStmt";
+        case NodeKind::Label: return "Label";
+        case NodeKind::Case: return "Case";
+        case NodeKind::Default: return "Default";
+        case NodeKind::If: return "If";
+        case NodeKind::Switch: return "Switch";
+        case NodeKind::While: return "While";
+        case NodeKind::Do: return "Do";
+        case NodeKind::For: return "For";
+        case NodeKind::RangeFor: return "RangeFor";
+        case NodeKind::Return: return "Return";
+        case NodeKind::CoReturn: return "CoReturn";
+        case NodeKind::Break: return "Break";
+        case NodeKind::Continue: return "Continue";
+        case NodeKind::Goto: return "Goto";
+        case NodeKind::Try: return "Try";
+        case NodeKind::Handler: return "Handler";
+        case NodeKind::SehTry: return "SehTry";
+        case NodeKind::SehExcept: return "SehExcept";
+        case NodeKind::SehFinally: return "SehFinally";
+        case NodeKind::SehLeave: return "SehLeave";
+        case NodeKind::Asm: return "Asm";
+        default: return nullptr;
+    }
+}
+
+void put_body(Parser* p, Out* out, u32 root) {
+    Temp temp = temp_begin(out->scratch);
+    Array<u32> stack = {};
+    stack.init(out->scratch);
+    stack.push(root);
+    u32 kids[4] = {};
+    while (stack.count != 0) {
+        u32 id = stack.pop();
+        const Node& n = p->nodes.data[id];
+        const char* word = body_word(n.kind);
+        if (word != nullptr) {
+            put(out, str_lit(" "));
+            put(out, str_from_cstr(word));
+        }
+        switch (n.kind) {
+            case NodeKind::Unary:
+            case NodeKind::Extension:
+            case NodeKind::CoAwait:
+                put(out, str_lit(" Unary:"));
+                put_token(p, out, n.tok);
+                break;
+            case NodeKind::Postfix:
+                put(out, str_lit(" Postfix:"));
+                put_token(p, out, n.tok);
+                break;
+            case NodeKind::Binary:
+            case NodeKind::Comma:
+                put(out, str_lit(" Binary:"));
+                put_token(p, out, n.tok);
+                break;
+            case NodeKind::Assign:
+                put(out, str_lit(" Assign:"));
+                put_token(p, out, n.tok);
+                break;
+            default: break;
+        }
+        switch (n.kind) {
+            case NodeKind::Requires:
+            case NodeKind::Type:
+                continue;
+            case NodeKind::DeclStmt: {
+                // The initializers of the variables it declares, not what a local class holds.
+                for (u32 decl = n.extra; decl-- > n.ref;) {
+                    const Decl& d = p->decls.data[decl];
+                    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.parent == n.last && d.init != 0) stack.push(d.init);
+                }
+                continue;
+            }
+            case NodeKind::RangeFor: {
+                // As clang has them: the init-statement, the range, the declaration, the body.
+                u32 count = 0;
+                for (u32 child = n.first; child != 0 && count < 4; child = p->nodes.data[child].next) kids[count++] = child;
+                if (count >= 3) {
+                    u32 swap = kids[count - 3];
+                    kids[count - 3] = kids[count - 2];
+                    kids[count - 2] = swap;
+                }
+                while (count-- > 0) stack.push(kids[count]);
+                continue;
+            }
+            case NodeKind::New: {
+                // As clang has them: the array bound, the initializer, the placement arguments.
+                u32 placement = 0;
+                u32 init = 0;
+                u32 bound = 0;
+                for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                    NodeKind kind = p->nodes.data[child].kind;
+                    if (kind == NodeKind::NewPlacement) {
+                        placement = child;
+                    } else if (kind == NodeKind::ParenInit || kind == NodeKind::InitList) {
+                        init = child;
+                    } else if (kind != NodeKind::Type) {
+                        bound = child;
+                    }
+                }
+                if (placement != 0) stack.push(placement);
+                if (init != 0) stack.push(init);
+                if (bound != 0) stack.push(bound);
+                continue;
+            }
+            case NodeKind::Lambda:
+                // Only the body.
+                if (n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) stack.push(n.last);
+                continue;
+            default: break;
+        }
+        // Children, first on top.
+        u64 from = stack.count;
+        for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) stack.push(child);
+        for (u64 a = from, b = stack.count; a + 1 < b; ++a, --b) {
+            u32 swap = stack.data[a];
+            stack.data[a] = stack.data[b - 1];
+            stack.data[b - 1] = swap;
+        }
+    }
+    temp_end(temp);
+}
+
+}  // namespace
+
+Str parse_dump_bodies(Parser* p, Arena* arena) {
+    Out out = {};
+    out.arena = arena;
+    out.scratch = &p->arena;
+    u32 decl = p->decls.data[p->global_decl].first_child;
+    while (decl != 0) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind == DeclKind::Function && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body && !inside_function(p, d.scope)) {
+            // Every operator function is "operator": clang writes a conversion's with its type.
+            u64 name_at = out.len;
+            put_name(p, &out, decl, false);
+            if (out.len - name_at > 8 && std::memcmp(out.data + name_at, "operator", 8) == 0) {
+                arena_reset_to(arena, arena_pos(arena) - (out.len - name_at - 8));
+                out.len = name_at + 8;
+            }
+            // The block, and a function-try-block's handlers: not the member initializers,
+            // which clang lists in the order of the members. Each word is written after a
+            // space, and the first of those becomes the tab.
+            u64 words_at = out.len;
+            const Node& body = p->nodes.data[d.init];
+            if (body.op != 0) put(&out, str_lit(" Try"));
+            for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) {
+                if (p->nodes.data[child].kind != NodeKind::MemInit) put_body(p, &out, child);
+            }
+            out.data[words_at] = '\t';
+            put(&out, str_lit("\n"));
+        }
+        if (d.first_child != 0) {
+            decl = d.first_child;
+            continue;
+        }
+        while (decl != p->global_decl && p->decls.data[decl].next == 0) decl = p->decls.data[decl].parent;
+        if (decl == p->global_decl) break;
+        decl = p->decls.data[decl].next;
+    }
+    return Str{out.data, out.len};
+}
+
 }  // namespace uc

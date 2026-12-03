@@ -2013,6 +2013,12 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
                 return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
             }
             if (index.type == 0 || may_be_overloaded(s, index)) return unknown();
+            // "v[i]" of a vector (GNU vector_size): one of its elements.
+            if (oc.kind == TypeKind::Vector && promoted(s, index) != Builtin::None && !is_floating(promoted(s, index))) {
+                Expr element = lvalue(canonical(s, oc.a) | qt_quals(canonical(s, object.type)));
+                element.category = object.category == kLvalue ? kLvalue : kXvalue;
+                return element;
+            }
             const Type pc = canonical_type(s, decayed(s, object));
             if (pc.kind != TypeKind::Pointer || promoted(s, index) == Builtin::None || is_floating(promoted(s, index))) return unknown();
             Expr e = lvalue(canonical(s, pc.a));
@@ -2177,6 +2183,42 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
         t->this_known = true;
         t->this_type = type_record(s, p->decls.data[in->tmpl].target, cls_inst);
     }
+}
+
+// For a member function of a class template that is specialized on its own, outside the class,
+// "template <> bool TVec<float>::Normalize() { ... }": the instance of the class it is a member
+// of, which its qualified name says. 0 for any other function.
+u32 member_specialization_inst(Sema* s, u32 function) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[function];
+    const Scope& scope = p->scopes.data[d.scope];
+    const DeclSyntax* sx = syntax_or_null(s, function);
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || sx == nullptr || (d.flags & kDeclTemplated)) return 0;
+    u32 first = sx->decl_first;
+    while (first < d.tok && (tok_is(s, first, Tok::Star) || tok_is(s, first, Tok::Amp) || tok_is(s, first, Tok::AmpAmp))) ++first;
+    u32 end = d.tok;
+    if (end > first && tok_is(s, end - 1, Tok::Tilde)) --end;  // a destructor's name
+    if (end < first + 2 || !tok_is(s, end - 1, Tok::ColonColon)) return 0;
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, first, end - 1, Env{0, function}, &type, &is_namespace, &why) || is_namespace) return 0;
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record || c.d == 0) return 0;
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || def != scope.owner) return 0;
+    return env;
+}
+
+// The typer for the body of `function` as it is written.
+void typer_begin_body(Sema* s, Typer* t, u32 function) {
+    typer_begin(s, t, function);
+    if (!t->in_template) return;
+    // In a class template, but a specialization of its own: typed in that instance of the class.
+    u32 inst = member_specialization_inst(s, function);
+    if (inst != 0) typer_begin_inst(s, t, function, inst);
 }
 
 struct Annotation {
@@ -2811,7 +2853,7 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         if (a->inst != 0) {
             typer_begin_inst(s, &a->typer, function, a->inst);
         } else {
-            typer_begin(s, &a->typer, function);
+            typer_begin_body(s, &a->typer, function);
         }
         a->function = function;
     }

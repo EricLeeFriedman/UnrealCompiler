@@ -666,3 +666,15 @@ template <class T> struct V { union { struct { T X, Y; }; T XY[2]; }; T dot(cons
 void anonymous_members(v4 a, v4 b, v2 c, v2 d, V<double> v) {
     a + b; a - b; a * b; a / b; c & d; c | d; c ^ d; -v.dot(v);
 }
+
+==== member_specializations
+typedef float v4 __attribute__((__vector_size__(16)));
+template <class T> struct TV {
+    T X, Y;
+    bool SafeNormalize(T tolerance);
+    TV operator-() const;
+    T len() const { return X; }
+};
+template <> inline bool TV<float>::SafeNormalize(float tolerance) { X = tolerance; this->Y = X; return this->len() > 0 && len() > 1; }
+template <> inline TV<double> TV<double>::operator-() const { TV<double> r; r.X = -X; r.Y = -this->Y; return r; }
+float vec(v4 a) { return a[0] + a[3]; }

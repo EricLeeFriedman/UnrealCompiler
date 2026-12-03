@@ -55,6 +55,82 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     }
 }
 
+// ---- #pragma pack ---------------------------------------------------------------------------
+
+namespace {
+
+struct PackEntry {
+    u32 label;  // the identifier of "push, label", or 0
+    u32 value;
+};
+
+struct PackState {
+    u32 value;
+    u32 depth;
+    PackEntry stack[64];
+};
+
+u32 pragma_number(Parser* p, const PpToken& t) {
+    if (t.kind != Tok::Number) return 0;
+    Str text = pp_spelling(p->pp, &p->arena, t);
+    u32 value = 0;
+    for (u64 i = 0; i < text.len && text.data[i] >= '0' && text.data[i] <= '9'; ++i) value = value * 10 + static_cast<u32>(text.data[i] - '0');
+    return value;
+}
+
+// One pragma's tokens, after "#pragma": acts on "pack(...)" and records the value it leaves.
+// MSVC's forms: pack(), pack(n), pack(push[, label][, n]), pack(pop[, label | n]), pack(show).
+void pragma_pack(Parser* p, PackState* s, const PpToken* t, u32 count) {
+    const u32* words = p->keywords->words;
+    if (count < 3 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_pack] || t[1].kind != Tok::LParen) return;
+    u32 old = s->value;
+    u32 i = 2;
+    if (t[i].kind == Tok::RParen) {
+        s->value = 0;
+    } else if (t[i].kind == Tok::Number) {
+        s->value = pragma_number(p, t[i]);
+    } else if (t[i].kind == Tok::Identifier && (t[i].ident == words[kWord_push] || t[i].ident == words[kWord_pop])) {
+        bool push = t[i].ident == words[kWord_push];
+        ++i;
+        u32 label = 0;
+        u32 value = 0;
+        bool has_value = false;
+        while (i + 1 < count && t[i].kind == Tok::Comma) {
+            if (t[i + 1].kind == Tok::Identifier) {
+                label = t[i + 1].ident;
+            } else if (t[i + 1].kind == Tok::Number) {
+                value = pragma_number(p, t[i + 1]);
+                has_value = true;
+            }
+            i += 2;
+        }
+        if (push) {
+            if (s->depth < 64) s->stack[s->depth++] = PackEntry{label, s->value};
+            if (has_value) s->value = value;
+        } else {
+            // "pop, label" pops back to the push that named it, if there is one.
+            u32 depth = s->depth;
+            if (label != 0) {
+                while (depth > 0 && s->stack[depth - 1].label != label) --depth;
+                if (depth == 0) depth = s->depth;  // no such label: an ordinary pop
+            }
+            if (depth > 0) {
+                s->value = s->stack[depth - 1].value;
+                s->depth = depth - 1;
+            }
+            if (has_value) s->value = value;
+        }
+    } else {
+        return;  // show, or something unknown
+    }
+    if (s->value != old) {
+        PackChange change = {p->toks.count, s->value};
+        p->packs.push(change);
+    }
+}
+
+}  // namespace
+
 // ---- set up ---------------------------------------------------------------------------------
 
 bool parser_init(Parser* p, const KeywordTable* keywords) {
@@ -92,12 +168,23 @@ void parser_begin(Parser* p, Pp* pp) {
     p->pp = pp;
 
     // The tokens, without pragmas, with keywords marked and alternative tokens made operators.
+    // #pragma pack is followed on the way: semantic analysis needs it for record layouts.
     p->toks.init(&p->tok_arena, pp->out.count + 1);
+    p->packs.init(&p->arena);
+    PackState pack = {};
     bool in_pragma = false;
-    for (const PpToken& token : pp->out) {
-        if (token.kind == Tok::PragmaBegin) in_pragma = true;
+    u32 pragma_first = 0;
+    for (u32 i = 0; i < pp->out.count; ++i) {
+        const PpToken& token = pp->out.data[i];
+        if (token.kind == Tok::PragmaBegin) {
+            in_pragma = true;
+            pragma_first = i + 1;
+        }
         if (in_pragma) {
-            if (token.kind == Tok::PragmaEnd) in_pragma = false;
+            if (token.kind == Tok::PragmaEnd) {
+                in_pragma = false;
+                pragma_pack(p, &pack, pp->out.data + pragma_first, i - pragma_first);
+            }
             continue;
         }
         PpToken t = token;
@@ -130,6 +217,13 @@ void parser_begin(Parser* p, Pp* pp) {
     p->split_log.init(&p->arena);
     p->diags.init(&p->arena);
     p->guesses.init(&p->arena);
+    p->tok_ref.data = push_array_zero<u32>(&p->tok_arena, p->toks.count);
+    p->tok_ref.count = p->toks.count;
+    p->tok_ref.capacity = p->toks.count;
+    p->tok_ref.arena = &p->tok_arena;
+    p->syntax.init(&p->arena);
+    p->closers.init(&p->arena, 1 << 14);
+    p->bounds.init(&p->arena, 1 << 10);
     Decl none = {};
     p->decls.push(none);
     Scope no_scope = {};
@@ -267,11 +361,47 @@ bool close_angle(Parser* p) {
     return true;
 }
 
+// alignas(...) at the current token: its operand is parsed, so semantic analysis can evaluate
+// it, and kept in Parser::bounds under the alignas token. Looked at first, so that an operand
+// this cannot parse is only stepped over, as it was before.
+static bool parse_alignas(Parser* p) {
+    if (p->tentative != 0 || peek(p).kind != Tok::LParen) return false;
+    u32 keyword = p->pos;
+    Mark mark = look_begin(p);
+    bump(p);
+    bump(p);
+    bool is_type = parse_type_id(p, DeclCtx::TypeId) && (at(p, Tok::RParen) || at(p, Tok::Ellipsis));
+    look_end(p, mark);
+    bool is_value = false;
+    if (!is_type) {
+        mark = look_begin(p);
+        bump(p);
+        bump(p);
+        is_value = parse_constant_expression(p) && (at(p, Tok::RParen) || at(p, Tok::Ellipsis));
+        look_end(p, mark);
+    }
+    if (!is_type && !is_value) return false;
+    bump(p);
+    bump(p);
+    u32 saved = nest_begin(p);
+    u32 first = p->pos;
+    p->node = 0;
+    bool ok = is_type ? parse_type_id(p, DeclCtx::TypeId) : parse_constant_expression(p);
+    u32 node = is_type ? node_type(p, first) : p->node;
+    nest_end(p, saved);
+    eat(p, Tok::Ellipsis);
+    // Once committed, the tokens are taken whatever happens: the look ahead said they parse.
+    if (ok && expect(p, Tok::RParen, "expected ')' after alignas") && node != 0) p->bounds.put(keyword, node);
+    return true;
+}
+
 bool skip_attributes(Parser* p) {
     bool any = false;
     for (;;) {
         if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) {
             if (!skip_balanced(p)) return any;
+        } else if (at_kw(p, Kw::alignas_) && parse_alignas(p)) {
+            // parsed
         } else if (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute) || at_kw(p, Kw::alignas_)) {
             bump(p);
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;

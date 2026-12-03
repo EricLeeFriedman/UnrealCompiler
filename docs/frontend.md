@@ -11,7 +11,8 @@ its own, against clang, on the files the benchmark compiles.
 | Preprocessor: includes, macros, conditionals | done | `clang -E`, token for token |
 | Parser: declarations and scopes | done | clang's list of declarations (`-ast-list`), name for name |
 | Parser: statements and expressions | done | clang's tree (`-ast-dump`), function body for function body |
-| Semantic analysis: types, templates, overloads | next | record layouts, mangled names, diagnostics |
+| Semantic analysis: types, constants, record layout | done for code outside templates | clang's record layouts (`-fdump-record-layouts-complete`), line for line |
+| Semantic analysis: templates, name lookup with types, overloads | next | record layouts of instantiations, mangled names, diagnostics |
 | IR, then LLVM | not started | runtime behaviour, object files |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
@@ -296,8 +297,124 @@ creation switched off parsed the 72 compiles in the same time, within the run-to
 - **Messages.** The wording of errors is ours.
 - **Modules** are not implemented.
 
-## Next: semantic analysis
+## Semantic analysis (`src/sema`)
 
-Types, name lookup that knows them, overload resolution and templates, on top of the
-declaration tree and the syntax tree. The check moves from names to what a compile must agree on: record layouts,
-mangled names and diagnostics, and finally the object file.
+`sema_begin` starts on a parsed translation unit; `sema_decl_type` gives a declaration its type
+and `sema_layout` a class its layout. Both work on demand and remember what they worked out, so a
+class is laid out once, when something first needs it.
+
+### Types
+
+A type is a 32-bit `QualType`: the index of a `Type` in one table, shifted left by three, with
+const, volatile and restrict in the low bits. Each type is made once (the table is hashed), and
+each knows its canonical form, the same type without typedefs, so two types are the same type
+when their canonical forms are equal. Kinds: built-in, pointer, the two references, member
+pointer, array, function, record, enum, typedef, GNU vector, and two more:
+
+- **Written** is sugar for a type named in the source, holding the tokens that name it. clang
+  prints a field's type the way it was written ("N::Int", "struct X"), so we do too.
+- **Unresolved** stands for a type this stage cannot know yet, with the reason: it names a
+  template specialization, depends on a template parameter, uses decltype or auto, or needs a
+  constant it cannot evaluate. Anything built from it says so too.
+
+### Reading types from the tokens
+
+The parser does not build types, but it now records what reading them back needs
+(`DeclSyntax` in parse.h): where each declaration's decl-specifiers and declarator are, the
+declaration lookup found for every name it looked up (`Parser::tok_ref`, one per token), where
+each template argument list and class or enum specifier ends, the syntax tree of every array
+bound, bit-field width, enumerator value and `alignas` operand, and how `#pragma pack` changed
+along the token stream. `sema_resolve.cpp` is then a small parser over a declaration's tokens
+that never looks a name up again: a name's meaning is what the parser found at that token, so the
+two cannot disagree. It reads everything a declarator can say: pointers, references and member
+pointers with their qualifiers, arrays, function types with their parameters, qualifiers,
+noexcept and trailing return types, declarators in parentheses, and attributes anywhere.
+
+### Constants
+
+`sema_const.cpp` evaluates integer constant expressions on the parser's syntax tree, with the
+usual arithmetic conversions of x64 Windows (int and long are 32 bits): literals with their
+suffixes, enumerators (an enum without a fixed type is int, as Microsoft's are), const and
+constexpr variables, `sizeof` and `alignof` of types and of the simple expressions array-count
+macros use, casts, and every arithmetic, bitwise, logical and conditional operator. A call of a
+constexpr function is not evaluated yet.
+
+### Record layout
+
+`sema_layout.cpp` follows clang's `MicrosoftRecordLayoutBuilder`, which matches cl.exe: bases with
+a vfptr are laid out first, the vfptr and vbptr are put in after the fields and push them back, a
+class whose virtual functions all override a base's shares that base's vfptr, virtual bases come
+last with a vtordisp in front where the class has a user-declared constructor or destructor and
+overrides a virtual base's function, an empty base adds no size, bit-fields share a unit only
+with bit-fields of the same size, `#pragma pack` and /Zp cap field alignment, and
+`__declspec(align)` and `alignas` set a required alignment that packing cannot lower, including
+in the Microsoft position before the class-key (`MS_ALIGN(16) struct X`).
+
+Which functions are virtual comes from the declarations: `virtual`, `override`, `final`, or a
+function of the same name and signature in a base that is virtual. Signatures are compared by
+canonical type; where a parameter's type names a template that is not instantiated yet, the same
+spelling naming the same declarations counts as the same type, and two different spellings leave
+the question open: that class is not laid out rather than laid out wrong.
+
+### How it is checked
+
+`clang-cl -fsyntax-only -Xclang -fdump-record-layouts-complete` prints the layout of every record
+clang completed: each base and field with its offset (and bit range), the vfptr, vbptr and
+vtordisps, size, alignment, and each field's type spelled out. `sema_dump` prints the same for
+the records we lay out and names the others with the reason, and
+`tools/sema/compare_layouts.py` compares the two on each of the quick benchmark's 72 compiles, a
+record's text line by line. The forced includes are given to clang as `-Xclang -include`: with
+`/FI`, the driver picks up the precompiled header next to the file by itself, and what is in it
+is then not printed.
+
+```bat
+python tools\sema\compare_layouts.py --sema-dump build\tests\sema\Release\sema_dump.exe --quick-cache bench-results\quick-cache\clang
+```
+
+Results on the MainGear desktop, clang 20.1.8, 2026-12-03:
+
+| Records clang laid out, in the 72 compiles | Count |
+|---|---|
+| All | 3,463,798 |
+| Template specializations and lambdas: not instantiated by this stage | 3,090,495 |
+| Others | 373,231 |
+| Laid out by us, identical to clang's, type spellings included | 207,638 |
+| Laid out by us, different | 0 |
+| Not laid out by us: it needs a template instantiated | 128,299 |
+| Not laid out by us: a class inside a function template, laid out by clang for each instantiation | 37,206 |
+| Not laid out by us: which functions override a base's is not known | 80 |
+| Not laid out by us: an array bound with a constexpr call | 8 |
+| Missing from ours, or laid out by us and not by clang | 0 |
+
+So nearly nine in ten records clang lays out in an Unreal compile are template
+instantiations, and most of the rest need one: templates are where semantic analysis goes next.
+
+`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 14 small translation units
+covering each rule above, `tools/sema/gen_unit_cases.py` asks clang for their layouts, and the
+test requires the same text from us. Hand-written tests cover the reasons a record is not laid
+out.
+
+### Speed
+
+`sema_dump` analyses the 72 compiles in one process, preprocessing and parsing included, in
+19 s of CPU; semantic analysis is a small part of that. clang-cl took 1,150 s of CPU for the
+same compiles with the layout dump, but its time includes everything clang does and ours
+leaves out, so the two numbers say little yet.
+
+### Known differences from clang
+
+- **No templates.** Nothing is instantiated, so no specialization is laid out, and neither is a
+  class that needs one. Explicit specializations are left out too: clang names them with their
+  arguments, which this stage does not print.
+- **Floating-point constants and constexpr function calls** are not evaluated.
+- **`[[msvc::no_unique_address]]`** fields are not placed; their class is not laid out.
+- **`#pragma vtordisp`, `/vd`, `__single_inheritance` and `#pragma pointers_to_members`** are not
+  followed: the defaults are assumed.
+- **Lambdas'** closure classes are not laid out.
+
+## Next: templates
+
+Instantiation of class templates, then of function templates; name lookup that knows types;
+overload resolution. The check stays the same, and the 2.99 million template specializations in
+the layout comparison are what it will be checked on; after them, mangled names, diagnostics and
+finally the object file.

@@ -113,6 +113,7 @@ bool guess_template_args(Parser* p) {
 }  // namespace
 
 bool parse_template_args(Parser* p) {
+    u32 open = p->pos;
     if (!expect(p, Tok::Less, "expected '<'")) return false;
     u32 saved = p->no_greater;
     p->no_greater = 1;
@@ -143,7 +144,10 @@ bool parse_template_args(Parser* p) {
         }
     }
     p->no_greater = saved;
-    return ok && close_angle(p);
+    if (!ok || !close_angle(p)) return false;
+    // A ">>" that closed two lists is now the second ">": the outer list ends after it.
+    p->closers.put(open, p->pos);
+    return true;
 }
 
 bool parse_name(Parser* p, NameInfo* out, u32 mode) {
@@ -246,6 +250,8 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
 
         if (!dependent) {
             decl = qualified ? lookup_member(p, ctx, name) : lookup_unqualified(p, name);
+            // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
+            p->tok_ref.data[out->name_tok] = decl;
             if (decl != 0) {
                 kind = classify(p, decl);
             } else if (p->lookup_dependent || through_template) {

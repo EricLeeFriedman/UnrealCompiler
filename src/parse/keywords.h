@@ -96,7 +96,8 @@ namespace uc {
     X(size_t_, "size_t") X(make_integer_seq, "__make_integer_seq") \
     X(type_pack_element, "__type_pack_element") X(builtin_common_type, "__builtin_common_type") \
     X(and_eq_, "and_eq") X(or_eq_, "or_eq") X(xor_eq_, "xor_eq") X(c_, "C") X(nsconst, "__NSConstantString") \
-    X(func, "__func__") X(likely, "likely") X(unlikely, "unlikely")
+    X(func, "__func__") X(likely, "likely") X(unlikely, "unlikely") \
+    X(pack, "pack") X(push, "push") X(pop, "pop")
 
 #define UC_KEYWORD_ENUM(name, spelling) name,
 enum class Kw : u8 {

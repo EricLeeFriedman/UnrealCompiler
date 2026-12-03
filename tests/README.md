@@ -16,6 +16,10 @@
   function bodies in the generated `parse_cases.inc`), and `parse_dump`, the tool
   `tools/parse/compare_with_clang.py` and `compare_bodies.py` use to compare whole translation
   units with clang's `-ast-list` and `-ast-dump`.
+- `sema/`: unit tests for semantic analysis (`cases.txt` with clang's record layouts in the
+  generated `sema_cases.inc`), and `sema_dump`, the tool `tools/sema/compare_layouts.py` uses to
+  compare the record layouts of whole translation units with clang's
+  `-fdump-record-layouts-complete`.
 
 Still to come: correctness checks against clang-cl. Every milestone gate is an
 automated differential check: the same TU compiled by clang-cl and by our compiler must agree

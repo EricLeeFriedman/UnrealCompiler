@@ -303,6 +303,47 @@ struct TemplateHead {
 };
 UC_ASSERT_PLAIN_DATA(TemplateHead);
 
+// ---- what semantic analysis reads -----------------------------------------------------------
+
+// Where a declaration's type is written, so semantic analysis can read it from the tokens:
+// the parser records the ranges, the names it looked up and the expressions inside.
+//
+//   Var, Field, Function, Typedef   [spec_first, spec_end) the decl-specifiers (for an alias,
+//                                   the type after "="), [decl_first, decl_end) the declarator,
+//                                   which ends before a function's "override", "= 0" or body
+//   Class                           spec_first is the class-key, spec_end the "{", decl_end the
+//                                   token after the "}"
+//   Enum                            [spec_first, spec_end) the underlying type, if written
+struct DeclSyntax {
+    u32 spec_first;
+    u32 spec_end;
+    u32 decl_first;
+    u32 decl_end;
+    u32 extra;  // Field: the bit-field width's Node. Function: kSyntax flags.
+};
+UC_ASSERT_PLAIN_DATA(DeclSyntax);
+
+enum : u32 {
+    kSyntaxVirtual = 1 << 0,
+    kSyntaxPure = 1 << 1,      // "= 0"
+    kSyntaxOverride = 1 << 2,  // override
+    kSyntaxFinal = 1 << 6,     // final, sealed
+    kSyntaxStatic = 1 << 3,
+    kSyntaxDefaulted = 1 << 4, // "= default"
+    kSyntaxDeleted = 1 << 5,   // "= delete"
+};
+
+// Decl::reserved of a Class: an unnamed struct or union that is a member object of the class
+// it is written in ("union { int a; float b; };").
+inline constexpr u8 kClassAnonymousMember = 1;
+
+// #pragma pack from token `tok` on: the maximum field alignment, 0 for the default.
+struct PackChange {
+    u32 tok;
+    u32 value;
+};
+UC_ASSERT_PLAIN_DATA(PackChange);
+
 struct Parser {
     Pp* pp;
     const KeywordTable* keywords;
@@ -326,6 +367,14 @@ struct Parser {
     Array<u32> split_log;           // tokens split by a closing '>' during a tentative parse
     Array<ParseDiag> diags;
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
+    // For semantic analysis:
+    Array<u32> tok_ref;             // by token: the declaration lookup found for a name there; at a
+                                    //   class-key or "enum", the class or enum the specifier names
+    Array<DeclSyntax> syntax;       // by declaration, where it has one (may be shorter than decls)
+    HashMap<u32, u32> closers;      // a template argument list's "<", or a class or enum
+                                    //   specifier's first token, to the token after it
+    HashMap<u32, u32> bounds;       // an array bound's "[" to the bound's Node
+    Array<PackChange> packs;        // #pragma pack, in token order
 
     u32 pos;            // the current token
     u32 scope;          // the current scope

@@ -6,11 +6,13 @@
 //   cwd <dir>          main <file>        I <dir>        S <system dir>
 //   FI <forced include>                   predefines <file of #define lines>
 //   date <text>        time <text>
+//   pack <n>           the /Zp value, for semantic analysis (sema_dump)
 #pragma once
 
 #include "pp/pp.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 using namespace uc;
@@ -37,6 +39,7 @@ struct Job {
     Str job_path;
     Str out_path;
     PpOptions options;
+    u32 pack;
 };
 
 inline Str next_line(Str text, u64* at) {
@@ -85,6 +88,8 @@ inline bool parse_job(Arena* arena, Job* job) {
             job->options.date = value;
         } else if (str_eq(key, str_lit("time"))) {
             job->options.time = value;
+        } else if (str_eq(key, str_lit("pack"))) {
+            job->pack = static_cast<u32>(atoi(value.data));
         } else if (str_eq(key, str_lit("predefines"))) {
             if (!read_file(arena, value.data, &job->options.predefines)) {
                 fprintf(stderr, "cannot read %s\n", value.data);

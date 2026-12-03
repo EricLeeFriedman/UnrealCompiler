@@ -50,7 +50,7 @@ TOKENS = re.compile(r"\((?:anonymous|unnamed|lambda)[^()]*\)|[A-Za-z_][A-Za-z_0-
 NAME = re.compile(r"[A-Za-z_]")
 
 
-POINTER_WORDS = {"__ptr32", "__ptr64", "__sptr", "__uptr", "__unaligned", "__restrict"}
+POINTER_WORDS = {"__ptr32", "__ptr64", "__sptr", "__uptr", "__unaligned", "__restrict", "typename"}
 DECLARATOR = {"*", "&", "&&", "const", "volatile"}
 
 
@@ -230,7 +230,33 @@ def compare_rows(ours, theirs, typedefs):
             a = ours[block.a + k][2]
             b = theirs[block.b + k][2]
             yield name, a, 0, "paired", None, "", None, ""
-            for at, ((_, mine, my_category), (_, their, their_category)) in enumerate(zip(a, b)):
+            for at, ((word, mine, my_category), (_, their, their_category)) in enumerate(zip(a, b)):
+                if word == "DeclStmt":
+                    # The constructor that initializes each variable declared.
+                    if mine is None or their is None:
+                        continue
+                    my_list, their_list = mine.split("|"), their.split("|")
+                    if len(my_list) != len(their_list):
+                        continue  # declarations that are not variables on one side
+                    for x, y in zip(my_list, their_list):
+                        if x in ("*", "") or y in ("*", ""):
+                            continue
+                        if x == "?":
+                            verdict = "constructor not resolved"
+                        elif x == "-" or y == "-":
+                            verdict = "constructor same" if x == y else "constructor different"
+                        else:
+                            x_list = [e for e in x[1:-1].split(";") if e]
+                            y_list = [e for e in y[1:-1].split(";") if e]
+                            verdict = "constructor same" if len(x_list) == len(y_list) else "constructor different"
+                            for e, f in zip(x_list, y_list):
+                                e_tokens, f_tokens = tokens_of(e), tokens_of(f)
+                                if verdict == "constructor same" and e_tokens != f_tokens and not same_by_names(f_tokens, e_tokens, typedefs):
+                                    e_plain, f_plain = without_top_const(e_tokens), without_top_const(f_tokens)
+                                    if e_plain != f_plain and not same_by_names(f_plain, e_plain, typedefs):
+                                        verdict = "constructor different"
+                        yield name, a, at, verdict, x, "", y, ""
+                    continue
                 if their is None or their == "*" or mine is None:
                     continue
                 if mine.startswith("?"):
@@ -329,8 +355,8 @@ def pair_instances(ours, theirs, typedefs):
 
 
 def describe(name, a, at, verdict, mine, my_category, their, their_category):
-    if verdict.startswith("call"):
-        return (f"{name}, call {at}: {verdict}\n"
+    if verdict.startswith("call") or verdict.startswith("constructor"):
+        return (f"{name}, {'call' if verdict.startswith('call') else 'declaration at word'} {at}: {verdict}\n"
                 f"    ours:  {mine.replace('~', ' ')}\n"
                 f"    clang: {their.replace('~', ' ')}")
     return (f"{name}, word {at}: {verdict}\n"
@@ -416,9 +442,9 @@ def main():
             if verdict == "paired":
                 paired += 1
                 continue
-            if verdict.startswith("call"):
+            if verdict.startswith("call") or verdict.startswith("constructor"):
                 call_counts[verdict] += 1
-                if verdict == "call different":
+                if verdict in ("call different", "constructor different"):
                     key = (mine, their)
                     if shown[verdict] < args.show and key not in seen:
                         seen.add(key)
@@ -446,7 +472,7 @@ def main():
         inst_counts["clang's"] += len(their_instances)
         for name, a, at, verdict, mine, my_category, their, their_category in compare_rows(my_instances, clang_instances, typedefs):
             inst_counts[verdict] += 1
-            if verdict in ("different", "different category", "call different"):
+            if verdict in ("different", "different category", "call different", "constructor different"):
                 key = (verdict, mine, their, my_category, their_category)
                 if shown["inst " + verdict] < args.show and key not in seen:
                     seen.add(key)
@@ -469,8 +495,14 @@ def main():
     inst_calls = inst_counts["call same"] + inst_counts["call different"] + inst_counts["call not resolved"]
     print(f"\n    bodies of template instances: {inst_counts['paired']} of the {clang_instances_total} in clang's dump are ours too, "
           f"with {inst_total} expressions and {inst_calls} calls:")
-    for verdict in ("same", "same by names", "different", "different category", "not typed", "call same", "call different", "call not resolved"):
-        print(f"    {verdict:<20}{inst_counts[verdict]:>10}")
+    for verdict in ("same", "same by names", "different", "different category", "not typed", "call same", "call different", "call not resolved",
+                    "constructor same", "constructor different", "constructor not resolved"):
+        print(f"    {verdict:<26}{inst_counts[verdict]:>10}")
+    constructors = call_counts["constructor same"] + call_counts["constructor different"] + call_counts["constructor not resolved"]
+    print(f"\n    {constructors} variables declared in those bodies:")
+    for verdict, text in (("constructor same", "the same constructor, or none in both"), ("constructor different", "different"),
+                          ("constructor not resolved", "not resolved by us")):
+        print(f"    {text:<45}{call_counts[verdict]:>10}  {100.0 * call_counts[verdict] / max(1, constructors):5.1f}%")
     print("\n    what stopped the ones not typed (the innermost operand without a type):")
     for text, n in causes.most_common():
         print(f"    {n:>8}  {text}")
@@ -478,8 +510,8 @@ def main():
         print("\n    most common expressions ours did not type (word, clang's type):")
         for text, n in untyped.most_common(args.show_untyped):
             print(f"    {n:>8}  {text.replace('~', ' ')}")
-    wrong = counts["different"] + counts["different category"] + call_counts["call different"]
-    wrong += inst_counts["different"] + inst_counts["different category"] + inst_counts["call different"]
+    wrong = counts["different"] + counts["different category"] + call_counts["call different"] + call_counts["constructor different"]
+    wrong += inst_counts["different"] + inst_counts["different category"] + inst_counts["call different"] + inst_counts["constructor different"]
     return 1 if wrong else 0
 
 

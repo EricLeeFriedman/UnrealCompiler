@@ -150,6 +150,50 @@ def call_note(call, arguments):
     return "Call@(" + ";".join(names) + ")"
 
 
+PASSED_THROUGH = {"ExprWithCleanups", "ImplicitCastExpr", "MaterializeTemporaryExpr", "CXXBindTemporaryExpr", "CXXFunctionalCastExpr",
+                  "ConstantExpr"}
+UNRESOLVED = {"ParenListExpr", "CXXUnresolvedConstructExpr", "CXXDependentScopeMemberExpr", "UnresolvedLookupExpr"}
+
+
+def split_top(text, separator):
+    """`text` split at the separators that are not inside brackets."""
+    parts, depth, start = [], 0, 0
+    for at, ch in enumerate(text):
+        if ch in "<([":
+            depth += 1
+        elif ch in ">)]":
+            depth -= 1
+        elif ch == separator and depth == 0:
+            parts.append(text[start:at])
+            start = at + 1
+    parts.append(text[start:])
+    return [part.strip() for part in parts if part.strip()]
+
+
+def constructor_note(variable):
+    """For a VarDecl: "(" and the parameter types of the constructor that initializes it, ";"
+    between them, ")"; "-" if no constructor does; "*" if clang has not resolved it (in a
+    template)."""
+    expression = next((c for c in variable.children if is_code(c.kind)), None)
+    while expression is not None:
+        if expression.kind in UNRESOLVED or type_note(expression.text) == "@*":
+            return "*"
+        if expression.kind in ("CXXConstructExpr", "CXXTemporaryObjectExpr") and " elidable" not in expression.text:
+            signature = next((q for q in reversed(QUOTED.findall(expression.text)) if q.startswith("void (")), None)
+            if signature is None:
+                return "*"
+            depth = 0
+            for end in range(5, len(signature)):
+                depth += (signature[end] == "(") - (signature[end] == ")")
+                if depth == 0:
+                    break
+            return "(" + ";".join(part.replace(" ", "~") for part in split_top(signature[6:end], ",")) + ")"
+        if expression.kind not in PASSED_THROUGH and " elidable" not in expression.text:
+            return "-"
+        expression = next((c for c in expression.children if is_code(c.kind)), None)
+    return "-"
+
+
 def walk(root, out, types=False):
     """Appends the words of a statement or expression. Returns False if it cannot be compared.
 
@@ -222,7 +266,7 @@ def walk(root, out, types=False):
             out.append("Lambda")
             children = [c for c in children[-1:] if c.kind == "CompoundStmt"]
         elif kind == "DeclStmt":
-            out.append("DeclStmt")
+            out.append("DeclStmt" + ("@" + "|".join(constructor_note(c) for c in children if c.kind == "VarDecl") if types else ""))
             # The initializers of the variables it declares.
             children = [g for c in children if c.kind in ("VarDecl", "DecompositionDecl") for g in c.children]
         elif kind == "CXXCatchStmt":

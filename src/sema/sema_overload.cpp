@@ -10,6 +10,8 @@
 // that could be chosen returns the same type, that type is the answer whichever is.
 //
 // See docs/frontend.md.
+#include <cstring>
+
 #include "sema/sema_internal.h"
 
 namespace uc {
@@ -37,6 +39,8 @@ struct Conv {
     u8 depth;        // derived-to-base: how many classes up, 0 if none
     bool to_bool;    // a pointer to bool
     bool to_void;    // a pointer to "void*"
+    bool user_at_best;  // rank Unknown: if there is a conversion, it is through a constructor or a
+                        // conversion function, so any standard conversion is better
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -273,7 +277,9 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         bool any = by_constructor == Rank::User;
         bool unknown = by_constructor == Rank::Unknown;
         if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown);
-        return conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
+        Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
+        made.user_at_best = unknown;
+        return made;
     }
     if (f.kind == TypeKind::Record) {
         if (!user_ok) return conv_of(Rank::None);
@@ -281,7 +287,9 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         bool any = false;
         bool unknown = false;
         conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown);
-        return conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
+        Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
+        made.user_at_best = unknown;
+        return made;
     }
     bool from_number = is_number(f);
     bool from_unscoped = f.kind == TypeKind::Enum && !expr_is_scoped_enum(s, f);
@@ -438,11 +446,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.qualifies = (bits >> 27 & 1) != 0;
         c.to_bool = (bits >> 28 & 1) != 0;
         c.to_void = (bits >> 29 & 1) != 0;
+        c.user_at_best = (bits >> 30 & 1) != 0;
         return c;
     }
     Conv c = convert(s, arg, to, true, false, 0);
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
-               (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29);
+               (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30);
     s->conversions[arg.category].put(key, bits);
     return c;
 }
@@ -459,6 +468,7 @@ struct Candidate {
     u8 state;
     bool is_template;
     bool reversed;     // an operator== tried with its operands swapped
+    u8 implicit;       // a constructor the class does not declare: kImplicit, and `decl` is 0
     Conv conv[kMaxArgs + 1];
     u32 conv_count;
 };
@@ -939,7 +949,7 @@ OverloadResult choose(Set* set) {
         for (u32 k = 0; k < set->list.count && wins; ++k) {
             const Candidate& other = set->list.data[k];
             if (k == i || other.state != kViable) continue;
-            if (other.decl == c.decl && other.inst == c.inst && other.reversed == c.reversed) continue;
+            if (other.decl == c.decl && other.inst == c.inst && other.reversed == c.reversed && other.implicit == c.implicit) continue;
             wins = compare_candidates(c, other) < 0;
         }
         if (wins) {
@@ -949,8 +959,28 @@ OverloadResult choose(Set* set) {
     }
     if (best != ~0u) {
         const Candidate& c = set->list.data[best];
-        // With a maybe in play, only a candidate nothing could beat is chosen.
-        if ((maybe == 0 || all_perfect(c)) && c.result != 0) {
+        // With a maybe in play, only a candidate nothing could beat is chosen: one that fits
+        // exactly, or one that beats each maybe even if the maybe's conversions that are not
+        // judged turn out as well as they can (through a constructor or conversion function).
+        bool beats_maybes = maybe == 0 || all_perfect(c);
+        if (!beats_maybes) {
+            beats_maybes = true;
+            for (u32 k = 0; k < set->list.count && beats_maybes; ++k) {
+                if (set->list.data[k].state != kMaybe) continue;
+                Candidate best_case = set->list.data[k];
+                if (best_case.conv_count != c.conv_count) beats_maybes = false;
+                for (u32 i = 0; i < best_case.conv_count && beats_maybes; ++i) {
+                    if (best_case.conv[i].rank != Rank::Unknown) continue;
+                    if (!best_case.conv[i].user_at_best) {
+                        beats_maybes = false;
+                    } else {
+                        best_case.conv[i].rank = Rank::User;
+                    }
+                }
+                if (beats_maybes) beats_maybes = compare_candidates(c, best_case) < 0;
+            }
+        }
+        if (beats_maybes && c.result != 0) {
             out.kind = Overload::Chosen;
             out.worst = 1;
             for (u32 i = 0; i < c.conv_count; ++i) {
@@ -960,6 +990,7 @@ OverloadResult choose(Set* set) {
             out.value = expr_of_declared(s, c.result, false);
             out.decl = c.decl;
             out.inst = c.inst;
+            out.implicit = c.implicit;
             if (out.value.type == 0) out.kind = Overload::Unknown;
             return out;
         }
@@ -1030,6 +1061,143 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
     }
     out = choose(&set);
+    temp_end(temp);
+    return out;
+}
+
+OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
+    OverloadResult out = {};
+    out.kind = Overload::Unknown;
+    const Parser* p = s->p;
+    if (argc > kMaxArgs || cls == 0 || is_unresolved(s, cls)) return out;
+    for (u32 i = 0; i < argc; ++i) {
+        if (args[i].type == 0 || is_unresolved(s, args[i].type)) return out;
+    }
+    const Type c = canonical_type(s, cls);
+    if (c.kind != TypeKind::Record) return out;
+    QualType self = canonical(s, cls) & ~kQualMask;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return out;
+    u32 scope = p->decls.data[def].own_scope;
+    if (scope == 0) return out;
+    // What the class declares: which of the constructors it is given without declaring them
+    // depends on it.
+    bool any_declared = false;
+    bool declares_copy = false;
+    bool declares_move = false;
+    bool takes_list = false;
+    const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
+    u32 steps = 0;
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 256) return out;
+        any_declared = true;
+        if (d.kind != DeclKind::Function) continue;
+        QualType type = decl_type(s, x, env);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        const Type ft = canonical_type(s, type);
+        if (ft.kind != TypeKind::Function || ft.c == 0) continue;
+        const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+        u32 count = 0;
+        bool pack = false;
+        u32 needed = required_params(s, x, &count, &pack);
+        if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self && needed <= 1) {
+            declares_copy = declares_copy || first.kind == TypeKind::LValueRef;
+            declares_move = declares_move || first.kind == TypeKind::RValueRef;
+        }
+        // "T(std::initializer_list<U>)": braces prefer it, by rules not followed here.
+        const Type by_value = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical_type(s, first.a) : first;
+        if (by_value.kind == TypeKind::Record && by_value.d != 0) {
+            u32 tmpl = s->insts.data[by_value.d].tmpl;
+            Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
+            if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) takes_list = true;
+        }
+    }
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        // A using-declaration that inherits a base's constructors: "using Base::Base;", or
+        // through a typedef of the base, "using Super::Super;".
+        const Decl& u = p->decls.data[child];
+        if (u.kind != DeclKind::UsingDecl) continue;
+        if (u.flags & kDeclInheriting) return out;
+        const PpToken& last = tok_at(s, u.tok);
+        if (u.tok >= 2 && last.kind == Tok::Identifier && tok_is(s, u.tok - 1, Tok::ColonColon)) {
+            const PpToken& before = tok_at(s, u.tok - 2);
+            if (before.kind == Tok::Identifier && before.ident == last.ident) return out;
+        }
+    }
+    bool same_class_argument = argc == 1 && (canonical(s, args[0].type) & ~kQualMask) == self;
+    if (braces) {
+        if (takes_list && argc != 0) return out;
+        if (!any_declared && !same_class_argument) {
+            // An aggregate, or "T{}" of a class with no constructor of its own: its members are
+            // initialized, no constructor is called.
+            out.kind = Overload::None;
+            return out;
+        }
+    }
+    // A copy assignment operator or a destructor the class declares takes its move constructor away.
+    bool declares_assignment = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) != nullptr;
+    bool declares_destructor = p->names.find((u64{scope} << 32) | kNameDestructor) != nullptr;
+
+    Temp temp = temp_begin(&s->scratch);
+    Set set = {};
+    set.s = s;
+    set.list.init(&s->scratch, 16);
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+        if (copy_init && fn != 0 && has_keyword(s, fn, Kw::explicit_)) continue;
+        // A constructor defined after it was declared is one constructor.
+        bool again = false;
+        if (d.kind == DeclKind::Function) {
+            QualType type = decl_type(s, x, env);
+            for (u32 i = 0; i < set.list.count && type != 0 && !is_unresolved(s, type); ++i) {
+                const Candidate& have = set.list.data[i];
+                if (have.is_template || have.decl == 0) continue;
+                QualType other = decl_type(s, have.decl, env);
+                if (other != 0 && canonical(s, other) == canonical(s, type)) again = true;
+            }
+        }
+        if (!again) add_candidate(&set, x, env, nullptr, args, argc, false);
+    }
+    // The constructors the class is given.
+    QualType nothing = type_builtin(s, Builtin::Void);
+    if (!any_declared && argc == 0) {
+        Candidate made = {};
+        made.implicit = kImplicitDefault;
+        made.result = nothing;
+        made.state = kViable;
+        set.list.push(made);
+    }
+    if (argc == 1 && !declares_copy && !declares_move) {
+        Conv conv = convert_argument(s, args[0], type_reference(s, self | kQualConst, false));
+        if (conv.rank != Rank::None) {
+            Candidate made = {};
+            made.implicit = kImplicitCopy;
+            made.result = nothing;
+            made.state = conv.rank == Rank::Unknown ? kMaybe : kViable;
+            made.conv[made.conv_count++] = conv;
+            set.list.push(made);
+        }
+    }
+    if (argc == 1 && !declares_copy && !declares_move && !declares_assignment && !declares_destructor) {
+        Conv conv = convert_argument(s, args[0], type_reference(s, self, true));
+        if (conv.rank != Rank::None) {
+            Candidate made = {};
+            made.implicit = kImplicitMove;
+            made.result = nothing;
+            made.state = conv.rank == Rank::Unknown ? kMaybe : kViable;
+            made.conv[made.conv_count++] = conv;
+            set.list.push(made);
+        }
+    }
+    out = choose(&set);
+    if (out.kind == Overload::AllReturn) out.kind = Overload::Unknown;  // they all return nothing: which one is the question
+    if (out.kind == Overload::None) out.kind = Overload::Unknown;       // some constructor is meant: one this did not see
     temp_end(temp);
     return out;
 }

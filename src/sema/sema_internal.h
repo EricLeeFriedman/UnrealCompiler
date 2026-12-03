@@ -223,11 +223,14 @@ struct OverloadResult {
     Overload kind;
     u8 worst;   // Chosen: 1 if every argument fits exactly, 2 if some is promoted or converted, 3 if
                 // some goes through a constructor or a conversion function
+    u8 implicit;  // Chosen, by resolve_constructor: kImplicit if it is a constructor the class does not declare
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;
 };
 UC_ASSERT_PLAIN_DATA(OverloadResult);
+
+enum : u8 { kImplicitNone, kImplicitDefault, kImplicitCopy, kImplicitMove };
 
 // The operator function `name` (kNameOperatorTok + the token, kNameOperatorCall, ...) for the
 // operands, among the members of the first operand's class and the functions that are not
@@ -242,6 +245,11 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
 // then meant.
 OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc,
                             bool unqualified, const TArg* written, u32 written_count);
+// The constructor that makes an object of class type `cls` from the arguments: among the
+// class's constructors (without the explicit ones for `copy_init`, "T x = a") and the ones the
+// class is given without declaring them. Overload::None if no constructor is meant: an
+// aggregate initialized with braces. `braces` for "T{a}" and "T x{a}".
+OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces);
 // What a class object is where a built-in operator needs a number, an enum or a pointer: the
 // result of its conversion function to one. 1 with *out if the class and its bases have exactly
 // one such type to convert to (`explicit_too` counts explicit ones, as a condition does), 0 if

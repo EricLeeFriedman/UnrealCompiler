@@ -370,3 +370,29 @@ void instances(Box<long> box, const Box<char> small, Pair<short> pair, Outer<flo
     twice(1); twice(1.5); box.plus(2); small.get(); mix(1, 2.5f); count(numbers); total(pair); outer.through();
     box.at(0) = 1; small.at(1); box == box; box.as(2.0); small.as(3);
 }
+
+==== constructors
+struct Plain { int a; int b; };
+struct Str { Str(); Str(const char*); Str(const Str&); explicit Str(int); Str(int, int); };
+struct Mover { Mover(); Mover(Mover&&); };
+struct Both { Both(const char*); Both(const Both&); Both(Both&&); };
+struct Agg { Str s; int n; };
+struct Dtor { ~Dtor(); };
+struct Conv { operator Str() const; };
+struct Base { Base(int); };
+struct Derived : Base { using Base::Base; };
+template <class T> struct Holder { Holder(); Holder(const T&); template <class U> Holder(const Holder<U>&); T held; };
+Str make();
+Both make_both();
+void constructors(Str given, const char* text, Mover m, Both b, Conv conv, Holder<short> hs) {
+    Plain p1; Plain p2 = {1, 2}; Plain p3{1, 2}; Plain p4 = p1; Plain p5(p1); Plain p6{};
+    Str s1; Str s2 = text; Str s3(text); Str s4{text}; Str s5 = given; Str s6(1, 2); Str s7(3); Str s8 = Str(text); Str s9 = make(); Str s10 = "lit";
+    Mover m1; Mover m2 = static_cast<Mover&&>(m);
+    Both b1 = "x"; Both b2 = b; Both b3 = static_cast<Both&&>(b); Both b4 = make_both();
+    Agg a1; Agg a2 = {given, 1}; Agg a3 = a1;
+    Dtor d1; Dtor d2 = d1; Dtor d3 = static_cast<Dtor&&>(d1);
+    int i = 1; int& r = i; Str& sr = given; const Str& cs = text; Str arr[2]; Str* ptr = &given;
+    Str s11 = conv; auto s12 = given; auto s13 = make(); auto& s14 = given; Str s15(Str(text)); Str s16{Str(1, 2)};
+    Holder<int> h1; Holder<int> h2(i); Holder<int> h3 = 5; Holder<long> h4(h1); Holder<int> h5 = h1;
+    static const Str kept("k"); const Str fixed = text;
+}

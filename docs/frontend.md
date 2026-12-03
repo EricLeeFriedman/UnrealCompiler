@@ -9,7 +9,8 @@ its own, against clang, on the files the benchmark compiles.
 |---|---|---|
 | Lexer: text to tokens | done | clang's raw token dump, token for token |
 | Preprocessor: includes, macros, conditionals | done | `clang -E`, token for token |
-| Parser and semantic analysis | next | record layouts, mangled names, diagnostics |
+| Parser, part 1: declarations and scopes | done | clang's list of declarations (`-ast-list`), name for name |
+| Semantic analysis: types, templates, overloads | next | record layouts, mangled names, diagnostics |
 | IR, then LLVM | not started | runtime behaviour, object files |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
@@ -181,8 +182,87 @@ None of these occurred in the 72 compiles.
   gives (macro redefinition, extra tokens after a directive) are not produced.
 - **Modules and `#embed`** are not implemented.
 
-## Next: the parser
+## The parser, part 1 (`src/parse`)
 
-Declarations and expressions to a syntax tree, then names, types and templates. The check moves
-from tokens to what a compile must agree on: record layouts, mangled names and diagnostics, and
-finally the object file.
+`parse_translation_unit` reads a translation unit's tokens from the preprocessor and builds the
+tree of its declarations: namespaces, classes, enums, functions with their parameters and
+locals, templates with their parameters, aliases, using-declarations. Every declaration is a
+32-bit index into one array, with its kind, name, scope and parent.
+
+It recognises the whole language, statements and expressions included, but keeps only the
+declarations. That much is needed before anything else can be parsed at all: `a * b;` declares
+`b` if `a` is a type, and `x < y > z` names a template only if `x` is one. So the parser keeps
+scopes and looks names up as it goes: through enclosing scopes, base classes, using-directives,
+inline namespaces and the classes a qualified name goes through. It does not build statement or
+expression nodes and computes no types. Those come with semantic analysis.
+
+- **Member function bodies wait.** Inside a class, function bodies, default arguments and
+  default member initializers are skipped and parsed when the class is complete, as the
+  language says, so they see members declared after them.
+- **Looking ahead.** Where a statement could be a declaration or an expression, or a `(` could
+  start a cast, the parser tries one reading without declaring anything and falls back to the
+  other.
+- **Guesses are counted.** Some questions need types the parser does not have: is
+  `p.get<int>(1)` a call of a member template when `p`'s type depends on a template parameter?
+  The parser answers from what it knows (is any template named `get`?) and counts the answer in
+  `ParseStats`, so the places semantic analysis has to settle are known. Over the 72 compiles
+  it guessed 14,384 member templates and 4,045 templates, and no type.
+
+### How it is checked
+
+`clang-cl -fsyntax-only -Xclang -ast-list` prints the qualified name of every declaration clang
+made, in order. `tools/parse/compare_with_clang.py` runs it on each of the quick benchmark's 72
+compiles, runs `parse_dump` on the same compile, and compares the two lists line by line.
+
+| Compiles | Tokens | Declarations | Syntax errors | Compiles whose lists differ |
+|---|---|---|---|---|
+| The 72 quick-benchmark compiles | 205.5 million | 18.76 million | 0 | 0 |
+
+clang's list also shows what its semantic analysis did, which the source does not say and this
+parser does not do. The comparison accepts these and counts them:
+
+| Accepted difference | Lines |
+|---|---|
+| Variable templates and static members of class templates that clang instantiated: clang lists them again | 1,830,316 |
+| Fields that clang lists after a class's other members once the class has been used in certain ways | 43,394 |
+| A template's or requires-expression's parameters printed with or without their class, depending on whether clang made deduction guides or checked the constraint | 20,537 |
+| `using Base::Base;` named by the type as clang's type checking spells it | 1,067 |
+| `friend int f<>(...)`: clang lists the specialization it instantiated | 246 |
+| Unnamed parameters of a lambda in a default argument, listed again where the function is declared again | 2 |
+
+`tests/parse` holds the unit tests that run everywhere: `cases.txt` is 28 small translation
+units, `tools/parse/gen_unit_cases.py` asks clang for the declarations of each, and the test
+requires the same list from us. Hand-written tests cover syntax errors, the type-or-value
+decisions, the guesses and the deferred bodies.
+
+### Speed
+
+CPU time for the 72 compiles, on the development laptop:
+
+| | CPU time | What it covers |
+|---|---|---|
+| `clang-cl -fsyntax-only` | 259 s | 72 processes: preprocessing, parsing and all of semantic analysis |
+| Ours | 19 to 21 s | one thread: preprocessing (6 s) and this parser (13 to 14 s) |
+
+The two rows do not do the same work: clang's includes semantic analysis and template
+instantiation, which is most of a frontend's time and which we have not written. The comparison
+only says the part that exists is not slow. Nothing here has been profiled yet.
+
+### Known differences from clang
+
+- **No types.** Overloads are not told apart, nothing is instantiated, and no semantic error
+  is reported: the parser accepts programs clang rejects.
+- **Guesses** (above) are right on everything in the 72 compiles, but they are guesses.
+- **Which arguments depend on a template parameter** is not followed. Two rules about how
+  clang names a declaration ask for it (an inherited constructor's using-declaration, a friend
+  function named through a class template) and use an approximation.
+- **`class X` in a default argument or a default member initializer** declares `X` at a
+  different place in the list than clang does. It did not occur in the 72 compiles.
+- **Messages.** The wording of errors is ours.
+- **Modules** are not implemented.
+
+## Next: semantic analysis
+
+Types, name lookup that knows them, overload resolution and templates, on top of the
+declaration tree. The check moves from names to what a compile must agree on: record layouts,
+mangled names and diagnostics, and finally the object file.

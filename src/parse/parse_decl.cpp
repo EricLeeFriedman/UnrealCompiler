@@ -1,0 +1,1905 @@
+// Declarations: specifiers, declarators, classes, enums, namespaces, templates.
+#include "parse/parse_internal.h"
+
+namespace uc {
+
+namespace {
+
+bool is_builtin_type(Kw k) {
+    switch (k) {
+        case Kw::void_: case Kw::bool_: case Kw::char_: case Kw::char8_t_: case Kw::char16_t_: case Kw::char32_t_:
+        case Kw::wchar_t_: case Kw::short_: case Kw::int_: case Kw::long_: case Kw::signed_: case Kw::unsigned_:
+        case Kw::float_: case Kw::double_: case Kw::int8: case Kw::int16: case Kw::int32: case Kw::int64:
+        case Kw::int128: case Kw::float128: case Kw::float16: case Kw::complex_: case Kw::bf16: return true;
+        default: return false;
+    }
+}
+
+bool is_qualifier(Kw k) {
+    switch (k) {
+        case Kw::const_: case Kw::volatile_: case Kw::restrict_: case Kw::unaligned: case Kw::ptr32: case Kw::ptr64:
+        case Kw::sptr: case Kw::uptr: case Kw::w64: case Kw::cdecl_: case Kw::stdcall_: case Kw::fastcall_:
+        case Kw::thiscall_: case Kw::vectorcall_: return true;
+        default: return false;
+    }
+}
+
+void skip_qualifiers(Parser* p) {
+    for (;;) {
+        if (skip_attributes(p)) continue;
+        if (!is_qualifier(kw(p))) return;
+        bump(p);
+    }
+}
+
+u32 namespace_scope_around(const Parser* p, u32 scope) {
+    while (scope > 1 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
+    return scope;
+}
+
+// The class, class template or enum among the declarations of a name: a function or variable
+// of the same name may have been declared after it.
+u32 find_tag(const Parser* p, u32 decl, bool want_enum) {
+    u32 steps = 0;
+    for (u32 d = decl; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        DeclKind kind = p->decls.data[d].kind;
+        if (want_enum ? kind == DeclKind::Enum : (kind == DeclKind::Class || kind == DeclKind::ClassTemplate)) return d;
+    }
+    return 0;
+}
+
+// ---- template heads -------------------------------------------------------------------------
+
+struct Claim {
+    ChildList quals;  // parameters of the lists that belong to the name's qualifiers
+    ChildList own;    // parameters of the declaration's own list
+    u32 first;        // the claimed heads: heads[first .. first + count)
+    u32 count;
+    u32 own_count;    // 1 if the last of them is the declaration's own
+    bool is_template;
+    bool is_specialization;
+};
+
+void append_list(Parser* p, ChildList* to, ChildList* from) {
+    if (from->first == 0) return;
+    if (to->last != 0) {
+        p->decls.data[to->last].next = from->first;
+    } else {
+        to->first = from->first;
+    }
+    to->last = from->last;
+    *from = {};
+}
+
+// Takes the template heads in front of the declaration being parsed. `template_qualifiers` of
+// them belong to the name's qualifiers ("template <class T> void A<T>::f()"); one more is the
+// declaration's own.
+Claim claim_heads(Parser* p, u32 template_qualifiers, bool has_args) {
+    Claim c = {};
+    if (p->head_count == 0 || p->tentative != 0) return c;
+    c.first = p->head_first;
+    c.count = p->head_count;
+    c.own_count = c.count > template_qualifiers ? 1 : 0;
+    TemplateHead* heads = p->heads.data + c.first;
+    for (u32 i = 0; i + c.own_count < c.count; ++i) append_list(p, &c.quals, &heads[i].params);
+    if (c.own_count != 0) {
+        TemplateHead* last = &heads[c.count - 1];
+        if (last->empty) {
+            c.is_specialization = true;
+        } else if (has_args) {
+            c.is_specialization = true;
+            append_list(p, &c.own, &last->params);
+        } else {
+            c.is_template = true;
+            append_list(p, &c.own, &last->params);
+        }
+    }
+    p->head_first += p->head_count;
+    p->head_count = 0;
+    return c;
+}
+
+// The claimed parameter scopes belong to `decl` from here on.
+void claim_set_owner(Parser* p, const Claim& c, u32 decl) {
+    for (u32 i = 0; i < c.count; ++i) {
+        u32 scope = p->heads.data[c.first + i].scope;
+        if (scope == 0) continue;
+        p->scopes.data[scope].owner = decl;
+        p->scopes.data[scope].reserved = (i + c.own_count < c.count) ? 1 : 0;
+    }
+}
+
+void note_template_name(Parser* p, u32 name) {
+    if (name != 0) p->template_names.put(name, 1);
+}
+
+// ---- function bodies ------------------------------------------------------------------------
+
+// Steps over a function's body without parsing it: [try] [: initializers] { ... } [handlers].
+bool skip_function_body(Parser* p) {
+    bool is_try = eat_kw(p, Kw::try_);
+    if (eat(p, Tok::Colon)) {
+        for (;;) {
+            // The member or base: its template arguments may hold parentheses.
+            if (at_kw(p, Kw::decltype_)) {
+                bump(p);
+                if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '(' after decltype");
+            } else {
+                eat_kw(p, Kw::typename_);
+                Mark mark = look_begin(p);
+                NameInfo n = {};
+                if (!parse_name(p, &n, kNameWantType)) {
+                    look_end(p, mark);
+                    return fail(p, "expected a member initializer");
+                }
+                // The tokens are parsed again with the body: a ">>" split here must be whole
+                // again by then, so the look is undone and only its end kept.
+                u32 end = p->pos;
+                look_end(p, mark);
+                p->pos = end;
+            }
+            if (!(at(p, Tok::LParen) || at(p, Tok::LBrace)) || !skip_balanced(p)) return fail(p, "expected a member initializer");
+            eat(p, Tok::Ellipsis);
+            if (!eat(p, Tok::Comma)) break;
+        }
+    }
+    if (!at(p, Tok::LBrace) || !skip_balanced(p)) return fail(p, "expected a function body");
+    while (is_try && at_kw(p, Kw::catch_)) {
+        bump(p);
+        if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '(' after catch");
+        if (!at(p, Tok::LBrace) || !skip_balanced(p)) return fail(p, "expected a handler's block");
+    }
+    return true;
+}
+
+bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
+    if (p->tentative != 0) return skip_function_body(p);
+    p->decls.data[decl].flags |= kDeclDefinition;
+    u32 body_scope = d->proto_scope != 0 ? d->proto_scope : p->scope;
+    if (p->class_depth != 0 && ctx == DeclCtx::Class) {
+        DeferredParse later = {p->pos, body_scope, decl, 0};
+        p->deferred.push(later);
+        return skip_function_body(p);
+    }
+    u32 saved_scope = p->scope;
+    u32 saved_first = p->head_first;
+    u32 saved_count = p->head_count;
+    ParentSave saved_parent = parent_begin(p, decl);
+    u32 saved_greater = nest_begin(p);
+    p->head_first += p->head_count;
+    p->head_count = 0;
+    p->scope = body_scope;
+    bool ok = parse_function_body(p);
+    p->scope = saved_scope;
+    p->head_first = saved_first;
+    p->head_count = saved_count;
+    parent_end(p, saved_parent);
+    nest_end(p, saved_greater);
+    return ok;
+}
+
+// ---- classes and enums ----------------------------------------------------------------------
+
+bool parse_base_clause(Parser* p, u32 class_scope) {
+    for (;;) {
+        for (;;) {
+            if (skip_attributes(p)) continue;
+            Kw k = kw(p);
+            if (k != Kw::virtual_ && k != Kw::public_ && k != Kw::protected_ && k != Kw::private_) break;
+            bump(p);
+        }
+        bool known = false;
+        if (at_kw(p, Kw::decltype_)) {
+            bump(p);
+            if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '(' after decltype");
+            if (eat(p, Tok::ColonColon)) {
+                NameInfo n = {};
+                if (!parse_name(p, &n, kNameAfterDependent | kNameWantType)) return false;
+            }
+        } else {
+            eat_kw(p, Kw::typename_);
+            NameInfo n = {};
+            if (!parse_name(p, &n, kNameWantType)) return false;
+            if (n.decl != 0 && class_scope != 0) {
+                bool dependent = false;
+                u32 base_scope = qualifier_scope(p, n.decl, &dependent);
+                if (base_scope != 0) {
+                    scope_link(p, class_scope, base_scope);
+                    // With template arguments, a specialization may be what is inherited.
+                    known = !(n.flags & kNameHasTemplateArgs);
+                }
+            }
+        }
+        if (!known && class_scope != 0) p->scopes.data[class_scope].flags |= kScopeDependentBase;
+        eat(p, Tok::Ellipsis);
+        if (!eat(p, Tok::Comma)) return true;
+    }
+}
+
+bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, bool standalone, bool in_statement) {
+    u32 key_tok = p->pos;
+    bool is_union = at_kw(p, Kw::union_);
+    bump(p);
+    skip_attributes(p);
+    NameInfo n = {};
+    bool named = false;
+    if (at_ident(p) || at(p, Tok::ColonColon)) {
+        if (!parse_name(p, &n, kNameWantType)) return false;
+        named = true;
+    }
+    skip_attributes(p);
+    while ((at_word(p, kWord_final_) || at_word(p, kWord_sealed) || at_word(p, kWord_abstract)) &&
+           (peek(p).kind == Tok::LBrace || peek(p).kind == Tok::Colon || is_ident(peek(p)))) {
+        bump(p);
+    }
+    ds->has_type = true;
+    bool qualified = (n.flags & kNameQualified) != 0;
+    bool has_args = (n.flags & kNameHasTemplateArgs) != 0;
+    u16 base_flags = is_union ? kDeclUnion : 0;
+    u32 tok = named ? n.name_tok : key_tok;
+    ChildList* my_orphans = p->orphans;
+    u32 my_parent = p->parent;
+
+    if (!at(p, Tok::LBrace) && !(at(p, Tok::Colon) && named)) {
+        // No body: a forward declaration, a friend, or a use of the name.
+        if (!named) return fail(p, "expected a class name or '{'");
+        u32 found = find_tag(p, n.decl, false);
+        ds->type_decl = found != 0 ? found : n.decl;
+        if (n.kind == NameKind::Dependent || n.dependent_scope) ds->is_dependent = true;
+        bool declares = false;
+        bool elaborated = false;
+        u32 scope = scope_for_declaration(p, p->scope);
+        if (ds->is_friend) {
+            // "template <class T> friend class ::A;" declares the template again.
+            declares = !has_args && (!qualified || p->head_count != 0);
+            scope = qualified && n.scope != 0 ? n.scope : namespace_scope_around(p, p->scope);
+        } else if (at(p, Tok::Semi) && standalone) {
+            // "class X;" by itself; "using A = class X;" is the case below.
+            declares = !qualified || has_args;
+            if (qualified && n.scope != 0) scope = n.scope;
+        } else {
+            elaborated = true;
+            // A function or variable of that name does not stand in the way.
+            declares = found == 0 && !qualified && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent || n.kind == NameKind::Value || n.kind == NameKind::FuncTemplate);
+            // "struct X* p" as a parameter or inside a class declares X in the namespace or
+            // block around it.
+            while (scope > 1 && p->scopes.data[scope].kind != ScopeKind::Namespace && p->scopes.data[scope].kind != ScopeKind::Block) {
+                scope = p->scopes.data[scope].parent;
+            }
+        }
+        // A friend names a class declared before without declaring it again.
+        if (ds->is_friend && found != 0 && p->head_count == 0) declares = false;
+        if (!declares || p->tentative != 0) return true;
+        p->parent = outer.parent;
+        // "void f(class U* u)" declares U next to f, not among f's parameters.
+        p->orphans = elaborated ? p->late_tags : outer.orphans;
+        // Inside a function, clang's list has only what a declaration statement declares: U
+        // of "class U* u;" but not of "sizeof(class U*)" or "A<class U> a;".
+        ChildList unlisted = {};
+        if (elaborated && !in_statement && p->scopes.data[scope].kind == ScopeKind::Block) p->orphans = &unlisted;
+        // "template <> W<class X>& A<class X>::f();": the template heads are f's, not X's.
+        Claim c = {};
+        if (!elaborated) c = claim_heads(p, n.template_qualifiers, has_args);
+        u32 cls = 0;
+        if (c.is_template) {
+            u32 tmpl = qualified ? declare_unnamed(p, DeclKind::ClassTemplate, n.name, tok, scope, 0)
+                                 : declare(p, DeclKind::ClassTemplate, n.name, tok, scope, 0);
+            note_template_name(p, n.name);
+            ParentSave saved = parent_begin(p, tmpl);
+            adopt(p, &c.own, tmpl);
+            cls = declare_unnamed(p, DeclKind::Class, n.name, tok, scope, base_flags | kDeclTemplated);
+            p->decls.data[tmpl].target = cls;
+            parent_end(p, saved);
+            adopt(p, &c.quals, cls);
+        } else if (has_args || c.is_specialization) {
+            cls = declare_unnamed(p, DeclKind::Class, n.name, tok, scope, base_flags | kDeclSpecialization);
+            p->decls.data[cls].target = found;
+            adopt(p, &c.quals, cls);
+            adopt(p, &c.own, cls);
+            adopt(p, &ds->orphans, cls);
+        } else {
+            // A friend is not found by ordinary lookup until it is declared in its namespace,
+            // but entering it does no harm here.
+            cls = (ds->is_friend && found != 0) || qualified ? declare_unnamed(p, DeclKind::Class, n.name, tok, scope, base_flags)
+                                                             : declare(p, DeclKind::Class, n.name, tok, scope, base_flags);
+            adopt(p, &c.quals, cls);
+        }
+        if (ds->is_friend) p->decls.data[cls].flags |= kDeclFriend;
+        claim_set_owner(p, c, cls);
+        if (found == 0) ds->type_decl = c.is_template ? p->decls.data[cls].parent : cls;
+        p->parent = my_parent;
+        p->orphans = my_orphans;
+        return true;
+    }
+
+    // A definition.
+    ds->defines_tag = true;
+    if (p->tentative != 0) {
+        while (!at(p, Tok::LBrace) && !at(p, Tok::Eof) && !at(p, Tok::Semi)) bump(p);
+        return at(p, Tok::LBrace) && skip_balanced(p);
+    }
+    u32 outer_scope = p->scope;
+    u32 scope = scope_for_declaration(p, p->scope);
+    if (qualified && n.scope != 0) {
+        scope = n.scope;
+        // The body is looked up as if written inside the qualifying scope.
+        u32 redirect = scope_push(p, ScopeKind::Redirect, 0);
+        Scope* r = &p->scopes.data[redirect];
+        r->parent = n.scope;
+        r->lexical = outer_scope;
+        if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
+    }
+    p->parent = outer.parent;
+    p->orphans = outer.orphans;
+    Claim c = claim_heads(p, n.template_qualifiers, has_args);
+    u32 found = find_tag(p, n.decl, false);
+    u32 cls = 0;
+    u32 name = named ? n.name : 0;
+    if (c.is_template) {
+        u32 tmpl = qualified ? declare_unnamed(p, DeclKind::ClassTemplate, name, tok, scope, 0)
+                             : declare(p, DeclKind::ClassTemplate, name, tok, scope, 0);
+        note_template_name(p, name);
+        ParentSave saved = parent_begin(p, tmpl);
+        adopt(p, &c.own, tmpl);
+        cls = declare_unnamed(p, DeclKind::Class, name, tok, scope,
+                              base_flags | kDeclTemplated | kDeclDefinition);
+        p->decls.data[tmpl].target = cls;
+        parent_end(p, saved);
+        adopt(p, &c.quals, cls);
+    } else if (has_args || c.is_specialization) {
+        cls = declare_unnamed(p, DeclKind::Class, name, tok, scope, base_flags | kDeclSpecialization | kDeclDefinition);
+        p->decls.data[cls].target = found;
+        adopt(p, &c.quals, cls);
+        adopt(p, &c.own, cls);
+        adopt(p, &ds->orphans, cls);
+    } else {
+        cls = qualified ? declare_unnamed(p, DeclKind::Class, name, tok, scope, base_flags | kDeclDefinition)
+                        : declare(p, DeclKind::Class, name, tok, scope, base_flags | kDeclDefinition);
+        adopt(p, &c.quals, cls);
+    }
+    claim_set_owner(p, c, cls);
+    ds->tag_decl = cls;
+    ds->type_decl = cls;
+
+    u32 class_scope = scope_push(p, ScopeKind::Class, cls);
+    p->decls.data[cls].own_scope = class_scope;
+    if (qualified && found != 0 && !has_args && !c.is_specialization) {
+        // "struct A::B { ... };": the B declared inside A is this one.
+        u32 declared = p->decls.data[found].kind == DeclKind::ClassTemplate ? p->decls.data[found].target : found;
+        if (declared != 0 && p->decls.data[declared].kind == DeclKind::Class && p->decls.data[declared].own_scope == 0) {
+            p->decls.data[declared].own_scope = class_scope;
+        }
+    }
+    if (name != 0) declare_hidden(p, DeclKind::Class, name, class_scope, cls);
+    if ((has_args || c.is_specialization) && found != 0) {
+        // Names looked up through the template are also looked for in its specializations.
+        bool dependent = false;
+        u32 primary = qualifier_scope(p, found, &dependent);
+        if (primary != 0) {
+            scope_link(p, primary, class_scope);
+        } else if (!dependent) {
+            // A template that is only ever declared, and defined by its specializations:
+            // "A<T>::" then looks in the first of those, which is better than nowhere.
+            u32 primary_class = p->decls.data[found].kind == DeclKind::ClassTemplate ? p->decls.data[found].target : found;
+            if (primary_class != 0 && p->decls.data[primary_class].kind == DeclKind::Class) {
+                p->decls.data[primary_class].own_scope = class_scope;
+            }
+        }
+    }
+    bool ok = true;
+    // What the base clause declares (the parameters of a function type among a base's template
+    // arguments) is the class's.
+    p->parent = cls;
+    p->orphans = nullptr;
+    if (eat(p, Tok::Colon)) {
+        // "class X" in there declares X after everything else the clause declares.
+        ChildList tags = {};
+        ChildList* saved_tags = p->late_tags;
+        p->late_tags = &tags;
+        ok = parse_base_clause(p, class_scope);
+        p->late_tags = saved_tags;
+        give(p, &tags);
+    }
+    ok = ok && expect(p, Tok::LBrace, "expected '{' to start the class");
+
+    u32 saved_first = p->head_first;
+    u32 saved_count = p->head_count;
+    p->head_first += p->head_count;
+    p->head_count = 0;
+    p->parent = cls;
+    p->orphans = nullptr;
+    u32 saved_greater = nest_begin(p);
+    u32 deferred_from = p->deferred.count;
+    ++p->class_depth;
+    while (ok && !at(p, Tok::RBrace)) {
+        if (at(p, Tok::Eof)) {
+            ok = fail(p, "expected '}' to end the class");
+            break;
+        }
+        ok = parse_declaration(p, DeclCtx::Class);
+    }
+    --p->class_depth;
+    if (ok) {
+        bump(p);
+        p->scopes.data[class_scope].flags |= kScopeComplete;
+        if (p->class_depth == 0) ok = run_deferred(p, deferred_from);
+    }
+    nest_end(p, saved_greater);
+    p->head_first = saved_first;
+    p->head_count = saved_count;
+    p->scope = outer_scope;
+    p->parent = my_parent;
+    p->orphans = my_orphans;
+    return ok;
+}
+
+bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
+    u32 key_tok = p->pos;
+    bump(p);
+    bool scoped = eat_kw(p, Kw::class_) || eat_kw(p, Kw::struct_);
+    skip_attributes(p);
+    NameInfo n = {};
+    bool named = false;
+    if (at_ident(p) || at(p, Tok::ColonColon)) {
+        if (!parse_name(p, &n, kNameNoGuess)) return false;
+        named = true;
+    }
+    skip_attributes(p);
+    ds->has_type = true;
+    bool qualified = (n.flags & kNameQualified) != 0;
+    if (at(p, Tok::Colon) && named) {
+        bump(p);
+        DeclSpec underlying = {};
+        if (!parse_decl_specifiers(p, &underlying, DeclCtx::TypeOnly)) return false;
+        if (!underlying.has_type) return fail(p, "expected the enum's underlying type");
+        give(p, &underlying.orphans);
+    } else if (at(p, Tok::Colon) && peek(p).kind == Tok::Identifier && !named) {
+        bump(p);
+        DeclSpec underlying = {};
+        if (!parse_decl_specifiers(p, &underlying, DeclCtx::TypeOnly)) return false;
+        give(p, &underlying.orphans);
+    }
+    u32 tok = named ? n.name_tok : key_tok;
+    u32 name = named ? n.name : 0;
+    u32 found = find_tag(p, n.decl, true);
+    u32 scope = scope_for_declaration(p, p->scope);
+    if (qualified && n.scope != 0) scope = n.scope;
+    ChildList* my_orphans = p->orphans;
+    u32 my_parent = p->parent;
+    u16 flags = scoped ? kDeclScoped : 0;
+
+    if (!at(p, Tok::LBrace)) {
+        if (!named) return fail(p, "expected an enum name or '{'");
+        ds->type_decl = found != 0 ? found : n.decl;
+        bool declares = at(p, Tok::Semi) ? !qualified : (found == 0 && !qualified && n.kind == NameKind::Unknown);
+        if (!declares || p->tentative != 0) return true;
+        p->parent = outer.parent;
+        p->orphans = at(p, Tok::Semi) ? outer.orphans : nullptr;
+        Claim c = claim_heads(p, n.template_qualifiers, false);
+        u32 e = declare(p, DeclKind::Enum, name, tok, scope, flags);
+        adopt(p, &c.quals, e);
+        adopt(p, &c.own, e);
+        claim_set_owner(p, c, e);
+        if (found == 0) ds->type_decl = e;
+        p->parent = my_parent;
+        p->orphans = my_orphans;
+        return true;
+    }
+
+    ds->defines_tag = true;
+    if (p->tentative != 0) return skip_balanced(p);
+    p->parent = outer.parent;
+    p->orphans = outer.orphans;
+    Claim c = claim_heads(p, n.template_qualifiers, false);
+    u32 e = qualified ? declare_unnamed(p, DeclKind::Enum, name, tok, scope, flags | kDeclDefinition)
+                      : declare(p, DeclKind::Enum, name, tok, scope, flags | kDeclDefinition);
+    adopt(p, &c.quals, e);
+    adopt(p, &c.own, e);
+    claim_set_owner(p, c, e);
+    ds->tag_decl = e;
+    ds->type_decl = e;
+
+    u32 outer_scope = p->scope;
+    u32 enum_scope = scope_push(p, ScopeKind::Enum, e);
+    p->decls.data[e].own_scope = enum_scope;
+    p->parent = e;
+    p->orphans = nullptr;
+    u32 saved_greater = nest_begin(p);
+    bump(p);  // {
+    bool ok = true;
+    while (ok && !at(p, Tok::RBrace)) {
+        if (!at_ident(p)) {
+            ok = fail(p, "expected an enumerator");
+            break;
+        }
+        u32 enumerator_name = cur(p).ident;
+        u32 enumerator_tok = p->pos;
+        bump(p);
+        skip_attributes(p);
+        if (eat(p, Tok::Equal)) ok = parse_constant_expression(p);
+        // It is declared after its own value: "A = A" would name an outer A.
+        u32 one = declare(p, DeclKind::Enumerator, enumerator_name, enumerator_tok, scoped ? enum_scope : scope, 0);
+        if (!scoped) {
+            // Also reachable as E::A.
+            u32* slot = p->names.find_or_add((u64{enum_scope} << 32) | enumerator_name, 0);
+            *slot = one;
+        }
+        if (!eat(p, Tok::Comma)) break;
+    }
+    ok = ok && expect(p, Tok::RBrace, "expected '}' to end the enum");
+    nest_end(p, saved_greater);
+    p->scope = outer_scope;
+    p->parent = my_parent;
+    p->orphans = my_orphans;
+    return ok;
+}
+
+// ---- declarators ----------------------------------------------------------------------------
+
+bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
+    if (!expect(p, Tok::LParen, "expected '('")) return false;
+    u32 saved_greater = nest_begin(p);
+    u32 outer_scope = p->scope;
+    u32 proto = scope_push(p, ScopeKind::Function, 0);
+    if (d->proto_scope == 0) d->proto_scope = proto;
+    if (proto_out != nullptr) *proto_out = proto;
+    ChildList* saved_orphans = p->orphans;
+    if (p->tentative == 0) p->orphans = &d->params;
+    bool ok = true;
+    if (at_kw(p, Kw::void_) && peek(p).kind == Tok::RParen) bump(p);  // (void): no parameters
+    while (!at(p, Tok::RParen)) {
+        if (eat(p, Tok::Ellipsis)) break;
+        skip_attributes(p);
+        eat_kw(p, Kw::this_);
+        DeclSpec ds = {};
+        if (!parse_decl_specifiers(p, &ds, strict ? DeclCtx::ParamStrict : DeclCtx::Param) || !ds.has_type) {
+            ok = fail(p, "expected a parameter's type");
+            break;
+        }
+        Declarator pd = {};
+        if (!parse_declarator(p, &pd, strict ? kDeclaratorStrict : 0)) {
+            ok = false;
+            break;
+        }
+        skip_attributes(p);
+        if (ds.is_auto) d->auto_params = true;
+        u32 param = declare(p, DeclKind::Param, pd.has_name ? pd.name : 0, pd.has_name ? pd.name_tok : ds.first_tok, proto,
+                            pd.is_pack ? kDeclPack : 0);
+        adopt(p, &ds.orphans, param);
+        adopt(p, &pd.params, param);
+        if (eat(p, Tok::Equal)) {
+            ParentSave saved = parent_begin(p, param);
+            ok = parse_initializer_clause(p);
+            parent_end(p, saved);
+            if (!ok) break;
+        }
+        if (at(p, Tok::Ellipsis)) {
+            // "int..." without a comma: a C variadic function.
+            bump(p);
+            break;
+        }
+        if (!eat(p, Tok::Comma)) break;
+    }
+    p->orphans = saved_orphans;
+    p->scope = outer_scope;
+    nest_end(p, saved_greater);
+    return ok && expect(p, Tok::RParen, "expected ')' after the parameters");
+}
+
+// At "(" after a declarator's name: parameters, or the start of an initializer?
+bool looks_like_parameters(Parser* p, bool strict) {
+    if (peek(p).kind == Tok::RParen) return true;
+    Mark mark = look_begin(p);
+    Declarator probe = {};
+    bool ok = parameter_clause(p, &probe, strict, nullptr);
+    look_end(p, mark);
+    return ok;
+}
+
+// At "(" in a declarator: parentheses around a declarator, not a parameter list?
+bool is_grouping(Parser* p, u32 flags) {
+    const PpToken& next = peek(p);
+    switch (next.kind) {
+        case Tok::Star:
+        case Tok::Amp:
+        case Tok::AmpAmp:
+        case Tok::LParen: return true;
+        case Tok::Identifier:
+        case Tok::ColonColon: break;
+        case Tok::LSquare: return peek(p, 2).kind == Tok::LSquare;  // attributes, then presumably a declarator
+        default: return false;
+    }
+    if (next.kind == Tok::Identifier && next.reserved != 0) {
+        switch (kw_of(next)) {
+            case Kw::cdecl_: case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_:
+            case Kw::operator_: return true;
+            default: return false;
+        }
+    }
+    Mark mark = look_begin(p);
+    bump(p);
+    NameInfo n = {};
+    bool grouping = false;
+    if (parse_name(p, &n, kNameDeclarator | kNameNoGuess)) {
+        if (at(p, Tok::ColonColon) && peek(p).kind == Tok::Star) {
+            grouping = true;  // a pointer to member
+        } else if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate || n.kind == NameKind::Dependent) {
+            grouping = false;
+        } else {
+            grouping = !(flags & kDeclaratorAbstract);
+        }
+    }
+    look_end(p, mark);
+    return grouping;
+}
+
+bool parse_pointer_operators(Parser* p, bool* any) {
+    for (;;) {
+        skip_qualifiers(p);
+        Tok k = tk(p);
+        if (k == Tok::Star || k == Tok::Amp || k == Tok::AmpAmp || k == Tok::Caret) {
+            bump(p);
+            *any = true;
+            continue;
+        }
+        if (at_ident(p) || k == Tok::ColonColon) {
+            // A pointer to member: X::*.
+            if (k != Tok::ColonColon && peek(p).kind != Tok::ColonColon && peek(p).kind != Tok::Less) return true;
+            Mark mark = look_begin(p);
+            NameInfo n = {};
+            bool ok = parse_name(p, &n, kNameDeclarator | kNameWantType) && at(p, Tok::ColonColon) && peek(p).kind == Tok::Star;
+            if (!ok) {
+                look_end(p, mark);
+                return true;
+            }
+            bump(p);
+            bump(p);
+            look_keep(p, mark);
+            *any = true;
+            continue;
+        }
+        return true;
+    }
+}
+
+// `first`: what the name's first type operator is: 0 none yet, 1 a parameter list, 2 another.
+bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) {
+    bool pointers = false;
+    if (!parse_pointer_operators(p, &pointers)) return false;
+    bool named_here = false;
+    if (!(flags & (kDeclaratorConversion | kDeclaratorNew))) {
+        if (eat(p, Tok::Ellipsis)) d->is_pack = true;
+        if (at(p, Tok::LParen) && is_grouping(p, flags)) {
+            bump(p);
+            u32 saved = nest_begin(p);
+            bool ok = declarator_level(p, d, flags & ~u32{kDeclaratorMaybeInit}, first, false);
+            nest_end(p, saved);
+            if (!ok || !expect(p, Tok::RParen, "expected ')' in the declarator")) return false;
+        } else if (!(flags & kDeclaratorAbstract) && !d->has_name &&
+                   (at_ident(p) || at(p, Tok::ColonColon) || at_kw(p, Kw::operator_) || at(p, Tok::Tilde))) {
+            NameInfo n = {};
+            if (!parse_name(p, &n, kNameDeclarator | kNameNoGuess)) return false;
+            d->has_name = true;
+            d->name = n.name;
+            d->name_tok = n.name_tok;
+            d->flags = n.flags;
+            d->name_decl = n.decl;
+            d->template_qualifiers = n.template_qualifiers;
+            d->has_template_args = (n.flags & kNameHasTemplateArgs) != 0;
+            d->qualifier_dependent = n.dependent_scope;
+            if ((n.flags & kNameQualified) && n.scope != 0) {
+                // The rest is looked up as if written inside the qualifying scope.
+                d->qualifier_scope = n.scope;
+                d->outer_scope = p->scope;
+                u32 redirect = scope_push(p, ScopeKind::Redirect, 0);
+                Scope* r = &p->scopes.data[redirect];
+                r->parent = n.scope;
+                r->lexical = d->outer_scope;
+                if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
+                d->redirect_scope = redirect;
+            }
+            named_here = true;
+            skip_attributes(p);
+        } else if (flags & kDeclaratorNamed) {
+            return fail(p, "expected a name in the declaration");
+        }
+    }
+    for (;;) {
+        if (at(p, Tok::LParen)) {
+            if (flags & (kDeclaratorConversion | kDeclaratorNew)) break;
+            bool strict = (flags & kDeclaratorStrict) != 0;
+            if ((flags & kDeclaratorMaybeInit) && top && d->has_name && *first == 0 && !looks_like_parameters(p, strict)) break;
+            u32 proto = 0;
+            if (!parameter_clause(p, d, strict, &proto)) return false;
+            if (*first == 0) *first = 1;
+            for (;;) {
+                if (skip_attributes(p)) continue;
+                Kw k = kw(p);
+                if (k == Kw::const_ || k == Kw::volatile_ || k == Kw::restrict_ || k == Kw::unaligned) {
+                    bump(p);
+                } else if (at(p, Tok::Amp) || at(p, Tok::AmpAmp)) {
+                    bump(p);
+                } else if (k == Kw::noexcept_) {
+                    bump(p);
+                    if (at(p, Tok::LParen)) {
+                        bump(p);
+                        u32 saved = nest_begin(p);
+                        u32 saved_scope = p->scope;
+                        p->scope = proto;
+                        bool ok = parse_constant_expression(p);
+                        p->scope = saved_scope;
+                        nest_end(p, saved);
+                        if (!ok || !expect(p, Tok::RParen, "expected ')' after noexcept's condition")) return false;
+                    }
+                } else if (k == Kw::throw_) {
+                    bump(p);
+                    if (at(p, Tok::LParen) && !skip_balanced(p)) return fail(p, "expected ')'");
+                } else if (at(p, Tok::Arrow)) {
+                    bump(p);
+                    u32 saved_scope = p->scope;
+                    p->scope = proto;
+                    // What the return type declares (a function type's parameters) comes before
+                    // the function's own parameters in clang's list.
+                    ChildList own = d->params;
+                    ChildList* saved_orphans = p->orphans;
+                    if (p->tentative == 0) {
+                        d->params = {};
+                        p->orphans = &d->params;
+                    }
+                    bool ok = parse_type_id(p, DeclCtx::TypeOnly);
+                    if (p->tentative == 0) {
+                        p->orphans = saved_orphans;
+                        append_list(p, &d->params, &own);
+                    }
+                    p->scope = saved_scope;
+                    if (!ok) return false;
+                    d->has_trailing_return = true;
+                } else {
+                    break;
+                }
+            }
+        } else if (at(p, Tok::LSquare) && peek(p).kind != Tok::LSquare) {
+            if (flags & kDeclaratorConversion) break;
+            bump(p);
+            u32 saved = nest_begin(p);
+            bool ok = at(p, Tok::RSquare) || parse_assignment_expression(p);
+            nest_end(p, saved);
+            if (!ok || !expect(p, Tok::RSquare, "expected ']' after the array bound")) return false;
+            if (*first == 0) *first = 2;
+        } else if (skip_attributes(p)) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    if (pointers && *first == 0) *first = 2;
+    return true;
+}
+
+bool at_decl_specifier_keyword(Kw k) {
+    switch (k) {
+        case Kw::typedef_: case Kw::static_: case Kw::extern_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
+        case Kw::constexpr_: case Kw::constinit_: case Kw::consteval_: case Kw::inline_: case Kw::friend_: case Kw::mutable_:
+        case Kw::class_: case Kw::struct_: case Kw::union_: case Kw::interface_: case Kw::enum_: case Kw::forceinline:
+        case Kw::virtual_: case Kw::explicit_: case Kw::const_: case Kw::volatile_: case Kw::noreturn_:
+            return true;
+        default: return false;
+    }
+}
+
+u32 declaring_scope(const Parser* p, const Declarator* d) {
+    return scope_for_declaration(p, d->redirect_scope != 0 ? d->outer_scope : p->scope);
+}
+
+// Whether the qualifier written before the name at `name_tok` mentions a template parameter.
+bool qualifier_names_parameter(Parser* p, u32 name_tok) {
+    u32 names[16] = {};
+    if (qualifier_names(p, name_tok, names, 16) == 0) return false;
+    for (u32 t = names[0]; t < name_tok; ++t) {
+        if (!is_ident(p->toks.data[t])) continue;
+        u32 found = lookup_unqualified(p, p->toks.data[t].ident);
+        if (found == 0) continue;
+        DeclKind kind = p->decls.data[found].kind;
+        if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+    }
+    return false;
+}
+
+// Declares what a declarator with its specifiers declares.
+u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
+    if (p->tentative != 0) return 0;
+    if (p->explicit_instantiation != 0 && !ds->is_typedef) {
+        // "template void f<int>(int a);" declares nothing new, not even a.
+        d->params = {};
+        ds->orphans = {};
+        return 0;
+    }
+    DeclKind kind = DeclKind::Var;
+    bool qualified = d->qualifier_scope != 0 || (d->flags & kNameQualified);
+    if (ds->is_typedef) {
+        kind = DeclKind::Typedef;
+    } else if (d->is_function) {
+        kind = DeclKind::Function;
+    } else if (ctx == DeclCtx::Class && !ds->is_static && !qualified) {
+        kind = DeclKind::Field;
+    }
+    u32 name = d->name;
+    u32 guide_for = 0;
+    if (d->flags & kNameIsConstructor) {
+        name = kNameConstructor;
+    } else if (kind == DeclKind::Function && !ds->has_type && name < kNameSpecial && classify(p, d->name_decl) == NameKind::ClassTemplate) {
+        guide_for = name;
+        name = kNameDeductionGuide;
+        // At the first guide, clang makes the class's implicit guides from its latest
+        // declaration that is not a friend, and that declaration's template parameters become
+        // theirs: they are listed without the class's name. (clang does the same at the first
+        // use of the template without arguments, which is not followed here.)
+        u32 guided = 0;
+        bool already = false;
+        for (u32 one = d->name_decl, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
+            const Decl& t = p->decls.data[one];
+            if (t.kind != DeclKind::ClassTemplate) continue;
+            if (t.flags & kDeclGuided) already = true;
+            bool is_friend = t.target != 0 && (p->decls.data[t.target].flags & kDeclFriend);
+            if (guided == 0 && !is_friend) guided = one;
+        }
+        if (guided != 0 && !already) {
+            p->decls.data[guided].flags |= kDeclGuided;
+            u32 guided_class = p->decls.data[guided].target;
+            if (guided_class != 0) p->decls.data[guided_class].flags |= kDeclGuided;
+        }
+    }
+    u32 scope = declaring_scope(p, d);
+    bool enter = !qualified;
+    if (ds->is_friend && d->qualifier_scope != 0 && p->template_depth != 0 && qualifier_names_parameter(p, d->name_tok)) {
+        // "friend void A<T>::f();": which f is not known until T is, and clang lists it as the
+        // befriending class's.
+        enter = false;
+    } else if (d->qualifier_scope != 0) {
+        scope = d->qualifier_scope;
+    } else if (ds->is_friend) {
+        scope = namespace_scope_around(p, scope);
+    }
+    // "A<T>(int);" in A is a constructor like any other.
+    if (d->flags & kNameIsConstructor) d->has_template_args = false;
+    if (d->has_template_args) enter = false;  // a specialization does not hide its template
+    u16 flags = ds->is_friend ? kDeclFriend : 0;
+    if (d->is_pack) flags |= kDeclPack;
+
+    Claim c = claim_heads(p, d->template_qualifiers, d->has_template_args);
+    u32 decl = 0;
+    bool abbreviated = kind == DeclKind::Function && d->auto_params;  // "void f(auto x)"
+    if ((c.is_template || abbreviated) && kind != DeclKind::Typedef) {
+        DeclKind template_kind = kind == DeclKind::Function ? DeclKind::FunctionTemplate : DeclKind::VarTemplate;
+        u32 tmpl = enter ? declare(p, template_kind, name, d->name_tok, scope, flags) : declare_unnamed(p, template_kind, name, d->name_tok, scope, flags);
+        note_template_name(p, name);
+        ParentSave saved = parent_begin(p, tmpl);
+        adopt(p, &c.own, tmpl);
+        decl = declare_unnamed(p, kind, name, d->name_tok, scope, flags | kDeclTemplated);
+        p->decls.data[tmpl].target = guide_for != 0 ? guide_for : decl;
+        parent_end(p, saved);
+        adopt(p, &c.quals, decl);
+    } else {
+        if (c.is_specialization) flags |= kDeclSpecialization;
+        decl = enter ? declare(p, kind, name, d->name_tok, scope, flags) : declare_unnamed(p, kind, name, d->name_tok, scope, flags);
+        adopt(p, &c.quals, decl);
+        adopt(p, &c.own, decl);
+    }
+    claim_set_owner(p, c, decl);
+    adopt(p, &ds->orphans, decl);
+    adopt(p, &d->params, decl);
+    Decl* made = &p->decls.data[decl];
+    // "friend int f<>(int);": for parse_dump_declarations.
+    if (ds->is_friend && d->has_template_args && kind == DeclKind::Function) made->reserved = 2;
+    if (guide_for != 0) made->target = guide_for;
+    if (kind == DeclKind::Typedef) {
+        if (ds->is_dependent) {
+            made->flags |= kDeclDependent;
+            if (d->plain) made->target = ds->type_decl;
+        } else if (d->plain) {
+            made->target = ds->tag_decl != 0 ? ds->tag_decl : ds->type_decl;
+            // "typedef struct { ... } X;": the struct is known by the typedef's name.
+            Decl* tag = &p->decls.data[ds->tag_decl];
+            if (ds->defines_tag && ds->tag_decl != 0 && tag->name == 0 && !(tag->flags & kDeclTypedefName) && name < kNameSpecial) {
+                tag->flags |= kDeclTypedefName;
+                tag->target = name;
+            }
+        }
+    }
+    if (d->proto_scope != 0 && kind == DeclKind::Function) p->scopes.data[d->proto_scope].owner = decl;
+    return decl;
+}
+
+// A class's own name was read and "(" is at `open`: is this a constructor's declarator? It is
+// if parameters follow; "C (name)()" declares a function returning C.
+bool constructor_follows(Parser* p, u32 open) {
+    const PpToken& next = p->toks.data[open + 1];
+    if (next.kind == Tok::RParen || next.kind == Tok::Ellipsis) return true;
+    if (next.kind == Tok::LSquare) return p->toks.data[open + 2].kind == Tok::LSquare;
+    if (next.kind != Tok::Identifier && next.kind != Tok::ColonColon) return false;
+    if (next.kind == Tok::Identifier && next.reserved != 0) {
+        Kw k = kw_of(next);
+        return is_builtin_type(k) || at_decl_specifier_keyword(k) || k == Kw::typename_ || k == Kw::decltype_ || k == Kw::auto_ ||
+               k == Kw::declspec || k == Kw::attribute || k == Kw::this_;
+    }
+    Mark mark = look_begin(p);
+    p->pos = open + 1;
+    NameInfo n = {};
+    bool result = parse_name(p, &n, kNameWantType) &&
+                  (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate || n.kind == NameKind::Dependent || n.kind == NameKind::Concept ||
+                   (n.kind == NameKind::Unknown && is_ident(cur(p))));
+    look_end(p, mark);
+    return result;
+}
+
+bool at_binding(const Parser* p, const DeclSpec* ds) {
+    if (!ds->is_auto) return false;
+    u32 i = (at(p, Tok::Amp) || at(p, Tok::AmpAmp)) ? 1 : 0;
+    return peek(p, i).kind == Tok::LSquare && is_ident(peek(p, i + 1));
+}
+
+bool parse_initializer(Parser* p, u32 decl) {
+    ParentSave saved = parent_begin(p, decl);
+    bool ok = true;
+    if (eat(p, Tok::Equal)) {
+        ok = parse_initializer_clause(p);
+    } else if (at(p, Tok::LBrace)) {
+        ok = parse_braced_init_list(p);
+    } else if (at(p, Tok::LParen)) {
+        bump(p);
+        u32 saved_greater = nest_begin(p);
+        ok = parse_expression_list(p, Tok::RParen);
+        nest_end(p, saved_greater);
+    }
+    parent_end(p, saved);
+    return ok;
+}
+
+// ---- namespaces, using, templates -----------------------------------------------------------
+
+bool parse_namespace(Parser* p) {
+    bool is_inline = eat_kw(p, Kw::inline_);
+    u32 key_tok = p->pos;
+    bump(p);  // namespace
+    skip_attributes(p);
+    if (at_ident(p) && peek(p).kind == Tok::Equal) {
+        u32 name = cur(p).ident;
+        u32 name_tok = p->pos;
+        bump(p);
+        bump(p);
+        NameInfo n = {};
+        if (!parse_name(p, &n, kNameNoGuess)) return false;
+        u32 alias = declare(p, DeclKind::NamespaceAlias, name, name_tok, scope_for_declaration(p, p->scope), 0);
+        if (alias != 0) p->decls.data[alias].target = n.decl;
+        return expect(p, Tok::Semi, "expected ';' after the namespace alias");
+    }
+    u32 outer_scope = p->scope;
+    ParentSave outer_parent = {p->parent, p->orphans};
+    p->orphans = nullptr;
+    for (;;) {
+        u32 name = kNameAnonNamespace;
+        u32 name_tok = key_tok;
+        if (at_ident(p)) {
+            name = cur(p).ident;
+            name_tok = p->pos;
+            bump(p);
+        }
+        u32 scope = scope_for_declaration(p, p->scope);
+        u32 existing = 0;
+        for (u32 d = lookup_local(p, scope, name); d != 0; d = p->decls.data[d].prev_named) {
+            if (p->decls.data[d].kind == DeclKind::Namespace) {
+                existing = d;
+                break;
+            }
+        }
+        if (existing != 0 && (p->decls.data[existing].flags & kDeclInline)) is_inline = true;
+        u32 ns = declare(p, DeclKind::Namespace, name, name_tok, scope, is_inline ? kDeclInline : 0);
+        if (existing != 0) {
+            p->scope = p->decls.data[existing].own_scope;
+        } else {
+            p->scope = scope;
+            u32 made = scope_push(p, ScopeKind::Namespace, ns);
+            if (is_inline || name == kNameAnonNamespace) scope_link(p, scope, made);
+        }
+        p->decls.data[ns].own_scope = p->scope;
+        p->parent = ns;
+        skip_attributes(p);
+        if (!eat(p, Tok::ColonColon)) break;
+        is_inline = eat_kw(p, Kw::inline_);
+    }
+    bool ok = expect(p, Tok::LBrace, "expected '{' after the namespace's name");
+    while (ok && !at(p, Tok::RBrace)) {
+        if (at(p, Tok::Eof)) {
+            ok = fail(p, "expected '}' to end the namespace");
+            break;
+        }
+        ok = parse_declaration(p, DeclCtx::Namespace);
+    }
+    if (ok) bump(p);
+    p->scope = outer_scope;
+    parent_end(p, outer_parent);
+    return ok;
+}
+
+bool parse_using(Parser* p) {
+    u32 using_tok = p->pos;
+    bump(p);  // using
+    u32 scope = scope_for_declaration(p, p->scope);
+    if (eat_kw(p, Kw::namespace_)) {
+        skip_attributes(p);
+        NameInfo n = {};
+        if (!parse_name(p, &n, kNameNoGuess)) return false;
+        declare_unnamed(p, DeclKind::UsingDirective, 0, using_tok, scope, 0);
+        if (n.decl != 0 && p->tentative == 0) {
+            bool dependent = false;
+            scope_link(p, scope, qualifier_scope(p, n.decl, &dependent));
+        }
+        return expect(p, Tok::Semi, "expected ';' after the using directive");
+    }
+    if (at_kw(p, Kw::enum_)) {
+        bump(p);
+        NameInfo n = {};
+        if (!parse_name(p, &n, kNameNoGuess | kNameWantType)) return false;
+        u32 decl = declare_unnamed(p, DeclKind::UsingEnum, n.name, n.name_tok, scope, 0);
+        u32 found = find_tag(p, n.decl, true);
+        if (decl != 0 && found != 0) {
+            p->decls.data[decl].target = found;
+            for (u32 other = lookup_local(p, p->decls.data[found].scope, n.name); other != 0; other = p->decls.data[other].prev_named) {
+                if (p->decls.data[other].kind == DeclKind::Enum && p->decls.data[other].own_scope != 0) {
+                    scope_link(p, scope, p->decls.data[other].own_scope);
+                    break;
+                }
+            }
+        }
+        return expect(p, Tok::Semi, "expected ';' after using enum");
+    }
+    if (at_ident(p)) {
+        // An alias: using X = type; attributes may sit before the "=".
+        u32 i = 1;
+        if (peek(p).kind == Tok::LSquare || kw_of(peek(p)) == Kw::attribute || kw_of(peek(p)) == Kw::declspec) {
+            Mark mark = look_begin(p);
+            bump(p);
+            skip_attributes(p);
+            i = at(p, Tok::Equal) ? p->pos - mark.pos : 0;
+            look_end(p, mark);
+        }
+        if (i != 0 && peek(p, i).kind == Tok::Equal) {
+            u32 name = cur(p).ident;
+            u32 name_tok = p->pos;
+            bump(p);
+            skip_attributes(p);
+            bump(p);  // =
+            Claim c = claim_heads(p, 0, false);
+            DeclSpec ds = {};
+            ds.is_alias_target = true;
+            if (!parse_decl_specifiers(p, &ds, DeclCtx::TypeOnly)) return false;
+            if (!ds.has_type) return fail(p, "expected a type after '='");
+            Declarator d = {};
+            if (!parse_declarator(p, &d, kDeclaratorAbstract)) return false;
+            if (p->tentative == 0) {
+                u32 alias = 0;
+                if (c.is_template) {
+                    u32 tmpl = declare(p, DeclKind::AliasTemplate, name, name_tok, scope, 0);
+                    note_template_name(p, name);
+                    ParentSave saved = parent_begin(p, tmpl);
+                    alias = declare_unnamed(p, DeclKind::Typedef, name, name_tok, scope, kDeclTemplated);
+                    parent_end(p, saved);
+                    adopt(p, &c.own, tmpl);
+                    p->decls.data[tmpl].target = alias;
+                } else {
+                    alias = declare(p, DeclKind::Typedef, name, name_tok, scope, 0);
+                    adopt(p, &c.quals, alias);
+                    adopt(p, &c.own, alias);
+                }
+                claim_set_owner(p, c, alias);
+                adopt(p, &ds.orphans, alias);
+                adopt(p, &d.params, alias);
+                if (ds.is_dependent) {
+                    p->decls.data[alias].flags |= kDeclDependent;
+                    if (d.plain) p->decls.data[alias].target = ds.type_decl;
+                } else if (d.plain) {
+                    p->decls.data[alias].target = ds.tag_decl != 0 ? ds.tag_decl : ds.type_decl;
+                }
+            }
+            return expect(p, Tok::Semi, "expected ';' after the alias");
+        }
+    }
+    for (;;) {
+        bool is_typename = eat_kw(p, Kw::typename_);
+        NameInfo n = {};
+        // What the name's template arguments declare (a function type's parameters) comes
+        // after the using-declaration in clang's list.
+        ChildList late = {};
+        ChildList* saved_orphans = p->orphans;
+        if (p->tentative == 0) p->orphans = &late;
+        bool name_ok = parse_name(p, &n, kNameNoGuess);
+        p->orphans = saved_orphans;
+        if (!name_ok) return false;
+        eat(p, Tok::Ellipsis);
+        // "using Base::Base;" inherits constructors: it names nothing lookup should find.
+        bool constructors = (n.flags & kNameIsConstructor) != 0;
+        if (n.name_tok >= 2 && p->toks.data[n.name_tok - 1].kind == Tok::ColonColon) {
+            const PpToken& before = p->toks.data[n.name_tok - 2];
+            if (is_ident(before) && before.ident == n.name) constructors = true;
+        }
+        u32 class_scope = scope_class(p, p->scope);
+        if (class_scope != 0 && p->decls.data[p->scopes.data[class_scope].owner].name == n.name) constructors = true;
+        u16 flags = is_typename ? kDeclTypename : 0;
+        // Unless the base depends on template parameters, inherited constructors go by the name
+        // of the class that inherits.
+        // Inside a template, a base that is itself a template's class is taken to depend on
+        // the parameters: the parser does not follow which arguments do.
+        bool known_base = p->template_depth == 0;
+        if (!known_base && n.scope != 0 && !n.dependent_scope && n.template_qualifiers == 0) {
+            known_base = true;
+            for (u32 s = n.scope; s > 1 && p->scopes.data[s].kind == ScopeKind::Class; s = p->decls.data[p->scopes.data[s].owner].scope) {
+                if (p->decls.data[p->scopes.data[s].owner].flags & (kDeclTemplated | kDeclSpecialization)) known_base = false;
+            }
+        }
+        u32 heir = constructors && known_base && class_scope != 0 ? p->decls.data[p->scopes.data[class_scope].owner].name : 0;
+        u32 decl = heir != 0        ? declare_unnamed(p, DeclKind::UsingDecl, heir, n.name_tok, scope, flags)
+                   : constructors ? declare_unnamed(p, DeclKind::UsingDecl, n.name, n.name_tok, scope, flags | kDeclInheriting)
+                                  : declare(p, DeclKind::UsingDecl, n.name, n.name_tok, scope, flags);
+        if (decl != 0) p->decls.data[decl].target = n.decl;
+        if (decl != 0 && constructors) p->decls.data[decl].reserved = 1;  // for parse_dump_declarations
+        if (decl != 0 && constructors && heir == 0) {
+            // In a template they go by the name of the class inherited from, whatever alias named
+            // it here: `target` is the class the first name stands for, if it is an alias.
+            u32 names[16] = {};
+            u32 named = 0;
+            bool alias = false;
+            if (qualifier_names(p, n.name_tok, names, 16) != 0) named = lookup_unqualified(p, p->toks.data[names[0]].ident);
+            for (u32 steps = 0; named != 0 && steps < 32; ++steps) {
+                const Decl& one = p->decls.data[named];
+                if (one.kind != DeclKind::Typedef && one.kind != DeclKind::AliasTemplate && one.kind != DeclKind::UsingDecl) break;
+                named = one.target;
+                alias = true;
+            }
+            DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::Var;
+            p->decls.data[decl].target = alias && (kind == DeclKind::Class || kind == DeclKind::ClassTemplate) ? named : 0;
+        }
+        give(p, &late);
+        if (!eat(p, Tok::Comma)) break;
+    }
+    return expect(p, Tok::Semi, "expected ';' after the using declaration");
+}
+
+bool parse_template_declaration(Parser* p, DeclCtx ctx) {
+    bump(p);  // template
+    if (!at(p, Tok::Less)) {
+        // An explicit instantiation.
+        ++p->explicit_instantiation;
+        bool ok = parse_declaration(p, ctx);
+        --p->explicit_instantiation;
+        return ok;
+    }
+    u32 saved_scope = p->scope;
+    u32 saved_first = p->head_first;
+    u32 saved_count = p->head_count;
+    TemplateHead head = {};
+    if (!parse_template_parameter_list(p, &head)) return false;
+    if (head.scope != 0) p->scope = head.scope;
+    u32 index = p->head_first + p->head_count;
+    p->heads.truncate(min_of(p->heads.count, index));
+    while (p->heads.count < index) {
+        TemplateHead none = {};
+        p->heads.push(none);
+    }
+    p->heads.push(head);
+    ++p->head_count;
+    ++p->template_depth;
+    bool ok = true;
+    if (at_kw(p, Kw::requires_)) {
+        // What the clause declares (a requires-expression's parameters) follows the template's
+        // parameters, inside the template.
+        ChildList* saved_orphans = p->orphans;
+        if (p->tentative == 0) p->orphans = &p->heads.data[index].params;
+        ok = parse_requires_clause(p);
+        p->orphans = saved_orphans;
+    }
+    if (ok && at_kw(p, Kw::concept_)) {
+        bump(p);
+        if (!at_ident(p)) {
+            ok = fail(p, "expected the concept's name");
+        } else {
+            u32 name = cur(p).ident;
+            u32 name_tok = p->pos;
+            bump(p);
+            skip_attributes(p);
+            Claim c = claim_heads(p, 0, false);
+            u32 concept_decl = declare(p, DeclKind::Concept, name, name_tok, scope_for_declaration(p, saved_scope), 0);
+            note_template_name(p, name);
+            adopt(p, &c.own, concept_decl);
+            claim_set_owner(p, c, concept_decl);
+            ParentSave saved = parent_begin(p, concept_decl);
+            ok = expect(p, Tok::Equal, "expected '=' after the concept's name") && parse_assignment_expression(p) &&
+                 expect(p, Tok::Semi, "expected ';' after the concept");
+            parent_end(p, saved);
+        }
+    } else if (ok) {
+        ok = parse_declaration(p, ctx);
+    }
+    --p->template_depth;
+    // Parameters nothing claimed still belong in the tree.
+    if (p->tentative == 0 && index < p->heads.count) give(p, &p->heads.data[index].params);
+    p->scope = saved_scope;
+    p->head_first = saved_first;
+    p->head_count = saved_count;
+    return ok;
+}
+
+}  // namespace
+
+// ---- the public pieces ----------------------------------------------------------------------
+
+bool parse_declarator(Parser* p, Declarator* d, u32 flags) {
+    u8 first = 0;
+    if (!declarator_level(p, d, flags, &first, true)) {
+        declarator_leave(p, d);
+        return false;
+    }
+    d->plain = first == 0;
+    d->is_function = first == 1 && d->has_name;
+    return true;
+}
+
+void declarator_leave(Parser* p, Declarator* d) {
+    if (d->redirect_scope != 0) {
+        p->scope = d->outer_scope;
+        d->redirect_scope = 0;
+    }
+}
+
+bool parse_parameter_clause(Parser* p, Declarator* d, bool type_only) { return parameter_clause(p, d, !type_only, nullptr); }
+
+bool parse_type_id(Parser* p, DeclCtx ctx) {
+    DeclSpec ds = {};
+    if (!parse_decl_specifiers(p, &ds, ctx)) return false;
+    if (!ds.has_type) return fail(p, "expected a type");
+    Declarator d = {};
+    bool ok = parse_declarator(p, &d, kDeclaratorAbstract);
+    give(p, &ds.orphans);
+    give(p, &d.params);
+    return ok;
+}
+
+bool peek_type_id(Parser* p, DeclCtx ctx, Tok closer) {
+    Mark mark = look_begin(p);
+    bool ok = parse_type_id(p, ctx) && at(p, closer);
+    look_end(p, mark);
+    return ok;
+}
+
+bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
+    ds->first_tok = p->pos;
+    ParentSave outer = {p->parent, p->orphans};
+    if (p->tentative == 0) p->orphans = &ds->orphans;
+    bool ok = true;
+    u32 name_mode = kNameNoGuess;
+    switch (ctx) {
+        case DeclCtx::Namespace:
+        case DeclCtx::Class:
+        case DeclCtx::Param:
+        case DeclCtx::TypeOnly:
+        case DeclCtx::Conversion: name_mode = kNameWantType; break;
+        default: break;
+    }
+    for (;;) {
+        if (skip_attributes(p)) continue;
+        const PpToken& t = cur(p);
+        if (t.kind != Tok::ColonColon && t.kind != Tok::Identifier) break;
+        if (t.kind == Tok::Identifier && t.reserved != 0) {
+            Kw k = kw_of(t);
+            bool done = false;
+            switch (k) {
+                case Kw::typedef_: ds->is_typedef = true; bump(p); continue;
+                case Kw::friend_: ds->is_friend = true; bump(p); continue;
+                case Kw::static_: ds->is_static = true; bump(p); continue;
+                case Kw::extern_:
+                    if (peek(p).kind == Tok::StringLiteral) {
+                        done = true;
+                        break;
+                    }
+                    ds->is_extern = true;
+                    bump(p);
+                    continue;
+                case Kw::constexpr_: ds->is_constexpr = true; bump(p); continue;
+                case Kw::inline_: case Kw::virtual_: case Kw::consteval_: case Kw::constinit_: case Kw::mutable_:
+                case Kw::register_: case Kw::thread_local_: case Kw::thread: case Kw::forceinline: case Kw::noreturn_:
+                case Kw::extension: case Kw::const_: case Kw::volatile_: case Kw::restrict_: case Kw::unaligned:
+                case Kw::w64: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr:
+                    bump(p);
+                    continue;
+                case Kw::explicit_:
+                    bump(p);
+                    if (at(p, Tok::LParen) && !skip_balanced(p)) ok = fail(p, "expected ')'");
+                    if (!ok) break;
+                    continue;
+                case Kw::auto_:
+                case Kw::auto_type:
+                    if (ds->has_type) {
+                        done = true;
+                        break;
+                    }
+                    ds->has_type = true;
+                    ds->is_auto = true;
+                    ds->is_dependent = true;
+                    bump(p);
+                    continue;
+                case Kw::decltype_: {
+                    if (ds->has_type) {
+                        done = true;
+                        break;
+                    }
+                    if (!(name_mode & kNameWantType)) {
+                        // decltype(x)::name is a value here unless typename says otherwise.
+                        Mark mark = look_begin(p);
+                        bump(p);
+                        bool member = at(p, Tok::LParen) && skip_balanced(p) && at(p, Tok::ColonColon);
+                        look_end(p, mark);
+                        if (member) {
+                            done = true;
+                            break;
+                        }
+                    }
+                    bump(p);
+                    if (!expect(p, Tok::LParen, "expected '(' after decltype")) {
+                        ok = false;
+                        break;
+                    }
+                    u32 saved = nest_begin(p);
+                    if (at_kw(p, Kw::auto_)) {
+                        bump(p);
+                        ds->is_auto = true;
+                    } else {
+                        ok = parse_expression(p);
+                    }
+                    nest_end(p, saved);
+                    ok = ok && expect(p, Tok::RParen, "expected ')' after decltype's operand");
+                    if (!ok) break;
+                    if (at(p, Tok::ColonColon)) {
+                        bump(p);
+                        NameInfo n = {};
+                        ok = parse_name(p, &n, kNameAfterDependent | kNameWantType);
+                        if (!ok) break;
+                    }
+                    ds->has_type = true;
+                    ds->is_dependent = true;
+                    continue;
+                }
+                case Kw::typeof_:
+                case Kw::underlying_type:
+                case Kw::atomic_:
+                    if (ds->has_type) {
+                        done = true;
+                        break;
+                    }
+                    bump(p);
+                    if (!at(p, Tok::LParen) || !skip_balanced(p)) {
+                        ok = fail(p, "expected '('");
+                        break;
+                    }
+                    ds->has_type = true;
+                    ds->is_dependent = true;
+                    continue;
+                case Kw::class_:
+                case Kw::struct_:
+                case Kw::union_:
+                case Kw::interface_:
+                    if (ds->has_type) {
+                        done = true;
+                        break;
+                    }
+                    ok = parse_class_specifier(p, ds, outer, ctx == DeclCtx::Namespace || ctx == DeclCtx::Class || ctx == DeclCtx::Block,
+                                               ctx == DeclCtx::Block || ds->is_alias_target);
+                    if (!ok) break;
+                    continue;
+                case Kw::enum_:
+                    if (ds->has_type) {
+                        done = true;
+                        break;
+                    }
+                    ok = parse_enum_specifier(p, ds, outer);
+                    if (!ok) break;
+                    continue;
+                case Kw::typename_: {
+                    if (ds->has_type) {
+                        done = true;
+                        break;
+                    }
+                    bump(p);
+                    NameInfo n = {};
+                    ok = parse_name(p, &n, kNameWantType);
+                    if (!ok) break;
+                    ds->has_type = true;
+                    if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) {
+                        ds->type_decl = n.decl;
+                    } else {
+                        ds->is_dependent = true;
+                    }
+                    continue;
+                }
+                case Kw::super: break;  // a name
+                default:
+                    if (is_builtin_type(k)) {
+                        ds->has_type = true;
+                        bump(p);
+                        continue;
+                    }
+                    done = true;
+                    break;
+            }
+            if (!ok || done) break;
+        }
+        // A name: the type, if there is none yet and it names one.
+        if (ds->has_type) break;
+        NameInfo n = {};
+        u32 end = 0;
+        if (!peek_name(p, &n, name_mode, &end)) break;
+        const PpToken& after = p->toks.data[end];
+        bool is_type = false;
+        bool guessed = false;
+        // A constructor's name is its declarator, not a type.
+        if ((n.flags & kNameIsConstructor) && after.kind == Tok::LParen && !ds->is_typedef &&
+            ((n.flags & kNameQualified) ? (ctx == DeclCtx::Class || ctx == DeclCtx::Namespace)
+                                        : (ctx == DeclCtx::Class && constructor_follows(p, end)))) {
+            break;
+        }
+        switch (n.kind) {
+            case NameKind::Type: is_type = true; break;
+            case NameKind::ClassTemplate:
+                // A deduction guide's name is its declarator.
+                is_type = !(after.kind == Tok::LParen && (ctx == DeclCtx::Namespace || ctx == DeclCtx::Class));
+                break;
+            case NameKind::Concept:
+                if (kw_of(after) == Kw::auto_ || kw_of(after) == Kw::decltype_) {
+                    // A constrained placeholder: "Concept auto".
+                    if (!parse_name(p, &n, name_mode)) ok = false;
+                    if (ok) continue;
+                }
+                break;
+            case NameKind::Dependent:
+                if (name_mode & kNameWantType) {
+                    is_type = true;
+                    // A dependent name that is called is a constructor-like declarator only
+                    // in a class; elsewhere what follows decides nothing more.
+                } else if (is_ident(after)) {
+                    is_type = true;
+                    guessed = true;
+                }
+                break;
+            case NameKind::Unknown:
+                if (is_ident(after) || kw_of(after) == Kw::operator_) {
+                    is_type = true;
+                    guessed = true;
+                } else if (ctx == DeclCtx::Param && (after.kind == Tok::Star || after.kind == Tok::Amp || after.kind == Tok::AmpAmp ||
+                                                     after.kind == Tok::Comma || after.kind == Tok::RParen || after.kind == Tok::Ellipsis)) {
+                    is_type = true;
+                    guessed = true;
+                }
+                break;
+            default: break;
+        }
+        if (!ok || !is_type) break;
+        if (!parse_name(p, &n, name_mode)) {
+            ok = false;
+            break;
+        }
+        if (guessed && p->tentative == 0) {
+            ++p->stats.guessed_types;
+            if (p->guesses.count < 64) p->guesses.push(ds->has_type ? p->pos : n.name_tok);
+        }
+        ds->has_type = true;
+        if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) {
+            ds->type_decl = n.decl;
+            if (n.dependent_scope) ds->is_dependent = true;
+        } else {
+            ds->is_dependent = true;
+        }
+    }
+    p->parent = outer.parent;
+    p->orphans = outer.orphans;
+    return ok;
+}
+
+bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
+    if (!expect(p, Tok::Less, "expected '<' after template")) return false;
+    if (at_greater(p)) {
+        head->empty = 1;
+        return close_angle(p);
+    }
+    u32 outer_scope = p->scope;
+    head->scope = scope_push(p, ScopeKind::TemplateParams, 0);
+    ParentSave saved = {p->parent, p->orphans};
+    if (p->tentative == 0) p->orphans = &head->params;
+    u32 saved_greater = p->no_greater;
+    p->no_greater = 1;
+    bool ok = true;
+    for (;;) {
+        skip_attributes(p);
+        if (at_kw(p, Kw::template_)) {
+            u32 first_tok = p->pos;
+            bump(p);
+            TemplateHead inner = {};
+            ok = parse_template_parameter_list(p, &inner);
+            if (!ok) break;
+            if (at_kw(p, Kw::requires_)) ok = parse_requires_clause(p);
+            if (!ok) break;
+            if (!eat_kw(p, Kw::class_) && !eat_kw(p, Kw::typename_)) {
+                ok = fail(p, "expected class or typename after a template template parameter's list");
+                break;
+            }
+            bool pack = eat(p, Tok::Ellipsis);
+            u32 name = 0;
+            u32 name_tok = first_tok;
+            if (at_ident(p)) {
+                name = cur(p).ident;
+                name_tok = p->pos;
+                bump(p);
+            }
+            u32 decl = declare(p, DeclKind::TemplateTemplateParam, name, name_tok, head->scope, pack ? kDeclPack : 0);
+            adopt(p, &inner.params, decl);
+            if (inner.scope != 0 && decl != 0) p->scopes.data[inner.scope].owner = decl;
+            if (eat(p, Tok::Equal)) {
+                NameInfo n = {};
+                ok = parse_name(p, &n, kNameWantType);
+                if (!ok) break;
+            }
+        } else {
+            bool type_param = false;
+            bool constrained = false;
+            if (at_kw(p, Kw::class_) || at_kw(p, Kw::typename_)) {
+                u32 i = 1;
+                if (peek(p, i).kind == Tok::Ellipsis) ++i;
+                if (is_ident(peek(p, i))) ++i;
+                Tok k = peek(p, i).kind;
+                type_param = k == Tok::Comma || k == Tok::Greater || k == Tok::GreaterGreater || k == Tok::Equal ||
+                             k == Tok::GreaterEqual || k == Tok::GreaterGreaterEqual;
+            } else if (at_ident(p) || at(p, Tok::ColonColon)) {
+                NameInfo n = {};
+                u32 end = 0;
+                if (peek_name(p, &n, kNameNoGuess, &end) && n.kind == NameKind::Concept) {
+                    Kw after = kw_of(p->toks.data[end]);
+                    constrained = after != Kw::auto_ && after != Kw::decltype_;
+                }
+            }
+            if (type_param || constrained) {
+                u32 first_tok = p->pos;
+                if (constrained) {
+                    NameInfo n = {};
+                    ok = parse_name(p, &n, kNameNoGuess);
+                    if (!ok) break;
+                } else {
+                    bump(p);
+                }
+                bool pack = eat(p, Tok::Ellipsis);
+                u32 name = 0;
+                u32 name_tok = first_tok;
+                if (at_ident(p)) {
+                    name = cur(p).ident;
+                    name_tok = p->pos;
+                    bump(p);
+                }
+                u32 decl = declare(p, DeclKind::TemplateTypeParam, name, name_tok, head->scope, pack ? kDeclPack : 0);
+                if (eat(p, Tok::Equal)) {
+                    ParentSave inner = parent_begin(p, decl);
+                    ok = parse_type_id(p, DeclCtx::TypeOnly);
+                    parent_end(p, inner);
+                    if (!ok) break;
+                }
+            } else {
+                DeclSpec ds = {};
+                ok = parse_decl_specifiers(p, &ds, DeclCtx::TemplateParam);
+                if (ok && !ds.has_type) ok = fail(p, "expected a template parameter");
+                if (!ok) break;
+                Declarator d = {};
+                ok = parse_declarator(p, &d, 0);
+                if (!ok) break;
+                u32 decl = declare(p, DeclKind::TemplateValueParam, d.has_name ? d.name : 0, d.has_name ? d.name_tok : ds.first_tok,
+                                   head->scope, d.is_pack ? kDeclPack : 0);
+                adopt(p, &ds.orphans, decl);
+                adopt(p, &d.params, decl);
+                if (eat(p, Tok::Equal)) {
+                    ParentSave inner = parent_begin(p, decl);
+                    ok = at(p, Tok::LBrace) ? parse_braced_init_list(p) : parse_constant_expression(p);
+                    parent_end(p, inner);
+                    if (!ok) break;
+                }
+            }
+        }
+        if (!eat(p, Tok::Comma)) break;
+    }
+    p->no_greater = saved_greater;
+    parent_end(p, saved);
+    p->scope = outer_scope;
+    return ok && close_angle(p);
+}
+
+bool run_deferred(Parser* p, u32 from) {
+    u32 saved_pos = p->pos;
+    u32 saved_scope = p->scope;
+    u32 saved_first = p->head_first;
+    u32 saved_count = p->head_count;
+    u32 saved_greater = p->no_greater;
+    ParentSave saved_parent = {p->parent, p->orphans};
+    p->head_first += p->head_count;
+    p->head_count = 0;
+    p->no_greater = 0;
+    p->orphans = nullptr;
+    bool ok = true;
+    for (u32 i = from; ok && i < p->deferred.count; ++i) {
+        DeferredParse later = p->deferred.data[i];
+        p->pos = later.tok;
+        p->scope = later.scope;
+        p->parent = later.parent;
+        ok = parse_function_body(p);
+        ++p->stats.deferred_bodies;
+    }
+    p->deferred.truncate(from);
+    if (ok) p->pos = saved_pos;
+    p->scope = saved_scope;
+    p->head_first = saved_first;
+    p->head_count = saved_count;
+    p->no_greater = saved_greater;
+    parent_end(p, saved_parent);
+    return ok;
+}
+
+bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
+    DeclSpec ds = {};
+    if (!parse_decl_specifiers(p, &ds, ctx)) return false;
+    if (at(p, Tok::Semi) && end != kEndCondition) {
+        // Only a type: "struct S { ... };", "friend class X;".
+        give(p, &ds.orphans);
+        if (!ds.has_type && p->pos == ds.first_tok) return fail(p, "expected a declaration");
+        bump(p);
+        return true;
+    }
+    for (;;) {
+        if (at_binding(p, &ds)) {
+            if (!at(p, Tok::LSquare)) bump(p);
+            u32 open_tok = p->pos;
+            bump(p);
+            u32 scope = scope_for_declaration(p, p->scope);
+            u32 whole = declare_unnamed(p, DeclKind::Decomposition, 0, open_tok, scope, 0);
+            adopt(p, &ds.orphans, whole);
+            while (at_ident(p)) {
+                declare(p, DeclKind::Binding, cur(p).ident, p->pos, scope, 0);
+                bump(p);
+                skip_attributes(p);
+                if (!eat(p, Tok::Comma)) break;
+            }
+            if (!expect(p, Tok::RSquare, "expected ']' after the structured binding's names")) return false;
+            if (end == kEndFor && at(p, Tok::Colon)) {
+                *range = true;
+                return true;
+            }
+            if (!parse_initializer(p, whole)) return false;
+        } else if (ctx == DeclCtx::Class && at(p, Tok::Colon)) {
+            // An unnamed bit-field.
+            u32 field = declare_unnamed(p, DeclKind::Field, 0, p->pos, scope_for_declaration(p, p->scope), 0);
+            adopt(p, &ds.orphans, field);
+            bump(p);
+            if (!parse_constant_expression(p)) return false;
+        } else {
+            Declarator d = {};
+            u32 flags = kDeclaratorNamed;
+            if (ctx != DeclCtx::Class && !ds.is_typedef && ds.has_type) {
+                flags |= kDeclaratorMaybeInit;
+                if (ctx != DeclCtx::Namespace) flags |= kDeclaratorStrict;
+            }
+            if (!parse_declarator(p, &d, flags)) return false;
+            if (d.qualifier_scope != 0 || (d.flags & kNameQualified)) {
+                // A qualified name: dependent names in the parameters were types after all.
+                // (The check above was made before the name was known to be qualified only
+                // for block scope, where it cannot be.)
+            }
+            if (!ds.has_type && !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.is_function) {
+                declarator_leave(p, &d);
+                return fail(p, "expected a type");
+            }
+            u32 decl = declare_entity(p, &ds, &d, ctx);
+            bool ok = true;
+            if (d.is_function && !ds.is_typedef) {
+                for (;;) {
+                    if (skip_attributes(p)) continue;
+                    if (at_word(p, kWord_override_) || at_word(p, kWord_final_) || at_word(p, kWord_sealed) || at_word(p, kWord_abstract)) {
+                        bump(p);
+                    } else if (at_kw(p, Kw::requires_)) {
+                        u32 saved_scope = p->scope;
+                        ParentSave saved_parent = parent_begin(p, decl);
+                        if (d.proto_scope != 0) p->scope = d.proto_scope;
+                        ok = parse_requires_clause(p);
+                        p->scope = saved_scope;
+                        parent_end(p, saved_parent);
+                        if (!ok) break;
+                    } else if (at_kw(p, Kw::asm_)) {
+                        bump(p);
+                        if (!at(p, Tok::LParen) || !skip_balanced(p)) ok = fail(p, "expected '(' after asm");
+                        if (!ok) break;
+                    } else {
+                        break;
+                    }
+                }
+                if (ok && at(p, Tok::Equal) && (peek(p).kind == Tok::Number || kw_of(peek(p)) == Kw::default_ || kw_of(peek(p)) == Kw::delete_)) {
+                    bump(p);
+                    bump(p);
+                    if (at(p, Tok::LParen) && !skip_balanced(p)) ok = fail(p, "expected ')'");
+                } else if (ok && (at(p, Tok::LBrace) || at(p, Tok::Colon) || at_kw(p, Kw::try_))) {
+                    ok = function_definition(p, &d, decl, ctx);
+                    declarator_leave(p, &d);
+                    return ok;
+                }
+            } else {
+                if (ctx == DeclCtx::Class && at(p, Tok::Colon)) {
+                    bump(p);
+                    ok = parse_constant_expression(p);
+                }
+                if (ok) {
+                    skip_attributes(p);
+                    if (at_kw(p, Kw::asm_)) {
+                        bump(p);
+                        if (!at(p, Tok::LParen) || !skip_balanced(p)) ok = fail(p, "expected '(' after asm");
+                        skip_attributes(p);
+                    }
+                }
+                if (ok && end == kEndFor && at(p, Tok::Colon)) {
+                    declarator_leave(p, &d);
+                    *range = true;
+                    return true;
+                }
+                if (ok && !ds.is_typedef) ok = parse_initializer(p, decl);
+            }
+            declarator_leave(p, &d);
+            if (!ok) return false;
+        }
+        if (!eat(p, Tok::Comma)) break;
+    }
+    give(p, &ds.orphans);
+    if (end == kEndCondition) return true;
+    return expect(p, Tok::Semi, "expected ';' after the declaration");
+}
+
+bool parse_declaration(Parser* p, DeclCtx ctx) {
+    const PpToken& t = cur(p);
+    if (t.kind == Tok::Semi) {
+        bump(p);
+        return true;
+    }
+    if (t.kind == Tok::Identifier && t.reserved != 0) {
+        switch (kw_of(t)) {
+            case Kw::template_: return parse_template_declaration(p, ctx);
+            case Kw::export_:
+                bump(p);
+                return parse_declaration(p, ctx);
+            case Kw::namespace_: return parse_namespace(p);
+            case Kw::inline_:
+                if (kw_of(peek(p)) == Kw::namespace_) return parse_namespace(p);
+                break;
+            case Kw::using_: return parse_using(p);
+            case Kw::static_assert_: {
+                bump(p);
+                if (!expect(p, Tok::LParen, "expected '(' after static_assert")) return false;
+                u32 saved = nest_begin(p);
+                bool ok = parse_expression_list(p, Tok::RParen);
+                nest_end(p, saved);
+                return ok && expect(p, Tok::Semi, "expected ';' after static_assert");
+            }
+            case Kw::extern_:
+                if (peek(p).kind == Tok::StringLiteral) {
+                    bump(p);
+                    bump(p);
+                    if (!eat(p, Tok::LBrace)) return parse_declaration(p, ctx);
+                    while (!at(p, Tok::RBrace)) {
+                        if (at(p, Tok::Eof)) return fail(p, "expected '}' to end the linkage specification");
+                        if (!parse_declaration(p, ctx)) return false;
+                    }
+                    bump(p);
+                    return true;
+                }
+                if (kw_of(peek(p)) == Kw::template_) {
+                    bump(p);
+                    return parse_template_declaration(p, ctx);
+                }
+                break;
+            case Kw::asm_:
+                bump(p);
+                if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '(' after asm");
+                return expect(p, Tok::Semi, "expected ';' after asm");
+            case Kw::extension:
+                bump(p);
+                return parse_declaration(p, ctx);
+            case Kw::public_:
+            case Kw::private_:
+            case Kw::protected_:
+                if (ctx == DeclCtx::Class) {
+                    bump(p);
+                    skip_attributes(p);
+                    return expect(p, Tok::Colon, "expected ':' after the access specifier");
+                }
+                break;
+            case Kw::if_exists:
+            case Kw::if_not_exists:
+                // Which of the two holds needs the lookup semantic analysis will have; step over.
+                bump(p);
+                if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '('");
+                if (!at(p, Tok::LBrace) || !skip_balanced(p)) return fail(p, "expected '{'");
+                return true;
+            default: break;
+        }
+    }
+    return parse_simple_declaration(p, ctx, kEndSemi, nullptr);
+}
+
+bool starts_declaration(Parser* p) {
+    const PpToken& t = cur(p);
+    if (t.kind == Tok::LSquare && peek(p).kind == Tok::LSquare) {
+        Mark mark = look_begin(p);
+        skip_attributes(p);
+        bool result = starts_declaration(p);
+        look_end(p, mark);
+        return result;
+    }
+    if (t.kind != Tok::ColonColon && t.kind != Tok::Identifier) return false;
+    if (t.kind == Tok::Identifier && t.reserved != 0) {
+        Kw k = kw_of(t);
+        if (at_decl_specifier_keyword(k)) return true;
+        switch (k) {
+            case Kw::using_: case Kw::namespace_: case Kw::static_assert_: case Kw::template_: case Kw::declspec:
+            case Kw::attribute: case Kw::alignas_: case Kw::auto_type:
+                return true;
+            case Kw::auto_: return peek(p).kind != Tok::LParen && peek(p).kind != Tok::LBrace;
+            case Kw::decltype_:
+            case Kw::typename_:
+            case Kw::typeof_:
+            case Kw::underlying_type:
+            case Kw::super: break;
+            default:
+                if (!is_builtin_type(k)) return false;
+                break;
+        }
+    }
+    Mark mark = look_begin(p);
+    DeclSpec ds = {};
+    bool result = false;
+    if (parse_decl_specifiers(p, &ds, DeclCtx::Block) && ds.has_type) {
+        Tok k = tk(p);
+        if (at_ident(p) || k == Tok::Star || k == Tok::Amp || k == Tok::AmpAmp || k == Tok::Semi || at_kw(p, Kw::operator_)) {
+            result = true;
+        } else if (is_qualifier(kw(p)) || k == Tok::Ellipsis) {
+            result = true;
+        } else if (k == Tok::LSquare) {
+            result = ds.is_auto;
+        } else if (k == Tok::LParen || k == Tok::ColonColon) {
+            Declarator d = {};
+            if (parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name) {
+                // "T(a)(1);" declares a, with (1) its initializer.
+                Tok after = tk(p);
+                result = after == Tok::Semi || after == Tok::Equal || after == Tok::Comma || after == Tok::LBrace || after == Tok::Colon ||
+                         after == Tok::LParen;
+            }
+            declarator_leave(p, &d);
+        }
+    }
+    look_end(p, mark);
+    return result;
+}
+
+bool parse_condition_declaration(Parser* p) { return parse_simple_declaration(p, DeclCtx::Condition, kEndCondition, nullptr); }
+
+bool parse_translation_unit(Parser* p, Pp* pp) {
+    pp_run(pp);
+    parser_begin(p, pp);
+    return parse_translation_unit_tokens(p);
+}
+
+bool parse_translation_unit_tokens(Parser* p) {
+    while (!at(p, Tok::Eof)) {
+        if (!parse_declaration(p, DeclCtx::Namespace)) break;
+    }
+    if (at(p, Tok::Eof) && p->error_count == 0) return true;
+    if (p->error_count == 0) fail(p, "the declaration could not be parsed");
+    return false;
+}
+
+}  // namespace uc

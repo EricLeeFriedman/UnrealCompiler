@@ -1,0 +1,603 @@
+// The parser's foundations: keywords, the token array, scopes, declarations and name lookup.
+#include <cstring>
+
+#include "parse/parse_internal.h"
+
+namespace uc {
+
+// ---- keywords -------------------------------------------------------------------------------
+
+namespace {
+
+struct Spelling {
+    const char* text;
+    Kw kw;
+};
+
+#define UC_KW_SPELLING(name, spelling) {spelling, Kw::name},
+#define UC_KW_ALIAS(spelling, name) {spelling, Kw::name},
+#define UC_KW_TRAIT(spelling) {spelling, Kw::type_trait},
+const Spelling kSpellings[] = {UC_KEYWORDS(UC_KW_SPELLING) UC_KEYWORD_ALIASES(UC_KW_ALIAS) UC_TYPE_TRAITS(UC_KW_TRAIT)};
+#undef UC_KW_SPELLING
+#undef UC_KW_ALIAS
+#undef UC_KW_TRAIT
+
+#define UC_WORD_SPELLING(name, spelling) spelling,
+const char* const kWordSpellings[] = {UC_CONTEXT_WORDS(UC_WORD_SPELLING)};
+#undef UC_WORD_SPELLING
+
+struct AltToken {
+    const char* text;
+    Tok kind;
+};
+const AltToken kAltTokens[] = {
+    {"and", Tok::AmpAmp},      {"or", Tok::PipePipe},      {"not", Tok::Exclaim},        {"bitand", Tok::Amp},
+    {"bitor", Tok::Pipe},      {"xor", Tok::Caret},        {"compl", Tok::Tilde},        {"not_eq", Tok::ExclaimEqual},
+    {"and_eq", Tok::AmpEqual}, {"or_eq", Tok::PipeEqual},  {"xor_eq", Tok::CaretEqual},
+};
+
+}  // namespace
+
+void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
+    *table = {};
+    StringTable* idents = &session->idents;
+    for (const Spelling& s : kSpellings) strtab_intern(idents, str_from_cstr(s.text));
+    for (const AltToken& a : kAltTokens) strtab_intern(idents, str_from_cstr(a.text));
+    for (u32 i = 0; i < kWordCount; ++i) table->words[i] = strtab_intern(idents, str_from_cstr(kWordSpellings[i])).value;
+    table->limit = strtab_count(idents) + 1;
+    table->kw_of = push_array_zero<u8>(arena, table->limit);
+    table->tok_of = push_array_zero<u8>(arena, table->limit);
+    for (const Spelling& s : kSpellings) {
+        table->kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = static_cast<u8>(s.kw);
+    }
+    for (const AltToken& a : kAltTokens) {
+        table->tok_of[strtab_intern(idents, str_from_cstr(a.text)).value] = static_cast<u8>(a.kind);
+    }
+}
+
+// ---- set up ---------------------------------------------------------------------------------
+
+bool parser_init(Parser* p, const KeywordTable* keywords) {
+    if (!arena_init(&p->arena, {.reserve_size = gigabytes(8), .name = "parser"}) ||
+        !arena_init(&p->tok_arena, {.reserve_size = gigabytes(8), .name = "parser tokens"}) ||
+        !arena_init(&p->decl_arena, {.reserve_size = gigabytes(8), .name = "parser declarations"}) ||
+        !arena_init(&p->scope_arena, {.reserve_size = gigabytes(4), .name = "parser scopes"})) {
+        parser_destroy(p);
+        return false;
+    }
+    p->keywords = keywords;
+    return true;
+}
+
+void parser_begin(Parser* p, Pp* pp) {
+    const KeywordTable* keywords = p->keywords;
+    Arena arena = p->arena;
+    Arena tok_arena = p->tok_arena;
+    Arena decl_arena = p->decl_arena;
+    Arena scope_arena = p->scope_arena;
+    *p = {};
+    p->keywords = keywords;
+    p->arena = arena;
+    p->tok_arena = tok_arena;
+    p->decl_arena = decl_arena;
+    p->scope_arena = scope_arena;
+    arena_reset(&p->arena);
+    arena_reset(&p->tok_arena);
+    arena_reset(&p->decl_arena);
+    arena_reset(&p->scope_arena);
+    p->pp = pp;
+
+    // The tokens, without pragmas, with keywords marked and alternative tokens made operators.
+    p->toks.init(&p->tok_arena, pp->out.count + 1);
+    bool in_pragma = false;
+    for (const PpToken& token : pp->out) {
+        if (token.kind == Tok::PragmaBegin) in_pragma = true;
+        if (in_pragma) {
+            if (token.kind == Tok::PragmaEnd) in_pragma = false;
+            continue;
+        }
+        PpToken t = token;
+        t.reserved = 0;
+        if (t.kind == Tok::Identifier && t.ident < keywords->limit) {
+            if (u8 alt = keywords->tok_of[t.ident]) {
+                t.kind = static_cast<Tok>(alt);
+            } else {
+                t.reserved = keywords->kw_of[t.ident];
+            }
+        }
+        p->toks.push(t);
+    }
+    PpToken eof = {};
+    eof.kind = Tok::Eof;
+    if (p->toks.count != 0) eof.loc = p->toks.last().loc;
+    p->toks.push(eof);
+    p->stats.tokens = p->toks.count - 1;
+
+    p->decls.init(&p->decl_arena);
+    p->scopes.init(&p->scope_arena);
+    p->links.init(&p->arena);
+    p->names.init(&p->arena, 1 << 16);
+    p->template_names.init(&p->arena, 1 << 12);
+    p->deferred.init(&p->arena);
+    p->heads.init(&p->arena);
+    p->split_log.init(&p->arena);
+    p->diags.init(&p->arena);
+    p->guesses.init(&p->arena);
+    Decl none = {};
+    p->decls.push(none);
+    Scope no_scope = {};
+    p->scopes.push(no_scope);
+    ScopeLink no_link = {};
+    p->links.push(no_link);
+
+    Decl unit = {};
+    unit.kind = DeclKind::Namespace;
+    unit.flags = kDeclHidden;
+    p->global_decl = p->decls.push(unit);
+    p->parent = p->global_decl;
+    scope_push(p, ScopeKind::Namespace, p->global_decl);
+    p->decls.data[p->global_decl].own_scope = p->scope;
+
+    // What the compiler declares before the first line.
+    const u32* words = keywords->words;
+    declare_hidden(p, DeclKind::Typedef, words[kWord_va_list], p->scope, 0);
+    declare_hidden(p, DeclKind::Typedef, words[kWord_ms_va_list], p->scope, 0);
+    declare_hidden(p, DeclKind::Typedef, words[kWord_size_t_], p->scope, 0);
+    declare_hidden(p, DeclKind::Typedef, words[kWord_nsconst], p->scope, 0);
+    declare_hidden(p, DeclKind::Class, words[kWord_type_info], p->scope, 0);
+    declare_hidden(p, DeclKind::Class, words[kWord_guid], p->scope, 0);
+    declare_hidden(p, DeclKind::ClassTemplate, words[kWord_make_integer_seq], p->scope, 0);
+    declare_hidden(p, DeclKind::ClassTemplate, words[kWord_type_pack_element], p->scope, 0);
+    declare_hidden(p, DeclKind::ClassTemplate, words[kWord_builtin_common_type], p->scope, 0);
+}
+
+void parser_destroy(Parser* p) {
+    if (p->arena.base) arena_destroy(&p->arena);
+    if (p->tok_arena.base) arena_destroy(&p->tok_arena);
+    if (p->decl_arena.base) arena_destroy(&p->decl_arena);
+    if (p->scope_arena.base) arena_destroy(&p->scope_arena);
+    *p = {};
+}
+
+void parse_token_place(Parser* p, u32 tok, Str* file, u32* line) {
+    *file = str_lit("?");
+    *line = 0;
+    if (tok < p->toks.count) pp_presumed(p->pp, p->toks.data[tok].loc, file, line);
+}
+
+// ---- tokens ---------------------------------------------------------------------------------
+
+bool fail(Parser* p, const char* message) {
+    if (p->tentative != 0) return false;
+    ++p->error_count;
+    if (p->diags.count < 32) {
+        ParseDiag diag = {p->pos, message};
+        p->diags.push(diag);
+    }
+    return false;
+}
+
+bool expect(Parser* p, Tok kind, const char* message) {
+    if (eat(p, kind)) return true;
+    return fail(p, message);
+}
+
+Mark look_begin(Parser* p) {
+    ++p->tentative;
+    ++p->stats.tentative_parses;
+    return Mark{p->pos, p->split_log.count, p->scope, p->scopes.count, p->links.count, p->no_greater, p->head_first, p->head_count};
+}
+
+static void restore_state(Parser* p, const Mark& mark) {
+    --p->tentative;
+    p->scope = mark.scope;
+    // Scopes and links made while looking ahead hold nothing: drop them.
+    p->scopes.truncate(mark.scope_count);
+    p->links.truncate(mark.link_count);
+    p->no_greater = mark.no_greater;
+    p->head_first = mark.head_first;
+    p->head_count = mark.head_count;
+}
+
+void look_end(Parser* p, const Mark& mark) {
+    while (p->split_log.count > mark.splits) {
+        u32 entry = p->split_log.pop();
+        PpToken* t = &p->toks.data[entry >> 8];
+        t->kind = static_cast<Tok>(entry & 0xFF);
+        t->loc -= 1;
+        t->length += 1;
+    }
+    p->pos = mark.pos;
+    restore_state(p, mark);
+}
+
+void look_keep(Parser* p, const Mark& mark) {
+    if (p->tentative == 1) p->split_log.truncate(mark.splits);
+    restore_state(p, mark);
+}
+
+bool skip_balanced(Parser* p) {
+    u32 depth = 0;
+    for (;;) {
+        switch (tk(p)) {
+            case Tok::LParen:
+            case Tok::LSquare:
+            case Tok::LBrace: ++depth; break;
+            case Tok::RParen:
+            case Tok::RSquare:
+            case Tok::RBrace:
+                if (depth == 0) return false;
+                --depth;
+                break;
+            case Tok::Eof: return false;
+            default: break;
+        }
+        bump(p);
+        if (depth == 0) return true;
+    }
+}
+
+bool at_greater(const Parser* p) {
+    Tok kind = tk(p);
+    return kind == Tok::Greater || kind == Tok::GreaterGreater || kind == Tok::GreaterEqual || kind == Tok::GreaterGreaterEqual;
+}
+
+bool close_angle(Parser* p) {
+    PpToken* t = &p->toks.data[p->pos];
+    Tok rest = Tok::None;
+    switch (t->kind) {
+        case Tok::Greater: bump(p); return true;
+        case Tok::GreaterGreater: rest = Tok::Greater; break;
+        case Tok::GreaterEqual: rest = Tok::Equal; break;
+        case Tok::GreaterGreaterEqual: rest = Tok::GreaterEqual; break;
+        default: return fail(p, "expected '>'");
+    }
+    if (p->tentative != 0) p->split_log.push((p->pos << 8) | static_cast<u32>(t->kind));
+    t->kind = rest;
+    t->loc += 1;
+    t->length -= 1;
+    return true;
+}
+
+bool skip_attributes(Parser* p) {
+    bool any = false;
+    for (;;) {
+        if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) {
+            if (!skip_balanced(p)) return any;
+        } else if (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute) || at_kw(p, Kw::alignas_)) {
+            bump(p);
+            if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;
+        } else {
+            return any;
+        }
+        any = true;
+    }
+}
+
+// ---- scopes ---------------------------------------------------------------------------------
+
+u32 scope_push(Parser* p, ScopeKind kind, u32 owner) {
+    Scope s = {};
+    s.kind = kind;
+    s.parent = p->scope;
+    s.owner = owner;
+    if (kind == ScopeKind::TemplateParams || (p->scope != 0 && (p->scopes.data[p->scope].flags & kScopeTemplated))) {
+        s.flags |= kScopeTemplated;
+    }
+    p->scope = p->scopes.push(s);
+    ++p->stats.scopes;
+    return p->scope;
+}
+
+void scope_pop(Parser* p) { p->scope = p->scopes.data[p->scope].parent; }
+
+void scope_link(Parser* p, u32 from, u32 to) {
+    if (from == 0 || to == 0 || from == to) return;
+    for (u32 l = p->scopes.data[from].first_link; l != 0; l = p->links.data[l].next) {
+        if (p->links.data[l].scope == to) return;
+    }
+    ScopeLink link = {to, p->scopes.data[from].first_link};
+    p->scopes.data[from].first_link = p->links.push(link);
+}
+
+u32 scope_for_declaration(const Parser* p, u32 scope) {
+    while (scope != 0 && p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
+    return scope;
+}
+
+bool scope_is_local(const Parser* p, u32 scope) {
+    scope = scope_for_declaration(p, scope);
+    ScopeKind kind = p->scopes.data[scope].kind;
+    return kind == ScopeKind::Function || kind == ScopeKind::Block;
+}
+
+bool scope_is_templated(const Parser* p, u32 scope) { return (p->scopes.data[scope].flags & kScopeTemplated) != 0; }
+
+u32 scope_class(const Parser* p, u32 scope) {
+    scope = scope_for_declaration(p, scope);
+    return p->scopes.data[scope].kind == ScopeKind::Class ? scope : 0;
+}
+
+// ---- declarations ---------------------------------------------------------------------------
+
+static u32 add_decl(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 flags, bool enter) {
+    if (p->tentative != 0) return 0;
+    Decl d = {};
+    d.kind = kind;
+    d.flags = flags;
+    d.name = name;
+    d.tok = tok;
+    d.scope = scope;
+    if (scope_is_local(p, scope)) d.flags |= kDeclLocal;
+    u32 id = p->decls.count;
+    if (enter && name != 0 && scope != 0) {
+        u32* slot = p->names.find_or_add((u64{scope} << 32) | name, 0);
+        d.prev_named = *slot;
+        *slot = id;
+    }
+    if (p->orphans != nullptr) {
+        if (p->orphans->last != 0) {
+            p->decls.data[p->orphans->last].next = id;
+        } else {
+            p->orphans->first = id;
+        }
+        p->orphans->last = id;
+    } else {
+        d.parent = p->parent;
+        Decl* parent = &p->decls.data[p->parent];
+        if (parent->last_child != 0) {
+            p->decls.data[parent->last_child].next = id;
+        } else {
+            parent->first_child = id;
+        }
+        parent->last_child = id;
+    }
+    p->decls.push(d);
+    ++p->stats.declarations;
+    return id;
+}
+
+u32 declare(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 flags) {
+    return add_decl(p, kind, name, tok, scope, flags, true);
+}
+
+u32 declare_unnamed(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 flags) {
+    return add_decl(p, kind, name, tok, scope, flags, false);
+}
+
+u32 declare_hidden(Parser* p, DeclKind kind, u32 name, u32 scope, u32 target) {
+    Decl d = {};
+    d.kind = kind;
+    d.flags = kDeclHidden;
+    d.name = name;
+    d.scope = scope;
+    d.target = target;
+    u32 id = p->decls.count;
+    u32* slot = p->names.find_or_add((u64{scope} << 32) | name, 0);
+    d.prev_named = *slot;
+    *slot = id;
+    p->decls.push(d);
+    return id;
+}
+
+void give(Parser* p, ChildList* list) {
+    if (list->first == 0) return;
+    if (p->orphans == nullptr) {
+        adopt(p, list, p->parent);
+        return;
+    }
+    if (p->orphans->last != 0) {
+        p->decls.data[p->orphans->last].next = list->first;
+    } else {
+        p->orphans->first = list->first;
+    }
+    p->orphans->last = list->last;
+    *list = {};
+}
+
+void adopt(Parser* p, ChildList* list, u32 parent) {
+    if (list->first == 0 || parent == 0) {
+        *list = {};
+        return;
+    }
+    for (u32 d = list->first; d != 0; d = p->decls.data[d].next) p->decls.data[d].parent = parent;
+    Decl* into = &p->decls.data[parent];
+    if (into->last_child != 0) {
+        p->decls.data[into->last_child].next = list->first;
+    } else {
+        into->first_child = list->first;
+    }
+    into->last_child = list->last;
+    *list = {};
+}
+
+// ---- lookup ---------------------------------------------------------------------------------
+
+u32 lookup_local(Parser* p, u32 scope, u32 name) {
+    u32* found = p->names.find((u64{scope} << 32) | name);
+    return found != nullptr ? *found : 0;
+}
+
+static u32 lookup_linked(Parser* p, u32 scope, u32 name) {
+    Scope* s = &p->scopes.data[scope];
+    if (s->stamp == p->stamp) return 0;
+    s->stamp = p->stamp;
+    if (u32 found = lookup_local(p, scope, name)) return found;
+    if (s->flags & kScopeDependentBase) p->lookup_dependent = true;
+    for (u32 l = s->first_link; l != 0; l = p->links.data[l].next) {
+        if (u32 found = lookup_linked(p, p->links.data[l].scope, name)) return found;
+    }
+    return 0;
+}
+
+u32 lookup_member(Parser* p, u32 scope, u32 name) {
+    ++p->stats.lookups;
+    ++p->stamp;
+    p->lookup_dependent = false;
+    return lookup_linked(p, scope, name);
+}
+
+u32 lookup_unqualified(Parser* p, u32 name) {
+    ++p->stats.lookups;
+    ++p->stamp;
+    p->lookup_dependent = false;
+    u32 written_in = 0;
+    for (u32 scope = p->scope; scope != 0;) {
+        if (u32 found = lookup_linked(p, scope, name)) return found;
+        const Scope& s = p->scopes.data[scope];
+        // A member defined outside its class: the template parameters written there come next.
+        for (u32 l = s.lexical; l != 0 && p->scopes.data[l].kind == ScopeKind::TemplateParams; l = p->scopes.data[l].parent) {
+            if (u32 found = lookup_local(p, l, name)) return found;
+        }
+        if (s.lexical != 0 && written_in == 0) written_in = s.lexical;
+        scope = s.parent;
+    }
+    // Last, where the qualified name was written: a friend declaration names its own class's
+    // members and parameters.
+    for (u32 scope = written_in; scope != 0; scope = p->scopes.data[scope].parent) {
+        if (u32 found = lookup_linked(p, scope, name)) return found;
+    }
+    return 0;
+}
+
+static NameKind classify_one(const Parser* p, const Decl& d) {
+    switch (d.kind) {
+        case DeclKind::Namespace:
+        case DeclKind::NamespaceAlias: return NameKind::Namespace;
+        case DeclKind::Typedef:
+        case DeclKind::Class:
+        case DeclKind::Enum:
+        case DeclKind::TemplateTypeParam: return NameKind::Type;
+        case DeclKind::ClassTemplate:
+        case DeclKind::AliasTemplate:
+        case DeclKind::TemplateTemplateParam: return NameKind::ClassTemplate;
+        case DeclKind::FunctionTemplate: return NameKind::FuncTemplate;
+        case DeclKind::VarTemplate: return NameKind::VarTemplate;
+        case DeclKind::Concept: return NameKind::Concept;
+        case DeclKind::UsingDecl:
+            if (d.flags & kDeclTypename) return NameKind::Type;
+            if (d.target == 0) return NameKind::Dependent;
+            return classify(p, d.target);
+        default: return NameKind::Value;
+    }
+}
+
+NameKind classify(const Parser* p, u32 decl) {
+    if (decl == 0) return NameKind::Unknown;
+    // A function or variable hides a class or enum of the same name in the same scope, and an
+    // overload set with a template in it is a template name.
+    NameKind tag = NameKind::Unknown;
+    NameKind other = NameKind::Unknown;
+    bool function_template = false;
+    u32 steps = 0;
+    for (u32 d = decl; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        const Decl& one = p->decls.data[d];
+        NameKind kind = classify_one(p, one);
+        if (one.kind == DeclKind::Class || one.kind == DeclKind::Enum) {
+            if (tag == NameKind::Unknown) tag = kind;
+        } else {
+            if (other == NameKind::Unknown) other = kind;
+            if (kind == NameKind::FuncTemplate) function_template = true;
+            if (kind != NameKind::Value && kind != NameKind::FuncTemplate) break;
+        }
+    }
+    if (other == NameKind::Unknown) return tag;
+    if (other == NameKind::Value && function_template) return NameKind::FuncTemplate;
+    return other;
+}
+
+u32 class_scope_of(Parser* p, u32 decl) {
+    const Decl& d = p->decls.data[decl];
+    if (d.own_scope != 0) return d.own_scope;
+    if (d.flags & kDeclHidden) return d.target != 0 ? class_scope_of(p, d.target) : 0;
+    // A declaration without a body: the definition, if there is one by now.
+    if (d.name == 0) return 0;
+    for (u32 other = lookup_local(p, d.scope, d.name); other != 0; other = p->decls.data[other].prev_named) {
+        const Decl& o = p->decls.data[other];
+        if (o.kind == DeclKind::Class && o.own_scope != 0) return o.own_scope;
+        if (o.kind == DeclKind::ClassTemplate && o.target != 0 && p->decls.data[o.target].own_scope != 0) {
+            return p->decls.data[o.target].own_scope;
+        }
+    }
+    return 0;
+}
+
+u32 qualifier_names(const Parser* p, u32 name_tok, u32* out, u32 cap) {
+    u32 count = 0;
+    u32 t = name_tok;
+    while (count < cap && t >= 2 && p->toks.data[t - 1].kind == Tok::ColonColon) {
+        t -= 2;
+        if (p->toks.data[t].kind == Tok::Greater) {
+            u32 depth = 0;
+            for (;; --t) {
+                Tok kind = p->toks.data[t].kind;
+                if (kind == Tok::Greater) ++depth;
+                if (kind == Tok::Less && --depth == 0) break;
+                if (t == 0) return 0;
+            }
+            if (t == 0) return 0;
+            --t;
+        }
+        if (!is_ident(p->toks.data[t])) break;
+        out[count++] = t;
+    }
+    for (u32 i = 0; i < count / 2; ++i) {
+        u32 swap = out[i];
+        out[i] = out[count - 1 - i];
+        out[count - 1 - i] = swap;
+    }
+    return count;
+}
+
+u32 qualifier_scope(Parser* p, u32 decl, bool* dependent) {
+    *dependent = false;
+    for (u32 steps = 0; decl != 0 && steps < 32; ++steps) {
+        const Decl& d = p->decls.data[decl];
+        switch (d.kind) {
+            case DeclKind::Namespace: return d.own_scope;
+            case DeclKind::Class: {
+                u32 scope = class_scope_of(p, decl);
+                // A class that is not complete yet inside a template may be completed differently.
+                return scope;
+            }
+            case DeclKind::Enum: {
+                // An unscoped enum's enumerators are declared in the scope around it.
+                if (!(d.flags & kDeclScoped)) return d.scope;
+                if (d.own_scope != 0 || d.name == 0) return d.own_scope;
+                // "enum class E : int;": the definition, if there is one by now.
+                for (u32 other = lookup_local(p, d.scope, d.name); other != 0; other = p->decls.data[other].prev_named) {
+                    const Decl& o = p->decls.data[other];
+                    if (o.kind == DeclKind::Enum && o.own_scope != 0) return o.own_scope;
+                }
+                return 0;
+            }
+            case DeclKind::Typedef:
+                if (d.flags & kDeclDependent) {
+                    *dependent = true;
+                    return 0;
+                }
+                decl = d.target;
+                continue;
+            case DeclKind::NamespaceAlias:
+            case DeclKind::ClassTemplate:
+            case DeclKind::AliasTemplate:
+                decl = d.target;
+                continue;
+            case DeclKind::UsingDecl:
+                if (d.target == 0) {
+                    *dependent = true;
+                    return 0;
+                }
+                decl = d.target;
+                continue;
+            case DeclKind::TemplateTypeParam:
+            case DeclKind::TemplateTemplateParam:
+                *dependent = true;
+                return 0;
+            default: return 0;
+        }
+    }
+    return 0;
+}
+
+}  // namespace uc

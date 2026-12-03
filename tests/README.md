@@ -12,6 +12,9 @@
 - `pp/`: unit tests for the preprocessor (`cases.txt` with clang's expected tokens in the
   generated `pp_cases.inc`), and `pp_dump`, the tool `tools/pp/compare_with_clang.py` uses to
   compare whole translation units with `clang -E`.
+- `parse/`: unit tests for the parser (`cases.txt` with clang's list of declarations in the
+  generated `parse_cases.inc`), and `parse_dump`, the tool `tools/parse/compare_with_clang.py`
+  uses to compare whole translation units with clang's `-ast-list`.
 
 Still to come: correctness checks against clang-cl. Every milestone gate is an
 automated differential check: the same TU compiled by clang-cl and by our compiler must agree

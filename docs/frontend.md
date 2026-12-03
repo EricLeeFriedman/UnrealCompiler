@@ -852,11 +852,16 @@ not all obvious:
 ### Speed
 
 `sema_dump` analyses the 72 compiles in one process and on one thread: 19 s of CPU to preprocess
-and parse and 7.5 s for semantic analysis, 388,000 instantiations included. Typing the
+and parse and 9 s for semantic analysis, its instantiations included. Typing the
 expressions of every function body instead (`--types`, which lays out only the records the
-expressions ask about) and the bodies of the instances they call takes 22 s, 9 s of it overload
-resolution: every `operator==` in sight
-is looked at for each comparison of a class, which an index by parameter type would avoid. clang-cl took
+expressions ask about) and the bodies of the instances they call takes 34.6 s. That is 40
+million expressions, every body of every header in each compile whether or not anything calls
+it, so under a microsecond each; a compile that only types what it emits code for will type
+far fewer. Timers around the larger functions put about a third of it in overload resolution's
+candidates (every `operator==` in sight is looked at for each comparison of a class), a sixth
+in deducing template arguments and a tenth in Unreal's concepts. What `resolve_operator` answers is remembered by the operator, the
+namespace it is used in and its operands' types, which halves the candidates looked at and
+takes 1.6 s off; an index of candidates by parameter type would take more. clang-cl took
 1,150 s of CPU for the same compiles with the layout dump, but its time includes everything
 clang does and ours leaves out, so the two numbers say little yet.
 

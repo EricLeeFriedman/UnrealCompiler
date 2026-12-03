@@ -562,7 +562,7 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 // An implicit "this->": only in a member function of the field's class or of a
                 // class derived from it.
                 if (t->cls == 0) return unknown();
-                Expr e = field_expr(s, decl, inst, t->is_const ? kQualConst : 0);
+                Expr e = field_expr(s, decl, inst, t->is_const ? u32{kQualConst} : 0u);
                 // clang does not promote a bit-field by its width inside a template: the width
                 // is only settled for it when the template is instantiated.
                 if (t->in_template) e.bit_width = 0;
@@ -1427,7 +1427,7 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
         case NodeKind::This: {
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = type_record(s, tag_key(s, t->cls), 0);
-            return prvalue(type_pointer(s, cls | (t->is_const ? kQualConst : 0)));
+            return prvalue(type_pointer(s, cls | (t->is_const ? u32{kQualConst} : 0u)));
         }
         case NodeKind::Paren: {
             if (n.first == 0) return unknown();

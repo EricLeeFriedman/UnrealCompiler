@@ -1220,24 +1220,47 @@ bool parse_requires_expression(Parser* p) {
     }
     ok = ok && expect(p, Tok::LBrace, "expected '{' in a requires expression");
     while (ok && !at(p, Tok::RBrace) && !at(p, Tok::Eof)) {
+        u32 requirement = node_new(p, NodeKind::Requirement, p->pos);
+        u16 form = 0;
+        u32 first_tok = 0;
+        u32 end_tok = 0;
+        u32 constraint_tok = 0;
         if (at_kw(p, Kw::typename_)) {
+            form = 1;
             bump(p);
+            first_tok = p->pos;
             NameInfo n = {};
             ok = parse_name(p, &n, kNameWantType);
+            end_tok = p->pos;
         } else if (at(p, Tok::LBrace)) {
+            form = 2;
             bump(p);
             ok = parse_expression(p) && expect(p, Tok::RBrace, "expected '}'");
+            node_add(p, requirement, p->node);
             if (ok && at_kw(p, Kw::noexcept_)) bump(p);
             if (ok && eat(p, Tok::Arrow)) {
                 // A type constraint: a concept name with optional arguments.
+                constraint_tok = p->pos;
                 NameInfo n = {};
                 ok = parse_name(p, &n, kNameWantType);
+                end_tok = p->pos;
             }
         } else if (at_kw(p, Kw::requires_)) {
+            form = 3;
             bump(p);
             ok = parse_binary(p, 4);
+            node_add(p, requirement, p->node);
         } else {
             ok = parse_expression(p);
+            node_add(p, requirement, p->node);
+        }
+        if (requirement != 0) {
+            Node* made_requirement = &p->nodes.data[requirement];
+            made_requirement->op = form;
+            if (form == 1) made_requirement->tok = first_tok;
+            made_requirement->ref = constraint_tok;
+            made_requirement->extra = end_tok;
+            node_add(p, made, requirement);
         }
         ok = ok && expect(p, Tok::Semi, "expected ';' after a requirement");
     }

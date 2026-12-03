@@ -174,7 +174,7 @@ enum class NodeKind : u8 {
     Throw,
     CoAwait,
     CoYield,
-    Requires,
+    Requires,      // its Requirements
     Fold,
     StmtExpr,      // GNU ({ ... })
     Pack,          // "x..." as an argument
@@ -211,6 +211,10 @@ enum class NodeKind : u8 {
     Body,          // MemInits, then the block; `op` 1 for a function-try-block, with its Handlers
     MemInit,       // `tok` is the first token of the member's or base's name
     ParenInit,     // "T x(a, b)": the arguments
+    Requirement,   // one requirement of a Requires. `op` 0: an expression that must be valid, the
+                   // child. 1: "typename T::X;", the type's tokens are [tok, extra). 2: "{ e } ->
+                   // C<A>;", the child is e and the constraint's tokens are [ref, extra), none if
+                   // ref is 0. 3: "requires e;", the child must be true.
 };
 
 struct Node {

@@ -459,3 +459,42 @@ struct B18 { char c; [[msvc::no_unique_address]] E8 a; [[msvc::no_unique_address
 #pragma pack(pop)
 struct B19 { [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; unsigned f : 3; };
 struct B20 { [[msvc::no_unique_address]] alignas(4) E a; char c; };
+
+==== requires_expressions
+template <class A, class B> inline constexpr bool same_v = false;
+template <class A> inline constexpr bool same_v<A, A> = true;
+template <class T> struct decay { using type = T; };
+template <class T> struct decay<T&> { using type = T; };
+template <class T> struct decay<const T&> { using type = T; };
+template <class T> struct decay<const T> { using type = T; };
+template <class T, class U> concept CDecaysTo = same_v<typename decay<T>::type, U>;
+template <class T, class U> concept CSameAs = same_v<T, U>;
+template <class T> concept CHasSize = requires { T::Size; };
+template <class T> concept CHasElement = requires { typename T::Element; };
+template <typename T>
+constexpr bool HasState()
+{
+	if constexpr (requires{ { T::bHasState } -> CDecaysTo<bool>; requires CSameAs<const typename T::StateType, const T>; })
+	{
+		return T::bHasState;
+	}
+	else
+	{
+		return false;
+	}
+}
+struct Plain { int v; };
+struct With { static constexpr bool bHasState = true; using StateType = With; int v; };
+struct Off { static constexpr bool bHasState = false; using StateType = Off; int v; };
+struct WrongType { static constexpr int bHasState = 1; using StateType = WrongType; int v; };
+struct Derived : With { int w; };
+struct Sized { static constexpr int Size = 3; using Element = short; };
+template <class T, bool = HasState<T>()> struct Opt { T value; bool set; };
+template <class T> struct Opt<T, true> { T value; };
+template <class T, bool = CHasSize<T>, bool = CHasElement<T>> struct Probe { char none; };
+template <class T> struct Probe<T, true, true> { typename T::Element items[T::Size]; };
+template <class T> struct Probe<T, true, false> { int only_size; };
+struct Holder {
+    Opt<Plain> a; Opt<With> b; Opt<Off> c; Opt<Derived> d; Opt<int> e; Opt<int*> f; Opt<WrongType> g;
+    Probe<Plain> p1; Probe<Sized> p2; Probe<int> p3;
+};

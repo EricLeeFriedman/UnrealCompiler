@@ -406,6 +406,14 @@ with bit-fields of the same size, `#pragma pack` and /Zp cap field alignment, an
 in the Microsoft position before the class-key (`MS_ALIGN(16) struct X`). An `alignas` whose
 operand cannot be evaluated leaves the class without a layout: it is not taken for none.
 
+A `[[msvc::no_unique_address]]` field of an empty class that has no fields takes no room: it
+goes at offset 0 and the next field starts where it would have anyway. Two objects of one empty
+class must still not share an offset, so, as clang does (`EmptySubobjectMap`), the layout keeps
+the empty classes inside the fields placed so far by offset, and a field that would collide
+moves: to the end of the data if the class has bases and this is the first try, otherwise on by
+its alignment. Only fields are entered in that map, not bases, which is how cl.exe behaves. A
+class whose only fields are such fields is itself empty, with a size that is not zero.
+
 Which functions are virtual comes from the declarations: `virtual`, `override`, `final`, or a
 function of the same name and signature in a base that is virtual. Signatures are compared by
 canonical type; where a parameter's type is not known, the same spelling naming the same
@@ -435,15 +443,15 @@ Results on the MainGear desktop, clang 20.1.8, 2026-12-03:
 | Records clang laid out, in the 72 compiles | Not specializations | Template specializations |
 |---|---|---|
 | All (lambdas' closure classes, 99,239, left out) | 373,231 | 2,991,256 |
-| Laid out by us, identical to clang's | 319,507 | 388,815 |
+| Laid out by us, identical to clang's | 320,479 | 389,536 |
 | Laid out by us, the same but for how a field's type is spelled | 32 | 121 |
 | Laid out by us, different layout | 0 | 0 |
-| Named by us and not laid out | 53,692 | 15,097 |
-| Not instantiated by us | 0 | 2,587,223 |
+| Named by us and not laid out | 52,720 | 14,960 |
+| Not instantiated by us | 0 | 2,586,639 |
 | Laid out by us and not by clang | 0 | 150 |
 
-Before class templates, 207,638 of the first column were laid out: 111,869 more records had a
-field or base that is a specialization.
+Before class templates, 207,638 of the first column were laid out: most of the 112,841 more
+have a field or base that is a specialization.
 
 Most of clang's specializations are missing from ours because of where each side
 instantiates. clang instantiates a class template wherever a function body uses it, and, when it
@@ -458,10 +466,9 @@ Why records are not laid out, both columns together:
 | Reason | Records | What it needs |
 |---|---|---|
 | A class inside a function template (clang lays one out for each instantiation) | 37,205 | function templates |
-| A requires-expression (`TOptional` asks whether its type has an unset state) | 13,551 | concepts |
+| A requires-expression (`TOptional` asks whether its type has an unset state) | 13,609 | concepts |
 | A constant that needs overload resolution over function templates (`TModels`, which `TSet` and `TMap` ask through `THasTypeLayout`) | 12,826 | expressions with types, overloads |
 | A constexpr function with a loop, an array or an object (`TVariant` takes the largest of its types' sizes that way) | 3,960 | constexpr evaluation |
-| `[[msvc::no_unique_address]]` | 1,167 | the layout rule for it |
 | Others (a class that is only declared, decltype) | 80 | |
 
 The 150 that only we lay out are records clang names another way: 120 are unnamed unions
@@ -469,7 +476,7 @@ written by a macro, which clang names by the line the macro is used on and we by
 the macro's definition, and 30 are `TDelegate<void (bool)>`, which clang prints with its default
 second argument in one translation unit.
 
-`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 21 small translation units
+`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 22 small translation units
 covering each rule above (7 of them templates: instances, specializations, constants, packs,
 members and bases, traits, constexpr calls), `tools/sema/gen_unit_cases.py` asks clang for their
 layouts, and the test requires the same text from us. Hand-written tests cover the reasons a
@@ -514,7 +521,6 @@ clang does and ours leaves out, so the two numbers say little yet.
   answered.
 - **Constexpr functions** beyond returns, ifs and local integer constants, overloaded ones, and
   floating-point constants are not evaluated.
-- **`[[msvc::no_unique_address]]`** fields are not placed; their class is not laid out.
 - **`#pragma vtordisp`, `/vd`, `__single_inheritance` and `#pragma pointers_to_members`** are not
   followed: the defaults are assumed.
 - **Lambdas'** closure classes are not laid out.

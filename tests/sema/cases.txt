@@ -404,3 +404,58 @@ struct Uses {
     char f[Math::Max(2, 9)];
     PerPipeline<short> g;
 };
+
+==== no_unique_address
+struct E {};
+struct E2 {};
+struct EB : E {};
+struct NE { int v; };
+struct HasE { E e; int x; };
+struct A1 { [[msvc::no_unique_address]] E a; int x; };
+struct A2 { int x; [[msvc::no_unique_address]] E a; };
+struct A3 { [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; int x; };
+struct A4 { [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E2 b; int x; };
+struct A5 : E { [[msvc::no_unique_address]] E a; int x; };
+struct A6 : NE { [[msvc::no_unique_address]] E a; int x; };
+struct A7 : E { int x; [[msvc::no_unique_address]] E a; };
+struct A8 { E plain; [[msvc::no_unique_address]] E a; int x; };
+struct A9 { [[msvc::no_unique_address]] E a; };
+struct A10 { [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; };
+struct A11 { [[msvc::no_unique_address]] NE a; char c; };
+struct A12 { char c; [[msvc::no_unique_address]] EB a; [[msvc::no_unique_address]] E b; long long x; };
+struct A13 { HasE h; [[msvc::no_unique_address]] E a; };
+struct A14 : E { [[msvc::no_unique_address]] E a; };
+struct A15 { [[msvc::no_unique_address]] E a[2]; int x; };
+struct A16 : NE { [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; };
+struct A17 { long long x; [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; [[msvc::no_unique_address]] E c; char d; };
+struct A18 { A9 inner; [[msvc::no_unique_address]] E a; int x; };
+struct alignas(8) E8 {};
+struct A19 { char c; [[msvc::no_unique_address]] E8 a; [[msvc::no_unique_address]] E8 b; };
+struct A20 { [[msvc::no_unique_address]] bool flag; int x; };
+union U1 { [[msvc::no_unique_address]] E a; int x; };
+struct Outer { A1 a1; A3 a3; A10 a10; A14 a14; };
+struct D1 : A1 { char tail; };
+struct D9 : A9 { char tail; };
+struct D10 : A10 { [[msvc::no_unique_address]] E c; char tail; };
+struct B1 { [[msvc::no_unique_address]] E a; E b; int x; };
+struct B2 { [[msvc::no_unique_address]] A9 a; int x; };
+struct B3 { [[msvc::no_unique_address]] A9 a; };
+struct B4 { int x; HasE h; [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; };
+struct B5 { HasE h; [[msvc::no_unique_address]] E8 a; [[msvc::no_unique_address]] E b; };
+struct B6 : NE { [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; [[msvc::no_unique_address]] E c; int x; };
+struct B7 { [[msvc::no_unique_address]] E a; E arr[3]; };
+struct B8 { E arr[3]; [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; };
+struct B9 { virtual void f(); [[msvc::no_unique_address]] E a; int x; };
+struct B10 : virtual NE { [[msvc::no_unique_address]] E a; int x; };
+struct B11 { [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] EB b; [[msvc::no_unique_address]] E c; };
+struct Poly { virtual void f(); };
+struct B13 { [[msvc::no_unique_address]] Poly p; int x; };
+struct B14 { A10 two; [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; [[msvc::no_unique_address]] E c; };
+struct B15 { [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; A10 two; };
+struct B16 : A9 { [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; };
+struct B17 { [[msvc::no_unique_address]] B3 nested; [[msvc::no_unique_address]] E a; int x; };
+#pragma pack(push, 1)
+struct B18 { char c; [[msvc::no_unique_address]] E8 a; [[msvc::no_unique_address]] E8 b; int x; };
+#pragma pack(pop)
+struct B19 { [[msvc::no_unique_address]] E a; [[msvc::no_unique_address]] E b; unsigned f : 3; };
+struct B20 { [[msvc::no_unique_address]] alignas(4) E a; char c; };

@@ -196,6 +196,7 @@ enum : u16 {
     kLayoutPolymorphic = 1 << 5,
     kLayoutUnion = 1 << 6,
     kLayoutUserCtorDtor = 1 << 7,        // a user-declared constructor or destructor
+    kLayoutRecordField = 1 << 8,         // a field's type is a class (not an array of one)
 };
 
 struct RecordLayout {

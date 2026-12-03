@@ -1053,11 +1053,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams || written_count > d.count) return -1;
     for (u32 i = 0; i < d.count; ++i) {
-        if (p->decls.data[d.params[i]].flags & kDeclPack) return -1;  // a parameter pack
         if (is_constrained_param(s, d.params[i])) return -1;
     }
     for (u32 i = 0; i < written_count; ++i) {
         if (written[i].kind != ArgKind::Type && written[i].kind != ArgKind::Value && written[i].kind != ArgKind::Template) return -1;
+        // Arguments written for a parameter pack: how many of them are the pack's is not followed.
+        if (p->decls.data[d.params[i]].flags & kDeclPack) return -1;
         d.slots[i] = written[i];
     }
     // The function's type with the template's own parameters still in it. For a member of a
@@ -1076,18 +1077,67 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     if (ft.kind != TypeKind::Function) return -1;
     u32 declared = 0;
     u32 needed = 0;
+    bool has_pack = false;  // "Args&&... args": the last parameter takes all the arguments left
     for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& pd = p->decls.data[c];
         if (pd.kind != DeclKind::Param) continue;
         const Scope& ps = p->scopes.data[pd.scope];
         if (ps.kind != ScopeKind::Function || ps.owner != fn) continue;
-        if (pd.flags & kDeclPack) return -1;
+        if (has_pack) return -1;  // a pack that is not last: not deduced
+        if (pd.flags & kDeclPack) {
+            has_pack = true;
+            continue;
+        }
         ++declared;
         if (pd.init == 0) needed = declared;
     }
-    if (declared != ft.c) return -1;
-    if (argc < needed || (argc > declared && !(ft.flags & kTypeVariadic))) return 0;
-    for (u32 i = 0; i < argc && i < ft.c; ++i) {
+    if (ft.c != declared + (has_pack ? 1u : 0u)) return -1;
+    if (argc < needed || (argc > declared && !has_pack && !(ft.flags & kTypeVariadic))) return 0;
+    if (has_pack) {
+        // Each argument from the pack's place on against the pack's pattern, adjusted as a
+        // single parameter's would be; the pattern's packs get one element for each.
+        QualType expansion = canonical(s, s->type_lists.data[ft.b + declared]);
+        const Type et = type_of(s, expansion);
+        if (et.kind != TypeKind::PackExpansion) return -1;
+        QualType pattern = canonical(s, et.a);
+        const Type pt = type_of(s, pattern);
+        bool is_ref = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
+        bool forwarding = false;
+        if (is_ref) {
+            pattern = canonical(s, pt.a);
+            const Type inner = type_of(s, pattern);
+            forwarding = pt.kind == TypeKind::RValueRef && inner.kind == TypeKind::Param && qt_quals(pattern) == 0 && slot_of(&d, inner.a) >= 0;
+        } else {
+            pattern &= ~kQualMask;
+        }
+        u32 rest = argc > declared ? argc - declared : 0;
+        Temp temp = temp_begin(&s->scratch);
+        TArg* list = push_array_zero<TArg>(&s->scratch, rest + 1);
+        bool typed = true;
+        for (u32 k = 0; k < rest; ++k) {
+            const Expr& arg = args[declared + k];
+            if (arg.type == 0) {
+                typed = false;
+                break;
+            }
+            QualType from = canonical(s, arg.type);
+            if (forwarding) {
+                if (arg.category == kLvalue) from = type_reference(s, from, false);
+            } else if (is_ref) {
+                from |= qt_quals(pattern);
+            } else {
+                const Type at = type_of(s, from);
+                if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
+                if (at.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
+                from &= ~kQualMask;
+            }
+            list[k] = type_arg(from);
+        }
+        bool matched = typed && deduce_expansion(&d, type_arg(pattern), list, rest);
+        temp_end(temp);
+        if (!matched) return -1;
+    }
+    for (u32 i = 0; i < argc && i < declared; ++i) {
         QualType param = s->type_lists.data[ft.b + i];
         if (!is_unresolved(s, param)) continue;
         if (args[i].type == 0) return -1;
@@ -1104,6 +1154,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (d.slots[i].kind != ArgKind::None) continue;
         u32 param = d.params[i];
         const Decl& pd = p->decls.data[param];
+        if (pd.flags & kDeclPack) {
+            // A pack nothing was deduced for is empty.
+            TArg empty = {};
+            empty.kind = ArgKind::Pack;
+            empty.value = u64{s->targs.count} << 32;
+            d.slots[i] = empty;
+            continue;
+        }
         const DeclSyntax* sx = syntax_or_null(s, param);
         u32 temp = temp_inst(s, tmpl, parent, d.slots, i);
         Env env = {temp, param};

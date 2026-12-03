@@ -9,16 +9,17 @@ namespace uc {
 
 namespace {
 
-u64 type_key(TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, const QualType* params, u32 count) {
+u64 type_key(TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, u32 d, const QualType* params, u32 count) {
     u64 h = hash_u64((u64{static_cast<u8>(kind)} << 56) | (u64{static_cast<u8>(builtin)} << 48) | (u64{flags} << 32) | a);
     h = hash_u64(h ^ ((u64{b} << 32) | c));
+    if (d != 0) h = hash_u64(h ^ (u64{d} << 20));
     if (count != 0) h = hash_bytes(params, u64{count} * sizeof(QualType), h);
     return h == ~0ull ? 0 : h;
 }
 
-bool same_type(const Sema* s, const Type& t, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, const QualType* params,
-               u32 count) {
-    if (t.kind != kind || t.builtin != builtin || (t.flags & ~kTypeUnresolvedPart) != flags || t.a != a) return false;
+bool same_type(const Sema* s, const Type& t, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, u32 d,
+               const QualType* params, u32 count) {
+    if (t.kind != kind || t.builtin != builtin || (t.flags & ~kTypeUnresolvedPart) != flags || t.a != a || t.d != d) return false;
     if (kind == TypeKind::Function) {
         return t.c == c && (count == 0 || std::memcmp(s->type_lists.data + t.b, params, u64{count} * sizeof(QualType)) == 0);
     }
@@ -30,12 +31,12 @@ bool part_unresolved(const Sema* s, QualType t) { return t != 0 && is_unresolved
 // Finds or makes a type. `canonical` is what the type is without sugar, made by the caller;
 // 0 means the type is its own canonical form.
 QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, const QualType* params, u32 count,
-              QualType canonical_of) {
-    u64 key = type_key(kind, builtin, flags, a, b, c, params, count);
+              QualType canonical_of, u32 d = 0) {
+    u64 key = type_key(kind, builtin, flags, a, b, c, d, params, count);
     u32* head = s->type_hash.find(key);
     if (head != nullptr) {
         for (u32 i = *head; i != 0; i = s->types.data[i].next) {
-            if (same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, params, count)) return i << 3;
+            if (same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, d, params, count)) return i << 3;
         }
     }
     Type t = {};
@@ -45,6 +46,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
     t.a = a;
     t.b = b;
     t.c = c;
+    t.d = d;
     if (kind == TypeKind::Function) {
         t.b = s->type_lists.count;
         if (count != 0) s->type_lists.append(params, count);
@@ -61,6 +63,9 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector:
             unresolved = part_unresolved(s, a);
             break;
+        case TypeKind::Param: case TypeKind::DependentArray: case TypeKind::PackExpansion: unresolved = true; break;
+        case TypeKind::Record:
+        case TypeKind::Enum: unresolved = d != 0 && (s->insts.data[d].flags & kInstDependent) != 0; break;
         case TypeKind::MemberPointer: unresolved = part_unresolved(s, a) || part_unresolved(s, b); break;
         case TypeKind::Typedef: unresolved = part_unresolved(s, b); break;
         case TypeKind::Written: unresolved = part_unresolved(s, a); break;
@@ -130,13 +135,29 @@ QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count,
     return make(s, TypeKind::Function, Builtin::None, flags, ret, 0, count, params, count, c);
 }
 
-QualType type_record(Sema* s, u32 class_decl) { return make(s, TypeKind::Record, Builtin::None, 0, class_decl, 0, 0, nullptr, 0, 0); }
+QualType type_record(Sema* s, u32 class_decl, u32 inst) {
+    return make(s, TypeKind::Record, Builtin::None, 0, class_decl, 0, 0, nullptr, 0, 0, inst);
+}
 
-QualType type_enum(Sema* s, u32 enum_decl) { return make(s, TypeKind::Enum, Builtin::None, 0, enum_decl, 0, 0, nullptr, 0, 0); }
+QualType type_enum(Sema* s, u32 enum_decl, u32 inst) { return make(s, TypeKind::Enum, Builtin::None, 0, enum_decl, 0, 0, nullptr, 0, 0, inst); }
 
-QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying) {
+QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying, u32 inst) {
     QualType c = canonical(s, underlying);
-    return make(s, TypeKind::Typedef, Builtin::None, 0, typedef_decl, underlying, 0, nullptr, 0, c);
+    return make(s, TypeKind::Typedef, Builtin::None, 0, typedef_decl, underlying, 0, nullptr, 0, c, inst);
+}
+
+QualType type_param(Sema* s, u32 param) { return make(s, TypeKind::Param, Builtin::None, 0, param, 0, 0, nullptr, 0, 0); }
+
+QualType type_dependent_array(Sema* s, QualType element, u32 param) {
+    QualType canon = canonical(s, element);
+    QualType c = canon == element ? 0 : type_dependent_array(s, canon, param);
+    return make(s, TypeKind::DependentArray, Builtin::None, 0, element, param, 0, nullptr, 0, c);
+}
+
+QualType type_pack_expansion(Sema* s, QualType pattern) {
+    QualType canon = canonical(s, pattern);
+    QualType c = canon == pattern ? 0 : type_pack_expansion(s, canon);
+    return make(s, TypeKind::PackExpansion, Builtin::None, 0, pattern, 0, 0, nullptr, 0, c);
 }
 
 QualType type_vector(Sema* s, QualType element, u32 bytes) {
@@ -145,9 +166,9 @@ QualType type_vector(Sema* s, QualType element, u32 bytes) {
     return make(s, TypeKind::Vector, Builtin::None, 0, element, bytes, 0, nullptr, 0, c);
 }
 
-QualType type_written(Sema* s, QualType type, u32 first, u32 end) {
+QualType type_written(Sema* s, QualType type, u32 first, u32 end, u32 inst) {
     if (type == 0) return 0;
-    return make(s, TypeKind::Written, Builtin::None, 0, type, first, end, nullptr, 0, canonical(s, type));
+    return make(s, TypeKind::Written, Builtin::None, 0, type, first, end, nullptr, 0, canonical(s, type), inst);
 }
 
 QualType type_unresolved(Sema* s, Why why, u32 tok) {
@@ -168,7 +189,29 @@ Why unresolved_why(const Sema* s, QualType t) {
         const Type& ty = type_of(s, t);
         switch (ty.kind) {
             case TypeKind::Unresolved: return static_cast<Why>(ty.a);
+            case TypeKind::Param: return Why::Dependent;
+            case TypeKind::Record:
+            case TypeKind::Enum: {
+                // An instance with an argument that is not known: that argument's reason.
+                if (ty.d == 0) return Why::None;
+                for (u32 i = ty.d; i != 0; i = s->insts.data[i].parent) {
+                    const Inst& in = s->insts.data[i];
+                    if (!(in.flags & kInstDependent)) continue;
+                    for (u32 k = 0; k < in.arg_count; ++k) {
+                        const TArg& arg = s->targs.data[in.first_arg + k];
+                        if (arg.kind == ArgKind::Type && is_unresolved(s, arg.type)) {
+                            Why inner = unresolved_why(s, arg.type);
+                            if (inner != Why::None) return inner;
+                        }
+                        if (arg.kind == ArgKind::Dependent && static_cast<Why>(arg.value) != Why::None) return static_cast<Why>(arg.value);
+                    }
+                    return Why::Dependent;
+                }
+                return Why::None;
+            }
+            case TypeKind::DependentArray: case TypeKind::PackExpansion:
             case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector:
+                if ((ty.kind == TypeKind::DependentArray || ty.kind == TypeKind::PackExpansion) && !part_unresolved(s, ty.a)) return Why::Dependent;
                 t = ty.a;
                 break;
             case TypeKind::MemberPointer: t = part_unresolved(s, ty.a) ? ty.a : ty.b; break;
@@ -232,7 +275,7 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
     const Type& c = canonical_type(s, cls);
     if (c.kind != TypeKind::Record) return false;
     Why why = Why::None;
-    const RecordLayout* layout = sema_layout(s, c.a, &why);
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
     if (layout == nullptr) return false;
     if (layout->vbase_count != 0) {
         *model = 2;
@@ -247,7 +290,8 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
             return true;
         }
         if (count == 0) return true;
-        layout = sema_layout(s, s->bases.data[layout->first_base].decl, &why);
+        BasePlace first = s->bases.data[layout->first_base];
+        layout = layout_of(s, first.decl, first.inst, &why);
     }
     return true;
 }
@@ -301,21 +345,34 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
             return true;
         }
         case TypeKind::Record: {
-            const RecordLayout* layout = sema_layout(s, ty.a, why);
+            u32 decl = ty.a;
+            u32 inst = ty.d;
+            const RecordLayout* layout = layout_of(s, decl, inst, why);
             if (layout == nullptr) return false;
             *size = layout->size;
             *align = layout->align;
             return true;
         }
         case TypeKind::Enum: {
-            u32 def = tag_definition(s, ty.a);
-            QualType under = sema_decl_type(s, def != 0 ? def : ty.a);
+            u32 decl = ty.a;
+            u32 inst = ty.d;
+            if (inst != 0 && (s->insts.data[inst].flags & kInstDependent)) {
+                *why = Why::Dependent;
+                return false;
+            }
+            u32 def = tag_definition(s, decl);
+            QualType under = decl_type(s, def != 0 ? def : decl, inst);
             if (under == 0) {
                 *why = Why::Incomplete;
                 return false;
             }
             return sema_size_align(s, under, size, align, why);
         }
+        case TypeKind::Param:
+        case TypeKind::DependentArray:
+        case TypeKind::PackExpansion:
+            *why = Why::Dependent;
+            return false;
         case TypeKind::Function:
             *why = Why::Syntax;
             return false;
@@ -332,9 +389,12 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
 
 bool sema_init(Sema* s) {
     if (!arena_init(&s->arena, {.reserve_size = gigabytes(8), .name = "sema"}) ||
-        !arena_init(&s->scratch, {.reserve_size = gigabytes(1), .name = "sema scratch"}) ||
+        !arena_init(&s->scratch, {.reserve_size = gigabytes(2), .name = "sema scratch"}) ||
         !arena_init(&s->type_arena, {.reserve_size = gigabytes(4), .name = "sema types"}) ||
-        !arena_init(&s->layout_arena, {.reserve_size = gigabytes(1), .name = "sema layouts"})) {
+        !arena_init(&s->layout_arena, {.reserve_size = gigabytes(1), .name = "sema layouts"}) ||
+        !arena_init(&s->info_arena, {.reserve_size = gigabytes(4), .name = "sema declarations"}) ||
+        !arena_init(&s->inst_arena, {.reserve_size = gigabytes(2), .name = "sema instances"}) ||
+        !arena_init(&s->targ_arena, {.reserve_size = gigabytes(2), .name = "sema template arguments"})) {
         sema_destroy(s);
         return false;
     }
@@ -346,6 +406,9 @@ void sema_destroy(Sema* s) {
     if (s->scratch.base) arena_destroy(&s->scratch);
     if (s->type_arena.base) arena_destroy(&s->type_arena);
     if (s->layout_arena.base) arena_destroy(&s->layout_arena);
+    if (s->info_arena.base) arena_destroy(&s->info_arena);
+    if (s->inst_arena.base) arena_destroy(&s->inst_arena);
+    if (s->targ_arena.base) arena_destroy(&s->targ_arena);
     *s = {};
 }
 
@@ -354,33 +417,58 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     Arena scratch = s->scratch;
     Arena type_arena = s->type_arena;
     Arena layout_arena = s->layout_arena;
+    Arena info_arena = s->info_arena;
+    Arena inst_arena = s->inst_arena;
+    Arena targ_arena = s->targ_arena;
     *s = {};
     s->arena = arena;
     s->scratch = scratch;
     s->type_arena = type_arena;
     s->layout_arena = layout_arena;
+    s->info_arena = info_arena;
+    s->inst_arena = inst_arena;
+    s->targ_arena = targ_arena;
     arena_reset(&s->arena);
     arena_reset(&s->scratch);
     arena_reset(&s->type_arena);
     arena_reset(&s->layout_arena);
+    arena_reset(&s->info_arena);
+    arena_reset(&s->inst_arena);
+    arena_reset(&s->targ_arena);
     s->p = p;
     s->options = options;
     s->types.init(&s->type_arena, 1 << 14);
     s->type_hash.init(&s->arena, 1 << 14);
     s->type_lists.init(&s->arena, 1 << 12);
-    s->info.init(&s->arena, p->decls.count);
+    s->info.init(&s->info_arena, p->decls.count);
     DeclInfo* infos = s->info.push_n(p->decls.count);
     std::memset(static_cast<void*>(infos), 0, u64{p->decls.count} * sizeof(DeclInfo));
+    s->info_index.init(&s->arena, 1 << 12);
     s->layouts.init(&s->layout_arena, 1 << 10);
     s->field_decls.init(&s->arena, 1 << 12);
     s->field_offsets.init(&s->arena, 1 << 12);
     s->bases.init(&s->arena, 1 << 10);
+    s->base_specs.init(&s->arena, 1 << 10);
     s->work.init(&s->arena);
+    s->insts.init(&s->inst_arena, 1 << 10);
+    Inst no_inst = {};
+    s->insts.push(no_inst);
+    s->inst_hash.init(&s->arena, 1 << 12);
+    s->targs.init(&s->targ_arena, 1 << 12);
+    TArg no_arg = {};
+    s->targs.push(no_arg);
+    s->completed.init(&s->arena);
+    s->pack_subs.init(&s->arena);
+    s->trait_ids.init(&s->arena, 1 << 8);
+    s->spec_insts.init(&s->arena);
+    s->inst_specs.init(&s->arena);
+    s->spec_args.init(&s->arena);
     Type none = {};
     s->types.push(none);
     for (u32 b = 1; b <= static_cast<u32>(Builtin::NullPtr); ++b) {
         s->builtin[b] = make(s, TypeKind::Builtin, static_cast<Builtin>(b), 0, 0, 0, 0, nullptr, 0, 0);
     }
+    templates_begin(s);
 }
 
 const char* why_name(Why why) {
@@ -398,6 +486,10 @@ const char* why_name(Why why) {
         case Why::NoUniqueAddress: return "no-unique-address";
         case Why::MemberPointer: return "member-pointer";
         case Why::Override: return "override";
+        case Why::Substitution: return "substitution";
+        case Why::Trait: return "trait";
+        case Why::Call: return "call";
+        case Why::Constraint: return "constraint";
         default: return "?";
     }
 }

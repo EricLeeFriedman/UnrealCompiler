@@ -116,7 +116,7 @@ struct Decl {
     u32 prev_named;   // the declaration of the same name in the same scope before this one
     // Typedef: the class, enum or template parameter the type names, if it names one.
     // UsingDecl, NamespaceAlias: what it refers to. A template: what it declares.
-    // A specialization: the template.
+    // A specialization of a class or variable template: the template.
     u32 target;
     u32 parent;       // the declaration it is written inside, 0 at the top
     u32 next;         // the next one written inside the same parent
@@ -314,6 +314,10 @@ UC_ASSERT_PLAIN_DATA(TemplateHead);
 //   Class                           spec_first is the class-key, spec_end the "{", decl_end the
 //                                   token after the "}"
 //   Enum                            [spec_first, spec_end) the underlying type, if written
+//   TemplateTypeParam,              [spec_first, spec_end) the default argument, if written
+//   TemplateTemplateParam
+//   TemplateValueParam              the specifiers and declarator of its type, as for a Var; its
+//                                   default argument is Decl::init
 struct DeclSyntax {
     u32 spec_first;
     u32 spec_end;
@@ -336,6 +340,10 @@ enum : u32 {
 // Decl::reserved of a Class: an unnamed struct or union that is a member object of the class
 // it is written in ("union { int a; float b; };").
 inline constexpr u8 kClassAnonymousMember = 1;
+
+// In Parser::closers, for a template argument list: its ">" was split off a ">>" or ">=", so the
+// token before the one it names is the last of the arguments, not the closer.
+inline constexpr u32 kCloserSplit = 0x80000000u;
 
 // #pragma pack from token `tok` on: the maximum field alignment, 0 for the default.
 struct PackChange {
@@ -372,8 +380,11 @@ struct Parser {
                                     //   class-key or "enum", the class or enum the specifier names
     Array<DeclSyntax> syntax;       // by declaration, where it has one (may be shorter than decls)
     HashMap<u32, u32> closers;      // a template argument list's "<", or a class or enum
-                                    //   specifier's first token, to the token after it
+                                    //   specifier's first token, to the token after it (for a
+                                    //   list, with kCloserSplit)
     HashMap<u32, u32> bounds;       // an array bound's "[" to the bound's Node
+    HashMap<u32, u32> targ_nodes;   // a template argument that is an expression: its first token to
+                                    //   its Node (0 if it was only parsed while looking ahead)
     Array<PackChange> packs;        // #pragma pack, in token order
 
     u32 pos;            // the current token

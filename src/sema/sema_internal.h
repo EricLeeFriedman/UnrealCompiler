@@ -6,6 +6,14 @@
 
 namespace uc {
 
+// Where tokens are read: the instance whose arguments the template parameters stand for, and
+// the declaration the tokens belong to, which says what classes are around them.
+struct Env {
+    u32 inst;
+    u32 of;
+};
+UC_ASSERT_PLAIN_DATA(Env);
+
 // ---- types (sema_types.cpp) -----------------------------------------------------------------
 
 QualType type_builtin(Sema* s, Builtin b);
@@ -14,13 +22,16 @@ QualType type_reference(Sema* s, QualType referee, bool rvalue);
 QualType type_member_pointer(Sema* s, QualType pointee, QualType cls);
 QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete);
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags);
-QualType type_record(Sema* s, u32 class_decl);
-QualType type_enum(Sema* s, u32 enum_decl);
-QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying);
+QualType type_record(Sema* s, u32 class_decl, u32 inst);
+QualType type_enum(Sema* s, u32 enum_decl, u32 inst);
+QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying, u32 inst);
 QualType type_vector(Sema* s, QualType element, u32 bytes);
 QualType type_unresolved(Sema* s, Why why, u32 tok);
-// `type` as named by tokens [first, end): sugar that prints those tokens.
-QualType type_written(Sema* s, QualType type, u32 first, u32 end);
+QualType type_param(Sema* s, u32 param);
+QualType type_dependent_array(Sema* s, QualType element, u32 param);
+QualType type_pack_expansion(Sema* s, QualType pattern);
+// `type` as named by tokens [first, end) read in `inst`: sugar that prints those tokens.
+QualType type_written(Sema* s, QualType type, u32 first, u32 end, u32 inst);
 // Adds cv-qualifiers; on an array they go to the element, as the language says.
 QualType add_quals(Sema* s, QualType t, u32 quals);
 inline bool is_unresolved(const Sema* s, QualType t) {
@@ -34,7 +45,9 @@ inline const Type& canonical_type(const Sema* s, QualType t) { return type_of(s,
 
 // ---- declarations (sema_resolve.cpp) --------------------------------------------------------
 
-DeclInfo* info_of(Sema* s, u32 decl);
+DeclInfo* info_of(Sema* s, u32 decl, u32 inst);
+// The type of a declaration in an instance.
+QualType decl_type(Sema* s, u32 decl, u32 inst);
 // The declaration that stands for a class or enum as a type: its first declaration in its scope.
 u32 tag_key(Sema* s, u32 decl);
 // The definition of the class or enum `key` names, or 0.
@@ -42,18 +55,98 @@ u32 tag_definition(Sema* s, u32 decl);
 // Inside a template: what is declared there depends on its parameters.
 bool decl_is_dependent(const Sema* s, u32 decl);
 // The type written as a type-id in tokens [first, end): decl-specifiers and an abstract declarator.
-QualType read_type_id(Sema* s, u32 first, u32 end);
-// The type a name at `name_tok` stands for, with template arguments ending at `end` if any.
-QualType read_type_name_at(Sema* s, u32* pos, u32 end);
+QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
+// The type a name at *pos stands for, with its qualifiers and template arguments.
+QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env);
+// What is written before the last "::" of a qualified name, in tokens [first, end): a namespace
+// (*is_namespace) or a type. False with *why if it is neither or is not known.
+bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* is_namespace, Why* why);
+// A name that may be a template's, for a template template argument: true with *tmpl the
+// template's key and *parent the instance it is a member of if the tokens are exactly that.
+bool read_template_name(Sema* s, u32 first, u32 end, Env env, u32* tmpl, u32* parent);
 // The value of alignas / __declspec(align) / __attribute__((aligned)) among [first, end), or 0.
-u32 read_align_attributes(Sema* s, u32 first, u32 end, bool* no_unique_address);
+// *why is set if there is an alignas whose operand could not be evaluated.
+u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why);
 const DeclSyntax* syntax_or_null(const Sema* s, u32 decl);
 // The token after a type's name written at `tok`: its qualifiers, components and template arguments.
 u32 written_name_end(const Sema* s, u32 tok);
 // Whether two types are the same, where an Unresolved part counts as the same when it is written
-// with the same tokens naming the same declarations. Templates are not instantiated yet, so
-// this is what tells "void f(TArray<int>&)" overrides "virtual void f(TArray<int>&)".
+// with the same tokens naming the same declarations.
 bool same_type_as_written(Sema* s, QualType a, QualType b, u32 depth);
+
+// ---- templates (sema_template.cpp) ----------------------------------------------------------
+
+void templates_begin(Sema* s);
+// The first declaration of the template `decl` declares: what stands for the template.
+u32 template_key(Sema* s, u32 decl);
+// The template a class (the class a template declares, its injected name, or a specialization)
+// belongs to, or 0.
+u32 template_of_class(Sema* s, u32 class_decl);
+// The template parameters a template declaration, or a specialization, declares, in order.
+u32 template_params(const Sema* s, u32 decl, u32* out, u32 cap);
+inline bool is_template_param(DeclKind kind) {
+    return kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam;
+}
+// The argument a template parameter stands for in `inst`. False if it has none there. Inside a
+// pack expansion that is being read, a pack stands for the element being read.
+bool find_binding(Sema* s, u32 inst, u32 param, TArg* out);
+// The same, but a pack is always the whole pack: for sizeof...(Ts).
+bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out);
+// The instance, among `inst` and those around it, that a declaration belongs to: the innermost
+// one whose definition the declaration is written inside; 0 for a declaration outside every
+// template. *outside is set if the declaration is inside a template that none of them
+// instantiates: it has to be found again, in the instance.
+u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside);
+// The arguments between "<" at `less` and its ">", as written and read in `env`, appended to
+// `out`: a pack expansion of a known pack is expanded. False with *why if they cannot be read.
+bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why);
+// The type "template<arguments>" names: a class template's specialization, or what an alias
+// template stands for. `parent` is the instance the template is a member of.
+QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 tok);
+// Chooses the definition of a class template's specialization: the template's or one of its
+// specializations'. False with *why if there is none or it cannot be told.
+bool inst_complete(Sema* s, u32 inst, Why* why);
+// The definition of a record type (declaration, instance) and the instance its members are read in.
+bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why);
+// A class written "template <> struct A<int>": a specialization with no parameters of its own,
+// outside every template.
+bool is_explicit_specialization(const Sema* s, u32 class_decl);
+// The instance of an explicit specialization's class, or 0.
+u32 specialization_inst(Sema* s, u32 class_decl);
+// An instance for reading a function template's body with the template arguments a call
+// writes: its parameters after those have no argument. Not shared: one is made for each call.
+u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count);
+// The value of a variable template's specialization.
+struct Value;
+bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, Value* out, Why* why);
+
+enum class Found : u8 { No, Yes, Unknown };
+// A member `name` of a class, looked for in its definition and then in its bases. With Yes,
+// *decl is the latest declaration of the name and *member_inst the instance it is in.
+Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth);
+// A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
+Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
+// The template parameter packs named in tokens [first, end) that have arguments in `env`: their
+// declarations in `out`, and the number of elements they agree on in *count. False if a pack
+// there has no argument, the counts differ, or there is none.
+bool find_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count);
+// Makes element `index` of each of those packs what the pack's name stands for, until pack_end.
+void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index);
+void pack_end(Sema* s, u32 found);
+
+inline const TArg* inst_args(const Sema* s, u32 inst) { return s->targs.data + s->insts.data[inst].first_arg; }
+inline u32 pack_first(const TArg& a) { return static_cast<u32>(a.value >> 32); }
+inline u32 pack_count(const TArg& a) { return static_cast<u32>(a.value); }
+bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb);
+bool arg_is_dependent(const Sema* s, const TArg& a);
+
+// ---- classes (sema_layout.cpp) --------------------------------------------------------------
+
+const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
+// The direct bases of a class in an instance: its definition's base clause, read once.
+bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, Why* why);
+// Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
+bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 
 // ---- constants (sema_const.cpp) -------------------------------------------------------------
 
@@ -61,12 +154,17 @@ struct Value {
     u64 bits;
     u8 width;  // 32 or 64 (smaller types are promoted)
     bool is_unsigned;
+    QualType type;  // bool, an enum or a character type, where the value has one of those; else 0
 };
 UC_ASSERT_PLAIN_DATA(Value);
 
-bool eval_node(Sema* s, u32 node, Value* out);
+// The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
+// that is because a template parameter has no argument.
+bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The value as a number of the given integer type's width and sign.
 Value value_convert(const Sema* s, Value v, QualType to);
+// The value of an enumerator or constant variable in an instance.
+bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 inline i64 value_signed(Value v) {
     if (v.width == 64) return static_cast<i64>(v.bits);
     return static_cast<i64>(static_cast<i32>(static_cast<u32>(v.bits)));
@@ -74,6 +172,17 @@ inline i64 value_signed(Value v) {
 bool builtin_is_integer(Builtin b);
 bool builtin_is_signed(Builtin b);
 u32 builtin_size(Builtin b);
+
+// ---- type traits (sema_traits.cpp) ----------------------------------------------------------
+
+// __is_enum(T) and the like: the TypeTrait node's value.
+bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
+
+// ---- printing (sema_dump.cpp) ---------------------------------------------------------------
+
+// For SemaOptions::trace: a line saying that class definition `def` in `inst` is not laid out
+// because of `member` (a field, or 0 for a base), and why.
+void trace_not_laid_out(Sema* s, u32 def, u32 inst, u32 member, Why why);
 
 // ---- tokens ---------------------------------------------------------------------------------
 
@@ -84,6 +193,8 @@ inline bool tok_is(const Sema* s, u32 tok, Tok kind) { return s->p->toks.data[to
 u32 skip_group(const Sema* s, u32 tok, u32 end);
 // At a template argument list's "<": the token after it, from what the parser recorded, or 0.
 u32 skip_template_args(const Sema* s, u32 tok);
+// At a template argument list's "<": the token after its last argument, or 0.
+u32 template_args_end(const Sema* s, u32 tok);
 // Attributes at `tok` ([[...]], __declspec, __attribute__, alignas): the token after them.
 u32 skip_attribute(const Sema* s, u32 tok, u32 end);
 Str ident_text(const Sema* s, u32 ident);

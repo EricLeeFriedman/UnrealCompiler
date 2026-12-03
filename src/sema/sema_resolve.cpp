@@ -29,7 +29,14 @@ u32 skip_group(const Sema* s, u32 tok, u32 end) {
 
 u32 skip_template_args(const Sema* s, u32 tok) {
     const u32* after = s->p->closers.find(tok);
-    return after != nullptr ? *after : 0;
+    return after != nullptr ? (*after & ~kCloserSplit) : 0;
+}
+
+u32 template_args_end(const Sema* s, u32 tok) {
+    const u32* after = s->p->closers.find(tok);
+    if (after == nullptr) return 0;
+    // A closer split off ">>" has no token: the arguments run up to the token that is left.
+    return (*after & kCloserSplit) ? (*after & ~kCloserSplit) : *after - 1;
 }
 
 u32 skip_attribute(const Sema* s, u32 tok, u32 end) {
@@ -95,7 +102,7 @@ bool is_name_token(const PpToken& t) { return t.kind == Tok::Identifier && t.res
 
 }  // namespace
 
-u32 read_align_attributes(Sema* s, u32 first, u32 end, bool* no_unique_address) {
+u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why) {
     u32 align = 0;
     for (u32 t = first; t < end;) {
         const PpToken& tok = tok_at(s, t);
@@ -115,16 +122,29 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, bool* no_unique_address) 
             const u32* node = s->p->bounds.find(t);
             if (node != nullptr) {
                 const Node& n = s->p->nodes.data[*node];
+                Why reason = Why::None;
+                bool known = false;
                 if (n.kind == NodeKind::Type) {
-                    QualType type = read_type_id(s, n.tok, n.extra);
+                    QualType type = read_type_id(s, n.tok, n.extra, env);
                     u64 size = 0;
                     u32 type_align = 0;
-                    Why why = Why::None;
-                    if (type != 0 && sema_size_align(s, type, &size, &type_align, &why)) align = max_of(align, type_align);
+                    if (type != 0 && is_unresolved(s, type)) {
+                        reason = unresolved_why(s, type);
+                    } else if (type != 0 && sema_size_align(s, type, &size, &type_align, &reason)) {
+                        align = max_of(align, type_align);
+                        known = true;
+                    }
                 } else {
                     Value v = {};
-                    if (eval_node(s, *node, &v)) align = max_of<u32>(align, static_cast<u32>(v.bits));
+                    if (eval_node(s, *node, env, &v, &reason)) {
+                        align = max_of<u32>(align, static_cast<u32>(v.bits));
+                        known = true;
+                    }
                 }
+                // An alignment that is not known must not be taken for none.
+                if (!known && *why == Why::None) *why = reason == Why::None ? Why::Constant : reason;
+            } else if (*why == Why::None) {
+                *why = Why::Syntax;
             }
             t = after;
             continue;
@@ -144,7 +164,7 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, bool* no_unique_address) 
         if ((k == Kw::class_ || k == Kw::struct_ || k == Kw::union_ || k == Kw::enum_ || k == Kw::interface_) && first != t) {
             // A class defined in the specifiers: its own attributes are its own.
             const u32* after = s->p->closers.find(t);
-            if (after != nullptr && *after > t) {
+            if (after != nullptr && *after > t && *after <= end) {
                 t = *after;
                 continue;
             }
@@ -203,6 +223,8 @@ bool same_written_name(Sema* s, u32 a, u32 b) {
         const PpToken& x = tok_at(s, a + i);
         const PpToken& y = tok_at(s, b + i);
         if (x.kind != y.kind) return false;
+        // "decltype(a)" and "decltype(b)" are not one name written twice.
+        if (x.kind == Tok::Identifier && x.reserved != 0 && kw_of(x) != Kw::template_) return false;
         if (x.kind == Tok::Identifier) {
             if (x.ident != y.ident || s->p->tok_ref.data[a + i] != s->p->tok_ref.data[b + i]) return false;
         } else if (x.kind == Tok::Number) {
@@ -236,7 +258,16 @@ bool same_type_as_written(Sema* s, QualType a, QualType b, u32 depth) {
 
 // ---- declarations ---------------------------------------------------------------------------
 
-DeclInfo* info_of(Sema* s, u32 decl) { return &s->info.data[decl]; }
+DeclInfo* info_of(Sema* s, u32 decl, u32 inst) {
+    if (inst == 0) return &s->info.data[decl];
+    bool added = false;
+    u32* slot = s->info_index.find_or_add((u64{inst} << 32) | decl, 0, &added);
+    if (added) {
+        DeclInfo none = {};
+        *slot = s->info.push(none);
+    }
+    return &s->info.data[*slot];
+}
 
 const DeclSyntax* syntax_or_null(const Sema* s, u32 decl) { return decl < s->p->syntax.count ? &s->p->syntax.data[decl] : nullptr; }
 
@@ -296,114 +327,429 @@ struct Reader {
     u32 pos;
     u32 end;
     u32 name_tok;  // the declaration's own name, to tell "T (x)" from "T (int)"
+    Env env;
+    bool ellipsis;  // read_declarator: "..." stood where the name goes
 };
 
 QualType read_declarator(Reader* r, QualType base, bool* has_name);
+QualType read_specifiers(Reader* r);
 
 QualType hidden_typedef(Sema* s, u32 decl) {
     const u32* words = s->p->keywords->words;
     u32 name = s->p->decls.data[decl].name;
-    if (name == words[kWord_size_t_]) return type_typedef(s, decl, type_builtin(s, Builtin::ULongLong));
+    if (name == words[kWord_size_t_]) return type_typedef(s, decl, type_builtin(s, Builtin::ULongLong), 0);
     // __builtin_va_list and its relatives are "char *" on x64 Windows.
-    return type_typedef(s, decl, type_pointer(s, type_builtin(s, Builtin::Char)));
+    return type_typedef(s, decl, type_pointer(s, type_builtin(s, Builtin::Char)), 0);
 }
 
-// The type a declaration found by lookup stands for.
-QualType named_type(Sema* s, u32 decl, u32 tok) {
+// ---- names ----------------------------------------------------------------------------------
+
+enum class NamedKind : u8 { None, Type, Namespace, Template, Value };
+
+// What a name stands for.
+struct Named {
+    NamedKind kind;
+    bool late;      // None: the declaration found is inside a template that the instance does not
+                    // instantiate (a base's): the name has to be looked up again in the instance
+    QualType type;  // Type: the type. None: an Unresolved type that says why.
+    u32 decl;       // Template: its key. Namespace, Value: the declaration.
+    u32 inst;       // Template: the instance it is a member of. Value: the instance it is in.
+};
+
+Named named_none(Sema* s, Why why, u32 tok) {
+    Named n = {};
+    n.type = type_unresolved(s, why, tok);
+    return n;
+}
+
+Named named_late(Sema* s, u32 tok) {
+    Named n = named_none(s, Why::Template, tok);
+    n.late = true;
+    return n;
+}
+
+Named named_type(Sema* s, QualType type, u32 tok) {
+    if (type == 0) return named_none(s, Why::Syntax, tok);
+    Named n = {};
+    if (type_of(s, type).kind == TypeKind::Unresolved) {
+        n.type = type;
+        return n;
+    }
+    n.kind = NamedKind::Type;
+    n.type = type;
+    return n;
+}
+
+Named named_template(u32 key, u32 parent) {
+    Named n = {};
+    n.kind = NamedKind::Template;
+    n.decl = key;
+    n.inst = parent;
+    return n;
+}
+
+bool is_type_like(DeclKind kind) {
+    switch (kind) {
+        case DeclKind::Class: case DeclKind::Enum: case DeclKind::Typedef: case DeclKind::UsingDecl: case DeclKind::TemplateTypeParam:
+        case DeclKind::TemplateTemplateParam: case DeclKind::ClassTemplate: case DeclKind::AliasTemplate: case DeclKind::Namespace:
+        case DeclKind::NamespaceAlias: return true;
+        default: return false;
+    }
+}
+
+Named read_name(Reader* r, bool* single_param);
+Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args);
+
+// "using Q::name;" in a class, where Q depends on the instance: the member `name` of Q there.
+Named resolve_using(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
     const Parser* p = s->p;
-    for (u32 steps = 0; steps < 32; ++steps) {
-        if (decl == 0) return type_unresolved(s, Why::UnknownName, tok);
-        const Decl& d = p->decls.data[decl];
-        switch (d.kind) {
-            case DeclKind::Class:
-                if (d.flags & kDeclHidden) {
-                    if (d.target != 0) {
-                        decl = d.target;
-                        continue;
-                    }
-                    return type_record(s, decl);  // type_info, _GUID
-                }
-                // A member of a class template: known once the template is instantiated.
-                if (decl_is_dependent(s, decl)) return type_unresolved(s, Why::Template, tok);
-                return type_record(s, tag_key(s, decl));
-            case DeclKind::Enum:
-                if (decl_is_dependent(s, decl)) return type_unresolved(s, Why::Template, tok);
-                return type_enum(s, tag_key(s, decl));
-            case DeclKind::Typedef:
-                if (d.flags & kDeclTemplated) return type_unresolved(s, Why::Template, tok);
-                if (d.flags & kDeclHidden) return hidden_typedef(s, decl);
-                if ((d.flags & kDeclDependent) || decl_is_dependent(s, decl)) return type_unresolved(s, Why::Template, tok);
-                return type_typedef(s, decl, sema_decl_type(s, decl));
-            case DeclKind::UsingDecl:
-                decl = d.target;
-                continue;
-            case DeclKind::TemplateTypeParam:
-            case DeclKind::TemplateTemplateParam: return type_unresolved(s, Why::Dependent, tok);
-            case DeclKind::ClassTemplate:
-            case DeclKind::AliasTemplate: return type_unresolved(s, Why::Template, tok);
-            default: return type_unresolved(s, Why::UnknownName, tok);
+    const Decl& d = p->decls.data[decl];
+    u32 name_tok = d.tok;
+    if (name_tok < 2 || !tok_is(s, name_tok - 1, Tok::ColonColon) || d.name == 0 || d.name >= kNameSpecial) return named_none(s, Why::Syntax, tok);
+    u32 first = name_tok;
+    for (u32 steps = 0; first > 0 && steps < 4096; ++steps) {
+        Kw k = kw_at(s, first - 1);
+        Tok kind = tok_at(s, first - 1).kind;
+        if (k == Kw::using_ || k == Kw::typename_) break;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return named_none(s, Why::Syntax, tok);
+        --first;
+    }
+    bool outside = false;
+    u32 owner = owner_inst(s, decl, inst, &outside);
+    if (outside) return named_late(s, tok);
+    Reader q = {s, first, name_tok - 1, 0, Env{owner, decl}, false};
+    bool single = false;
+    Named base = read_name(&q, &single);
+    if (base.kind != NamedKind::Type) return base.kind == NamedKind::None ? base : named_none(s, Why::Syntax, tok);
+    if (is_unresolved(s, base.type)) return named_none(s, unresolved_why(s, base.type), tok);
+    const Type& ct = canonical_type(s, base.type);
+    if (ct.kind != TypeKind::Record) return named_none(s, Why::Substitution, tok);
+    u32 found = 0;
+    u32 found_inst = 0;
+    Why why = Why::None;
+    switch (lookup_in_class(s, ct.a, ct.d, d.name, &found, &found_inst, &why, 0)) {
+        case Found::Yes: return resolve_decl(s, found, found_inst, tok, with_args);
+        case Found::Unknown: return named_none(s, why, tok);
+        default: return named_none(s, Why::Substitution, tok);
+    }
+}
+
+// What a declaration found by lookup stands for, read in `inst`.
+Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
+    const Parser* p = s->p;
+    // A function or variable may hide a class of the same name; where a type is asked for, the
+    // class is meant.
+    if (decl != 0 && !is_type_like(p->decls.data[decl].kind)) {
+        u32 steps = 0;
+        for (u32 x = p->decls.data[decl].prev_named; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            if (is_type_like(p->decls.data[x].kind)) {
+                decl = x;
+                break;
+            }
         }
     }
-    return type_unresolved(s, Why::UnknownName, tok);
+    for (u32 steps = 0; steps < 32; ++steps) {
+        if (decl == 0) return named_none(s, Why::UnknownName, tok);
+        const Decl& d = p->decls.data[decl];
+        switch (d.kind) {
+            case DeclKind::Class: {
+                u32 cls = decl;
+                bool injected = false;
+                if (d.flags & kDeclHidden) {
+                    if (d.target == 0) return named_type(s, type_record(s, decl, 0), tok);  // type_info, _GUID
+                    cls = d.target;
+                    injected = true;
+                }
+                u16 flags = p->decls.data[cls].flags;
+                if (flags & (kDeclTemplated | kDeclSpecialization)) {
+                    // The class of a template or of a specialization, by its own name inside
+                    // itself: the instance being read, or the template again if arguments follow.
+                    u32 found = 0;
+                    for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
+                        if (s->insts.data[i].pattern == cls) {
+                            found = i;
+                            break;
+                        }
+                    }
+                    if (found == 0 && is_explicit_specialization(s, cls)) found = specialization_inst(s, cls);
+                    if (with_args) {
+                        u32 tmpl = template_of_class(s, cls);
+                        if (tmpl == 0) return named_none(s, Why::Template, tok);
+                        if (found != 0) return named_template(tmpl, s->insts.data[found].parent);
+                        bool outside = false;
+                        u32 owner = owner_inst(s, tmpl, inst, &outside);
+                        if (outside) return named_late(s, tok);
+                        return named_template(tmpl, owner);
+                    }
+                    if (found != 0) {
+                        const Inst& in = s->insts.data[found];
+                        return named_type(s, type_record(s, p->decls.data[in.tmpl].target, found), tok);
+                    }
+                    if (inst != 0 || !injected) return named_late(s, tok);
+                    return named_none(s, Why::Dependent, tok);
+                }
+                bool outside = false;
+                u32 owner = owner_inst(s, cls, inst, &outside);
+                if (outside) return named_late(s, tok);
+                return named_type(s, type_record(s, tag_key(s, cls), owner), tok);
+            }
+            case DeclKind::Enum: {
+                bool outside = false;
+                u32 owner = owner_inst(s, decl, inst, &outside);
+                if (outside) return named_late(s, tok);
+                return named_type(s, type_enum(s, tag_key(s, decl), owner), tok);
+            }
+            case DeclKind::Typedef: {
+                if (d.flags & kDeclTemplated) return named_none(s, Why::Template, tok);
+                if (d.flags & kDeclHidden) return named_type(s, hidden_typedef(s, decl), tok);
+                bool outside = false;
+                u32 owner = owner_inst(s, decl, inst, &outside);
+                if (outside) return named_late(s, tok);
+                QualType under = decl_type(s, decl, owner);
+                if (under == 0) return named_none(s, Why::Syntax, tok);
+                if (type_of(s, under).kind == TypeKind::Unresolved) return named_type(s, under, tok);
+                return named_type(s, type_typedef(s, decl, under, owner), tok);
+            }
+            case DeclKind::UsingDecl:
+                if (d.target != 0 && !decl_is_dependent(s, decl)) {
+                    decl = d.target;
+                    continue;
+                }
+                return resolve_using(s, decl, inst, tok, with_args);
+            case DeclKind::TemplateTypeParam: {
+                TArg arg = {};
+                if (find_binding(s, inst, decl, &arg)) {
+                    if (arg.kind == ArgKind::Type) return named_type(s, arg.type, tok);
+                    return named_none(s, Why::Dependent, tok);  // a pack that is not expanded here
+                }
+                return named_type(s, type_param(s, decl), tok);
+            }
+            case DeclKind::TemplateTemplateParam: {
+                TArg arg = {};
+                if (find_binding(s, inst, decl, &arg)) {
+                    if (arg.kind == ArgKind::Template) return named_template(static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32));
+                    return named_none(s, Why::Dependent, tok);
+                }
+                return named_template(decl, 0);
+            }
+            case DeclKind::ClassTemplate:
+            case DeclKind::AliasTemplate: {
+                if (d.flags & kDeclHidden) return named_template(decl, 0);  // __make_integer_seq and its kind
+                bool outside = false;
+                u32 owner = owner_inst(s, decl, inst, &outside);
+                if (outside) return named_late(s, tok);
+                return named_template(template_key(s, decl), owner);
+            }
+            case DeclKind::Namespace: {
+                Named n = {};
+                n.kind = NamedKind::Namespace;
+                n.decl = decl;
+                return n;
+            }
+            case DeclKind::NamespaceAlias:
+                decl = d.target;
+                continue;
+            default: {
+                Named n = {};
+                n.kind = NamedKind::Value;
+                n.decl = decl;
+                n.inst = inst;
+                return n;
+            }
+        }
+    }
+    return named_none(s, Why::UnknownName, tok);
 }
 
-// [::] name [<args>] :: ... name [<args>]: a type's name.
-QualType read_name_type(Reader* r) {
+bool is_name_at(const Sema* s, u32 tok) { return is_name_token(tok_at(s, tok)); }
+
+// [::] name [<args>] :: ... name [<args>]: what it names. Stops after the last component.
+// *single_param is set if the whole name is one template parameter.
+Named read_name(Reader* r, bool* single_param) {
     Sema* s = r->s;
     u32 first = r->pos;
     u32 t = r->pos;
-    bool dependent = false;
-    if (tok_is(s, t, Tok::ColonColon)) ++t;
-    if (kw_at(s, t) == Kw::super) {
-        dependent = true;
+    *single_param = false;
+    if (t < r->end && tok_is(s, t, Tok::ColonColon)) ++t;
+    if (t < r->end && kw_at(s, t) == Kw::super) {
+        // __super::name: a name from some base class.
         ++t;
-        if (tok_is(s, t, Tok::ColonColon)) ++t;
+        if (t < r->end && tok_is(s, t, Tok::ColonColon)) ++t;
+        while (t < r->end) {
+            if (!is_name_at(s, t)) break;
+            ++t;
+            if (t < r->end && tok_is(s, t, Tok::Less)) {
+                u32 after = skip_template_args(s, t);
+                if (after == 0 || after > r->end) break;
+                t = after;
+            }
+            if (t + 1 < r->end && tok_is(s, t, Tok::ColonColon)) {
+                ++t;
+                continue;
+            }
+            break;
+        }
+        r->pos = t;
+        return named_none(s, Why::Dependent, first);
     }
-    u32 last = 0;
-    bool args = false;
-    bool qualifier_args = false;
+    Named cur = {};
+    bool have = false;
+    u32 components = 0;
     while (t < r->end) {
         if (kw_at(s, t) == Kw::template_) ++t;
-        if (t >= r->end || !is_name_token(tok_at(s, t))) {
+        if (t >= r->end || !is_name_at(s, t)) {
             r->pos = t;
-            return type_unresolved(s, Why::Syntax, first);
+            return named_none(s, Why::Syntax, first);
         }
-        last = t++;
-        args = false;
+        u32 name_tok = t++;
+        u32 ident = tok_at(s, name_tok).ident;
+        u32 less = 0;
         if (t < r->end && tok_is(s, t, Tok::Less)) {
             u32 after = skip_template_args(s, t);
-            if (after == 0 || after > r->end) {
-                r->pos = t;
-                return type_unresolved(s, Why::Syntax, first);
+            if (after != 0 && after <= r->end) {
+                less = t;
+                t = after;
             }
-            t = after;
-            args = true;
         }
-        if (t + 1 < r->end && tok_is(s, t, Tok::ColonColon) && is_name_token(tok_at(s, t + 1))) {
-            if (args) qualifier_args = true;
-            ++t;
-            continue;
+        ++components;
+        bool failed = false;
+        if (!have) {
+            u32 decl = s->p->tok_ref.data[name_tok];
+            if (decl != 0) cur = resolve_decl(s, decl, r->env.inst, name_tok, less != 0);
+            if (decl == 0 || cur.late) {
+                // Nothing the parser could see declares it, or a base that is a template's
+                // specialization does: look in the bases as they are in this instance.
+                u32 found = 0;
+                u32 found_inst = 0;
+                Why why = Why::None;
+                switch (lookup_inherited(s, r->env, ident, &found, &found_inst, &why)) {
+                    case Found::Yes:
+                        cur = resolve_decl(s, found, found_inst, name_tok, less != 0);
+                        if (cur.late) cur = named_none(s, Why::Template, first);
+                        break;
+                    case Found::Unknown: cur = named_none(s, why, first); break;
+                    default: cur = named_none(s, decl == 0 ? Why::UnknownName : (r->env.inst != 0 ? Why::Template : Why::Dependent), first); break;
+                }
+            }
+            if (components == 1 && cur.kind == NamedKind::Type && decl != 0 && s->p->decls.data[decl].kind == DeclKind::TemplateTypeParam) {
+                *single_param = true;
+            }
+        } else if (cur.kind == NamedKind::Namespace) {
+            *single_param = false;
+            cur = resolve_decl(s, s->p->tok_ref.data[name_tok], r->env.inst, name_tok, less != 0);
+            if (cur.late) cur = named_none(s, Why::Template, first);
+        } else if (cur.kind == NamedKind::Type) {
+            *single_param = false;
+            if (is_unresolved(s, cur.type)) {
+                cur = named_none(s, unresolved_why(s, cur.type), first);
+            } else {
+                const Type& ct = canonical_type(s, cur.type);
+                if (ct.kind == TypeKind::Record) {
+                    u32 cls = ct.a;
+                    u32 cls_inst = ct.d;
+                    Named member = {};
+                    bool resolved = false;
+                    u32 parsed = s->p->tok_ref.data[name_tok];
+                    if (cls_inst == 0 && parsed != 0) {
+                        member = resolve_decl(s, parsed, 0, name_tok, less != 0);
+                        resolved = !member.late;
+                    }
+                    if (!resolved) {
+                        u32 found = 0;
+                        u32 found_inst = 0;
+                        Why why = Why::None;
+                        switch (lookup_in_class(s, cls, cls_inst, ident, &found, &found_inst, &why, 0)) {
+                            case Found::Yes:
+                                member = resolve_decl(s, found, found_inst, name_tok, less != 0);
+                                if (member.late) member = named_none(s, Why::Template, first);
+                                break;
+                            case Found::Unknown: member = named_none(s, why, first); break;
+                            default: member = named_none(s, Why::Substitution, first); break;
+                        }
+                    }
+                    cur = member;
+                } else if (ct.kind == TypeKind::Enum) {
+                    cur = named_none(s, Why::Syntax, first);  // an enumerator: not a type
+                } else {
+                    cur = named_none(s, Why::Substitution, first);  // "int::type"
+                }
+            }
+        } else {
+            failed = true;
         }
-        if (t + 1 < r->end && tok_is(s, t, Tok::ColonColon) && kw_at(s, t + 1) == Kw::template_) {
-            if (args) qualifier_args = true;
+        if (failed) {
+            if (cur.kind != NamedKind::None) cur = named_none(s, cur.kind == NamedKind::Template ? Why::Template : Why::Syntax, first);
+        } else if (less != 0) {
+            if (cur.kind == NamedKind::Template) {
+                Temp temp = temp_begin(&s->scratch);
+                Array<TArg> args = {};
+                args.init(&s->scratch, 8);
+                Why why = Why::None;
+                if (read_template_args(s, less, r->env, &args, &why)) {
+                    QualType type = apply_template(s, cur.decl, cur.inst, args.data, args.count, name_tok);
+                    cur = named_type(s, type, first);
+                } else {
+                    cur = named_none(s, why, first);
+                }
+                temp_end(temp);
+            } else if (cur.kind != NamedKind::None) {
+                cur = named_none(s, Why::Syntax, first);
+            }
+        }
+        have = true;
+        if (t + 1 < r->end && tok_is(s, t, Tok::ColonColon) && (is_name_at(s, t + 1) || kw_at(s, t + 1) == Kw::template_)) {
+            // If what is before "::" is not known, the rest of the name is only stepped over.
             ++t;
             continue;
         }
         break;
     }
     r->pos = t;
-    if (dependent) return type_unresolved(s, Why::Dependent, first);
-    if (args || qualifier_args) {
-        // A specialization: the injected name of the class around it would be the one exception,
-        // and that only inside class templates, which are not read here.
-        return type_unresolved(s, Why::Template, first);
+    return cur;
+}
+
+// A name where a type stands. `written_first`, if not 0, is where the type's own tokens start:
+// a "typename" before the name.
+QualType read_name_type(Reader* r, u32 written_first = 0) {
+    Sema* s = r->s;
+    u32 first = written_first != 0 ? written_first : r->pos;
+    bool single_param = false;
+    Named n = read_name(r, &single_param);
+    switch (n.kind) {
+        case NamedKind::Type:
+            // A template parameter stands for its argument, and prints as it; any other name
+            // prints as it is written.
+            if (single_param) return n.type;
+            return type_written(s, n.type, first, r->pos, r->env.inst);
+        case NamedKind::None: return n.type != 0 ? n.type : type_unresolved(s, Why::Syntax, first);
+        case NamedKind::Template: return type_unresolved(s, Why::Template, first);
+        default: return type_unresolved(s, Why::Syntax, first);
     }
-    QualType named = named_type(s, s->p->tok_ref.data[last], first);
-    return type_of(s, named).kind == TypeKind::Unresolved ? named : type_written(s, named, first, t);
 }
 
 bool is_calling_convention(Kw k) {
     return k == Kw::cdecl_ || k == Kw::stdcall_ || k == Kw::fastcall_ || k == Kw::thiscall_ || k == Kw::vectorcall_;
+}
+
+// A class or enum specifier at `t`, ending at `after`: whether it has a body.
+bool specifier_has_body(const Sema* s, u32 t, u32 after) {
+    for (u32 i = t + 1; i < after;) {
+        const PpToken& tok = tok_at(s, i);
+        if (tok.kind == Tok::LBrace) return true;
+        if (tok.kind == Tok::Less) {
+            u32 skip = skip_template_args(s, i);
+            if (skip != 0 && skip <= after) {
+                i = skip;
+                continue;
+            }
+        }
+        if (tok.kind == Tok::LParen || tok.kind == Tok::LSquare) {
+            i = skip_group(s, i, after);
+            continue;
+        }
+        ++i;
+    }
+    return false;
 }
 
 // decl-specifiers: the type they name with its qualifiers, or 0 if they name none (a
@@ -428,24 +774,29 @@ QualType read_specifiers(Reader* r) {
         }
         if (tok.kind == Tok::Identifier && tok.reserved != 0) {
             Kw k = kw_of(tok);
-            bool type_word = true;
             switch (k) {
-                case Kw::const_: quals |= kQualConst; type_word = false; break;
-                case Kw::volatile_: quals |= kQualVolatile; type_word = false; break;
-                case Kw::restrict_: quals |= kQualRestrict; type_word = false; break;
+                case Kw::const_: quals |= kQualConst; break;
+                case Kw::volatile_: quals |= kQualVolatile; break;
+                case Kw::restrict_: quals |= kQualRestrict; break;
                 case Kw::unaligned: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr: case Kw::w64: case Kw::cdecl_:
                 case Kw::stdcall_: case Kw::fastcall_: case Kw::thiscall_: case Kw::vectorcall_: case Kw::typedef_: case Kw::static_:
                 case Kw::extern_: case Kw::inline_: case Kw::virtual_: case Kw::friend_: case Kw::constexpr_: case Kw::consteval_:
                 case Kw::constinit_: case Kw::mutable_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
-                case Kw::forceinline: case Kw::noreturn_: case Kw::extension: case Kw::typename_:
-                    type_word = false;
+                case Kw::forceinline: case Kw::noreturn_: case Kw::extension:
+                    break;
+                case Kw::typename_:
+                    // "typename A<T>::B": the keyword is part of how the type is written.
+                    if (named == 0 && base == Builtin::None && t + 1 < r->end && (tok_is(s, t + 1, Tok::ColonColon) || is_name_at(s, t + 1))) {
+                        r->pos = t + 1;
+                        named = read_name_type(r, t);
+                        continue;
+                    }
                     break;
                 case Kw::explicit_:
                     if (t + 1 < r->end && tok_is(s, t + 1, Tok::LParen)) {
                         r->pos = skip_group(s, t + 1, r->end);
                         continue;
                     }
-                    type_word = false;
                     break;
                 case Kw::declspec:
                 case Kw::attribute:
@@ -486,10 +837,42 @@ QualType read_specifiers(Reader* r) {
                         r->pos = r->end;
                         return type_unresolved(s, Why::Syntax, t);
                     }
-                    r->pos = *after;
-                    named = named_type(s, s->p->tok_ref.data[t], t);
-                    // "struct X" is printed as written, a definition by its name.
-                    if (type_of(s, named).kind != TypeKind::Unresolved) named = type_written(s, named, t, *after);
+                    u32 spec_end = *after;
+                    r->pos = spec_end;
+                    Named found = {};
+                    if (specifier_has_body(s, t, spec_end)) {
+                        // A definition: the class or enum the parser declared for it.
+                        found = resolve_decl(s, s->p->tok_ref.data[t], r->env.inst, t, false);
+                    } else {
+                        // "struct N::X<int>": the name is read like any other.
+                        u32 at = t + 1;
+                        if (k == Kw::enum_ && at < spec_end && (kw_at(s, at) == Kw::class_ || kw_at(s, at) == Kw::struct_)) ++at;
+                        while (at < spec_end) {
+                            Kw a = kw_at(s, at);
+                            if (a == Kw::declspec || a == Kw::attribute || a == Kw::alignas_ ||
+                                (tok_is(s, at, Tok::LSquare) && at + 1 < spec_end && tok_is(s, at + 1, Tok::LSquare))) {
+                                at = skip_attribute(s, at, spec_end);
+                            } else {
+                                break;
+                            }
+                        }
+                        Reader sub = {s, at, spec_end, 0, r->env, false};
+                        bool single = false;
+                        found = read_name(&sub, &single);
+                        if (found.kind != NamedKind::Type) {
+                            // "struct X" where nothing reads as a name: what the parser found.
+                            Named parsed = resolve_decl(s, s->p->tok_ref.data[t], r->env.inst, t, false);
+                            if (parsed.kind == NamedKind::Type || found.kind != NamedKind::None) found = parsed;
+                        }
+                    }
+                    if (found.kind == NamedKind::Type) {
+                        // "struct X" is printed as written, a definition by its name.
+                        named = type_written(s, found.type, t, spec_end, r->env.inst);
+                    } else if (found.kind == NamedKind::None && found.type != 0) {
+                        named = found.type;
+                    } else {
+                        named = type_unresolved(s, found.kind == NamedKind::Template ? Why::Template : Why::UnknownName, t);
+                    }
                     continue;
                 }
                 case Kw::decltype_: {
@@ -499,10 +882,20 @@ QualType read_specifiers(Reader* r) {
                     r->pos = after;
                     if (r->pos < r->end && tok_is(s, r->pos, Tok::ColonColon)) {
                         ++r->pos;
-                        read_name_type(r);
+                        Reader sub = *r;
+                        // The member's name is stepped over: what decltype names is not known.
+                        while (sub.pos < sub.end && (is_name_at(s, sub.pos) || tok_is(s, sub.pos, Tok::ColonColon) || kw_at(s, sub.pos) == Kw::template_)) {
+                            ++sub.pos;
+                            if (sub.pos < sub.end && tok_is(s, sub.pos, Tok::Less)) {
+                                u32 skip = skip_template_args(s, sub.pos);
+                                if (skip == 0 || skip > sub.end) break;
+                                sub.pos = skip;
+                            }
+                        }
+                        r->pos = sub.pos;
                         null = false;
                     }
-                    named = null ? type_written(s, type_builtin(s, Builtin::NullPtr), t, after) : type_unresolved(s, Why::Decltype, t);
+                    named = null ? type_written(s, type_builtin(s, Builtin::NullPtr), t, after, r->env.inst) : type_unresolved(s, Why::Decltype, t);
                     continue;
                 }
                 case Kw::auto_:
@@ -510,8 +903,34 @@ QualType read_specifiers(Reader* r) {
                     if (named != 0 || base != Builtin::None) goto done;
                     named = type_unresolved(s, Why::Auto, t);
                     break;
+                case Kw::underlying_type: {
+                    if (named != 0 || base != Builtin::None) goto done;
+                    if (!(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
+                        r->pos = t + 1;
+                        named = type_unresolved(s, Why::Syntax, t);
+                        continue;
+                    }
+                    u32 close = skip_group(s, t + 1, r->end);
+                    r->pos = close;
+                    QualType operand = read_type_id(s, t + 2, close - 1, r->env);
+                    if (operand == 0) {
+                        named = type_unresolved(s, Why::Syntax, t);
+                    } else if (is_unresolved(s, operand)) {
+                        named = type_unresolved(s, unresolved_why(s, operand), t);
+                    } else {
+                        const Type& ct = canonical_type(s, operand);
+                        if (ct.kind == TypeKind::Enum) {
+                            u32 def = tag_definition(s, ct.a);
+                            QualType under = decl_type(s, def != 0 ? def : ct.a, ct.d);
+                            // Printed as it is written, with the operand's type in it.
+                            named = under != 0 ? type_written(s, canonical(s, under), t, close, r->env.inst) : type_unresolved(s, Why::Incomplete, t);
+                        } else {
+                            named = type_unresolved(s, Why::Substitution, t);
+                        }
+                    }
+                    continue;
+                }
                 case Kw::typeof_:
-                case Kw::underlying_type:
                 case Kw::atomic_:
                 case Kw::complex_:
                     if (named != 0 || base != Builtin::None) goto done;
@@ -524,7 +943,6 @@ QualType read_specifiers(Reader* r) {
                     continue;
                 default: goto done;
             }
-            (void)type_word;
             ++r->pos;
             continue;
         }
@@ -604,7 +1022,7 @@ void skip_declarator_id(Reader* r) {
                 r->pos = n + 1;
             } else {
                 // A conversion function: operator T*&.
-                Reader sub = {s, n, r->end, 0};
+                Reader sub = {s, n, r->end, 0, r->env, false};
                 read_specifiers(&sub);
                 while (sub.pos < sub.end) {
                     const PpToken& x = tok_at(s, sub.pos);
@@ -637,15 +1055,15 @@ void skip_declarator_id(Reader* r) {
     }
 }
 
-// At a name: if it is "X::*" (a pointer to member), the class X and the position after "*".
-bool member_pointer_at(Reader* r, u32* cls_tok, u32* after) {
+// At a name: if it is "X::*" (a pointer to member), the position after the class's name and
+// the position after "*".
+bool member_pointer_at(Reader* r, u32* cls_end, u32* after) {
     Sema* s = r->s;
     u32 t = r->pos;
     if (tok_is(s, t, Tok::ColonColon)) ++t;
-    u32 last = 0;
     while (t < r->end) {
         if (!is_name_token(tok_at(s, t))) return false;
-        last = t++;
+        ++t;
         if (t < r->end && tok_is(s, t, Tok::Less)) {
             u32 a = skip_template_args(s, t);
             if (a == 0) return false;
@@ -653,7 +1071,7 @@ bool member_pointer_at(Reader* r, u32* cls_tok, u32* after) {
         }
         if (t + 1 < r->end && tok_is(s, t, Tok::ColonColon)) {
             if (tok_is(s, t + 1, Tok::Star)) {
-                *cls_tok = last;
+                *cls_end = t;
                 *after = t + 2;
                 return true;
             }
@@ -723,11 +1141,34 @@ QualType adjust_parameter(Sema* s, QualType t) {
     return t;
 }
 
+// One parameter written in [start, stop): its type. *expands is set if "..." follows the
+// type: a pack expansion ("Ts... args"), or a C variadic function written without a comma.
+QualType read_parameter(Reader* r, u32 start, u32 stop, bool* expands) {
+    Sema* s = r->s;
+    Reader sub = {s, start, stop, 0, r->env, false};
+    QualType spec = read_specifiers(&sub);
+    if (spec == 0) return type_unresolved(s, Why::Syntax, start);
+    bool named = false;
+    QualType type = read_declarator(&sub, spec, &named);
+    if (sub.pos < stop && tok_is(s, sub.pos, Tok::Ellipsis) && sub.pos + 1 == stop) {
+        // "int..." is a C variadic function written without a comma; "Ts..." a pack.
+        *expands = true;
+        return type;
+    }
+    if (sub.ellipsis) {
+        *expands = true;
+        return type;
+    }
+    if (sub.pos != stop) return type_unresolved(s, Why::Syntax, sub.pos);
+    return type;
+}
+
 // The parameters between "(" at `open` and ")" at `close`.
 QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) {
     Sema* s = r->s;
     Temp temp = temp_begin(&s->scratch);
-    QualType* params = push_array<QualType>(&s->scratch, 256);
+    const u32 cap = 256;
+    QualType* params = push_array<QualType>(&s->scratch, cap);
     u32 count = 0;
     u32 first = open + 1;
     if (close == first) {
@@ -766,31 +1207,41 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
                     const PpToken& x = tok_at(s, i);
                     if (x.kind == Tok::LParen || x.kind == Tok::LSquare || x.kind == Tok::LBrace) ++d2;
                     if (x.kind == Tok::RParen || x.kind == Tok::RSquare || x.kind == Tok::RBrace) --d2;
+                    if (x.kind == Tok::Less && d2 == 0) {
+                        u32 after = skip_template_args(s, i);
+                        if (after != 0 && after <= t) i = after - 1;
+                        continue;
+                    }
                     if (x.kind == Tok::Equal && d2 == 0) {
                         stop = i;
                         break;
                     }
                 }
-                Reader sub = {s, start, stop, 0};
-                QualType spec = read_specifiers(&sub);
-                QualType type = 0;
-                if (spec == 0) {
-                    type = type_unresolved(s, Why::Syntax, start);
+                bool expands = false;
+                QualType type = read_parameter(r, start, stop, &expands);
+                if (!expands) {
+                    if (count < cap) params[count++] = adjust_parameter(s, type);
                 } else {
-                    bool named = false;
-                    type = read_declarator(&sub, spec, &named);
-                    if (sub.pos < stop && tok_is(s, sub.pos, Tok::Ellipsis)) {
-                        // "T... args" or a C variadic written without a comma.
-                        if (sub.pos + 1 == stop) {
-                            flags |= kTypeVariadic;
-                        } else {
-                            type = type_unresolved(s, Why::Dependent, start);
+                    u32 packs[8] = {};
+                    u32 found = 0;
+                    u32 elements = 0;
+                    if (find_packs(s, start, stop, r->env, packs, 8, &found, &elements)) {
+                        // A pack with arguments: one parameter for each.
+                        for (u32 i = 0; i < elements; ++i) {
+                            pack_begin(s, packs, found, r->env, i);
+                            bool again = false;
+                            QualType one = read_parameter(r, start, stop, &again);
+                            pack_end(s, found);
+                            if (count < cap) params[count++] = adjust_parameter(s, one);
                         }
-                    } else if (sub.pos != stop) {
-                        type = type_unresolved(s, Why::Syntax, sub.pos);
+                    } else if (found == 0 && !is_unresolved(s, type)) {
+                        // No pack: "int..." is the C form.
+                        if (count < cap) params[count++] = adjust_parameter(s, type);
+                        flags |= kTypeVariadic;
+                    } else {
+                        if (count < cap) params[count++] = type_pack_expansion(s, adjust_parameter(s, type));
                     }
                 }
-                if (count < 256) params[count++] = adjust_parameter(s, type);
             }
             start = t + 1;
         }
@@ -842,10 +1293,10 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             continue;
         }
         if (is_name_token(tok) || tok.kind == Tok::ColonColon) {
-            u32 cls_tok = 0;
+            u32 cls_end = 0;
             u32 after = 0;
-            if (member_pointer_at(r, &cls_tok, &after)) {
-                Reader name = {s, r->pos, after - 2, 0};
+            if (member_pointer_at(r, &cls_end, &after)) {
+                Reader name = {s, r->pos, cls_end, 0, r->env, false};
                 QualType cls = read_name_type(&name);
                 r->pos = after;
                 base = type_member_pointer(s, base, cls);
@@ -858,7 +1309,10 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     // The name, or a declarator in parentheses.
     u32 inner_first = 0;
     u32 inner_end = 0;
-    if (r->pos < r->end && tok_is(s, r->pos, Tok::Ellipsis)) ++r->pos;
+    if (r->pos < r->end && tok_is(s, r->pos, Tok::Ellipsis)) {
+        ++r->pos;
+        r->ellipsis = true;
+    }
     if (r->pos < r->end && tok_is(s, r->pos, Tok::LParen) && is_grouping(r)) {
         u32 close = skip_group(s, r->pos, r->end);
         inner_first = r->pos + 1;
@@ -912,7 +1366,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     r->pos = (k == Kw::restrict_ || k == Kw::unaligned) ? q + 1 : skip_attribute(s, q, r->end);
                 } else if (x.kind == Tok::Arrow) {
                     ++r->pos;
-                    Reader sub = {s, r->pos, r->end, 0};
+                    Reader sub = {s, r->pos, r->end, 0, r->env, false};
                     QualType spec = read_specifiers(&sub);
                     bool named = false;
                     one.trailing = spec != 0 ? read_declarator(&sub, spec, &named) : type_unresolved(s, Why::Syntax, q);
@@ -943,8 +1397,17 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 continue;
             }
             Value v = {};
-            if (!eval_node(s, *node, &v)) {
-                base = type_unresolved(s, Why::Constant, one.open);
+            Why why = Why::None;
+            if (!eval_node(s, *node, r->env, &v, &why)) {
+                if (why == Why::Dependent) {
+                    // "T[N]" with N a parameter: what a partial specialization matches.
+                    const Node& n = s->p->nodes.data[*node];
+                    u32 param = 0;
+                    if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam) param = n.ref;
+                    base = type_dependent_array(s, base, param);
+                } else {
+                    base = type_unresolved(s, why == Why::None ? Why::Constant : why, one.open);
+                }
                 continue;
             }
             base = type_array(s, base, v.bits, false);
@@ -954,33 +1417,108 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         }
     }
     if (inner_first != 0) {
-        Reader inner = {s, inner_first, inner_end, r->name_tok};
+        Reader inner = {s, inner_first, inner_end, r->name_tok, r->env, false};
         base = read_declarator(&inner, base, has_name);
+        if (inner.ellipsis) r->ellipsis = true;
     }
     return base;
 }
 
 }  // namespace
 
-QualType read_type_id(Sema* s, u32 first, u32 end) {
-    Reader r = {s, first, end, 0};
+QualType read_type_id(Sema* s, u32 first, u32 end, Env env) {
+    Reader r = {s, first, end, 0, env, false};
     QualType spec = read_specifiers(&r);
     if (spec == 0) return 0;
     bool named = false;
-    return read_declarator(&r, spec, &named);
+    QualType type = read_declarator(&r, spec, &named);
+    if (r.pos < end) return type_unresolved(s, Why::Syntax, r.pos);
+    return type;
 }
 
-QualType read_type_name_at(Sema* s, u32* pos, u32 end) {
-    Reader r = {s, *pos, end, 0};
+QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env) {
+    Reader r = {s, *pos, end, 0, env, false};
     if (r.pos < end && kw_at(s, r.pos) == Kw::typename_) ++r.pos;
-    QualType t = read_name_type(&r);
+    QualType t = 0;
+    if (r.pos < end && kw_at(s, r.pos) == Kw::decltype_) {
+        t = read_specifiers(&r);
+    } else {
+        t = read_name_type(&r);
+    }
     *pos = r.pos;
     return t;
 }
 
-QualType sema_decl_type(Sema* s, u32 decl) {
-    if (decl == 0 || decl >= s->info.count) return 0;
-    DeclInfo* info = info_of(s, decl);
+bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* is_namespace, Why* why) {
+    *type = 0;
+    *is_namespace = false;
+    Reader r = {s, first, end, 0, env, false};
+    if (r.pos < end && kw_at(s, r.pos) == Kw::typename_) ++r.pos;
+    if (r.pos < end && kw_at(s, r.pos) == Kw::decltype_) {
+        *why = Why::Decltype;
+        return false;
+    }
+    bool single = false;
+    Named n = read_name(&r, &single);
+    if (r.pos != end) {
+        *why = Why::Syntax;
+        return false;
+    }
+    switch (n.kind) {
+        case NamedKind::Namespace:
+            *is_namespace = true;
+            return true;
+        case NamedKind::Type:
+            *type = n.type;
+            return true;
+        case NamedKind::None:
+            *why = n.type != 0 ? unresolved_why(s, n.type) : Why::Syntax;
+            if (*why == Why::None) *why = Why::Syntax;
+            return false;
+        default:
+            *why = Why::Syntax;
+            return false;
+    }
+}
+
+bool read_template_name(Sema* s, u32 first, u32 end, Env env, u32* tmpl, u32* parent) {
+    // Only names: [::] name (:: name)*, the last without arguments.
+    u32 t = first;
+    if (t < end && tok_is(s, t, Tok::ColonColon)) ++t;
+    if (t >= end || !is_name_token(tok_at(s, end - 1))) return false;
+    u32 last = end - 1;
+    u32 found = s->p->tok_ref.data[last];
+    if (found != 0) {
+        DeclKind kind = s->p->decls.data[found].kind;
+        bool injected = kind == DeclKind::Class && (s->p->decls.data[found].flags & kDeclHidden) && s->p->decls.data[found].target != 0 &&
+                        (s->p->decls.data[s->p->decls.data[found].target].flags & (kDeclTemplated | kDeclSpecialization));
+        if (kind != DeclKind::ClassTemplate && kind != DeclKind::AliasTemplate && kind != DeclKind::TemplateTemplateParam && !injected &&
+            kind != DeclKind::UsingDecl) {
+            return false;
+        }
+        // Inside a class template its own name is the class, unless it stands where only a
+        // template can: that is decided by the parameter it is given to, so say what it could be.
+        if (injected) {
+            u32 key = template_of_class(s, s->p->decls.data[found].target);
+            if (key == 0) return false;
+            bool outside = false;
+            *tmpl = key;
+            *parent = owner_inst(s, key, env.inst, &outside);
+            return !outside;
+        }
+    }
+    Reader r = {s, first, end, 0, env, false};
+    bool single = false;
+    Named n = read_name(&r, &single);
+    if (r.pos != end || n.kind != NamedKind::Template) return false;
+    *tmpl = n.decl;
+    *parent = n.inst;
+    return true;
+}
+
+QualType decl_type(Sema* s, u32 decl, u32 inst) {
+    if (decl == 0 || decl >= s->p->decls.count) return 0;
+    DeclInfo* info = info_of(s, decl, inst);
     if (info->state & kInfoTypeDone) return info->type;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -989,19 +1527,21 @@ QualType sema_decl_type(Sema* s, u32 decl) {
     QualType result = 0;
     u32 align = 0;
     const DeclSyntax* syntax = syntax_or_null(s, decl);
+    Env env = {inst, decl};
+    bool dependent = inst == 0 && decl_is_dependent(s, decl);
     switch (d.kind) {
         case DeclKind::Class:
             if ((d.flags & kDeclHidden) && d.target != 0) {
-                result = sema_decl_type(s, d.target);
-            } else if (decl_is_dependent(s, decl)) {
+                result = decl_type(s, d.target, inst);
+            } else if (dependent || (d.flags & (kDeclTemplated | kDeclSpecialization))) {
                 result = type_unresolved(s, (d.flags & kDeclTemplated) ? Why::Template : Why::Dependent, d.tok);
             } else {
-                result = type_record(s, tag_key(s, decl));
+                result = type_record(s, tag_key(s, decl), inst);
             }
             break;
         case DeclKind::Enum:
             if (syntax != nullptr && syntax->spec_first != 0) {
-                Reader r = {s, syntax->spec_first, syntax->spec_end, 0};
+                Reader r = {s, syntax->spec_first, syntax->spec_end, 0, env, false};
                 result = read_specifiers(&r);
                 if (result == 0) result = type_unresolved(s, Why::Syntax, syntax->spec_first);
             } else {
@@ -1012,8 +1552,9 @@ QualType sema_decl_type(Sema* s, u32 decl) {
         case DeclKind::Var:
         case DeclKind::Field:
         case DeclKind::Function:
-        case DeclKind::Typedef: {
-            if (decl_is_dependent(s, decl)) {
+        case DeclKind::Typedef:
+        case DeclKind::TemplateValueParam: {
+            if (dependent) {
                 result = type_unresolved(s, (d.flags & kDeclTemplated) ? Why::Template : Why::Dependent, d.tok);
                 break;
             }
@@ -1021,7 +1562,7 @@ QualType sema_decl_type(Sema* s, u32 decl) {
                 result = type_unresolved(s, Why::Syntax, d.tok);
                 break;
             }
-            Reader r = {s, syntax->spec_first, syntax->spec_end, 0};
+            Reader r = {s, syntax->spec_first, syntax->spec_end, 0, env, false};
             QualType base = read_specifiers(&r);
             if (base == 0) {
                 if (d.kind != DeclKind::Function) {
@@ -1031,10 +1572,16 @@ QualType sema_decl_type(Sema* s, u32 decl) {
                 base = type_builtin(s, Builtin::Void);  // a constructor, destructor or conversion
             }
             bool no_unique_address = false;
-            align = read_align_attributes(s, syntax->spec_first, syntax->spec_end, &no_unique_address);
-            align = max_of(align, read_align_attributes(s, syntax->decl_first, syntax->decl_end, &no_unique_address));
-            if (no_unique_address) info_of(s, decl)->facts |= kFactNoUniqueAddress;
-            Reader dr = {s, syntax->decl_first, syntax->decl_end, d.name != 0 ? d.tok : 0};
+            Why align_why = Why::None;
+            align = read_align_attributes(s, syntax->spec_first, syntax->spec_end, env, &no_unique_address, &align_why);
+            align = max_of(align, read_align_attributes(s, syntax->decl_first, syntax->decl_end, env, &no_unique_address, &align_why));
+            if (no_unique_address) info_of(s, decl, inst)->facts |= kFactNoUniqueAddress;
+            if (align_why != Why::None && (d.kind == DeclKind::Field || d.kind == DeclKind::Typedef)) {
+                DeclInfo* unknown = info_of(s, decl, inst);
+                unknown->facts |= kFactAlignUnknown;
+                unknown->why = align_why;
+            }
+            Reader dr = {s, syntax->decl_first, syntax->decl_end, d.name != 0 ? d.tok : 0, env, false};
             bool named = false;
             result = read_declarator(&dr, base, &named);
             if (d.kind == DeclKind::Typedef) {
@@ -1056,11 +1603,13 @@ QualType sema_decl_type(Sema* s, u32 decl) {
         }
         default: break;
     }
-    info = info_of(s, decl);
+    info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);
-    info->state = static_cast<u8>((info->state & ~kInfoTypeBusy) | kInfoTypeDone);
+    info->state = static_cast<u16>((info->state & ~kInfoTypeBusy) | kInfoTypeDone);
     return result;
 }
+
+QualType sema_decl_type(Sema* s, u32 decl) { return decl_type(s, decl, 0); }
 
 }  // namespace uc

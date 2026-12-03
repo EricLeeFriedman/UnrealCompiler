@@ -5,8 +5,8 @@ r"""Writes tests/sema/sema_cases.inc from tests/sema/cases.txt: each case with c
 
 Every case is written to a scratch folder and given to clang-cl (C++20, /Zp8 as Unreal's
 command lines have it, -fsyntax-only -Xclang -fdump-record-layouts-complete). The layouts it
-prints, without template specializations and lambdas and with unnamed classes named as
-compare_layouts.py names them, go into the generated file with the case's text. The unit test
+prints, without lambdas and with unnamed classes named as compare_layouts.py names them, go into
+the generated file with the case's text. The unit test
 needs no clang: it runs our semantic analysis on the same text, held in memory, and compares.
 
 With --sema-dump, our side is run on each case too and every case it disagrees on is shown.
@@ -51,10 +51,23 @@ def layouts(path):
     records, _ = compare_layouts.read_records(path)
     kept = []
     for name, lines in records:
-        if "<" in name or "(lambda at" in name or name.startswith("struct __NSConstantString_tag"):
+        if "(lambda at" in name or name.startswith("struct __NSConstantString_tag"):
             continue
         kept.append("".join(line + "\n" for line in lines))
     return "".join(record + "\n" for record in sorted(kept))
+
+
+def same_layouts(ours, clang):
+    """Whether our text is clang's, line for line in any order. sema_dump marks the value
+    arguments that clang may print or leave out (compare_layouts.forms); the unit test itself
+    runs without the marks."""
+    unmatched = clang.split("\n")
+    for line in ours.split("\n"):
+        hit = next((form for form in compare_layouts.forms(line) if form in unmatched), None)
+        if hit is None:
+            return False
+        unmatched.remove(hit)
+    return not unmatched
 
 
 def main():
@@ -92,7 +105,7 @@ def main():
                     f.write(f"{job}\t{ours}\n")
                 subprocess.run([os.path.abspath(args.sema_dump), "--jobs", jobs], capture_output=True)
                 got = layouts(ours)
-                if got != case["expected"]:
+                if not same_layouts(got, case["expected"]):
                     differing += 1
                     print(f"case {case['name']}: our layouts differ")
                     a, b = got.split("\n"), case["expected"].split("\n")

@@ -4,8 +4,9 @@ tests/sema/sema_cases.inc, which holds every case with the layouts clang printed
 records; test_sema.cpp then requires the same text from our record layouts.
 
 A case starts at "==== name" and runs to the next one. Text before the first case, like this,
-is ignored. A case must compile as C++20 without any header. Template specializations and
-lambdas are left out of the expected text: this stage does not instantiate templates.
+is ignored. A case must compile as C++20 without any header. Lambdas are left out of the
+expected text. A case's templates must be used only where our analysis instantiates them too
+(a field, a base, a constant), not in a function body: clang lists every specialization it makes.
 
 ==== builtin_types
 struct Builtins {
@@ -171,3 +172,235 @@ struct PackedAligned { char c; Aligned8Member m; };
 struct Point { float x, y, z; };
 struct Mesh { Point points[3]; Point* first; unsigned count; };
 struct Grid { Mesh meshes[2][2]; };
+
+==== template_instances
+template <class T> struct Box { T value; };
+template <class T, int N = 4> struct Arr { T items[N]; int count; };
+template <class T> struct Outer {
+    struct Inner { T a; int b; };
+    template <class U> struct Rebind { T t; U u; };
+    typedef T Elem;
+    Inner inner;
+};
+namespace N { template <class T, class A = Box<T>> struct Vec { A alloc; T* data; }; }
+template <class T> using BoxOf = Box<T>;
+struct Uses {
+    Box<int> a;
+    Arr<short> b;
+    Arr<double, 3> c;
+    Outer<short>::Inner d;
+    Outer<char>::Rebind<long long> e;
+    Outer<double>::Elem f;
+    Outer<int> g;
+    N::Vec<int> h;
+    N::Vec<char, Arr<char, 2>> i;
+    BoxOf<bool> j;
+    Box<Box<Box<int>>> k;
+    Box<const char*> l;
+    Box<int (*)(char, double)> m;
+    Box<int[3]>* n;
+};
+
+==== template_specializations
+template <class T> struct Ptr { T* p; };
+template <class T> struct Ptr<T*> { T** pp; int extra; };
+template <> struct Ptr<bool> { char c; };
+template <class T, class U> struct Pair { T first; U second; };
+template <class T> struct Pair<T, T> { T both[2]; };
+template <class T> struct Pair<T, void> { T only; };
+template <class T> struct Pair<T*, T> { T* ptr; char tag; };
+template <class T> struct Fn;
+template <class R, class... A> struct Fn<R(A...)> { R (*call)(A...); char count[sizeof...(A) + 1]; };
+template <class T> struct Size { char zero; };
+template <class T, unsigned long long N> struct Size<T[N]> { char bytes[N]; };
+template <class T> struct Size<T&> { char ref[2]; };
+template <class T> struct Size<const T> { char constant[3]; };
+struct Explicit { struct Tag {}; };
+template <> struct Ptr<Explicit::Tag> { struct Nested { short s; }; Nested n; };
+template <> struct Ptr<unsigned long> { long v; };
+struct Uses {
+    Ptr<int> a;
+    Ptr<int*> b;
+    Ptr<bool> c;
+    Pair<int, char> d;
+    Pair<short, short> e;
+    Pair<double, void> f;
+    Pair<char*, char> g;
+    Fn<void()> h;
+    Fn<int(char, double)> i;
+    Size<int> j;
+    Size<char[7]> k;
+    Size<int&> l;
+    Size<const double> m;
+    Ptr<Explicit::Tag> n;
+    Ptr<unsigned long> o;
+};
+
+==== template_constants
+template <class T, T v> struct Constant { static constexpr T value = v; };
+template <bool B> using BoolConstant = Constant<bool, B>;
+template <bool B, class T, class F> struct If { using type = T; };
+template <class T, class F> struct If<false, T, F> { using type = F; };
+template <bool B, class T, class F> using IfT = typename If<B, T, F>::type;
+template <class, class> constexpr bool same = false;
+template <class T> constexpr bool same<T, T> = true;
+template <class T> struct IsPointer : BoolConstant<false> {};
+template <class T> struct IsPointer<T*> : BoolConstant<true> {};
+template <class T> struct Counted { enum { Count = sizeof(T) * 2 }; static const int Half = Count / 4; };
+template <class T> constexpr bool small = sizeof(T) <= 4;
+template <class T> struct Pick { IfT<IsPointer<T>::value, long long, char> x; char pad[Counted<T>::Count]; };
+template <class T> struct SmallPick { char buf[small<T> ? 1 : 16]; char half[Counted<T>::Half + 1]; };
+template <class T, class U> struct SameSize { char c[same<T, U> ? 2 : 5]; };
+enum class Color : unsigned char { Red, Green = 5, Blue };
+enum Plain { PlainA, PlainB = 3 };
+template <Color C> struct Colored { char data[static_cast<int>(C) + 1]; };
+template <Plain P, bool B = true> struct Plained { int x; };
+template <class T, int N> struct Bits { T low : N; T high : N + 1; };
+struct Uses {
+    Constant<int, 7> a;
+    BoolConstant<true> b;
+    Pick<int> c;
+    Pick<int*> d;
+    SmallPick<char> e;
+    SmallPick<double> f;
+    SameSize<int, int> g;
+    SameSize<int, long> h;
+    Colored<Color::Green> i;
+    Colored<Color::Blue> j;
+    Plained<PlainB> k;
+    Plained<PlainA, false> l;
+    Bits<unsigned, 3> m;
+};
+
+==== template_packs
+template <class... Ts> struct Tuple;
+template <> struct Tuple<> {};
+template <class T, class... Rest> struct Tuple<T, Rest...> : Tuple<Rest...> { T head; };
+template <class T, T... Vals> struct Sequence { static constexpr unsigned long long size = sizeof...(Vals); };
+template <class T, T N> using MakeSequence = __make_integer_seq<Sequence, T, N>;
+template <class T, unsigned I, unsigned Size> struct Element { T value; };
+template <class Indices, class... Ts> struct Base;
+template <unsigned... Is, class... Ts> struct Base<Sequence<unsigned, Is...>, Ts...> : Element<Ts, Is, sizeof...(Ts)>... {};
+template <class... Ts> struct Flat : Base<MakeSequence<unsigned, sizeof...(Ts)>, Ts...> {};
+template <class... Ts> struct AllSmall { static constexpr bool value = ((sizeof(Ts) <= 4) && ...); char pad[value ? 1 : 9]; };
+template <class... Ts> struct Count { char pad[sizeof...(Ts) + 1]; };
+template <template <class...> class C, class T> struct Wrap { C<T> inner; };
+template <class T> struct Holder { T held; };
+struct Uses {
+    Tuple<int, char, double> a;
+    MakeSequence<int, 3> b;
+    Flat<char, long long, short> c;
+    AllSmall<int, char> d;
+    AllSmall<int, double> e;
+    Count<int, int, int> f;
+    Count<> g;
+    Wrap<Holder, short> h;
+};
+
+==== template_members_and_bases
+template <class T> struct TBase { typedef T SizeType; SizeType size; enum { Count = sizeof(T) }; };
+template <class T> struct TDerived : TBase<T> {
+    using typename TBase<T>::SizeType;
+    using Super = TBase<T>;
+    SizeType extra;
+    typename Super::SizeType other;
+    char buf[Super::Count];
+};
+struct Plain : TBase<short> { SizeType mine; };
+template <class T> struct Crtp { T* self; };
+struct Leaf : Crtp<Leaf> { int x; };
+template <class T> struct Mixin : T { int more; };
+struct Root { virtual void f(); long r; };
+template <class T> struct Virt : Root { void f() override; T payload; virtual void g(); };
+template <class T> struct Shared : virtual Root { T s; };
+template <class T> union Either { T value; char raw[9]; };
+template <class T> struct WithAnonymous { union { T t; char c[3]; }; struct { short lo, hi; }; };
+template <class T> struct alignas(16) Aligned { T v; };
+template <class T, int N> struct alignas(N) AlignedBy { T v; };
+#pragma pack(push, 1)
+template <class T> struct Packed { char c; T v; };
+#pragma pack(pop)
+struct Uses {
+    TDerived<long long> a;
+    Plain b;
+    Leaf c;
+    Mixin<Root> d;
+    Virt<short> e;
+    Shared<char> f;
+    Either<double> g;
+    WithAnonymous<int> h;
+    Aligned<char> i;
+    AlignedBy<char, 8> j;
+    Packed<int> k;
+};
+
+==== template_traits
+template <class T> struct IsEnum { char c[__is_enum(T) + 1]; };
+template <class T> struct IsClass { char c[__is_class(T) + 1]; };
+template <class B, class D> struct IsBaseOf { char c[__is_base_of(B, D) + 1]; };
+template <class T> struct IsEmpty { char c[__is_empty(T) + 1]; };
+template <class T> struct IsPoly { char c[__is_polymorphic(T) + 1]; };
+template <class T> struct IsTrivial { char c[__is_trivially_copyable(T) + 1]; char d[__has_trivial_destructor(T) + 1]; };
+template <class T, class U> struct IsSame { char c[__is_same(T, U) + 1]; };
+template <class T> struct Underlying { __underlying_type(T) v; };
+template <class T1, class T2, bool = __is_empty(T1) && !__is_final(T1)> struct Compressed final : private T1 { T2 second; };
+template <class T1, class T2> struct Compressed<T1, T2, false> final { T1 first; T2 second; };
+template <class...> using Void = void;
+template <class T, class = void> struct HasType { char c[1]; };
+template <class T> struct HasType<T, Void<typename T::type>> { char c[2]; };
+enum class E : short { A };
+struct Empty {};
+struct Final final {};
+struct NotEmpty { int v; };
+struct Base {};
+struct Derived : Base {};
+struct Poly { virtual ~Poly(); };
+struct WithType { using type = int; };
+struct UserCopy { UserCopy(const UserCopy&); int x; };
+struct UserDtor { ~UserDtor(); int x; };
+struct Uses {
+    IsEnum<E> a;
+    IsEnum<int> b;
+    IsClass<Empty> c;
+    IsClass<E> d;
+    IsBaseOf<Base, Derived> e;
+    IsBaseOf<Derived, Base> f;
+    IsEmpty<Empty> g;
+    IsEmpty<NotEmpty> h;
+    IsPoly<Poly> i;
+    IsPoly<Base> j;
+    IsTrivial<NotEmpty> k;
+    IsTrivial<UserCopy> l;
+    IsTrivial<UserDtor> m;
+    IsSame<int, int> n;
+    IsSame<int, const int> o;
+    Underlying<E> p;
+    Compressed<Empty, int> q;
+    Compressed<NotEmpty, int> r;
+    Compressed<Final, int> s;
+    HasType<WithType> t;
+    HasType<int> u;
+};
+
+==== constexpr_calls
+struct Math {
+    template <class T> static constexpr T Max(const T A, const T B) { return (B < A) ? A : B; }
+    template <class T> static constexpr T Max(const T* Values, int* MaxIndex = nullptr) { return *Values; }
+    static constexpr int Pick(int a, int b) { if (a > 3) { return a; } else { const int twice = b * 2; return twice; } }
+};
+constexpr unsigned Three() { return unsigned(3); }
+enum class Pipeline : unsigned char { A, B, Num };
+inline constexpr unsigned PipelineCount() { return unsigned(Pipeline::Num); }
+template <class T> struct AlignOf {};
+template <> struct AlignOf<float> { enum { Value = Math::Max<unsigned long long>(16, alignof(float)) }; };
+template <class T> struct alignas(AlignOf<T>::Value) Transform { T v[3]; };
+template <class T> struct PerPipeline { T items[PipelineCount()]; };
+struct Uses {
+    char a[Math::Max<int>(3, 5)];
+    char b[Math::Pick(2, 6)];
+    char c[Math::Pick(7, 6)];
+    char d[Three()];
+    Transform<float> e;
+    char f[Math::Max(2, 9)];
+    PerPipeline<short> g;
+};

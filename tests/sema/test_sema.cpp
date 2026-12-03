@@ -6,7 +6,8 @@
 // Unreal translation units. A case's text is held in memory, so nothing here reads the disk.
 //
 // The hand-written tests after it cover what clang's dump does not show: records that are not
-// laid out and why, and a Sema used for one translation unit after another.
+// laid out and why, when a template is instantiated, how a defaulted argument is printed, and a
+// Sema used for one translation unit after another.
 #include <cstdio>
 
 #include "base/arena.h"
@@ -247,34 +248,128 @@ TEST(sema_says_why_a_record_is_not_laid_out) {
     Fixture f = {};
     fixture_begin(&f);
 
-    // A field of a template specialization's type: templates are not instantiated yet.
-    CHECK(analyse(&f, "template <class T> struct Box { T value; };\nstruct HasBox { Box<int> b; };\nstruct Fine { int x; };\n"));
-    CHECK(not_laid_out(&f, "template", "struct HasBox"));
+    // A type this stage cannot work out: decltype of an expression.
+    CHECK(analyse(&f, "struct HasDecltype { decltype(1 + 2) x; };\nstruct Fine { int x; };\n"));
+    CHECK(not_laid_out(&f, "decltype", "struct HasDecltype"));
     CHECK_EQ(f.sema.stats.laid_out, 1u);  // counted by the dump not_laid_out made
 
-    // A member of a class template, named through it.
-    CHECK(analyse(&f, "template <class T> struct Outer { struct Inner { int i; }; };\nstruct Uses { Outer<int>::Inner i; };\n"));
-    CHECK(not_laid_out(&f, "template", "struct Uses"));
+    // A constexpr function that is more than returns, ifs and local constants.
+    CHECK(analyse(&f, "constexpr int count() { int n = 0; for (int i = 0; i < 3; ++i) ++n; return n; }\nstruct Calls { int a[count()]; };\n"));
+    CHECK(not_laid_out(&f, "call", "struct Calls"));
 
-    // An array bound this stage cannot evaluate.
-    CHECK(analyse(&f, "constexpr int count() { return 3; }\nstruct Calls { int a[count()]; };\n"));
-    CHECK(not_laid_out(&f, "constant", "struct Calls"));
+    // A type trait that needs overload resolution. The specialization that asks is named with
+    // its arguments, and so is not laid out either.
+    CHECK(analyse(&f, "struct A { A(int); };\ntemplate <class T> struct Asks { char c[__is_constructible(T, int) ? 1 : 2]; };\n"
+                      "struct Uses { Asks<A> a; };\n"));
+    CHECK(not_laid_out(&f, "trait", "struct Uses"));
+    CHECK(not_laid_out(&f, "trait", "struct Asks<struct A>"));
+    CHECK_EQ(f.sema.stats.instance_records, 1u);
+    CHECK_EQ(f.sema.stats.instance_laid_out, 0u);
+
+    // A class template that is declared and never defined.
+    CHECK(analyse(&f, "template <class T> struct Declared;\nstruct Holds { Declared<int>* p; };\nstruct Needs { Declared<int> d; };\n"));
+    CHECK(not_laid_out(&f, "incomplete", "struct Needs"));
+    Str text = layouts(&f);
+    CHECK(str_eq(text, str_lit("         0 | struct Holds\n         0 |   Declared<int> * p\n           | [sizeof=8, align=8,\n"
+                               "           |  nvsize=8, nvalign=8]\n\n")));
 
     // A class inside a function template: laid out once for each instantiation, by clang.
     CHECK(analyse(&f, "template <class T> void f() { struct Local { T t; }; }\n"));
     CHECK(not_laid_out(&f, "in-template", "struct Local"));
 
     // A function that may or may not override a virtual one: their parameters are written
-    // differently and name templates, so whether they are the same type is not known.
+    // differently and neither type is known, so whether they are the same type is not known.
+    CHECK(analyse(&f, "struct Base { virtual void f(decltype(1)&); };\nstruct Maybe : Base { void f(decltype(2)&); int m; };\n"));
+    CHECK(not_laid_out(&f, "override", "struct Maybe"));
+    // Through an alias template the two parameters are one type: it does override.
     CHECK(analyse(&f,
                   "template <class T> struct Box { T value; };\ntemplate <class T> using Alias = Box<T>;\n"
-                  "struct Base { virtual void f(Box<int>&); };\nstruct Maybe : Base { void f(Alias<int>&); int m; };\n"));
-    CHECK(not_laid_out(&f, "override", "struct Maybe"));
-    // Spelled the same way, it does override.
-    CHECK(analyse(&f, "template <class T> struct Box { T value; };\nstruct Base { virtual void f(Box<int>&); };\nstruct Same : Base { void f(Box<int>&); int m; };\n"));
+                  "struct Base { virtual void f(Box<int>&); };\nstruct Same : Base { void f(Alias<int>&); int m; };\n"));
     layouts(&f);
     CHECK_EQ(f.sema.stats.laid_out, 2u);
 
+    // An alignas that cannot be evaluated is not taken for no alignas.
+    CHECK(analyse(&f, "constexpr int big() { int n = 0; while (n < 16) ++n; return n; }\nstruct alignas(big()) Wide { char c; };\n"
+                      "struct HasWide { Wide w; };\nstruct Field { alignas(big()) char c; };\n"));
+    CHECK(not_laid_out(&f, "call", "struct Wide"));
+    CHECK(not_laid_out(&f, "call", "struct HasWide"));
+    CHECK(not_laid_out(&f, "call", "struct Field"));
+
+    fixture_end(&f);
+}
+
+// A specialization is made once, whatever names it, and instantiated only where something
+// needs its definition.
+TEST(sema_instantiates_a_template_once_and_on_demand) {
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "template <class T> struct Box { T value; };\ntypedef int Int;\n"
+                      "struct A { Box<int> a; Box<Int> b; Box<const Int>* c; Box<long>* d; };\nstruct B { Box<int> e; };\n"));
+    Str text = layouts(&f);
+    // Box<int> once, though three fields have it; Box<const int> and Box<long> are only
+    // pointed to, so they are named and never instantiated.
+    CHECK_EQ(f.sema.stats.instance_records, 1u);
+    CHECK_EQ(f.sema.stats.instance_laid_out, 1u);
+    CHECK_EQ(f.sema.stats.laid_out, 2u);
+    const char* box = "         0 | struct Box<int>\n         0 |   int value\n           | [sizeof=4, align=4,\n           |  nvsize=4, nvalign=4]\n\n";
+    u64 found = 0;
+    Str want = to_str(box);
+    for (u64 i = 0; i + want.len <= text.len; ++i) found += memcmp(text.data + i, want.data, want.len) == 0 ? 1 : 0;
+    CHECK_EQ(found, 1u);
+
+    // An explicit specialization is a class like any other: laid out because it is defined.
+    CHECK(analyse(&f, "template <class T> struct Box { T value; };\ntemplate <> struct Box<bool> { char bits; };\n"));
+    text = layouts(&f);
+    CHECK(str_eq(text, str_lit("         0 | struct Box<_Bool>\n         0 |   char bits\n           | [sizeof=1, align=1,\n"
+                               "           |  nvsize=1, nvalign=1]\n\n")));
+    fixture_end(&f);
+}
+
+// clang prints a value argument that equals its parameter's default, or leaves it out, by
+// whether the first mention of the specialization wrote it.
+TEST(sema_prints_a_defaulted_value_argument_as_first_written) {
+    Fixture f = {};
+    fixture_begin(&f);
+    const char* source = "template <class T, int N = 4> struct Arr { T items[N]; };\n";
+    char text[512];
+
+    snprintf(text, sizeof(text), "%sstruct Uses { Arr<char> a; Arr<char, 4> b; };\n", source);
+    CHECK(analyse(&f, text));
+    Str dump = layouts(&f);
+    CHECK(memcmp(dump.data, "         0 | struct Arr<char>\n", 30) == 0);
+
+    snprintf(text, sizeof(text), "%sstruct Uses { Arr<char, 4> a; Arr<char> b; };\n", source);
+    CHECK(analyse(&f, text));
+    dump = layouts(&f);
+    CHECK(memcmp(dump.data, "         0 | struct Arr<char, 4>\n", 33) == 0);
+
+    // For a comparison that accepts either, the argument is marked.
+    CHECK(analyse(&f, text));
+    f.sema.options.mark_defaulted_values = 1;
+    dump = layouts(&f);
+    CHECK(memcmp(dump.data, "         0 | struct Arr<char`[, 4]`>\n", 37) == 0);
+
+    // A default that is a type is always left out.
+    CHECK(analyse(&f, "template <class T, class U = int> struct Two { T t; U u; };\nstruct Uses { Two<char, int> a; };\n"));
+    dump = layouts(&f);
+    CHECK(memcmp(dump.data, "         0 | struct Two<char>\n", 30) == 0);
+    fixture_end(&f);
+}
+
+// With SemaOptions::trace, a record that is not laid out says which member stopped it.
+TEST(sema_traces_what_stops_a_layout) {
+    Fixture f = {};
+    fixture_begin(&f);
+    Arena trace = {};
+    REQUIRE(arena_init(&trace, {.reserve_size = megabytes(1), .name = "sema test trace"}));
+    CHECK(analyse(&f, "template <class T> struct Box { T value; decltype(1 + 2) second; };\nstruct Uses {\n    int first;\n    Box<int> boxed;\n};\n"));
+    f.sema.options.trace = &trace;
+    layouts(&f);
+    Str text = Str{reinterpret_cast<const char*>(trace.base), trace.pos};
+    Str want = str_lit("decltype: struct Box<int> member second at main.cpp:1\ndecltype: struct Uses member boxed at main.cpp:4\n");
+    CHECK(str_eq(text, want));
+    f.sema.options.trace = nullptr;
+    arena_destroy(&trace);
     fixture_end(&f);
 }
 

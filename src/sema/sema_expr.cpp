@@ -438,6 +438,45 @@ Expr string_type(Sema* s, const Node& n) {
     return lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
 }
 
+// "__FUNCTION__", "__func__" and "L__FUNCTION__" alone: an array of as many characters as the
+// name of the function the expression is in has, and one. __FUNCTION__ is the name with its
+// namespaces and classes, as clang-cl has it; the other two are the name alone. Only for a
+// function with a plain name, or a constructor or destructor, in named namespaces and classes
+// that are not templates, and not in a lambda: the other names are spelled in ways not followed.
+Expr function_name_type(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (n.extra != n.tok + 1 || kw_at(s, n.tok) != Kw::func_name) return unknown();
+    if (t->function == 0 || t->lambda_count != 0 || t->in_template || t->body_inst != 0) return unknown();
+    Str spelled = ident_text(s, tok_at(s, n.tok).ident);
+    bool wide = str_eq(spelled, str_lit("L__FUNCTION__"));
+    bool qualified = str_eq(spelled, str_lit("__FUNCTION__"));
+    if (!wide && !qualified && !str_eq(spelled, str_lit("__func__"))) return unknown();
+    const Decl& fn = p->decls.data[t->function];
+    if (fn.kind != DeclKind::Function || (fn.flags & (kDeclTemplated | kDeclSpecialization))) return unknown();
+    // A member defined outside its class is declared where it is written: its class is the typer's.
+    u32 owner = t->cls != 0 ? t->cls : fn.parent;
+    u64 length = 0;
+    if (fn.name != 0 && fn.name < kNameSpecial) {
+        length = ident_text(s, fn.name).len;
+    } else if (fn.name == kNameConstructor || fn.name == kNameDestructor) {
+        const Decl& cls = p->decls.data[owner];
+        if (cls.kind != DeclKind::Class || cls.name == 0 || cls.name >= kNameSpecial) return unknown();
+        length = ident_text(s, cls.name).len + (fn.name == kNameDestructor ? 1 : 0);
+    } else {
+        return unknown();
+    }
+    for (u32 parent = owner; parent != 0; parent = p->decls.data[parent].parent) {
+        const Decl& d = p->decls.data[parent];
+        if (d.kind != DeclKind::Namespace && d.kind != DeclKind::Class) return unknown();
+        if (d.kind == DeclKind::Namespace && d.parent == 0 && d.name == 0) break;  // the global namespace
+        if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization))) return unknown();
+        if (qualified) length += ident_text(s, d.name).len + 2;
+    }
+    Builtin element = wide ? Builtin::WChar : Builtin::Char;
+    return lvalue(type_array(s, type_builtin(s, element) | kQualConst, length + 1, false));
+}
+
 }  // namespace
 
 QualType array_from_initializer(Sema* s, u32 decl, QualType type) {
@@ -1211,8 +1250,8 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             }
             // A name no declaration is in sight for: one the arguments' namespaces have.
             const PpToken& name = tok_at(s, target->tok);
-            if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > 8) return unknown();
-            Expr adl_args[8] = {};
+            if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > kMaxCallArgs) return unknown();
+            Expr adl_args[kMaxCallArgs] = {};
             u32 adl_at = 0;
             for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
                 adl_args[adl_at] = type_expr(t, arg, depth + 1);
@@ -1289,8 +1328,8 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         if (fn != 0) by_count = call_result(s, fn, inst);
     }
     // By the arguments' types.
-    Expr args[8] = {};
-    if (argc > 8) return by_count;
+    Expr args[kMaxCallArgs] = {};
+    if (argc > kMaxCallArgs) return by_count;
     u32 at = 0;
     for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
         args[at] = type_expr(t, arg, depth + 1);
@@ -1764,7 +1803,10 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
     switch (n.kind) {
         case NodeKind::Number: return number_type(s, n.tok);
         case NodeKind::Char: return char_type(s, n.tok);
-        case NodeKind::String: return string_type(s, n);
+        case NodeKind::String: {
+            Expr e = string_type(s, n);
+            return e.type != 0 ? e : function_name_type(t, n);
+        }
         case NodeKind::Bool: return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Nullptr: {
             if (kw_at(s, n.tok) != Kw::nullptr_) return unknown();  // __null
@@ -1842,6 +1884,12 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
         case NodeKind::Sizeof:
         case NodeKind::Alignof:
         case NodeKind::SizeofPack: return prvalue(type_builtin(s, Builtin::ULongLong));
+        case NodeKind::Builtin: {
+            Kw k = kw_at(s, n.tok);
+            if (k == Kw::builtin_offsetof) return prvalue(type_builtin(s, Builtin::ULongLong));
+            if (k == Kw::noop || k == Kw::builtin_types_compatible_p) return prvalue(type_builtin(s, Builtin::Int));
+            return unknown();
+        }
         case NodeKind::Noexcept:
         case NodeKind::TypeTrait: return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Throw:
@@ -2020,7 +2068,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
     OverloadResult none = {};
     none.kind = Overload::None;
     if (depth > 16) return unknown_result;
-    Expr args[8] = {};
+    Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
     bool braces = false;
     bool copy_init = false;
@@ -2043,7 +2091,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 }
                 // The arguments are the Construct's own children after the type.
                 for (u32 arg = inner; arg != 0; arg = p->nodes.data[arg].next) {
-                    if (argc == 8 || p->nodes.data[arg].kind == NodeKind::Pack) return unknown_result;
+                    if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::Pack) return unknown_result;
                     args[argc] = type_expr(t, arg, depth + 1);
                     if (args[argc].type == 0) return unknown_result;
                     ++argc;
@@ -2070,7 +2118,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
             NodeKind kind = p->nodes.data[arg].kind;
             if (kind == NodeKind::Designator) return none;
-            if (argc == 8 || kind == NodeKind::Pack || kind == NodeKind::InitList) return unknown_result;
+            if (argc == kMaxCallArgs || kind == NodeKind::Pack || kind == NodeKind::InitList) return unknown_result;
             args[argc] = type_expr(t, arg, depth + 1);
             if (args[argc].type == 0) return unknown_result;
             ++argc;

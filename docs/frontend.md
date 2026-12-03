@@ -446,6 +446,11 @@ expressions without one says how much is left. What it does:
   string literal is an lvalue array of const characters whose bound counts code units, so escapes,
   raw strings, adjacent literals and UTF-8, UTF-16 and UTF-32 encoding are all followed. One that
   initializes an array of characters is instead a prvalue of the array's type, as clang has it.
+  `__FUNCTION__`, `__func__` and `L__FUNCTION__` are arrays as long as the function's name:
+  with its namespaces and classes for `__FUNCTION__`, as clang-cl spells it, alone for the
+  other two. That is for a function with a plain name, a constructor or a destructor, outside
+  templates and lambdas; `__FUNCSIG__` and the rest are not typed. A string literal with a
+  suffix of the program's own (`"..."_SV`) is a call of a literal operator, not followed yet.
 - **Names.** A variable, parameter, enumerator or function is what its declaration says; a
   reference names what it refers to; a named rvalue reference is an lvalue. A field named in a
   member function has the qualifiers of `*this` unless it is `mutable`. A qualified name is looked
@@ -459,6 +464,7 @@ expressions without one says how much is left. What it does:
   arithmetic conversions, pointer arithmetic, and the conditional operator's rules for two
   glvalues of one type.
 - **Casts, `new`, `sizeof`, `this`** and the like, from the type that is written.
+  `__builtin_offsetof` is a `size_t`.
 - **Calls and overloaded operators**, by overload resolution (below). First the cheap answers
   that need no argument types: the only declaration of a name that takes that many arguments, or,
   of a const and a non-const member function with the same parameters, the one for the object;
@@ -674,10 +680,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 252,214 | 88.9% |
+| The same type and value category, spelled the same | 252,224 | 88.9% |
 | The same by names | 17,063 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 14,493 | 5.1% |
+| Not typed by us | 14,483 | 5.1% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -708,12 +714,12 @@ written: every lambda is spelled alike).
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 1,938 |
-| Expressions in those: the same as clang's | 7,166 of 7,262 |
+| Ours too | 1,959 |
+| Expressions in those: the same as clang's | 7,344 of 7,439 |
 | Different | 0 |
-| Calls in those: the same function | 3,396 of 4,024 |
+| Calls in those: the same function | 3,485 of 4,115 |
 | Different | 0 |
-| Variables and objects made in those: the same constructor | 1,104 of 1,186 |
+| Variables and objects made in those: the same constructor | 1,129 of 1,211 |
 | Different | 0 |
 
 The rest of clang's are bodies we do not ask for yet: those reached through a conversion, a
@@ -728,9 +734,9 @@ by the inner expression.
 
 | 31,850 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 25,035 | 78.6% |
+| The same constructor, or none in both | 29,081 | 91.3% |
 | Different | 0 | |
-| Not resolved by us | 6,815 | 21.4% |
+| Not resolved by us | 2,769 | 8.7% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -745,9 +751,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,522 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 76,882 | 91.0% |
+| The same function, by its parameters' types | 76,921 | 91.0% |
 | Different | 0 | |
-| Not resolved by us | 7,640 | 9.0% |
+| Not resolved by us | 7,601 | 9.0% |
 
 (Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
 `check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
@@ -764,11 +770,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 23 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 24 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates: 830 expressions, 172 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls, parameter packs, closures, the order of templates, many arguments: 881 expressions, 174 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.

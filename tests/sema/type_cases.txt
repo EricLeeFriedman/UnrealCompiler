@@ -476,3 +476,25 @@ void template_order(int i, double d, Math m, const volatile int cv) {
     -Math::Two(i, i); -Math::Two(i, d); -Math::Max(i, i); -Math::Max(d, d, d); -Math::Max(i, d); -m.Mem(&i); -m.Mem(i);
     Desc<int>().v; -Same(i); -Junk(i); -Junk(cv); -Hash(i); -Hash(d);
 }
+
+==== many_arguments
+namespace N { struct C { void Method(int); C(); ~C(); }; }
+struct P { int a; double b; };
+struct Field { Field(const char* name, unsigned long long offset); };
+struct Wide {
+    Wide(int a, int b, int c, int d, int e, int f, int g, int h, int i, double j);
+    Wide(int a, int b, int c, int d, int e, int f, int g, int h, int i, const char* j);
+};
+short ten(int a, int b, int c, int d, int e, int f, int g, int h, int i, double j);
+long ten(int a, int b, int c, int d, int e, int f, int g, int h, int i, const char* j);
+void N::C::Method(int) { *__FUNCTION__; *__func__; *L__FUNCTION__; }
+N::C::C() { *__FUNCTION__; }
+N::C::~C() { *__FUNCTION__; }
+void many_arguments(int i, double d) {
+    Field x("b", __builtin_offsetof(P, b));
+    Field y = Field("a", __builtin_offsetof(P, a));
+    -__builtin_offsetof(P, b); *__FUNCTION__;
+    Wide w(1, 2, 3, 4, 5, 6, 7, 8, i, d);
+    Wide v = Wide(1, 2, 3, 4, 5, 6, 7, 8, i, "j");
+    -ten(1, 2, 3, 4, 5, 6, 7, 8, i, d); -ten(1, 2, 3, 4, 5, 6, 7, 8, i, "j");
+}

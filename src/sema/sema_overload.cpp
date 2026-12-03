@@ -466,7 +466,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
 
 // ---- candidates -----------------------------------------------------------------------------
 
-enum : u32 { kMaxArgs = 8, kMaxCandidates = 256 };
+enum : u32 { kMaxArgs = kMaxCallArgs, kMaxCandidates = 256 };
 enum : u8 { kViable, kMaybe };
 
 struct Candidate {

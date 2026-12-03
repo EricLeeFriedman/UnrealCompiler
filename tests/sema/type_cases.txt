@@ -344,3 +344,29 @@ void resolved(Key k, Reader r, const Reader cr, Arr a, int i, short s, int* p) {
     hash(k); hash(i); hash(p); r.fail(L"abc"); r.fail(Str(L"x")); r.note(L"abc"); weights(a, 1);
     two(1); two(1.5f); two(s); variadic("a", 1, 2.0); by_value(i, p, k); r.at(i); cr.at(s);
 }
+
+==== instantiated_bodies
+template <class T> T twice(T t) { T local = t; return local + t + 1; }
+template <class T> struct Box {
+    T value;
+    T get() const { return value; }
+    T plus(int n) { value = value + n; return get() + this->value; }
+    T& at(int) { return value; }
+    const T& at(int) const { return value; }
+    bool operator==(const Box& other) const { return value == other.value; }
+    template <class U> U as(U scale) const { return scale * value; }
+};
+template <class T, class U> U mix(T a, U b) { return twice(a) + b; }
+template <class T, int N> int count(T (&items)[N]) { return N + sizeof(items[0]); }
+template <class T> struct Pair { T first; T second; T sum() const { return first + second; } };
+template <class T> T total(const Pair<T>& pair) { return pair.sum() + pair.first; }
+template <class T> struct Outer {
+    struct Inner { T held; T take() { return held; } };
+    Inner inner;
+    T through() { return inner.take() + 1; }
+};
+void instances(Box<long> box, const Box<char> small, Pair<short> pair, Outer<float> outer) {
+    int numbers[3];
+    twice(1); twice(1.5); box.plus(2); small.get(); mix(1, 2.5f); count(numbers); total(pair); outer.through();
+    box.at(0) = 1; small.at(1); box == box; box.as(2.0); small.as(3);
+}

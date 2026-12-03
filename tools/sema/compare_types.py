@@ -187,10 +187,18 @@ def split_note(word):
     return word[:at], note, category
 
 
-def load(path):
+def load(path, instances=False):
+    """The bodies of a file of lines: (name, words, (word, type, category) for each, the calls).
+    With `instances`, the bodies of template instances instead, which the others leave out:
+    their name is "<name> <the function's type>"."""
     rows = []
     for line in open(path, encoding="utf-8", errors="replace").read().split("\n")[:-1]:
         name, _, words = line.partition("\t")
+        if name.startswith("@inst ") != instances:
+            continue
+        if instances:
+            _, type_name, specialization, own, short = (name.split(" ", 4) + ["?", "?", "?", "?"])[:5]
+            name = short + " " + type_name + " " + specialization + " " + own
         parts = [split_note(w) for w in words.split()]
         # The calls are compared apart: they are no part of what pairs two bodies up.
         calls = [p[1] for p in parts if p[0] == "Call"]
@@ -273,6 +281,53 @@ def compare_rows(ours, theirs, typedefs):
                 yield name, a, at, verdict, mine, "", their, ""
 
 
+def same_specialization(mine, theirs, typedefs):
+    """Whether "Name<a;b>" of ours and of clang's name one class template specialization: the
+    same template and arguments, where an argument written "*" is not compared."""
+    if mine == "-" or theirs == "-":
+        return mine == theirs
+    my_name, _, my_arguments = mine.partition("<")
+    their_name, _, their_arguments = theirs.partition("<")
+    my_list = [x for x in my_arguments[:-1].split(";") if x]
+    their_list = [x for x in their_arguments[:-1].split(";") if x]
+    if my_name != their_name or len(my_list) != len(their_list):
+        return False
+    for x, y in zip(my_list, their_list):
+        if x == "*" or y == "*" or x == y:
+            continue
+        x_tokens, y_tokens = tokens_of(x), tokens_of(y)
+        if x_tokens != y_tokens and not same_by_names(y_tokens, x_tokens, typedefs):
+            return False
+    return True
+
+
+def pair_instances(ours, theirs, typedefs):
+    """The bodies of template instances that both have: two lists, the same length and in the
+    same order, for compare_rows. Two bodies are the same instance if they have the same name
+    and words, the functions' types are the same (by names if need be), they are members of the
+    same class template specialization or of none, and, for a function template's, the
+    template's arguments are the same."""
+    by_shape = collections.defaultdict(list)
+    for row in theirs:
+        short, type_name, specialization, own = (row[0].split(" ") + ["?", "?", "?"])[:4]
+        by_shape[(short, row[1])].append((tokens_of(type_name), specialization, own, row))
+    mine, clangs = [], []
+    for row in ours:
+        short, type_name, specialization, own = (row[0].split(" ") + ["?", "?", "?"])[:4]
+        my_tokens = tokens_of(type_name)
+        candidates = by_shape.get((short, row[1]), [])
+        for k, (their_tokens, their_specialization, their_own, their_row) in enumerate(candidates):
+            if their_tokens != my_tokens and not same_by_names(their_tokens, my_tokens, typedefs):
+                continue
+            if not same_specialization(specialization, their_specialization, typedefs) or not same_specialization(own, their_own, typedefs):
+                continue
+            mine.append(row)
+            clangs.append((row[0],) + their_row[1:])
+            del candidates[k]
+            break
+    return mine, clangs
+
+
 def describe(name, a, at, verdict, mine, my_category, their, their_category):
     if verdict.startswith("call"):
         return (f"{name}, call {at}: {verdict}\n"
@@ -344,6 +399,7 @@ def main():
 
     counts = collections.Counter()
     call_counts = collections.Counter()
+    inst_counts = collections.Counter()
     by_word = collections.defaultdict(collections.Counter)
     untyped = collections.Counter()
     causes = collections.Counter()
@@ -384,6 +440,18 @@ def main():
                     print(f"\n{job['source']}: " + describe(name, a, at, verdict, mine, my_category, their, their_category))
         bodies += paired
         unpaired += len(theirs) - paired
+        # The bodies of template instances.
+        their_instances = load(job["clang"], instances=True)
+        my_instances, clang_instances = pair_instances(load(job["ours"] + ".types", instances=True), their_instances, typedefs)
+        inst_counts["clang's"] += len(their_instances)
+        for name, a, at, verdict, mine, my_category, their, their_category in compare_rows(my_instances, clang_instances, typedefs):
+            inst_counts[verdict] += 1
+            if verdict in ("different", "different category", "call different"):
+                key = (verdict, mine, their, my_category, their_category)
+                if shown["inst " + verdict] < args.show and key not in seen:
+                    seen.add(key)
+                    shown["inst " + verdict] += 1
+                    print(f"\n{job['source']}: in an instance, " + describe(name, a, at, verdict, mine, my_category, their, their_category))
     total = sum(counts.values())
     print(f"\n{len(jobs)} compiles, {bodies} function bodies paired ({unpaired} of clang's not: see compare_bodies.py), {total} expressions with a type in clang's dump")
     for verdict in ("same", "same by names", "different", "different category", "not typed"):
@@ -396,6 +464,13 @@ def main():
     print(f"\n    {calls} calls in bodies where ours and clang's line up ({call_counts['calls not aligned']} bodies where they do not):")
     for verdict, text in (("call same", "the same function, by its parameters' types"), ("call different", "different"), ("call not resolved", "not resolved by us")):
         print(f"    {text:<45}{call_counts[verdict]:>10}  {100.0 * call_counts[verdict] / max(1, calls):5.1f}%")
+    inst_total = sum(inst_counts[v] for v in ("same", "same by names", "different", "different category", "not typed"))
+    clang_instances_total = inst_counts["clang's"]
+    inst_calls = inst_counts["call same"] + inst_counts["call different"] + inst_counts["call not resolved"]
+    print(f"\n    bodies of template instances: {inst_counts['paired']} of the {clang_instances_total} in clang's dump are ours too, "
+          f"with {inst_total} expressions and {inst_calls} calls:")
+    for verdict in ("same", "same by names", "different", "different category", "not typed", "call same", "call different", "call not resolved"):
+        print(f"    {verdict:<20}{inst_counts[verdict]:>10}")
     print("\n    what stopped the ones not typed (the innermost operand without a type):")
     for text, n in causes.most_common():
         print(f"    {n:>8}  {text}")
@@ -403,7 +478,9 @@ def main():
         print("\n    most common expressions ours did not type (word, clang's type):")
         for text, n in untyped.most_common(args.show_untyped):
             print(f"    {n:>8}  {text.replace('~', ' ')}")
-    return 1 if counts["different"] or counts["different category"] or call_counts["call different"] else 0
+    wrong = counts["different"] + counts["different category"] + call_counts["call different"]
+    wrong += inst_counts["different"] + inst_counts["different category"] + inst_counts["call different"]
+    return 1 if wrong else 0
 
 
 if __name__ == "__main__":

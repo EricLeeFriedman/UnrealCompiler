@@ -338,7 +338,13 @@ struct Sema {
     Array<u32> key_of;            // by declaration: a template's key declaration, once asked for
     Array<u32> link;              // by declaration: the next declaration, or specialization, of the same template
     Array<u32> param_pos;         // by template parameter: its index in its list + 1, | (depth + 1) << 16 once known
-    HashMap<u32, u64> callees;    // a Call node to the function it was resolved to: instance << 32 | declaration
+    HashMap<u64, u64> callees;    // a Call node (| the instance its body is typed in << 32) to the function it
+                                  //   was resolved to: instance << 32 | declaration
+    HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
+                                  //   expr_types, expr_info and expr_bits hold for a body outside every instance
+    Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
+                                  //   here: the bodies to instantiate, in the order they were asked for
+    HashMap<u64, u32> body_inst_index;  // instance << 32 | function to its place in body_insts + 1
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
@@ -392,6 +398,8 @@ Str sema_dump_layouts(Sema* s, Arena* arena);
 // xvalue's), or, where the type is not known, by "@?" and a word for the innermost operand that
 // stopped it ("Call.FunctionTemplate"). For checking against clang's -ast-dump.
 Str sema_dump_expression_types(Sema* s, Arena* arena);
+// The lines after the last function's are for the bodies of template instances that calls
+// resolved to, each "@inst <name> <the function's type>", a tab and the words.
 // Writes a line for each typedef outside templates: its name, a tab, the type it stands for.
 Str sema_dump_typedefs(Sema* s, Arena* arena);
 const char* why_name(Why why);

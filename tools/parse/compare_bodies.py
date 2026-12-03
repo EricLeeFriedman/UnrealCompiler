@@ -261,25 +261,58 @@ def function_name(text):
     return head.split()[-1] if head.split() else "?"
 
 
-def body_of(rows, result, types=False):
+CLASS_NAME = re.compile(r" (?:struct|class|union) ([A-Za-z_][A-Za-z_0-9]*)")
+
+
+def argument_text(text):
+    """A "TemplateArgument" line as one argument of a specialization's name: a type without its
+    sugar, a number, or "*" for what is not compared."""
+    quoted = QUOTED.findall(text)
+    if text.startswith("TemplateArgument type") and quoted:
+        return quoted[-1].replace(" ", "~")
+    if text.startswith("TemplateArgument integral") and quoted:
+        value = {"true": "1", "false": "0"}.get(quoted[0], quoted[0])
+        return value if value.lstrip("-").isdigit() else "*"
+    return "*"
+
+
+def body_of(rows, result, types=False, specialization="-"):
     n = read_tree(rows)
     body = [c for c in n.children if c.kind in ("CompoundStmt", "CXXTryStmt")]
     defaulted = " default" in n.text.rsplit("'", 1)[-1]  # "= default" has a body clang made
     if body and not defaulted and " implicit " not in n.text.split("'", 1)[0]:
         words = []
         ok = walk(body[0], words, types)
-        result.append((function_name(n.text), words if ok else None))
+        name = function_name(n.text)
+        if "_instantiation" in n.text:
+            # A template's body in an instance: named with the function's type there.
+            quoted = QUOTED.findall(n.text)
+            # The function's own template arguments are the first lines under it.
+            own = []
+            for child in n.children:
+                if child.kind != "TemplateArgument":
+                    continue
+                if child.text.startswith("TemplateArgument pack"):
+                    own.extend(argument_text(element.text) for element in child.children if element.kind == "TemplateArgument")
+                else:
+                    own.append(argument_text(child.text))
+            own_text = "<" + ";".join(own) + ">" if own else "-"
+            name = "@inst " + (quoted[0] if quoted else "?").replace(" ", "~") + " " + specialization + " " + own_text + " " + name
+        result.append((name, words if ok else None))
 
 
 def bodies_of(lines, types=False):
     """(name, words or None) for each written function body outside other functions, in order.
-    With `types`, the words are as walk makes them with it.
+    With `types`, the words are as walk makes them with it, and the bodies clang instantiated
+    from templates are listed too, each named "@inst <the function's type> <name>".
 
     Reads the dump a line at a time, keeping only one function's lines: a whole dump can be
     gigabytes."""
     result = []
     skip = None  # lines deeper than this are not looked at
     rows = None  # the lines of the function being read
+    specs = []   # the class template specializations around the current line: [depth, name, arguments, depth of a pack]
+    rows_spec = "-"
     for line in lines:
         depth, text = split_line(line)
         if not text:
@@ -288,23 +321,40 @@ def bodies_of(lines, types=False):
             if depth > rows[0][0]:
                 rows.append((depth, text))
                 continue
-            body_of(rows, result, types)
+            body_of(rows, result, types, rows_spec)
             rows = None
+        while specs and depth <= specs[-1][0]:
+            specs.pop()
+        if types and specs and text.startswith("TemplateArgument"):
+            # The arguments of the specialization: its direct children, and a pack's own.
+            spec = specs[-1]
+            if depth == spec[0] + 1:
+                spec[3] = depth if text.startswith("TemplateArgument pack") else None
+                if spec[3] is None:
+                    spec[2].append(argument_text(text))
+                continue
+            if spec[3] is not None and depth == spec[3] + 1:
+                spec[2].append(argument_text(text))
+                continue
         if skip is not None:
             if depth > skip:
                 continue
             skip = None
         kind = text.split(" ", 1)[0]
-        if "_instantiation" in text and (kind in FUNCTIONS or kind == "ClassTemplateSpecializationDecl"):
+        if types and kind in ("ClassTemplateSpecializationDecl", "ClassTemplatePartialSpecializationDecl"):
+            m = CLASS_NAME.search(text)
+            specs.append([depth, m.group(1) if m else "?", [], None])
+        if "_instantiation" in text and not types and (kind in FUNCTIONS or kind == "ClassTemplateSpecializationDecl"):
             skip = depth
         elif kind == "CXXRecordDecl" and " implicit " in text and text.endswith(" definition"):
             skip = depth  # the class of a lambda in a namespace's variable: clang lists it in the namespace too
         elif kind in FUNCTIONS:
             rows = [(depth, text)]
+            rows_spec = specs[-1][1] + "<" + ";".join(specs[-1][2]) + ">" if specs else "-"
         elif not is_declaration(kind):
             skip = depth  # a type or an initializer: what a lambda there holds is not listed
     if rows is not None:
-        body_of(rows, result, types)
+        body_of(rows, result, types, rows_spec)
     return result
 
 

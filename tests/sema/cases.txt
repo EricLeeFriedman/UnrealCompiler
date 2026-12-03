@@ -1,0 +1,173 @@
+Semantic analysis unit-test cases. tools/sema/gen_unit_cases.py runs clang-cl on each (C++20,
+/Zp8 as Unreal's command lines have it, -fdump-record-layouts-complete) and writes
+tests/sema/sema_cases.inc, which holds every case with the layouts clang printed for its
+records; test_sema.cpp then requires the same text from our record layouts.
+
+A case starts at "==== name" and runs to the next one. Text before the first case, like this,
+is ignored. A case must compile as C++20 without any header. Template specializations and
+lambdas are left out of the expected text: this stage does not instantiate templates.
+
+==== builtin_types
+struct Builtins {
+    bool b; char c; signed char sc; unsigned char uc; wchar_t w; char8_t c8; char16_t c16; char32_t c32;
+    short s; unsigned short us; int i; unsigned u; long l; unsigned long ul; long long ll; unsigned long long ull;
+    __int8 i8; __int16 i16; __int32 i32; __int64 i64; unsigned __int64 u64;
+    float f; double d; long double ld;
+    void* p; const char* str; int* const cp; const volatile int cv; decltype(nullptr) np;
+};
+
+==== declarators
+struct Declarators {
+    int array[3]; float matrix[2][3]; char empty_sized[1];
+    int* pointers[4]; int (*to_array)[4];
+    int (*function)(int, char); void (*no_params)(); void (*variadic)(int, ...);
+    int& ref; int&& rref; int (&array_ref)[3];
+    int (*(*returns_pointer)(int))(double);
+    void (*with_const_param)(int* const, const int*);
+};
+
+==== member_pointers
+struct Single { int x; void f(); };
+struct A { int a; };
+struct B { int b; };
+struct Multiple : A, B { int m; };
+struct Pointers {
+    int Single::* data;
+    void (Single::* method)();
+    int Multiple::* multiple_data;
+    void (Multiple::* multiple_method)(int) const;
+};
+
+==== bit_fields
+struct Bits {
+    unsigned a : 3;
+    unsigned b : 5;
+    unsigned : 0;
+    unsigned c : 4;
+    char d : 2;
+    char e : 7;
+    short f : 9;
+    long long g : 33;
+    int : 4;
+    bool h : 1;
+};
+struct ZeroFirst { int : 0; char c; int x : 3; };
+union BitUnion { int a : 3; char b; };
+
+==== unions_and_anonymous_members
+union Simple { int i; char c[5]; double d; };
+struct WithAnonymous {
+    int before;
+    union { int as_int; float as_float; };
+    struct { short x, y; };
+    union { struct { char lo, hi; } bytes; unsigned short whole; } named;
+    int after;
+};
+typedef struct { int q; double r; } TypedefNamed;
+struct UsesTypedefNamed { TypedefNamed t; char c; };
+
+==== namespaces_and_nesting
+namespace Outer {
+    namespace { struct Hidden { int h; }; }
+    inline namespace V1 { struct Versioned { int v; }; }
+    struct Shell { struct Inner { char c; enum class Mode : unsigned char { A, B } mode; } inner; int tail; };
+    typedef unsigned short U16;
+    enum Plain { P0, P1 };
+}
+struct Uses {
+    Outer::Shell::Inner* inner_pointer;
+    Outer::U16 small;
+    Outer::Plain plain;
+    Outer::Shell::Inner::Mode mode;
+    struct Outer::Shell* elaborated;
+};
+void function_with_local() { struct Local { int z; double w; }; Local l; (void)l; }
+
+==== constants
+enum Counts { CountA = 3, CountB, CountC = CountA * 4 };
+constexpr int Size = 2 + 3;
+const unsigned Shifted = 1u << 3;
+struct Bounds {
+    static const int Member = 6;
+    int by_enum[CountB];
+    int by_constexpr[Size];
+    int by_shift[Shifted];
+    int by_member[Member];
+    int by_sizeof[sizeof(double) / sizeof(int)];
+    int by_expression[(CountC - 2) % 7 + (true ? 1 : 2)];
+    char by_cast[static_cast<int>(Size > 4) + int(3) + (unsigned char)300];
+    enum : unsigned char { Small = 2 } small;
+    int by_char['\x02'];
+};
+
+==== enums
+enum Unfixed { U1, U2 };
+enum class Scoped { S1 };
+enum class Byte : unsigned char { B1 };
+enum Wide : unsigned long long { W1 = 1ull << 40 };
+struct Enums { Unfixed u; char c1; Byte b; Scoped s; char c2; Wide w; };
+
+==== virtual_functions
+struct Poly { virtual ~Poly(); virtual void f(); int x; };
+struct Derived : Poly { void f() override; int y; };
+struct NewVirtual : Poly { virtual void g(); char z; };
+struct Second { virtual void h(); int s; };
+struct TwoPolys : Second, Poly { int t; };
+struct Single0 { int s0; };
+struct NonPolyFirst : Single0, Poly { int u; };
+struct Interface { virtual void a() = 0; virtual void b() = 0; };
+struct Implementation : Interface { void a() override; void b() final; virtual void c(); };
+
+==== virtual_bases
+struct VBase { int v; };
+struct VLeft : virtual VBase { int l; };
+struct VRight : virtual VBase { int r; };
+struct Diamond : VLeft, VRight { int d; };
+struct PolyVBase { virtual void f(); int p; };
+struct WithVtordisp : virtual PolyVBase { WithVtordisp(); void f() override; int w; };
+struct NoVtordisp : virtual PolyVBase { void f() override; int n; };
+struct SharedVbptr : VLeft { int s; };
+
+==== empty_classes
+struct Empty {};
+struct EmptyBase : Empty {};
+struct EmptyAndField : Empty { Empty e; int x; };
+struct TwoEmpties : Empty, EmptyBase { int y; };
+struct OnlyZeroBitField { int : 0; };
+struct EmptyFirstField { Empty e; char c; };
+
+==== alignment
+struct alignas(16) Aligned16 { int x; };
+struct __declspec(align(32)) Declspec32 { char c; };
+__declspec(align(8)) struct LeadingDeclspec { char c; };
+struct ContainsAligned { char c; Aligned16 a; };
+struct FieldAlignas { char c; alignas(8) int x; alignas(double) char y; };
+constexpr int CacheLine = 64;
+struct AlignasConstant { alignas(CacheLine) char line[4]; };
+typedef int AlignedInt __attribute__((aligned(16)));
+struct UsesAlignedTypedef { char c; AlignedInt i; };
+
+==== pragma_pack
+#pragma pack(push, 1)
+struct Packed1 { char c; int i; double d; };
+#pragma pack(push, inner, 2)
+struct Packed2 { char c; int i; };
+#pragma pack(push, 4)
+struct Packed4 { char c; double d; };
+#pragma pack(pop, inner)
+struct BackTo1 { char c; short s; };
+#pragma pack(pop)
+struct Default { char c; double d; long double ld; };
+#pragma pack(16)
+struct IgnoredPack16 { char c; double d; };
+#pragma pack()
+struct Reset { char c; double d; };
+struct Aligned8Member { alignas(8) int x; };
+#pragma pack(push, 2)
+struct PackedAligned { char c; Aligned8Member m; };
+#pragma pack(pop)
+
+==== arrays_of_records
+struct Point { float x, y, z; };
+struct Mesh { Point points[3]; Point* first; unsigned count; };
+struct Grid { Mesh meshes[2][2]; };

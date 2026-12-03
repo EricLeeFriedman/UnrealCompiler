@@ -401,6 +401,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         p->late_tags = saved_tags;
         give(p, &tags);
     }
+    u32 brace_tok = p->pos;
     ok = ok && expect(p, Tok::LBrace, "expected '{' to start the class");
 
     u32 saved_first = p->head_first;
@@ -422,6 +423,10 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     --p->class_depth;
     if (ok) {
         bump(p);
+        DeclSyntax* syntax = syntax_of(p, cls);
+        syntax->spec_first = key_tok;
+        syntax->spec_end = brace_tok;
+        syntax->decl_end = p->pos;
         p->scopes.data[class_scope].flags |= kScopeComplete;
         if (p->class_depth == 0) ok = run_deferred(p, deferred_from);
     }
@@ -448,17 +453,23 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     skip_attributes(p);
     ds->has_type = true;
     bool qualified = (n.flags & kNameQualified) != 0;
+    u32 under_first = 0;
+    u32 under_end = 0;
     if (at(p, Tok::Colon) && named) {
         bump(p);
         DeclSpec underlying = {};
         if (!parse_decl_specifiers(p, &underlying, DeclCtx::TypeOnly)) return false;
         if (!underlying.has_type) return fail(p, "expected the enum's underlying type");
         give(p, &underlying.orphans);
+        under_first = underlying.first_tok;
+        under_end = underlying.end_tok;
     } else if (at(p, Tok::Colon) && peek(p).kind == Tok::Identifier && !named) {
         bump(p);
         DeclSpec underlying = {};
         if (!parse_decl_specifiers(p, &underlying, DeclCtx::TypeOnly)) return false;
         give(p, &underlying.orphans);
+        under_first = underlying.first_tok;
+        under_end = underlying.end_tok;
     }
     u32 tok = named ? n.name_tok : key_tok;
     u32 name = named ? n.name : 0;
@@ -482,6 +493,11 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
         adopt(p, &c.own, e);
         claim_set_owner(p, c, e);
         if (found == 0) ds->type_decl = e;
+        if (under_first != 0) {
+            DeclSyntax* syntax = syntax_of(p, e);
+            syntax->spec_first = under_first;
+            syntax->spec_end = under_end;
+        }
         p->parent = my_parent;
         p->orphans = my_orphans;
         return true;
@@ -499,6 +515,11 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     claim_set_owner(p, c, e);
     ds->tag_decl = e;
     ds->type_decl = e;
+    if (under_first != 0) {
+        DeclSyntax* syntax = syntax_of(p, e);
+        syntax->spec_first = under_first;
+        syntax->spec_end = under_end;
+    }
 
     u32 outer_scope = p->scope;
     u32 enum_scope = scope_push(p, ScopeKind::Enum, e);
@@ -517,9 +538,15 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
         u32 enumerator_tok = p->pos;
         bump(p);
         skip_attributes(p);
-        if (eat(p, Tok::Equal)) ok = parse_constant_expression(p);
+        u32 value = 0;
+        if (eat(p, Tok::Equal)) {
+            p->node = 0;
+            ok = parse_constant_expression(p);
+            value = p->node;
+        }
         // It is declared after its own value: "A = A" would name an outer A.
         u32 one = declare(p, DeclKind::Enumerator, enumerator_name, enumerator_tok, scoped ? enum_scope : scope, 0);
+        if (one != 0) p->decls.data[one].init = value;
         if (!scoped) {
             // Also reachable as E::A.
             u32* slot = p->names.find_or_add((u64{enum_scope} << 32) | enumerator_name, 0);
@@ -760,6 +787,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             }
         } else if (at(p, Tok::LSquare) && peek(p).kind != Tok::LSquare) {
             if (flags & kDeclaratorConversion) break;
+            u32 open_tok = p->pos;
             bump(p);
             u32 saved = nest_begin(p);
             p->node = 0;
@@ -767,6 +795,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::RSquare, "expected ']' after the array bound")) return false;
             if (d->first_bound == 0) d->first_bound = p->node;
+            if (p->node != 0) p->bounds.put(open_tok, p->node);
             if (*first == 0) *first = 2;
         } else if (skip_attributes(p)) {
             continue;
@@ -890,6 +919,13 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     claim_set_owner(p, c, decl);
     adopt(p, &ds->orphans, decl);
     adopt(p, &d->params, decl);
+    DeclSyntax* syntax = syntax_of(p, decl);
+    syntax->spec_first = ds->first_tok;
+    syntax->spec_end = ds->end_tok;
+    syntax->decl_first = d->first_tok;
+    syntax->decl_end = d->end_tok;
+    if (ds->is_virtual) syntax->extra |= kSyntaxVirtual;
+    if (ds->is_static) syntax->extra |= kSyntaxStatic;
     Decl* made = &p->decls.data[decl];
     // "friend int f<>(int);": for parse_dump_declarations.
     if (ds->is_friend && d->has_template_args && kind == DeclKind::Function) made->reserved = 2;
@@ -1101,6 +1137,11 @@ bool parse_using(Parser* p) {
                 claim_set_owner(p, c, alias);
                 adopt(p, &ds.orphans, alias);
                 adopt(p, &d.params, alias);
+                DeclSyntax* syntax = syntax_of(p, alias);
+                syntax->spec_first = ds.first_tok;
+                syntax->spec_end = ds.end_tok;
+                syntax->decl_first = d.first_tok;
+                syntax->decl_end = d.end_tok;
                 if (ds.is_dependent) {
                     p->decls.data[alias].flags |= kDeclDependent;
                     if (d.plain) p->decls.data[alias].target = ds.type_decl;
@@ -1241,10 +1282,12 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
 
 bool parse_declarator(Parser* p, Declarator* d, u32 flags) {
     u8 first = 0;
+    d->first_tok = p->pos;
     if (!declarator_level(p, d, flags, &first, true)) {
         declarator_leave(p, d);
         return false;
     }
+    d->end_tok = p->pos;
     d->plain = first == 0;
     d->is_function = first == 1 && d->has_name;
     return true;
@@ -1311,7 +1354,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     bump(p);
                     continue;
                 case Kw::constexpr_: ds->is_constexpr = true; bump(p); continue;
-                case Kw::inline_: case Kw::virtual_: case Kw::consteval_: case Kw::constinit_: case Kw::mutable_:
+                case Kw::virtual_: ds->is_virtual = true; bump(p); continue;
+                case Kw::inline_: case Kw::consteval_: case Kw::constinit_: case Kw::mutable_:
                 case Kw::register_: case Kw::thread_local_: case Kw::thread: case Kw::forceinline: case Kw::noreturn_:
                 case Kw::extension: case Kw::const_: case Kw::volatile_: case Kw::restrict_: case Kw::unaligned:
                 case Kw::w64: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr:
@@ -1397,17 +1441,27 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         done = true;
                         break;
                     }
-                    ok = parse_class_specifier(p, ds, outer, ctx == DeclCtx::Namespace || ctx == DeclCtx::Class || ctx == DeclCtx::Block,
-                                               ctx == DeclCtx::Block || ds->is_alias_target);
-                    if (!ok) break;
+                    {
+                        u32 key_tok = p->pos;
+                        ok = parse_class_specifier(p, ds, outer, ctx == DeclCtx::Namespace || ctx == DeclCtx::Class || ctx == DeclCtx::Block,
+                                                   ctx == DeclCtx::Block || ds->is_alias_target);
+                        if (!ok) break;
+                        p->tok_ref.data[key_tok] = ds->type_decl;
+                        p->closers.put(key_tok, p->pos);
+                    }
                     continue;
                 case Kw::enum_:
                     if (ds->has_type) {
                         done = true;
                         break;
                     }
-                    ok = parse_enum_specifier(p, ds, outer);
-                    if (!ok) break;
+                    {
+                        u32 key_tok = p->pos;
+                        ok = parse_enum_specifier(p, ds, outer);
+                        if (!ok) break;
+                        p->tok_ref.data[key_tok] = ds->type_decl;
+                        p->closers.put(key_tok, p->pos);
+                    }
                     continue;
                 case Kw::typename_: {
                     if (ds->has_type) {
@@ -1504,6 +1558,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             ds->is_dependent = true;
         }
     }
+    ds->end_tok = p->pos;
     p->parent = outer.parent;
     p->orphans = outer.orphans;
     return ok;
@@ -1660,6 +1715,11 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         // Only a type: "struct S { ... };", "friend class X;".
         give(p, &ds.orphans);
         if (!ds.has_type && p->pos == ds.first_tok) return fail(p, "expected a declaration");
+        if (ctx == DeclCtx::Class && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0) {
+            // "union { int a; float b; };" in a class is a member object of that type.
+            Decl* tag = &p->decls.data[ds.tag_decl];
+            if (tag->kind == DeclKind::Class && tag->name == 0 && !(tag->flags & kDeclTypedefName)) tag->reserved = kClassAnonymousMember;
+        }
         bump(p);
         return true;
     }
@@ -1687,8 +1747,18 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             // An unnamed bit-field.
             u32 field = declare_unnamed(p, DeclKind::Field, 0, p->pos, scope_for_declaration(p, p->scope), 0);
             adopt(p, &ds.orphans, field);
+            u32 colon_tok = p->pos;
             bump(p);
+            p->node = 0;
             if (!parse_constant_expression(p)) return false;
+            if (field != 0) {
+                DeclSyntax* syntax = syntax_of(p, field);
+                syntax->spec_first = ds.first_tok;
+                syntax->spec_end = ds.end_tok;
+                syntax->decl_first = colon_tok;
+                syntax->decl_end = colon_tok;
+                syntax->extra = p->node;
+            }
         } else {
             Declarator d = {};
             u32 flags = kDeclaratorNamed;
@@ -1712,6 +1782,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 for (;;) {
                     if (skip_attributes(p)) continue;
                     if (at_word(p, kWord_override_) || at_word(p, kWord_final_) || at_word(p, kWord_sealed) || at_word(p, kWord_abstract)) {
+                        if (decl != 0 && !at_word(p, kWord_abstract)) syntax_of(p, decl)->extra |= at_word(p, kWord_override_) ? kSyntaxOverride : kSyntaxFinal;
                         bump(p);
                     } else if (at_kw(p, Kw::requires_)) {
                         u32 saved_scope = p->scope;
@@ -1730,6 +1801,10 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     }
                 }
                 if (ok && at(p, Tok::Equal) && (peek(p).kind == Tok::Number || kw_of(peek(p)) == Kw::default_ || kw_of(peek(p)) == Kw::delete_)) {
+                    if (decl != 0) {
+                        Kw what = kw_of(peek(p));
+                        syntax_of(p, decl)->extra |= what == Kw::default_ ? kSyntaxDefaulted : what == Kw::delete_ ? kSyntaxDeleted : kSyntaxPure;
+                    }
                     bump(p);
                     bump(p);
                     if (at(p, Tok::LParen) && !skip_balanced(p)) ok = fail(p, "expected ')'");
@@ -1741,7 +1816,9 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             } else {
                 if (ctx == DeclCtx::Class && at(p, Tok::Colon)) {
                     bump(p);
+                    p->node = 0;
                     ok = parse_constant_expression(p);
+                    if (ok && decl != 0) syntax_of(p, decl)->extra = p->node;
                 }
                 if (ok) {
                     skip_attributes(p);

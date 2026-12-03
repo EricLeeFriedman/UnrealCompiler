@@ -1,0 +1,19 @@
+# Analyses translation units and writes their record layouts as text for
+# tools/sema/compare_layouts.py. A test tool that uses stdio, so it does not link the heap guard.
+add_executable(sema_dump sema_dump.cpp)
+target_include_directories(sema_dump PRIVATE ../pp)
+target_link_libraries(sema_dump PRIVATE uc_sema)
+
+# Unit tests for semantic analysis, on the same heap-sealing runner as the base tests.
+add_executable(uc_sema_tests
+    ../base/test.h
+    ../base/test_main.cpp
+    test_sema.cpp
+)
+target_include_directories(uc_sema_tests PRIVATE ../base)
+target_link_libraries(uc_sema_tests PRIVATE uc_sema uc_heap_guard Threads::Threads)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(uc_sema_tests PRIVATE -Wno-clobbered)
+endif()
+add_test(NAME sema.unit COMMAND uc_sema_tests)
+set_tests_properties(sema.unit PROPERTIES TIMEOUT 120)

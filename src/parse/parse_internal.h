@@ -141,6 +141,16 @@ u32 qualifier_scope(Parser* p, u32 decl, bool* dependent);
 // The scope of the definition of class `decl`, or 0.
 u32 class_scope_of(Parser* p, u32 decl);
 
+// The syntax record of `decl`, for semantic analysis; made on first use.
+inline DeclSyntax* syntax_of(Parser* p, u32 decl) {
+    if (decl >= p->syntax.count) {
+        u32 more = decl + 1 - p->syntax.count;
+        DeclSyntax* added = p->syntax.push_n(more);
+        std::memset(static_cast<void*>(added), 0, u64{more} * sizeof(DeclSyntax));
+    }
+    return &p->syntax.data[decl];
+}
+
 // ---- names ----------------------------------------------------------------------------------
 
 enum : u32 {
@@ -207,9 +217,11 @@ struct DeclSpec {
     bool defines_tag;    // a class or enum with a body
     bool is_explicit_object;  // "this" parameter
     bool is_alias_target;     // set by the caller: the type after "using A ="
+    bool is_virtual;
     u32 type_decl;       // the declaration the type's name refers to, if it is a single name
     u32 tag_decl;        // the class or enum declared or defined in the specifiers
     u32 first_tok;
+    u32 end_tok;         // the token after the specifiers
     ChildList orphans;   // declarations inside the type (parameters of function types), for what is declared
 };
 UC_ASSERT_PLAIN_DATA(DeclSpec);
@@ -246,6 +258,8 @@ struct Declarator {
     bool is_binding;
     bool auto_params;     // a parameter's type is a placeholder: an abbreviated function template
     u32 first_bound;      // the Node of the first array bound that has one
+    u32 first_tok;        // where the declarator starts
+    u32 end_tok;          // the token after it
 };
 UC_ASSERT_PLAIN_DATA(Declarator);
 

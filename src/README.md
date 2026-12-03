@@ -13,8 +13,10 @@ The compiler lives here.
   units share. See [docs/frontend.md](../docs/frontend.md).
 - `parse/`: the parser. Its first part recognises the whole language and builds the tree of
   declarations with their scopes. See [docs/frontend.md](../docs/frontend.md).
+- `sema/`: semantic analysis, so far types, constant expressions and Microsoft record layout
+  for code outside templates. See [docs/frontend.md](../docs/frontend.md).
 
-Still to come: the rest of the per-TU pipeline (semantic analysis, our IR,
+Still to come: the rest of the per-TU pipeline (templates and the rest of semantic analysis, our IR,
 then LLVM and later our own optimizer, x64 codegen, COFF and CodeView) and the server's
 snapshot store.
 

@@ -1,0 +1,131 @@
+// Test tool: preprocesses, parses and analyses translation units and writes the layout of their
+// records in clang's -fdump-record-layouts-complete format, for tools/sema/compare_layouts.py.
+//
+//   sema_dump --jobs <list> [--passes <n>]
+//       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
+//       All jobs run in one session. Prints one line of timing and counts per job, then totals.
+//
+// A test tool: it uses stdio, which the compiler itself does not.
+#include "pp_job.h"
+#include "sema/sema.h"
+
+#include <chrono>
+#include <cstdlib>
+
+static double seconds_since(std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
+int main(int argc, char** argv) {
+    const char* list_path = nullptr;
+    int passes = 1;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
+            list_path = argv[++i];
+        } else if (strcmp(argv[i], "--passes") == 0 && i + 1 < argc) {
+            passes = atoi(argv[++i]);
+        } else {
+            list_path = nullptr;
+            break;
+        }
+    }
+    if (!list_path) {
+        fprintf(stderr, "usage: sema_dump --jobs <list> [--passes <n>]\n");
+        return 2;
+    }
+
+    Arena arena = {};
+    Arena job_arena = {};
+    Arena out_arena = {};
+    PpSession session = {};
+    Pp pp = {};
+    Parser parser = {};
+    Sema sema = {};
+    KeywordTable keywords = {};
+    if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "sema_dump"}) ||
+        !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "sema_dump jobs"}) ||
+        !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "sema_dump output"}) || !pp_session_init(&session) ||
+        !pp_init(&pp, &session)) {
+        fprintf(stderr, "sema_dump: cannot reserve memory\n");
+        return 2;
+    }
+    keyword_table_init(&keywords, &session, &arena);
+    if (!parser_init(&parser, &keywords) || !sema_init(&sema)) {
+        fprintf(stderr, "sema_dump: cannot reserve memory\n");
+        return 2;
+    }
+    Str list = {};
+    if (!read_file(&arena, list_path, &list)) {
+        fprintf(stderr, "sema_dump: cannot read %s\n", list_path);
+        return 2;
+    }
+    Array<Job> jobs = {};
+    jobs.init(&job_arena);
+    for (u64 at = 0; at < list.len;) {
+        Str line = next_line(list, &at);
+        u64 tab = 0;
+        while (tab < line.len && line.data[tab] != '\t') ++tab;
+        if (tab == line.len) continue;
+        Job job = {};
+        job.job_path = push_str(&arena, Str{line.data, tab});
+        job.out_path = push_str(&arena, Str{line.data + tab + 1, line.len - tab - 1});
+        if (!parse_job(&arena, &job)) {
+            fprintf(stderr, "sema_dump: cannot read job %s\n", job.job_path.data);
+            return 2;
+        }
+        jobs.push(job);
+    }
+
+    int failed = 0;
+    for (int pass = 0; pass < passes; ++pass) {
+        bool last = pass + 1 == passes;
+        double total_parse = 0;
+        double total_sema = 0;
+        u64 total_records = 0;
+        u64 total_laid_out = 0;
+        for (const Job& job : jobs) {
+            auto t0 = std::chrono::steady_clock::now();
+            if (!pp_begin(&pp, job.options)) {
+                printf("job %s cannot be read\n", job.job_path.data);
+                failed = 1;
+                continue;
+            }
+            pp_run(&pp);
+            parser_begin(&parser, &pp);
+            bool ok = parse_translation_unit_tokens(&parser);
+            double parse_seconds = seconds_since(t0);
+            auto t1 = std::chrono::steady_clock::now();
+            SemaOptions options = {};
+            options.default_pack = job.pack;
+            sema_begin(&sema, &parser, options);
+            arena_reset(&out_arena);
+            Str text = sema_dump_layouts(&sema, &out_arena);
+            double sema_seconds = seconds_since(t1);
+            total_parse += parse_seconds;
+            total_sema += sema_seconds;
+            total_records += sema.stats.records;
+            total_laid_out += sema.stats.laid_out;
+            if (!last) continue;
+            printf("job %s parse %.4f sema %.4f records %llu laid_out %llu types %llu", job.job_path.data, parse_seconds, sema_seconds,
+                   static_cast<unsigned long long>(sema.stats.records), static_cast<unsigned long long>(sema.stats.laid_out),
+                   static_cast<unsigned long long>(sema.stats.types));
+            for (u32 w = 1; w < static_cast<u32>(Why::Count); ++w) {
+                if (sema.stats.not_laid_out[w] != 0) {
+                    printf(" %s %llu", why_name(static_cast<Why>(w)), static_cast<unsigned long long>(sema.stats.not_laid_out[w]));
+                }
+            }
+            printf(" errors %u\n", parser.error_count + pp.error_count);
+            if (!ok || pp.error_count != 0) failed = 1;
+            FILE* out = fopen(job.out_path.data, "wb");
+            if (!out) {
+                fprintf(stderr, "sema_dump: cannot write %s\n", job.out_path.data);
+                return 2;
+            }
+            fwrite(text.data, 1, text.len, out);
+            fclose(out);
+        }
+        printf("pass %d parse %.4f sema %.4f records %llu laid_out %llu\n", pass, total_parse, total_sema,
+               static_cast<unsigned long long>(total_records), static_cast<unsigned long long>(total_laid_out));
+    }
+    return failed;
+}

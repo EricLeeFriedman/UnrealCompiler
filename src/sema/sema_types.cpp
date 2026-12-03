@@ -1,0 +1,405 @@
+// The type table: types made once and named by index, each with its canonical form; and how
+// clang prints them.
+#include <cstring>
+
+#include "base/hash.h"
+#include "sema/sema_internal.h"
+
+namespace uc {
+
+namespace {
+
+u64 type_key(TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, const QualType* params, u32 count) {
+    u64 h = hash_u64((u64{static_cast<u8>(kind)} << 56) | (u64{static_cast<u8>(builtin)} << 48) | (u64{flags} << 32) | a);
+    h = hash_u64(h ^ ((u64{b} << 32) | c));
+    if (count != 0) h = hash_bytes(params, u64{count} * sizeof(QualType), h);
+    return h == ~0ull ? 0 : h;
+}
+
+bool same_type(const Sema* s, const Type& t, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, const QualType* params,
+               u32 count) {
+    if (t.kind != kind || t.builtin != builtin || (t.flags & ~kTypeUnresolvedPart) != flags || t.a != a) return false;
+    if (kind == TypeKind::Function) {
+        return t.c == c && (count == 0 || std::memcmp(s->type_lists.data + t.b, params, u64{count} * sizeof(QualType)) == 0);
+    }
+    return t.b == b && t.c == c;
+}
+
+bool part_unresolved(const Sema* s, QualType t) { return t != 0 && is_unresolved(s, t); }
+
+// Finds or makes a type. `canonical` is what the type is without sugar, made by the caller;
+// 0 means the type is its own canonical form.
+QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, const QualType* params, u32 count,
+              QualType canonical_of) {
+    u64 key = type_key(kind, builtin, flags, a, b, c, params, count);
+    u32* head = s->type_hash.find(key);
+    if (head != nullptr) {
+        for (u32 i = *head; i != 0; i = s->types.data[i].next) {
+            if (same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, params, count)) return i << 3;
+        }
+    }
+    Type t = {};
+    t.kind = kind;
+    t.builtin = builtin;
+    t.flags = flags;
+    t.a = a;
+    t.b = b;
+    t.c = c;
+    if (kind == TypeKind::Function) {
+        t.b = s->type_lists.count;
+        if (count != 0) s->type_lists.append(params, count);
+    }
+    t.next = head != nullptr ? *head : 0;
+    u32 index = s->types.push(t);
+    s->type_hash.put(key, index);
+    ++s->stats.types;
+    Type* made = &s->types.data[index];
+    made->canonical = canonical_of != 0 ? canonical_of : index << 3;
+    // Whether an unresolved type is part of it.
+    bool unresolved = kind == TypeKind::Unresolved;
+    switch (kind) {
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector:
+            unresolved = part_unresolved(s, a);
+            break;
+        case TypeKind::MemberPointer: unresolved = part_unresolved(s, a) || part_unresolved(s, b); break;
+        case TypeKind::Typedef: unresolved = part_unresolved(s, b); break;
+        case TypeKind::Written: unresolved = part_unresolved(s, a); break;
+        case TypeKind::Function:
+            unresolved = part_unresolved(s, a);
+            for (u32 i = 0; i < count && !unresolved; ++i) unresolved = part_unresolved(s, params[i]);
+            break;
+        default: break;
+    }
+    if (unresolved && kind != TypeKind::Unresolved) s->types.data[index].flags |= kTypeUnresolvedPart;
+    return index << 3;
+}
+
+}  // namespace
+
+const Type& type_of(const Sema* s, QualType t) { return s->types.data[qt_index(t)]; }
+
+QualType type_builtin(Sema* s, Builtin b) { return s->builtin[static_cast<u32>(b)]; }
+
+QualType type_pointer(Sema* s, QualType pointee) {
+    QualType canon = canonical(s, pointee);
+    QualType c = canon == pointee ? 0 : type_pointer(s, canon);
+    return make(s, TypeKind::Pointer, Builtin::None, 0, pointee, 0, 0, nullptr, 0, c);
+}
+
+QualType type_reference(Sema* s, QualType referee, bool rvalue) {
+    // Reference collapsing: & & is &, && & is &, & && is &, && && is &&.
+    const Type& r = type_of(s, referee);
+    if (r.kind == TypeKind::LValueRef || r.kind == TypeKind::RValueRef || canonical_type(s, referee).kind == TypeKind::LValueRef ||
+        canonical_type(s, referee).kind == TypeKind::RValueRef) {
+        const Type& inner = canonical_type(s, referee);
+        bool both_rvalue = rvalue && inner.kind == TypeKind::RValueRef;
+        return type_reference(s, inner.a, both_rvalue);
+    }
+    QualType canon = canonical(s, referee);
+    QualType c = canon == referee ? 0 : type_reference(s, canon, rvalue);
+    return make(s, rvalue ? TypeKind::RValueRef : TypeKind::LValueRef, Builtin::None, 0, referee, 0, 0, nullptr, 0, c);
+}
+
+QualType type_member_pointer(Sema* s, QualType pointee, QualType cls) {
+    QualType canon_pointee = canonical(s, pointee);
+    QualType canon_cls = canonical(s, cls);
+    QualType c = canon_pointee == pointee && canon_cls == cls ? 0 : type_member_pointer(s, canon_pointee, canon_cls);
+    return make(s, TypeKind::MemberPointer, Builtin::None, 0, pointee, cls, 0, nullptr, 0, c);
+}
+
+QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete) {
+    u32 b = incomplete ? 0 : static_cast<u32>(bound > 0xFFFFFFFFull ? 0xFFFFFFFFull : bound);
+    u16 flags = incomplete ? kTypeIncomplete : 0;
+    QualType canon = canonical(s, element);
+    QualType c = canon == element ? 0 : type_array(s, canon, bound, incomplete);
+    return make(s, TypeKind::Array, Builtin::None, flags, element, b, 0, nullptr, 0, c);
+}
+
+QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags) {
+    // The canonical type has no sugar, and no top-level qualifiers on its parameters.
+    bool sugared = canonical(s, ret) != ret;
+    for (u32 i = 0; i < count && !sugared; ++i) sugared = (canonical(s, params[i]) & ~kQualMask) != params[i];
+    QualType c = 0;
+    if (sugared) {
+        Temp temp = temp_begin(&s->scratch);
+        QualType* canon = push_array<QualType>(&s->scratch, count + 1);
+        for (u32 i = 0; i < count; ++i) canon[i] = canonical(s, params[i]) & ~kQualMask;
+        c = type_function(s, canonical(s, ret), canon, count, flags);
+        temp_end(temp);
+    }
+    return make(s, TypeKind::Function, Builtin::None, flags, ret, 0, count, params, count, c);
+}
+
+QualType type_record(Sema* s, u32 class_decl) { return make(s, TypeKind::Record, Builtin::None, 0, class_decl, 0, 0, nullptr, 0, 0); }
+
+QualType type_enum(Sema* s, u32 enum_decl) { return make(s, TypeKind::Enum, Builtin::None, 0, enum_decl, 0, 0, nullptr, 0, 0); }
+
+QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying) {
+    QualType c = canonical(s, underlying);
+    return make(s, TypeKind::Typedef, Builtin::None, 0, typedef_decl, underlying, 0, nullptr, 0, c);
+}
+
+QualType type_vector(Sema* s, QualType element, u32 bytes) {
+    QualType canon = canonical(s, element);
+    QualType c = canon == element ? 0 : type_vector(s, canon, bytes);
+    return make(s, TypeKind::Vector, Builtin::None, 0, element, bytes, 0, nullptr, 0, c);
+}
+
+QualType type_written(Sema* s, QualType type, u32 first, u32 end) {
+    if (type == 0) return 0;
+    return make(s, TypeKind::Written, Builtin::None, 0, type, first, end, nullptr, 0, canonical(s, type));
+}
+
+QualType type_unresolved(Sema* s, Why why, u32 tok) {
+    return make(s, TypeKind::Unresolved, Builtin::None, 0, static_cast<u32>(why), tok, 0, nullptr, 0, 0);
+}
+
+QualType add_quals(Sema* s, QualType t, u32 quals) {
+    if (quals == 0 || t == 0) return t;
+    const Type& ty = type_of(s, t);
+    if (ty.kind == TypeKind::Array) {
+        return type_array(s, add_quals(s, ty.a, quals), ty.b, (ty.flags & kTypeIncomplete) != 0) | qt_quals(t);
+    }
+    return t | quals;
+}
+
+Why unresolved_why(const Sema* s, QualType t) {
+    for (u32 steps = 0; t != 0 && steps < 64; ++steps) {
+        const Type& ty = type_of(s, t);
+        switch (ty.kind) {
+            case TypeKind::Unresolved: return static_cast<Why>(ty.a);
+            case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector:
+                t = ty.a;
+                break;
+            case TypeKind::MemberPointer: t = part_unresolved(s, ty.a) ? ty.a : ty.b; break;
+            case TypeKind::Typedef: t = ty.b; break;
+            case TypeKind::Written: t = ty.a; break;
+            case TypeKind::Function: {
+                if (part_unresolved(s, ty.a)) {
+                    t = ty.a;
+                    break;
+                }
+                QualType next = 0;
+                for (u32 i = 0; i < ty.c && next == 0; ++i) {
+                    if (part_unresolved(s, s->type_lists.data[ty.b + i])) next = s->type_lists.data[ty.b + i];
+                }
+                t = next;
+                break;
+            }
+            default: return Why::None;
+        }
+    }
+    return Why::None;
+}
+
+// ---- sizes ----------------------------------------------------------------------------------
+
+u32 builtin_size(Builtin b) {
+    switch (b) {
+        case Builtin::Bool: case Builtin::Char: case Builtin::SChar: case Builtin::UChar: case Builtin::Char8: return 1;
+        case Builtin::WChar: case Builtin::Char16: case Builtin::Short: case Builtin::UShort: case Builtin::Float16:
+        case Builtin::BFloat16: return 2;
+        case Builtin::Char32: case Builtin::Int: case Builtin::UInt: case Builtin::Long: case Builtin::ULong: case Builtin::Float: return 4;
+        case Builtin::LongLong: case Builtin::ULongLong: case Builtin::Double: case Builtin::LongDouble: case Builtin::NullPtr: return 8;
+        case Builtin::Int128: case Builtin::UInt128: case Builtin::Float128: return 16;
+        default: return 0;
+    }
+}
+
+bool builtin_is_integer(Builtin b) {
+    switch (b) {
+        case Builtin::Bool: case Builtin::Char: case Builtin::SChar: case Builtin::UChar: case Builtin::WChar: case Builtin::Char8:
+        case Builtin::Char16: case Builtin::Char32: case Builtin::Short: case Builtin::UShort: case Builtin::Int: case Builtin::UInt:
+        case Builtin::Long: case Builtin::ULong: case Builtin::LongLong: case Builtin::ULongLong: case Builtin::Int128:
+        case Builtin::UInt128: return true;
+        default: return false;
+    }
+}
+
+bool builtin_is_signed(Builtin b) {
+    switch (b) {
+        case Builtin::Char: case Builtin::SChar: case Builtin::Short: case Builtin::Int: case Builtin::Long: case Builtin::LongLong:
+        case Builtin::Int128: return true;
+        default: return false;
+    }
+}
+
+namespace {
+
+// The inheritance model of a class for its member pointers (MicrosoftCXXABI): 0 single,
+// 1 multiple, 2 virtual; false if the class is not defined.
+bool inheritance_model(Sema* s, QualType cls, u32* model) {
+    const Type& c = canonical_type(s, cls);
+    if (c.kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_layout(s, c.a, &why);
+    if (layout == nullptr) return false;
+    if (layout->vbase_count != 0) {
+        *model = 2;
+        return true;
+    }
+    // Multiple if any class on the way up has more than one base.
+    *model = 0;
+    for (u32 steps = 0; layout != nullptr && steps < 256; ++steps) {
+        u32 count = layout->base_count - layout->vbase_count;
+        if (count > 1) {
+            *model = 1;
+            return true;
+        }
+        if (count == 0) return true;
+        layout = sema_layout(s, s->bases.data[layout->first_base].decl, &why);
+    }
+    return true;
+}
+
+}  // namespace
+
+bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
+    const Type& ty = canonical_type(s, t);
+    switch (ty.kind) {
+        case TypeKind::Builtin:
+            *size = builtin_size(ty.builtin);
+            *align = static_cast<u32>(*size == 0 ? 1 : *size);
+            if (ty.builtin == Builtin::Void) {
+                *why = Why::Incomplete;
+                return false;
+            }
+            return true;
+        case TypeKind::Pointer:
+        case TypeKind::LValueRef:
+        case TypeKind::RValueRef:
+            *size = 8;
+            *align = 8;
+            return true;
+        case TypeKind::MemberPointer: {
+            u32 model = 0;
+            if (!inheritance_model(s, ty.b, &model)) {
+                *why = Why::MemberPointer;
+                return false;
+            }
+            bool function = canonical_type(s, ty.a).kind == TypeKind::Function;
+            if (function) {
+                *size = model == 0 ? 8 : 16;
+                *align = 8;
+            } else {
+                *size = model == 2 ? 8 : 4;
+                *align = 4;
+            }
+            return true;
+        }
+        case TypeKind::Array: {
+            u64 element = 0;
+            if (!sema_size_align(s, ty.a, &element, align, why)) return false;
+            *size = (ty.flags & kTypeIncomplete) ? 0 : element * ty.b;
+            return true;
+        }
+        case TypeKind::Vector: {
+            *size = ty.b;
+            u32 a = 1;
+            while (a < ty.b) a <<= 1;
+            *align = a;
+            return true;
+        }
+        case TypeKind::Record: {
+            const RecordLayout* layout = sema_layout(s, ty.a, why);
+            if (layout == nullptr) return false;
+            *size = layout->size;
+            *align = layout->align;
+            return true;
+        }
+        case TypeKind::Enum: {
+            u32 def = tag_definition(s, ty.a);
+            QualType under = sema_decl_type(s, def != 0 ? def : ty.a);
+            if (under == 0) {
+                *why = Why::Incomplete;
+                return false;
+            }
+            return sema_size_align(s, under, size, align, why);
+        }
+        case TypeKind::Function:
+            *why = Why::Syntax;
+            return false;
+        case TypeKind::Unresolved:
+            *why = static_cast<Why>(ty.a);
+            return false;
+        default:
+            *why = Why::Syntax;
+            return false;
+    }
+}
+
+// ---- set up ---------------------------------------------------------------------------------
+
+bool sema_init(Sema* s) {
+    if (!arena_init(&s->arena, {.reserve_size = gigabytes(8), .name = "sema"}) ||
+        !arena_init(&s->scratch, {.reserve_size = gigabytes(1), .name = "sema scratch"}) ||
+        !arena_init(&s->type_arena, {.reserve_size = gigabytes(4), .name = "sema types"}) ||
+        !arena_init(&s->layout_arena, {.reserve_size = gigabytes(1), .name = "sema layouts"})) {
+        sema_destroy(s);
+        return false;
+    }
+    return true;
+}
+
+void sema_destroy(Sema* s) {
+    if (s->arena.base) arena_destroy(&s->arena);
+    if (s->scratch.base) arena_destroy(&s->scratch);
+    if (s->type_arena.base) arena_destroy(&s->type_arena);
+    if (s->layout_arena.base) arena_destroy(&s->layout_arena);
+    *s = {};
+}
+
+void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
+    Arena arena = s->arena;
+    Arena scratch = s->scratch;
+    Arena type_arena = s->type_arena;
+    Arena layout_arena = s->layout_arena;
+    *s = {};
+    s->arena = arena;
+    s->scratch = scratch;
+    s->type_arena = type_arena;
+    s->layout_arena = layout_arena;
+    arena_reset(&s->arena);
+    arena_reset(&s->scratch);
+    arena_reset(&s->type_arena);
+    arena_reset(&s->layout_arena);
+    s->p = p;
+    s->options = options;
+    s->types.init(&s->type_arena, 1 << 14);
+    s->type_hash.init(&s->arena, 1 << 14);
+    s->type_lists.init(&s->arena, 1 << 12);
+    s->info.init(&s->arena, p->decls.count);
+    DeclInfo* infos = s->info.push_n(p->decls.count);
+    std::memset(static_cast<void*>(infos), 0, u64{p->decls.count} * sizeof(DeclInfo));
+    s->layouts.init(&s->layout_arena, 1 << 10);
+    s->field_decls.init(&s->arena, 1 << 12);
+    s->field_offsets.init(&s->arena, 1 << 12);
+    s->bases.init(&s->arena, 1 << 10);
+    s->work.init(&s->arena);
+    Type none = {};
+    s->types.push(none);
+    for (u32 b = 1; b <= static_cast<u32>(Builtin::NullPtr); ++b) {
+        s->builtin[b] = make(s, TypeKind::Builtin, static_cast<Builtin>(b), 0, 0, 0, 0, nullptr, 0, 0);
+    }
+}
+
+const char* why_name(Why why) {
+    switch (why) {
+        case Why::None: return "none";
+        case Why::Template: return "template";
+        case Why::Dependent: return "dependent";
+        case Why::Decltype: return "decltype";
+        case Why::Auto: return "auto";
+        case Why::UnknownName: return "unknown-name";
+        case Why::Syntax: return "syntax";
+        case Why::Constant: return "constant";
+        case Why::Incomplete: return "incomplete";
+        case Why::Cycle: return "cycle";
+        case Why::NoUniqueAddress: return "no-unique-address";
+        case Why::MemberPointer: return "member-pointer";
+        case Why::Override: return "override";
+        default: return "?";
+    }
+}
+
+}  // namespace uc

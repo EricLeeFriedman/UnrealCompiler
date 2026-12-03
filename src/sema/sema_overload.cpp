@@ -929,15 +929,19 @@ OverloadResult choose(Set* set) {
     Sema* s = set->s;
     OverloadResult out = {};
     out.kind = Overload::Unknown;
+    out.why = kWhyTooMany;
     if (set->overflow) return out;
     u32 viable = 0;
     u32 maybe = 0;
+    out.why = kWhyAmbiguous;
     for (const Candidate& c : set->list) {
         viable += c.state == kViable;
         maybe += c.state == kMaybe;
+        if (c.state == kMaybe && out.why != kWhyTemplate) out.why = c.is_template && c.inst == 0 ? kWhyTemplate : kWhyConversion;
     }
     if (viable == 0 && maybe == 0) {
         out.kind = Overload::None;
+        out.why = kWhyNoCandidate;
         return out;
     }
     // The viable candidate that is better than every other one.
@@ -982,6 +986,7 @@ OverloadResult choose(Set* set) {
         }
         if (beats_maybes && c.result != 0) {
             out.kind = Overload::Chosen;
+            out.why = kWhyNone;
             out.worst = 1;
             for (u32 i = 0; i < c.conv_count; ++i) {
                 u8 level = c.conv[i].rank == Rank::Exact ? 1 : c.conv[i].rank == Rank::User || c.conv[i].rank == Rank::Ellipsis ? 3 : 2;
@@ -1009,9 +1014,25 @@ OverloadResult choose(Set* set) {
 
 }  // namespace
 
+const char* overload_why_name(u8 why) {
+    switch (why) {
+        case kWhyArgument: return "argument";
+        case kWhyTooMany: return "too-many";
+        case kWhyTemplate: return "template";
+        case kWhyConversion: return "conversion";
+        case kWhyAmbiguous: return "ambiguous";
+        case kWhyNoCandidate: return "no-candidate";
+        case kWhyInherited: return "inherited-constructors";
+        case kWhyList: return "initializer-list";
+        case kWhyClass: return "class";
+        default: return "other";
+    }
+}
+
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
+    out.why = kWhyArgument;
     if (count == 0 || count > 2) return out;
     for (u32 i = 0; i < count; ++i) {
         if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return out;
@@ -1038,9 +1059,11 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
                             bool unqualified, const TArg* written, u32 written_count) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
+    out.why = kWhyArgument;
     for (u32 i = 0; i < argc; ++i) {
         if (args[i].type == 0 || is_unresolved(s, args[i].type)) return out;
     }
+    out.why = kWhyTooMany;
     if (argc > kMaxArgs) return out;
     const Parser* p = s->p;
     Temp temp = temp_begin(&s->scratch);
@@ -1068,11 +1091,13 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
+    out.why = kWhyArgument;
     const Parser* p = s->p;
     if (argc > kMaxArgs || cls == 0 || is_unresolved(s, cls)) return out;
     for (u32 i = 0; i < argc; ++i) {
         if (args[i].type == 0 || is_unresolved(s, args[i].type)) return out;
     }
+    out.why = kWhyClass;
     const Type c = canonical_type(s, cls);
     if (c.kind != TypeKind::Record) return out;
     QualType self = canonical(s, cls) & ~kQualMask;
@@ -1082,6 +1107,7 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
     if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return out;
     u32 scope = p->decls.data[def].own_scope;
     if (scope == 0) return out;
+    out.why = kWhyTooMany;
     // What the class declares: which of the constructors it is given without declaring them
     // depends on it.
     bool any_declared = false;
@@ -1121,16 +1147,21 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
         // through a typedef of the base, "using Super::Super;".
         const Decl& u = p->decls.data[child];
         if (u.kind != DeclKind::UsingDecl) continue;
+        out.why = kWhyInherited;
         if (u.flags & kDeclInheriting) return out;
         const PpToken& last = tok_at(s, u.tok);
         if (u.tok >= 2 && last.kind == Tok::Identifier && tok_is(s, u.tok - 1, Tok::ColonColon)) {
             const PpToken& before = tok_at(s, u.tok - 2);
             if (before.kind == Tok::Identifier && before.ident == last.ident) return out;
         }
+        out.why = kWhyTooMany;
     }
     bool same_class_argument = argc == 1 && (canonical(s, args[0].type) & ~kQualMask) == self;
     if (braces) {
-        if (takes_list && argc != 0) return out;
+        if (takes_list && argc != 0) {
+            out.why = kWhyList;
+            return out;
+        }
         if (!any_declared && !same_class_argument) {
             // An aggregate, or "T{}" of a class with no constructor of its own: its members are
             // initialized, no constructor is called.

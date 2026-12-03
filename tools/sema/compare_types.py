@@ -252,7 +252,7 @@ def compare_rows(ours, theirs, typedefs):
                     for x, y in zip(my_list, their_list):
                         if x in ("*", "") or y in ("*", ""):
                             continue
-                        if x == "?":
+                        if x.startswith("?"):
                             verdict = "constructor not resolved"
                         elif x == "-" or y == "-":
                             verdict = "constructor same" if x == y else "constructor different"
@@ -291,9 +291,9 @@ def compare_rows(ours, theirs, typedefs):
                     yield name, a, 0, "calls not aligned", str(len(my_calls)), "", str(len(their_calls)), ""
                 continue
             for at, (mine, their) in enumerate(zip(my_calls, their_calls)):
-                if their == "*":
+                if their == "*" or mine == "*":
                     continue
-                if mine == "?":
+                if mine.startswith("?"):
                     verdict = "call not resolved"
                 else:
                     mine_list = [x for x in mine[1:-1].split(";") if x]
@@ -324,7 +324,7 @@ def compare_rows(ours, theirs, typedefs):
             for at, (mine, their) in enumerate(zip(my_makes, their_makes)):
                 if their == "*":
                     continue
-                verdict = "constructor not resolved" if mine == "?" else "constructor same" if same_parameters(mine, their, typedefs) else "constructor different"
+                verdict = "constructor not resolved" if mine.startswith("?") else "constructor same" if same_parameters(mine, their, typedefs) else "constructor different"
                 yield name, a, at, verdict, mine, "", their, ""
 
 
@@ -464,6 +464,7 @@ def main():
 
     counts = collections.Counter()
     call_counts = collections.Counter()
+    call_causes = collections.Counter()
     inst_counts = collections.Counter()
     by_word = collections.defaultdict(collections.Counter)
     untyped = collections.Counter()
@@ -483,6 +484,8 @@ def main():
                 continue
             if verdict.startswith("call") or verdict.startswith("constructor"):
                 call_counts[verdict] += 1
+                if verdict.endswith("not resolved"):
+                    call_causes[verdict.split()[0] + ": " + (mine[1:] or "?")] += 1
                 if verdict in ("call different", "constructor different"):
                     key = (mine, their)
                     if shown[verdict] < args.show and key not in seen:
@@ -542,6 +545,9 @@ def main():
     for verdict, text in (("constructor same", "the same constructor, or none in both"), ("constructor different", "different"),
                           ("constructor not resolved", "not resolved by us")):
         print(f"    {text:<45}{call_counts[verdict]:>10}  {100.0 * call_counts[verdict] / max(1, constructors):5.1f}%")
+    print("\n    why the calls and constructors not resolved were not:")
+    for text, n in call_causes.most_common():
+        print(f"    {n:>8}  {text}")
     print("\n    what stopped the ones not typed (the innermost operand without a type):")
     for text, n in causes.most_common():
         print(f"    {n:>8}  {text}")

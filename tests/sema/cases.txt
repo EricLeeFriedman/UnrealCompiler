@@ -538,3 +538,31 @@ struct All {
     Sz<TModels_V<CAdd, Arr>> f1; Sz<TModels_V<CAdd, ArrNoAdd>> f2; Sz<TModels_V<CAdd, None>> f3; Sz<TModels<CAdd, Arr>::Value> f4;
     Sz<TModels_V<CDeref, int*>> g1; Sz<TModels_V<CDeref, int>> g2; Sz<TModels_V<CDeref, None>> g3;
 };
+
+==== constexpr_loops
+typedef unsigned long long SIZE_T;
+template <typename... Ts> struct TVariantStorage {
+    static constexpr SIZE_T MaxOf(const SIZE_T Sizes[]) {
+        SIZE_T MaxSize = 0;
+        for (SIZE_T Itr = 0; Itr < sizeof...(Ts); ++Itr) {
+            if (Sizes[Itr] > MaxSize) { MaxSize = Sizes[Itr]; }
+        }
+        return MaxSize;
+    }
+    static constexpr SIZE_T MaxSizeof() { constexpr SIZE_T Sizes[] = { sizeof(Ts)... }; return MaxOf(Sizes); }
+    static constexpr SIZE_T MaxAlignof() { constexpr SIZE_T Sizes[] = { alignof(Ts)... }; return MaxOf(Sizes); }
+    static constexpr SIZE_T SizeofValue = MaxSizeof();
+    static constexpr SIZE_T AlignofValue = MaxAlignof();
+    alignas(AlignofValue) unsigned char Bytes[SizeofValue];
+};
+struct Big { double d[5]; char c; };
+constexpr int sum_to(int n) { int total = 0; for (int i = 1; i <= n; ++i) total += i; return total; }
+constexpr int count_bits(unsigned v) { int c = 0; while (v != 0) { c += v & 1; v >>= 1; } return c; }
+constexpr int first_over(int limit) { int i = 0; do { i += 3; if (i > 100) break; } while (i <= limit); return i; }
+constexpr int skip_odd(int n) { int t = 0; for (int i = 0; i < n; i++) { if (i % 2) continue; t += i; } return t; }
+constexpr int table(int i) { const int values[] = {3, 1, 4, 1, 5, 9, 2, 6}; int best = 0; for (int k = 0; k <= i; ++k) { if (values[k] > best) best = values[k]; } return best; }
+constexpr int fill(int n) { int a[] = {0, 0, 0, 0}; for (int i = 0; i < 4; ++i) a[i] = n * i; a[2] += 5; return a[1] + a[2] + a[3]--; }
+struct All {
+    TVariantStorage<char, int, Big> v1; TVariantStorage<short> v2; TVariantStorage<char, double> v3; TVariantStorage<int*, char[3]> v4;
+    char s1[sum_to(10)]; char s2[count_bits(0xF0F1u)]; char s3[first_over(10)]; char s4[skip_odd(9)]; char s5[table(2)]; char s6[table(7)]; char s7[fill(3)];
+};

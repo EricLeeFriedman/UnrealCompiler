@@ -386,10 +386,17 @@ constexpr variables, `sizeof` and `alignof`, casts, and every arithmetic, bitwis
 conditional operator. Names are read in an instance: a template parameter is its argument, and
 `A<T>::Value` is looked up in the specialization that `A<T>` is there.
 
-A call of a constexpr function is evaluated if the function's body is made of returns, ifs and
-local constants of integer type, and there is exactly one function of that name that takes
-that many integer arguments (overload resolution proper needs the arguments' types). That is
-enough for `FMath::Max<uint64>(16, alignof(T))`; a loop, an array or an object is not followed.
+A call of a constexpr function is evaluated by running its body, if there is exactly one
+function of that name that takes that many arguments (overload resolution proper needs the
+arguments' types). The body may be made of returns, ifs, `for`, `while` and `do` loops with
+`break` and `continue`, and local variables of integer type that are assigned to (`=`, `+=`
+and its kind, `++`, `--`). A local array of integers is made from its braces, `{a, b}` or
+`{sizeof(Ts)...}` with one element for each of the pack's, and is read and written by index;
+it decays to a pointer into it, which may be passed to another constexpr function and indexed
+there. That is what `TVariant` needs: its storage is as large as the largest of its types,
+found by a loop over an array of their sizes. A loop stops after a million steps. An object
+of class type, a reference that is written through, and a pointer to anything but a local
+array are not followed.
 
 A requires-expression is evaluated requirement by requirement, as far as each can be judged:
 `typename T::X;` holds if the type can be named; `requires C;` if the constant is true;
@@ -662,11 +669,11 @@ Results on the MainGear desktop, clang 20.1.8, 2026-12-03:
 | Records clang laid out, in the 72 compiles | Not specializations | Template specializations |
 |---|---|---|
 | All (lambdas' closure classes, 99,239, left out) | 373,231 | 2,991,256 |
-| Laid out by us, identical to clang's | 328,007 | 446,632 |
+| Laid out by us, identical to clang's | 328,536 | 451,580 |
 | Laid out by us, the same but for how a field's type is spelled | 37 | 121 |
 | Laid out by us, different layout | 0 | 0 |
-| Named by us and not laid out | 45,187 | 4,386 |
-| Not instantiated by us | 0 | 2,540,117 |
+| Named by us and not laid out | 44,658 | 3,499 |
+| Not instantiated by us | 0 | 2,536,056 |
 | Laid out by us and not by clang | 0 | 159 |
 
 Before class templates, 207,638 of the first column were laid out: most of the 112,841 more
@@ -685,10 +692,10 @@ Why records are not laid out, both columns together:
 | Reason | Records | What it needs |
 |---|---|---|
 | A class inside a function template, which clang lays out once for each instantiation (35,000 of them are the empty struct a deprecation macro writes) | 37,205 | more function bodies instantiated |
-| A concept or requires-expression whose expressions are not all judged (a constructor call, an assignment to a class, a call that is not resolved) | 7,871 | more of the expression typer's rules made certain |
-| A constant that needs a function called: a constexpr function with a loop, an array or an object (`TVariant` takes the largest of its types' sizes that way) | 4,215 | constexpr evaluation |
+| A concept or requires-expression whose expressions are not all judged (a constructor call, an assignment to a class, a call that is not resolved) | 7,954 | more of the expression typer's rules made certain |
+| A constant that needs a function called that is not followed: one with an object of class type, or one chosen by its arguments' types | 2,673 | more of constexpr evaluation |
 | Other constants | 202 | |
-| Others (a class that is only declared, decltype) | 80 | |
+| Others (a class that is only declared, decltype) | 123 | |
 
 `TModels`, which `TSet` and `TMap` ask through `THasTypeLayout`, stopped 13,167 records before
 it was evaluated; with it, 42,486 more records are laid out, all as clang has them.
@@ -701,7 +708,7 @@ written by a macro, which clang names by the line the macro is used on and we by
 the macro's definition, and 30 are `TDelegate<void (bool)>`, which clang prints with its default
 second argument in one translation unit.
 
-`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 24 small translation units
+`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 25 small translation units
 covering each rule above (7 of them templates: instances, specializations, constants, packs,
 members and bases, traits, constexpr calls), `tools/sema/gen_unit_cases.py` asks clang for their
 layouts, and the test requires the same text from us. Hand-written tests cover the reasons a

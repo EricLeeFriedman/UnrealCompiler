@@ -178,6 +178,8 @@ struct Value {
     u8 width;  // 32 or 64 (smaller types are promoted)
     bool is_unsigned;
     QualType type;  // bool, an enum or a character type, where the value has one of those; else 0
+    u32 object;     // inside a constexpr call: not 0 for a pointer into a local array, which `bits`
+                    // is then an index into; the array is the evaluator's own (sema_const.cpp)
 };
 UC_ASSERT_PLAIN_DATA(Value);
 

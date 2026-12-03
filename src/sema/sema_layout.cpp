@@ -264,8 +264,6 @@ bool is_bitfield(const Sema* s, u32 field) {
 }
 
 struct Builder {
-    Sema* s;
-    u32 def;
     u64 size;
     u64 nv_size;
     u64 data_size;
@@ -560,8 +558,6 @@ bool build(Sema* s, u32 def, RecordLayout* out, Why* why) {
 
     // ---- MicrosoftRecordLayoutBuilder::cxxLayout ----
     Builder b = {};
-    b.s = s;
-    b.def = def;
     b.is_union = (d.flags & kDeclUnion) != 0;
     b.alignment = 1;
     b.required_align = 1;  // 64-bit: always aligned after the virtual bases

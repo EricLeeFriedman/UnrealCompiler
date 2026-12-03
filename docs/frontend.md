@@ -643,10 +643,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 251,907 | 88.8% |
+| The same type and value category, spelled the same | 251,997 | 88.8% |
 | The same by names | 17,043 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 14,820 | 5.2% |
+| Not typed by us | 14,730 | 5.2% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -676,12 +676,12 @@ function template's, have the same template arguments.
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 1,771 |
-| Expressions in those: the same as clang's | 6,282 of 6,686 |
+| Ours too | 1,783 |
+| Expressions in those: the same as clang's | 6,606 of 6,690 |
 | Different | 0 |
-| Calls in those: the same function | 2,823 of 3,893 |
+| Calls in those: the same function | 3,039 of 3,608 |
 | Different | 0 |
-| Variables and objects made in those: the same constructor | 973 of 1,081 |
+| Variables and objects made in those: the same constructor | 1,004 of 1,084 |
 | Different | 0 |
 
 The rest of clang's are bodies we do not ask for yet: those reached through a conversion, a
@@ -696,9 +696,9 @@ by the inner expression.
 
 | 31,850 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 24,775 | 77.8% |
+| The same constructor, or none in both | 24,808 | 77.9% |
 | Different | 0 | |
-| Not resolved by us | 7,075 | 22.2% |
+| Not resolved by us | 7,042 | 22.1% |
 
 Not resolved are the ones with an argument that has no type, classes that inherit a base's
 constructors or take `std::initializer_list`, and constructor templates not deduced.
@@ -711,11 +711,19 @@ the function we chose, and the two lists are compared call by call wherever a bo
 number of calls in both (a call of a conversion function, which nothing in the source stands
 for, is left out of clang's). Calls clang left unresolved in a template are not counted.
 
-| 92,510 calls | | |
+| 84,522 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 74,378 | 80.4% |
+| The same function, by its parameters' types | 74,783 | 88.5% |
 | Different | 0 | |
-| Not resolved by us | 18,132 | 19.6% |
+| Not resolved by us | 9,739 | 11.5% |
+
+(Calls of the compiler's built-in functions, `__debugbreak` and `__builtin_expect` under every
+`check`, name no function and are not counted: 7,988 of them.) `compare_types.py` also counts
+why each unresolved call or constructor was not resolved. The largest: an argument without a
+type (1,404 calls and 5,724 constructors, mostly a lambda or a call of a template with a
+parameter pack as the argument), a function template not deduced (1,961), a name the parser
+found no declaration for (1,300), a conversion not judged (1,205), a member not found or an
+object without a type (1,621).
 
 Not resolved are the calls whose type was given without choosing (every candidate returns the
 same), those with an argument that has no type, and those a template with a parameter pack could
@@ -724,11 +732,11 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 19 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 20 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
-calls, instantiated bodies, constructors: 710 expressions, 159 calls and each variable's constructor, 16 of the
+calls, instantiated bodies, constructors, qualified calls: 766 expressions, 159 calls and each variable's constructor, 16 of the
 bodies instantiated).
 `tools/sema/gen_type_cases.py` runs clang and our analysis on each, requires that they agree,
 and writes our lines into `sema_type_cases.inc`; the test then requires the same lines.

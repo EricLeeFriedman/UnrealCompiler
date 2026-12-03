@@ -401,3 +401,14 @@ void constructors(Str given, const char* text, Mover m, Both b, Conv conv, Holde
     new Str; new Str(text); new Str(1, 2); new Str{text}; new Str(given); new Plain; new Plain{1, 2}; new Str[2]; new Holder<int>(i); new int(1);
     take(Str(text)); take(text); Str copy = Str(Str(1, 2));
 }
+
+==== qualified_calls
+struct MathBase { static int Max(int a, int b); static double Max(double a, double b); template <class T> static T Min(const T a, const T b); static float Sqrt(float); };
+typedef MathBase PlatformMath;
+struct Math : PlatformMath { static int Clamp(int v, int lo, int hi); };
+namespace Space { int inside(int); struct Type { static long make(int); }; typedef Type Alias; }
+void qualified(int i, double d) {
+    -Math::Max(i, i); -Math::Max(d, d); -Math::Min(i, i); -Math::Min(d, 2.5); -Math::Sqrt(2.0f); -Math::Clamp(i, 0, 1); -PlatformMath::Max(1, 2);
+    -Space::inside(i); -Space::Type::make(i); -Space::Alias::make(i); -::Space::inside(1);
+    __debugbreak(); -__builtin_expect(i, 0);
+}

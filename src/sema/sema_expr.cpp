@@ -788,7 +788,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
 // types, could not know. False if it is not known.
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
-    if (n.ref == 0) return false;
+    // A qualified name is looked up in what its qualifier names, whether or not the parser
+    // found a declaration: through a typedef of a class ("FMath::Max") it finds none.
     if (n.extra != 0 && n.extra != n.tok) {
         u32 end = n.tok;
         while (end > n.extra && !tok_is(s, end - 1, Tok::ColonColon)) --end;  // "A::template f", "A::operator+"
@@ -803,6 +804,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                 if (type == 0 || is_unresolved(s, type)) return false;
                 const Type c = canonical_type(s, type);
                 if (c.kind == TypeKind::Enum) {
+                    if (n.ref == 0) return false;
                     const Decl& e = s->p->decls.data[n.ref];
                     if (e.kind != DeclKind::Enumerator || e.parent == 0 || tag_key(s, e.parent) != tag_key(s, c.a)) return false;
                     *decl = n.ref;
@@ -814,6 +816,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             }
         }
     }
+    if (n.ref == 0) return false;
     bool outside = false;
     *inst = owner_inst(s, n.ref, t->env.inst, &outside);
     *decl = n.ref;
@@ -1099,7 +1102,10 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         if (target->ref == 0 && (target->extra == 0 || target->extra == target->tok)) {
             Expr builtin = builtin_call(s, target->tok);
-            if (builtin.type != 0) return builtin;
+            if (builtin.type != 0) {
+                s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);  // the compiler's own: no function to name
+                return builtin;
+            }
             // A name no declaration is in sight for: one the arguments' namespaces have.
             const PpToken& name = tok_at(s, target->tok);
             if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > 8) return unknown();
@@ -1112,6 +1118,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             }
             OverloadResult r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+            if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
             return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
         }
         if (!resolve_name(t, *target, &found, &inst)) return unknown();
@@ -1202,6 +1209,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         r = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
     }
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+    if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : by_count;
 }
 
@@ -1899,6 +1907,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
     const Parser* p = s->p;
     OverloadResult unknown_result = {};
     unknown_result.kind = Overload::Unknown;
+    unknown_result.why = kWhyArgument;
     OverloadResult none = {};
     none.kind = Overload::None;
     if (depth > 16) return unknown_result;
@@ -2028,7 +2037,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             type = decl_expr(t, decl, inst, 0).type;
         }
         if (type == 0 || is_unresolved(s, type)) {
-            put_text(scratch, str_lit("?"));
+            put_text(scratch, str_lit("?type"));
             continue;
         }
         Type c = canonical_type(s, type);
@@ -2090,6 +2099,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             }
         } else {
             put_text(scratch, str_lit("?"));
+            put_text(scratch, str_from_cstr(overload_why_name(r.why)));
         }
     }
     return Str{reinterpret_cast<const char*>(scratch->base) + start, scratch->pos - start};
@@ -2130,7 +2140,14 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
         r = constructor_for(t, type, node, false, 0);
     }
     if (r.kind == Overload::None) return Str{};
-    if (r.kind != Overload::Chosen) return str_lit(" Make@?");
+    if (r.kind != Overload::Chosen) {
+        const char* why = overload_why_name(r.why);
+        u64 length = std::strlen(why);
+        char* text = static_cast<char*>(arena_push(scratch, 7 + length, 1));
+        std::memcpy(text, " Make@?", 7);
+        std::memcpy(text + 7, why, length);
+        return Str{text, 7 + length};
+    }
     if (r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
     u64 start = scratch->pos;
     put_text(scratch, str_lit(" Make@"));
@@ -2143,6 +2160,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
     return Str{text + start, scratch->pos - start};
 }
 
+// (" Call@*" for a call of one of the compiler's built-in functions, which is not compared.)
 // What sema_dump_expression_types writes for a call: " Call@(" and, for each argument, the type
 // the chosen function's parameter gives it (what the parameter is, or refers to), then ")";
 // " Call@?" if the function is not known.
@@ -2150,7 +2168,39 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
     const Parser* p = s->p;
     type_expr(t, node, 0);
     const u64* chosen = s->callees.find(node_key(t, node));
-    if (chosen == nullptr) return str_lit(" Call@?");
+    if (chosen == nullptr) {
+        // Never brought to overload resolution: the callee has no type, or an argument has none.
+        const Node callee = p->nodes.data[p->nodes.data[node].first];
+        bool argument = false;
+        for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
+            if (type_expr(t, arg, 0).type == 0) argument = true;
+        }
+        if (argument) return str_lit(" Call@?argument");
+        Node target = callee;
+        while (target.kind == NodeKind::Paren && target.first != 0) target = p->nodes.data[target.first];
+        if (target.kind == NodeKind::Member) {
+            // Is it the object that has no type, or the member that was not found in it?
+            bool object = target.first != 0 && type_expr(t, target.first, 0).type != 0;
+            return object ? str_lit(" Call@?member") : str_lit(" Call@?object");
+        }
+        if (target.kind != NodeKind::Name) return str_lit(" Call@?expression");
+        if (target.ref == 0) return str_lit(" Call@?name-not-found");
+        switch (p->decls.data[target.ref].kind) {
+            case DeclKind::Function: return str_lit(" Call@?function");
+            case DeclKind::FunctionTemplate: return str_lit(" Call@?function-template");
+            case DeclKind::Var: case DeclKind::Param: case DeclKind::Field: return str_lit(" Call@?variable");
+            default: return str_lit(" Call@?name");
+        }
+    }
+    if ((*chosen >> 32) == 0xFFFFFFFEu) return str_lit(" Call@*");
+    if ((*chosen >> 32) == 0xFFFFFFFFu) {
+        const char* why = overload_why_name(static_cast<u8>(*chosen));
+        u64 length = std::strlen(why);
+        char* text = static_cast<char*>(arena_push(scratch, 7 + length, 1));
+        std::memcpy(text, " Call@?", 7);
+        std::memcpy(text + 7, why, length);
+        return Str{text, 7 + length};
+    }
     u32 fn = static_cast<u32>(*chosen);
     u32 inst = static_cast<u32>(*chosen >> 32);
     QualType type = expr_decl_type(s, fn, inst);

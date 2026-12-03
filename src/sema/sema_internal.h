@@ -224,6 +224,7 @@ struct OverloadResult {
     u8 worst;   // Chosen: 1 if every argument fits exactly, 2 if some is promoted or converted, 3 if
                 // some goes through a constructor or a conversion function
     u8 implicit;  // Chosen, by resolve_constructor: kImplicit if it is a constructor the class does not declare
+    u8 why;       // not Chosen: kWhy, what stood in the way
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;
@@ -231,6 +232,22 @@ struct OverloadResult {
 UC_ASSERT_PLAIN_DATA(OverloadResult);
 
 enum : u8 { kImplicitNone, kImplicitDefault, kImplicitCopy, kImplicitMove };
+
+// Why overload resolution chose no function.
+enum : u8 {
+    kWhyNone,
+    kWhyArgument,     // an argument has no type
+    kWhyTooMany,      // more candidates, classes or arguments than are looked at, or a lookup that failed
+    kWhyTemplate,     // a function template whose arguments are not deduced could take the call
+    kWhyConversion,   // a conversion that is not judged decides it
+    kWhyAmbiguous,    // no candidate is better than all others by the rules followed
+    kWhyNoCandidate,  // nothing found can take the arguments
+    kWhyInherited,    // a class that inherits its base's constructors
+    kWhyList,         // braces for a class with a constructor that takes std::initializer_list
+    kWhyClass,        // the class is not complete, or not known
+    kWhyCount,
+};
+const char* overload_why_name(u8 why);
 
 // The operator function `name` (kNameOperatorTok + the token, kNameOperatorCall, ...) for the
 // operands, among the members of the first operand's class and the functions that are not

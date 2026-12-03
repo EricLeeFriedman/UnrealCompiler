@@ -1274,7 +1274,33 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth) {
         if (call != 0) s->callees.put(call, (u64{0xFFFFFFFDu} << 32) | qt_index(canonical(s, object.type)));
         return of_declared(s, *result, false);
     }
-    if (c.kind == TypeKind::Record) return member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc, call);
+    if (c.kind == TypeKind::Record) {
+        Expr quick = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), kNameOperatorCall, argc, call);
+        if (quick.type != 0 || argc > kMaxCallArgs) return quick;
+        // Not told by the number of arguments: the class's operator() chosen for their types.
+        const Parser* p = s->p;
+        Expr args[kMaxCallArgs] = {};
+        u32 at = 0;
+        for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < argc; arg = p->nodes.data[arg].next) {
+            args[at] = type_expr(t, arg, depth + 1);
+            if (args[at].type == 0) return unknown();
+            ++at;
+        }
+        u32 found = 0;
+        u32 inst = 0;
+        Why why = Why::None;
+        if (at != argc || lookup_in_class(s, c.a, c.d, kNameOperatorCall, &found, &inst, &why, 0) != Found::Yes) return unknown();
+        OverloadResult r = resolve_call(s, t->function, found, kNameOperatorCall, inst, &object, args, argc, false, nullptr, 0);
+        if (call != 0) {
+            if (r.kind == Overload::Chosen) {
+                judge_chosen(t, r.decl);
+                note_callee(s, call, r.decl, r.inst);
+            } else {
+                s->callees.put(call, (u64{0xFFFFFFFFu} << 32) | r.why);
+            }
+        }
+        return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
+    }
     // A function, or a pointer to one: what the type says it returns. The arguments are not
     // looked at: there is nothing to choose between.
     QualType function = canonical(s, object.type);

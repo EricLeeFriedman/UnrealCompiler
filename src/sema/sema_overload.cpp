@@ -720,6 +720,11 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     if (argc < needed || (argc > declared && !variadic && !pack)) {
         return;
     }
+    // A parameter pack of the class's own, "R operator()(Params... params)" in an instance: the
+    // function's type has one parameter for each of the pack's, and takes exactly that many.
+    if (pack && (!c.is_template || deduced) && !variadic && argc != ft.c) {
+        return;
+    }
     // The object a member function is called on.
     bool takes_object = is_member_function(s, fn) && !is_static_member(s, fn) && p->decls.data[fn].name != kNameConstructor;
     if (takes_object) {

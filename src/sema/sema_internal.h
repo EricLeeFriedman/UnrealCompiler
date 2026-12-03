@@ -292,8 +292,9 @@ bool names_deducible(Sema* s, QualType t, u32 depth);
 int expr_converts(Sema* s, const Expr& value, QualType to);
 // The type "decltype(operand)" names, for the "decltype" at token `tok` read in `env`: from the
 // expression typer, where it is written inside a function and its operand has a type there.
-// 0 if not.
-QualType decltype_type(Sema* s, u32 tok, Env env);
+// 0 if not. *invalid if it is a function template's trailing return type and the operand is
+// ill-formed with the instance's arguments: a substitution failure.
+QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid);
 // For a requirement of a requires-expression: whether the expression at `node` is well-formed
 // read in `env` (the concept with its arguments), as far as that is certain: 1, 0 or -1. With
 // 1, *of_expression is what decltype((expression)) is.

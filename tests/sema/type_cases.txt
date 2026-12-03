@@ -739,3 +739,34 @@ struct Ar { Ar& operator<<(int& v); }; Ar& operator<<(Ar& a, V& v);
 void operators(V a, V b, W w, E e, Ar ar, int i) {
     a + b; a += b; !(a == b); -a; ++a; a++; !(a < b); a * 2.0; 2.0 * a; !a; !(w == 1); e | e; ar << i << a; i + 1; a = b;
 }
+
+==== class_assignment
+struct Plain { int v; };
+struct WithDtor { int v; ~WithDtor(); };
+struct WithCopy { int v; WithCopy(); WithCopy(const WithCopy&); };
+struct FromInt { int v; FromInt(int); FromInt(); };
+struct Own { int v; Own& operator=(const Own&); Own& operator=(Own&&); Own& operator=(int); };
+struct ByValue { int v; ByValue& operator=(ByValue o); };
+struct D : Plain { int w; };
+Plain make(); WithDtor make_d(); WithCopy make_c(); Own make_o();
+void assignments(Plain a, Plain b, WithDtor d1, WithDtor d2, WithCopy c1, WithCopy c2, FromInt f, Own o1, Own o2, ByValue v1, ByValue v2, D dd, const Plain cp) {
+    a = b; a = make(); a = Plain{1}; a = dd; a = cp; a = static_cast<Plain&&>(b);
+    d1 = d2; d1 = make_d(); c1 = c2; c1 = make_c(); f = 3; f = f;
+    o1 = o2; o1 = make_o(); o1 = 5; v1 = v2;
+}
+
+==== trailing_decltype
+template <class T> T&& Forward(T& t);
+struct View { const char* p; };
+struct Str {
+    Str& Append(const Str& s);
+    Str& Append(const char* s);
+    Str& Append(View v);
+    template <typename StrType> auto operator+=(StrType&& s) -> decltype(Append(Forward<StrType>(s)));
+    Str& operator+=(char ch);
+    int n;
+};
+Str make();
+void appends(Str a, Str b, View v, const char* text) {
+    a += b; a += make(); a += text; a += v; a += "lit"; a += 'c';
+}

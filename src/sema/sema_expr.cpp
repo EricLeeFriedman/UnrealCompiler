@@ -1823,6 +1823,43 @@ Expr class_assignment(Sema* s, const Expr& a) {
     return lvalue(self);
 }
 
+// For class type `self`: *declares if it declares an operator= of its own, and *can_move if it
+// declares no copy constructor, move constructor or destructor, which is when a class that
+// declares no operator= is given one that moves. False if the class cannot be read.
+bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    u32 scope = p->decls.data[def].own_scope;
+    if (scope == 0) return false;
+    const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
+    *declares = false;
+    for (u32 x = assigns != nullptr ? *assigns : 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope == scope) *declares = true;
+    }
+    *can_move = p->names.find((u64{scope} << 32) | kNameDestructor) == nullptr;
+    const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
+    u32 steps = 0;
+    for (u32 x = constructors != nullptr ? *constructors : 0; x != 0 && *can_move; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function) continue;
+        if (++steps > 256) return false;
+        QualType type = expr_decl_type(s, x, env);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        const Type ft = canonical_type(s, type);
+        if (ft.kind != TypeKind::Function || ft.c == 0) continue;
+        const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+        // A copy or a move constructor: its first parameter is a reference to the class.
+        if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == (canonical(s, self) & ~kQualMask)) {
+            *can_move = false;
+        }
+    }
+    return true;
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -1836,11 +1873,42 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
             if (t->in_template && operands[1].type == 0) return unknown();
             Expr quick = class_assignment(s, operands[0]);
             if (quick.type != 0 && operands[1].type != 0 && t->op_key != 0) {
-                // The assignment operator the class is given: for an lvalue of the class
-                // itself, the one that copies. Which it is for anything else is not worked out.
+                // Which assignment operator it is. A class that declares none is given one
+                // that copies, and one that moves unless it declares a copy constructor, a
+                // move constructor or a destructor: an lvalue of the class is copied, and
+                // anything else (a temporary, or a value a temporary is made of) is moved if
+                // the class can. A class that declares its own: the one overload resolution
+                // chooses, if it takes the value exactly and is no template; the ones the
+                // class is still given beside its own are not candidates here.
                 QualType self = canonical(s, operands[0].type) & ~kQualMask;
-                bool copies = operands[1].category == kLvalue && (canonical(s, operands[1].type) & ~kQualMask) == self;
-                s->callees.put(t->op_key, copies ? (u64{0xFFFFFFFBu} << 32) | qt_index(self) : (u64{0xFFFFFFFFu} << 32) | kWhyClass);
+                u64 note = (u64{0xFFFFFFFFu} << 32) | kWhyClass;
+                bool declares = false;
+                bool can_move = false;
+                if (assignment_members(s, self, &declares, &can_move)) {
+                    if (!declares) {
+                        bool same = (canonical(s, operands[1].type) & ~kQualMask) == self;
+                        bool is_class = canonical_type(s, operands[1].type).kind == TypeKind::Record;
+                        // An lvalue of a class derived from it is copied too.
+                        bool derived = false;
+                        if (!same && is_class && operands[1].category == kLvalue) {
+                            const Type sc = canonical_type(s, self);
+                            const Type rc = canonical_type(s, operands[1].type);
+                            Why base_why = Why::None;
+                            if (!is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &derived, &base_why, 0)) derived = false;
+                        }
+                        if (operands[1].category == kLvalue && (same || derived)) {
+                            note = (u64{0xFFFFFFFBu} << 32) | qt_index(self);
+                        } else if (same || !is_class) {
+                            note = (u64{can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self);
+                        }
+                    } else {
+                        OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+                        if (r.kind == Overload::Chosen && r.worst == 1 && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+                            note = (u64{r.inst} << 32) | r.decl;
+                        }
+                    }
+                }
+                s->callees.put(t->op_key, note);
             }
             if (quick.type != 0 || operands[1].type == 0) return quick;
             return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
@@ -2382,18 +2450,78 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
 
 }  // namespace
 
-QualType decltype_type(Sema* s, u32 tok, Env env) {
+// "auto f(T x) -> decltype(g(x))", the return type of a function template's instance: what the
+// operand's type is with the instance's arguments, where the function's parameters are the
+// names it can use. If the operand is ill-formed with them, *invalid: the template does not
+// take the call. The typer is set up by hand: it reads a function's type to begin, and this
+// is the function's type.
+static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand, bool* invalid) {
     const Parser* p = s->p;
+    if (env.inst == 0) return 0;  // the template itself: the operand depends on its parameters
+    Typer t = {};
+    t.s = s;
+    t.env = Env{env.inst, fn};
+    t.function = fn;
+    t.body_inst = env.inst;
+    t.judging = true;
+    const Decl& d = p->decls.data[fn];
+    const Scope& scope = p->scopes.data[d.scope];
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    bool is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+    if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend) && !is_static) {
+        bool outside = false;
+        u32 cls_inst = owner_inst(s, fn, env.inst, &outside);
+        if (outside) return 0;
+        t.cls = scope.owner;
+        t.cls_inst = cls_inst;
+        // "f(...) const -> decltype(...)": the qualifier is between the parameters and the arrow.
+        for (u32 k = tok; k > d.tok && !tok_is(s, k, Tok::RParen); --k) {
+            if (kw_at(s, k) == Kw::const_) t.is_const = true;
+        }
+        const Inst* in = cls_inst != 0 ? &s->insts.data[cls_inst] : nullptr;
+        if (in == nullptr) {
+            t.this_known = !decl_is_dependent(s, t.cls);
+            t.this_type = t.this_known ? type_record(s, tag_key(s, t.cls), 0) : 0;
+        } else if (in->pattern == t.cls && in->tmpl != 0 && p->decls.data[in->tmpl].kind == DeclKind::ClassTemplate) {
+            t.this_known = true;
+            t.this_type = type_record(s, p->decls.data[in->tmpl].target, cls_inst);
+        }
+        if (!t.this_known) return 0;
+    }
+    ++s->unevaluated;
+    QualType out = 0;
+    int holds = expr_valid(&t, operand, 0);
+    if (holds == 0) *invalid = true;
+    if (holds == 1) {
+        const Node n = p->nodes.data[operand];
+        Expr e = type_expr(&t, operand, 0);
+        if (e.type != 0 && !is_unresolved(s, e.type)) {
+            // A name alone is its declared type; anything else a reference by its category.
+            bool name_alone = n.kind == NodeKind::Name || n.kind == NodeKind::Member;
+            if (!name_alone) out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
+        }
+    }
+    --s->unevaluated;
+    return out;
+}
+
+QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
+    const Parser* p = s->p;
+    *invalid = false;
     const u32* kept = p->decltypes.find(tok);
     if (kept == nullptr || *kept == 0 || s->unevaluated > 8) return 0;
     // The function it is written in: its parameters and locals are what the operand names.
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
     if (fn == 0) return 0;
-    // Not in the function's own declaration, "auto f(T x) -> decltype(g(x))": the typer reads
-    // the function's type to begin.
+    // In the function's own declaration, "auto f(T x) -> decltype(g(x))": apart, since the
+    // typer reads the function's type to begin.
     const DeclSyntax* sx = syntax_or_null(s, fn);
-    if (sx == nullptr || (tok >= sx->spec_first && tok < sx->decl_end)) return 0;
+    if (sx == nullptr) return 0;
+    if (tok >= sx->spec_first && tok < sx->decl_end) {
+        bool trailing = tok > 0 && tok_is(s, tok - 1, Tok::Arrow) && env.of == fn;
+        return trailing ? trailing_decltype(s, tok, fn, env, *kept, invalid) : 0;
+    }
     Typer t = {};
     if (env.inst != 0) {
         typer_begin_inst(s, &t, fn, env.inst);
@@ -2517,13 +2645,16 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
         holds = -1;
     }
     if (holds < 0) return -1;
-    Typer t = {};
-    typer_begin_inst(s, &t, fn, inst);
-    t.judging = true;
-    ++s->unevaluated;
-    holds = expr_valid(&t, operand, 0);
-    --s->unevaluated;
-    return holds;
+    // The function's type with the arguments: its return type is that decltype, which is read
+    // as any function template's trailing return type is. Not typed again here: an expression
+    // is typed once for an instance, and what made it ill-formed is only seen that once.
+    QualType type = expr_decl_type(s, fn, inst);
+    if (type == 0) return -1;
+    if (is_unresolved(s, type)) return unresolved_why(s, type) == Why::Substitution ? 0 : -1;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function || ft.a == 0) return -1;
+    if (is_unresolved(s, ft.a)) return unresolved_why(s, ft.a) == Why::Substitution ? 0 : -1;
+    return 1;
 }
 
 static void put_text(Arena* out, Str text) {
@@ -2929,10 +3060,11 @@ static void put_operator(Sema* s, Typer* t, u32 node, Arena* out) {
         put_text(out, str_from_cstr(overload_why_name(static_cast<u8>(*chosen))));
         return;
     }
-    if ((*chosen >> 32) == 0xFFFFFFFBu) {
-        // The copy assignment operator a class is given: it takes a const reference to the class.
+    if ((*chosen >> 32) == 0xFFFFFFFBu || (*chosen >> 32) == 0xFFFFFFFAu) {
+        // The assignment operator a class is given: the one that copies takes a const
+        // reference to the class, the one that moves an rvalue reference.
         put_text(out, str_lit("$("));
-        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 3} | kQualConst, out);
+        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 3} | ((*chosen >> 32) == 0xFFFFFFFBu ? u32{kQualConst} : 0u), out);
         put_text(out, str_lit(")"));
         return;
     }

@@ -903,8 +903,9 @@ QualType read_specifiers(Reader* r) {
                     if (null) {
                         named = type_written(s, type_builtin(s, Builtin::NullPtr), t, after, r->env.inst);
                     } else {
-                        QualType operand = r->pos == after ? decltype_type(s, t, r->env) : 0;
-                        named = operand != 0 ? operand : type_unresolved(s, Why::Decltype, t);
+                        bool invalid = false;
+                        QualType operand = r->pos == after ? decltype_type(s, t, r->env, &invalid) : 0;
+                        named = operand != 0 ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
                     }
                     continue;
                 }

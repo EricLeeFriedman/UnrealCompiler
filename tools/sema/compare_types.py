@@ -166,13 +166,23 @@ def same_by_names(theirs, ours, typedefs):
 
 
 def without_top_const(tokens):
-    """A type's words without a const at its top: "T *const" and "const int", not "const T *"."""
+    """A type's words without a const at its top: "T *const" and "const A<int *>", not "const T *"."""
     if tokens and tokens[-1] == "const":
         return tokens[:-1]
+    if not tokens or tokens[0] != "const":
+        return tokens
     is_vector = len(tokens) > 1 and tokens[1] == "__attribute__"  # a GNU vector type's own parentheses
-    if tokens and tokens[0] == "const" and (is_vector or not any(t in ("*", "&", "&&", "(", "[") for t in tokens)):
-        return tokens[1:]
-    return tokens
+    depth = 0
+    for token in tokens:
+        if token in ("<", "(", "["):
+            if depth == 0 and token != "<" and not is_vector:
+                return tokens  # a function or an array: the const is the element's
+            depth += 1
+        elif token in (">", ")", "]"):
+            depth -= 1
+        elif depth == 0 and token in ("*", "&", "&&"):
+            return tokens  # the const is the pointee's
+    return tokens[1:]
 
 
 def split_note(word):
@@ -202,8 +212,9 @@ def load(path, instances=False):
         parts = [split_note(w) for w in words.split()]
         # The calls are compared apart: they are no part of what pairs two bodies up.
         calls = [p[1] for p in parts if p[0] == "Call"]
-        parts = [p for p in parts if p[0] != "Call"]
-        rows.append((name, tuple(p[0] for p in parts), parts, calls))
+        makes = [p[1] for p in parts if p[0] == "Make"]
+        parts = [p for p in parts if p[0] not in ("Call", "Make")]
+        rows.append((name, tuple(p[0] for p in parts), parts, calls, makes))
     return rows
 
 
@@ -305,6 +316,16 @@ def compare_rows(ours, theirs, typedefs):
                         if x_plain != y_plain and not same_by_names(y_plain, x_plain, typedefs):
                             verdict = "call different"
                 yield name, a, at, verdict, mine, "", their, ""
+            # The objects made by "T(a)" and "new T(a)": which constructor.
+            my_makes = ours[block.a + k][4]
+            their_makes = theirs[block.b + k][4]
+            if len(my_makes) != len(their_makes):
+                continue
+            for at, (mine, their) in enumerate(zip(my_makes, their_makes)):
+                if their == "*":
+                    continue
+                verdict = "constructor not resolved" if mine == "?" else "constructor same" if same_parameters(mine, their, typedefs) else "constructor different"
+                yield name, a, at, verdict, mine, "", their, ""
 
 
 def same_specialization(mine, theirs, typedefs):
@@ -352,6 +373,24 @@ def pair_instances(ours, theirs, typedefs):
             del candidates[k]
             break
     return mine, clangs
+
+
+def same_parameters(mine, theirs, typedefs):
+    """Whether two lists of parameter types, "(a;b)", are the same, by names if need be."""
+    my_list = [x for x in mine[1:-1].split(";") if x]
+    their_list = [x for x in theirs[1:-1].split(";") if x]
+    if len(my_list) != len(their_list):
+        return False
+    for x, y in zip(my_list, their_list):
+        x_tokens, y_tokens = tokens_of(x), tokens_of(y)
+        if x_tokens != y_tokens and not same_by_names(y_tokens, x_tokens, typedefs):
+            # A parameter taken by value may be declared const, which is not part of the
+            # function's type. And our spelling keeps a typedef's name where a template
+            # argument was written with one: looked up the other way round.
+            x_plain, y_plain = without_top_const(x_tokens), without_top_const(y_tokens)
+            if x_plain != y_plain and not same_by_names(y_plain, x_plain, typedefs) and not same_by_names(x_plain, y_plain, typedefs):
+                return False
+    return True
 
 
 def describe(name, a, at, verdict, mine, my_category, their, their_category):
@@ -499,7 +538,7 @@ def main():
                     "constructor same", "constructor different", "constructor not resolved"):
         print(f"    {verdict:<26}{inst_counts[verdict]:>10}")
     constructors = call_counts["constructor same"] + call_counts["constructor different"] + call_counts["constructor not resolved"]
-    print(f"\n    {constructors} variables declared in those bodies:")
+    print(f"\n    {constructors} variables declared and objects made by an expression in those bodies:")
     for verdict, text in (("constructor same", "the same constructor, or none in both"), ("constructor different", "different"),
                           ("constructor not resolved", "not resolved by us")):
         print(f"    {text:<45}{call_counts[verdict]:>10}  {100.0 * call_counts[verdict] / max(1, constructors):5.1f}%")

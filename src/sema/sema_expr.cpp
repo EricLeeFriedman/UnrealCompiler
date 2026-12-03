@@ -1871,6 +1871,25 @@ Expr expr_of_declared(Sema* s, QualType type, bool is_object) { return of_declar
 Builtin expr_promoted(Sema* s, const Expr& e) { return promoted(s, e); }
 bool expr_is_scoped_enum(Sema* s, const Type& c) { return is_scoped_enum(s, c); }
 
+// "T x = a" where a's class converts itself to T: the conversion function's result is the
+// object, and no constructor is called. That shows as the copy or move constructor chosen
+// through a conversion: `r` then becomes Overload::None.
+OverloadResult through_conversion(Sema* s, QualType type, OverloadResult r) {
+    if (r.kind != Overload::Chosen || r.worst != 3) return r;
+    QualType self = canonical(s, type) & ~kQualMask;
+    bool copies = r.implicit == kImplicitCopy || r.implicit == kImplicitMove;
+    if (r.implicit == kImplicitNone) {
+        QualType chosen = expr_decl_type(s, r.decl, r.inst);
+        const Type ft = chosen != 0 ? canonical_type(s, chosen) : Type{};
+        const Type first = ft.kind == TypeKind::Function && ft.c != 0 ? canonical_type(s, s->type_lists.data[ft.b]) : Type{};
+        copies = (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self;
+    }
+    if (!copies) return r;
+    OverloadResult none = {};
+    none.kind = Overload::None;
+    return none;
+}
+
 // The constructor that initializes an object of class type `type` from what is written at Node
 // `init`: nothing (0), "(a, b)", "{a, b}", or an expression after "=". `direct` for "T x(a)"
 // and "T(a)", not for "T x = a". Overload::None where no constructor is called: an aggregate's
@@ -1911,7 +1930,13 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                     if (args[argc].type == 0) return unknown_result;
                     ++argc;
                 }
-                return resolve_constructor(s, type, args, argc, false, false);
+                // "T(T(a))": the inner expression's value is the object.
+                if (argc == 1 && args[0].category == kPrvalue && (canonical(s, args[0].type) & ~kQualMask) == self) {
+                    return p->nodes.data[inner].kind == NodeKind::Construct ? constructor_for(t, type, inner, false, depth + 1) : none;
+                }
+                // "T(a)" with one argument is a conversion like "T x = a", explicit ones included.
+                OverloadResult r = resolve_constructor(s, type, args, argc, false, false);
+                return argc == 1 ? through_conversion(s, type, r) : r;
             }
             args[argc++] = made;
             copy_init = true;
@@ -1922,21 +1947,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             if (value.category == kPrvalue && (canonical(s, value.type) & ~kQualMask) == self) return none;
             args[argc++] = value;
             copy_init = !direct;
-            if (copy_init) {
-                // "T x = a" where a's class converts itself to T: the conversion function's
-                // result is the object. Seen as the copy or move constructor chosen through a
-                // conversion.
-                OverloadResult r = resolve_constructor(s, type, args, argc, true, false);
-                if (r.kind != Overload::Chosen || r.worst != 3) return r;
-                bool copies = r.implicit == kImplicitCopy || r.implicit == kImplicitMove;
-                if (r.implicit == kImplicitNone) {
-                    QualType chosen = expr_decl_type(s, r.decl, r.inst);
-                    const Type ft = chosen != 0 ? canonical_type(s, chosen) : Type{};
-                    const Type first = ft.kind == TypeKind::Function && ft.c != 0 ? canonical_type(s, s->type_lists.data[ft.b]) : Type{};
-                    copies = (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self;
-                }
-                return copies ? none : r;
-            }
+            if (copy_init) return through_conversion(s, type, resolve_constructor(s, type, args, argc, true, false));
         }
         for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
             NodeKind kind = p->nodes.data[arg].kind;
@@ -2084,6 +2095,54 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
     return Str{reinterpret_cast<const char*>(scratch->base) + start, scratch->pos - start};
 }
 
+// What sema_dump_expression_types writes where an object of class type is made by an
+// expression, "T(a, b)" or "new T(a, b)": " Make@" and the chosen constructor's parameter types
+// as after DeclStmt, or " Make@?" if it is not known. Nothing if no constructor is called, or
+// the type is not a class.
+static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[node];
+    Expr made = type_expr(t, node, 0);
+    if (made.type == 0) return Str{};
+    QualType type = canonical(s, made.type);
+    OverloadResult r = {};
+    r.kind = Overload::Unknown;
+    if (n.kind == NodeKind::New) {
+        // The pointee, with what follows the type: "(a, b)", "{a, b}" or nothing.
+        Type pc = canonical_type(s, type);
+        if (pc.kind != TypeKind::Pointer) return Str{};
+        type = canonical(s, pc.a);
+        if (canonical_type(s, type).kind != TypeKind::Record) return Str{};
+        u32 init = 0;
+        for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+            NodeKind kind = p->nodes.data[child].kind;
+            if (kind == NodeKind::ParenInit || kind == NodeKind::InitList) init = child;
+        }
+        r = constructor_for(t, type, init, true, 0);
+    } else {
+        if (canonical_type(s, type).kind != TypeKind::Record) return Str{};
+        // "T(T(a))" makes nothing itself: the inner expression's value is the object.
+        u32 only = n.first != 0 ? p->nodes.data[n.first].next : 0;
+        if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList) {
+            Expr inner = type_expr(t, only, 0);
+            if (inner.type != 0 && inner.category == kPrvalue && (canonical(s, inner.type) & ~kQualMask) == (type & ~kQualMask)) return Str{};
+        }
+        r = constructor_for(t, type, node, false, 0);
+    }
+    if (r.kind == Overload::None) return Str{};
+    if (r.kind != Overload::Chosen) return str_lit(" Make@?");
+    if (r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
+    u64 start = scratch->pos;
+    put_text(scratch, str_lit(" Make@"));
+    u64 at = scratch->pos;
+    put_constructor(s, type, r, scratch);
+    char* text = reinterpret_cast<char*>(scratch->base);
+    for (u64 i = at; i < scratch->pos; ++i) {
+        if (text[i] == ' ') text[i] = '~';
+    }
+    return Str{text + start, scratch->pos - start};
+}
+
 // What sema_dump_expression_types writes for a call: " Call@(" and, for each argument, the type
 // the chosen function's parameter gives it (what the parameter is, or refers to), then ")";
 // " Call@?" if the function is not known.
@@ -2126,7 +2185,24 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
 // What sema_dump_expression_types writes after an expression's word: "@", its type as
 // sema_print_type writes it with "~" for each space, and "#L" for an lvalue or "#X" for an
 // xvalue. "@?" if the type is not known.
+static Str annotate_expression_word(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
+
 static Str annotate_expression(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
+    Annotation* a = static_cast<Annotation*>(context);
+    Str word = annotate_expression_word(context, node, function, lambdas, lambda_count, scratch);
+    if (a->s->p->nodes.data[node].kind != NodeKind::New) return word;
+    // "new T(a)": after the expression's type, the constructor.
+    u64 start = scratch->pos;
+    put_text(scratch, word);
+    Str made = annotate_construction(a->s, &a->typer, node, scratch);
+    if (made.len == 0) return word;
+    // annotate_construction wrote its text after ours, or returned a literal.
+    const char* base = reinterpret_cast<const char*>(scratch->base);
+    if (made.data != base + start + word.len) put_text(scratch, made);
+    return Str{base + start, scratch->pos - start};
+}
+
+static Str annotate_expression_word(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
     Annotation* a = static_cast<Annotation*>(context);
     Sema* s = a->s;
     if (a->function != function) {
@@ -2141,6 +2217,7 @@ static Str annotate_expression(void* context, u32 node, u32 function, const u32*
     for (u32 i = 0; i < a->typer.lambda_count; ++i) a->typer.lambdas[i] = lambdas[i];
     if (s->p->nodes.data[node].kind == NodeKind::Call) return annotate_call(s, &a->typer, node, scratch);
     if (s->p->nodes.data[node].kind == NodeKind::DeclStmt) return annotate_declarations(s, &a->typer, node, scratch);
+    if (s->p->nodes.data[node].kind == NodeKind::Construct) return annotate_construction(s, &a->typer, node, scratch);
     if (s->p->nodes.data[node].kind == NodeKind::Name) {
         // A name has no word, but in an instance a template's value parameter is the literal
         // clang puts in its place.

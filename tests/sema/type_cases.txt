@@ -384,6 +384,7 @@ struct Derived : Base { using Base::Base; };
 template <class T> struct Holder { Holder(); Holder(const T&); template <class U> Holder(const Holder<U>&); T held; };
 Str make();
 Both make_both();
+void take(const Str&);
 void constructors(Str given, const char* text, Mover m, Both b, Conv conv, Holder<short> hs) {
     Plain p1; Plain p2 = {1, 2}; Plain p3{1, 2}; Plain p4 = p1; Plain p5(p1); Plain p6{};
     Str s1; Str s2 = text; Str s3(text); Str s4{text}; Str s5 = given; Str s6(1, 2); Str s7(3); Str s8 = Str(text); Str s9 = make(); Str s10 = "lit";
@@ -395,4 +396,8 @@ void constructors(Str given, const char* text, Mover m, Both b, Conv conv, Holde
     Str s11 = conv; auto s12 = given; auto s13 = make(); auto& s14 = given; Str s15(Str(text)); Str s16{Str(1, 2)};
     Holder<int> h1; Holder<int> h2(i); Holder<int> h3 = 5; Holder<long> h4(h1); Holder<int> h5 = h1;
     static const Str kept("k"); const Str fixed = text;
+    (void)Str(); (void)Str(text); (void)Str(1, 2); (void)Str{text}; (void)Str(given); (void)Plain(); (void)Plain{1, 2}; (void)Both("y"); (void)Both(b);
+    (void)Str(conv); (void)Holder<int>(i); (void)Mover(static_cast<Mover&&>(m));
+    new Str; new Str(text); new Str(1, 2); new Str{text}; new Str(given); new Plain; new Plain{1, 2}; new Str[2]; new Holder<int>(i); new int(1);
+    take(Str(text)); take(text); Str copy = Str(Str(1, 2));
 }

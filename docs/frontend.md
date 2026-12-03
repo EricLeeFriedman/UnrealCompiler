@@ -16,7 +16,7 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: the types of expressions | done, in lambdas' bodies too, and in a template for what does not depend on its parameters | clang's tree (`-ast-dump`): the type and value category of each expression |
 | Semantic analysis: overload resolution | done, with template arguments deduced for calls of function templates | the same dump |
 | Semantic analysis: the bodies of template instances | done for the functions calls and operators resolve to | clang's dump of the bodies it instantiated |
-| Semantic analysis: constructors | done for the variables a function declares | the constructor clang's dump names for each |
+| Semantic analysis: constructors | done for the variables a function declares and the objects `T(a)` and `new T(a)` make | the constructor clang's dump names for each |
 | Semantic analysis: conversions, destructors, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
 | IR, then LLVM | not started | runtime behaviour, object files |
 
@@ -676,27 +676,32 @@ function template's, have the same template arguments.
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 1,685 |
-| Expressions in those: the same as clang's | 6,073 of 6,477 |
+| Ours too | 1,771 |
+| Expressions in those: the same as clang's | 6,282 of 6,686 |
 | Different | 0 |
-| Calls in those: the same function | 2,793 of 3,847 |
+| Calls in those: the same function | 2,823 of 3,893 |
 | Different | 0 |
-| Variables in those: the same constructor | 768 of 869 |
+| Variables and objects made in those: the same constructor | 973 of 1,081 |
 | Different | 0 |
 
 The rest of clang's are bodies we do not ask for yet: those reached through a conversion, a
 destructor, a temporary's constructor or a call we did not resolve.
 
-**Which constructor initializes each variable** a function declares: clang's dump has a
-`CXXConstructExpr` with the constructor's type under the variable, or none where no constructor
-is called. `sema_dump --types` writes the same after each `DeclStmt`: the chosen constructor's
-parameter types, or `-`.
+**Which constructor makes each object**: clang's dump has a `CXXConstructExpr` with the
+constructor's type under a variable, a `T(a)` or a `new T(a)`, or none where no constructor is
+called. `sema_dump --types` writes the same: after each `DeclStmt` the chosen constructor's
+parameter types for each variable, or `-`; and a word of its own for an object an expression
+makes, compared like the calls wherever a body has as many in both. `T(T(a))` makes one object,
+by the inner expression.
 
-| 21,271 variables declared in the paired bodies | | |
+| 31,850 variables declared and objects made by an expression, in the paired bodies | | |
 |---|---:|---:|
-| The same constructor, or none in both | 18,407 | 86.5% |
+| The same constructor, or none in both | 24,775 | 77.8% |
 | Different | 0 | |
-| Not resolved by us | 2,864 | 13.5% |
+| Not resolved by us | 7,075 | 22.2% |
+
+Not resolved are the ones with an argument that has no type, classes that inherit a base's
+constructors or take `std::initializer_list`, and constructor templates not deduced.
 
 **Which function a call means** is checked too, since the type a call returns says little about
 it: every `GetTypeHash` returns `uint32`. clang's dump wraps each argument of a call in the
@@ -784,10 +789,11 @@ clang does and ours leaves out, so the two numbers say little yet.
 - **An unnamed class written by a macro** is named by the line in the macro's definition, not
   the line the macro is used on.
 
-## Next: conversions, temporaries and closure types
+## Next: conversions and closure types
 
-Which conversions an argument goes through and which constructor makes a temporary or a `new`
-object (clang's dump names them), inherited constructors, destructors, the return type of a function declared `auto`, parameter packs in
+Which conversions an argument goes through (clang's dump names them: the constructor or
+conversion function, and the kind of each standard conversion), inherited constructors,
+destructors, the return type of a function declared `auto`, parameter packs in
 deduction, closure types for lambdas, then constexpr evaluation proper and requires-expressions.
 The checks stay the same: the 14,981 expressions without a type and the 2.6 million specializations clang instantiates from
 function bodies are what it will be measured on, and the records still not laid out say which

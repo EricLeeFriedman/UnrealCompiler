@@ -704,3 +704,24 @@ void concept_asks_itself(FArchive& Ar, S& s) {
     Ar << s.a; Ar << s.name; Ar << s.field; Ar << s.only;
     sizeof(Sz<TModels_V<CInsertable<FArchive&>, int>>); sizeof(Sz<TModels_V<CInsertable<FArchive&>, OnlySlot>>); sizeof(Sz<TModels_V<CInsertable<FArchive&>, Neither>>); sizeof(Sz<TModels_V<CInsertable<FArchive&>, FField*>>);
 }
+
+==== requirement_expressions
+namespace UE { template <class A, class B> concept CSameAs = __is_same(A, B); }
+template <typename L, typename R> concept CWithEq = requires(L& Lhs, R& Rhs) { { Lhs.UEOpEquals(Rhs) } -> UE::CSameAs<bool>; };
+template <typename L, typename R> requires CWithEq<L, R> || CWithEq<R, L>
+constexpr bool operator==(const L& Lhs, const R& Rhs) { return true; }
+template <typename T> concept CHasSize = requires(T& t) { t.size(); };
+template <typename T> concept CAddable = requires(T a, T b) { a + b; };
+template <typename T> concept CCallable = requires(T t) { take(t); };
+struct Ptr { bool UEOpEquals(const Ptr& o) const; bool UEOpEquals(int* raw) const; int size(); };
+struct IntEq { int UEOpEquals(const IntEq& o) const; };
+struct Plain { int v; };
+enum class E { a, b };
+void take(Plain);
+template <bool B> struct Sz { char c[B ? 8 : 2]; };
+bool operator==(const Plain& a, const Plain& b);
+void requirement_expressions(Ptr a, Ptr b, int* raw, Plain p, Plain q, E e1, E e2, IntEq i1) {
+    !(a == b); !(a == raw); !(raw == a); !(p == q); !(e1 == e2);
+    sizeof(Sz<CHasSize<Ptr>>); sizeof(Sz<CHasSize<Plain>>); sizeof(Sz<CHasSize<int>>); sizeof(Sz<CAddable<int>>); sizeof(Sz<CAddable<Plain>>);
+    sizeof(Sz<CCallable<Plain>>); sizeof(Sz<CCallable<Ptr>>); sizeof(Sz<CWithEq<IntEq, IntEq>>); sizeof(Sz<CWithEq<Ptr, Ptr>>);
+}

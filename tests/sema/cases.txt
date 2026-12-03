@@ -601,3 +601,20 @@ struct All {
     Sz<TIsEnumClass<Old>::Value> a; Sz<TIsEnumClass<New>::Value> b; Sz<TIsEnumClass<Cls>::Value> c; Sz<TIsEnumClass<int*>::Value> d; Sz<TIsEnumClass<int>::Value> e;
     Sz<TConv<Old>::Value> f; Sz<TConv<New>::Value> g; Sz<TConv<Cls>::Value> h; Sz<TConv<ToInt>::Value> i; Sz<TConv<double>::Value> j; Sz<TConv<int*>::Value> k;
 };
+
+==== requirement_expressions
+namespace UE { template <class A, class B> concept CSameAs = __is_same(A, B); }
+template <typename L, typename R> concept CWithEq = requires(L& Lhs, R& Rhs) { { Lhs.UEOpEquals(Rhs) } -> UE::CSameAs<bool>; };
+template <typename L, typename R> requires CWithEq<L, R> || CWithEq<R, L>
+constexpr bool operator==(const L& Lhs, const R& Rhs) { return true; }
+template <typename T> concept CHasSize = requires(T& t) { t.size(); };
+template <typename T> concept CAddable = requires(T a, T b) { a + b; };
+template <typename T> concept CCallable = requires(T t) { take(t); };
+struct Ptr { bool UEOpEquals(const Ptr& o) const; bool UEOpEquals(int* raw) const; int size(); };
+struct IntEq { int UEOpEquals(const IntEq& o) const; };
+struct Plain { int v; };
+enum class E { a, b };
+void take(Plain);
+template <bool B> struct Sz { char c[B ? 8 : 2]; };
+bool operator==(const Plain& a, const Plain& b);
+struct All { Sz<CHasSize<Ptr>> a; Sz<CHasSize<Plain>> b; Sz<CHasSize<int>> c; Sz<CAddable<int>> d; Sz<CAddable<Plain>> e; Sz<CCallable<Plain>> g; Sz<CCallable<Ptr>> h; Sz<CWithEq<IntEq, IntEq>> i; Sz<CWithEq<Ptr, Ptr>> j; Sz<CWithEq<Ptr, int*>> k; Sz<CWithEq<int*, Ptr>> l; Sz<CWithEq<E, E>> m; };

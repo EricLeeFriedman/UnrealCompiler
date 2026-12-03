@@ -8,6 +8,7 @@ add_library(uc_sema STATIC
     sema_resolve.cpp
     sema_template.cpp
     sema_expr.cpp
+    sema_overload.cpp
     sema_traits.cpp
     sema_types.cpp
 )

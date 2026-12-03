@@ -14,10 +14,9 @@ The compiler lives here.
 - `parse/`: the parser. Its first part recognises the whole language and builds the tree of
   declarations with their scopes. See [docs/frontend.md](../docs/frontend.md).
 - `sema/`: semantic analysis, so far types, constant expressions, Microsoft record layout, the
-  instantiation of class templates, and the types of expressions that need no overload
-  resolution. See [docs/frontend.md](../docs/frontend.md).
+  instantiation of class templates, the types of expressions, and overload resolution among functions that are not templates. See [docs/frontend.md](../docs/frontend.md).
 
-Still to come: the rest of the per-TU pipeline (overload resolution, function templates and the
+Still to come: the rest of the per-TU pipeline (function templates, lambdas and the
 rest of semantic analysis, our IR, then LLVM and later our own optimizer, x64 codegen, COFF and CodeView) and the
 server's snapshot store.
 

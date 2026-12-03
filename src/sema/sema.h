@@ -339,6 +339,8 @@ struct Sema {
     Array<u32> link;              // by declaration: the next declaration, or specialization, of the same template
     Array<u32> param_pos;         // by template parameter: its index in its list + 1, | (depth + 1) << 16 once known
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
+    HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
+                                       //   implicit conversion sequence between them (sema_overload.cpp)
     HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance
     HashMap<u32, u32> inst_specs; // an instance to the explicit specialization that declares it, or 0
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count

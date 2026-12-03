@@ -179,9 +179,63 @@ u32 builtin_size(Builtin b);
 
 // ---- expressions (sema_expr.cpp) ------------------------------------------------------------
 
+enum : u8 { kPrvalue = 0, kLvalue = 1, kXvalue = 2 };
+
+// What is known about an expression. `type` is 0 if it is not known.
+struct Expr {
+    QualType type;
+    u8 category;
+    u8 bit_width;  // a bit-field's width + 1, which decides how it is promoted; 0 if it is none
+    bool is_null;  // the literal 0 or nullptr: converts to any pointer
+};
+UC_ASSERT_PLAIN_DATA(Expr);
+
+// An expression of a declared type: a reference names what it refers to. `is_object` for a
+// variable, false for what a function returns.
+Expr expr_of_declared(Sema* s, QualType type, bool is_object);
+// A declaration's type in an instance; outside every instance, as it is written.
+QualType expr_decl_type(Sema* s, u32 decl, u32 inst);
+// The type an operand of integer or unscoped enum type has after the integral promotions, or
+// the floating type it has; None if it is not arithmetic.
+Builtin expr_promoted(Sema* s, const Expr& e);
+bool expr_is_scoped_enum(Sema* s, const Type& c);
+
 // The type of a variable declared as an array without a bound, with the bound its initializer
 // gives it; `type` as it is if the initializer does not say.
 QualType array_from_initializer(Sema* s, u32 decl, QualType type);
+
+// ---- overloads (sema_overload.cpp) ----------------------------------------------------------
+
+enum class Overload : u8 {
+    Unknown,    // not decided here
+    None,       // no candidate can take the arguments: for an operator, the built-in one is meant
+    Chosen,     // `value` is what the chosen function returns
+    AllReturn,  // which is chosen is not decided, but every one that could be returns `value`
+};
+struct OverloadResult {
+    Overload kind;
+    u8 worst;   // Chosen: 1 if every argument fits exactly, 2 if some is promoted or converted, 3 if
+                // some goes through a constructor or a conversion function
+    Expr value;
+    u32 decl;   // Chosen: the function, and the instance it is in
+    u32 inst;
+};
+UC_ASSERT_PLAIN_DATA(OverloadResult);
+
+// The operator function `name` (kNameOperatorTok + the token, kNameOperatorCall, ...) for the
+// operands, among the members of the first operand's class and the functions that are not
+// members, found from function `function` and through the operands' namespaces. With
+// `with_reversed`, also with the two operands swapped, as C++20 tries operator==.
+OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
+// The function a call of `name` means, among the declarations of that name from `first` in its
+// scope (0 if lookup found none) and, `with_adl`, those in the arguments' namespaces. `object`
+// is what a member function is called on, or null.
+OverloadResult resolve_call(Sema* s, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc, bool with_adl);
+// What a class object is where a built-in operator needs a number, an enum or a pointer: the
+// result of its conversion function to one. 1 with *out if the class and its bases have exactly
+// one such type to convert to (`explicit_too` counts explicit ones, as a condition does), 0 if
+// they have none, -1 if there are several or it cannot be told.
+int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 

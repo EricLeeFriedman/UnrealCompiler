@@ -204,3 +204,43 @@ int N::A::g() { return s + 1; }
 N::A& N::A::h() { x = 1; return *this; }
 int N::A::In::k() { return y + 1; }
 struct B : N::A { int z; int m() { return x + z; } };
+
+==== overloaded_operators
+namespace N {
+struct V {
+    int x;
+    V operator+(const V&) const; V& operator+=(const V&); bool operator==(const V&) const; V operator-() const;
+    V& operator++(); V operator++(int); explicit operator bool() const; int operator*() const;
+};
+V operator*(const V&, int);
+V operator*(int, const V&);
+bool operator<(const V&, const V&);
+enum class Flags : unsigned { None, A, B };
+Flags operator|(Flags, Flags);
+Flags& operator|=(Flags&, Flags);
+bool operator!(Flags);
+enum Loose { L1, L2 };
+struct Stream { Stream& operator<<(int); Stream& operator<<(const char*); };
+Stream& operator<<(Stream&, const V&);
+}
+struct Conv { operator int() const; };
+struct Ptr { int* operator->() const; operator int*() const; };
+void operators(N::V a, N::V b, N::Flags f, N::Loose l, N::Stream s, Conv c, Ptr p) {
+    a + b; a += b; a == b; -a; ++a; a++; !a; a && b; *a; a * 2; 2 * a; a < b;
+    f | N::Flags::A; f |= N::Flags::B; !f; f == N::Flags::A; l | N::L2; l == N::L1; !l; l + 1;
+    s << 1; s << "x"; s << a; s << 1 << "x" << a;
+    c + 1; -c; !c; c == 2; p == nullptr; !p; *p; p + 1; a, b; &a;
+}
+
+==== overloaded_calls
+struct B {};
+struct D : B {};
+int pick(int); long pick(long); float pick(double); char pick(const char*); short pick(B&); bool pick(const B&);
+void* pick(void*);
+namespace M { struct T {}; int found(T); int found(T, int); double found(int); enum E { e }; char by_enum(E); }
+struct O { int m(int); long m(double); short m(int) const; static char s(int); static bool s(const char*); };
+void calls(D d, const D cd, M::T t, O o, const O co, int* ip, short sh, float fl) {
+    -pick(1); -pick(1L); -pick(1.0); -pick("s"); -pick(d); -pick(cd); !pick(ip); -pick(sh); -pick(fl); -pick('c'); -pick(true);
+    -found(t); -found(t, 1); -by_enum(M::e);
+    -o.m(1); -o.m(1.5); -co.m(1); -O::s(1); -O::s("x"); -o.s(2);
+}

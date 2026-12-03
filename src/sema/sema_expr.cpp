@@ -14,18 +14,11 @@
 
 namespace uc {
 
+// A declaration's type in an instance; outside every instance, as it is written, which for a
+// declaration inside a template is Unresolved only if it depends on the template's parameters.
+QualType expr_decl_type(Sema* s, u32 decl, u32 inst) { return inst == 0 ? decl_type_written(s, decl) : decl_type(s, decl, inst); }
+
 namespace {
-
-enum : u8 { kPrvalue = 0, kLvalue = 1, kXvalue = 2 };
-
-// What is known about an expression. `type` is 0 if it is not known.
-struct Expr {
-    QualType type;
-    u8 category;
-    u8 bit_width;  // a bit-field's width + 1, which decides how it is promoted; 0 if it is none
-    bool is_null;  // the literal 0 or nullptr: converts to any pointer
-};
-UC_ASSERT_PLAIN_DATA(Expr);
 
 struct Typer {
     Sema* s;
@@ -41,10 +34,6 @@ struct Typer {
 UC_ASSERT_PLAIN_DATA(Typer);
 
 Expr unknown() { return Expr{}; }
-
-// A declaration's type in an instance; outside every instance, as it is written, which for a
-// declaration inside a template is Unresolved only if it depends on the template's parameters.
-QualType expr_decl_type(Sema* s, u32 decl, u32 inst) { return inst == 0 ? decl_type_written(s, decl) : decl_type(s, decl, inst); }
 
 Expr prvalue(QualType type) {
     Expr e = {};
@@ -894,6 +883,9 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
     u32 found = 0;
     u32 inst = 0;
     u32 object_quals = 0;
+    bool with_adl = false;
+    Expr object = {};
+    const Expr* object_or_null = nullptr;
     const Node* target = &callee;
     Node inner = {};
     while (target->kind == NodeKind::Paren && target->first != 0) {
@@ -903,7 +895,22 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
     if (target->kind == NodeKind::Name) {
         // Template arguments written: a function template.
         if (tok_is(s, target->tok + 1, Tok::Less) && skip_template_args(s, target->tok + 1) != 0) return unknown();
-        if (target->ref == 0 && (target->extra == 0 || target->extra == target->tok)) return builtin_call(s, target->tok);
+        if (target->ref == 0 && (target->extra == 0 || target->extra == target->tok)) {
+            Expr builtin = builtin_call(s, target->tok);
+            if (builtin.type != 0) return builtin;
+            // A name no declaration is in sight for: one the arguments' namespaces have.
+            const PpToken& name = tok_at(s, target->tok);
+            if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > 8) return unknown();
+            Expr adl_args[8] = {};
+            u32 adl_at = 0;
+            for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
+                adl_args[adl_at] = type_expr(t, arg, depth + 1);
+                if (adl_args[adl_at].type == 0) return unknown();
+                ++adl_at;
+            }
+            OverloadResult r = resolve_call(s, 0, name.ident, 0, nullptr, adl_args, argc, true);
+            return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
+        }
         if (!resolve_name(t, *target, &found, &inst)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
         if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return call_object(t, n.first, argc, depth);
@@ -911,14 +918,21 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
         // argument of class or enum type, another function may be found there.
         bool qualified = target->extra != 0 && target->extra != target->tok;
         bool is_member = p->decls.data[found].parent != 0 && p->decls.data[p->decls.data[found].parent].kind == DeclKind::Class;
-        if (is_member) object_quals = t->is_const ? u32{kQualConst} : 0u;
-        if (!qualified && !is_member) {
+        if (is_member) {
+            // Called on "*this".
+            object_quals = t->is_const ? u32{kQualConst} : 0u;
+            object_or_null = &object;
+            if (t->this_known) object = lvalue(type_record(s, tag_key(s, t->cls), 0) | object_quals);
+        }
+        if (!qualified && !is_member && !(p->decls.data[found].flags & kDeclLocal)) {
+            // An unqualified call also looks in the namespaces of its arguments' types: with an
+            // argument of class or enum type, more functions may be found there.
             for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
                 Expr a = type_expr(t, arg, depth + 1);
                 if (a.type == 0) return unknown();
                 Type c = canonical_type(s, a.type);
                 while (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array) c = canonical_type(s, c.a);
-                if (c.kind == TypeKind::Record || c.kind == TypeKind::Enum) return unknown();
+                if (c.kind != TypeKind::Builtin) with_adl = true;
             }
         }
     } else if (target->kind == NodeKind::Member) {
@@ -927,17 +941,36 @@ Expr call_expr(Typer* t, const Node& n, u32 depth) {
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Field || kind == DeclKind::Var) return call_object(t, n.first, argc, depth);
         if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return unknown();
+        // The object: through "->", what the pointer points to.
+        object_or_null = &object;
+        Expr written = type_expr(t, target->first, depth + 1);
+        if (written.type != 0 && target->op == static_cast<u16>(Tok::Arrow)) {
+            const Type pc = canonical_type(s, written.type);
+            written = pc.kind == TypeKind::Pointer ? lvalue(canonical(s, pc.a)) : unknown();
+        }
+        object = written;
     } else {
         return call_object(t, n.first, argc, depth);
     }
-    u32 fn = pick_function(s, found, inst, argc, object_quals);
-    if (fn == 0) return unknown();
-    return call_result(s, fn, inst);
+    if (!with_adl) {
+        // Decided by how many arguments there are?
+        u32 fn = pick_function(s, found, inst, argc, object_quals);
+        if (fn != 0) return call_result(s, fn, inst);
+    }
+    // By the arguments' types.
+    Expr args[8] = {};
+    if (argc > 8) return unknown();
+    u32 at = 0;
+    for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
+        args[at] = type_expr(t, arg, depth + 1);
+        if (args[at].type == 0) return unknown();
+        ++at;
+    }
+    OverloadResult r = resolve_call(s, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl);
+    return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
 }
 
 // ---- operators ------------------------------------------------------------------------------
-
-bool is_class_or_unknown(Sema* s, const Expr& e) { return e.type == 0 || canonical_type(s, e.type).kind == TypeKind::Record; }
 
 // An operand an overloaded operator could take: a class, or an enum (operators are often
 // declared for enums, and which are is not looked up here).
@@ -952,6 +985,196 @@ QualType decayed(Sema* s, const Expr& e) {
     if (c.kind == TypeKind::Array) return type_pointer(s, c.a);
     if (c.kind == TypeKind::Function) return type_pointer(s, canonical(s, e.type) & ~kQualMask);
     return canonical(s, e.type) & ~kQualMask;
+}
+
+// The built-in unary operator `op` on an operand that is not a class: unknown() if there is
+// none for it.
+Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
+    const Type c = canonical_type(s, e.type);
+    switch (op) {
+        case Tok::Star: {
+            QualType pointer = decayed(s, e);
+            const Type pc = canonical_type(s, pointer);
+            if (pc.kind != TypeKind::Pointer) return unknown();
+            if (canonical_type(s, pc.a).kind == TypeKind::Builtin && canonical_type(s, pc.a).builtin == Builtin::Void) return unknown();
+            return lvalue(canonical(s, pc.a));
+        }
+        case Tok::Amp:
+            if (e.category == kPrvalue || e.bit_width != 0) return unknown();
+            return prvalue(type_pointer(s, canonical(s, e.type)));
+        case Tok::Plus:
+            if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || c.kind == TypeKind::Function) return prvalue(decayed(s, e));
+            [[fallthrough]];
+        case Tok::Minus:
+        case Tok::Tilde: {
+            Builtin b = promoted(s, e);
+            if (b == Builtin::None || (op == Tok::Tilde && is_floating(b))) return unknown();
+            return prvalue(type_builtin(s, b));
+        }
+        case Tok::Exclaim:
+            if (c.kind == TypeKind::Enum && is_scoped_enum(s, c)) return unknown();
+            return prvalue(type_builtin(s, Builtin::Bool));
+        case Tok::PlusPlus:
+        case Tok::MinusMinus:
+            if (c.kind == TypeKind::Enum || e.category != kLvalue) return unknown();
+            if (!is_arithmetic(c) && c.kind != TypeKind::Pointer) return unknown();
+            {
+                Expr r = lvalue(canonical(s, e.type));
+                r.bit_width = e.bit_width;
+                return r;
+            }
+        default: return unknown();
+    }
+}
+
+// The built-in binary operator `op` on operands that are not classes.
+Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
+    const Type ca = canonical_type(s, a.type);
+    const Type cb = canonical_type(s, b.type);
+    bool enum_a = ca.kind == TypeKind::Enum;
+    bool enum_b = cb.kind == TypeKind::Enum;
+    bool scoped = (enum_a && is_scoped_enum(s, ca)) || (enum_b && is_scoped_enum(s, cb));
+    QualType da = decayed(s, a);
+    QualType db = decayed(s, b);
+    bool pointer_a = canonical_type(s, da).kind == TypeKind::Pointer;
+    bool pointer_b = canonical_type(s, db).kind == TypeKind::Pointer;
+    switch (op) {
+        case Tok::AmpAmp:
+        case Tok::PipePipe:
+            if (scoped) return unknown();
+            return prvalue(type_builtin(s, Builtin::Bool));
+        case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: {
+            // An enum compared with itself or with a number; pointers; numbers.
+            if (enum_a || enum_b) {
+                bool same = enum_a && enum_b && ca.a == cb.a && ca.d == cb.d;
+                if (!same && scoped) return unknown();
+                if (!same && !(enum_a ? is_arithmetic(cb) || enum_b : is_arithmetic(ca))) return unknown();
+            } else if (pointer_a || pointer_b) {
+                bool null_a = a.is_null || (ca.kind == TypeKind::Builtin && ca.builtin == Builtin::NullPtr);
+                bool null_b = b.is_null || (cb.kind == TypeKind::Builtin && cb.builtin == Builtin::NullPtr);
+                if (!((pointer_a || null_a) && (pointer_b || null_b))) return unknown();
+            } else if (ca.kind == TypeKind::MemberPointer || cb.kind == TypeKind::MemberPointer) {
+                if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return unknown();
+            } else if (!(is_arithmetic(ca) && is_arithmetic(cb))) {
+                bool nulls = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && (ca.builtin == Builtin::NullPtr || cb.builtin == Builtin::NullPtr);
+                if (!nulls) return unknown();
+            }
+            return prvalue(type_builtin(s, Builtin::Bool));
+        }
+        case Tok::Plus:
+        case Tok::Minus: {
+            if (pointer_a && pointer_b) {
+                if (op != Tok::Minus) return unknown();
+                return prvalue(type_builtin(s, Builtin::LongLong));  // ptrdiff_t
+            }
+            if (pointer_a || pointer_b) {
+                if (pointer_b && op == Tok::Minus) return unknown();
+                Builtin other = promoted(s, pointer_a ? b : a);
+                if (other == Builtin::None || is_floating(other)) return unknown();
+                return prvalue(pointer_a ? da : db);
+            }
+            Builtin common = common_type(promoted(s, a), promoted(s, b));
+            if (common == Builtin::None) return unknown();
+            return prvalue(type_builtin(s, common));
+        }
+        case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Amp: case Tok::Pipe: case Tok::Caret: {
+            Builtin common = common_type(promoted(s, a), promoted(s, b));
+            if (common == Builtin::None) return unknown();
+            bool integer_only = op != Tok::Star && op != Tok::Slash;
+            if (integer_only && is_floating(common)) return unknown();
+            return prvalue(type_builtin(s, common));
+        }
+        case Tok::LessLess:
+        case Tok::GreaterGreater: {
+            Builtin left = promoted(s, a);
+            Builtin right = promoted(s, b);
+            if (left == Builtin::None || right == Builtin::None || is_floating(left) || is_floating(right)) return unknown();
+            return prvalue(type_builtin(s, left));
+        }
+        case Tok::Comma: return b;
+        case Tok::Equal: {
+            // To a number, an enum or a pointer.
+            if (a.category != kLvalue || ca.kind == TypeKind::Array || ca.kind == TypeKind::Function) return unknown();
+            Expr r = lvalue(canonical(s, a.type));
+            r.bit_width = a.bit_width;
+            return r;
+        }
+        case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual: case Tok::PercentEqual:
+        case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual: {
+            if (a.category != kLvalue || enum_a || (enum_b && is_scoped_enum(s, cb))) return unknown();
+            if (!is_arithmetic(ca) && !(pointer_a && ca.kind == TypeKind::Pointer && (op == Tok::PlusEqual || op == Tok::MinusEqual))) return unknown();
+            Expr r = lvalue(canonical(s, a.type));
+            r.bit_width = a.bit_width;
+            return r;
+        }
+        default: return unknown();
+    }
+}
+
+bool same_result(Sema* s, const Expr& a, const Expr& b) {
+    return a.type != 0 && b.type != 0 && canonical(s, a.type) == canonical(s, b.type) && a.category == b.category;
+}
+
+// The result of operator `op` on operands whose types are known: of the overloaded operator
+// function overload resolution chooses, if the operands allow one, else of the built-in
+// operator. `name` is the operator function's name; `rewritten`, if not 0, the name of the
+// operator C++20 falls back on (operator== for "!=", operator<=> for "<"), whose result is then
+// turned into a bool. A postfix "++" has a second operand, the int the language gives it.
+Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
+    Sema* s = t->s;
+    bool any_class = false;
+    bool any_enum = false;
+    for (u32 i = 0; i < count; ++i) {
+        TypeKind kind = canonical_type(s, operands[i].type).kind;
+        any_class = any_class || kind == TypeKind::Record;
+        any_enum = any_enum || kind == TypeKind::Enum;
+    }
+    bool postfix = count == 2 && (op == Tok::PlusPlus || op == Tok::MinusMinus);
+    bool to_bool = op == Tok::Exclaim || op == Tok::AmpAmp || op == Tok::PipePipe;
+    bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual ||
+                    op == Tok::GreaterEqual;
+    // The built-in operator: on a class operand through its conversion to a number or pointer.
+    Expr plain[2] = {operands[0], count == 2 ? operands[1] : Expr{}};
+    int possible = 1;  // 1: the operands are what a built-in operator takes; 0: none could be; -1: not known
+    for (u32 i = 0; i < count; ++i) {
+        if (canonical_type(s, operands[i].type).kind != TypeKind::Record) continue;
+        if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
+        int k = class_scalar_conversion(s, operands[i], to_bool, &plain[i]);
+        if (k == 0) possible = 0;
+        if (k < 0 && possible != 0) possible = -1;
+    }
+    Expr builtin = unknown();
+    if (possible == 1) {
+        if (postfix) {
+            Expr object = builtin_unary(s, op, plain[0]);
+            if (object.type != 0) builtin = prvalue(canonical(s, object.type) & ~kQualMask);
+        } else {
+            builtin = count == 1 ? builtin_unary(s, op, plain[0]) : builtin_binary(s, op, plain[0], plain[1]);
+        }
+        if (builtin.type == 0) possible = 0;
+    } else if (possible == -1 && (to_bool || compares)) {
+        builtin = prvalue(type_builtin(s, Builtin::Bool));  // whichever conversion it is
+    }
+    if (!any_class && !any_enum) return builtin;
+    OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual);
+    if (r.kind == Overload::None && rewritten != 0) {
+        OverloadResult other = resolve_operator(s, t->function, rewritten, operands, count, true);
+        if (other.kind == Overload::Unknown) return unknown();
+        if (other.kind != Overload::None) return prvalue(type_builtin(s, Builtin::Bool));
+    }
+    switch (r.kind) {
+        case Overload::None: return builtin;
+        case Overload::Chosen:
+            // Against the built-in operator: a function that takes the operands exactly wins,
+            // and so does one that needs no constructor or conversion function where the
+            // built-in operator would need one for a class operand.
+            if (possible == 0 || r.worst == 1 || (any_class && r.worst < 3)) return r.value;
+            return same_result(s, r.value, builtin) ? r.value : unknown();
+        case Overload::AllReturn:
+            if (possible == 0) return r.value;
+            return same_result(s, r.value, builtin) ? r.value : unknown();
+        default: return unknown();
+    }
 }
 
 Expr unary_expr(Typer* t, const Node& n, u32 depth) {
@@ -987,120 +1210,22 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     }
     Expr e = type_expr(t, n.first, depth + 1);
     if (e.type == 0) return unknown();
-    const Type c = canonical_type(s, e.type);
-    if (c.kind == TypeKind::Record) return unknown();
-    switch (op) {
-        case Tok::Star: {
-            QualType pointer = decayed(s, e);
-            const Type pc = canonical_type(s, pointer);
-            if (pc.kind != TypeKind::Pointer) return unknown();
-            if (canonical_type(s, pc.a).kind == TypeKind::Builtin && canonical_type(s, pc.a).builtin == Builtin::Void) return unknown();
-            return lvalue(canonical(s, pc.a));
-        }
-        case Tok::Amp:
-            if (e.category == kPrvalue || e.bit_width != 0) return unknown();
-            return prvalue(type_pointer(s, canonical(s, e.type)));
-        case Tok::Plus:
-            if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || c.kind == TypeKind::Function) return prvalue(decayed(s, e));
-            [[fallthrough]];
-        case Tok::Minus:
-        case Tok::Tilde: {
-            if (c.kind == TypeKind::Enum) return unknown();
-            Builtin b = promoted(s, e);
-            if (b == Builtin::None || (op == Tok::Tilde && is_floating(b))) return unknown();
-            return prvalue(type_builtin(s, b));
-        }
-        case Tok::Exclaim:
-            if (c.kind == TypeKind::Enum && is_scoped_enum(s, c)) return unknown();
-            return prvalue(type_builtin(s, Builtin::Bool));
-        case Tok::PlusPlus:
-        case Tok::MinusMinus:
-            if (c.kind == TypeKind::Enum || e.category != kLvalue) return unknown();
-            if (!is_arithmetic(c) && c.kind != TypeKind::Pointer) return unknown();
-            {
-                Expr r = lvalue(canonical(s, e.type));
-                r.bit_width = e.bit_width;
-                return r;
-            }
-        default: return unknown();
-    }
+    return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), &e, 1, 0);
 }
 
 Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
     u32 right_node = s->p->nodes.data[n.first].next;
-    Expr a = type_expr(t, n.first, depth + 1);
-    Expr b = type_expr(t, right_node, depth + 1);
-    if (a.type == 0 || b.type == 0) return unknown();
-    if (is_class_or_unknown(s, a) || is_class_or_unknown(s, b)) return unknown();
-    const Type ca = canonical_type(s, a.type);
-    const Type cb = canonical_type(s, b.type);
-    bool enum_a = ca.kind == TypeKind::Enum;
-    bool enum_b = cb.kind == TypeKind::Enum;
-    QualType da = decayed(s, a);
-    QualType db = decayed(s, b);
-    bool pointer_a = canonical_type(s, da).kind == TypeKind::Pointer;
-    bool pointer_b = canonical_type(s, db).kind == TypeKind::Pointer;
-    switch (op) {
-        case Tok::AmpAmp:
-        case Tok::PipePipe:
-            if (enum_a || enum_b) return unknown();  // operator&& for an enum is possible, if rare
-            return prvalue(type_builtin(s, Builtin::Bool));
-        case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: {
-            // An enum compared with itself or with a number; pointers; numbers.
-            if (enum_a || enum_b) {
-                bool same = enum_a && enum_b && ca.a == cb.a && ca.d == cb.d;
-                bool scoped = (enum_a && is_scoped_enum(s, ca)) || (enum_b && is_scoped_enum(s, cb));
-                if (!same && scoped) return unknown();
-                if (!same && !(enum_a ? is_arithmetic(cb) || enum_b : is_arithmetic(ca))) return unknown();
-            } else if (pointer_a || pointer_b) {
-                bool null_a = a.is_null || (ca.kind == TypeKind::Builtin && ca.builtin == Builtin::NullPtr);
-                bool null_b = b.is_null || (cb.kind == TypeKind::Builtin && cb.builtin == Builtin::NullPtr);
-                if (!((pointer_a || null_a) && (pointer_b || null_b))) return unknown();
-            } else if (ca.kind == TypeKind::MemberPointer || cb.kind == TypeKind::MemberPointer) {
-                if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return unknown();
-            } else if (!(is_arithmetic(ca) && is_arithmetic(cb))) {
-                bool nulls = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && (ca.builtin == Builtin::NullPtr || cb.builtin == Builtin::NullPtr);
-                if (!nulls) return unknown();
-            }
-            return prvalue(type_builtin(s, Builtin::Bool));
-        }
-        case Tok::Plus:
-        case Tok::Minus: {
-            if (enum_a || enum_b) return unknown();
-            if (pointer_a && pointer_b) {
-                if (op != Tok::Minus) return unknown();
-                return prvalue(type_builtin(s, Builtin::LongLong));  // ptrdiff_t
-            }
-            if (pointer_a || pointer_b) {
-                if (pointer_b && op == Tok::Minus) return unknown();
-                Builtin other = promoted(s, pointer_a ? b : a);
-                if (other == Builtin::None || is_floating(other)) return unknown();
-                return prvalue(pointer_a ? da : db);
-            }
-            Builtin common = common_type(promoted(s, a), promoted(s, b));
-            if (common == Builtin::None) return unknown();
-            return prvalue(type_builtin(s, common));
-        }
-        case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Amp: case Tok::Pipe: case Tok::Caret: {
-            if (enum_a || enum_b) return unknown();
-            Builtin common = common_type(promoted(s, a), promoted(s, b));
-            if (common == Builtin::None) return unknown();
-            bool integer_only = op != Tok::Star && op != Tok::Slash;
-            if (integer_only && is_floating(common)) return unknown();
-            return prvalue(type_builtin(s, common));
-        }
-        case Tok::LessLess:
-        case Tok::GreaterGreater: {
-            if (enum_a || enum_b) return unknown();
-            Builtin left = promoted(s, a);
-            Builtin right = promoted(s, b);
-            if (left == Builtin::None || right == Builtin::None || is_floating(left) || is_floating(right)) return unknown();
-            return prvalue(type_builtin(s, left));
-        }
-        default: return unknown();
+    Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
+    if (operands[0].type == 0 || operands[1].type == 0) return unknown();
+    // What C++20 rewrites the operator to if no function of its own name takes the operands.
+    u32 rewritten = 0;
+    if (op == Tok::ExclaimEqual) rewritten = kNameOperatorTok + static_cast<u32>(Tok::EqualEqual);
+    if (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) {
+        rewritten = kNameOperatorTok + static_cast<u32>(Tok::Spaceship);
     }
+    return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, rewritten);
 }
 
 // "a = b" for a class: operator= is always a member. The one the class is given without
@@ -1134,27 +1259,25 @@ Expr class_assignment(Sema* s, const Expr& a) {
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
-    Expr a = type_expr(t, n.first, depth + 1);
-    if (a.type == 0) return unknown();
-    const Type ca = canonical_type(s, a.type);
+    Expr operands[2] = {type_expr(t, n.first, depth + 1), Expr{}};
+    if (operands[0].type == 0) return unknown();
+    const Type ca = canonical_type(s, operands[0].type);
     Tok op = static_cast<Tok>(n.op);
-    if (ca.kind == TypeKind::Record && op == Tok::Equal) {
-        if (t->in_template && type_expr(t, right_node, depth + 1).type == 0) return unknown();
-        return class_assignment(s, a);
+    operands[1] = type_expr(t, right_node, depth + 1);
+    if (op == Tok::Equal) {
+        if (ca.kind == TypeKind::Record) {
+            if (t->in_template && operands[1].type == 0) return unknown();
+            Expr quick = class_assignment(s, operands[0]);
+            if (quick.type != 0 || operands[1].type == 0) return quick;
+            return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
+        }
+        // To anything else, "=" is built in, whatever is assigned.
+        Expr plain = operands[1];
+        plain.type = operands[0].type;
+        return builtin_binary(s, op, operands[0], plain);
     }
-    if (a.category != kLvalue) return unknown();
-    if (ca.kind == TypeKind::Record || ca.kind == TypeKind::Array || ca.kind == TypeKind::Function) return unknown();
-    // The right side must be something a built-in assignment takes: with a class there, a
-    // conversion function may be used, which is fine; with an enum on the left of a compound
-    // assignment, or a class on the right of one, an overloaded operator may be meant.
-    Expr b = type_expr(t, right_node, depth + 1);
-    if (op != Tok::Equal) {
-        if (ca.kind == TypeKind::Enum) return unknown();
-        if (b.type == 0 || may_be_overloaded(s, b)) return unknown();
-    }
-    Expr r = lvalue(canonical(s, a.type));
-    r.bit_width = a.bit_width;
-    return r;
+    if (operands[1].type == 0) return unknown();
+    return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
 }
 
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
@@ -1338,7 +1461,11 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
             const Type oc = canonical_type(s, object.type);
             if (oc.kind == TypeKind::Record) {
                 if (t->in_template && index.type == 0) return unknown();
-                return member_operator(s, Entity{oc.a, oc.d}, qt_quals(canonical(s, object.type)), kNameOperatorSubscript, 1);
+                Expr quick = member_operator(s, Entity{oc.a, oc.d}, qt_quals(canonical(s, object.type)), kNameOperatorSubscript, 1);
+                if (quick.type != 0 || index.type == 0) return quick;
+                Expr operands[2] = {object, index};
+                OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
+                return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
             }
             if (index.type == 0 || may_be_overloaded(s, index)) return unknown();
             const Type pc = canonical_type(s, decayed(s, object));
@@ -1351,20 +1478,18 @@ Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Unary: return n.first != 0 ? unary_expr(t, n, depth) : unknown();
         case NodeKind::Postfix: {
-            Expr e = type_expr(t, n.first, depth + 1);
-            if (e.type == 0 || e.category != kLvalue) return unknown();
-            const Type c = canonical_type(s, e.type);
-            if (!is_arithmetic(c) && c.kind != TypeKind::Pointer) return unknown();
-            return prvalue(canonical(s, e.type) & ~kQualMask);
+            // "x++" is operator++ with an int after x.
+            Expr operands[2] = {type_expr(t, n.first, depth + 1), prvalue(type_builtin(s, Builtin::Int))};
+            if (operands[0].type == 0) return unknown();
+            Tok op = static_cast<Tok>(n.op);
+            return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
         }
         case NodeKind::Binary: return binary_expr(t, n, depth);
         case NodeKind::Comma: {
             u32 right_node = p->nodes.data[n.first].next;
-            Expr a = type_expr(t, n.first, depth + 1);
-            Expr b = type_expr(t, right_node, depth + 1);
-            // An overloaded comma is possible for a class or an enum on either side.
-            if (a.type == 0 || b.type == 0 || may_be_overloaded(s, a) || may_be_overloaded(s, b)) return unknown();
-            return b;
+            Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
+            if (operands[0].type == 0 || operands[1].type == 0) return unknown();
+            return operator_expr(t, Tok::Comma, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, 0);
         }
         case NodeKind::Assign: return assign_expr(t, n, depth);
         case NodeKind::Conditional: return conditional_expr(t, n, depth);
@@ -1463,6 +1588,10 @@ struct Annotation {
 };
 
 }  // namespace
+
+Expr expr_of_declared(Sema* s, QualType type, bool is_object) { return of_declared(s, type, is_object); }
+Builtin expr_promoted(Sema* s, const Expr& e) { return promoted(s, e); }
+bool expr_is_scoped_enum(Sema* s, const Type& c) { return is_scoped_enum(s, c); }
 
 // What sema_dump_expression_types writes after an expression's word: "@", its type as
 // sema_print_type writes it with "~" for each space, and "#L" for an lvalue or "#X" for an

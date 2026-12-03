@@ -32,3 +32,20 @@ bool test(const Flag* const flag); bool test(const volatile Flag* const flag); v
 void by_value(const int, const Flag, const double, int, Flag, double);
 extern "C" { static inline wchar_t* legacy(wchar_t* const text, const wchar_t* const delimiters) { return text; } int plain_c(int); }
 extern "C++" { int back_to_cpp(int); }
+
+==== template_types
+template <class T> struct TArray { T* data; }; template <class K, class V> class TMap {}; template <class T, int N> struct TStatic {};
+template <class... Ts> struct TTuple {}; template <bool B> struct TFlag {}; enum class EKind { A, B }; template <EKind K> struct TKind {};
+namespace UE { template <class T> struct TOptional {}; struct Name {}; }
+void one(TArray<int>&); void two(const TArray<int>&, TArray<int>*, TArray<int>); void nested(TArray<TArray<int>>&, TMap<int, TArray<char>>*);
+void quals(TArray<const int>, TArray<const char*>, TArray<int*const>, TArray<int&>, TArray<UE::Name>, TArray<const UE::Name>);
+void values(TStatic<int, 3>, TStatic<char, 16>, TStatic<int, 0>, TStatic<int, -2>, TFlag<true>, TFlag<false>, TKind<EKind::B>);
+void packs(TTuple<>, TTuple<int>, TTuple<int, char, UE::Name>); UE::TOptional<int> ret(UE::TOptional<UE::Name>, UE::TOptional<UE::TOptional<int>>);
+void repeated(TArray<int>, TArray<int>, TMap<int, int>, TMap<int, int>&, TArray<int>*); TArray<int> global_array; UE::TOptional<TArray<int>>* pointer_var;
+struct User { TArray<int> items(TMap<User*, TArray<User>>&) const; static TArray<User> all; };
+
+==== first_declaration
+void declared_then_defined(const char* message); void declared_then_defined(const char* const message) {}
+unsigned leaf(unsigned index, unsigned long long values[]); int bounds(int table[4], const char names[][8]);
+extern "C" { void c_then_static(void); } static inline void c_then_static(void) {}
+namespace N { struct S { void member(int* p); }; } void N::S::member(int* const p) {}

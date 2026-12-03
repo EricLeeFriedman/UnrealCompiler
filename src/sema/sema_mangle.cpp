@@ -65,6 +65,26 @@ bool put_scope(Mangler* m, u32 decl) {
     return true;
 }
 
+// 1 to 10 are the digits 0 to 9; other numbers are hexadecimal in the letters A to P, then
+// "@". A negative one has "?" before it.
+void put_number(Mangler* m, i64 value) {
+    u64 n = static_cast<u64>(value);
+    if (value < 0) {
+        put(m, '?');
+        n = 0 - n;
+    }
+    if (n >= 1 && n <= 10) {
+        put(m, static_cast<char>('0' + (n - 1)));
+        return;
+    }
+    char digits[16] = {};
+    u32 count = 0;
+    for (; n != 0; n >>= 4) digits[count++] = static_cast<char>('A' + (n & 15));
+    if (count == 0) digits[count++] = 'A';  // zero
+    while (count != 0) put(m, digits[--count]);
+    put(m, '@');
+}
+
 const char* builtin_code(Builtin b) {
     switch (b) {
         case Builtin::Void: return "X";
@@ -96,6 +116,79 @@ const char* builtin_code(Builtin b) {
 char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualConst) ? 1 : 0) + ((quals & kQualVolatile) ? 2 : 0)); }
 
 bool put_type(Mangler* m, QualType type, bool is_parameter);
+bool put_scope(Mangler* m, u32 decl);
+
+// One template argument: a type as it is, with "$$C" and its qualifiers before one that has
+// them; a value as "$0" and the number. A pack's arguments one after another, "$$V" if it has
+// none.
+bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
+    Sema* s = m->s;
+    if (depth > 8) return false;
+    switch (arg.kind) {
+        case ArgKind::Type: {
+            if (arg.type == 0 || is_unresolved(s, arg.type)) return false;
+            QualType q = canonical(s, arg.type);
+            TypeKind kind = type_of(s, q).kind;
+            if (kind == TypeKind::Function || kind == TypeKind::Array) return false;
+            bool pointer = kind == TypeKind::Pointer || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
+            if (!pointer && (qt_quals(q) & (kQualConst | kQualVolatile))) {
+                put(m, str_lit("$$C"));
+                put(m, qualifier_code(qt_quals(q)));
+            }
+            return put_type(m, pointer ? q : q & ~kQualMask, false);
+        }
+        case ArgKind::Value: {
+            const Type vt = arg.type != 0 ? canonical_type(s, arg.type) : Type{};
+            if (vt.kind != TypeKind::Builtin && vt.kind != TypeKind::Enum) return false;
+            if (vt.kind == TypeKind::Builtin && (vt.builtin == Builtin::NullPtr || vt.builtin == Builtin::Float || vt.builtin == Builtin::Double)) return false;
+            put(m, str_lit("$0"));
+            put_number(m, static_cast<i64>(arg.value));
+            return true;
+        }
+        case ArgKind::Pack: {
+            u32 first = static_cast<u32>(arg.value >> 32);
+            u32 count = static_cast<u32>(arg.value);
+            if (count == 0) put(m, str_lit("$$V"));
+            for (u32 i = 0; i < count; ++i) {
+                if (!put_template_arg(m, s->targs.data[first + i], depth + 1)) return false;
+            }
+            return true;
+        }
+        default: return false;
+    }
+}
+
+// The name of a class template's specialization: "?$", the template's name, its arguments,
+// "@". The names and types inside it are numbered apart from those around it, and the whole
+// is then one name there, written by its place if it comes again.
+bool put_template_name(Mangler* m, Str name, u32 inst) {
+    Sema* s = m->s;
+    const Inst in = s->insts.data[inst];
+    Mangler outer = *m;
+    u64 start = m->out->pos;
+    m->name_count = 0;
+    m->type_count = 0;
+    put(m, str_lit("?$"));
+    put_name(m, name);
+    bool ok = true;
+    for (u32 i = 0; i < in.arg_count && ok; ++i) ok = put_template_arg(m, s->targs.data[in.first_arg + i], 0);
+    put(m, '@');
+    std::memcpy(static_cast<void*>(m->names), outer.names, sizeof(outer.names));
+    std::memcpy(static_cast<void*>(m->types), outer.types, sizeof(outer.types));
+    m->name_count = outer.name_count;
+    m->type_count = outer.type_count;
+    if (!ok) return false;
+    Str whole = Str{reinterpret_cast<const char*>(m->out->base) + start, m->out->pos - start};
+    for (u32 i = 0; i < m->name_count; ++i) {
+        if (str_eq(m->names[i], whole)) {
+            m->out->pos = start;
+            put(m, static_cast<char>('0' + i));
+            return true;
+        }
+    }
+    if (m->name_count < 10) m->names[m->name_count++] = whole;
+    return true;
+}
 
 // A function type after "P6" or the function's kind: calling convention, return type, the
 // parameters and "Z". `special` for a constructor or destructor, which returns nothing: "@".
@@ -130,6 +223,11 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0) {
             if (declared != 0) {
                 QualType written = decl_type(s, declared, 0);
                 if (written != 0 && !is_unresolved(s, written)) own = qt_quals(canonical(s, written)) & (kQualConst | kQualVolatile);
+                // "T a[]" is "T* const a" in a name.
+                if (written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Array) own |= kQualConst;
+                // Its declared type is the pointer already: the brackets after its name say.
+                const Decl& pd = p->decls.data[declared];
+                if (pd.name != 0 && pd.tok + 1 < p->toks.count && tok_is(s, pd.tok + 1, Tok::LSquare)) own |= kQualConst;
                 declared = p->decls.data[declared].next;
             }
             // A parameter's own qualifiers are dropped, but for a pointer's, which the name
@@ -137,7 +235,10 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0) {
             // a pointer to it.
             QualType param = canonical(s, s->type_lists.data[ft.b + i]) & ~kQualMask;
             const Type pc = type_of(s, param);
-            if (pc.kind == TypeKind::Array) param = canonical(s, type_pointer(s, pc.a));
+            if (pc.kind == TypeKind::Array) {
+                param = canonical(s, type_pointer(s, pc.a));
+                own |= kQualConst;
+            }
             if (pc.kind == TypeKind::Function) param = canonical(s, type_pointer(s, param));
             // An earlier parameter of the same type is named by its place. The same type as it
             // is declared: "size_t" and "const size_t" are two, though both are written "_K".
@@ -198,9 +299,19 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
         }
         case TypeKind::Record:
         case TypeKind::Enum: {
-            if (c.d != 0) return false;  // a template's specialization, or a member of one
             const Decl& d = p->decls.data[c.a];
-            if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal))) return false;
+            if (d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclLocal)) return false;
+            // A class template's specialization, where the template is not a member of
+            // another's: named with its arguments. A class inside one is not followed.
+            bool specialization = false;
+            if (c.d != 0) {
+                const Inst& in = s->insts.data[c.d];
+                if (c.kind != TypeKind::Record || in.parent != 0 || in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return false;
+                if (tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, c.a)) return false;
+                specialization = true;
+            } else if (d.flags & (kDeclTemplated | kDeclSpecialization)) {
+                return false;
+            }
             if (c.kind == TypeKind::Enum) {
                 put(m, str_lit("W4"));
             } else {
@@ -211,7 +322,11 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 const char* key = sema_class_keyword(s, class_pattern(s, c.a, 0, &def, &env, &why) ? def : c.a);
                 put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
             }
-            put_name(m, ident_text(s, d.name));
+            if (specialization) {
+                if (!put_template_name(m, ident_text(s, d.name), c.d)) return false;
+            } else {
+                put_name(m, ident_text(s, d.name));
+            }
             return put_scope(m, c.a);
         }
         default: return false;
@@ -233,6 +348,25 @@ u32 in_class_declaration(Sema* s, u32 fn, u32 cls) {
         if (other != 0 && !is_unresolved(s, other) && canonical(s, other) == canonical(s, type)) return x;
     }
     return 0;
+}
+
+// The first declaration of function `fn` in its scope: the one with the same type declared
+// earliest. A function's name is its first declaration's: the parameters as written there, and
+// whether it is static.
+u32 first_declaration(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    QualType type = decl_type(s, fn, 0);
+    if (type == 0 || is_unresolved(s, type)) return fn;
+    u32 first = fn;
+    const u32* latest = p->names.find((u64{p->decls.data[fn].scope} << 32) | p->decls.data[fn].name);
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (x >= first || d.kind != DeclKind::Function || d.scope != p->decls.data[fn].scope) continue;
+        if (d.flags & (kDeclTemplated | kDeclSpecialization)) continue;
+        QualType other = decl_type(s, x, 0);
+        if (other != 0 && !is_unresolved(s, other) && canonical(s, other) == canonical(s, type)) first = x;
+    }
+    return first;
 }
 
 // An operator function's code, after "?": "?8" is operator==.
@@ -314,7 +448,7 @@ bool mangle_function(Mangler* m, u32 fn) {
     bool special = d.name == kNameConstructor || d.name == kNameDestructor;
     if (!is_member) {
         put(m, 'Y');
-        return put_function(m, ft, false, fn);
+        return put_function(m, ft, false, first_declaration(s, fn));
     }
     // A member: by its access, and whether it is static or virtual.
     u32 declared = in_class_declaration(s, fn, scope.owner);
@@ -335,7 +469,7 @@ bool mangle_function(Mangler* m, u32 fn) {
         put(m, 'E');
         put(m, qualifier_code(((ft.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ft.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u)));
     }
-    return put_function(m, ft, special, fn);
+    return put_function(m, ft, special, declared);
 }
 
 bool mangle_variable(Mangler* m, u32 var) {
@@ -386,9 +520,10 @@ bool sema_mangle(Sema* s, u32 decl, Arena* out) {
     bool ok = false;
     // A function declared static is the translation unit's own, and is mangled whatever
     // linkage is asked for around it.
-    const DeclSyntax* sx = syntax_or_null(s, decl);
+    u32 first = d.kind == DeclKind::Function ? first_declaration(s, decl) : decl;
+    const DeclSyntax* sx = syntax_or_null(s, first);
     bool internal = d.kind == DeclKind::Function && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
-    if ((d.reserved & kDeclCLinkage) && !internal) {
+    if ((p->decls.data[first].reserved & kDeclCLinkage) && !internal) {
         // C linkage: the name itself.
         if (d.name != 0 && d.name < kNameSpecial && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
             put(&m, ident_text(s, d.name));

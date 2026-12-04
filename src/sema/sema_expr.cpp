@@ -587,7 +587,9 @@ Expr literal_operator_expr(Typer* t, const Node& n) {
 
 }  // namespace
 
-QualType array_from_initializer(Sema* s, u32 decl, QualType type) {
+static u32 first_token(const Parser* p, u32 node, u32 depth);
+
+QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type) {
     const Parser* p = s->p;
     u32 init = p->decls.data[decl].init;
     if (init == 0 || type == 0 || is_unresolved(s, type)) return type;
@@ -616,7 +618,18 @@ QualType array_from_initializer(Sema* s, u32 decl, QualType type) {
         }
         for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
             NodeKind k = p->nodes.data[child].kind;
-            if (k == NodeKind::Designator || k == NodeKind::Pack) return type;
+            if (k == NodeKind::Pack) {
+                // "pattern...": an element for each element of the template parameter packs
+                // the pattern names, in the instance.
+                u32 packs[8] = {};
+                u32 found = 0;
+                u32 count = 0;
+                u32 first = first_token(p, p->nodes.data[child].first, 0);
+                if (inst == 0 || first >= p->nodes.data[child].tok || !find_packs(s, first, p->nodes.data[child].tok, Env{inst, decl}, packs, 8, &found, &count)) return type;
+                bound += count;
+                continue;
+            }
+            if (k == NodeKind::Designator) return type;
             ++bound;
         }
         if (bound == 0) return type;
@@ -4075,6 +4088,18 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
 }
 
 bool body_range_for(Typer* t, u32 node, RangeFor* out) { return range_for_info(t, node, out, 0); }
+
+bool declares_comma_operator(Sema* s) {
+    if (s->comma_operators == 0) {
+        s->comma_operators = 1;
+        const Parser* p = s->p;
+        u32 comma = kNameOperatorTok + static_cast<u32>(Tok::Comma);
+        for (u32 decl = 1; decl < p->decls.count && s->comma_operators == 1; ++decl) {
+            if (p->decls.data[decl].name == comma) s->comma_operators = 2;
+        }
+    }
+    return s->comma_operators == 2;
+}
 
 QualType body_auto_type(Typer* t, u32 decl) {
     Sema* s = t->s;

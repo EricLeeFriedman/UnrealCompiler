@@ -1459,6 +1459,32 @@ A lambda's static local variable is the module's own (one for each object file, 
 language has one for the program). A cast of an object to a number or a pointer calls its
 conversion function, an explicit one too.
 
+A member function that is not a template may have a requires-clause of its own, which
+asks about its class's arguments ("void ResizeAllocation(...) requires
+(!TAllocatorTraits<SecondaryAllocator>::SupportsElementAlignment)"): where it fails, the
+function is not a candidate (`trailing_clause_holds`).
+
+A reference parameter given something that is neither an object of its class nor of a class
+derived from it refers to a temporary made from the argument (`converted_for_reference`), by
+the constructor semantic analysis chooses or by the argument's own conversion function
+(`class_conversion_to`): a string where a "const FString&" is taken, a `TPair` where a
+"const TPairInitializer&" is. Of the copy and the move constructor, both reached through one
+conversion, the move constructor is the better (`compare_conv`).
+
+An array variable of a namespace or a class is named as clang names it, as a pointer to its
+element would be ("?EmptyHash@FHashTable@@2PAIA"), and is defined here if it is of whole
+numbers or pointers with no initializer or a list of constants (`emit_array_variable`).
+
+A reference to an array of more qualified elements, "const T (&)[N]", binds to an array of T,
+and T and N are deduced from it. In a constant expression, `sizeof` of a call takes arguments
+that are variables' names, and a parameter may be named in its function's own return type
+("auto f(T& t) -> char(&)[sizeof(t) / sizeof(t[0]) + 1]", which is `UE_ARRAY_COUNT`).
+
+"pattern..." in a list of initializers for an array is an element for each element of the
+template parameter packs it names (`array_from_initializer` for the bound, `array_into` for
+the values). A comma whose operands are objects is the built-in one where the program
+declares no "operator," at all (`declares_comma_operator`).
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1627,14 +1653,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 63 |
-| Functions generated in them, all computing what clang's do | 836 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 806 |
+| Cases | 67 |
+| Functions generated in them, all computing what clang's do | 877 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 847 |
 
-On the 72 quick-benchmark compiles, 176,133 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 181,531 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 170,777 are generated: 97%. LLVM accepts all 72 modules
+each compile that uses them). 176,769 are generated: 97%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

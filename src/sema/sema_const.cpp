@@ -301,6 +301,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
         case NodeKind::Name: {
             if (n.ref == 0) return 0;
             DeclKind kind = s->p->decls.data[n.ref].kind;
+            // (A parameter, named in its function's own declaration: "auto f(T& t) -> char(&)[sizeof(t)]".)
+            if (kind == DeclKind::Param && !(s->p->decls.data[n.ref].flags & kDeclPack)) return decl_type(s, n.ref, e->env.inst);
             if (kind != DeclKind::Var && kind != DeclKind::Field) return 0;
             bool outside = false;
             u32 owner = owner_inst(s, n.ref, e->env.inst, &outside);
@@ -311,8 +313,9 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
         case NodeKind::Unary: {
             if (n.kind == NodeKind::Unary && n.op != static_cast<u16>(Tok::Star)) return 0;
             QualType inner = expression_type(e, n.first, depth + 1);
-            if (inner == 0) return 0;
-            const Type& c = canonical_type(s, inner);
+            if (inner == 0 || is_unresolved(s, inner)) return 0;
+            Type c = canonical_type(s, inner);
+            if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);  // (a reference is what it refers to)
             if (c.kind == TypeKind::Array || c.kind == TypeKind::Pointer) return c.a;
             return 0;
         }
@@ -339,13 +342,16 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             Expr args[8] = {};
             u32 argc = 0;
             for (u32 arg = callee.next; arg != 0; arg = s->p->nodes.data[arg].next) {
-                if (argc == 8 || s->p->nodes.data[arg].kind != NodeKind::Construct) return 0;
+                // An argument is a "T(...)", or a variable's name ("sizeof(Count(Array))").
+                NodeKind arg_kind = s->p->nodes.data[arg].kind;
+                if (argc == 8 || (arg_kind != NodeKind::Construct && arg_kind != NodeKind::Name)) return 0;
                 QualType type = expression_type(e, arg, depth + 1);
                 if (type == 0 || is_unresolved(s, type)) return 0;
                 const Type c = canonical_type(s, type);
-                if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return 0;
-                args[argc].type = type;
-                args[argc].category = kPrvalue;
+                bool is_reference = c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
+                if (is_reference && arg_kind != NodeKind::Name) return 0;
+                args[argc].type = is_reference ? c.a : type;
+                args[argc].category = arg_kind == NodeKind::Name ? kLvalue : kPrvalue;
                 ++argc;
             }
             OverloadResult r = resolve_call(s, 0, found, s->p->decls.data[found].name, inst, nullptr, args, argc, false, nullptr, 0);

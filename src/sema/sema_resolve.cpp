@@ -1619,7 +1619,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     TypeKind kind = canonical_type(s, result).kind;
                     if (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) result = add_quals(s, result, kQualConst);
                 }
-                if (d.init != 0) result = array_from_initializer(s, decl, result);
+                if (d.init != 0) result = array_from_initializer(s, decl, inst, result);
             }
             if (d.kind == DeclKind::Typedef) {
                 u32 size = 0;

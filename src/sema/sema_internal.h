@@ -234,7 +234,7 @@ bool expr_is_scoped_enum(Sema* s, const Type& c);
 
 // The type of a variable declared as an array without a bound, with the bound its initializer
 // gives it; `type` as it is if the initializer does not say.
-QualType array_from_initializer(Sema* s, u32 decl, QualType type);
+QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type);
 
 // What the typing of one function body keeps as it goes.
 struct Typer {
@@ -290,6 +290,12 @@ void body_pack_end(Typer* t, const PackUse& use, u32 before);
 // (*count), which of the function's parameters its first is (*first), and where the function
 // type's parameter types are in Sema::type_lists (*types). False if that is not known.
 bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32* types);
+// Whether the program declares an "operator," anywhere: where it declares none, a comma is the
+// built-in one whatever its operands are.
+bool declares_comma_operator(Sema* s);
+// Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
+// has none), 0, or -1 if it is not evaluated.
+int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;
@@ -452,6 +458,9 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
 // they have none, -1 if there are several or it cannot be told.
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out);
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
+// The conversion function of class `from` (its own, not a base's, and not an explicit one) that
+// gives an object of class `to`, with the instance it is in; 0 if there is none.
+u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 

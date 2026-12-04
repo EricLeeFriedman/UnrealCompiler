@@ -354,6 +354,7 @@ struct Sema {
     Array<u32> key_of;            // by declaration: a template's key declaration, once asked for
     Array<u32> link;              // by declaration: the next declaration, or specialization, of the same template
     Array<u32> param_pos;         // by template parameter: its index in its list + 1, | (depth + 1) << 16 once known
+    u8 comma_operators;           // whether the program declares an operator, at all: 0 not looked yet, 1 no, 2 yes
     HashMap<u64, u64> range_vars; // the variable a range-based for declares, to the statement's node: filled
     bool range_vars_filled;       //   from every such statement, the first time one is asked for
     HashMap<u64, u64> callees;    // a Call node (| the instance its body is typed in << 32) to the function it

@@ -1,0 +1,52 @@
+==== single_inheritance_overloads_and_destructors
+struct A { virtual void f(); virtual void g(int); virtual void g(); virtual ~A(); virtual void h() const; int a; };
+struct B : A { void g() override; virtual void k(); void f() override; };
+struct C { virtual void c1(); virtual void c2(); };
+struct D : A, C { void c2() override; virtual void d1(); void h() const override; ~D(); };
+struct E : B { virtual void g(double); void g(int) override; };
+struct P { virtual void p() = 0; };
+struct Q : P { void p() final; };
+struct NV { int x; };
+struct R : NV, C { virtual void r(); };
+void use() { B b; D d; E e; Q q; R r; }
+void A::f() {} void A::g(int) {} void A::g() {} A::~A() {} void A::h() const {}
+void B::g() {} void B::k() {} void B::f() {}
+void C::c1() {} void C::c2() {}
+void D::c2() {} void D::d1() {} void D::h() const {} D::~D() {}
+void E::g(double) {} void E::g(int) {}
+void Q::p() {}
+void R::r() {}
+namespace N { struct T { virtual int a(int); virtual ~T() = default; protected: virtual void b(); }; struct U : T { int a(int) override; void b() override; virtual long c() const; }; }
+int N::T::a(int) { return 1; } void N::T::b() {} int N::U::a(int) { return 2; } void N::U::b() {} long N::U::c() const { return 3; }
+template <class X> struct Tp { virtual X get() { return X(); } virtual void set(X) {} virtual ~Tp() {} };
+struct Use : Tp<int> { int get() override { return 5; } virtual void more() {} };
+void use2() { N::U u; Tp<double> t; Use x; }
+
+==== order_of_names_and_implicit_destructors
+struct Mixed {
+    void plain(int);
+    virtual void z();
+    virtual void plain();
+    int data;
+    virtual void a(int);
+    static void s();
+    virtual void a();
+    virtual void z(int);
+    virtual void a(double);
+};
+void Mixed::plain(int) {} void Mixed::z() {} void Mixed::plain() {} void Mixed::a(int) {} void Mixed::a() {} void Mixed::z(int) {} void Mixed::a(double) {}
+struct Root { virtual ~Root(); virtual void first(); };
+Root::~Root() {} void Root::first() {}
+struct Mid : Root { virtual void second(); };
+void Mid::second() {}
+struct Leaf : Mid { void first() override; ~Leaf(); virtual void third(); };
+void Leaf::first() {} Leaf::~Leaf() {} void Leaf::third() {}
+struct Hidden { virtual void run(); private: virtual void secret(); protected: virtual ~Hidden(); };
+void Hidden::run() {} void Hidden::secret() {} Hidden::~Hidden() {}
+struct Open : Hidden { void secret(); public: ~Open(); };
+void Open::secret() {} Open::~Open() {}
+struct Cv { virtual void m(); virtual void m() const; virtual void m(int) volatile; virtual int n(const char*, ...); };
+void Cv::m() {} void Cv::m() const {} void Cv::m(int) volatile {} int Cv::n(const char*, ...) { return 0; }
+struct Fin final : Cv { void m() const final; virtual void extra() {} };
+void Fin::m() const {}
+void make() { Mixed a; Root b; Mid c; Leaf d; Open e; Cv f; Fin g; }

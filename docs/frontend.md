@@ -1003,7 +1003,7 @@ function, an array that is not pointed to, member pointers, and anything in a fu
 
 `tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
-name ours writes must be one of clang's. 10 cases, 252 names. On the C and C++ runtime headers
+name ours writes must be one of clang's. 10 cases, 253 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
 `<functional>`, `<chrono>`) and a function that uses them, 7,853 of the 7,914 names ours
 writes are clang's (a destructor compared as the tool compares it), 386 of them function
@@ -1017,6 +1017,43 @@ Typing `<chrono>` used not to end. `_Is_valid_type<_Ty>` calls itself with argum
 written, `_Is_valid_type<month>`, and a written argument is a new type each time it is read,
 so each call looked like a specialization not seen before and asked for one more body. The
 bodies wanted are now told apart by their arguments' canonical types.
+
+### Tables of virtual functions
+
+`sema_vtable` gives the table of virtual functions an object of a class has at its start, the
+Microsoft way, and `sema_vtable_slot` the slot of one function in it. A virtual call needs the
+slot; the table itself is what a constructor stores in the object.
+
+The table of a class begins as the table of its first base that has one (the layout's primary
+base), and the class's own virtual functions then change it: one that overrides a function
+already in the table takes that function's slot, and one that overrides nothing gets a new
+slot at the end. The order the class's own functions are taken in is not the order they are
+declared in: the functions of one name are together, at the place the first function of that
+name is declared (virtual or not), and among themselves in the reverse of the order they are
+declared in. A destructor has one slot, for the destructor that `delete` calls (`??_G`), and a
+class that declares no destructor still has its own there. A pure function's slot calls
+`_purecall`.
+
+Only the table at the object's start is worked out: a class with several bases that have
+tables has others, and a function that overrides only a later base's is in those. Virtual
+bases are not followed.
+
+`sema_dump --vtables` writes each such table: its mangled name (`??_7S@@6B@`) and each slot's
+function's mangled name. clang's IR has the tables it emits in the same form, so they are
+compared slot for slot: `tools/sema/gen_vtable_cases.py` for `tests/sema/vtable_cases.txt`
+(2 cases, 19 tables, all identical), and `tools/sema/compare_vtables.py` on the benchmark:
+
+| 72 compiles | |
+|---|---:|
+| Tables both have, every slot the same function | 335 |
+| Different | 0 |
+| Ours only: clang did not emit the table in that compile | 60,991 |
+| clang's only: classes with more than one table, which ours does not write | 529 |
+
+56 of the 335 have a slot whose function ours has no mangled name for yet; the other slots
+are compared. The comparison found two things in the names, not the slots: the destructor
+slot of a class template's specialization was named without its arguments, and `__restrict`
+on a pointer or a reference parameter was not written (`PEIB`, `AEIB`).
 
 ### How clang names a specialization
 

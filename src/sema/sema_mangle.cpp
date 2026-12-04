@@ -273,18 +273,28 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0) {
             u32 own = 0;
             if (declared != 0) {
                 QualType written = decl_type(s, declared, m->inst);
-                if (written != 0 && !is_unresolved(s, written)) own = qt_quals(canonical(s, written)) & (kQualConst | kQualVolatile);
+                if (written != 0 && !is_unresolved(s, written)) own = qt_quals(canonical(s, written)) & (kQualConst | kQualVolatile | kQualRestrict);
                 // "T a[]" is "T* const a" in a name.
                 if (written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Array) own |= kQualConst;
                 // Its declared type is the pointer already: the brackets after its name say.
                 const Decl& pd = p->decls.data[declared];
                 if (pd.name != 0 && pd.tok + 1 < p->toks.count && tok_is(s, pd.tok + 1, Tok::LSquare)) own |= kQualConst;
+                // "T& __restrict x": a reference's type keeps no qualifier, so the word is
+                // looked for where the parameter is declared.
+                const DeclSyntax* psx = syntax_or_null(s, declared);
+                bool is_ref = written != 0 && !is_unresolved(s, written) &&
+                              (canonical_type(s, written).kind == TypeKind::LValueRef || canonical_type(s, written).kind == TypeKind::RValueRef);
+                for (u32 tok = psx != nullptr && is_ref ? psx->decl_first : 0; psx != nullptr && is_ref && tok < psx->decl_end; ++tok) {
+                    if (kw_at(s, tok) == Kw::restrict_) own |= kQualRestrict;
+                }
                 declared = p->decls.data[declared].next;
             }
             // A parameter's own qualifiers are dropped, but for a pointer's, which the name
             // keeps ("T* const p" is "Q"); an array is a pointer to its element and a function
             // a pointer to it.
-            QualType param = canonical(s, s->type_lists.data[ft.b + i]) & ~kQualMask;
+            // (A pointer's or a reference's __restrict stays: it is written after the "E".)
+            QualType listed = canonical(s, s->type_lists.data[ft.b + i]);
+            QualType param = (listed & ~kQualMask) | (qt_quals(listed) & kQualRestrict);
             const Type pc = type_of(s, param);
             if (pc.kind == TypeKind::Array) {
                 param = canonical(s, type_pointer(s, pc.a));
@@ -303,7 +313,7 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0) {
             }
             if (seen) continue;
             u64 before = m->out->pos;
-            if (!put_type(m, type_of(s, param).kind == TypeKind::Pointer ? key : param, false)) return false;
+            if (!put_type(m, type_of(s, param).kind == TypeKind::Pointer ? key : param | (own & kQualRestrict), false)) return false;
             if (m->out->pos - before > 1 && m->type_count < 10) m->types[m->type_count++] = key;
         }
         put(m, (ft.flags & kTypeVariadic) ? 'Z' : '@');
@@ -345,6 +355,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 return put_function(m, pc, false);
             }
             put(m, 'E');  // a 64-bit pointer
+            if (qt_quals(q) & kQualRestrict) put(m, 'I');  // __restrict
             if (pc.kind == TypeKind::Array) {
                 // An array pointed to: "AY", how many bounds it has, each bound, the element,
                 // with "$$C" and its qualifiers before one that has them.
@@ -649,6 +660,24 @@ bool mangle_variable(Mangler* m, u32 var) {
 }
 
 }  // namespace
+
+bool sema_mangle_class(Sema* s, QualType record, Arena* out) {
+    if (record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    u64 start = out->pos;
+    // As a type it is its key's letter and then this.
+    bool ok = put_type(&m, canonical(s, record) & ~kQualMask, false);
+    if (!ok || out->pos - start < 2) {
+        out->pos = start;
+        return false;
+    }
+    u8* text = out->base + start;
+    std::memmove(text, text + 1, out->pos - start - 1);
+    --out->pos;
+    return true;
+}
 
 u32 member_declaration(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;

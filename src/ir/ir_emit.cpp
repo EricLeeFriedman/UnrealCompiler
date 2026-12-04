@@ -91,6 +91,8 @@ struct Val {
     QualType type;
     Scalar scalar;
     bool is_lvalue;
+    u8 bit_width;   // an lvalue that is a bit-field: how many bits it is, and `text` is the address
+    u8 bit_shift;   // of the byte its lowest bit is in, where it is this many bits up
 };
 UC_ASSERT_PLAIN_DATA(Val);
 
@@ -350,7 +352,7 @@ bool takes_own_class(Sema* s, u32 fn, u32 inst, QualType self) {
 }
 
 // A class the generator handles: no virtual base, at most one table of virtual functions with
-// no destructor in it, no member that is a reference or a bit-field, and bases and members
+// no destructor in it, and bases and members
 // that are handled too. Its objects are so many bytes in memory. Whether copying one is
 // copying the bytes, and whether ending one does anything, bytes_class and needs_destruction
 // say.
@@ -400,10 +402,15 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
             continue;
         }
         if (d.kind != DeclKind::Field) continue;
-        const DeclSyntax* sx = syntax_or_null(s, child);
-        if (sx != nullptr && sx->extra != 0) return false;
         // (A member that is a reference is the address it holds.)
         QualType member = decl_type(s, child, layout->inst);
+        bool is_bit_field = false;
+        u32 bit_width = field_bit_width(s, child, layout->inst, &is_bit_field);
+        if (is_bit_field) {
+            // A bit-field: of a whole number or a bool, of a width that is known.
+            Scalar bits = member != 0 && !is_unresolved(s, member) ? scalar_of(s, member) : Scalar{};
+            if (bit_width == 0 || (bits.kind != kInt && bits.kind != kBool) || (bits.kind == kInt && bit_width > bits.bits)) return false;
+        }
         bool reference = member != 0 && !is_unresolved(s, member) && is_reference(s, member);
         if (!reference && !plain_type(s, member, depth + 1)) return false;
     }
@@ -525,7 +532,7 @@ const RecordLayout* plain_layout(Sema* s, QualType type) {
 
 // Where field `field` is in an object of `layout`'s class, in bytes: among its own fields,
 // those of its unnamed members, and those of its bases.
-bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u32 depth) {
+bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u32 depth, u32* bit = nullptr) {
     const Parser* p = s->p;
     if (depth > 32) return false;
     for (u32 i = 0; i < layout->field_count; ++i) {
@@ -533,13 +540,18 @@ bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u3
         u64 bits = s->field_offsets.data[layout->first_field + i];
         if (decl == field) {
             *offset = bits / 8;
+            // (`bit`: for a bit-field, how far into that byte it begins.)
+            if (bit != nullptr) {
+                *bit = static_cast<u32>(bits % 8);
+                return true;
+            }
             return bits % 8 == 0;
         }
         if (p->decls.data[decl].kind != DeclKind::Class) continue;
         Why why = Why::None;
         const RecordLayout* inner = layout_of(s, decl, layout->inst, &why);
         u64 within = 0;
-        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1)) {
+        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1, bit)) {
             *offset = bits / 8 + within;
             return bits % 8 == 0;
         }
@@ -549,7 +561,7 @@ bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u3
         Why why = Why::None;
         const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
         u64 within = 0;
-        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1)) {
+        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1, bit)) {
             *offset = base.offset + within;
             return true;
         }
@@ -663,6 +675,45 @@ Val load(Emit* e, Val lvalue) {
     }
     if (lvalue.scalar.kind == kNone || lvalue.scalar.kind == kVoid) return fail(e, "a value of this type");
     ensure_block(e);
+    if (lvalue.bit_width != 0) {
+        // A bit-field: the bytes that hold it, moved down to bit 0, cut to its width and
+        // widened to its type as that is signed or not.
+        u32 width = lvalue.bit_width;
+        u32 held = (lvalue.bit_shift + width + 7u) / 8u * 8u;
+        Str text = temp_name(e);
+        putf(e->out, "  %.*s = load i%u, ptr %.*s, align 1\n", S(text), held, S(lvalue.text));
+        if (lvalue.bit_shift != 0) {
+            Str moved = temp_name(e);
+            putf(e->out, "  %.*s = lshr i%u %.*s, %u\n", S(moved), held, S(text), static_cast<unsigned>(lvalue.bit_shift));
+            text = moved;
+        }
+        u32 want = lvalue.scalar.kind == kBool ? 1u : lvalue.scalar.bits;
+        if (lvalue.scalar.kind == kBool) width = 1;  // (a bool holds 0 or 1 however wide it is declared)
+        v.type = lvalue.type & ~kQualMask;
+        if (lvalue.scalar.kind == kInt && c.kind == TypeKind::Builtin && (width < 32 || (width == 32 && lvalue.scalar.bits > 32))) {
+            // A bit-field narrower than an int is an int as a value, and one as wide in a
+            // wider type is an int or an unsigned int by its sign: what semantic analysis
+            // types an expression by.
+            bool to_signed = width < 32 || lvalue.scalar.is_signed;
+            want = 32;
+            v.type = type_builtin(e->s, to_signed ? Builtin::Int : Builtin::UInt);
+            v.scalar = Scalar{kInt, 32, to_signed};
+        }
+        if (held != width) {
+            Str cut = temp_name(e);
+            putf(e->out, "  %.*s = trunc i%u %.*s to i%u\n", S(cut), held, S(text), width);
+            text = cut;
+        }
+        if (width != want) {
+            Str wide = temp_name(e);
+            putf(e->out, "  %.*s = %s i%u %.*s to i%u\n", S(wide), lvalue.scalar.is_signed ? "sext" : "zext", width, S(text), want);
+            text = wide;
+        }
+        v.text = text;
+        v.bit_width = 0;
+        v.bit_shift = 0;
+        return v;
+    }
     Str loaded = temp_name(e);
     putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(loaded), mem_type(lvalue.scalar), S(lvalue.text), scalar_align(lvalue.scalar));
     if (lvalue.scalar.kind == kBool) {
@@ -686,6 +737,62 @@ void store(Emit* e, Val v, Str address) {
     }
     putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", mem_type(v.scalar), S(text), S(address), scalar_align(v.scalar));
 }
+
+// Stores the value `v`, already of the object's type, in the object `to` is. In a bit-field:
+// the bytes that hold it are read, its bits replaced, and the bytes written back.
+void store_in(Emit* e, Val v, Val to) {
+    if (e->why != nullptr) return;
+    if (to.bit_width == 0) {
+        store(e, v, to.text);
+        return;
+    }
+    ensure_block(e);
+    u32 width = to.bit_width;
+    u32 held = (to.bit_shift + width + 7u) / 8u * 8u;
+    u32 have = v.scalar.kind == kBool ? 1u : v.scalar.bits;
+    Str value = v.text;
+    if (have != held) {
+        Str sized = temp_name(e);
+        putf(e->out, "  %.*s = %s i%u %.*s to i%u\n", S(sized), have < held ? "zext" : "trunc", have, S(v.text), held);
+        value = sized;
+    }
+    u64 mask = width == 64 ? ~0ull : (1ull << width) - 1;
+    u64 placed_mask = mask << to.bit_shift;
+    if (held < 64) placed_mask &= (1ull << held) - 1;
+    Str old = temp_name(e);
+    Str kept = temp_name(e);
+    Str cut = temp_name(e);
+    Str placed = temp_name(e);
+    Str joined = temp_name(e);
+    putf(e->out, "  %.*s = load i%u, ptr %.*s, align 1\n", S(old), held, S(to.text));
+    putf(e->out, "  %.*s = and i%u %.*s, %lld\n", S(kept), held, S(old), static_cast<long long>(~placed_mask));
+    putf(e->out, "  %.*s = and i%u %.*s, %lld\n", S(cut), held, S(value), static_cast<long long>(mask));
+    putf(e->out, "  %.*s = shl i%u %.*s, %u\n", S(placed), held, S(cut), static_cast<unsigned>(to.bit_shift));
+    putf(e->out, "  %.*s = or i%u %.*s, %.*s\n", S(joined), held, S(kept), S(placed));
+    putf(e->out, "  store i%u %.*s, ptr %.*s, align 1\n", held, S(joined), S(to.text));
+}
+
+// Stores `value` in the member `field` of an object of `layout`'s class: the member is at bit
+// `bits` of the object, and `address` is that of the byte the bit is in.
+void store_member(Emit* e, Val value, Str address, const RecordLayout* layout, u32 field, u64 bits) {
+    Val to = {};
+    to.text = address;
+    to.is_lvalue = true;
+    bool is_bit_field = false;
+    u32 width = field_bit_width(e->s, field, layout->inst, &is_bit_field);
+    if (is_bit_field) {
+        if (width == 0 || (bits % 8) + width > 64) {
+            fail(e, "a bit-field of this type");
+            return;
+        }
+        to.bit_width = static_cast<u8>(width);
+        to.bit_shift = static_cast<u8>(bits % 8);
+    }
+    store_in(e, value, to);
+}
+
+// An lvalue whose address something will take: a bit-field has none, and is its value.
+Val with_address(Emit* e, Val v) { return v.is_lvalue && v.bit_width != 0 ? load(e, v) : v; }
 
 // The value `v` as a value of the machine type `to`. `is_explicit` for a cast that is written,
 // which may turn a pointer into an integer or back.
@@ -1118,7 +1225,23 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             source.type = field_type;
             source.scalar = scalar_of(s, field_type);
             source.is_lvalue = true;
-            store(e, load(e, source), a);
+            bool is_bit_field = false;
+            u32 width = p->decls.data[field].kind == DeclKind::Field ? field_bit_width(s, field, layout.inst, &is_bit_field) : 0;
+            if (!is_bit_field) {
+                store(e, load(e, source), a);
+                continue;
+            }
+            // A bit-field: its bits alone, since the bytes around them are other members'.
+            u64 bits = s->field_offsets.data[layout.first_field + i];
+            if (width == 0 || (bits % 8) + width > 64) {
+                fail(e, "a bit-field of this type");
+                return;
+            }
+            source.bit_width = static_cast<u8>(width);
+            source.bit_shift = static_cast<u8>(bits % 8);
+            Val target = source;
+            target.text = a;
+            store_in(e, load(e, source), target);
         }
     }
 }
@@ -1203,11 +1326,20 @@ Str this_pointer(Emit* e) {
 Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bit_width) {
     Sema* s = e->s;
     if (e->why != nullptr) return Val{};
-    if (bit_width != 0) return fail(e, "a bit-field");
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, cls, &why);
     u64 offset = 0;
-    if (layout == nullptr || !field_place(s, layout, field, &offset, 0)) return fail(e, "a member whose place is not known");
+    u32 bit = 0;
+    if (layout == nullptr || !field_place(s, layout, field, &offset, 0, bit_width != 0 ? &bit : nullptr)) return fail(e, "a member whose place is not known");
+    if (bit_width != 0) {
+        // A bit-field: some of the bits of the bytes from there. (They never reach past the
+        // unit of the declared type the field is in, so 64 bits hold them.)
+        Scalar bits = scalar_of(s, type);
+        bit_width = static_cast<u8>(bit_width - 1);  // (semantic analysis keeps the width and one more)
+        if ((bits.kind != kInt && bits.kind != kBool) || bit_width == 0 || bit + bit_width > 64 || (bits.kind == kInt && bit_width > bits.bits)) {
+            return fail(e, "a bit-field of this type");
+        }
+    }
     QualType declared = decl_type(s, field, layout->inst);
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a member with no type");
     Val v = {};
@@ -1222,6 +1354,8 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     v.type = type;
     v.scalar = scalar_of(s, type);
     v.is_lvalue = true;
+    v.bit_width = bit_width;
+    v.bit_shift = static_cast<u8>(bit);
     return v;
 }
 
@@ -1844,6 +1978,36 @@ Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
 Val comparison(Emit* e, Tok op, Val a, Val b, QualType type) {
     if (e->why != nullptr) return Val{};
     Scalar sc = {};
+    if (a.scalar.kind == kVector || b.scalar.kind == kVector) {
+        // Two vectors, element by element: all ones in an element where it holds.
+        Scalar made = scalar_of(e->s, type);
+        Scalar va = a.scalar;
+        if (va.kind != kVector || b.scalar.kind != kVector || made.kind != kVector || va.lanes != b.scalar.lanes || va.bits != b.scalar.bits ||
+            va.lane_float != b.scalar.lane_float || made.lanes != va.lanes || made.bits != va.bits || made.lane_float) {
+            return fail(e, "a comparison of these");
+        }
+        bool fl = va.lane_float;
+        bool sg = va.is_signed;
+        const char* how = nullptr;
+        switch (op) {
+            case Tok::EqualEqual: how = fl ? "oeq" : "eq"; break;
+            case Tok::ExclaimEqual: how = fl ? "une" : "ne"; break;
+            case Tok::Less: how = fl ? "olt" : sg ? "slt" : "ult"; break;
+            case Tok::Greater: how = fl ? "ogt" : sg ? "sgt" : "ugt"; break;
+            case Tok::LessEqual: how = fl ? "ole" : sg ? "sle" : "ule"; break;
+            case Tok::GreaterEqual: how = fl ? "oge" : sg ? "sge" : "uge"; break;
+            default: return fail(e, "a comparison operator not generated yet");
+        }
+        ensure_block(e);
+        Str bits = temp_name(e);
+        Val v = {};
+        v.type = type;
+        v.scalar = made;
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = %s %s %s %.*s, %.*s\n", S(bits), fl ? "fcmp" : "icmp", how, reg_type(va), S(a.text), S(b.text));
+        putf(e->out, "  %.*s = sext <%u x i1> %.*s to %s\n", S(v.text), static_cast<unsigned>(va.lanes), S(bits), reg_type(made));
+        return v;
+    }
     if (a.scalar.kind == kPointer || b.scalar.kind == kPointer) {
         sc = Scalar{kPointer, 64, false};
     } else {
@@ -1994,7 +2158,7 @@ Val assign_expr(Emit* e, u32 node) {
         if (e->why != nullptr) return Val{};
         value = convert(e, computed, left.type & ~kQualMask, false);
     }
-    store(e, value, left.text);
+    store_in(e, value, left);
     return left;
 }
 
@@ -2025,7 +2189,7 @@ Val increment(Emit* e, u32 operand, bool up, Val* old) {
     } else {
         return fail(e, "an increment of this type");
     }
-    store(e, next, left.text);
+    store_in(e, next, left);
     return left;
 }
 
@@ -2057,7 +2221,7 @@ Val unary_expr(Emit* e, u32 node) {
         case Tok::Amp: {
             Val object = expr(e, n.first);
             if (e->why != nullptr) return Val{};
-            if (!object.is_lvalue) return fail(e, "the address of this");
+            if (!object.is_lvalue || object.bit_width != 0) return fail(e, "the address of this");
             v.text = object.text;
             return v;
         }
@@ -2074,6 +2238,27 @@ Val unary_expr(Emit* e, u32 node) {
         case Tok::Tilde: {
             Val operand = rvalue(e, n.first);
             if (e->why != nullptr) return Val{};
+            if (v.scalar.kind == kVector && operand.scalar.kind == kVector && operand.scalar.lanes == v.scalar.lanes && operand.scalar.bits == v.scalar.bits &&
+                operand.scalar.lane_float == v.scalar.lane_float) {
+                // A vector, element by element.
+                if (op == Tok::Plus) {
+                    v.text = operand.text;
+                    return v;
+                }
+                ensure_block(e);
+                v.text = temp_name(e);
+                const char* ty = reg_type(v.scalar);
+                if (op == Tok::Minus && v.scalar.lane_float) {
+                    putf(e->out, "  %.*s = fneg %s %.*s\n", S(v.text), ty, S(operand.text));
+                } else if (op == Tok::Minus) {
+                    putf(e->out, "  %.*s = sub %s zeroinitializer, %.*s\n", S(v.text), ty, S(operand.text));
+                } else if (v.scalar.lane_float) {
+                    return fail(e, "a complement of this type");
+                } else {
+                    putf(e->out, "  %.*s = xor %s %.*s, splat (i%u -1)\n", S(v.text), ty, S(operand.text), static_cast<unsigned>(v.scalar.bits));
+                }
+                return v;
+            }
             if (v.scalar.kind != kInt && v.scalar.kind != kFloat) return fail(e, "a unary operator on this type");
             Str x = to_scalar(e, operand, v.scalar, false);
             if (e->why != nullptr) return Val{};
@@ -2123,7 +2308,7 @@ Val conditional_expr(Emit* e, u32 node) {
     for (u32 i = 0; i < 2; ++i) {
         begin_block(e, labels[i]);
         if (is_lvalue) {
-            Val v = expr(e, operands[i]);
+            Val v = with_address(e, expr(e, operands[i]));
             if (e->why == nullptr && !v.is_lvalue) return fail(e, "a conditional whose operand is not an lvalue");
             values[i] = v.text;
         } else {
@@ -2275,7 +2460,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             passed[argc] = pass;
             if (pass.how == kPassBad) return fail(e, "an argument of this type");
             if (is_reference(s, param)) {
-                Val referred = expr(e, arg);
+                Val referred = with_address(e, expr(e, arg));
                 if (e->why != nullptr) return Val{};
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
@@ -2956,7 +3141,9 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         u32 field = s->field_decls.data[layout->first_field + index];
         QualType field_type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
         u64 bits = s->field_offsets.data[layout->first_field + index];
-        if (field_type == 0 || is_unresolved(s, field_type) || bits % 8 != 0) {
+        bool is_bit_field = false;
+        if (field_type != 0) field_bit_width(s, field, layout->inst, &is_bit_field);
+        if (field_type == 0 || is_unresolved(s, field_type) || (bits % 8 != 0 && !is_bit_field)) {
             fail(e, "a list of initializers for a member of this kind");
             return;
         }
@@ -2979,7 +3166,7 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
             return;
         }
         Val value = convert(e, rvalue(e, item), field_type & ~kQualMask, false);
-        store(e, value, address);
+        store_member(e, value, address, layout, field, bits);
     }
     // The members the list does not reach have their own initializers, if any.
     for (; index < layout->field_count && e->why == nullptr; ++index) default_member(e, layout, index, to);
@@ -3078,7 +3265,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         } else {
             value = convert(e, rvalue(e, init), field_type & ~kQualMask, false);
         }
-        store(e, value, address);
+        store_member(e, value, address, layout, field, bits);
     }
 }
 
@@ -3690,7 +3877,7 @@ void declare_local(Emit* e, u32 decl) {
             fail(e, "a reference with no initializer");
             return;
         }
-        Val object = expr(e, init);
+        Val object = with_address(e, expr(e, init));
         if (e->why != nullptr) return;
         if (!object.is_lvalue) {
             fail(e, "a reference bound to a temporary");
@@ -3948,7 +4135,7 @@ void statement_inner(Emit* e, u32 node) {
                 return;
             }
             if (is_reference(s, e->result)) {
-                Val object = expr(e, n.first);
+                Val object = with_address(e, expr(e, n.first));
                 if (e->why != nullptr) return;
                 if (!object.is_lvalue) {
                     fail(e, "a reference returned to a temporary");
@@ -4376,7 +4563,7 @@ void member_initializers(Emit* e, u32 fn) {
         } else {
             value = convert(e, rvalue(e, value_node), field_type & ~kQualMask, false);
         }
-        store(e, value, address);
+        store_member(e, value, address, layout, field, bits);
     }
     // An initializer that names neither a base nor a member here (the class itself, a member
     // of an unnamed union) is not followed.

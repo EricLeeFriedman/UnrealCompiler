@@ -809,10 +809,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 254,342 | 89.6% |
+| The same type and value category, spelled the same | 254,378 | 89.6% |
 | The same by names | 17,084 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,387 | 4.4% |
+| Not typed by us | 12,351 | 4.4% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -1015,7 +1015,7 @@ function, an array that is not pointed to, member pointers, and anything in a fu
 
 `tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
-name ours writes must be one of clang's. 11 cases, 263 names. On the C and C++ runtime headers
+name ours writes must be one of clang's. 11 cases, 267 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
 `<functional>`, `<chrono>`) and a function that uses them, 7,853 of the 7,914 names ours
 writes are clang's (a destructor compared as the tool compares it), 386 of them function
@@ -1179,7 +1179,26 @@ number, or a plain class in a temporary slot (semantic analysis gives it the typ
 most of all (`GlobalVectorConstants::FloatOne` is
 `MakeVectorRegisterFloatConstant(1.f, 1.f, 1.f, 1.f)`), is what its initializer computes,
 generated where the variable is used and typed where it is declared
-(`body_begin_variable`); LLVM folds it. Variables of namespaces with those types whose initializer is a constant. A function other
+(`body_begin_variable`); LLVM folds it. One of class type is made the same way in a temporary
+slot. A const variable declared `extern` (here or before) is a name other object files use
+and is used by it (`variable_is_extern`), and a variable declared `__declspec(dllimport)` is
+declared `dllimport`, since data in another module's DLL is reached through the address the
+loader fills in.
+
+A bit-field is an lvalue with a width and a shift (`Val::bit_width`, `bit_shift`) at the
+address of the byte its lowest bit is in. Reading one loads the whole bytes that hold it (an
+integer of 8 to 64 bits, which never reaches past the unit the field is in), moves it down,
+cuts it to its width and widens it by its sign; as a value it is promoted as the language
+says, to `int` if it is narrower than one (`load`). Writing one reads those bytes, replaces
+its bits and writes them back (`store_in`). Where an object is filled member by member (a
+list of initializers, a constructor's initializers, a default member initializer, a copy that
+is not of the bytes) a bit-field is written the same way (`store_member`), and something
+that would take its address (a reference bound to it) gets its value in a temporary.
+
+Vectors: `-v`, `+v` and `~v` work element by element, and a comparison of two vectors gives a
+vector of signed integers as wide as the elements, all ones where it holds (`long` elements
+for 32 bits, which is the type clang gives it here). Microsoft's `127i8` and `5ui16` are a
+`char` or a `short` or the unsigned type of that width. Variables of namespaces with those types whose initializer is a constant. A function other
 object files can call is always generated; one they cannot (`static` or `inline`) only when
 something generated calls it, as clang does, which is what keeps the thousands of inline
 functions in the compiler's own headers out of every module.
@@ -1314,7 +1333,7 @@ with an operand of class or enum type, since semantic analysis does not look for
 overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
-bit-fields, the rest of the compiler's own functions, `new` and `delete`, range-based
+the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes, `new` and `delete`, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
@@ -1336,20 +1355,21 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 29 |
-| Functions generated in them, all computing what clang's do | 368 |
-| Signatures the same as in clang's IR | 368 |
+| Cases | 32 |
+| Functions generated in them, all computing what clang's do | 402 |
+| Signatures the same as in clang's IR | 402 |
 
-On the 72 quick-benchmark compiles, 128,923 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 131,329 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 114,376 are generated: 89%. LLVM accepts all 72 modules
-(`clang -msse4.2 -c` on each). What stops the rest, most often first: an operator or a call semantic
-analysis did not resolve, a constant it could not evaluate (constants of class type), a call
-through something that is not a function's name, a class used as a value where only numbers
-are handled, default arguments, bit-fields and lambdas. The count of functions that
+each compile that uses them). 119,701 are generated: 91%. LLVM accepts all 72 modules
+(`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
+not resolve, a call through something that is not a function's name, a class used as a value
+where only numbers are handled, default arguments and lambdas. No module is complete yet:
+the one with the fewest functions missing lacks 53, nearly all of them functions of the
+headers every compile includes, so each of those that is generated brings all 72 closer. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 6.0 s after parsing.
+that was generated. Writing all 72 modules takes 7.0 s after parsing.
 (A function declared `static` after an attribute, as the compiler's own headers declare
 theirs, was counted as one other object files could call; without those the count that
 should be defined fell by about 8,700.)

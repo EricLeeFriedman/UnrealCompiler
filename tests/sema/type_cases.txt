@@ -815,3 +815,18 @@ void lambdas() {
     auto b = [] { if constexpr (sizeof(int) == 1) return 1; else return 2.0; };
     -a(); -b();
 }
+
+==== vector_comparisons_and_microsoft_suffixes
+typedef float V4f __attribute__((__vector_size__(16)));
+typedef double V2d __attribute__((__vector_size__(16)));
+typedef int V4i __attribute__((__vector_size__(16)));
+typedef unsigned short V8us __attribute__((__vector_size__(16)));
+typedef signed char V16c __attribute__((__vector_size__(16)));
+void vector_comparisons(V4f f, V2d d, V4i i, V8us us, V16c c) {
+    (void)(f == f); (void)(d < d); (void)(i > i); (void)(us != us); (void)(c <= c);
+    (void)(-f); (void)(-i); (void)(~i); (void)(+d); (void)(~us);
+}
+void microsoft_suffixes() {
+    (void)(127i8); (void)(5ui8); (void)(1000i16); (void)(7ui16); (void)(3i32); (void)(9ui32); (void)(4i64); (void)(6ui64);
+    (void)(1 + 2i8); (void)(-127i8 - 1); (void)(100 <= 127i8);
+}

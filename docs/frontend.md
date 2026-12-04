@@ -1149,9 +1149,16 @@ slots are put at the function's start once its body is done. A reference paramet
 value that is not an object gets a temporary too. Lists of initializers fill nested objects
 and arrays.
 
+An operator the program overloads is a call of the function semantic analysis chose for it
+(`operator_call`): the operands are the arguments, and for a member the first is the object it
+is called on. That covers the binary, unary, assignment, increment and subscript operators
+and `a(b)` on an object with `operator()`. `x++` passes the extra int. Not generated: an
+operator decided by another operator's function (`a != b` through `operator==`), and a comma
+with an operand of class or enum type, since semantic analysis does not look for an
+overloaded comma.
+
 **Not yet.** Classes that are not plain (constructors, destructors, and so objects of most of
-Unreal's classes), virtual calls, overloaded operators, templates' instances, wide string
-literals, range-based
+Unreal's classes), virtual calls, templates' instances, wide string literals, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
@@ -1173,15 +1180,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 13 |
-| Functions generated in them, all computing what clang's do | 107 |
-| Signatures the same as in clang's IR | 107 |
+| Cases | 14 |
+| Functions generated in them, all computing what clang's do | 127 |
+| Signatures the same as in clang's IR | 127 |
 
-On the 72 quick-benchmark compiles, 99,345 functions of namespaces and of classes that are
+On the 72 quick-benchmark compiles, 94,336 functions of namespaces and of classes that are
 not templates should be defined (most of them the same header functions counted once for
-each compile that calls them), and 16,169 are generated: 16%. LLVM accepts all 72 modules
-(`clang -c` on each). What stops the rest, most often first: a mangled name not written yet
-(operator functions and functions of vector types among them), a parameter or result of
-class type, an overloaded operator, a call of a function in a template's instance, a
-temporary object. The functions of templates' instances, which are much of Unreal's code,
-are not counted yet. Writing all 72 modules takes 2.9 s after parsing.
+each compile that calls them), and 19,387 are generated: 21%. LLVM accepts all 72 modules
+(`clang -c` on each). What stops the rest, most often first: a parameter or a result of a
+class that is not plain, a mangled name not written yet (functions of vector types), a call
+of a virtual function, a call of a function in a template's instance. (A friend defined
+inside a class template is not counted: each specialization of the template makes its own.)
+The functions of templates' instances, which are much of Unreal's code, are not counted
+yet. Writing all 72 modules takes 3.2 s after parsing.

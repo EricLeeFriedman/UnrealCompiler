@@ -940,7 +940,12 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth) {
             if (after != 0) tok = after - 1;
         }
     }
-    if (!generic && arrow != 0 && body_tok != 0) {
+    // "-> auto" is what the body returns, as with nothing written; "-> decltype(auto)" is the
+    // type of what it returns as decltype has it, a reference for an lvalue.
+    bool arrow_auto = arrow != 0 && kw_at(s, arrow + 1) == Kw::auto_ && arrow + 2 == body_tok;
+    bool decltype_auto = arrow != 0 && kw_at(s, arrow + 1) == Kw::decltype_ && tok_is(s, arrow + 2, Tok::LParen) && kw_at(s, arrow + 3) == Kw::auto_ &&
+                         tok_is(s, arrow + 4, Tok::RParen) && arrow + 5 == body_tok;
+    if (!generic && arrow != 0 && body_tok != 0 && !arrow_auto && !decltype_auto) {
         QualType written = read_type_id(s, arrow + 1, body_tok, t->env);
         if (written != 0 && !is_unresolved(s, written)) result = written;
     } else if (!generic && body_tok != 0 && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
@@ -953,7 +958,18 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth) {
             Typer inner = *t;
             inner.lambdas[inner.lambda_count++] = lambda;
             Expr e = type_expr(&inner, value, depth + 1);
-            if (e.type != 0) {
+            NodeKind returned = p->nodes.data[value].kind;
+            if (e.type != 0 && decltype_auto) {
+                // (A name or a member not in parentheses is its declared type, which is not
+                // worked out here.)
+                if (returned != NodeKind::Name && returned != NodeKind::Member) {
+                    const Type c = canonical_type(s, e.type);
+                    bool is_class = c.kind == TypeKind::Record;
+                    result = e.category == kLvalue ? type_reference(s, canonical(s, e.type), false)
+                             : e.category == kXvalue ? type_reference(s, canonical(s, e.type), true)
+                             : is_class ? canonical(s, e.type) : canonical(s, e.type) & ~kQualMask;
+                }
+            } else if (e.type != 0) {
                 const Type c = canonical_type(s, e.type);
                 result = canonical(s, e.type) & ~kQualMask;
                 if (c.kind == TypeKind::Array) result = type_pointer(s, c.a);
@@ -3676,6 +3692,12 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
 }
 
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
+
+u32 body_capture_mode(Sema* s, u32 lambda, u32 name) { return capture_mode(s, lambda, name); }
+
+QualType body_closure_result(Typer* t, u32 lambda) { return closure_result(t, lambda, 0); }
+
+bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
 
 u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
 

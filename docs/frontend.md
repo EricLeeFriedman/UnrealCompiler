@@ -1243,6 +1243,31 @@ object that has virtual functions (its own class says what is ended and how much
 arrays of objects with destructors (which keep their length before them), and types aligned
 more than 16.
 
+Lambdas (`lambda_expr`, `emit_lambda`, `closure_call`). A lambda is a closure object and a
+function. The object holds what the lambda captures: for a variable captured by reference
+its address, for one captured by copy the copy, then the enclosing function's `this` if it
+has one. What it captures is found in its body (`find_captures`): every local variable or
+parameter declared outside it that the body names, or that a lambda inside it names, by
+reference if the capture list says so (`[&]`, `[&x]`) and by copy otherwise; a capture with
+an initializer, `[n = expr]`, is the list's own variable. The layout is this module's own
+business, since nothing outside the module is given a closure, and so is the function's
+name: `lambda.<number>`, internal. That function takes the closure's address first. In its
+body a captured variable is reached through a slot that holds its address (the variable's,
+or the closure's copy's), and `this` is the one the closure holds. It is written before the
+function it is in: that function's text so far is set aside and put back after it
+(`Emit::fn_start`), so a lambda that cannot be generated takes the enclosing function with
+it and leaves nothing behind. A call of a closure, where the lambda is written or through
+`auto f = [...] { ... };`, is a call of that function (`emit_call` with `Emit::closure`).
+A variable that holds a closure is as many bytes as the closure, copied.
+
+Semantic analysis gives the result of a lambda written `-> decltype(auto)` as decltype has
+it: a reference for an lvalue, which is what Unreal's `CHARTEXT` returns a string literal
+as. `(void)x` works x out and makes nothing of it, a lambda that is never called included.
+
+Not generated yet: a closure given to anything else (a template's parameter most of all,
+which is how `Algo` and the delegates take them), a lambda with an `auto` parameter,
+`[*this]`, and a copy captured of an object that has a constructor or a destructor.
+
 Vectors: `v[i]` of a vector that is a value is `extractelement`; `-v`, `+v` and `~v` work element by element, and a comparison of two vectors gives a
 vector of signed integers as wide as the elements, all ones where it holds (`long` elements
 for 32 bits, which is the type clang gives it here). Microsoft's `127i8` and `5ui16` are a
@@ -1382,7 +1407,7 @@ overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
 the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes, range-based
-`for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
+`for`, closures passed to templates, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
 ### How it is checked
@@ -1403,21 +1428,21 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 41 |
-| Functions generated in them, all computing what clang's do | 507 |
-| Signatures the same as in clang's IR (the other function is one clang inlines and does not write) | 506 |
+| Cases | 42 |
+| Functions generated in them, all computing what clang's do | 551 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 524 |
 
-On the 72 quick-benchmark compiles, 136,104 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 138,407 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 127,363 are generated: 94%. LLVM accepts all 72 modules
+each compile that uses them). 129,685 are generated: 94%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
-where only numbers are handled, default arguments and lambdas. No module is complete yet:
-the one with the fewest functions missing lacks 24, nearly all of them functions of the
+where only numbers are handled, and default arguments. No module is complete yet:
+the one with the fewest functions missing lacks 20, nearly all of them functions of the
 headers every compile includes, so each of those that is generated brings all 72 closer. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 6.6 s after parsing.
+that was generated. Writing all 72 modules takes 6.7 s after parsing.
 (A function declared `static` after an attribute, as the compiler's own headers declare
 theirs, was counted as one other object files could call; without those the count that
 should be defined fell by about 8,700.)

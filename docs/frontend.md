@@ -1300,6 +1300,17 @@ generated as nothing: this is knowledge of that one function, by its name and it
 (`FormatStringSan`). A `constexpr` local variable that no expression of the function names
 (it is read only in template arguments or a static_assert, as that `Result` is) is not made.
 
+A destructor called by its name, `p->~T()`, `x.~T()` and `p->T::~T()` (which is how `TArray`
+ends its elements, through a typedef of the element type), is a call of nothing as far as
+semantic analysis goes, and the object is ended where it is: its destructor, or its members'
+and bases', and nothing at all for a number or a pointer. Not named with its class, a
+virtual destructor is the object's own class's, which is not generated yet.
+
+In a class template's instance, a data member the class takes from a base with
+`using Base::m;` is the member of the base as that instance has it (`through_using` first:
+the parser takes the name for the member of the base template as written, with no
+arguments). `TSparseArray` takes `Data` and `AllocationFlags` from `TSparseArrayBase` so.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1468,21 +1479,21 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 46 |
-| Functions generated in them, all computing what clang's do | 589 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 562 |
+| Cases | 47 |
+| Functions generated in them, all computing what clang's do | 603 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 576 |
 
-On the 72 quick-benchmark compiles, 150,966 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 153,426 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 143,591 are generated: 95%. LLVM accepts all 72 modules
+each compile that uses them). 146,718 are generated: 96%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:
 the one with the fewest functions missing lacks 15, nearly all of them functions of the
 headers every compile includes, so each of those that is generated brings all 72 closer. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 7.3 s after parsing.
+that was generated. Writing all 72 modules takes 7.6 s after parsing.
 (A function declared `static` after an attribute, as the compiler's own headers declare
 theirs, was counted as one other object files could call; without those the count that
 should be defined fell by about 8,700.)

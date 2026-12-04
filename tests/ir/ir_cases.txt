@@ -896,7 +896,23 @@ public:
     int own() { CountBytes(1, 1); return IsLoading() ? plain : shared(plain); }
 };
 int f(Archive& ar) { ar.CountBytes(1, 2); return ar.IsLoading() ? ar.plain + ar.own() + ar.shared(2) + ar.IsLoading(1) : ar.plain; }
-int run() { Archive a; return f(a); }
+template <class E> struct Arr { E* p; int n; void Empty(int k = 0) { n = k; } int Num() const { return n; } };
+template <unsigned long long Size, class A> struct SparseBase {
+protected:
+    Arr<A> Data;
+    Arr<int> Flags;
+    int First;
+};
+template <class T, class A> struct Sparse : public SparseBase<sizeof(T), A> {
+    using SuperType = SparseBase<sizeof(T), A>;
+    using SuperType::Data;
+    using SuperType::Flags;
+    using SuperType::First;
+    void Empty(int k = 0) { Data.Empty(k); First = -1; Flags.Empty(k + 1); }
+    int Num() const { return Data.Num() * 100 - Flags.Num() + First; }
+};
+int sparse() { Sparse<int, char> s; s.Empty(4); return s.Num(); }
+int run() { Archive a; return f(a) + sparse() * 1000; }
 
 ==== vector_instructions
 typedef float V4f __attribute__((__vector_size__(16), __aligned__(16)));
@@ -1784,6 +1800,43 @@ int run() {
     long long wm = 0;
     int r = Realloc<1>(4u, 7, i, m) + Realloc<2>(4u, 9, w, wm) * 10;
     return r + m * 100 + (int)wm * 1000 + plain() * 10000 + formatted(3) * 100000;
+}
+
+==== destructors_by_name
+inline void* operator new(unsigned long long, void* where) noexcept { return where; }
+int ended = 0;
+struct Tracked { int id; Tracked(int i) : id(i) {} ~Tracked() { ended += id; } };
+struct Holder { Tracked a; Tracked b; Holder(int x) : a(x), b(x * 10) {} };
+template <typename ElementType> void DestructItem(ElementType* Element) {
+    typedef ElementType DestructItemsElementTypeTypedef;
+    Element->DestructItemsElementTypeTypedef::~DestructItemsElementTypeTypedef();
+}
+template <typename ElementType> void DestructItems(ElementType* Element, int Count) {
+    while (Count) {
+        typedef ElementType DestructItemsElementTypeTypedef;
+        Element->DestructItemsElementTypeTypedef::~DestructItemsElementTypeTypedef();
+        ++Element;
+        --Count;
+    }
+}
+int run() {
+    alignas(8) char buffer[64];
+    Tracked* t = new (buffer) Tracked(1);
+    t->~Tracked();
+    Tracked* pair = (Tracked*)buffer;
+    new (pair) Tracked(20);
+    new (pair + 1) Tracked(300);
+    DestructItems(pair, 2);
+    Holder* h = new (buffer) Holder(4000);
+    DestructItem(h);
+    Tracked& ref = *new (buffer) Tracked(500000);
+    ref.~Tracked();
+    int numbers[3] = {1, 2, 3};
+    DestructItems(numbers, 3);
+    int* p = numbers;
+    typedef int Int;
+    p->~Int();
+    return ended + numbers[2];
 }
 
 ==== not_generated_yet

@@ -139,10 +139,82 @@ bool order(double a, double b) { return a < b || a >= b * 2 || a == b || a != a;
 double steps(int n) { double x = 0; for (int i = 0; i < n; ++i) { x += 0.5; x *= 1.25; } x++; --x; return x; }
 int run() { return (int)(poly(2.5) * 100) + (int)(mixf(7.0f, 2) * 1000) + order(1.5, 2.5) + order(4.0, 3.0) + (int)(steps(6) * 1000); }
 
+==== switch_statements
+enum class Kind : unsigned char { None, Small, Big = 200 };
+int simple(int a) {
+    switch (a) {
+        case 1: return 10;
+        case 2:
+        case 3: return 20;
+        case -4: return 30;
+        default: return 40;
+    }
+}
+int fall(int a) {
+    int r = 0;
+    switch (a) {
+        case 0: r += 1;
+        case 1: r += 2; break;
+        case 2: { r += 4; }
+        default: r += 8; break;
+        case 9: r = 100;
+    }
+    return r;
+}
+int in_loop(int n) {
+    int total = 0;
+    for (int i = 0; i < n; ++i) {
+        switch (i % 4) {
+            case 0: continue;
+            case 1: total += 1; break;
+            case 2: if (i > 5) break; total += 10; break;
+            default: total += 100;
+        }
+        total += 1000;
+    }
+    return total;
+}
+int kinds(Kind k, long long big, char c) {
+    int r = 0;
+    switch (k) { case Kind::Small: r = 1; break; case Kind::Big: r = 2; break; case Kind::None: break; }
+    switch (big) { case 1LL << 40: r += 10; break; case 5: r += 20; }
+    switch (c) { case 'a': r += 100; break; case 'b': r += 200; }
+    switch (r) { }
+    switch (int twice = r * 2; twice) { case 222: r += 1000; break; }
+    return r;
+}
+int nested(int a, int b) {
+    switch (a) {
+        case 1:
+            switch (b) { case 1: return 11; default: break; }
+            return 10;
+        default:
+            while (b-- > 0) { switch (b) { case 2: continue; case 0: break; default: a += b; } }
+            return a;
+    }
+}
+int run() {
+    return simple(1) + simple(3) + simple(-4) + simple(7) + fall(0) * 3 + fall(1) * 5 + fall(2) * 7 + fall(5) * 11 + fall(9) + in_loop(11) +
+           kinds(Kind::Small, 1LL << 40, 'a') + kinds(Kind::Big, 5, 'b') + kinds(Kind::None, 0, 'z') + nested(1, 1) + nested(1, 2) + nested(3, 5);
+}
+
+==== string_literals
+int length(const char* s) { int n = 0; while (s[n]) ++n; return n; }
+int checksum(const char* s) { int sum = 0; for (; *s; ++s) sum = sum * 31 + *s; return sum; }
+const char* name(int i) { return i == 0 ? "zero" : i == 1 ? "one" : "many"; }
+const char* escapes() { return "a\tb\n\"q\"\\ \x41\101\0tail" "joined" R"(raw\n"x")"; }
+int at(int i) { return "hello"[i] + (int)sizeof("hello"); }
+int run() {
+    const char* e = escapes();
+    return length("") + length("abc") + checksum(name(0)) % 1000 + checksum(name(1)) % 1000 + checksum(name(5)) % 1000 + length(e) + e[1] + e[10] +
+           checksum(e + 12) % 1000 + at(1);
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 int member(Pair p) { return p.a; }
-const char* text() { return "abc"; }
-int choose(int a) { switch (a) { case 1: return 5; default: return 6; } }
+const wchar_t* text() { return L"abc"; }
+int closure(int a) { auto f = [a] { return a; }; return f(); }
+int counted() { static int n = 0; return ++n; }
 int fine(int a) { return a + 1; }
 int run() { return fine(1); }

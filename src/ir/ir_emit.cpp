@@ -4,8 +4,8 @@
 // and results of integer, bool, enum, floating, pointer and reference type, and local arrays
 // of those; the arithmetic, comparison, logical, assignment, increment, cast, conditional,
 // comma, subscript and address operators on them; calls of such functions by name; if, while,
-// do, for, return, break and continue. Variables of namespaces with those types are defined
-// where their initializer is a constant.
+// do, for, switch, return, break and continue; string literals of plain characters. Variables
+// of namespaces with those types are defined where their initializer is a constant.
 //
 // Each expression is generated from its node and the type semantic analysis gave it. The
 // conversions the language applies without their being written (the usual arithmetic
@@ -27,6 +27,7 @@ namespace uc {
 namespace {
 
 enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer };
+enum : u32 { kNoLabel = 0xFFFFFFFFu };
 
 // What a type is to the machine. A bool is one bit as a value and a byte in memory.
 struct Scalar {
@@ -64,6 +65,7 @@ struct Module {
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
     Array<u32> wanted;             // static and inline functions that are called: generated after the rest
     HashMap<u32, u32> is_wanted;   // by declaration
+    Array<Str> strings;            // the bytes of the string literals used, each with its zero: "@.str.<index>"
 };
 
 struct Emit {
@@ -78,9 +80,12 @@ struct Emit {
     u32 labels;
     u32 block;             // the label of the block being written
     bool terminated;       // the block has its branch or return
-    u32 break_to[64];
-    u32 continue_to[64];
+    u32 break_to[64];      // by loop or switch, innermost last
+    u32 continue_to[64];   // kNoLabel in a switch outside every loop
     u32 loop_depth;
+    u32 case_nodes[256];   // the Case and Default nodes of the switches being generated, innermost last
+    u32 case_labels[256];
+    u32 case_count;
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
 
@@ -451,6 +456,95 @@ Val float_literal(Emit* e, u32 tok, QualType type) {
     char* out = static_cast<char*>(arena_push(e->scratch, 24, 1));
     int n = std::snprintf(out, 24, "0x%016llX", static_cast<unsigned long long>(bits));
     v.text = Str{out, static_cast<u64>(n)};
+    return v;
+}
+
+// A string literal of plain characters: its bytes, with the zero that ends them, are a constant
+// of the module, and the expression is that array.
+Val string_literal(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0) return fail(e, "a string literal with no type");
+    const Type array = canonical_type(s, typed.type);
+    if (array.kind != TypeKind::Array || scalar_of(s, array.a).bits != 8) return fail(e, "a string literal of wide characters");
+    u64 start = arena_pos(e->scratch);
+    for (u32 t = n.tok; t < n.extra; ++t) {
+        const PpToken& tok = tok_at(s, t);
+        if (tok.kind != Tok::StringLiteral || (tok.flags & kTokHasUdSuffix)) return fail(e, "a string literal of this kind");
+        Temp temp = temp_begin(&s->scratch);
+        Str text = pp_spelling(s->p->pp, &s->scratch, tok);
+        bool raw = text.len != 0 && text.data[0] == 'R';
+        u64 begin = raw ? 2 : 1;
+        u64 end = text.len != 0 ? text.len - 1 : 0;
+        bool ok = text.len >= 2 && text.data[begin - 1] == '"' && text.data[end] == '"';
+        if (ok && raw) {
+            // R"delim( ... )delim"
+            u64 open = begin;
+            while (open < end && text.data[open] != '(') ++open;
+            u64 delim = open - begin;
+            ok = open < end && end >= open + 1 + delim + 1;
+            begin = open + 1;
+            end = ok ? end - delim - 1 : begin;
+        }
+        for (u64 at = begin; ok && at < end;) {
+            u8 c = static_cast<u8>(text.data[at++]);
+            if (c == '\\' && !raw) {
+                if (at >= end) {
+                    ok = false;
+                    break;
+                }
+                char escape = text.data[at++];
+                u32 value = 0;
+                switch (escape) {
+                    case 'n': value = 10; break;
+                    case 't': value = 9; break;
+                    case 'r': value = 13; break;
+                    case 'a': value = 7; break;
+                    case 'b': value = 8; break;
+                    case 'f': value = 12; break;
+                    case 'v': value = 11; break;
+                    case '\\': case '\'': case '"': case '?': value = static_cast<u8>(escape); break;
+                    case 'x':
+                        for (; at < end; ++at) {
+                            char h = text.data[at];
+                            u32 digit = h >= '0' && h <= '9' ? static_cast<u32>(h - '0')
+                                        : h >= 'a' && h <= 'f' ? static_cast<u32>(h - 'a' + 10)
+                                        : h >= 'A' && h <= 'F' ? static_cast<u32>(h - 'A' + 10) : 99u;
+                            if (digit == 99) break;
+                            value = value * 16 + digit;
+                        }
+                        break;
+                    default:
+                        if (escape >= '0' && escape <= '7') {
+                            value = static_cast<u32>(escape - '0');
+                            for (u32 k = 1; k < 3 && at < end && text.data[at] >= '0' && text.data[at] <= '7'; ++k) {
+                                value = value * 8 + static_cast<u32>(text.data[at++] - '0');
+                            }
+                        } else {
+                            ok = false;  // a universal character name, or an escape not known here
+                        }
+                        break;
+                }
+                if (value > 255) ok = false;
+                c = static_cast<u8>(value);
+            }
+            if (ok) *static_cast<u8*>(arena_push(e->scratch, 1, 1)) = c;
+        }
+        temp_end(temp);
+        if (!ok) return fail(e, "a string literal with an escape not generated yet");
+    }
+    *static_cast<u8*>(arena_push(e->scratch, 1, 1)) = 0;
+    Str bytes = Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
+    // What was decoded here must be as long as semantic analysis says the array is.
+    if (bytes.len != array.b) return fail(e, "a string literal whose length is not its type's");
+    u32 index = e->m->strings.push(bytes);
+    char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
+    int len = std::snprintf(name, 24, "@.str.%u", index);
+    Val v = {};
+    v.text = Str{name, static_cast<u64>(len)};
+    v.type = typed.type;
+    v.is_lvalue = true;
     return v;
 }
 
@@ -1112,9 +1206,21 @@ Val expr(Emit* e, u32 node) {
             if (scalar_of(s, typed.type).kind == kFloat) return float_literal(e, n.tok, typed.type);
             return constant_expr(e, node, typed.type);
         }
+        case NodeKind::Sizeof: {
+            Expr typed = body_expr(&e->typer, node);
+            if (typed.type == 0) return fail(e, "a constant with no type");
+            Value value = {};
+            Why why = Why::None;
+            if (eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            // Of an expression the evaluator does not follow (a string literal): its type's size.
+            Expr operand = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type ? body_expr(&e->typer, n.first) : Expr{};
+            u64 size = 0;
+            u32 align = 0;
+            if (operand.type == 0 || !sema_size_align(s, operand.type, &size, &align, &why)) return fail(e, "a sizeof with no value here");
+            return constant(e, typed.type, size);
+        }
         case NodeKind::Char:
         case NodeKind::Bool:
-        case NodeKind::Sizeof:
         case NodeKind::Alignof:
         case NodeKind::TypeTrait:
         case NodeKind::Noexcept: {
@@ -1150,7 +1256,7 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::CStyleCast:
         case NodeKind::NamedCast: return cast_expr(e, node);
         case NodeKind::Subscript: return subscript_expr(e, node);
-        case NodeKind::String: return fail(e, "a string literal");
+        case NodeKind::String: return string_literal(e, node);
         case NodeKind::Member: return fail(e, "a member");
         case NodeKind::This: return fail(e, "this");
         case NodeKind::Construct: return fail(e, "a temporary object");
@@ -1166,6 +1272,7 @@ Val expr(Emit* e, u32 node) {
 // ---- statements ------------------------------------------------------------------------------
 
 void statement(Emit* e, u32 node);
+void switch_statement(Emit* e, const Node& n);
 
 // The slot of a local variable or a parameter.
 void put_slot(Emit* e, u32 decl) { putf(e->out, "%%v%u", decl); }
@@ -1438,15 +1545,32 @@ void statement(Emit* e, u32 node) {
                 fail(e, "break or continue outside a loop");
                 return;
             }
+            if (n.kind == NodeKind::Continue && e->continue_to[e->loop_depth - 1] == kNoLabel) {
+                fail(e, "continue outside a loop");
+                return;
+            }
             branch(e, n.kind == NodeKind::Break ? e->break_to[e->loop_depth - 1] : e->continue_to[e->loop_depth - 1]);
             return;
-        case NodeKind::Switch: fail(e, "switch"); return;
+        case NodeKind::Switch: switch_statement(e, n); return;
+        case NodeKind::Case:
+        case NodeKind::Default: {
+            // Its label was given when the switch began.
+            u32 label = kNoLabel;
+            for (u32 i = e->case_count; i-- > 0 && label == kNoLabel;) {
+                if (e->case_nodes[i] == node) label = e->case_labels[i];
+            }
+            if (label == kNoLabel) {
+                fail(e, "a case outside a switch");
+                return;
+            }
+            begin_block(e, label);
+            statement(e, n.last);
+            return;
+        }
         case NodeKind::RangeFor: fail(e, "a range-based for"); return;
         case NodeKind::Try: fail(e, "try"); return;
         case NodeKind::Label:
         case NodeKind::Goto: fail(e, "goto"); return;
-        case NodeKind::Case:
-        case NodeKind::Default:
         case NodeKind::CoReturn:
         case NodeKind::Handler:
         case NodeKind::SehTry:
@@ -1457,6 +1581,104 @@ void statement(Emit* e, u32 node) {
         case NodeKind::MsIfExists: fail(e, "a statement not generated yet"); return;
         default: expr(e, node); return;  // an expression statement
     }
+}
+
+// The Case and Default statements of a switch's body, not those of a switch inside it: each
+// gets a label, and a Case's value is written into the switch's list.
+void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, u32 depth) {
+    if (e->why != nullptr || node == 0) return;
+    const Parser* p = e->s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Switch || n.kind == NodeKind::Lambda) return;
+    if (depth > 400) {
+        fail(e, "statements nested this deep");
+        return;
+    }
+    if (n.kind == NodeKind::Case || n.kind == NodeKind::Default) {
+        if (e->case_count == 256) {
+            fail(e, "a switch with this many cases");
+            return;
+        }
+        u32 label = e->labels++;
+        e->case_nodes[e->case_count] = node;
+        e->case_labels[e->case_count++] = label;
+        if (n.kind == NodeKind::Default) {
+            *default_label = label;
+        } else {
+            if (n.op != 0) {
+                fail(e, "a case that is a range");
+                return;
+            }
+            Value value = {};
+            Why why = Why::None;
+            if (!eval_node(e->s, n.first, e->typer.env, &value, &why)) {
+                fail(e, "a case whose value is not known here");
+                return;
+            }
+            u64 bits = sc.bits == 64 ? value.bits : value.bits & ((1ull << sc.bits) - 1);
+            putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>(bits), label);
+        }
+        collect_cases(e, n.last, sc, default_label, depth + 1);  // "case 1: case 2: ..."
+        return;
+    }
+    switch (n.kind) {
+        case NodeKind::Compound: case NodeKind::If: case NodeKind::While: case NodeKind::Do: case NodeKind::For: case NodeKind::RangeFor:
+        case NodeKind::Label: case NodeKind::Try: case NodeKind::Handler:
+            break;
+        default: return;  // an expression or a declaration: no statement inside
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) collect_cases(e, child, sc, default_label, depth + 1);
+}
+
+void switch_statement(Emit* e, const Node& n) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 subject = n.first;
+    if (n.reserved & 1) {
+        statement(e, subject);
+        subject = subject != 0 ? p->nodes.data[subject].next : 0;
+    }
+    if (subject == 0 || subject == n.last || p->nodes.data[subject].kind == NodeKind::DeclStmt) {
+        fail(e, "a condition that declares a variable");
+        return;
+    }
+    if (e->loop_depth == 64) {
+        fail(e, "loops nested this deep");
+        return;
+    }
+    Val value = rvalue(e, subject);
+    if (e->why != nullptr) return;
+    Scalar sc = promoted(value.scalar);
+    if (sc.kind != kInt) {
+        fail(e, "a switch on this type");
+        return;
+    }
+    Str operand = to_scalar(e, value, sc, false);
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    // "switch iN %x, label %default [ cases ]": the default's label is known only after the
+    // cases are, so the list is written first and the line that begins it put before.
+    u32 end = e->labels++;
+    u32 default_label = end;
+    u32 first_case = e->case_count;
+    u64 list_at = arena_pos(e->out);
+    collect_cases(e, n.last, sc, &default_label, 0);
+    if (e->why != nullptr) return;
+    u64 list_len = arena_pos(e->out) - list_at;
+    char* list = static_cast<char*>(arena_push(e->scratch, list_len + 1, 1));
+    std::memcpy(list, e->out->base + list_at, list_len);
+    arena_reset_to(e->out, list_at);
+    putf(e->out, "  switch %s %.*s, label %%L%u [\n", reg_type(sc), S(operand), default_label);
+    put(e->out, Str{list, list_len});
+    put(e->out, str_lit("  ]\n"));
+    e->terminated = true;
+    e->break_to[e->loop_depth] = end;
+    e->continue_to[e->loop_depth] = e->loop_depth != 0 ? e->continue_to[e->loop_depth - 1] : u32{kNoLabel};
+    ++e->loop_depth;
+    statement(e, n.last);
+    --e->loop_depth;
+    e->case_count = first_case;
+    begin_block(e, end);
 }
 
 // The slots of the variables a body declares, however deep: all at the function's start,
@@ -1732,6 +1954,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->used_index.init(scratch, 64);
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
+    m->strings.init(scratch, 64);
     *stats = IrStats{};
     put(out, str_lit("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"));
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
@@ -1750,6 +1973,20 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         emit_one(m, decl, stats);
     }
     for (u32 i = 0; i < m->wanted.count; ++i) emit_one(m, m->wanted.data[i], stats);
+    // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
+    for (u32 i = 0; i < m->strings.count; ++i) {
+        Str bytes = m->strings.data[i];
+        putf(out, "@.str.%u = private unnamed_addr constant [%llu x i8] c\"", i, static_cast<unsigned long long>(bytes.len));
+        for (u64 k = 0; k < bytes.len; ++k) {
+            u8 c = static_cast<u8>(bytes.data[k]);
+            if (c >= 32 && c < 127 && c != '"' && c != '\\') {
+                *static_cast<u8*>(arena_push(out, 1, 1)) = c;
+            } else {
+                putf(out, "\\%02X", c);
+            }
+        }
+        put(out, str_lit("\", align 1\n\n"));
+    }
     // What is used and not defined here is declared.
     for (u32 i = 0; i < m->used.count; ++i) {
         const Used used = m->used.data[i];

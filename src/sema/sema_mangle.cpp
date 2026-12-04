@@ -667,6 +667,37 @@ bool mangle_function(Mangler* m, u32 fn) {
     return put_function(m, ft, special, declared);
 }
 
+}  // namespace
+
+bool variable_is_extern(Sema* s, u32 var) {
+    const Parser* p = s->p;
+    u32 scope = p->decls.data[var].scope;
+    u32 steps = 0;
+    for (u32 x = var; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        const DeclSyntax* sx = d.scope == scope && d.kind == DeclKind::Var ? syntax_or_null(s, x) : nullptr;
+        if (sx == nullptr) continue;
+        for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+            Tok kind = tok_at(s, tok).kind;
+            if (kind == Tok::Less) break;
+            if (kind == Tok::LParen) {
+                // An attribute's or a __declspec's parentheses.
+                u32 depth = 0;
+                for (; tok < sx->spec_end; ++tok) {
+                    Tok inner = tok_at(s, tok).kind;
+                    if (inner == Tok::LParen) ++depth;
+                    if (inner == Tok::RParen && --depth == 0) break;
+                }
+                continue;
+            }
+            if (kw_at(s, tok) == Kw::extern_) return true;
+        }
+    }
+    return false;
+}
+
+namespace {
+
 bool mangle_variable(Mangler* m, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -678,8 +709,9 @@ bool mangle_variable(Mangler* m, u32 var) {
     const Type c = type_of(s, q);
     // A const variable of a namespace is the translation unit's own: its name is not mangled
     // for anyone else, and is not written here.
+    // (Unless it is declared extern, here or before: "extern const int n;".)
     bool own_const = c.kind == TypeKind::Pointer ? (qt_quals(q) & kQualConst) != 0 : (qt_quals(q) & kQualConst) != 0;
-    if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const) return false;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var)) return false;
     put(m, '?');
     put_name(m, ident_text(s, d.name));
     if (!put_scope(m, var, m->inst)) return false;

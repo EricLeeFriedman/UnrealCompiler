@@ -319,6 +319,7 @@ Expr number_type(Sema* s, u32 tok) {
     } else if (!overflow) {
         bool is_unsigned = false;
         u32 longs = 0;
+        u32 microsoft = 0;  // "i8", "i16": the width the suffix names
         bool ok = true;
         for (; i < text.len && ok; ++i) {
             char c = text.data[i];
@@ -332,14 +333,25 @@ Expr number_type(Sema* s, u32 tok) {
             } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '3' && text.data[i + 2] == '2') {
                 i += 2;
             } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '1' && text.data[i + 2] == '6') {
-                ok = false;  // short: rare, and clang's type for it is its own
+                microsoft = 16;
+                i += 2;
             } else if ((c == 'i' || c == 'I') && i + 1 < text.len && text.data[i + 1] == '8') {
-                ok = false;
+                microsoft = 8;
+                i += 1;
             } else {
                 ok = false;  // size_t's z, a user-defined literal
             }
         }
-        if (ok) {
+        if (ok && microsoft != 0) {
+            // Microsoft's "127i8" and "5ui16" are of exactly that width: char (as clang has
+            // it) or short, or the unsigned type of that width. One too large for it is left.
+            u64 most = microsoft == 8 ? (is_unsigned ? 0xFFull : 0x7Full) : (is_unsigned ? 0xFFFFull : 0x7FFFull);
+            if (value <= most) {
+                Builtin b = microsoft == 8 ? (is_unsigned ? Builtin::UChar : Builtin::Char) : (is_unsigned ? Builtin::UShort : Builtin::Short);
+                result = prvalue(type_builtin(s, b));
+                result.is_null = value == 0;
+            }
+        } else if (ok) {
             // The first of the types its suffix allows that can hold the value; a literal
             // that is not decimal may also be unsigned.
             bool other_base = base != 10;
@@ -1723,6 +1735,14 @@ QualType decayed(Sema* s, const Expr& e) {
 // The built-in unary operator `op` on an operand that is not a class: unknown() if there is
 // none for it.
 Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
+    if (canonical_type(s, e.type).kind == TypeKind::Vector && (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde)) {
+        // A vector, element by element: the same type. (The complement only of integers.)
+        const Type vc = canonical_type(s, e.type);
+        const Type element = canonical_type(s, vc.a);
+        bool floating = element.kind == TypeKind::Builtin && is_floating(element.builtin);
+        if (op == Tok::Tilde && floating) return unknown();
+        return prvalue(canonical(s, e.type) & ~kQualMask);
+    }
     const Type c = canonical_type(s, e.type);
     switch (op) {
         case Tok::Star: {
@@ -1776,6 +1796,19 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
             case Tok::Percent: case Tok::LessLess: case Tok::GreaterGreater:
                 return va == vb ? prvalue(va) : unknown();
+            case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: {
+                // A comparison gives a vector of signed integers as wide as the elements,
+                // all ones where it holds: the first of long long, long, int, short and
+                // char that is that wide (so "long" for 32 bits here).
+                if (va != vb) return unknown();
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!sema_size_align(s, ca.a, &size, &align, &why)) return unknown();
+                Builtin element = size == 8 ? Builtin::LongLong : size == 4 ? Builtin::Long : size == 2 ? Builtin::Short : size == 1 ? Builtin::Char : Builtin::None;
+                if (element == Builtin::None) return unknown();
+                return prvalue(type_vector(s, type_builtin(s, element), static_cast<u32>(ca.b)));
+            }
             default: break;
         }
     }
@@ -3568,6 +3601,16 @@ void body_begin(Sema* s, Typer* t, u32 function, u32 inst) {
 }
 
 void body_begin_variable(Sema* s, Typer* t, u32 variable) { typer_begin(s, t, variable); }
+
+u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
+    const DeclSyntax* sx = syntax_or_null(s, field);
+    *is_bit_field = sx != nullptr && sx->extra != 0 && s->p->decls.data[field].kind == DeclKind::Field;
+    if (!*is_bit_field) return 0;
+    Value width = {};
+    Why why = Why::None;
+    if (!eval_node(s, sx->extra, Env{inst, field}, &width, &why) || width.bits > 64) return 0;
+    return static_cast<u32>(width.bits);
+}
 
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
 

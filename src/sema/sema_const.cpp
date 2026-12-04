@@ -120,6 +120,7 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     }
     bool is_unsigned = false;
     u32 longs = 0;
+    u32 microsoft = 0;  // "i8", "i16": the width the suffix names
     for (; ok && i < text.len; ++i) {
         char c = text.data[i];
         if (c == 'u' || c == 'U') {
@@ -131,6 +132,12 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
             i += 2;
         } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '3' && text.data[i + 2] == '2') {
             i += 2;
+        } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '1' && text.data[i + 2] == '6') {
+            microsoft = 16;
+            i += 2;
+        } else if ((c == 'i' || c == 'I') && i + 1 < text.len && text.data[i + 1] == '8') {
+            microsoft = 8;
+            i += 1;
         } else if (c == 'z' || c == 'Z') {
             longs = 2;
         } else {
@@ -139,6 +146,12 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     }
     temp_end(temp);
     if (!ok) return false;
+    if (microsoft != 0) {
+        // A char or a short, or the unsigned type of that width: one too large for it is left.
+        if (value > (microsoft == 8 ? (is_unsigned ? 0xFFull : 0x7Full) : (is_unsigned ? 0xFFFFull : 0x7FFFull))) return false;
+        *out = make_value(value, 32, false);  // (as a value it is promoted: an int)
+        return true;
+    }
     bool wide = longs >= 2;
     if (!wide) {
         if (is_unsigned) {

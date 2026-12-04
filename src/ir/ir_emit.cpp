@@ -2379,11 +2379,11 @@ Val binary_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
-    if (typed.type == 0) return fail(e, "an operator with no type");
-    if (is_overloaded(e, node)) return operator_call(e, node);
+    if (typed.type != 0 && is_overloaded(e, node)) return operator_call(e, node);
     // An operator function semantic analysis looked for and could not choose.
     switch (body_call_why(&e->typer, node)) {
         case kWhyNone: break;
+        case kWhyArgument: return fail(e, "an operator with no type");
         case kWhyTemplate: return fail(e, "an operator function template whose arguments are not deduced");
         case kWhyConversion: return fail(e, "an operator decided by a conversion that is not judged");
         case kWhyAmbiguous: return fail(e, "an operator no candidate is the best for by the rules followed");

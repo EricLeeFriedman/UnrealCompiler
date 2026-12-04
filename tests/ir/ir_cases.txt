@@ -621,13 +621,115 @@ int run() {
            sliced.area() + sliced.sides() + dot.id + (int)sizeof(Rect) + (int)sizeof(Named);
 }
 
+==== destructors
+int log_value = 0;
+void note(int digit) { log_value = log_value * 10 + digit; }
+struct Tracker {
+    int id;
+    Tracker(int i) : id(i) { note(id); }
+    Tracker(const Tracker& o) : id(o.id + 1) { note(id); }
+    ~Tracker() { note(id); }
+    Tracker& operator=(const Tracker& o) { id = o.id + 2; return *this; }
+    int get() const { return id; }
+};
+struct Holder {
+    Tracker first;
+    int plain;
+    Tracker second;
+    Holder() : first(1), plain(0), second(2) {}
+};
+struct Wrapper { Tracker inner; int extra; };
+struct Base { Tracker base_part; Base() : base_part(3) {} ~Base() { note(8); } };
+struct Derived : Base { Tracker own; Derived() : own(4) {} ~Derived() { if (own.id == 99) return; note(7); } };
+int scopes() {
+    log_value = 0;
+    Tracker a(1);
+    {
+        Tracker b(2);
+        Tracker c(3);
+    }
+    Tracker d(4);
+    return log_value;
+}
+int after_scopes() { int during = scopes(); return during * 100 + log_value % 100; }
+int loops() {
+    log_value = 0;
+    for (int i = 1; i < 6; ++i) {
+        Tracker t(i);
+        if (i == 2) continue;
+        if (i == 4) break;
+        Tracker u(9);
+    }
+    return log_value;
+}
+int early(int n) {
+    log_value = 0;
+    Tracker a(1);
+    if (n > 0) {
+        Tracker b(2);
+        if (n > 1) return log_value * 10 + 5;
+        Tracker c(3);
+    }
+    Tracker d(4);
+    return log_value;
+}
+int after_early(int n) { int r = early(n); return r % 1000 * 1000 + log_value % 1000; }
+Tracker make(int i) { return Tracker(i); }
+Tracker pass(Tracker t) { return t; }
+int by_value(Tracker t) { return t.get(); }
+int temporaries() {
+    log_value = 0;
+    int v = make(5).get() + by_value(Tracker(6)) + by_value(make(7));
+    note(0);
+    Tracker kept = make(1);
+    const Tracker& bound = make(2);
+    note(0);
+    return v + bound.get() + kept.get();
+}
+int members() {
+    log_value = 0;
+    {
+        Holder h;
+        Wrapper w = {Tracker(5), 1};
+        Wrapper copy = w;
+        copy = w;
+        note(0);
+    }
+    return log_value;
+}
+int inherited() {
+    log_value = 0;
+    { Derived d; note(0); }
+    return log_value;
+}
+int switched(int n) {
+    log_value = 0;
+    while (n < 3) {
+        Tracker w(n + 1);
+        switch (n) {
+            case 0: { Tracker s(5); ++n; continue; }
+            case 1: { Tracker s(6); ++n; break; }
+            default: ++n;
+        }
+        note(0);
+    }
+    return log_value;
+}
+int run() {
+    int total = after_scopes() % 100000 + loops() % 100000 + after_early(0) % 100000 + after_early(1) % 100000 + after_early(2) % 100000;
+    total += temporaries() % 1000;
+    total += log_value % 100000 + members() % 100000 + inherited() % 100000 + switched(0) % 100000;
+    Tracker x = pass(Tracker(3));
+    return total + x.get() + log_value % 1000;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a; Made() : a(1) {} virtual int get() { return a; } virtual ~Made() {} };
-struct Kept { int a; Kept() : a(1) {} Kept(const Kept& o) : a(o.a + 1) {} };
-int kept() { Kept k; Kept c = k; return c.a; }
+struct Kept { int a; ~Kept() {} };
+int kept() { Kept many[2]; return many[0].a; }
 int made() { Made m; return m.get(); }
-struct Owner { int a; ~Owner() {} };
+struct Owner { int a; virtual ~Owner() {} };
 int owned(Owner o) { return o.a; }
 const wchar_t* text() { return L"abc"; }
 int closure(int a) { auto f = [a] { return a; }; return f(); }

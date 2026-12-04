@@ -34,6 +34,15 @@
 // the pointer to the table, which whatever makes or copies one stores. The module defines the
 // table of each class it makes an object of.
 //
+// Destructors, and copies of a class's own. A class may have a destructor, a copy or move
+// constructor and an assignment operator of its own (not a virtual destructor yet). An object
+// of such a class is destroyed where its life ends: a variable at the end of its block, or
+// when a break, a continue or a return leaves the block; a temporary at the end of the
+// expression statement, the condition or the initializer it is made in; a parameter passed by
+// value by the function that was called, which is how the Microsoft convention has it. It is
+// copied by its copy constructor, or member by member where the class has none of its own.
+// Nothing is unwound for exceptions: none are generated.
+//
 // Functions in templates' instances: a function template's specialization, a member of a
 // class template's. One is generated when something generated calls it, from the template's
 // body typed in the instance, under the name the instance gives it.
@@ -130,6 +139,18 @@ struct Emit {
     bool direct;           // set for one call: the function is named with its class ("B::f()"), and is
                            //   the one called whatever the object's own class has in its table
     bool is_constructor;   // the function is a constructor: it returns "this"
+    bool is_destructor;    // the function is a destructor: a return goes on to destroy the members
+    u32 epilogue;          // a destructor: the label where that begins
+    Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
+    QualType clean_type[128];  //   variables and parameters
+    u32 clean_count;
+    Str temp_at[32];       // the temporaries of the expression being generated that have destructors to run
+    QualType temp_type[32];
+    u32 temp_count;
+    u32 loop_clean[64];    // by loop or switch: how many of clean_at were alive when it began (a break leaves those)
+    u32 continue_clean[64];  //   and how many when the loop a continue goes back to began
+    u32 conditional;       // > 0: generating something that may not be evaluated, where a temporary
+                           //   with a destructor cannot be made yet
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
 
@@ -277,10 +298,11 @@ bool takes_own_class(Sema* s, u32 fn, u32 inst, QualType self) {
     return (canonical(s, named) & ~kQualMask) == (canonical(s, self) & ~kQualMask);
 }
 
-// A class whose objects are their bytes: copying one is copying them and ending one is
-// nothing. No destructor, copy or move constructor or copy assignment of its own (one that
-// is "= default" is none), nothing virtual, no member that is a reference or a bit-field,
-// and bases and members that are plain too. It may have other constructors.
+// A class the generator handles: no virtual base, at most one table of virtual functions with
+// no destructor in it, no member that is a reference or a bit-field, and bases and members
+// that are handled too. Its objects are so many bytes in memory. Whether copying one is
+// copying the bytes, and whether ending one does anything, bytes_class and needs_destruction
+// say.
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
     const Parser* p = s->p;
     if (layout->flags & kLayoutVbptr) return false;
@@ -321,9 +343,11 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
             const DeclSyntax* fx = syntax_or_null(s, child);
             bool defaulted = fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0;
             bool deleted = fx != nullptr && (fx->extra & kSyntaxDeleted) != 0;
-            if (d.name == kNameDestructor && !defaulted) return false;
-            bool copies = d.name == kNameConstructor || d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
-            if (copies && (!defaulted || deleted) && takes_own_class(s, child, layout->inst, self)) return false;
+            // (A destructor and copies of its own are allowed: see bytes_class for a class
+            // that has none.)
+            (void)defaulted;
+            (void)deleted;
+            (void)self;
             continue;
         }
         if (d.kind != DeclKind::Field) continue;
@@ -346,6 +370,97 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
         if (inner == nullptr || !plain_class(s, inner, depth + 1)) return false;
     }
     return true;
+}
+
+bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth);
+
+// Whether objects of this type are copied by copying their bytes and ended by doing nothing.
+bool bytes_type(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return bytes_type(s, c.a, depth + 1);
+    if (c.kind != TypeKind::Record) return true;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, type, &why);
+    return layout != nullptr && bytes_class(s, layout, depth + 1);
+}
+
+// A class with no destructor, copy or move constructor or copy assignment of its own (one
+// that is "= default" is none), in it or in its bases and members.
+bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 32) return false;
+    const RecordLayout copy = *layout;
+    QualType self = type_record(s, tag_key(s, copy.name_decl != 0 ? copy.name_decl : copy.decl), copy.inst);
+    for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind == DeclKind::Function) {
+            const DeclSyntax* fx = syntax_or_null(s, child);
+            bool defaulted = fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0;
+            bool deleted = fx != nullptr && (fx->extra & kSyntaxDeleted) != 0;
+            if (d.name == kNameDestructor && !defaulted) return false;
+            bool copies = d.name == kNameConstructor || d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
+            if (copies && (!defaulted || deleted) && takes_own_class(s, child, copy.inst, self)) return false;
+            continue;
+        }
+        if (d.kind == DeclKind::Field && !bytes_type(s, decl_type(s, child, copy.inst), depth + 1)) return false;
+    }
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner == nullptr || !bytes_class(s, inner, depth + 1)) return false;
+    }
+    return true;
+}
+
+// Whether ending an object of this type runs a destructor: its class's own, or a member's or
+// a base's.
+bool needs_destruction(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return needs_destruction(s, c.a, depth + 1);
+    if (c.kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* found = sema_type_layout(s, type, &why);
+    if (found == nullptr) return false;
+    const RecordLayout copy = *found;
+    for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        const DeclSyntax* fx = d.kind == DeclKind::Function ? syntax_or_null(s, child) : nullptr;
+        if (d.kind == DeclKind::Function && d.name == kNameDestructor && !(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return true;
+        if (d.kind == DeclKind::Field && needs_destruction(s, decl_type(s, child, copy.inst), depth + 1)) return true;
+    }
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner != nullptr && needs_destruction(s, type_record(s, tag_key(s, inner->name_decl != 0 ? inner->name_decl : inner->decl), inner->inst), depth + 1)) return true;
+    }
+    return false;
+}
+
+// The class's own destructor (`name` kNameDestructor), copy constructor or copy assignment:
+// the function of that name that takes one of its own class, or for the destructor the one
+// declared. 0 if the class has none of its own, or it is "= default" or "= delete".
+u32 own_special(Sema* s, const RecordLayout* layout, u32 name) {
+    const Parser* p = s->p;
+    QualType self = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
+    u32 def = layout->decl;
+    u32 inst = layout->inst;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Function || d.name != name) continue;
+        const DeclSyntax* fx = syntax_or_null(s, child);
+        if (fx != nullptr && (fx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) continue;
+        if (name == kNameDestructor) return child;
+        if (!takes_own_class(s, child, inst, self)) continue;
+        // The one that takes a reference that is not to something about to end: the copy.
+        QualType type = decl_type(s, child, inst);
+        const Type ft = canonical_type(s, type);
+        if (ft.kind == TypeKind::Function && ft.c == 1 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::LValueRef) return child;
+    }
+    return 0;
 }
 
 // The layout of a plain class type, or null.
@@ -679,7 +794,9 @@ Passing param_passing(Sema* s, QualType type) {
         if (layout == nullptr || layout->size == 0) return pass;
         pass.size = layout->size;
         pass.align = layout->align;
-        bool small = (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) && !(layout->flags & kLayoutPolymorphic);
+        bool small = (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) && !(layout->flags & kLayoutPolymorphic) &&
+                     bytes_class(s, layout, 0);
+        layout = plain_layout(s, type);
         pass.how = small ? kPassCoerced : kPassAddress;
         if (small) pass.scalar = Scalar{kInt, static_cast<u8>(layout->size * 8), false};
         return pass;
@@ -766,8 +883,15 @@ void store_table(Emit* e, Str to, const RecordLayout* layout) {
 // Copies an object of a plain class, or fills one with zeros (`from` empty). `assign` for an
 // assignment, which leaves the object's table as it is: the object may be of a derived class.
 // A copy that makes an object gives it its class's own table.
+void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth);
+
 void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false) {
     if (e->why != nullptr || layout->size == 0) return;
+    if (from.len != 0 && !bytes_class(e->s, layout, 0)) {
+        // A class with a copy of its own, or members that have: not its bytes.
+        copy_object(e, to, from, layout_type(e->s, layout), assign, 0);
+        return;
+    }
     ensure_block(e);
     if (from.len != 0) {
         e->m->uses_memcpy = true;
@@ -787,6 +911,202 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
         e->m->uses_memset = true;
         putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %u, i1 false)\n", layout->align, S(to), layout->size);
     }
+}
+
+const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
+u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
+Val load(Emit* e, Val lvalue);
+void store(Emit* e, Val v, Str address);
+
+// A call of a class's own destructor, copy constructor or copy assignment, `fn`, for the
+// object at `object`, with the object at `other` for the two that take one.
+void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (e->why != nullptr) return;
+    u64 start = arena_pos(e->scratch);
+    if (!sema_mangle(s, fn, inst, e->scratch)) {
+        fail(e, "a destructor or a copy with no mangled name yet");
+        return;
+    }
+    Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
+    note_used(e->m, name, fn, inst, true);
+    u32 definition = definition_of(s, fn, inst);
+    const Decl& dd = p->decls.data[definition];
+    bool comdat = false;
+    if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && linkage_of(s, definition, inst, true, &comdat)[0] != 'd') {
+        bool added = false;
+        e->m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+        if (added) e->m->wanted.push(Entity{definition, inst});
+    }
+    ensure_block(e);
+    bool is_destructor = p->decls.data[fn].name == kNameDestructor;
+    if (is_destructor) {
+        putf(e->out, "  call void @\"%.*s\"(ptr %.*s)\n", S(name), S(object));
+    } else {
+        Str ignored = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s, ptr %.*s)\n", S(ignored), S(name), S(object), S(other));
+    }
+}
+
+// Ends the object of `type` at `address`: its class's destructor, or with none of its own
+// its members' and its bases', last made first.
+void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (e->why != nullptr || !needs_destruction(s, type, 0)) return;
+    if (canonical_type(s, type).kind != TypeKind::Record || depth > 16) {
+        fail(e, "an array of objects with destructors");
+        return;
+    }
+    Why why = Why::None;
+    const RecordLayout* found = sema_type_layout(s, type, &why);
+    if (found == nullptr) {
+        fail(e, "an object to destroy whose class is not laid out");
+        return;
+    }
+    const RecordLayout layout = *found;
+    u32 own = own_special(s, &layout, kNameDestructor);
+    if (own != 0) {
+        special_call(e, own, layout.inst, address, Str{});
+        return;
+    }
+    for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
+        u32 field = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) continue;
+        QualType field_type = decl_type(s, field, layout.inst);
+        if (!needs_destruction(s, field_type, 0)) continue;
+        destroy_object(e, offset_address(e, address, s->field_offsets.data[layout.first_field + i] / 8), field_type & ~kQualMask, depth + 1);
+    }
+    for (u32 i = layout.base_count; i-- > 0 && e->why == nullptr;) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) continue;
+        destroy_object(e, offset_address(e, address, base.offset), layout_type(s, bl), depth + 1);
+    }
+}
+
+// Copies the object of `type` at `from` to `to` where that is not copying bytes: by the
+// class's own copy constructor (or, for `assign`, its copy assignment), or with none of its
+// own, base by base and member by member.
+void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (e->why != nullptr) return;
+    const RecordLayout* found = plain_layout(s, type);
+    if (found == nullptr || depth > 16) {
+        fail(e, "a copy of an object of a class that is not plain");
+        return;
+    }
+    const RecordLayout layout = *found;
+    if (bytes_class(s, &layout, 0)) {
+        copy_bytes(e, to, from, plain_layout(s, type), assign);
+        return;
+    }
+    u32 own = own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor});
+    if (own != 0) {
+        special_call(e, own, layout.inst, to, from);
+        return;
+    }
+    if (layout.flags & kLayoutUnion) {
+        fail(e, "a copy of a union with members that are not plain bytes");
+        return;
+    }
+    Why why = Why::None;
+    for (u32 i = 0; i < layout.base_count && e->why == nullptr; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) {
+            fail(e, "a base whose layout is not known");
+            return;
+        }
+        QualType base_type = layout_type(s, bl);
+        copy_object(e, offset_address(e, to, base.offset), offset_address(e, from, base.offset), base_type, assign, depth + 1);
+    }
+    if (!assign) store_table(e, to, plain_layout(s, type));
+    for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
+        u32 field = s->field_decls.data[layout.first_field + i];
+        u64 offset = s->field_offsets.data[layout.first_field + i] / 8;
+        Str a = offset_address(e, to, offset);
+        Str b = offset_address(e, from, offset);
+        QualType field_type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout.inst) : type_record(s, tag_key(s, field), layout.inst);
+        if (field_type == 0 || is_unresolved(s, field_type)) {
+            fail(e, "a member with no type");
+            return;
+        }
+        TypeKind kind = canonical_type(s, field_type).kind;
+        if (kind == TypeKind::Record) {
+            copy_object(e, a, b, field_type & ~kQualMask, assign, depth + 1);
+        } else if (kind == TypeKind::Array) {
+            u64 size = 0;
+            u32 align = 0;
+            if (!bytes_type(s, field_type, 0) || !sema_size_align(s, field_type, &size, &align, &why)) {
+                fail(e, "a copy of an array of objects that are not plain bytes");
+                return;
+            }
+            ensure_block(e);
+            e->m->uses_memcpy = true;
+            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(a), align, S(b),
+                 static_cast<unsigned long long>(size));
+        } else {
+            Val source = {};
+            source.text = b;
+            source.type = field_type;
+            source.scalar = scalar_of(s, field_type);
+            source.is_lvalue = true;
+            store(e, load(e, source), a);
+        }
+    }
+}
+
+// Notes that the variable or parameter of `type` at `address` is alive and is to be destroyed
+// when its block is left.
+void push_clean(Emit* e, Str address, QualType type) {
+    if (e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
+    if (e->clean_count == 128) {
+        fail(e, "this many objects with destructors alive at once");
+        return;
+    }
+    e->clean_at[e->clean_count] = address;
+    e->clean_type[e->clean_count++] = type;
+}
+
+// Notes that the temporary of `type` at `address` is to be destroyed when the expression is done.
+void push_temp(Emit* e, Str address, QualType type) {
+    if (e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
+    if (e->conditional != 0) {
+        fail(e, "a temporary with a destructor made where it may not be evaluated");
+        return;
+    }
+    if (e->temp_count == 32) {
+        fail(e, "this many temporaries with destructors in one expression");
+        return;
+    }
+    e->temp_at[e->temp_count] = address;
+    e->temp_type[e->temp_count++] = type;
+}
+
+// The end of an expression that is not part of another: its temporaries are destroyed, last
+// made first.
+void flush_temps(Emit* e) {
+    while (e->temp_count != 0 && e->why == nullptr) {
+        --e->temp_count;
+        if (!e->terminated) destroy_object(e, e->temp_at[e->temp_count], e->temp_type[e->temp_count], 0);
+    }
+    e->temp_count = 0;
+}
+
+// Destroys the variables made since `down_to` of them were alive, last made first. They stay
+// listed: this is one way out of their block, and there may be others.
+void destroy_down_to(Emit* e, u32 down_to) {
+    for (u32 i = e->clean_count; i-- > down_to && e->why == nullptr;) destroy_object(e, e->clean_at[i], e->clean_type[i], 0);
+}
+
+// Before a return: everything alive is destroyed.
+void leave(Emit* e) {
+    if (e->why != nullptr || e->terminated) return;
+    flush_temps(e);
+    destroy_down_to(e, 0);
 }
 
 // ---- expressions -----------------------------------------------------------------------------
@@ -1319,7 +1639,9 @@ Val logical(Emit* e, const Node& n, bool is_and, QualType type) {
     u32 end_label = e->labels++;
     branch_if(e, left, is_and ? right_label : end_label, is_and ? end_label : right_label);
     begin_block(e, right_label);
+    ++e->conditional;
     Str right = condition(e, n.last);
+    --e->conditional;
     if (e->why != nullptr) return Val{};
     u32 right_end = e->block;
     begin_block(e, end_label);
@@ -1547,6 +1869,7 @@ Val conditional_expr(Emit* e, u32 node) {
     u32 from[2] = {};
     u32 operands[2] = {second, third};
     u32 labels[2] = {yes, no};
+    ++e->conditional;
     for (u32 i = 0; i < 2; ++i) {
         begin_block(e, labels[i]);
         if (is_lvalue) {
@@ -1562,6 +1885,7 @@ Val conditional_expr(Emit* e, u32 node) {
         from[i] = e->block;
         branch(e, end);
     }
+    --e->conditional;
     begin_block(e, end);
     Val v = {};
     v.type = typed.type;
@@ -1782,6 +2106,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         made = into.len != 0 ? into : temp_slot(e, result.size, result.align);
         if (e->why != nullptr) return Val{};
         v.is_lvalue = true;
+        if (into.len == 0) push_temp(e, made, v.type & ~kQualMask);
+        if (e->why != nullptr) return Val{};
     }
     ensure_block(e);
     Str through = {};
@@ -2453,6 +2779,7 @@ Val expr(Emit* e, u32 node) {
             v.text = temp_slot(e, layout->size, layout->align);
             v.type = typed.type;
             v.is_lvalue = true;
+            push_temp(e, v.text, typed.type & ~kQualMask);
             {
                 // "T(a, b)" and "T{a, b}": the type, then the arguments or the list.
                 u32 after = n.first != 0 ? p->nodes.data[n.first].next : 0;
@@ -2507,6 +2834,12 @@ void declare_local(Emit* e, u32 decl) {
         int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
         bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
         construct_into(e, type & ~kQualMask, d.init, direct, Str{slot_text, static_cast<u64>(slot_len)});
+        flush_temps(e);
+        push_clean(e, Str{slot_text, static_cast<u64>(slot_len)}, type & ~kQualMask);
+        return;
+    }
+    if (canonical_type(s, type).kind == TypeKind::Array && needs_destruction(s, type, 0)) {
+        fail(e, "an array of objects with destructors");
         return;
     }
     if (d.init == 0) {
@@ -2570,6 +2903,9 @@ void declare_local(Emit* e, u32 decl) {
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
+        // A temporary a reference is bound to lives as long as the reference.
+        for (u32 i = 0; i < e->temp_count; ++i) push_clean(e, e->temp_at[i], e->temp_type[i]);
+        e->temp_count = 0;
         return;
     }
     Scalar sc = scalar_of(s, type);
@@ -2594,7 +2930,10 @@ void declaration_statement(Emit* e, const Node& n) {
         const Decl& d = p->decls.data[decl];
         if (d.parent != n.last) continue;
         switch (d.kind) {
-            case DeclKind::Var: declare_local(e, decl); break;
+            case DeclKind::Var:
+                declare_local(e, decl);
+                flush_temps(e);
+                break;
             case DeclKind::Typedef:
             case DeclKind::UsingDecl:
             case DeclKind::UsingDirective:
@@ -2606,7 +2945,35 @@ void declaration_statement(Emit* e, const Node& n) {
     }
 }
 
+void statement_inner(Emit* e, u32 node);
+
+// A statement: what it declares is destroyed when it is done, and so are the temporaries of
+// an expression or a declaration that is a statement of its own.
 void statement(Emit* e, u32 node) {
+    if (e->why != nullptr || node == 0) return;
+    NodeKind kind = e->s->p->nodes.data[node].kind;
+    u32 alive = e->clean_count;
+    statement_inner(e, node);
+    switch (kind) {
+        case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do: case NodeKind::For:
+            if (!e->terminated) destroy_down_to(e, alive);
+            e->clean_count = alive;
+            break;
+        case NodeKind::Case: case NodeKind::Default: case NodeKind::Return: case NodeKind::Break: case NodeKind::Continue: case NodeKind::None:
+        case NodeKind::Null: case NodeKind::DeclStmt:
+            break;
+        default: flush_temps(e); break;
+    }
+}
+
+// An expression that decides a statement: its temporaries end with it.
+Str full_condition(Emit* e, u32 node) {
+    Str bit = condition(e, node);
+    flush_temps(e);
+    return bit;
+}
+
+void statement_inner(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -2640,7 +3007,7 @@ void statement(Emit* e, u32 node) {
                 fail(e, "a condition that declares a variable");
                 return;
             }
-            Str bit = condition(e, kids[at]);
+            Str bit = full_condition(e, kids[at]);
             if (e->why != nullptr) return;
             bool has_else = (n.reserved & 2) != 0 && count == at + 3;
             u32 yes = e->labels++;
@@ -2670,10 +3037,12 @@ void statement(Emit* e, u32 node) {
             u32 body = e->labels++;
             u32 end = e->labels++;
             begin_block(e, top);
-            Str bit = condition(e, n.first);
+            Str bit = full_condition(e, n.first);
             if (e->why != nullptr) return;
             branch_if(e, bit, body, end);
             begin_block(e, body);
+            e->loop_clean[e->loop_depth] = e->clean_count;
+            e->continue_clean[e->loop_depth] = e->clean_count;
             e->break_to[e->loop_depth] = end;
             e->continue_to[e->loop_depth++] = top;
             statement(e, n.last);
@@ -2695,12 +3064,14 @@ void statement(Emit* e, u32 node) {
             u32 test = e->labels++;
             u32 end = e->labels++;
             begin_block(e, body);
+            e->loop_clean[e->loop_depth] = e->clean_count;
+            e->continue_clean[e->loop_depth] = e->clean_count;
             e->break_to[e->loop_depth] = end;
             e->continue_to[e->loop_depth++] = test;
             statement(e, n.first);
             --e->loop_depth;
             begin_block(e, test);
-            Str bit = condition(e, n.last);
+            Str bit = full_condition(e, n.last);
             if (e->why != nullptr) return;
             branch_if(e, bit, body, end);
             begin_block(e, end);
@@ -2732,11 +3103,13 @@ void statement(Emit* e, u32 node) {
             if (test == NodeKind::None || test == NodeKind::Null) {
                 branch(e, body);
             } else {
-                Str bit = condition(e, kids[1]);
+                Str bit = full_condition(e, kids[1]);
                 if (e->why != nullptr) return;
                 branch_if(e, bit, body, end);
             }
             begin_block(e, body);
+            e->loop_clean[e->loop_depth] = e->clean_count;
+            e->continue_clean[e->loop_depth] = e->clean_count;
             e->break_to[e->loop_depth] = end;
             e->continue_to[e->loop_depth++] = step;
             statement(e, kids[3]);
@@ -2755,6 +3128,7 @@ void statement(Emit* e, u32 node) {
                     return;
                 }
                 Str self = this_pointer(e);
+                leave(e);
                 ensure_block(e);
                 putf(e->out, "  ret ptr %.*s\n", S(self));
                 e->terminated = true;
@@ -2763,6 +3137,11 @@ void statement(Emit* e, u32 node) {
             if (n.first == 0) {
                 if (sc.kind != kVoid) {
                     fail(e, "a return without a value");
+                    return;
+                }
+                leave(e);
+                if (e->is_destructor) {
+                    branch(e, e->epilogue);
                     return;
                 }
                 ensure_block(e);
@@ -2779,6 +3158,7 @@ void statement(Emit* e, u32 node) {
                 }
                 Str bound = reference_to(e, object, canonical_type(s, e->result).a);
                 if (e->why != nullptr) return;
+                leave(e);
                 ensure_block(e);
                 putf(e->out, "  ret ptr %.*s\n", S(bound));
                 e->terminated = true;
@@ -2790,12 +3170,14 @@ void statement(Emit* e, u32 node) {
                 if (pass.how == kPassAddress) {
                     object_into(e, n.first, str_lit("%ret"), e->result & ~kQualMask);
                     if (e->why != nullptr) return;
+                    leave(e);
                     ensure_block(e);
                     put(e->out, str_lit("  ret void\n"));
                 } else if (pass.how == kPassCoerced) {
                     Str slot = temp_slot(e, pass.size, pass.align);
                     object_into(e, n.first, slot, e->result & ~kQualMask);
                     if (e->why != nullptr) return;
+                    leave(e);
                     ensure_block(e);
                     Str bits = temp_name(e);
                     putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(bits), reg_type(pass.scalar), S(slot), pass.align);
@@ -2811,6 +3193,7 @@ void statement(Emit* e, u32 node) {
             if (e->why != nullptr) return;
             if (sc.kind == kVoid) {
                 // "return f();" in a function that returns nothing.
+                leave(e);
                 ensure_block(e);
                 put(e->out, str_lit("  ret void\n"));
                 e->terminated = true;
@@ -2818,6 +3201,7 @@ void statement(Emit* e, u32 node) {
             }
             Val made = convert(e, value, e->result & ~kQualMask, false);
             if (e->why != nullptr) return;
+            leave(e);
             ensure_block(e);
             putf(e->out, "  ret %s %.*s\n", reg_type(sc), S(made.text));
             e->terminated = true;
@@ -2833,6 +3217,8 @@ void statement(Emit* e, u32 node) {
                 fail(e, "continue outside a loop");
                 return;
             }
+            // What was made inside the loop (or the switch) and is still alive ends here.
+            if (!e->terminated) destroy_down_to(e, n.kind == NodeKind::Break ? e->loop_clean[e->loop_depth - 1] : e->continue_clean[e->loop_depth - 1]);
             branch(e, n.kind == NodeKind::Break ? e->break_to[e->loop_depth - 1] : e->continue_to[e->loop_depth - 1]);
             return;
         case NodeKind::Switch: switch_statement(e, n); return;
@@ -2984,6 +3370,9 @@ void switch_statement(Emit* e, const Node& n) {
     put(e->out, Str{list, list_len});
     put(e->out, str_lit("  ]\n"));
     e->terminated = true;
+    flush_temps(e);
+    e->loop_clean[e->loop_depth] = e->clean_count;
+    e->continue_clean[e->loop_depth] = e->loop_depth != 0 ? e->continue_clean[e->loop_depth - 1] : 0;
     e->break_to[e->loop_depth] = end;
     e->continue_to[e->loop_depth] = e->loop_depth != 0 ? e->continue_to[e->loop_depth - 1] : u32{kNoLabel};
     ++e->loop_depth;
@@ -3222,8 +3611,6 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     }
     if (ft.kind != TypeKind::Function) {
         fail(e, "a function with no type");
-    } else if (d.name == kNameDestructor) {
-        fail(e, "a destructor");
     } else if (has_this && e->this_class == 0) {
         fail(e, "a member function of a class that is not known");
     } else if (ft.flags & kTypeVariadic) {
@@ -3301,6 +3688,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             } else {
                 put(e->out, str_lit(" = alloca ptr, align 8\n"));
                 e->indirect[e->indirect_count++] = params[i];
+                // An object passed by value is this function's to destroy.
+                char* incoming = static_cast<char*>(arena_push(e->scratch, 16, 1));
+                int incoming_len = std::snprintf(incoming, 16, "%%a%u", i);
+                push_clean(e, Str{incoming, static_cast<u64>(incoming_len)}, s->type_lists.data[ft.b + i] & ~kQualMask);
             }
         }
         u32 block = 0;
@@ -3308,6 +3699,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             if (p->nodes.data[child].kind != NodeKind::MemInit) block = child;
         }
         e->is_constructor = is_constructor;
+        e->is_destructor = d.name == kNameDestructor;
+        if (e->is_destructor) {
+            e->epilogue = e->labels++;
+            if (plain_layout(s, e->this_class) == nullptr) fail(e, "a destructor of a class that is not plain");
+        }
         if (p->nodes.data[d.init].op != 0) fail(e, "a function-try-block");
         put_local_slots(e, block, 0);
         if (has_this && e->why == nullptr) put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));
@@ -3329,6 +3725,31 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         }
         if (is_constructor) member_initializers(e, fn);
         statement(e, block);
+        if (e->why == nullptr && !e->terminated) leave(e);
+        if (e->is_destructor && e->why == nullptr) {
+            // After the body: the members, then the bases, last made first.
+            begin_block(e, e->epilogue);
+            Str self = this_pointer(e);
+            const RecordLayout layout = *plain_layout(s, e->this_class);
+            for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
+                u32 field = s->field_decls.data[layout.first_field + i];
+                if (p->decls.data[field].kind != DeclKind::Field) continue;
+                QualType field_type = decl_type(s, field, layout.inst);
+                if (!needs_destruction(s, field_type, 0)) continue;
+                destroy_object(e, offset_address(e, self, s->field_offsets.data[layout.first_field + i] / 8), field_type & ~kQualMask, 0);
+            }
+            for (u32 i = layout.base_count; i-- > 0 && e->why == nullptr;) {
+                const BasePlace base = s->bases.data[layout.first_base + i];
+                Why base_why = Why::None;
+                const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+                if (bl != nullptr) destroy_object(e, offset_address(e, self, base.offset), layout_type(s, bl), 0);
+            }
+            if (e->why == nullptr) {
+                ensure_block(e);
+                put(e->out, str_lit("  ret void\n"));
+                e->terminated = true;
+            }
+        }
         if (is_constructor && e->why == nullptr && !e->terminated) {
             Str self = this_pointer(e);
             putf(e->out, "  ret ptr %.*s\n", S(self));

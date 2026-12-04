@@ -261,6 +261,12 @@ Expr body_expr(Typer* t, u32 node);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// The member the Member expression at `node` ("a.m", "p->m") names, and the instance it is in.
+// False if it is not decided.
+bool body_member(Typer* t, u32 node, u32* decl, u32* inst);
+// The declaration of member function `fn` inside its class: itself, or for a definition
+// written outside the class, the declaration there. `fn` for what is not a member.
+u32 member_declaration(Sema* s, u32 fn, u32 inst);
 // The declaration of function `fn` that has its body, if `fn` itself has none: the one of that
 // name in the same scope whose type, read in `inst`, is `fn`'s. `fn` if there is none here.
 u32 definition_of(Sema* s, u32 fn, u32 inst);

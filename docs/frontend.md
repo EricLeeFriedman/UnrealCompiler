@@ -18,7 +18,7 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: the bodies of template instances | done for the functions calls and operators resolve to | clang's dump of the bodies it instantiated |
 | Semantic analysis: constructors | done for the variables a function declares and the objects `T(a)` and `new T(a)` make | the constructor clang's dump names for each |
 | Semantic analysis: conversions, destructors, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
-| Code generation: LLVM IR | begun: functions of numbers and pointers | running each module against clang's own compile of the same source |
+| Code generation: LLVM IR | begun: functions of numbers, pointers and plain classes, member functions | running each module against clang's own compile of the same source |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
 extensions and compatibility (`/std:c++20`, `-fms-compatibility-version=19.50`).
@@ -1125,9 +1125,22 @@ object files can call is always generated; one they cannot (`static` or `inline`
 something generated calls it, as clang does, which is what keeps the thousands of inline
 functions in the compiler's own headers out of every module.
 
-**Not yet.** Classes (members, member functions, constructors, temporaries), templates'
-instances, overloaded operators, wide string literals, range-based `for`, lambdas, static
-locals, default arguments, exceptions, and initializers that are not constants.
+Objects of plain classes: a class with no constructor, destructor, assignment operator or
+virtual function of its own, no member with an initializer, a reference or a bit-field, and
+bases and members that are plain too (`plain_class`). Such an object is so many bytes to
+LLVM, `[size x i8]` with the layout's alignment, and a field is addressed by the offset the
+record layout gives it, through unnamed members and bases. They can be locals, with `{}`,
+`{a, b}` or another object as the initializer, be copied by assignment (`memcpy`), and be
+reached through pointers and references. Member functions of classes that are not templates
+are generated with `this` as their first parameter, `static` ones without; a member named
+alone is `this->m`; a call passes the object's address, moved to the base's part of the
+object when the function is a base's. A member function defined in its class is inline, and
+generated only when called.
+
+**Not yet.** Objects passed or returned by value, constructors and destructors, temporaries,
+virtual calls, overloaded operators, templates' instances, wide string literals, range-based
+`for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
+constants.
 
 ### How it is checked
 
@@ -1142,13 +1155,14 @@ no clang, requires the same text.
 
 | | |
 |---|---:|
-| Cases | 10 |
-| Functions generated in them, all computing what clang's do | 61 |
+| Cases | 12 |
+| Functions generated in them, all computing what clang's do | 84 |
 
-On the 72 quick-benchmark compiles, 90,285 functions of namespaces should be defined (most
-of them the same header functions counted once for each compile that calls them), and 7,659
-are generated: 8%. LLVM accepts all 72 modules (`clang -c` on each). What stops the rest,
-most often first: a mangled name not written yet (operator functions and functions of vector types among them), a parameter
-or result of class type, an overloaded operator, a call of a member function. Member
-functions and the functions of templates' instances, which are most of Unreal's code, are
-not counted yet: they are the next steps. Writing all 72 modules takes 2.4 s after parsing.
+On the 72 quick-benchmark compiles, 99,345 functions of namespaces and of classes that are
+not templates should be defined (most of them the same header functions counted once for
+each compile that calls them), and 16,105 are generated: 16%. LLVM accepts all 72 modules
+(`clang -c` on each). What stops the rest, most often first: a mangled name not written yet
+(operator functions and functions of vector types among them), a parameter or result of
+class type, an overloaded operator, a call of a function in a template's instance, a
+temporary object. The functions of templates' instances, which are much of Unreal's code,
+are not counted yet. Writing all 72 modules takes 2.9 s after parsing.

@@ -17,7 +17,7 @@ The compiler lives here.
   instantiation of class templates, the types of expressions, and overload resolution among functions that are not templates. See [docs/frontend.md](../docs/frontend.md).
 
 - `ir/`: code generation, LLVM IR as text from what semantic analysis typed. So far functions
-  of numbers and pointers. See [docs/frontend.md](../docs/frontend.md).
+  of numbers, pointers and plain classes, and member functions. See [docs/frontend.md](../docs/frontend.md).
 
 Still to come: the rest of the per-TU pipeline (function templates, lambdas and the
 rest of semantic analysis, our IR, then LLVM and later our own optimizer, x64 codegen, COFF and CodeView) and the

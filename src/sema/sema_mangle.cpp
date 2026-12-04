@@ -641,6 +641,14 @@ bool mangle_variable(Mangler* m, u32 var) {
 
 }  // namespace
 
+u32 member_declaration(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Scope& scope = p->scopes.data[p->decls.data[fn].scope];
+    if (scope.kind != ScopeKind::Class || scope.owner == 0) return fn;
+    u32 declared = in_class_declaration(s, fn, scope.owner, inst);
+    return declared != 0 ? declared : fn;
+}
+
 bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];

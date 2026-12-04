@@ -453,6 +453,9 @@ bool sema_mangle_class(Sema* s, QualType record, Arena* out);
 // for its function, or 0. False, with nothing written, for what is not mangled yet: see
 // sema_mangle.cpp.
 bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out);
+// The name of the static local variable `var`, declared in the outermost block of function
+// `fn`: "?v@?1??f@@YAHXZ@4HA". False if it has none here (a type not named yet).
+bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, Arena* out);
 // A line with sema_mangle's name for each function and variable of a namespace or a class that
 // it can name, of each class template's specialization that was instantiated, and of each
 // function template's specialization a call resolved to. For checking against clang's names.

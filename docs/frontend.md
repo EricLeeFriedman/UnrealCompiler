@@ -18,7 +18,7 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: the bodies of template instances | done for the functions calls and operators resolve to | clang's dump of the bodies it instantiated |
 | Semantic analysis: constructors | done for the variables a function declares and the objects `T(a)` and `new T(a)` make | the constructor clang's dump names for each |
 | Semantic analysis: conversions, destructors, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
-| Code generation: LLVM IR | begun: functions of numbers, pointers and plain classes, member functions, constructors, overloaded operators, templates' instances, virtual functions | running each module against clang's own compile of the same source |
+| Code generation: LLVM IR | about half of the benchmark's functions: numbers, pointers, classes with constructors and destructors, member and virtual functions, overloaded operators, templates' instances | running each module against clang's own compile of the same source |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
 extensions and compatibility (`/std:c++20`, `-fms-compatibility-version=19.50`).
@@ -1162,10 +1162,9 @@ object files can call is always generated; one they cannot (`static` or `inline`
 something generated calls it, as clang does, which is what keeps the thousands of inline
 functions in the compiler's own headers out of every module.
 
-Objects of plain classes: a class whose bytes are all there is to an object of it. It has no
-destructor, copy or move constructor or copy assignment of its own (one that is `= default`
-is none), nothing virtual, no member that is a reference or a bit-field, and bases and
-members that are plain too (`plain_class`). It may have other constructors. Such an object is so many bytes to
+Objects of the classes the generator handles (`plain_class`): no virtual base, at most one
+table of virtual functions, no member that is a reference or a bit-field, and bases and
+members that are handled too. Such an object is so many bytes to
 LLVM, `[size x i8]` with the layout's alignment, and a field is addressed by the offset the
 record layout gives it, through unnamed members and bases. They can be locals, with `{}`,
 `{a, b}` or another object as the initializer, be copied by assignment (`memcpy`), and be
@@ -1227,6 +1226,22 @@ array of the functions' addresses under the table's mangled name, and asks for t
 functions. The tables have no run-time type information before them, which is how Unreal is
 compiled (`/GR-`); a compile with it on would need that slot too.
 
+Destructors, and copies of a class's own. A class may have a destructor, a copy or move
+constructor and an assignment operator of its own. `bytes_class` says whether copying an
+object is copying its bytes, and `needs_destruction` whether ending one does anything. An
+object that needs destroying is destroyed where its life ends: a variable at the end of its
+block, and on every other way out of it (the generator keeps the list of what is alive, and
+a `break`, a `continue` or a `return` destroys what it leaves, last made first); a temporary
+at the end of the expression statement, condition or initializer it is made in, unless a
+reference is bound to it, when it lives as long as the reference; a parameter passed by
+value by the function that was called, as the Microsoft convention has it, which is also why
+such an object is always passed by address. A destructor's definition runs its body and
+then destroys the members and the bases, last made first; a `return` in it goes there. A
+copy calls the class's copy constructor, or with none of its own copies base by base and
+member by member; an assignment likewise. Nothing is generated for exceptions: Unreal is
+compiled without them. Not yet: a temporary with a destructor made in a branch of `?:` or
+after `&&` and `||`, arrays of objects with destructors, and virtual destructors.
+
 An operator the program overloads is a call of the function semantic analysis chose for it
 (`operator_call`): the operands are the arguments, and for a member the first is the object it
 is called on. That covers the binary, unary, assignment, increment and subscript operators
@@ -1235,8 +1250,8 @@ operator decided by another operator's function (`a != b` through `operator==`),
 with an operand of class or enum type, since semantic analysis does not look for an
 overloaded comma.
 
-**Not yet.** Classes that are not plain (destructors and copy constructors of their own, and
-so objects of many of Unreal's classes; several tables of virtual functions), wide string
+**Not yet.** Virtual destructors, classes with several tables of virtual functions or with
+virtual bases, members that are references or bit-fields, vector types, wide string
 literals, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
@@ -1259,16 +1274,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 18 |
-| Functions generated in them, all computing what clang's do | 215 |
-| Signatures the same as in clang's IR | 215 |
+| Cases | 19 |
+| Functions generated in them, all computing what clang's do | 239 |
+| Signatures the same as in clang's IR | 239 |
 
-On the 72 quick-benchmark compiles, 106,842 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 111,015 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 49,821 are generated: 47%. LLVM accepts all 72 modules
+each compile that uses them). 57,241 are generated: 52%. LLVM accepts all 72 modules
 (`clang -c` on each). What stops the rest, most often first: a parameter or a result of a
 class that is not plain, a mangled name not written yet (functions of vector types), a call
 semantic analysis did not resolve. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 5.2 s after parsing.
+that was generated. Writing all 72 modules takes 5.7 s after parsing.

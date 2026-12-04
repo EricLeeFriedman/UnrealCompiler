@@ -1514,6 +1514,11 @@ declared type of a variable named alone, the type itself for a value. `TTuple`'s
 is written with one. A member function for lvalues or for rvalues only, "f() &" and "f() &&",
 is named as clang names it (G and H before its qualifiers).
 
+The built-in "a <=> b" of two whole numbers or of two pointers is a `std::strong_ordering`,
+the class the standard library declares (found by its name in namespace std): one signed
+byte, -1, 0 or 1, made where the expression's value is wanted. Of floating numbers it is a
+`std::partial_ordering`, which is not followed yet.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1682,14 +1687,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 73 |
-| Functions generated in them, all computing what clang's do | 940 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 897 |
+| Cases | 74 |
+| Functions generated in them, all computing what clang's do | 948 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 905 |
 
 On the 72 quick-benchmark compiles, 185,928 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 181,861 are generated: 98%. One of the 72 compiles
+each compile that uses them). 181,930 are generated: 98%. One of the 72 compiles
 (`EntryPoints.cpp`) has every one of its functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value

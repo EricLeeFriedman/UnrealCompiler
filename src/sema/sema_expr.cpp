@@ -2189,6 +2189,34 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
         case Tok::PipePipe:
             if (scoped) return unknown();
             return prvalue(type_builtin(s, Builtin::Bool));
+        case Tok::Spaceship: {
+            // "a <=> b" of two whole numbers of one kind of sign, or of two pointers: a
+            // std::strong_ordering, the class the standard library declares. (Of floating
+            // numbers it is a std::partial_ordering, which is not followed.)
+            bool whole = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && builtin_is_integer(ca.builtin) && builtin_is_integer(cb.builtin) &&
+                         ca.builtin != Builtin::Bool && cb.builtin != Builtin::Bool;
+            if (whole) {
+                Builtin common = common_type(promoted(s, a), promoted(s, b));
+                if (common == Builtin::None || is_floating(common)) return unknown();
+            } else if (!(pointer_a && pointer_b)) {
+                return unknown();
+            }
+            const Parser* p = s->p;
+            StrId std_name = {};
+            StrId ordering_name = {};
+            if (!strtab_find(&p->pp->session->idents, str_lit("std"), &std_name) || !strtab_find(&p->pp->session->idents, str_lit("strong_ordering"), &ordering_name)) {
+                return unknown();
+            }
+            u32 global = 1;
+            const u32* space = p->names.find((u64{global} << 32) | std_name.value);
+            u32 ns = space != nullptr ? *space : 0;
+            while (ns != 0 && p->decls.data[ns].kind != DeclKind::Namespace) ns = p->decls.data[ns].prev_named;
+            const u32* found = ns != 0 && p->decls.data[ns].own_scope != 0 ? p->names.find((u64{p->decls.data[ns].own_scope} << 32) | ordering_name.value) : nullptr;
+            u32 cls = found != nullptr ? *found : 0;
+            while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].prev_named;
+            if (cls == 0) return unknown();
+            return prvalue(type_record(s, tag_key(s, cls), 0));
+        }
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: {
             // An enum compared with itself or with a number; pointers; numbers.
             if (enum_a || enum_b) {

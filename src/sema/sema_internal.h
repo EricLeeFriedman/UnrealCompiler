@@ -377,6 +377,7 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
 // one such type to convert to (`explicit_too` counts explicit ones, as a condition does), 0 if
 // they have none, -1 if there are several or it cannot be told.
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out);
+u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 

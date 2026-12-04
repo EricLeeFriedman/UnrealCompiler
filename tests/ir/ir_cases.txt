@@ -1668,6 +1668,81 @@ int run() {
            (text_or_empty(L"abc", 0)[0] == 0 ? 50000 : 0) + (int)floats(2.0) + (flags(true) ? 100000 : 0) + wide_text(0)[1] + narrow_text(0)[2] * 3 + sizes() + by_auto(1) + never_called(6);
 }
 
+==== objects_as_numbers
+struct Half {
+    unsigned short bits;
+    Half(float f) : bits((unsigned short)(f * 100)) {}
+    operator float() const { return bits / 100.0f; }
+};
+struct Handle {
+    int* p;
+    explicit operator bool() const { return p != nullptr; }
+};
+struct Index {
+    int value;
+    operator int() const { return value; }
+};
+struct Wrapped : Index { int extra; };
+struct Ref { int* at; operator int&() const { return *at; } };
+struct Pair {
+    Half x;
+    Half y;
+    float sum() const { return (float)x + (float)y; }
+    float scaled(float k) const { return x * k + y; }
+};
+int take(int n) { return n * 2; }
+int choose(const Handle& h, Index i) {
+    if (h) return i + 1;
+    return !h ? take(i) : -1;
+}
+int run() {
+    Pair p = {Half(1.5f), Half(2.25f)};
+    int one = 1;
+    Handle with = {&one};
+    Handle without = {nullptr};
+    Index i = {20};
+    Wrapped w;
+    w.value = 7;
+    w.extra = 0;
+    int target = 5;
+    Ref r = {&target};
+    int by_ref = r + 1;
+    float f = p.x;
+    int array[4] = {10, 11, 12, 13};
+    return (int)(p.sum() * 100) + (int)(p.scaled(2.0f) * 100) + choose(with, i) + choose(without, i) * 3 + (with && !without ? 1000 : 0) + take(w) + w * 100 +
+           by_ref * 10000 + (int)(f * 10) + array[i - 18] + (i > 19 ? 5 : 0) + (i == 20 ? 7 : 0);
+}
+
+==== default_arguments
+namespace N { constexpr int kStep = 3; int scale(int x, int by = kStep) { return x * by; } }
+int plain(int a, int b = 10, int c = 100) { return a + b + c; }
+struct Point { int x; int y; };
+int with_object(int a, Point p = Point{4, 5}) { return a + p.x * 10 + p.y * 100; }
+template <class T> struct Box {
+    T value;
+    T get(T add = T(2)) const { return value + add; }
+    static int size(int extra = (int)sizeof(T)) { return extra * 2; }
+    template <class U> U as(U scale = U(3)) const { return (U)value * scale; }
+};
+template <class T> T twice(T x, T times = T(2)) { return x * times; }
+struct Counter {
+    int n;
+    void add(int by = 1) { n += by; }
+    int get(bool doubled = false) const { return doubled ? n * 2 : n; }
+    Counter(int start = 5) : n(start) {}
+};
+int run() {
+    Box<int> b = {7};
+    Box<double> d = {1.5};
+    Counter c;
+    c.add();
+    c.add(10);
+    Counter e(100);
+    return plain(1) + plain(1, 2) + plain(1, 2, 3) + N::scale(5) + N::scale(5, 2) + with_object(1) + with_object(2, Point{1, 1}) + b.get() + b.get(10) +
+           (int)(d.get() * 10) + Box<char>::size() + Box<long long>::size() + Box<int>::size(1) + twice(4) + (int)twice(2.5) + twice(3, 3) + c.get() + c.get(true) +
+           e.get() + (int)b.as<long long>() + (int)(d.as<float>() * 10);
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

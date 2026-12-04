@@ -1264,6 +1264,16 @@ Semantic analysis gives the result of a lambda written `-> decltype(auto)` as de
 it: a reference for an lvalue, which is what Unreal's `CHARTEXT` returns a string literal
 as. `(void)x` works x out and makes nothing of it, a lambda that is never called included.
 
+An object where a number or a pointer is wanted (`through_conversion`): its class's
+conversion function is called, the one semantic analysis types the expression by, which is
+there when every conversion function of the class (and its bases) to something that is not a
+class is to one type (`class_scalar_function`). As a condition an `explicit operator bool`
+counts too. A conversion function's own definition returns the type it is named by.
+
+A default argument is an expression of where the function is declared: it is typed there, in
+the function's instance if it is a template's (`body_begin` on the declaration that writes
+it), and generated in the caller.
+
 Not generated yet: a closure given to anything else (a template's parameter most of all,
 which is how `Algo` and the delegates take them), a lambda with an `auto` parameter,
 `[*this]`, and a copy captured of an object that has a constructor or a destructor.
@@ -1407,7 +1417,7 @@ overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
 the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes, range-based
-`for`, closures passed to templates, static locals, default arguments, exceptions, and initializers that are not
+`for`, closures passed to templates, static locals, variable templates, exceptions, and initializers that are not
 constants.
 
 ### How it is checked
@@ -1428,21 +1438,22 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 42 |
-| Functions generated in them, all computing what clang's do | 551 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 524 |
+| Cases | 44 |
+| Functions generated in them, all computing what clang's do | 577 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 550 |
 
-On the 72 quick-benchmark compiles, 138,407 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 144,452 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 129,685 are generated: 94%. LLVM accepts all 72 modules
+each compile that uses them). 134,557 are generated: 93%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
-where only numbers are handled, and default arguments. No module is complete yet:
-the one with the fewest functions missing lacks 20, nearly all of them functions of the
+where only numbers are handled, and Unreal's `ensure`, which names a variable template's
+specialization (1,180 functions). No module is complete yet:
+the one with the fewest functions missing lacks 17, nearly all of them functions of the
 headers every compile includes, so each of those that is generated brings all 72 closer. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 6.7 s after parsing.
+that was generated. Writing all 72 modules takes 7.1 s after parsing.
 (A function declared `static` after an attribute, as the compiler's own headers declare
 theirs, was counted as one other object files could call; without those the count that
 should be defined fell by about 8,700.)

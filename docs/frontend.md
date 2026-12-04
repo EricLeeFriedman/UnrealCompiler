@@ -1433,6 +1433,32 @@ answer (`eval`): `TIsUECoreVariant<T, U>`'s specializations ask `TIsUECoreVarian
 && std::is_same<U, typename T::FReal>::value`, and for a T with no FReal the first is the
 very question being asked.
 
+An argument "pattern..." in a call is an argument for each element of the packs its pattern
+names (`PackUse`, `body_pack_use`): the template parameter packs that have arguments in the
+instance, and the function's own parameter pack. The pattern is typed, and generated, once
+for each element, between `body_pack_begin` and `body_pack_end`, which make the packs' names
+stand for that element; what is kept for a node is kept for each element apart
+(`Typer::pack_at` is part of `node_key`). A function parameter pack is, in an instance, as
+many parameters as the function's type there has beyond its other parameters
+(`param_pack_range`), each with a slot of its own; its name inside a pattern is the parameter
+the element is. `sizeof...(args)` is that count. Followed: one function parameter pack, in
+the arguments of a call. Not yet: a pack in a list of initializers or in a constructor's
+arguments, and fold expressions over values that are not constants.
+
+A call of a function that takes any number of arguments and returns an object is written
+with the function's whole type, where the object is to be made included
+(`FString::PrintfImpl`).
+
+`__builtin_FILE()` and `__builtin_LINE()` are the file's name and the line where the call
+is written. In what a macro expands to, that is where the macro is used: taken from the
+nearest token before the call that the file itself spells, so in a use over several lines it
+may be a later line of the use than the one clang gives, which is the first. Unreal's
+`ensureMsgf` records them. `__builtin_assume(x)` is nothing.
+
+A lambda's static local variable is the module's own (one for each object file, where the
+language has one for the program). A cast of an object to a number or a pointer calls its
+conversion function, an explicit one too.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1580,8 +1606,8 @@ overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
 the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes,
-closures passed to templates, parameter packs in function bodies, exceptions, and initializers
-that are not constants.
+closures passed to templates, functions defined to take any number of arguments, exceptions,
+and initializers that are not constants.
 
 ### How it is checked
 
@@ -1601,14 +1627,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 60 |
-| Functions generated in them, all computing what clang's do | 804 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 776 |
+| Cases | 63 |
+| Functions generated in them, all computing what clang's do | 836 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 806 |
 
-On the 72 quick-benchmark compiles, 175,677 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 176,133 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 169,647 are generated: 97%. LLVM accepts all 72 modules
+each compile that uses them). 170,777 are generated: 97%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

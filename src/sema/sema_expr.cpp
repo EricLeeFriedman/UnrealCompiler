@@ -23,7 +23,11 @@ namespace {
 Expr unknown() { return Expr{}; }
 
 // What an expression or a call is remembered by: its Node, and the instance its body is typed in.
-u64 node_key(const Typer* t, u32 node) { return (u64{t->body_inst} << 32) | node; }
+u64 node_key(const Typer* t, u32 node) {
+    u64 key = (u64{t->body_inst} << 32) | node;
+    // (Inside "pattern...", each element's typing of a node is kept apart.)
+    return t->pack_at == 0 ? key : hash_u64(key) ^ (u64{t->pack_at} * 0x9E3779B97F4A7C15ull);
+}
 
 // Notes that a Call (by its node_key) means function `fn` in `inst`. If that is a function in
 // a template's instance and its body is here, the body is wanted in that instance.
@@ -1014,6 +1018,95 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth) {
 }
 
 // What a declaration is as an expression.
+}  // namespace
+
+bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32* types) {
+    const Parser* p = s->p;
+    const Decl& pd = p->decls.data[param];
+    u32 fn = p->scopes.data[pd.scope].kind == ScopeKind::Function ? p->scopes.data[pd.scope].owner : 0;
+    if (fn == 0 || inst == 0) return false;
+    QualType type = expr_decl_type(s, fn, inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function) return false;
+    u32 fixed = 0;
+    u32 before = 0;
+    bool seen = false;
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& other = p->decls.data[c];
+        if (other.kind != DeclKind::Param || other.scope != pd.scope) continue;
+        if (c == param) {
+            seen = true;
+        } else if (other.flags & kDeclPack) {
+            return false;  // (two packs: which parameters are whose is not worked out)
+        } else {
+            ++fixed;
+            if (!seen) ++before;
+        }
+    }
+    if (!seen || ft.c < fixed) return false;
+    *first = before;
+    *count = ft.c - fixed;
+    *types = ft.b;
+    return true;
+}
+
+// The first token of the expression at `node`: the least of its nodes' tokens.
+static u32 first_token(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 64) return ~0u;
+    const Node& n = p->nodes.data[node];
+    u32 least = n.tok;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        u32 of_child = first_token(p, child, depth + 1);
+        if (of_child < least) least = of_child;
+    }
+    return least;
+}
+
+bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[pack_node];
+    *out = {};
+    if (n.kind != NodeKind::Pack || n.first == 0) return false;
+    u32 first = first_token(p, n.first, 0);
+    u32 end = n.tok;
+    if (first >= end) return false;
+    for (u32 tok = first; tok < end; ++tok) {
+        const PpToken& word = tok_at(s, tok);
+        if (word.kind != Tok::Identifier || word.reserved != 0) continue;
+        u32 decl = p->tok_ref.data[tok];
+        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
+        if (out->param != 0 && out->param != decl) return false;
+        out->param = decl;
+    }
+    bool named = find_packs(s, first, end, t->env, out->packs, 8, &out->found, &out->count);
+    if (!named && out->found != 0) return false;  // a pack with no argument here
+    if (out->param != 0) {
+        u32 at = 0;
+        u32 count = 0;
+        u32 types = 0;
+        if (!param_pack_range(s, out->param, t->body_inst, &at, &count, &types)) return false;
+        if (out->found != 0 && count != out->count) return false;
+        out->count = count;
+    }
+    return out->param != 0 || out->found != 0;
+}
+
+u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
+    u32 before = t->pack_at;
+    pack_begin(t->s, use.packs, use.found, t->env, index);
+    t->pack_at = index + 1;
+    return before;
+}
+
+void body_pack_end(Typer* t, const PackUse& use, u32 before) {
+    pack_end(t->s, use.found);
+    t->pack_at = before;
+}
+
+namespace {
+
 Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -1033,7 +1126,18 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 }
                 return captured(t, decl, of_declared(s, type, true), 0);
             }
-            case DeclKind::Param: return captured(t, decl, of_declared(s, expr_decl_type(s, decl, inst), true), 0);
+            case DeclKind::Param: {
+                if (d.flags & kDeclPack) {
+                    // A function parameter pack, named inside "pattern...": the parameter that
+                    // the element being typed is.
+                    u32 first = 0;
+                    u32 count = 0;
+                    u32 types = 0;
+                    if (t->pack_at == 0 || !param_pack_range(s, decl, inst, &first, &count, &types) || t->pack_at > count) return unknown();
+                    return captured(t, decl, of_declared(s, s->type_lists.data[types + first + t->pack_at - 1], true), 0);
+                }
+                return captured(t, decl, of_declared(s, expr_decl_type(s, decl, inst), true), 0);
+            }
             case DeclKind::Field: {
                 // An implicit "this->": only in a member function of the field's class or of a
                 // class derived from it.
@@ -1497,6 +1601,7 @@ Expr builtin_call(Sema* s, u32 tok) {
     static const Known known[] = {
         {"__debugbreak", Builtin::Void},          {"__builtin_trap", Builtin::Void},
         {"__builtin_unreachable", Builtin::Void}, {"__builtin_expect", Builtin::Long},
+        {"__builtin_assume", Builtin::Void},
         {"__builtin_rotateleft32", Builtin::UInt}, {"__builtin_rotateright32", Builtin::UInt},
         {"__builtin_rotateleft64", Builtin::ULongLong}, {"__builtin_rotateright64", Builtin::ULongLong},
         {"__builtin_popcount", Builtin::Int},     {"__builtin_popcountll", Builtin::Int},
@@ -1515,6 +1620,11 @@ Expr builtin_call(Sema* s, u32 tok) {
     for (const Known& k : known) {
         if (text.len == std::strlen(k.name) && std::memcmp(text.data, k.name, text.len) == 0) return prvalue(type_builtin(s, k.result));
     }
+    // Where the call is written: the file's name, and the line.
+    if (str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FUNCTION"))) {
+        return prvalue(type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst));
+    }
+    if (str_eq(text, str_lit("__builtin_LINE")) || str_eq(text, str_lit("__builtin_COLUMN"))) return prvalue(type_builtin(s, Builtin::UInt));
     // "_InterlockedExchange(p, v)" and its kind, on a long, or on what the name ends with: 8,
     // 16 or 64 bits, or a pointer. Each gives a value of that type.
     if (text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) {
@@ -1672,14 +1782,41 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     const Parser* p = s->p;
     if (n.first == 0) return unknown();
     const Node callee = p->nodes.data[n.first];
+    // The arguments: "pattern..." is one for each element of the packs its pattern names.
+    struct Written {
+        u32 node;
+        u32 use;      // + 1: which of `uses` it is an element of; 0 if it is written alone
+        u32 element;
+    };
+    Written written_args[kMaxCallArgs] = {};
+    PackUse uses[4] = {};
+    u32 use_count = 0;
     u32 argc = 0;
     for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
-        if (p->nodes.data[arg].kind == NodeKind::Pack) return unknown();
+        if (p->nodes.data[arg].kind == NodeKind::Pack) {
+            if (use_count == 4 || !body_pack_use(t, arg, &uses[use_count])) return unknown();
+            ++use_count;
+            for (u32 i = 0; i < uses[use_count - 1].count; ++i) {
+                if (argc < kMaxCallArgs) written_args[argc] = Written{p->nodes.data[arg].first, use_count, i};
+                ++argc;
+            }
+            continue;
+        }
         // In a template, a call with an argument that depends on a parameter is not decided
         // until the template is instantiated, and such an argument has no type here.
         if (t->in_template && type_expr(t, arg, depth + 1).type == 0) return unknown();
+        if (argc < kMaxCallArgs) written_args[argc] = Written{arg, 0, 0};
         ++argc;
     }
+    u32 listed = argc < kMaxCallArgs ? argc : u32{kMaxCallArgs};
+    auto arg_type = [&](u32 i) -> Expr {
+        const Written& w = written_args[i];
+        if (w.use == 0) return type_expr(t, w.node, depth + 1);
+        u32 before = body_pack_begin(t, uses[w.use - 1], w.element);
+        Expr typed = type_expr(t, w.node, depth + 1);
+        body_pack_end(t, uses[w.use - 1], before);
+        return typed;
+    };
     u32 found = 0;
     u32 inst = 0;
     u32 object_quals = 0;
@@ -1765,10 +1902,9 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > kMaxCallArgs) return unknown();
             Expr adl_args[kMaxCallArgs] = {};
             u32 adl_at = 0;
-            for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
-                adl_args[adl_at] = type_expr(t, arg, depth + 1);
+            for (; adl_at < listed; ++adl_at) {
+                adl_args[adl_at] = arg_type(adl_at);
                 if (adl_args[adl_at].type == 0) return unknown();
-                ++adl_at;
             }
             s->lookup_before = target->tok;
             s->lookup_adl_all = t->body_inst != 0 || t->judging;
@@ -1799,8 +1935,8 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             // An unqualified call of a function that is not a member: which functions are
             // meant depends on the arguments' types too, whose namespaces are looked in.
             with_adl = true;
-            for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
-                if (type_expr(t, arg, depth + 1).type == 0) return unknown();
+            for (u32 i = 0; i < listed; ++i) {
+                if (arg_type(i).type == 0) return unknown();
             }
         }
     } else if (target->kind == NodeKind::Member) {
@@ -1833,8 +1969,8 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     // none of the declarations is a friend's, which lookup should not have found.
     bool by_count_ok = written_less == 0 && p->decls.data[found].kind != DeclKind::UsingDecl;
     if (with_adl && by_count_ok) {
-        for (u32 arg = callee.next; arg != 0 && by_count_ok; arg = p->nodes.data[arg].next) {
-            Type c = canonical_type(s, type_expr(t, arg, depth + 1).type);
+        for (u32 i = 0; i < listed && by_count_ok; ++i) {
+            Type c = canonical_type(s, arg_type(i).type);
             while (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array) c = canonical_type(s, c.a);
             by_count_ok = c.kind == TypeKind::Builtin;
         }
@@ -1858,10 +1994,9 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     Expr args[kMaxCallArgs] = {};
     if (argc > kMaxCallArgs) return by_count;
     u32 at = 0;
-    for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
-        args[at] = type_expr(t, arg, depth + 1);
+    for (; at < listed; ++at) {
+        args[at] = arg_type(at);
         if (args[at].type == 0) return by_count;
-        ++at;
     }
     OverloadResult r = {};
     if (written_less != 0) {

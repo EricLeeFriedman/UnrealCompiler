@@ -250,6 +250,7 @@ struct Typer {
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
     bool this_known;    // the class is not a template: "this" has a type that can be written
     QualType this_type; // in an instance: the class "this" points to; 0 where it is tag_key(cls)
+    u32 pack_at;        // inside "pattern...": which element is being typed, + 1; 0 outside one
     u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
                         // operator_expr decides is kept under it. 0 where nothing is kept
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
@@ -270,6 +271,26 @@ void body_begin_variable(Sema* s, Typer* t, u32 variable);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+// An argument "pattern...": the packs its pattern names and how many elements they have. The
+// pattern is typed, and generated, once for each element, between body_pack_begin and
+// body_pack_end, which make the packs' names stand for that element.
+struct PackUse {
+    u32 packs[8];  // the template parameter packs
+    u32 found;
+    u32 count;     // the elements
+    u32 param;     // the function parameter pack named, or 0
+};
+UC_ASSERT_PLAIN_DATA(PackUse);
+// False if the node is not such an argument, or its packs have no arguments here.
+bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// Returns what body_pack_end is to be given back.
+u32 body_pack_begin(Typer* t, const PackUse& use, u32 index);
+void body_pack_end(Typer* t, const PackUse& use, u32 before);
+// Function parameter pack `param` in the function's instance `inst`: how many parameters it is
+// (*count), which of the function's parameters its first is (*first), and where the function
+// type's parameter types are in Sema::type_lists (*types). False if that is not known.
+bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32* types);
+
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;
 //   for (; it != end; ++it) { T x = *it; body }

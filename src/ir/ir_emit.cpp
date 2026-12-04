@@ -228,6 +228,10 @@ struct Emit {
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
     const ClosureCall* closure;  // set for one call: it is of a closure, not of a declared function
     u32 guards;                  // how many static locals of the function are made the first time through
+    u32 pack_param;              // the function's parameter pack, if it has one: its declaration,
+    u32 pack_first_slot;         //   the number its first element's slot goes by ("%v<n>": past every declaration's),
+    u32 pack_count;              //   how many parameters it is in this instance,
+    u32 pack_type_at;            //   and where their types are in Sema::type_lists
     QualType call_type;          // set for one call that no expression stands for: what the call gives,
     const Val* call_given;       //   and its operands, worked out already: the object first if the function
     u32 call_given_count;        //   is a member that takes one, then the arguments
@@ -1864,10 +1868,6 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
         fail(e, "a local variable that is thread_local or extern");
         return Str{};
     }
-    if (e->typer.lambda_count != 0) {
-        fail(e, "a static variable of a lambda");
-        return Str{};
-    }
     QualType type = declared_type(e, decl);
     if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) {
         fail(e, "a static local variable of this type");
@@ -1931,7 +1931,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
     // Its name, and how other object files see it.
     bool comdat = false;
     const char* function_linkage = linkage_of(s, e->fn, e->inst, true, &comdat);
-    bool shared = function_linkage[0] == 'l';  // linkonce_odr: the function may be in other object files
+    // linkonce_odr: the function may be in other object files. (A lambda's function is this
+    // module's own, and so is its static variable: one for each object file, where the
+    // language has one for the program. Unreal's ensure keeps "have I reported this" there.)
+    bool shared = function_linkage[0] == 'l' && e->typer.lambda_count == 0;
     u64 name_at = arena_pos(e->scratch);
     put(e->scratch, str_lit("@\""));
     if (shared) {
@@ -2069,6 +2072,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         return made;
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return fail(e, "a name that is not a variable");
+    if (d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
+        // A parameter pack, named inside "pattern...": the parameter the element being
+        // generated is.
+        u32 at = e->typer.pack_at;
+        if (decl != e->pack_param || at == 0 || at > e->pack_count) return fail(e, "a parameter pack named where its elements are not gone through");
+        return local_value(e, e->pack_first_slot + at - 1, s->type_lists.data[e->pack_type_at + at - 1]);
+    }
     QualType declared = declared_type(e, decl);
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a variable with no type");
     Val v = {};
@@ -2835,7 +2845,27 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     // An argument left out is its parameter's default, written where the function is declared.
     u32 all_args[kMaxCallArgs] = {};
     u32 all_count = 0;
-    for (u32 at = 0; at < arg_count && all_count < kMaxCallArgs; ++at) all_args[all_count++] = arg_nodes[at];
+    // ("pattern..." is an argument for each element of the packs it names.)
+    u32 all_element[kMaxCallArgs] = {};  // + 1, for an argument that is an element
+    u8 all_use[kMaxCallArgs] = {};       // + 1: which of `uses` it is of
+    PackUse uses[4] = {};
+    u32 use_count = 0;
+    for (u32 at = 0; at < arg_count && all_count < kMaxCallArgs; ++at) {
+        u32 written = arg_nodes[at];
+        if (p->nodes.data[written].kind != NodeKind::Pack) {
+            all_args[all_count++] = written;
+            continue;
+        }
+        if (use_count == 4 || !body_pack_use(&e->typer, written, &uses[use_count])) return fail(e, "an argument that is a pack whose elements are not known");
+        ++use_count;
+        for (u32 k = 0; k < uses[use_count - 1].count && all_count < kMaxCallArgs; ++k) {
+            all_args[all_count] = p->nodes.data[written].first;
+            all_use[all_count] = static_cast<u8>(use_count);
+            all_element[all_count] = k + 1;
+            ++all_count;
+        }
+    }
+    u32 written_count = all_count;
     if (given != nullptr) all_count = given_count < kMaxCallArgs ? given_count : u32{kMaxCallArgs};  // (no nodes: the values are at hand)
     u32 default_owner = 0;  // the declaration the defaults are written in: they are typed there
     if (leading.len != 0) {
@@ -2848,7 +2878,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         args[0].scalar = Scalar{kInt, 64, false};
         argc = 1;
     }
-    if (!extra_zero && all_count == arg_count && all_count < ft.c && closure == nullptr && leading.len == 0 && given == nullptr) {
+    if (!extra_zero && (all_count == arg_count || use_count != 0) && all_count < ft.c && closure == nullptr && leading.len == 0 && given == nullptr) {
         u32 declarations[3] = {callee, member_declaration(s, callee, callee_inst), definition_of(s, callee, callee_inst)};
         for (u32 at = all_count; at < ft.c && at < kMaxCallArgs; ++at) {
             u32 found = 0;
@@ -2871,7 +2901,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
         // (A default is an expression of where the function is declared, in the function's
         // instance: typed there, generated here.)
-        if (at == arg_count && default_owner != 0) body_begin(s, &e->typer, default_owner, callee_inst);
+        if (at == written_count && default_owner != 0) body_begin(s, &e->typer, default_owner, callee_inst);
+        bool is_element = given == nullptr && all_use[at] != 0;
+        u32 pack_before = is_element ? body_pack_begin(&e->typer, uses[all_use[at] - 1], all_element[at] - 1) : 0;
         if (argc < ft.c) {
             QualType param = s->type_lists.data[ft.b + argc];
             Passing pass = param_passing(s, param);
@@ -2934,6 +2966,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             v.scalar = sc;
             args[argc] = v;
         }
+        if (is_element) body_pack_end(&e->typer, uses[all_use[at] - 1], pack_before);
         if (e->why != nullptr) return Val{};
         ++argc;
     }
@@ -2997,15 +3030,24 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         put(e->out, str_from_cstr(result.how == kPassCoerced ? reg_type(result.scalar) : "void"));
     }
     if (ft.flags & kTypeVariadic) {
-        // A function that takes any number is called by its whole type.
-        if (result.how == kPassAddress) return fail(e, "a function that takes any number of arguments and returns an object");
+        // A function that takes any number is called by its whole type: the object it is
+        // called on, where the object it returns is to be made, then its parameters.
         put(e->out, str_lit(" ("));
-        if (has_object) put(e->out, ft.c != 0 ? str_lit("ptr, ") : str_lit("ptr"));
+        bool any = false;
+        if (has_object) {
+            put(e->out, str_lit("ptr"));
+            any = true;
+        }
+        if (result.how == kPassAddress) {
+            put(e->out, any ? str_lit(", ptr") : str_lit("ptr"));
+            any = true;
+        }
         for (u32 i = 0; i < ft.c; ++i) {
-            if (i != 0) put(e->out, str_lit(", "));
+            if (any) put(e->out, str_lit(", "));
+            any = true;
             put(e->out, str_from_cstr(passed[i].how == kPassAddress ? "ptr" : reg_type(passed[i].scalar)));
         }
-        put(e->out, ft.c != 0 || has_object ? str_lit(", ...)") : str_lit("...)"));
+        put(e->out, any ? str_lit(", ...)") : str_lit("...)"));
     }
     if (is_virtual) {
         putf(e->out, " %.*s(", S(through));
@@ -3569,6 +3611,32 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     }
     if (str_eq(name, str_lit("__builtin_is_constant_evaluated")) && argc == 0) {
         v.text = str_lit("false");  // nothing generated runs at compile time
+        return v;
+    }
+    bool wants_file = str_eq(name, str_lit("__builtin_FILE"));
+    if ((wants_file || str_eq(name, str_lit("__builtin_LINE"))) && argc == 0) {
+        // Where the call is written. In what a macro expands to, that is where the macro is
+        // used: taken from the nearest token before it that the file itself spells, which is
+        // on the line the use starts on or, in a use over several lines, one of its lines.
+        u32 at = p->nodes.data[n.first].tok;
+        for (u32 steps = 0; at > 0 && steps < 65536 && !(p->toks.data[at].flags & kPpFileLoc); ++steps) --at;
+        Str file = {};
+        u32 line = 0;
+        if (!pp_presumed(p->pp, p->toks.data[at].loc, &file, &line)) return fail(e, "the place of a call that is not known");
+        if (!wants_file) return constant(e, type, line);
+        u64 start = arena_pos(e->scratch);
+        char* bytes = static_cast<char*>(arena_push(e->scratch, file.len + 1, 1));
+        std::memcpy(bytes, file.data, file.len);
+        bytes[file.len] = 0;
+        u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(e->scratch->base) + start, file.len + 1});
+        e->m->string_units.push(1);
+        char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
+        int len = std::snprintf(text, 24, "@.str.%u", index);
+        v.text = Str{text, static_cast<u64>(len)};
+        return v;
+    }
+    if (str_eq(name, str_lit("__builtin_assume")) && argc == 1) {
+        // What the program promises is true: nothing is made of it, and it is not evaluated.
         return v;
     }
     if ((str_eq(name, str_lit("__builtin_unreachable")) || str_eq(name, str_lit("__builtin_trap")) || str_eq(name, str_lit("__debugbreak"))) && argc == 0) {
@@ -4524,7 +4592,14 @@ Val cast_expr(Emit* e, u32 node) {
         v.scalar = scalar_of(s, typed.type);
         return v;
     }
-    Val operand = rvalue(e, n.last);
+    Val operand = expr(e, n.last);
+    if (e->why != nullptr) return Val{};
+    if (operand.is_lvalue && operand.scalar.kind == kNone && canonical_type(s, operand.type).kind == TypeKind::Record) {
+        // An object cast to a number or a pointer: its conversion function, an explicit one too.
+        operand = through_conversion(e, operand, true);
+    } else if (operand.is_lvalue) {
+        operand = load(e, operand);
+    }
     if (e->why != nullptr) return Val{};
     return convert(e, operand, typed.type, true);
 }
@@ -4603,6 +4678,11 @@ Val expr(Emit* e, u32 node) {
             if (typed.type == 0) return fail(e, "a literal with no type");
             if (scalar_of(s, typed.type).kind == kFloat) return float_literal(e, n.tok, typed.type);
             return constant_expr(e, node, typed.type);
+        }
+        case NodeKind::SizeofPack: {
+            Expr counted = body_expr(&e->typer, node);
+            if (counted.type == 0) return fail(e, "a constant with no type");
+            return constant_expr(e, node, counted.type);
         }
         case NodeKind::Sizeof: {
             Expr typed = body_expr(&e->typer, node);
@@ -6582,6 +6662,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     e->fn = fn;
     e->inst = inst;
     e->fn_start = start;
+    pack_end(s, s->pack_subs.count);  // (a function given up inside "pattern..." leaves its element in place)
     body_begin(s, &e->typer, fn, inst);
     const Decl& d = p->decls.data[fn];
     QualType type = decl_type(s, fn, inst);
@@ -6637,6 +6718,23 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         for (u32 child = d.first_child; child != 0 && e->why == nullptr; child = p->decls.data[child].next) {
             const Decl& pd = p->decls.data[child];
             if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != fn) continue;
+            if (pd.flags & kDeclPack) {
+                // A parameter pack: in this instance, as many parameters as it has elements,
+                // each with a slot of its own.
+                u32 first = 0;
+                u32 elements = 0;
+                u32 types = 0;
+                if (e->pack_param != 0 || !param_pack_range(s, child, inst, &first, &elements, &types) || first != count || count + elements > kMaxCallArgs) {
+                    fail(e, "a function whose parameters are not all declared");
+                    break;
+                }
+                e->pack_param = child;
+                e->pack_first_slot = p->decls.count + 1;
+                e->pack_count = elements;
+                e->pack_type_at = types + first;
+                for (u32 k = 0; k < elements; ++k) params[count++] = e->pack_first_slot + k;
+                continue;
+            }
             if (count == kMaxCallArgs) {
                 fail(e, "a function with this many parameters");
                 break;

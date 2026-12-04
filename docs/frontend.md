@@ -598,6 +598,15 @@ template's value parameter is the value it stands for. Typing one body asks for 
 own calls resolve to, so the list grows until nothing new is asked for. One body is kept for
 each list of arguments, though deduction makes a new instance at each call.
 
+The branch of an `if constexpr` that an instance does not take is not typed, so the calls in
+it ask for no bodies: `if constexpr (is_signed_v<T>) ... else ...` in an instance for `int`
+makes nothing that only its `else` names. The condition is evaluated with the instance's
+arguments; where it has no value here (inside a generic lambda, or a condition the evaluator
+cannot follow) both branches are typed as before. clang's tree has an empty block where the
+branch was, and `sema_dump --types` writes `Compound` there too, so the bodies still pair. A
+lambda's return type, which is that of its first `return`, is likewise not taken from a
+branch that is discarded, in an instance or not.
+
 Expression types are remembered by node for a body as written, and by node and instance for an
 instantiated one.
 
@@ -815,10 +824,10 @@ written: every lambda is spelled alike).
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 2,419 |
-| Expressions in those: the same as clang's | 10,702 of 10,813 |
+| Ours too | 2,524 |
+| Expressions in those: the same as clang's | 11,091 of 11,199 |
 | Different | 0 |
-| Calls in those: the same function | 4,978 of 5,600 |
+| Calls in those: the same function | 5,143 of 5,768 |
 | Different | 0 |
 | Variables and objects made in those: the same constructor | 1,453 of 1,467 |
 | Different | 0 |
@@ -980,13 +989,13 @@ says `virtual`, `override` or `final`; one that overrides without saying so is n
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
 name ours writes must be one of clang's. 9 cases, 218 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
-`<functional>`, `<chrono>`) and a function that uses them, 7,727 of the 7,796 names ours
+`<functional>`, `<chrono>`) and a function that uses them, 7,749 of the 7,808 names ours
 writes are clang's (a destructor compared as the tool compares it), 374 of them function
-templates' specializations. The other 69 are of specializations clang's tree does not have:
-33 function templates' and 36 members of class templates'. One cause is known: ours types
-both branches of an `if constexpr` in an instance, and so reaches calls clang never resolves
-(`_UIntegral_to_buff<char, int>` from the branch of `_Integral_to_string<char, int>` that is
-for unsigned types). The 69 were not each traced to a cause.
+templates' specializations. The other 59 are of specializations clang's tree does not have:
+21 function templates' and 38 members of class templates'. They were 69 while both branches
+of an `if constexpr` were typed in an instance (`_UIntegral_to_buff<char, int>` came from the
+branch of `_Integral_to_string<char, int>` that is for unsigned types). The 59 were not each
+traced to a cause.
 
 Typing `<chrono>` used not to end. `_Is_valid_type<_Ty>` calls itself with arguments that are
 written, `_Is_valid_type<month>`, and a written argument is a new type each time it is read,

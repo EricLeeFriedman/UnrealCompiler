@@ -800,3 +800,18 @@ template <class T> struct TDelegate { template <class... A> T Execute(A... a) co
 void callables(TFunctionRef<Str(double)> convert, TFunctionRef<void()> none, TFunctionRef<int(int, const Str&)> two, Multi m, TDelegate<int> d, Str s) {
     *convert(1.5); none(); -two(1, s); -m(1); -m(2.5); -m(1, 2); -d(1, 2); convert(2).n;
 }
+
+==== if_constexpr_in_an_instance
+template <class T> int g(T) { return 1; }
+template <class T> int h(T) { return 2; }
+template <class T> int f(T x) {
+    if constexpr (sizeof(T) == 4) { return g(x); } else { return h(x); }
+    if constexpr (sizeof(T) == 1) return g(&x);
+    if constexpr (sizeof(T) == 1) return g(1.0f); else if constexpr (sizeof(T) == 4) return h(2.0); else return 5;
+}
+int use() { return f(1) + f('c'); }
+void lambdas() {
+    auto a = [] { if constexpr (sizeof(int) == 4) return 1; else return 2.0; };
+    auto b = [] { if constexpr (sizeof(int) == 1) return 1; else return 2.0; };
+    -a(); -b();
+}

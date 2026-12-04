@@ -255,6 +255,9 @@ struct Typer {
 UC_ASSERT_PLAIN_DATA(Typer);
 
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.
+// Whether the variable `var`, or a declaration of it before this one, is declared extern:
+// "extern const int n; const int n = 3;" is a name other object files use.
+bool variable_is_extern(Sema* s, u32 var);
 void body_begin(Sema* s, Typer* t, u32 function, u32 inst);
 // Starts on the initializer of `variable`, one of a namespace: its expressions are typed
 // where it is declared. (body_begin has been called before, for some function.)

@@ -1578,6 +1578,17 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
 
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
 
+// Whether `decl` is declared "__declspec(dllimport)": what it names is in another module's DLL.
+bool is_imported(Sema* s, u32 decl) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        const PpToken& word = tok_at(s, tok);
+        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("dllimport"))) return true;
+    }
+    return false;
+}
+
 // What declaration `decl`, named by the expression at `node`, means as an operand.
 Val declared_expr(Emit* e, u32 node, u32 decl) {
     Sema* s = e->s;
@@ -1615,25 +1626,38 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             return fail(e, "a static member");
         }
         if (is_reference(s, declared)) return fail(e, "a reference that is a variable of a namespace");
-        // A const variable of a namespace has no name others can use: its value is used.
-        if (qt_quals(canonical(s, declared)) & kQualConst) {
+        // A const variable of a namespace has no name others can use, unless it is declared
+        // extern: its value is used.
+        if ((qt_quals(canonical(s, declared)) & kQualConst) && !variable_is_extern(s, decl)) {
             Value value = {};
             Why why = Why::None;
-            if (eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
-            // A value semantic analysis does not work out (a vector, as the constants of
-            // Unreal's math are): what a constexpr variable's initializer computes is computed
-            // here, typed where the variable is declared. LLVM folds it.
             Scalar sc = scalar_of(s, declared);
+            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            // A value semantic analysis does not work out (a vector or an object, as the
+            // constants of Unreal's math are): what a constexpr variable's initializer
+            // computes is computed here, typed where the variable is declared. LLVM folds it.
             NodeKind init_kind = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
             bool plain_init = d.init != 0 && init_kind != NodeKind::ParenInit && init_kind != NodeKind::InitList;
-            if (!plain_init || (sc.kind != kVector && sc.kind != kInt && sc.kind != kFloat && sc.kind != kBool) || !has_specifier(s, decl, Kw::constexpr_) ||
+            const RecordLayout* layout = sc.kind == kNone ? plain_layout(s, declared) : nullptr;
+            bool number = sc.kind == kVector || sc.kind == kInt || sc.kind == kFloat || sc.kind == kBool;
+            if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !has_specifier(s, decl, Kw::constexpr_) ||
                 p->scopes.data[d.scope].kind != ScopeKind::Namespace || decl_is_dependent(s, decl) || e->initializers >= 4) {
                 return fail(e, "an expression that should be a constant and has no value here");
             }
             Typer around = e->typer;
             body_begin_variable(s, &e->typer, decl);
             ++e->initializers;
-            Val made = convert(e, rvalue(e, d.init), declared & ~kQualMask, false);
+            Val made = {};
+            if (number) {
+                made = convert(e, rvalue(e, d.init), declared & ~kQualMask, false);
+            } else {
+                // An object: made in a temporary slot, as "T(init)" would be.
+                made.text = temp_slot(e, layout->size, layout->align);
+                made.type = declared;
+                made.is_lvalue = true;
+                push_temp(e, made.text, declared & ~kQualMask);
+                construct_into(e, declared & ~kQualMask, d.init, !plain_init, made.text);
+            }
             --e->initializers;
             e->typer = around;
             return made;
@@ -3031,6 +3055,12 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         u32 init = fd.init;
         const Node& in = p->nodes.data[init];
         Val value = {};
+        Scalar sc = scalar_of(s, field_type);
+        if (sc.kind == kVector && in.kind == NodeKind::InitList && in.first != in.last) {
+            // A vector from its elements.
+            store(e, vector_from_list(e, field_type, init), address);
+            return;
+        }
         if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
             if (in.first != in.last) {
                 fail(e, "a member with more than one initializer");
@@ -3038,7 +3068,6 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
             }
             init = in.first;
         }
-        Scalar sc = scalar_of(s, field_type);
         if (sc.kind == kNone || sc.kind == kVoid || is_reference(s, field_type)) {
             fail(e, "a member of this type with an initializer");
             return;
@@ -4328,6 +4357,11 @@ void member_initializers(Emit* e, u32 fn) {
             return;
         }
         u32 value_node = init;
+        if (sc.kind == kVector && in.first != in.last && (in.kind == NodeKind::InitList || in.kind == NodeKind::MemInit)) {
+            // A vector from its elements, "m{a, b, c, d}".
+            store(e, vector_from_list(e, field_type, init), address);
+            continue;
+        }
         if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) {
             if (in.first != in.last) {
                 fail(e, "a member with more than one initializer");
@@ -4948,7 +4982,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         }
         // A variable defined elsewhere: its type here only says how it is aligned, and one
         // that is not plain bytes (an object with a constructor) is named as a byte.
-        putf(out, "@\"%.*s\" = external dso_local global ", S(used.name));
+        // (One in another module's DLL is reached through the address the loader fills in.)
+        putf(out, "@\"%.*s\" = external %s global ", S(used.name), is_imported(s, used.decl) ? "dllimport" : "dso_local");
         u64 type_at = arena_pos(out);
         u32 align = 1;
         if (!put_object_type(s, out, decl_type(s, used.decl, used.inst), &align)) {

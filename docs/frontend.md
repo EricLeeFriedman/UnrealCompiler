@@ -1137,8 +1137,21 @@ alone is `this->m`; a call passes the object's address, moved to the base's part
 object when the function is a base's. A member function defined in its class is inline, and
 generated only when called.
 
-**Not yet.** Objects passed or returned by value, constructors and destructors, temporaries,
-virtual calls, overloaded operators, templates' instances, wide string literals, range-based
+Objects are passed and returned as the Windows x64 convention has it (`param_passing`,
+`result_passing`). An object of 1, 2, 4 or 8 bytes is passed as an integer of that size, any
+other by the address of a copy the caller makes. A result goes through a pointer the caller
+gives before the arguments (`sret`, after `this`), unless the object is that small, its class
+is an aggregate (no base, no member that is not public), and the function is not a member
+function with `this`: then it comes back as the integer. An expression that is an object is
+always an address in the generator: a call's result is written where the caller wants it (a
+variable being initialized, the function's own result) or into a temporary slot, and the
+slots are put at the function's start once its body is done. A reference parameter given a
+value that is not an object gets a temporary too. Lists of initializers fill nested objects
+and arrays.
+
+**Not yet.** Classes that are not plain (constructors, destructors, and so objects of most of
+Unreal's classes), virtual calls, overloaded operators, templates' instances, wide string
+literals, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
@@ -1153,14 +1166,20 @@ difference between the two, which is how two of the first cases were found to be
 themselves. The module then goes into `tests/ir/ir_cases.inc`, and the unit test, which needs
 no clang, requires the same text.
 
+Running a case does not show that its functions could be called from code clang compiled,
+since both sides of every call are ours. So the tool also compares each function's signature
+with the one in clang's own IR for the case: the machine type of the result and of each
+parameter, and which parameter is the pointer a result comes back through.
+
 | | |
 |---|---:|
-| Cases | 12 |
-| Functions generated in them, all computing what clang's do | 84 |
+| Cases | 13 |
+| Functions generated in them, all computing what clang's do | 107 |
+| Signatures the same as in clang's IR | 107 |
 
 On the 72 quick-benchmark compiles, 99,345 functions of namespaces and of classes that are
 not templates should be defined (most of them the same header functions counted once for
-each compile that calls them), and 16,105 are generated: 16%. LLVM accepts all 72 modules
+each compile that calls them), and 16,169 are generated: 16%. LLVM accepts all 72 modules
 (`clang -c` on each). What stops the rest, most often first: a mangled name not written yet
 (operator functions and functions of vector types among them), a parameter or result of
 class type, an overloaded operator, a call of a function in a template's instance, a

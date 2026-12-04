@@ -9,6 +9,11 @@ and a main that prints what run() returns, and that is what the answer should be
 once without optimization and once with (-O2), and both programs must print the same number.
 So what is recorded is IR that LLVM accepts and that computes what clang's own does.
 
+Running a case does not show that its functions could be called from code clang compiled,
+since both sides of every call are ours. So each function's signature is also compared with
+the one in clang's own IR for the case (`-emit-llvm`): the machine type of the result and of
+each parameter, and which parameter is the pointer a result is returned through.
+
 The module then goes into the generated file with the case's text, and the unit test, which
 needs no clang, requires the same module.
 
@@ -18,6 +23,7 @@ A function that is not generated is a failure, except in a case whose name start
 import argparse
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +53,51 @@ def parse_cases(text):
     return cases
 
 
+DEFINE = re.compile(r'^define\s+(.*?)@"?([^"(]+)"?\((.*)\)[^)]*\{\s*$')
+MACHINE_TYPE = re.compile(r"^(ptr|void|float|double|i\d+)$")
+
+
+def signatures(text):
+    """Each defined function's name to its shape: the result's machine type, then each
+    parameter's, "sret" for the pointer a result is returned through."""
+    found = {}
+    for line in text.split("\n"):
+        m = DEFINE.match(line)
+        if not m:
+            continue
+        before, name, params = m.groups()
+        result = [word for word in before.split() if MACHINE_TYPE.match(word)]
+        shape = [result[-1] if result else "?"]
+        depth = 0
+        current = ""
+        pieces = []
+        for ch in params:
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+            if ch == "," and depth == 0:
+                pieces.append(current)
+                current = ""
+            else:
+                current += ch
+        if current.strip():
+            pieces.append(current)
+        for piece in pieces:
+            words = piece.split()
+            shape.append("sret" if any(word.startswith("sret") for word in words) else words[0])
+        found[name] = shape
+    return found
+
+
+def clang_signatures(clang, folder):
+    command = [clang, "--target=x86_64-pc-windows-msvc", "-std=c++20", "-w", "-O0", "-S", "-emit-llvm", "-o", "theirs.ll", "main.cpp"]
+    built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
+    if built.returncode != 0:
+        sys.exit(f"clang could not write its IR:\n{built.stderr}")
+    return signatures(open(os.path.join(folder, "theirs.ll"), encoding="utf-8").read())
+
+
 def build_and_run(clang, folder, source, exe, optimize):
     command = [clang, "--target=x86_64-pc-windows-msvc", "-std=c++20", "-w", "-O2" if optimize else "-O0", source, "driver.cpp", "-o", exe]
     built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
@@ -70,6 +121,7 @@ def main():
     work = tempfile.mkdtemp(prefix="uc_ir_")
     failures = 0
     functions = 0
+    compared = 0
     try:
         for index, case in enumerate(cases):
             folder = os.path.join(work, f"{index:03d}")
@@ -92,6 +144,14 @@ def main():
                 failures += 1
                 print(f"case {case['name']}: " + "\n    ".join(left_out))
                 continue
+            theirs = clang_signatures(args.clang, folder)
+            for name, shape in signatures(case["expected"]).items():
+                if name not in theirs:
+                    continue  # one clang did not need to write: nothing calls it
+                compared += 1
+                if theirs[name] != shape:
+                    failures += 1
+                    print(f"case {case['name']}: {name} is {' '.join(shape)}; clang's is {' '.join(theirs[name])}")
             wanted, error = build_and_run(args.clang, folder, "main.cpp", "theirs.exe", False)
             if wanted is None:
                 sys.exit(f"case {case['name']}: clang could not build or run the case itself:\n{error}")
@@ -106,7 +166,7 @@ def main():
                     print(f"case {case['name']}: our module, {how}, returns {got}; clang's own returns {wanted}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    print(f"{len(cases)} cases, {functions} functions generated, {failures} failures")
+    print(f"{len(cases)} cases, {functions} functions generated, {compared} signatures the same as clang's, {failures} failures")
     if failures:
         sys.exit("not written: a module does not do what clang's does")
     with open(args.out, "w", encoding="utf-8", newline="\n") as f:

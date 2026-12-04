@@ -1379,6 +1379,12 @@ function as a call "operator new(size, x)" would and notes it for the expression
 (`Emit::leading`) and makes the object in what it returns. A class's own operator new and
 the array form are not followed here.
 
+A constructor's initializer for a base may name it by a template's name and arguments,
+": TBase<false>(args)": it is the base that is an instance of that template, where only one
+base goes by the name. (Taken for no initializer at all, the base was made with no
+arguments, which no constructor of it takes: Unreal's sparse array iterators.) An object
+whose constructor is not chosen says why, as a call does.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1547,14 +1553,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 53 |
-| Functions generated in them, all computing what clang's do | 696 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 669 |
+| Cases | 54 |
+| Functions generated in them, all computing what clang's do | 706 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 679 |
 
-On the 72 quick-benchmark compiles, 168,583 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 170,477 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 161,447 are generated: 96%. LLVM accepts all 72 modules
+each compile that uses them). 162,757 are generated: 95%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

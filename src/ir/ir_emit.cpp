@@ -4164,7 +4164,18 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         return;
     }
     if (r.kind != Overload::Chosen) {
-        fail(e, "an object whose constructor is not decided");
+        switch (r.why) {
+            case kWhyArgument: fail(e, "an object made from something with no type"); break;
+            case kWhyTemplate: fail(e, "an object whose constructor is a template whose arguments are not deduced"); break;
+            case kWhyConversion: fail(e, "an object whose constructor is decided by a conversion that is not judged"); break;
+            case kWhyAmbiguous: fail(e, "an object no constructor is the best for by the rules followed"); break;
+            case kWhyTooMany: fail(e, "an object with more constructors than are looked at, or whose class's constructors are not found"); break;
+            case kWhyNoCandidate: fail(e, "an object no constructor found can take the arguments of"); break;
+            case kWhyInherited: fail(e, "an object of a class that inherits its base's constructors"); break;
+            case kWhyList: fail(e, "an object from braces, of a class with a constructor from an initializer list"); break;
+            case kWhyClass: fail(e, "an object of a class that is not complete"); break;
+            default: fail(e, "an object whose constructor is not decided"); break;
+        }
         return;
     }
     // What is written: "(a, b)" and "{a, b}" are the arguments; "T(a, b)" after "=" its own;
@@ -5591,6 +5602,16 @@ void member_initializers(Emit* e, u32 fn) {
             const PpToken& name = tok_at(s, mi.tok);
             bool same_name = name.kind == Tok::Identifier && name.ident == p->decls.data[named].name && mi.extra == mi.tok + 1;
             if (same_name || (mi.ref != 0 && tag_key(s, mi.ref) == tag_key(s, named))) return child;
+            if (name.kind == Tok::Identifier && name.ident == p->decls.data[named].name && tok_is(s, mi.tok + 1, Tok::Less)) {
+                // By a template's name and arguments, "TBase<false>(args)": the base that is
+                // an instance of that template, if only one base goes by the name.
+                u32 so_named = 0;
+                for (u32 k = 0; k + layout->vbase_count < layout->base_count; ++k) {
+                    so_named += p->decls.data[s->bases.data[layout->first_base + k].decl].name == name.ident;
+                }
+                u32 close = skip_template_args(s, mi.tok + 1);
+                if (so_named == 1 && close != 0 && close == mi.extra) return child;
+            }
             if (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Typedef && mi.extra == mi.tok + 1) {
                 // By a typedef of the base, "Super(args)".
                 QualType meant = decl_type(s, mi.ref, class_instance(s, e->inst));

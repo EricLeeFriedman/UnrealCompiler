@@ -1508,6 +1508,12 @@ template argument is written "$$BY", its bounds, and its element, as clang write
 an array is its first element's address. A constant variable template's specialization whose
 value is known where it is named is that value.
 
+A variable declared `decltype(auto)` has its initializer's type as decltype has it
+(`decltype_auto_variable`): a reference for an lvalue, "decltype(auto) r = (a.m);", the
+declared type of a variable named alone, the type itself for a value. `TTuple`'s `Get<I>()`
+is written with one. A member function for lvalues or for rvalues only, "f() &" and "f() &&",
+is named as clang names it (G and H before its qualifiers).
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1676,14 +1682,15 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 72 |
-| Functions generated in them, all computing what clang's do | 929 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 892 |
+| Cases | 73 |
+| Functions generated in them, all computing what clang's do | 940 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 897 |
 
-On the 72 quick-benchmark compiles, 182,936 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 185,928 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 178,532 are generated: 98%. LLVM accepts all 72 modules
+each compile that uses them). 181,861 are generated: 98%. One of the 72 compiles
+(`EntryPoints.cpp`) has every one of its functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

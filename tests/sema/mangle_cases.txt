@@ -221,3 +221,9 @@ template <class T, class U> int both(T&& t, U* u) { return 0; }
 template <class T> int one(T& t) { return 0; }
 void use(Box<int[3]>& a, Box<const char[2][4]>& b) {}
 int run() { int a[3]; const unsigned char b[20] = {}; long long c[2][5]; both(a, &a); both(b, &b); one(a); one(b); one(c); return one("text"); }
+
+==== member_functions_for_lvalues_and_rvalues
+struct S { int v;
+    int a() & { return v; } int a() const & { return v + 1; } int a() && { return v + 2; } int a() const && { return v + 3; }
+    template <unsigned I> int get() & { return v + I; } template <unsigned I> int get() const && { return v - I; } };
+int run() { S s = {1}; const S c = {2}; return s.a() + c.a() + static_cast<S&&>(s).a() + static_cast<const S&&>(c).a() + s.get<2>() + static_cast<const S&&>(c).get<3>(); }

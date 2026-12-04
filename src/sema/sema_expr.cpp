@@ -702,6 +702,48 @@ Expr auto_source(Typer* t, u32 decl, u32 depth) {
     return type_expr(t, init, depth + 1);
 }
 
+// "decltype(auto) x = init;": the variable's type, which is the initializer's as decltype has
+// it: a reference for an lvalue ("(a.m)", a call that returns a reference), the type itself for
+// a value. 0 if the variable is not declared so, or for an initializer that is a name or a
+// member not in parentheses, whose declared type is not worked out here.
+bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst);
+
+QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    u32 init = p->decls.data[decl].init;
+    if (sx == nullptr || init == 0 || depth > 48) return 0;
+    u32 tok = sx->spec_first;
+    while (tok < sx->spec_end && (kw_at(s, tok) == Kw::static_ || kw_at(s, tok) == Kw::constexpr_ || kw_at(s, tok) == Kw::inline_)) ++tok;
+    if (tok + 4 != sx->spec_end || kw_at(s, tok) != Kw::decltype_ || !tok_is(s, tok + 1, Tok::LParen) || kw_at(s, tok + 2) != Kw::auto_ || !tok_is(s, tok + 3, Tok::RParen)) return 0;
+    Tok op = Tok::None;
+    if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
+    const Node in = p->nodes.data[init];
+    if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+        if (in.first == 0 || in.first != in.last) return 0;
+        init = in.first;
+    }
+    NodeKind kind = p->nodes.data[init].kind;
+    if (kind == NodeKind::Name) {
+        // A variable's or a parameter's name alone: its declared type.
+        u32 named = 0;
+        u32 named_inst = 0;
+        if (!resolve_name(t, p->nodes.data[init], &named, &named_inst)) return 0;
+        DeclKind named_kind = p->decls.data[named].kind;
+        if (named_kind != DeclKind::Var && named_kind != DeclKind::Param) return 0;
+        QualType declared = expr_decl_type(s, named, named_inst);
+        return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
+    }
+    if (kind == NodeKind::Member) return 0;
+    Expr e = type_expr(t, init, depth + 1);
+    if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+    QualType type = canonical(s, e.type);
+    if (e.category == kLvalue) return type_reference(s, type, false);
+    if (e.category != kPrvalue) return type_reference(s, type, true);
+    return canonical_type(s, type).kind == TypeKind::Record ? type : type & ~kQualMask;
+}
+
 // "auto x = init;": the variable's type, deduced from the initializer for the simple forms.
 Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
@@ -1136,6 +1178,11 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     there.lambda_count = 0;
                     while (there.lambda_count < t->lambda_count && p->nodes.data[t->lambdas[there.lambda_count]].tok < d.tok) ++there.lambda_count;
                     return captured(t, decl, auto_variable(&there, decl, depth), 0);
+                }
+                if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Decltype) {
+                    // "decltype(auto) x = init;"
+                    QualType whole = decltype_auto_variable(t, decl, depth);
+                    if (whole != 0) return captured(t, decl, of_declared(s, whole, true), 0);
                 }
                 return captured(t, decl, of_declared(s, type, true), 0);
             }
@@ -3185,7 +3232,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
                 QualType declared = expr_decl_type(s, decl, inst);
                 if (declared != 0 && !is_unresolved(s, declared)) {
                     out = declared;
-                } else if (kind == DeclKind::Var && declared != 0 && unresolved_why(s, declared) == Why::Auto) {
+                } else if (kind == DeclKind::Var && declared != 0 && (unresolved_why(s, declared) == Why::Auto || unresolved_why(s, declared) == Why::Decltype)) {
                     // A variable declared auto: the type its initializer gives it.
                     QualType deduced = body_auto_type(&t, decl);
                     if (deduced != 0 && !is_unresolved(s, deduced)) out = deduced;
@@ -4168,6 +4215,8 @@ bool declares_comma_operator(Sema* s) {
 
 QualType body_auto_type(Typer* t, u32 decl) {
     Sema* s = t->s;
+    QualType whole = decltype_auto_variable(t, decl, 0);
+    if (whole != 0) return whole;
     Expr e = auto_variable(t, decl, 0);
     if (e.type == 0 || is_unresolved(s, e.type)) return 0;
     Tok op = Tok::None;

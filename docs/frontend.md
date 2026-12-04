@@ -1003,7 +1003,7 @@ function, an array that is not pointed to, member pointers, and anything in a fu
 
 `tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
-name ours writes must be one of clang's. 10 cases, 253 names. On the C and C++ runtime headers
+name ours writes must be one of clang's. 11 cases, 259 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
 `<functional>`, `<chrono>`) and a function that uses them, 7,853 of the 7,914 names ours
 writes are clang's (a destructor compared as the tool compares it), 386 of them function
@@ -1253,6 +1253,17 @@ being destroyed reaches the class being destroyed and not one derived from it.
 A member that is a reference is the address it holds: reading the member reads through it, a
 constructor's initializer or a list binds it, and a copy copies the address.
 
+Vectors. A GNU vector type (`__attribute__((vector_size))`, which is what `__m128` and its
+kind are in clang's headers) is a value of LLVM's vector type: passed and returned as it is,
+kept in a slot like a number, a member of a class at the layout's offset. The arithmetic and
+bitwise operators work element by element, a cast between two vectors of one size is the
+same bits, `v[i]` is the element in memory, and a list fills the elements. Loads and stores
+of a vector claim no alignment, since a member of a packed class may be anywhere. What the
+headers build on top with the compiler's own functions (`__builtin_ia32_...`,
+`__builtin_shufflevector`) is not generated yet. In a mangled name a vector is the union or
+struct the Microsoft headers have for it (`T__m128@@`, `U__m128d@@`, `T__m128i@@`, and so
+for 256 and 512 bits), any other `__clang::__vector<element, count>`.
+
 An operator the program overloads is a call of the function semantic analysis chose for it
 (`operator_call`): the operands are the arguments, and for a member the first is the object it
 is called on. That covers the binary, unary, assignment, increment and subscript operators
@@ -1262,7 +1273,8 @@ with an operand of class or enum type, since semantic analysis does not look for
 overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
-bit-fields, vector types, `new` and `delete`, wide string literals, range-based
+bit-fields, the compiler's own functions (which the vector headers use), `new` and `delete`,
+wide string literals, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
@@ -1284,17 +1296,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 20 |
-| Functions generated in them, all computing what clang's do | 262 |
-| Signatures the same as in clang's IR | 262 |
+| Cases | 21 |
+| Functions generated in them, all computing what clang's do | 275 |
+| Signatures the same as in clang's IR | 275 |
 
-On the 72 quick-benchmark compiles, 111,659 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 128,683 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 66,480 are generated: 60%. LLVM accepts all 72 modules
-(`clang -c` on each). What stops the rest, most often first: a mangled name not written yet
-(functions of vector types), a result or a parameter of a class the generator does not
-handle (structs of vectors among them), an operator or a call semantic analysis did not
-resolve. The count of functions that
+each compile that uses them). 92,991 are generated: 72%. LLVM accepts all 72 modules
+(`clang -c` on each). What stops the rest, most often first: a call or an operator semantic
+analysis did not resolve (the compiler's own functions most of all), a constant it could not
+evaluate, a call through something that is not a function's name. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 6.2 s after parsing.
+that was generated. Writing all 72 modules takes 6.4 s after parsing.

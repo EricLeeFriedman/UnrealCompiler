@@ -1675,6 +1675,7 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
         QualType vb = canonical(s, b.type) & ~kQualMask;
         switch (op) {
             case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
+            case Tok::Percent: case Tok::LessLess: case Tok::GreaterGreater:
                 return va == vb ? prvalue(va) : unknown();
             default: break;
         }

@@ -172,3 +172,23 @@ void use() {
     anon_var = 1; anon_fn();
     More m; m.v1(); m.own(); m.v2(1L);
 }
+
+==== vector_types
+typedef float V4f __attribute__((__vector_size__(16)));
+typedef double V2d __attribute__((__vector_size__(16)));
+typedef long long V2q __attribute__((__vector_size__(16)));
+typedef int V4i __attribute__((__vector_size__(16)));
+typedef char V16c __attribute__((__vector_size__(16)));
+typedef unsigned short V8us __attribute__((__vector_size__(16)));
+typedef float V8f __attribute__((__vector_size__(32)));
+typedef double V4d __attribute__((__vector_size__(32)));
+typedef long long V4q __attribute__((__vector_size__(32)));
+typedef long long V1q __attribute__((__vector_size__(8)));
+typedef float V2f __attribute__((__vector_size__(8)));
+void a(V4f, V2d, V2q, V4i, V16c, V8us) {}
+void b(V8f, V4d, V4q) {}
+void d(V1q, V2f, V4f*, const V2d&, V4f) {}
+V4f e(V4f x) { return x; }
+V4i g(V4i x, V4i y, V16c z, V4i w) { return x; }
+struct S { V4f v; V2d w; };
+S f(S s, V4i i) { return s; }

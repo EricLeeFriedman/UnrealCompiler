@@ -103,7 +103,10 @@ def build_and_run(clang, folder, source, exe, optimize):
     built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
     if built.returncode != 0:
         return None, built.stderr
-    ran = subprocess.run([os.path.join(folder, exe)], cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
+    try:
+        ran = subprocess.run([os.path.join(folder, exe)], cwd=folder, capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+    except subprocess.TimeoutExpired:
+        return None, f"{exe} did not finish in a minute"
     if ran.returncode != 0:
         return None, f"{exe} exited with {ran.returncode}"
     return ran.stdout.strip(), ""

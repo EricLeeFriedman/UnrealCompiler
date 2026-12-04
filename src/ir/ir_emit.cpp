@@ -1442,8 +1442,12 @@ Val member_expr(Emit* e, u32 node) {
     return field_of(e, object.text, cls, decl, typed.type, typed.bit_width);
 }
 
+Val through_conversion(Emit* e, Val object, bool explicit_too);
+
 Val rvalue(Emit* e, u32 node) {
     Val v = expr(e, node);
+    // An object where a number or a pointer is wanted: what its conversion function gives.
+    if (e->why == nullptr && v.is_lvalue && v.scalar.kind == kNone && canonical_type(e->s, v.type).kind == TypeKind::Record) return through_conversion(e, v, false);
     return v.is_lvalue ? load(e, v) : v;
 }
 
@@ -2128,7 +2132,14 @@ Val comparison(Emit* e, Tok op, Val a, Val b, QualType type) {
 
 // An expression as a condition: one bit.
 Str condition(Emit* e, u32 node) {
-    Val v = rvalue(e, node);
+    Val v = expr(e, node);
+    if (e->why != nullptr) return Str{};
+    if (v.is_lvalue && v.scalar.kind == kNone && canonical_type(e->s, v.type).kind == TypeKind::Record) {
+        // An object as a condition: its conversion function, an explicit one too ("explicit operator bool").
+        v = through_conversion(e, v, true);
+    } else if (v.is_lvalue) {
+        v = load(e, v);
+    }
     if (e->why != nullptr) return Str{};
     return to_scalar(e, v, Scalar{kBool, 8, false}, false);
 }
@@ -2546,8 +2557,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     u32 all_args[kMaxCallArgs] = {};
     u32 all_count = 0;
     for (u32 at = 0; at < arg_count && all_count < kMaxCallArgs; ++at) all_args[all_count++] = arg_nodes[at];
-    if (!extra_zero && all_count == arg_count && all_count < ft.c && callee_inst == 0 && closure == nullptr) {
-        u32 declarations[3] = {callee, member_declaration(s, callee, 0), definition_of(s, callee, 0)};
+    u32 default_owner = 0;  // the declaration the defaults are written in: they are typed there
+    if (!extra_zero && all_count == arg_count && all_count < ft.c && closure == nullptr) {
+        u32 declarations[3] = {callee, member_declaration(s, callee, callee_inst), definition_of(s, callee, callee_inst)};
         for (u32 at = all_count; at < ft.c && at < kMaxCallArgs; ++at) {
             u32 found = 0;
             for (u32 which = 0; which < 3 && found == 0; ++which) {
@@ -2557,14 +2569,19 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != declarations[which]) continue;
                     if (index++ == at) found = pd.init;
                 }
+                if (found != 0) default_owner = declarations[which];
             }
             if (found == 0) break;
             all_args[all_count++] = found;
         }
     }
+    Typer around = e->typer;
     for (u32 at = 0; at < all_count; ++at) {
         u32 arg = all_args[at];
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
+        // (A default is an expression of where the function is declared, in the function's
+        // instance: typed there, generated here.)
+        if (at == arg_count && default_owner != 0) body_begin(s, &e->typer, default_owner, callee_inst);
         if (argc < ft.c) {
             QualType param = s->type_lists.data[ft.b + argc];
             Passing pass = param_passing(s, param);
@@ -2623,6 +2640,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if (e->why != nullptr) return Val{};
         ++argc;
     }
+    e->typer = around;
     if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
         args[argc].text = str_lit("0");
         args[argc].scalar = Scalar{kInt, 32, true};
@@ -2721,6 +2739,61 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         v.text = made;
         v.scalar = Scalar{};
     }
+    return v;
+}
+
+// The object `object` as a number or a pointer: its class's conversion function is called
+// (the one semantic analysis types the expression by: every conversion function of the class
+// to something that is not a class is to one type).
+Val through_conversion(Emit* e, Val object, bool explicit_too) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (e->why != nullptr) return Val{};
+    u32 inst = 0;
+    u32 fn = class_scalar_function(s, object.type, explicit_too, &inst);
+    if (fn == 0) return fail(e, "a value of this type");
+    QualType target = conversion_target(s, fn, inst);
+    if (target == 0 || is_unresolved(s, target)) return fail(e, "a value of this type");
+    bool by_reference = is_reference(s, target);
+    QualType value_type = by_reference ? canonical_type(s, target).a : target;
+    Scalar sc = scalar_of(s, value_type);
+    if (sc.kind == kNone || sc.kind == kVoid) return fail(e, "a value of this type");
+    bool unknown = false;
+    if ((function_facts(s, fn, inst, &unknown) & kFactVirtual) != 0 || unknown) return fail(e, "a conversion function that may be virtual");
+    // The function may be a base's: it is given that part of the object.
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, object.type, &why);
+    u64 offset = 0;
+    if (layout == nullptr || !base_place(s, layout, home_scope(p, fn).owner, &offset, 0)) return fail(e, "a conversion function of a base whose place is not known");
+    Str self = offset_address(e, object.text, offset);
+    Str name = mangled(e, fn, inst);
+    if (name.len == 0) return fail(e, "a call of a function with no mangled name yet");
+    note_used(e->m, name, fn, inst, true);
+    u32 definition = definition_of(s, fn, inst);
+    const Decl& dd = p->decls.data[definition];
+    bool comdat = false;
+    if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && linkage_of(s, definition, inst, true, &comdat)[0] != 'd') {
+        bool added = false;
+        e->m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+        if (added) e->m->wanted.push(Entity{definition, inst});
+    }
+    ensure_block(e);
+    Val v = {};
+    v.text = temp_name(e);
+    v.type = value_type;
+    v.scalar = sc;
+    putf(e->out, "  %.*s = call ", S(v.text));
+    if (by_reference) {
+        put(e->out, str_lit("ptr"));
+    } else if (!put_signature_type(e, target, true)) {
+        return fail(e, "a value of this type");
+    }
+    putf(e->out, " @\"%.*s\"(ptr %.*s)\n", S(name), S(self));
+    if (by_reference) {
+        v.is_lvalue = true;
+        return load(e, v);
+    }
+    v.type = value_type & ~kQualMask;
     return v;
 }
 
@@ -5594,6 +5667,12 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     const Decl& d = p->decls.data[fn];
     QualType type = decl_type(s, fn, inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    // (A conversion function returns the type it is named by.)
+    QualType returned = ft.a;
+    if (d.name == kNameConversion) {
+        returned = conversion_target(s, fn, inst);
+        if (returned == 0 || is_unresolved(s, returned)) returned = ft.a;
+    }
     bool is_member = home_scope(p, fn).kind == ScopeKind::Class;
     bool has_this = false;
     if (is_member) {
@@ -5611,13 +5690,13 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     } else if (ft.flags & kTypeVariadic) {
         fail(e, "a function that takes any number of arguments");
     } else {
-        e->result = ft.a;
+        e->result = returned;
         bool comdat = false;
         // A definition's linkage is its first declaration's, which may be the one that says
         // static or inline; either says it here.
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
         putf(e->out, "define %s", linkage);
-        Passing result = result_passing(s, ft.a, has_this);
+        Passing result = result_passing(s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;
         if (is_constructor) {
             // A constructor returns the object's address.
@@ -5628,7 +5707,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         } else if (result.how == kPassBad) {
             fail(e, "a function that returns this type");
         } else if (result.how == kPassScalar) {
-            put_signature_type(e, ft.a, true);
+            put_signature_type(e, returned, true);
         } else if (result.how != kPassVoid || !is_constructor) {
             put(e->out, str_from_cstr(result.how == kPassCoerced ? reg_type(result.scalar) : "void"));
         }
@@ -5771,7 +5850,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
         }
         if (e->why == nullptr && !e->terminated) {
-            Scalar sc = scalar_of(s, ft.a);
+            Scalar sc = scalar_of(s, returned);
             if (sc.kind == kVoid) {
                 put(e->out, str_lit("  ret void\n"));
             } else if (d.name != 0 && d.name < kNameSpecial && str_eq(ident_text(s, d.name), str_lit("main")) &&

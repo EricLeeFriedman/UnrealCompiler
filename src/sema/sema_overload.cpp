@@ -1610,6 +1610,56 @@ int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr
     return several ? -1 : 1;
 }
 
+// The conversion function class_scalar_conversion's answer is by: the one of the class `cls`
+// (or of a base) to a type that is not a class, where every such function of the class is to
+// one type. 0 if there is none, or they are to several types, or that is not known. *inst is
+// the instance it is a member in.
+u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, cls);
+    if (c.kind != TypeKind::Record) return 0;
+    Entity stack[32] = {};
+    u32 count = 0;
+    stack[count++] = Entity{c.a, c.d};
+    u32 chosen = 0;
+    QualType chosen_type = 0;
+    for (u32 next = 0; next < count; ++next) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) return 0;
+        u32 scope = p->decls.data[def].own_scope;
+        const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+        u32 steps = 0;
+        for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope) continue;
+            if (++steps > 64 || d.kind != DeclKind::Function) return 0;
+            if (!explicit_too && has_keyword(s, x, Kw::explicit_)) continue;
+            QualType target = conversion_target(s, x, env);
+            if (target == 0 || is_unresolved(s, target)) return 0;
+            Expr value = expr_of_declared(s, target, false);
+            if (value.type == 0) return 0;
+            if (canonical_type(s, value.type).kind == TypeKind::Record) continue;
+            QualType plain = canonical(s, value.type) & ~kQualMask;
+            if (chosen != 0 && plain != chosen_type) return 0;
+            if (chosen == 0) {
+                chosen = x;
+                chosen_type = plain;
+                *inst = env;
+            }
+        }
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_bases(s, def, env, &bases, &base_count, &why)) return 0;
+        for (u32 i = 0; i < base_count; ++i) {
+            if (count == 32) return 0;
+            stack[count++] = Entity{bases[i].decl, bases[i].inst};
+        }
+    }
+    return chosen;
+}
+
 // The type a conversion function converts to: what is written after "operator".
 QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     u32 tok = s->p->decls.data[fn].tok;

@@ -1063,6 +1063,8 @@ bool is_constrained_param(const Sema* s, u32 param) {
     const Decl& d = s->p->decls.data[param];
     if (d.kind != DeclKind::TemplateTypeParam) return false;
     u32 tok = d.tok;
+    // (A pack's declaration is at the token after its name: back to the name first.)
+    for (u32 steps = 0; d.name != 0 && steps < 2 && tok > 0 && !(tok_at(s, tok).kind == Tok::Identifier && tok_at(s, tok).ident == d.name); ++steps) --tok;
     if (d.name != 0 && tok > 0) --tok;
     if (tok > 0 && tok_is(s, tok, Tok::Ellipsis)) --tok;
     Kw k = kw_at(s, tok);
@@ -1280,6 +1282,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // deduction: the argument is converted to it, which is checked once the function's type
         // is made. Otherwise the match may fail by a rule not followed here, so the template
         // is not ruled out.
+        // (But a class template's specialization is never deduced from what is not an object
+        // of a class: "const TNotNull<U>&" given a pointer does not take the call.)
+        {
+            QualType wanted = canonical(s, param);
+            const Type wt = type_of(s, wanted);
+            if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);
+            if (type_of(s, wanted).kind == TypeKind::Record && canonical_type(s, args[i].type).kind != TypeKind::Record) return 0;
+        }
         if (written_count == 0) return -1;
     }
     // A parameter nothing was deduced for takes its default argument; one that has none

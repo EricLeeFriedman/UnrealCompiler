@@ -601,17 +601,19 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
             *why = Why::Trait;
             return false;
         }
-        bool expands = tok_is(s, c.extra, Tok::Ellipsis);
+        // ("A..." may be written inside the type's tokens, or just after them.)
+        u32 type_end = c.extra > c.tok && tok_is(s, c.extra - 1, Tok::Ellipsis) ? c.extra - 1 : c.extra;
+        bool expands = type_end != c.extra || tok_is(s, c.extra, Tok::Ellipsis);
         u32 packs[8] = {};
         u32 found = 0;
         u32 elements = 1;
-        if (expands && !find_packs(s, c.tok, c.extra, env, packs, 8, &found, &elements)) {
+        if (expands && !find_packs(s, c.tok, type_end, env, packs, 8, &found, &elements)) {
             *why = Why::Dependent;
             return false;
         }
         for (u32 i = 0; i < elements; ++i) {
             if (expands) pack_begin(s, packs, found, env, i);
-            QualType type = read_type_id(s, c.tok, c.extra, env);
+            QualType type = read_type_id(s, c.tok, type_end, env);
             if (expands) pack_end(s, found);
             if (type == 0) {
                 *why = Why::Syntax;
@@ -750,6 +752,18 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 }
                 break;
             }
+            if (count == 2 && c0.kind == TypeKind::Record && trait != Trait::IsTriviallyConstructible) {
+                // From itself, where the copy and the move are the plain ones (nothing
+                // declared, nothing deleted, every member and base the same): yes, and no throw.
+                const Type source = canonical_type(s, types[1]);
+                const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
+                if (plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d) {
+                    u32 facts = 0;
+                    if (!class_facts(s, c0.a, c0.d, &facts, why, 0)) break;
+                    if (!(facts & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor))) result = Answer::Yes;
+                }
+                break;
+            }
             if (count == 2 && c0.kind == TypeKind::Record && trait == Trait::IsTriviallyConstructible) {
                 // From itself: the copy or move constructor.
                 const Type source = canonical_type(s, types[1]);
@@ -775,7 +789,19 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
             }
             QualType target = canonical(s, c0.a);
             const Type tt = type_of(s, target);
-            if (tt.kind == TypeKind::Record) break;
+            if (tt.kind == TypeKind::Record) {
+                // An object from one of its class, where the assignments are the plain ones.
+                const Type from = canonical_type(s, types[1]);
+                const Type from_plain = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical_type(s, from.a) : from;
+                if (from_plain.kind != TypeKind::Record || from_plain.a != tt.a || from_plain.d != tt.d || (qt_quals(target) & kQualConst)) break;
+                u32 facts = 0;
+                if (!class_facts(s, tt.a, tt.d, &facts, why, 0)) break;
+                u32 other = kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy;
+                if (!(facts & (other | kClassReferenceOrConst))) result = Answer::Yes;
+                // (A const or reference member, and no assignment of the class's own: none.)
+                if ((facts & kClassReferenceOrConst) && !(facts & other)) result = Answer::No;
+                break;
+            }
             if (qt_quals(target) & kQualConst) {
                 result = Answer::No;
                 break;

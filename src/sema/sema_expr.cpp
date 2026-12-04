@@ -2462,7 +2462,10 @@ Expr class_assignment(Sema* s, const Expr& a) {
 // For class type `self`: *declares if it declares an operator= of its own, and *can_move if it
 // declares no copy constructor, move constructor or destructor, which is when a class that
 // declares no operator= is given one that moves. False if the class cannot be read.
-bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move) {
+// (*declares only for a copy or a move assignment, one that takes the class itself. *templates
+// if it declares any other operator=, a template or one that takes something else: the class
+// is still given its copy and move assignments beside those, for an object of the class.)
+bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, self);
     u32 def = 0;
@@ -2473,8 +2476,27 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move) 
     if (scope == 0) return false;
     const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     *declares = false;
+    *templates = false;
     for (u32 x = assigns != nullptr ? *assigns : 0; x != 0; x = p->decls.data[x].prev_named) {
-        if (p->decls.data[x].scope == scope) *declares = true;
+        if (p->decls.data[x].scope != scope) continue;
+        bool takes_itself = true;
+        if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (p->decls.data[x].flags & kDeclTemplated)) {
+            takes_itself = false;
+        } else if (p->decls.data[x].kind == DeclKind::Function) {
+            QualType assign_type = expr_decl_type(s, x, env);
+            const Type at = assign_type != 0 && !is_unresolved(s, assign_type) ? canonical_type(s, assign_type) : Type{};
+            if (at.kind == TypeKind::Function && at.c == 1) {
+                QualType taken = canonical(s, s->type_lists.data[at.b]);
+                const Type tc = type_of(s, taken);
+                if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) taken = canonical(s, tc.a);
+                takes_itself = (taken & ~kQualMask) == (canonical(s, self) & ~kQualMask);
+            }
+        }
+        if (takes_itself) {
+            *declares = true;
+        } else {
+            *templates = true;
+        }
     }
     *can_move = p->names.find((u64{scope} << 32) | kNameDestructor) == nullptr;
     const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
@@ -2508,6 +2530,18 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         if (ca.kind == TypeKind::Record) {
             if (t->in_template && operands[1].type == 0) return unknown();
             Expr quick = class_assignment(s, operands[0]);
+            {
+                // A class whose only operator= are templates, assigned an object of itself:
+                // the copy or move assignment it is given, which a template never is.
+                bool only_declares = false;
+                bool only_move = false;
+                bool only_templates = false;
+                QualType whole = canonical(s, operands[0].type) & ~kQualMask;
+                if (quick.type == 0 && operands[1].type != 0 && (canonical(s, operands[1].type) & ~kQualMask) == whole &&
+                    assignment_members(s, whole, &only_declares, &only_move, &only_templates) && !only_declares && only_templates) {
+                    quick = lvalue(whole);
+                }
+            }
             if (quick.type != 0 && operands[1].type != 0 && t->op_key != 0) {
                 // Which assignment operator it is. A class that declares none is given one
                 // that copies, and one that moves unless it declares a copy constructor, a
@@ -2520,8 +2554,9 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                 u64 note = (u64{0xFFFFFFFFu} << 32) | kWhyClass;
                 bool declares = false;
                 bool can_move = false;
-                if (assignment_members(s, self, &declares, &can_move)) {
-                    if (!declares) {
+                bool templates = false;
+                if (assignment_members(s, self, &declares, &can_move, &templates)) {
+                    if (!declares && (!templates || (canonical(s, operands[1].type) & ~kQualMask) == self)) {
                         bool same = (canonical(s, operands[1].type) & ~kQualMask) == self;
                         bool is_class = canonical_type(s, operands[1].type).kind == TypeKind::Record;
                         // An lvalue of a class derived from it is copied too.
@@ -2869,6 +2904,16 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Throw:
         case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));
         case NodeKind::New: return new_expr(t, node, depth);
+        case NodeKind::Pack: {
+            // "pattern..." where one value is wanted ("m(args...)" for a number): the one
+            // element, if the packs have one.
+            PackUse use = {};
+            if (!body_pack_use(t, node, &use) || use.count != 1) return unknown();
+            u32 before = body_pack_begin(t, use, 0);
+            Expr only = type_expr(t, n.first, depth + 1);
+            body_pack_end(t, use, before);
+            return only;
+        }
         default: return unknown();
     }
 }
@@ -3390,6 +3435,27 @@ Expr expr_of_declared(Sema* s, QualType type, bool is_object) { return of_declar
 Builtin expr_promoted(Sema* s, const Expr& e) { return promoted(s, e); }
 bool expr_is_scoped_enum(Sema* s, const Type& c) { return is_scoped_enum(s, c); }
 
+// The argument at `arg`, typed and added to `args`: one, or for "pattern..." one for each
+// element of the packs the pattern names. False if one has no type or there are too many.
+bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth) {
+    const Parser* p = t->s->p;
+    if (p->nodes.data[arg].kind != NodeKind::Pack) {
+        if (*argc == kMaxCallArgs) return false;
+        args[*argc] = type_expr(t, arg, depth + 1);
+        return args[(*argc)++].type != 0;
+    }
+    PackUse use = {};
+    if (!body_pack_use(t, arg, &use)) return false;
+    for (u32 i = 0; i < use.count; ++i) {
+        if (*argc == kMaxCallArgs) return false;
+        u32 before = body_pack_begin(t, use, i);
+        args[*argc] = type_expr(t, p->nodes.data[arg].first, depth + 1);
+        body_pack_end(t, use, before);
+        if (args[(*argc)++].type == 0) return false;
+    }
+    return true;
+}
+
 // "T x = a" where a's class converts itself to T: the conversion function's result is the
 // object, and no constructor is called. That shows as the copy or move constructor chosen
 // through a conversion: `r` then becomes Overload::None.
@@ -3446,10 +3512,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 }
                 // The arguments are the Construct's own children after the type.
                 for (u32 arg = inner; arg != 0; arg = p->nodes.data[arg].next) {
-                    if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::Pack) return unknown_result;
-                    args[argc] = type_expr(t, arg, depth + 1);
-                    if (args[argc].type == 0) return unknown_result;
-                    ++argc;
+                    if (!typed_arguments(t, arg, args, &argc, depth)) return unknown_result;
                 }
                 // "T(T(a))": the inner expression's value is the object.
                 if (argc == 1 && args[0].category == kPrvalue && (canonical(s, args[0].type) & ~kQualMask) == self) {
@@ -3473,10 +3536,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
             NodeKind kind = p->nodes.data[arg].kind;
             if (kind == NodeKind::Designator) return none;
-            if (argc == kMaxCallArgs || kind == NodeKind::Pack || kind == NodeKind::InitList) return unknown_result;
-            args[argc] = type_expr(t, arg, depth + 1);
-            if (args[argc].type == 0) return unknown_result;
-            ++argc;
+            if (kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, depth)) return unknown_result;
         }
         // "T x(f())" and "T x{f()}" with a value of the class: the object is that value.
         if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit) && argc == 1 && args[0].category == kPrvalue &&

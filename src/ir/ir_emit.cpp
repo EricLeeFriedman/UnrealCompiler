@@ -4961,6 +4961,15 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Delete: return delete_expr(e, node);
         case NodeKind::InitList: return fail(e, "a list of initializers");
         case NodeKind::Throw: return fail(e, "throw");
+        case NodeKind::Pack: {
+            // "pattern..." where one value is wanted: the one element, if the packs have one.
+            PackUse use = {};
+            if (!body_pack_use(&e->typer, node, &use) || use.count != 1) return fail(e, "a pack where one value is wanted");
+            u32 before = body_pack_begin(&e->typer, use, 0);
+            Val only = expr(e, n.first);
+            body_pack_end(&e->typer, use, before);
+            return only;
+        }
         case NodeKind::Builtin: {
             if (kw_at(s, n.tok) != Kw::builtin_bit_cast || n.first == 0 || s->p->nodes.data[n.first].next == 0) return fail(e, "an expression not generated yet");
             // "__builtin_bit_cast(T, x)": x's bytes, read as a T. Both are as many bytes.

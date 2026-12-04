@@ -1519,6 +1519,30 @@ the class the standard library declares (found by its name in namespace std): on
 byte, -1, 0 or 1, made where the expression's value is wanted. Of floating numbers it is a
 `std::partial_ordering`, which is not followed yet.
 
+"explicit(condition)" on a constructor: the parser keeps the condition, as it keeps a
+requires-clause's expression, by the "explicit" token; whether the constructor is explicit is
+asked in the instance, with a template's arguments deduced (`explicit_in`). The "explicit" is
+looked for past a requires-clause that comes before it. `TNotNull`'s constructor from
+anything its pointer can be made from is written so, and `FScopeLock` takes a `TNotNull`.
+
+A class template's specialization is never deduced from an argument that is not an object of
+a class, so "const TNotNull<U>&" given a pointer does not take the call (it used to leave the
+call undecided). A template parameter pack's declaration is at the token after its name,
+which `is_constrained_param` now allows for: a pack written with `typename...` was taken for
+one written with a concept.
+
+A class is given its copy and its move assignment beside any other operator= it declares, a
+template or one that takes something else: an object of the class assigned to it uses those
+(`assignment_members`). `TStringView` declares four such, and "View = OtherView" is the copy.
+
+A plain class (nothing declared, nothing deleted, every member and base the same) is
+constructible and assignable from itself, as the traits ask (`__is_constructible`,
+`__is_assignable`): `std::swap` is constrained on them. A trait's operand written "A..."
+inside the type's tokens is opened up as one written just after them is. "pattern..." in a
+constructor's arguments is an argument for each element, and where one value is wanted
+("m(args...)" for a number) it is the one element. In "A && B", B that is false decides it
+where A is only not worked out, as it does where A is being worked out.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1687,15 +1711,15 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 74 |
-| Functions generated in them, all computing what clang's do | 948 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 905 |
+| Cases | 78 |
+| Functions generated in them, all computing what clang's do | 971 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 928 |
 
-On the 72 quick-benchmark compiles, 185,928 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 188,176 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 181,930 are generated: 98%. One of the 72 compiles
-(`EntryPoints.cpp`) has every one of its functions generated. LLVM accepts all 72 modules
+each compile that uses them). 184,199 are generated: 98%. Two of the 72 compiles
+(`EntryPoints.cpp` and `MallocTBB.cpp`) have every one of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

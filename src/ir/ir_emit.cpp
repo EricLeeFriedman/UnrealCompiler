@@ -169,6 +169,9 @@ struct Module {
     Array<Str> intrinsics;         // the declarations of the LLVM intrinsics called, each once
     Array<LambdaInfo> lambdas;
     Array<Capture> captures;
+    Array<u64> static_keys;        // the static local variables defined: (instance << 32) | declaration,
+    Array<Str> static_names;       //   each with the name it has in the module ("@" and all)
+    Array<Str> static_definitions; //   and its definition's text
 };
 
 struct Emit {
@@ -1802,6 +1805,117 @@ bool is_imported(Sema* s, u32 decl) {
     return false;
 }
 
+// A static local variable: one object for the program, in the module and not in the function's
+// frame. Its name in the module ("@...", quoted), with its definition noted the first time; an
+// empty name, with the function failed, if it is not one generated yet. In a function other
+// object files may define too (an inline one, a template's instance) it has the name clang
+// gives it, so that the program keeps one; that is known for one in the function's outermost
+// block. Only a variable whose first value is known while compiling: a number or a pointer
+// with a constant initializer or none, or an object of plain bytes with none.
+Str static_local(Emit* e, u32 decl) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Module* m = e->m;
+    const Decl& d = p->decls.data[decl];
+    u64 key = (u64{e->inst} << 32) | decl;
+    for (u32 i = 0; i < m->static_keys.count; ++i) {
+        if (m->static_keys.data[i] == key) return m->static_names.data[i];
+    }
+    if (has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) {
+        fail(e, "a local variable that is thread_local or extern");
+        return Str{};
+    }
+    if (e->typer.lambda_count != 0) {
+        fail(e, "a static variable of a lambda");
+        return Str{};
+    }
+    QualType type = declared_type(e, decl);
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) {
+        fail(e, "a static local variable of this type");
+        return Str{};
+    }
+    Scalar sc = scalar_of(s, type);
+    const Type c = canonical_type(s, type);
+    u64 mark = arena_pos(e->scratch);
+    char* value = static_cast<char*>(arena_push(e->scratch, 32, 1));
+    std::snprintf(value, 32, "zeroinitializer");
+    u32 align = 1;
+    u64 size = 0;
+    Why why = Why::None;
+    bool ok = sema_size_align(s, type, &size, &align, &why);
+    if (ok && (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer)) {
+        if (d.init != 0) {
+            u32 init = d.init;
+            const Node& in = p->nodes.data[init];
+            if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first == in.last ? in.first : 0;
+            Value v = {};
+            ok = init == 0 ? in.first == 0 : p->nodes.data[init].kind == NodeKind::Nullptr || eval_node(s, init, e->typer.env, &v, &why);
+            if (ok && sc.kind == kPointer) {
+                ok = v.bits == 0;
+                std::snprintf(value, 32, "null");
+            } else if (ok) {
+                u64 bits = sc.bits == 64 ? v.bits : v.bits & ((1ull << sc.bits) - 1);
+                std::snprintf(value, 32, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (v.bits != 0 ? 1 : 0) : bits));
+            }
+        } else if (sc.kind == kPointer) {
+            std::snprintf(value, 32, "null");
+        } else {
+            std::snprintf(value, 32, "0");
+        }
+    } else if (ok && (c.kind == TypeKind::Record || c.kind == TypeKind::Array)) {
+        // An object or an array with nothing to make it from: zeros.
+        bool empty = d.init == 0 || ((p->nodes.data[d.init].kind == NodeKind::InitList || p->nodes.data[d.init].kind == NodeKind::ParenInit) && p->nodes.data[d.init].first == 0);
+        ok = empty && bytes_type(s, type, 0) && !needs_destruction(s, type, 0) && (c.kind == TypeKind::Array || plain_layout(s, type) != nullptr);
+        if (ok && c.kind == TypeKind::Record) {
+            // (No constructor of its own to run, and no member with an initializer.)
+            const RecordLayout* layout = plain_layout(s, type);
+            ok = !(layout->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic));
+            for (u32 child = ok ? p->decls.data[layout->decl].first_child : 0; child != 0 && ok; child = p->decls.data[child].next) {
+                if (p->decls.data[child].kind == DeclKind::Field && p->decls.data[child].init != 0) ok = false;
+            }
+        }
+    } else {
+        ok = false;
+    }
+    if (!ok) {
+        fail(e, "a static local variable made the first time through, or from a list");
+        return Str{};
+    }
+    // Its name, and how other object files see it.
+    bool comdat = false;
+    const char* function_linkage = linkage_of(s, e->fn, e->inst, true, &comdat);
+    bool shared = function_linkage[0] == 'l';  // linkonce_odr: the function may be in other object files
+    u64 name_at = arena_pos(e->scratch);
+    put(e->scratch, str_lit("@\""));
+    if (shared) {
+        const Scope& scope = p->scopes.data[d.scope];
+        bool outermost = scope.kind == ScopeKind::Function || (scope.kind == ScopeKind::Block && p->scopes.data[scope.parent].kind == ScopeKind::Function);
+        if (!outermost || !sema_mangle_static_local(s, decl, e->fn, e->inst, e->scratch)) {
+            fail(e, "a static local variable of an inline function with no mangled name yet");
+            return Str{};
+        }
+    } else {
+        putf(e->scratch, "static.%u.%u", decl, e->inst);
+    }
+    put(e->scratch, str_lit("\""));
+    Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    u64 text_at = arena_pos(e->scratch);
+    if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
+    putf(e->scratch, "%.*s = %s global ", S(name), shared ? "linkonce_odr dso_local" : "internal");
+    if (sc.kind != kNone && sc.kind != kVoid) {
+        putf(e->scratch, "%s %s", mem_type(sc), value);
+    } else {
+        putf(e->scratch, "[%llu x i8] zeroinitializer", static_cast<unsigned long long>(size));
+    }
+    putf(e->scratch, "%s, align %u\n\n", shared ? ", comdat" : "", align);
+    Str text = Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
+    (void)mark;
+    m->static_keys.push(key);
+    m->static_names.push(name);
+    m->static_definitions.push(text);
+    return name;
+}
+
 // What declaration `decl`, named by the expression at `node`, means as an operand.
 Val declared_expr(Emit* e, u32 node, u32 decl) {
     Sema* s = e->s;
@@ -1948,7 +2062,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         v.scalar = scalar_of(s, declared);
         return v;
     }
-    if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_)) return fail(e, "a static local variable");
+    if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_)) {
+        v.text = static_local(e, decl);
+        if (e->why != nullptr) return Val{};
+        v.type = declared;
+        v.scalar = scalar_of(s, declared);
+        return v;
+    }
     char* slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
     int len = std::snprintf(slot, 16, "%%v%u", decl);
     v.text = Str{slot, static_cast<u64>(len)};
@@ -4331,7 +4451,8 @@ void declare_local(Emit* e, u32 decl) {
         return;
     }
     if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) {
-        fail(e, "a local variable that is static or extern");
+        // A static one is in the module, with its first value: nothing is done here.
+        static_local(e, decl);
         return;
     }
     QualType type = declared_type(e, decl);
@@ -5021,6 +5142,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
             if (d.kind != DeclKind::Var || d.parent != n.last) continue;
+            if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) continue;  // not in the frame
             QualType type = declared_type(e, decl);
             if (type == 0 || is_unresolved(s, type)) {
                 fail(e, "a local variable with no type");
@@ -6308,6 +6430,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->tables.init(scratch, 64);
     m->intrinsics.init(scratch, 16);
     m->lambdas.init(scratch, 16);
+    m->static_keys.init(scratch, 16);
+    m->static_names.init(scratch, 16);
+    m->static_definitions.init(scratch, 16);
     m->captures.init(scratch, 32);
     m->deleters.init(scratch, 64);
     *stats = IrStats{};
@@ -6388,6 +6513,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         }
         put(out, str_lit("\", align 1\n\n"));
     }
+    for (u32 i = 0; i < m->static_definitions.count; ++i) put(out, m->static_definitions.data[i]);
     if (m->uses_memcpy) put(out, str_lit("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\n"));
     if (m->uses_memset) put(out, str_lit("declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\n"));
     // What is used and not defined here is declared.

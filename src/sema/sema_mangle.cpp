@@ -755,6 +755,36 @@ bool mangle_variable(Mangler* m, u32 var) {
 
 }  // namespace
 
+bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, Arena* out) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[var];
+    if (d.name == 0 || d.name >= kNameSpecial) return false;
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    m.inst = inst;
+    u64 start = out->pos;
+    // The variable's name, the block it is in (the function's own: 1), the function's whole
+    // name, then "4" and the variable's type as a variable of a namespace has it.
+    put(&m, '?');
+    put_name(&m, ident_text(s, d.name));
+    put(&m, str_lit("?1?"));
+    bool ok = mangle_function(&m, fn);
+    QualType type = ok ? decl_type(s, var, inst) : 0;
+    ok = ok && type != 0 && !is_unresolved(s, type);
+    if (ok) {
+        QualType q = canonical(s, type);
+        const Type c = type_of(s, q);
+        put(&m, str_lit("@4"));
+        ok = c.kind != TypeKind::Array && c.kind != TypeKind::Function && put_type(&m, q, false);
+        bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
+        if (ok && pointer) put(&m, 'E');
+        if (ok) put(&m, qualifier_code(pointer ? qt_quals(canonical(s, c.a)) : qt_quals(q)));
+    }
+    if (!ok) out->pos = start;
+    return ok;
+}
+
 bool sema_mangle_class(Sema* s, QualType record, Arena* out) {
     if (record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
     Mangler m = {};

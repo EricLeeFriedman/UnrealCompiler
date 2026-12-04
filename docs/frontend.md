@@ -1311,6 +1311,16 @@ In a class template's instance, a data member the class takes from a base with
 the parser takes the name for the member of the base template as written, with no
 arguments). `TSparseArray` takes `Data` and `AllocationFlags` from `TSparseArrayBase` so.
 
+A static local variable (`static_local`) is one object for the program: in the module, not
+in the function's frame. In a function other object files may define too (an inline one, a
+template's instance) it has the name clang gives it, `?v@?1??f@@YAHXZ@4HA` (the variable,
+the block it is in, the function's whole name, the type: `sema_mangle_static_local`), and is
+`linkonce_odr` in a comdat, so that the program keeps one; that name is known for a variable
+in the function's outermost block. In any other function it is internal. Generated: a
+variable whose first value is known while compiling, which is a number or a pointer with a
+constant initializer or none, or an object or an array of plain bytes with none. One made
+the first time through (the guarded kind) is not generated yet.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1458,7 +1468,7 @@ overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
 the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes, range-based
-`for`, closures passed to templates, static locals, exceptions, and initializers that are not
+`for`, closures passed to templates, static locals made the first time through, exceptions, and initializers that are not
 constants.
 
 ### How it is checked
@@ -1479,14 +1489,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 47 |
-| Functions generated in them, all computing what clang's do | 603 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 576 |
+| Cases | 48 |
+| Functions generated in them, all computing what clang's do | 615 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 588 |
 
-On the 72 quick-benchmark compiles, 153,426 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 153,731 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 146,718 are generated: 96%. LLVM accepts all 72 modules
+each compile that uses them). 147,211 are generated: 96%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

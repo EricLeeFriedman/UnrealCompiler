@@ -18,7 +18,7 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: the bodies of template instances | done for the functions calls and operators resolve to | clang's dump of the bodies it instantiated |
 | Semantic analysis: constructors | done for the variables a function declares and the objects `T(a)` and `new T(a)` make | the constructor clang's dump names for each |
 | Semantic analysis: conversions, destructors, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
-| Code generation: LLVM IR | begun: functions of numbers, pointers and plain classes, member functions, constructors, overloaded operators | running each module against clang's own compile of the same source |
+| Code generation: LLVM IR | begun: functions of numbers, pointers and plain classes, member functions, constructors, overloaded operators, templates' instances | running each module against clang's own compile of the same source |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
 extensions and compatibility (`/std:c++20`, `-fms-compatibility-version=19.50`).
@@ -831,10 +831,10 @@ written: every lambda is spelled alike).
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 2,759 |
-| Expressions in those: the same as clang's | 14,908 of 15,082 |
+| Ours too | 2,764 |
+| Expressions in those: the same as clang's | 14,928 of 15,102 |
 | Different | 0 |
-| Calls in those: the same function | 6,164 of 6,851 |
+| Calls in those: the same function | 6,169 of 6,856 |
 | Different | 0 |
 | Variables and objects made in those: the same constructor | 1,453 of 1,467 |
 | Different | 0 |
@@ -1161,6 +1161,13 @@ the members, those it does not reach getting their own initializers. A construct
 definition makes each base and then each member in the order they are declared, from its
 initializer in the constructor's list if it has one, and then runs the body.
 
+Functions in templates' instances. A call that semantic analysis resolved to a function
+template's specialization, or to a member of a class template's, names the function and the
+instance. The generator asks for that pair (`Module::wanted`), and generates it like any
+other function: the template's body typed in the instance (`body_begin` with the instance),
+its types read there, under the name the instance gives it (`sema_mangle`), and `linkonce_odr`
+since every object file that uses it makes it. Nothing is generated for a template itself.
+
 An operator the program overloads is a call of the function semantic analysis chose for it
 (`operator_call`): the operands are the arguments, and for a member the first is the object it
 is called on. That covers the binary, unary, assignment, increment and subscript operators
@@ -1170,8 +1177,7 @@ with an operand of class or enum type, since semantic analysis does not look for
 overloaded comma.
 
 **Not yet.** Classes that are not plain (destructors and copy constructors of their own, and
-so objects of many of Unreal's classes), virtual calls, templates' instances, wide string
-literals, range-based
+so objects of many of Unreal's classes), virtual calls, wide string literals, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
@@ -1193,16 +1199,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 15 |
-| Functions generated in them, all computing what clang's do | 146 |
-| Signatures the same as in clang's IR | 146 |
+| Cases | 16 |
+| Functions generated in them, all computing what clang's do | 178 |
+| Signatures the same as in clang's IR | 178 |
 
-On the 72 quick-benchmark compiles, 95,662 functions of namespaces and of classes that are
-not templates should be defined (most of them the same header functions counted once for
-each compile that calls them), and 23,045 are generated: 24%. LLVM accepts all 72 modules
+On the 72 quick-benchmark compiles, 105,876 functions should be defined: those of namespaces
+and of classes that other object files can call, and the static, inline and instantiated
+ones that something generated calls (most of them the same header functions counted once for
+each compile that uses them). 35,495 are generated: 34%. LLVM accepts all 72 modules
 (`clang -c` on each). What stops the rest, most often first: a parameter or a result of a
 class that is not plain, a mangled name not written yet (functions of vector types), a call
-of a virtual function, a call of a function in a template's instance. (A friend defined
-inside a class template is not counted: each specialization of the template makes its own.)
-The functions of templates' instances, which are much of Unreal's code, are not counted
-yet. Writing all 72 modules takes 4.1 s after parsing.
+of a virtual function, a call semantic analysis did not resolve. The count of functions that
+should be defined grows as more are generated, since a function is only asked for by one
+that was generated. Writing all 72 modules takes 4.4 s after parsing.

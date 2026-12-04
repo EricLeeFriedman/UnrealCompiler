@@ -28,6 +28,10 @@
 // conversions, an argument to its parameter's type, a condition to bool) have no nodes: they
 // are worked out here from the two types.
 //
+// Functions in templates' instances: a function template's specialization, a member of a
+// class template's. One is generated when something generated calls it, from the template's
+// body typed in the instance, under the name the instance gives it.
+//
 // Anything else stops the function: `fail` records what it was, and the function is left out.
 #include "ir/ir.h"
 
@@ -68,6 +72,7 @@ UC_ASSERT_PLAIN_DATA(Val);
 struct Used {
     Str name;
     u32 decl;
+    u32 inst;  // the instance the declaration is read in, or 0
     bool is_function;
     bool defined;
 };
@@ -79,8 +84,9 @@ struct Module {
     Arena* scratch;
     Array<Used> used;
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
-    Array<u32> wanted;             // static and inline functions that are called: generated after the rest
-    HashMap<u32, u32> is_wanted;   // by declaration
+    Array<Entity> wanted;          // functions that are called and that only this module can define (static,
+                                   //   inline, in a template's instance): generated after the rest
+    HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
     Array<Str> strings;            // the bytes of the string literals used, each with its zero: "@.str.<index>"
     bool uses_memcpy;
     bool uses_memset;
@@ -93,6 +99,7 @@ struct Emit {
     Arena* scratch;
     Typer typer;
     u32 fn;
+    u32 inst;              // the instance the function is generated in, or 0
     QualType this_class;   // in a member function that is not static: the class "this" points to; else 0
     QualType result;       // what the function returns
     u32 temps;
@@ -883,7 +890,7 @@ Val string_literal(Emit* e, u32 node) {
 }
 
 // Notes that the module uses `name`, and returns its place in Module::used.
-u32 note_used(Module* m, Str name, u32 decl, bool is_function) {
+u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
     u32* at = m->used_index.find_or_add(hash_str(name), 0);
     if (*at != 0 && str_eq(m->used.data[*at - 1].name, name)) return *at - 1;
     if (*at != 0) {
@@ -894,12 +901,14 @@ u32 note_used(Module* m, Str name, u32 decl, bool is_function) {
         Used other = {};
         other.name = push_str(m->scratch, name);
         other.decl = decl;
+        other.inst = inst;
         other.is_function = is_function;
         return m->used.push(other);
     }
     Used used = {};
     used.name = push_str(m->scratch, name);
     used.decl = decl;
+    used.inst = inst;
     used.is_function = is_function;
     u32 index = m->used.push(used);
     *m->used_index.find_or_add(hash_str(name), 0) = index + 1;
@@ -907,10 +916,26 @@ u32 note_used(Module* m, Str name, u32 decl, bool is_function) {
 }
 
 // The mangled name of a function or a variable, on `scratch`. Empty if it has none yet.
-Str mangled(Emit* e, u32 decl) {
+Str mangled(Emit* e, u32 decl, u32 inst) {
     u64 start = arena_pos(e->scratch);
-    if (!sema_mangle(e->s, decl, 0, e->scratch)) return Str{};
+    if (!sema_mangle(e->s, decl, inst, e->scratch)) return Str{};
     return Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
+}
+
+// The scope function `fn` is a member of: a function template's function is where its
+// template is.
+const Scope& home_scope(const Parser* p, u32 fn) {
+    const Decl& d = p->decls.data[fn];
+    u32 placed = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate ? d.parent : fn;
+    return p->scopes.data[p->decls.data[placed].scope];
+}
+
+// The instance of the class a function in `inst` is a member of: `inst` itself, or for a
+// function template's own instance the one around it.
+u32 class_instance(Sema* s, u32 inst) {
+    if (inst == 0) return 0;
+    const Inst& in = s->insts.data[inst];
+    return in.tmpl != 0 && s->p->decls.data[in.tmpl].kind == DeclKind::FunctionTemplate ? in.parent : inst;
 }
 
 bool has_specifier(Sema* s, u32 decl, Kw kw) {
@@ -924,7 +949,7 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
     return false;
 }
 
-const char* linkage_of(Sema* s, u32 decl, bool is_function, bool* comdat);
+const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
 
 // What a name means as an operand.
 Val name_expr(Emit* e, u32 node) {
@@ -951,9 +976,9 @@ Val name_expr(Emit* e, u32 node) {
         if (is_reference(s, declared)) return fail(e, "a reference that is a variable of a namespace");
         // A const variable of a namespace has no name others can use: its value is used.
         if (qt_quals(canonical(s, declared)) & kQualConst) return constant_expr(e, node, typed.type);
-        Str name = mangled(e, n.ref);
+        Str name = mangled(e, n.ref, 0);
         if (name.len == 0) return fail(e, "a variable with no mangled name yet");
-        note_used(e->m, name, n.ref, false);
+        note_used(e->m, name, n.ref, 0, false);
         char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
         text[0] = '@';
         text[1] = '"';
@@ -1426,7 +1451,8 @@ bool put_signature_type(Emit* e, QualType type, bool is_result) {
 // operator. `object_node` is the expression a member function is called on ("a" of "a.f()" or
 // "a + b", the pointer of "p->f()" with `arrow`), 0 for "this"; `arg_nodes` the arguments;
 // `extra_zero` adds the int that tells "x++" from "++x".
-Val emit_call(Emit* e, u32 node, u32 callee, u32 object_node, bool arrow, const u32* arg_nodes, u32 arg_count, bool extra_zero, Str constructed = Str{}) {
+Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, bool arrow, const u32* arg_nodes, u32 arg_count, bool extra_zero,
+              Str constructed = Str{}) {
     Sema* s = e->s;
     const Parser* p = s->p;
     Str into = e->into;
@@ -1439,8 +1465,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 object_node, bool arrow, const 
     // A member function that is not static is given the object's address first.
     Str object = {};
     bool has_object = false;
-    if (p->scopes.data[d.scope].kind == ScopeKind::Class) {
-        u32 declared = member_declaration(s, callee, 0);
+    const Scope& home = home_scope(p, callee);
+    if (home.kind == ScopeKind::Class) {
+        u32 declared = member_declaration(s, callee, callee_inst);
         if (d.name == kNameDestructor || (d.name == kNameConstructor && constructed.len == 0)) return fail(e, "a call of a constructor or a destructor");
         bool is_static = has_specifier(s, declared, Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
                          d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray;
@@ -1449,7 +1476,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 object_node, bool arrow, const 
             has_object = true;
         } else if (!is_static) {
             bool unknown = false;
-            if ((function_facts(s, declared, 0, &unknown) & kFactVirtual) || unknown) return fail(e, "a call of a virtual function");
+            if ((function_facts(s, declared, class_instance(s, callee_inst), &unknown) & kFactVirtual) || unknown) return fail(e, "a call of a virtual function");
             QualType cls = 0;
             if (object_node != 0) {
                 Val target = arrow ? rvalue(e, object_node) : expr(e, object_node);
@@ -1472,20 +1499,20 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 object_node, bool arrow, const 
             Why why = Why::None;
             const RecordLayout* layout = sema_type_layout(s, cls, &why);
             u64 offset = 0;
-            if (layout == nullptr || !base_place(s, layout, p->scopes.data[d.scope].owner, &offset, 0)) {
+            if (layout == nullptr || !base_place(s, layout, home.owner, &offset, 0)) {
                 return fail(e, "a call of a member function of a base whose place is not known");
             }
             object = offset_address(e, object, offset);
             has_object = true;
         }
-    } else if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) {
+    } else if (home.kind != ScopeKind::Namespace) {
         return fail(e, "a call of a local function");
     }
-    QualType fn_type = decl_type(s, callee, 0);
+    QualType fn_type = decl_type(s, callee, callee_inst);
     if (fn_type == 0 || is_unresolved(s, fn_type)) return fail(e, "a call of a function with no type");
     const Type ft = canonical_type(s, fn_type);
     if (ft.kind != TypeKind::Function) return fail(e, "a call of something that is not a function");
-    Str name = mangled(e, callee);
+    Str name = mangled(e, callee, callee_inst);
     if (name.len == 0) return fail(e, "a call of a function with no mangled name yet");
     Passing result = result_passing(s, ft.a, has_object);
     if (constructed.len != 0) {
@@ -1562,17 +1589,17 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 object_node, bool arrow, const 
         ++argc;
     }
     if (argc < ft.c) return fail(e, "a call that leaves arguments to their defaults");
-    note_used(e->m, name, callee, true);
+    note_used(e->m, name, callee, callee_inst, true);
     {
-        // A static or an inline function is generated only if it is called: now it is.
-        u32 definition = definition_of(s, callee, 0);
+        // A function only this module can define is generated only if it is called: now it is.
+        u32 definition = definition_of(s, callee, callee_inst);
         const Decl& dd = p->decls.data[definition];
         bool comdat = false;
         bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
-        if (has_body && linkage_of(s, definition, true, &comdat)[0] != 'd') {
+        if (has_body && linkage_of(s, definition, callee_inst, true, &comdat)[0] != 'd') {
             bool added = false;
-            e->m->is_wanted.find_or_add(definition, 1, &added);
-            if (added) e->m->wanted.push(definition);
+            e->m->is_wanted.find_or_add((u64{callee_inst} << 32) | definition, 1, &added);
+            if (added) e->m->wanted.push(Entity{definition, callee_inst});
         }
     }
     Val v = {};
@@ -1651,7 +1678,6 @@ Val call_expr(Emit* e, u32 node) {
     u32 callee = 0;
     u32 callee_inst = 0;
     if (!body_callee(&e->typer, node, &callee, &callee_inst)) return fail(e, "a call that is not of a function by name");
-    if (callee_inst != 0) return fail(e, "a call of a function in a template's instance");
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
@@ -1672,7 +1698,7 @@ Val call_expr(Emit* e, u32 node) {
         return fail(e, "a call through an expression");
     }
     e->into = into;
-    return emit_call(e, node, callee, object, arrow, args, argc, false);
+    return emit_call(e, node, callee, callee_inst, object, arrow, args, argc, false);
 }
 
 // An operator the program overloads, at `node`: a call of its function with the operands. A
@@ -1686,7 +1712,6 @@ Val operator_call(Emit* e, u32 node) {
     u32 callee = 0;
     u32 callee_inst = 0;
     if (!body_callee(&e->typer, node, &callee, &callee_inst)) return fail(e, "an operator with no function");
-    if (callee_inst != 0) return fail(e, "an operator function in a template's instance");
     const Decl& d = p->decls.data[callee];
     // The function must be the operator written: "a != b" may have been decided by an
     // operator==, with its result turned around, and that is not generated yet.
@@ -1696,11 +1721,11 @@ Val operator_call(Emit* e, u32 node) {
     bool one = n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix;
     if (one) operands[1] = 0;
     if (operands[0] == 0 || (!one && operands[1] == 0)) return fail(e, "an operator without its operands");
-    bool is_member = p->scopes.data[d.scope].kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, 0), Kw::static_);
+    bool is_member = home_scope(p, callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, callee_inst), Kw::static_);
     bool postfix = n.kind == NodeKind::Postfix;
     e->into = into;
-    if (is_member) return emit_call(e, node, callee, operands[0], false, operands + 1, one ? 0 : 1, postfix);
-    return emit_call(e, node, callee, 0, false, operands, one ? 1 : 2, postfix);
+    if (is_member) return emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, one ? 0 : 1, postfix);
+    return emit_call(e, node, callee, callee_inst, 0, false, operands, one ? 1 : 2, postfix);
 }
 
 // The elements of an array from a list of initializers: zeros, then each initializer in its
@@ -1964,11 +1989,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         value_into(e, args[0], to, type);
         return;
     }
-    if (r.inst != 0) {
-        fail(e, "a constructor in a template's instance");
-        return;
-    }
-    emit_call(e, 0, r.decl, 0, false, args, argc, false, to);
+    emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, to);
 }
 
 // Makes the object of class `type` that the expression at `node` is, at `to`, as a parameter
@@ -2170,6 +2191,28 @@ Val expr(Emit* e, u32 node) {
             // "T{...}" of a plain class: made in a temporary slot. Of a number, a cast.
             Expr typed = body_expr(&e->typer, node);
             if (typed.type == 0) return fail(e, "a temporary with no type");
+            Scalar scalar = scalar_of(s, typed.type);
+            if (scalar.kind != kNone && scalar.kind != kVoid && !is_reference(s, typed.type)) {
+                // "T()" and "T(x)" of a number or a pointer: zero, or x converted.
+                u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
+                if (operand != 0 && p->nodes.data[operand].kind == NodeKind::InitList) {
+                    const Node& list = p->nodes.data[operand];
+                    if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
+                    operand = list.first;
+                } else if (operand != 0 && p->nodes.data[operand].next != 0) {
+                    return fail(e, "a number made from several arguments");
+                }
+                if (operand == 0) {
+                    Val zero = {};
+                    zero.type = typed.type;
+                    zero.scalar = scalar;
+                    zero.text = scalar.kind == kPointer ? str_lit("null") : scalar.kind == kFloat ? str_lit("0.0") : scalar.kind == kBool ? str_lit("false") : str_lit("0");
+                    return zero;
+                }
+                Val value = rvalue(e, operand);
+                if (e->why != nullptr) return Val{};
+                return convert(e, value, typed.type, true);
+            }
             const RecordLayout* layout = plain_layout(s, typed.type);
             if (layout == nullptr) return fail(e, "a temporary object of a class that is not plain");
             Val v = {};
@@ -2719,9 +2762,14 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
 // ---- functions and the module ----------------------------------------------------------------
 
 // How a function or a variable is seen from other object files.
-const char* linkage_of(Sema* s, u32 decl, bool is_function, bool* comdat) {
+const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
+    if (inst != 0) {
+        // In a template's instance: whichever object files make it, the program keeps one.
+        *comdat = true;
+        return "linkonce_odr dso_local ";
+    }
     const Scope& scope = s->p->scopes.data[d.scope];
     if (scope.kind == ScopeKind::Class) {
         // A member function: one for the program, and inline if it is defined in its class.
@@ -2849,7 +2897,7 @@ void member_initializers(Emit* e, u32 fn) {
 }
 
 // One function's definition. False, with nothing written and *why set, if it cannot be generated.
-bool emit_function(Module* m, u32 fn, Str name, const char** why) {
+bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u64 start = arena_pos(m->out);
@@ -2862,14 +2910,15 @@ bool emit_function(Module* m, u32 fn, Str name, const char** why) {
     e->out = m->out;
     e->scratch = m->scratch;
     e->fn = fn;
-    body_begin(s, &e->typer, fn, 0);
+    e->inst = inst;
+    body_begin(s, &e->typer, fn, inst);
     const Decl& d = p->decls.data[fn];
-    QualType type = decl_type(s, fn, 0);
+    QualType type = decl_type(s, fn, inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    bool is_member = p->scopes.data[d.scope].kind == ScopeKind::Class;
+    bool is_member = home_scope(p, fn).kind == ScopeKind::Class;
     bool has_this = false;
     if (is_member) {
-        u32 declared = member_declaration(s, fn, 0);
+        u32 declared = member_declaration(s, fn, inst);
         has_this = !(has_specifier(s, declared, Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
                      d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray);
         if (has_this && e->typer.cls != 0) {
@@ -2889,7 +2938,7 @@ bool emit_function(Module* m, u32 fn, Str name, const char** why) {
         bool comdat = false;
         // A definition's linkage is its first declaration's, which may be the one that says
         // static or inline; either says it here.
-        const char* linkage = linkage_of(s, fn, true, &comdat);
+        const char* linkage = linkage_of(s, fn, inst, true, &comdat);
         putf(e->out, "define %s", linkage);
         Passing result = result_passing(s, ft.a, has_this);
         bool is_constructor = d.name == kNameConstructor;
@@ -3037,7 +3086,7 @@ void emit_variable(Module* m, u32 var) {
     u64 mark = arena_pos(m->scratch);
     if (!sema_mangle(s, var, 0, m->scratch)) return;
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
-    u32 index = note_used(m, name, var, false);
+    u32 index = note_used(m, name, var, 0, false);
     if (m->used.data[index].defined) return;
     bool is_extern = has_specifier(s, var, Kw::extern_);
     if (is_extern && d.init == 0) return;  // a declaration: defined elsewhere, or later here
@@ -3059,7 +3108,7 @@ void emit_variable(Module* m, u32 var) {
         }
     }
     bool comdat = false;
-    const char* linkage = linkage_of(s, var, false, &comdat);
+    const char* linkage = linkage_of(s, var, 0, false, &comdat);
     putf(m->out, "@\"%.*s\" = %sglobal %s ", S(name), linkage, mem_type(sc));
     if (sc.kind == kPointer) {
         put(m->out, str_lit("null"));
@@ -3075,12 +3124,12 @@ void emit_variable(Module* m, u32 var) {
 // The declaration of a function the module calls and does not define.
 void declare_function(Module* m, const Used& used) {
     Sema* s = m->s;
-    QualType type = decl_type(s, used.decl, 0);
+    QualType type = decl_type(s, used.decl, used.inst);
     const Type ft = canonical_type(s, type);
     const Decl& d = s->p->decls.data[used.decl];
     bool has_object = false;
-    if (s->p->scopes.data[d.scope].kind == ScopeKind::Class) {
-        has_object = !(has_specifier(s, member_declaration(s, used.decl, 0), Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
+    if (home_scope(s->p, used.decl).kind == ScopeKind::Class) {
+        has_object = !(has_specifier(s, member_declaration(s, used.decl, used.inst), Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
                        d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray);
     }
     // One that could not be generated may be here without a call of it having been: its types
@@ -3133,26 +3182,26 @@ void declare_function(Module* m, const Used& used) {
 }  // namespace
 
 // Generates function `decl`, or writes the line that says why not.
-static void emit_one(Module* m, u32 decl, IrStats* stats) {
+static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
     Sema* s = m->s;
     const Decl& d = s->p->decls.data[decl];
     ++stats->functions;
     u64 mark = arena_pos(m->scratch);
     const char* why = nullptr;
     Str name = {};
-    if (sema_mangle(s, decl, 0, m->scratch)) {
+    if (sema_mangle(s, decl, inst, m->scratch)) {
         name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
     } else {
         why = "a function with no mangled name yet";
     }
     if (why == nullptr) {
         // Defined once, though a call may have named it already.
-        u32 index = note_used(m, name, decl, true);
+        u32 index = note_used(m, name, decl, inst, true);
         if (m->used.data[index].defined) {
             --stats->functions;
             return;
         }
-        if (emit_function(m, decl, name, &why)) {
+        if (emit_function(m, decl, inst, name, &why)) {
             m->used.data[index].defined = true;
             ++stats->generated;
             return;
@@ -3205,10 +3254,13 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         if (in_template) continue;
         // One that other object files cannot call waits until something here calls it.
         bool comdat = false;
-        if (linkage_of(s, decl, true, &comdat)[0] != 'd') continue;
-        emit_one(m, decl, stats);
+        if (linkage_of(s, decl, 0, true, &comdat)[0] != 'd') continue;
+        emit_one(m, decl, 0, stats);
     }
-    for (u32 i = 0; i < m->wanted.count; ++i) emit_one(m, m->wanted.data[i], stats);
+    for (u32 i = 0; i < m->wanted.count; ++i) {
+        Entity wanted = m->wanted.data[i];
+        emit_one(m, wanted.decl, wanted.inst, stats);
+    }
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
     for (u32 i = 0; i < m->strings.count; ++i) {
         Str bytes = m->strings.data[i];
@@ -3238,7 +3290,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         putf(out, "@\"%.*s\" = external dso_local global ", S(used.name));
         u64 type_at = arena_pos(out);
         u32 align = 1;
-        if (!put_object_type(s, out, decl_type(s, used.decl, 0), &align)) {
+        if (!put_object_type(s, out, decl_type(s, used.decl, used.inst), &align)) {
             arena_reset_to(out, type_at);
             put(out, str_lit("i8"));
             align = 1;

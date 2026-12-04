@@ -460,6 +460,57 @@ int run() {
     return total;
 }
 
+==== template_instances
+template <class T> T twice(T x) { return x + x; }
+template <class T, class U> T pick(bool first, T a, U b) { return first ? a : (T)b; }
+template <class T> void swap_them(T& a, T& b) { T t = a; a = b; b = t; }
+template <int N> int times(int x) { return x * N; }
+template <class T> T largest(const T* p, int n) { T best = p[0]; for (int i = 1; i < n; ++i) if (best < p[i]) best = p[i]; return best; }
+template <class T> struct Pair {
+    T first;
+    T second;
+    T sum() const { return first + second; }
+    void set(T a, T b) { first = a; second = b; }
+    template <class U> U as() const { return (U)first + (U)second; }
+    static int count() { return 2; }
+    Pair<T> swapped() const;
+};
+template <class T> Pair<T> Pair<T>::swapped() const { Pair<T> r = {second, first}; return r; }
+template <class T, int N> struct Buffer {
+    T items[N];
+    int used;
+    Buffer() : used(0) {}
+    void push(T v) { items[used++] = v; }
+    T total() const { T t = T(); for (int i = 0; i < used; ++i) t += items[i]; return t; }
+    int room() const { return N - used; }
+};
+template <class T> struct Wrap { T value; explicit Wrap(T v) : value(v) {} T get() const { return value; } };
+template <class T> T unwrap(Wrap<T> w) { return w.get(); }
+template <class T> bool operator<(const Pair<T>& a, const Pair<T>& b) { return a.sum() < b.sum(); }
+struct P2 { int x, y; };
+int run() {
+    int a = 3, b = 4;
+    swap_them(a, b);
+    double d1 = 1.5, d2 = 2.5;
+    swap_them(d1, d2);
+    int nums[4] = {5, 9, 2, 7};
+    double reals[3] = {0.5, 4.25, 1.0};
+    Pair<int> p = {10, 20};
+    Pair<double> q;
+    q.set(1.25, 2.5);
+    Pair<int> s = p.swapped();
+    Buffer<int, 4> buf;
+    buf.push(7); buf.push(8);
+    Buffer<short, 2> small;
+    small.push(300);
+    Wrap<int> w(41);
+    P2 one = {1, 2}, two = {3, 4};
+    swap_them(one, two);
+    return twice(21) + (int)twice(1.25) + pick(true, 5, 2.5) + (int)pick(false, 1.0, 7) + a * 10 + b + (int)d1 + times<6>(7) + largest(nums, 4) +
+           (int)(largest(reals, 3) * 4) + p.sum() + (int)(q.sum() * 4) + q.as<int>() + Pair<char>::count() + s.first + buf.total() + buf.room() +
+           small.total() + small.room() + unwrap(w) + unwrap(Wrap<long long>(1)) + (p < s) + (s < Pair<int>{50, 60}) + one.x * 100 + two.y;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a; Made() : a(1) {} virtual int get() { return a; } };

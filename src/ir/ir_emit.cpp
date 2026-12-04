@@ -1916,6 +1916,14 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Conditional: return conditional_expr(e, node);
         case NodeKind::Comma: {
             if (is_overloaded(e, node)) return operator_call(e, node);
+            // (Semantic analysis does not look for an overloaded comma: with an operand that
+            // could have one, nothing is generated.)
+            u32 operands[2] = {n.first, n.last};
+            for (u32 operand : operands) {
+                Expr typed = body_expr(&e->typer, operand);
+                TypeKind kind = typed.type != 0 ? canonical_type(s, typed.type).kind : TypeKind::None;
+                if (kind == TypeKind::None || kind == TypeKind::Record || kind == TypeKind::Enum) return fail(e, "a comma with an operand of class or enum type");
+            }
             expr(e, n.first);
             return expr(e, n.last);
         }

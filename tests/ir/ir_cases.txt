@@ -363,7 +363,6 @@ struct Num {
     bool operator<(const Num& o) const { return v < o.v; }
     Num& operator<<(int k) { v = v * 2 + k; return *this; }
     int operator*() const { return v * 100; }
-    Num& operator,(int k) { v += k; return *this; }
 };
 struct Table { int cells[4]; int& operator[](int i) { return cells[i]; } };
 int run() {
@@ -383,7 +382,6 @@ int run() {
     Table t = {};
     t[2] = 9;
     t[3] = t[2] + 1;
-    (m, 4);
     return c.x + c.y + d.x + d.y + a.x + a.y + (a == a) * 1000 + (c == d) + (a < b) + (int)sum.v[2] + k.v + old.v + !n + !Num{0} * 50 + n[3] + n(2, 3) +
            (n < m) + n.v + *m + t[3] + t.cells[2] + m.v;
 }

@@ -824,6 +824,19 @@ int run() {
            (int)(lane(s.xy, 0) + lane(s.zw, 1)) + m.tag + (int)m.v[2] + m.c + (int)(w[0] + w[3]) + (int)zero[2] + (int)sizeof(Mixed) + (int)sizeof(V4d);
 }
 
+==== compiler_functions
+int likely(int x) { if (__builtin_expect(!!(x > 3), 1)) return x * 2; return __builtin_expect(x, 0) ? 1 : 0; }
+int bits(unsigned a, unsigned long long b) {
+    return __builtin_popcount(a) + __builtin_popcountll(b) * 3 + __builtin_clz(a) * 5 + __builtin_clzll(b) * 7 + __builtin_ctz(a) * 11 + __builtin_ctzll(b) * 13;
+}
+unsigned rotate(unsigned a, unsigned long long b) {
+    return __builtin_rotateleft32(a, 5) ^ __builtin_rotateright32(a, 9) ^ (unsigned)__builtin_rotateleft64(b, 40) ^ (unsigned)(__builtin_rotateright64(b, 3) >> 32);
+}
+constexpr int chosen() { return __builtin_is_constant_evaluated() ? 1 : 2; }
+int never(int x) { if (x > 100) __builtin_unreachable(); return x; }
+int stop(int x) { if (x < 0) __builtin_trap(); return x + 1; }
+int run() { return likely(5) + likely(2) + likely(0) + bits(0x00F0F000u, 0x0000100000000100ULL) + (int)(rotate(0x12345678u, 0x0123456789ABCDEFULL) % 100000) + chosen() + never(7) + stop(8); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

@@ -49,6 +49,10 @@
 // types, passed and returned as they are, with the arithmetic operators element by element,
 // a cast between two of one size as the same bits, and "v[i]" as the element in memory.
 //
+// The compiler's own functions (builtin_expr): __builtin_expect is its first argument,
+// __builtin_is_constant_evaluated is false, and the bit-counting and rotating ones are LLVM's
+// intrinsics of the same meaning.
+//
 // Functions in templates' instances: a function template's specialization, a member of a
 // class template's. One is generated when something generated calls it, from the template's
 // body typed in the instance, under the name the instance gives it.
@@ -118,6 +122,7 @@ struct Module {
     bool uses_memcpy;
     bool uses_memset;
     bool uses_purecall;
+    Array<Str> intrinsics;         // the declarations of the LLVM intrinsics called, each once
 };
 
 struct Emit {
@@ -2251,6 +2256,111 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     return v;
 }
 
+// Notes that the module calls an LLVM intrinsic, by its declaration ("i32 @llvm.ctpop.i32(i32)").
+void use_intrinsic(Emit* e, const char* declaration) {
+    Str text = str_from_cstr(declaration);
+    for (u32 i = 0; i < e->m->intrinsics.count; ++i) {
+        if (str_eq(e->m->intrinsics.data[i], text)) return;
+    }
+    e->m->intrinsics.push(text);
+}
+
+// A call of one of the compiler's own functions, which semantic analysis types and names no
+// function for. *handled is false if `name` is not one generated here.
+Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 args[4] = {};
+    u32 argc = 0;
+    for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (argc < 4) args[argc] = arg;
+        ++argc;
+    }
+    *handled = true;
+    Val v = {};
+    v.type = type;
+    v.scalar = scalar_of(s, type);
+    if (str_eq(name, str_lit("__builtin_expect")) && argc == 2) {
+        // The value is the first argument; the second only says what it will likely be.
+        Val value = rvalue(e, args[0]);
+        Val likely = rvalue(e, args[1]);
+        (void)likely;
+        if (e->why != nullptr) return Val{};
+        return convert(e, value, type, false);
+    }
+    if (str_eq(name, str_lit("__builtin_is_constant_evaluated")) && argc == 0) {
+        v.text = str_lit("false");  // nothing generated runs at compile time
+        return v;
+    }
+    if ((str_eq(name, str_lit("__builtin_unreachable")) || str_eq(name, str_lit("__builtin_trap")) || str_eq(name, str_lit("__debugbreak"))) && argc == 0) {
+        ensure_block(e);
+        if (str_eq(name, str_lit("__builtin_unreachable"))) {
+            put(e->out, str_lit("  unreachable\n"));
+            e->terminated = true;
+        } else if (str_eq(name, str_lit("__builtin_trap"))) {
+            use_intrinsic(e, "void @llvm.trap()");
+            put(e->out, str_lit("  call void @llvm.trap()\n  unreachable\n"));
+            e->terminated = true;
+        } else {
+            use_intrinsic(e, "void @llvm.debugtrap()");
+            put(e->out, str_lit("  call void @llvm.debugtrap()\n"));
+        }
+        return v;
+    }
+    // One or two integers in, an integer out: LLVM's intrinsic on the argument's width, and
+    // the result brought to the type the function is declared to return.
+    struct Bits {
+        const char* name;
+        u8 bits;
+        const char* op;     // the intrinsic, without its width
+        u8 operands;        // 1: f(x); 2: f(x, x, n), a rotation; 3: f(x, true), a count that is undefined for 0
+    };
+    static const Bits bits[] = {
+        {"__builtin_popcount", 32, "ctpop", 1},     {"__builtin_popcountll", 64, "ctpop", 1},
+        {"__builtin_clz", 32, "ctlz", 3},           {"__builtin_clzll", 64, "ctlz", 3},
+        {"__builtin_ctz", 32, "cttz", 3},           {"__builtin_ctzll", 64, "cttz", 3},
+        {"__builtin_rotateleft32", 32, "fshl", 2},  {"__builtin_rotateleft64", 64, "fshl", 2},
+        {"__builtin_rotateright32", 32, "fshr", 2}, {"__builtin_rotateright64", 64, "fshr", 2},
+    };
+    for (const Bits& b : bits) {
+        if (!str_eq(name, str_from_cstr(b.name))) continue;
+        if (argc != (b.operands == 2 ? 2u : 1u)) break;
+        Scalar wide = {kInt, b.bits, false};
+        Val x = rvalue(e, args[0]);
+        Str value = to_scalar(e, x, wide, false);
+        Str count = {};
+        if (b.operands == 2) {
+            Val y = rvalue(e, args[1]);
+            count = to_scalar(e, y, wide, false);
+        }
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Val made = {};
+        made.scalar = wide;
+        made.text = temp_name(e);
+        const char* ty = b.bits == 32 ? "i32" : "i64";
+        // (The declarations are spelled out: there are few.)
+        if (b.operands == 1) {
+            use_intrinsic(e, b.bits == 32 ? "i32 @llvm.ctpop.i32(i32)" : "i64 @llvm.ctpop.i64(i64)");
+            putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value));
+        } else if (b.operands == 3) {
+            bool leading = b.op[2] == 'l';
+            use_intrinsic(e, leading ? (b.bits == 32 ? "i32 @llvm.ctlz.i32(i32, i1)" : "i64 @llvm.ctlz.i64(i64, i1)")
+                                     : (b.bits == 32 ? "i32 @llvm.cttz.i32(i32, i1)" : "i64 @llvm.cttz.i64(i64, i1)"));
+            putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, i1 true)\n", S(made.text), ty, b.op, ty, ty, S(value));
+        } else {
+            bool left = b.op[3] == 'l';
+            use_intrinsic(e, left ? (b.bits == 32 ? "i32 @llvm.fshl.i32(i32, i32, i32)" : "i64 @llvm.fshl.i64(i64, i64, i64)")
+                                  : (b.bits == 32 ? "i32 @llvm.fshr.i32(i32, i32, i32)" : "i64 @llvm.fshr.i64(i64, i64, i64)"));
+            putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, %s %.*s, %s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value), ty, S(value), ty, S(count));
+        }
+        return convert(e, made, type, false);
+    }
+    *handled = false;
+    return Val{};
+}
+
 // "f(a, b)", "a.f(b)", "p->f(b)", and "a(b)" where a is an object with operator().
 Val call_expr(Emit* e, u32 node) {
     Sema* s = e->s;
@@ -2261,7 +2371,18 @@ Val call_expr(Emit* e, u32 node) {
     if (body_expr(&e->typer, node).type == 0) return fail(e, "a call with no type");
     u32 callee = 0;
     u32 callee_inst = 0;
-    if (!body_callee(&e->typer, node, &callee, &callee_inst)) return fail(e, "a call that is not of a function by name");
+    if (!body_callee(&e->typer, node, &callee, &callee_inst)) {
+        // One of the compiler's own functions, perhaps.
+        u32 named = n.first;
+        while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+        const PpToken& word = tok_at(s, p->nodes.data[named].tok);
+        if (p->nodes.data[named].kind == NodeKind::Name && word.kind == Tok::Identifier) {
+            bool handled = false;
+            Val made = builtin_expr(e, node, ident_text(s, word.ident), body_expr(&e->typer, node).type, &handled);
+            if (handled) return made;
+        }
+        return fail(e, "a call that is not of a function by name");
+    }
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
@@ -4249,6 +4370,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->is_wanted.init(scratch, 64);
     m->strings.init(scratch, 64);
     m->tables.init(scratch, 64);
+    m->intrinsics.init(scratch, 16);
     m->deleters.init(scratch, 64);
     *stats = IrStats{};
     put(out, str_lit("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"));
@@ -4297,6 +4419,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
     }
     if (m->uses_purecall) put(out, str_lit("declare dso_local void @_purecall()\n\n"));
+    for (u32 i = 0; i < m->intrinsics.count; ++i) putf(out, "declare %.*s\n\n", S(m->intrinsics.data[i]));
     if (m->uses_delete) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
     for (u32 i = 0; i < m->strings.count; ++i) {

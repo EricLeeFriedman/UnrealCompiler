@@ -1418,6 +1418,8 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     return v;
 }
 
+Val arrow_object(Emit* e, u32 node);
+
 // "a.m" and "p->m".
 Val member_expr(Emit* e, u32 node) {
     Sema* s = e->s;
@@ -1433,7 +1435,7 @@ Val member_expr(Emit* e, u32 node) {
     if (d.kind == DeclKind::Var) return declared_expr(e, node, decl);  // a static member: "a.m" is the class's m
     if (d.kind != DeclKind::Field) return fail(e, "a member that is not a field");
     bool arrow = n.op == static_cast<u16>(Tok::Arrow);
-    Val object = arrow ? rvalue(e, n.first) : expr(e, n.first);
+    Val object = arrow ? arrow_object(e, n.first) : expr(e, n.first);
     if (e->why != nullptr) return Val{};
     QualType cls = object.type;
     if (arrow) {
@@ -1447,11 +1449,30 @@ Val member_expr(Emit* e, u32 node) {
 }
 
 Val through_conversion(Emit* e, Val object, bool explicit_too);
+Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
 
 Val rvalue(Emit* e, u32 node) {
     Val v = expr(e, node);
     // An object where a number or a pointer is wanted: what its conversion function gives.
     if (e->why == nullptr && v.is_lvalue && v.scalar.kind == kNone && canonical_type(e->s, v.type).kind == TypeKind::Record) return through_conversion(e, v, false);
+    return v.is_lvalue ? load(e, v) : v;
+}
+
+// The pointer "x->m" goes through, x being the expression at `node`: x itself, or for an
+// object what its class's operator-> returns, and so on down to a pointer.
+Val arrow_object(Emit* e, u32 node) {
+    Sema* s = e->s;
+    Val v = expr(e, node);
+    for (u32 steps = 0; e->why == nullptr && v.scalar.kind == kNone && canonical_type(s, v.type).kind == TypeKind::Record; ++steps) {
+        if (!v.is_lvalue || steps == 8) return fail(e, "-> on a temporary object");
+        u32 inst = 0;
+        u32 fn = body_arrow_function(s, v.type, &inst);
+        if (fn == 0) return fail(e, "-> on an object whose operator-> is not decided");
+        QualType type = expr_decl_type(s, fn, inst);
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return fail(e, "-> on an object whose operator-> is not decided");
+        v = member_result(e, v, fn, inst, canonical_type(s, type).a);
+    }
+    if (e->why != nullptr) return Val{};
     return v.is_lvalue ? load(e, v) : v;
 }
 
@@ -1484,6 +1505,11 @@ QualType declared_type(Emit* e, u32 decl) {
         if (d.kind == DeclKind::Var && d.init != 0 && e->s->p->nodes.data[d.init].kind == NodeKind::Lambda) {
             Expr made = body_expr(&e->typer, d.init);
             if (made.type != 0) return made.type & ~kQualMask;
+        }
+        // "auto x = init;": what the initializer makes it.
+        if (d.kind == DeclKind::Var && d.init != 0 && type != 0 && unresolved_why(e->s, type) == Why::Auto) {
+            QualType deduced = body_auto_type(&e->typer, decl);
+            if (deduced != 0) return deduced;
         }
     }
     return type;
@@ -2346,6 +2372,15 @@ Val binary_expr(Emit* e, u32 node) {
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "an operator with no type");
     if (is_overloaded(e, node)) return operator_call(e, node);
+    // An operator function semantic analysis looked for and could not choose.
+    switch (body_call_why(&e->typer, node)) {
+        case kWhyNone: break;
+        case kWhyTemplate: return fail(e, "an operator function template whose arguments are not deduced");
+        case kWhyConversion: return fail(e, "an operator decided by a conversion that is not judged");
+        case kWhyAmbiguous: return fail(e, "an operator no candidate is the best for by the rules followed");
+        case kWhyTooMany: return fail(e, "an operator with more candidates than are looked at");
+        default: return fail(e, "an operator on objects whose function is not chosen");
+    }
     Tok op = tok_at(s, n.tok).kind;
     if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical(e, n, op == Tok::AmpAmp, typed.type);
     Val a = rvalue(e, n.first);
@@ -2672,7 +2707,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             }
             QualType cls = 0;
             if (object_node != 0) {
-                Val target = arrow ? rvalue(e, object_node) : expr(e, object_node);
+                Val target = arrow ? arrow_object(e, object_node) : expr(e, object_node);
                 if (e->why != nullptr) return Val{};
                 cls = target.type;
                 if (arrow) {
@@ -2913,17 +2948,25 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
 // to something that is not a class is to one type).
 Val through_conversion(Emit* e, Val object, bool explicit_too) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     if (e->why != nullptr) return Val{};
     u32 inst = 0;
     u32 fn = class_scalar_function(s, object.type, explicit_too, &inst);
-    if (fn == 0) return fail(e, "a value of this type");
-    QualType target = conversion_target(s, fn, inst);
+    if (fn == 0) return fail(e, "an object where a number is needed, with no operator or conversion chosen");
+    return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
+}
+
+// What the member function `fn` of the object `object`, which takes no arguments and returns
+// `target`, a number or a pointer or a reference to one, gives when called.
+Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
     if (target == 0 || is_unresolved(s, target)) return fail(e, "a value of this type");
     bool by_reference = is_reference(s, target);
     QualType value_type = by_reference ? canonical_type(s, target).a : target;
     Scalar sc = scalar_of(s, value_type);
-    if (sc.kind == kNone || sc.kind == kVoid) return fail(e, "a value of this type");
+    // (A reference to an object is that object: an operator-> may return one, for its own operator->.)
+    bool refers_to_object = by_reference && sc.kind == kNone && canonical_type(s, value_type).kind == TypeKind::Record;
+    if ((sc.kind == kNone && !refers_to_object) || sc.kind == kVoid) return fail(e, "a value of this type");
     bool unknown = false;
     if ((function_facts(s, fn, inst, &unknown) & kFactVirtual) != 0 || unknown) return fail(e, "a conversion function that may be virtual");
     // The function may be a base's: it is given that part of the object.
@@ -2957,7 +3000,7 @@ Val through_conversion(Emit* e, Val object, bool explicit_too) {
     putf(e->out, " @\"%.*s\"(ptr %.*s)\n", S(name), S(self));
     if (by_reference) {
         v.is_lvalue = true;
-        return load(e, v);
+        return refers_to_object ? v : load(e, v);
     }
     v.type = value_type & ~kQualMask;
     return v;
@@ -3606,7 +3649,7 @@ Val call_expr(Emit* e, u32 node) {
             if (mn.kind == NodeKind::Member && mn.tok > 0 && tok_is(s, mn.tok - 1, Tok::Tilde) && mn.first != 0 && p->nodes.data[n.first].next == 0) {
                 bool arrow = mn.op == static_cast<u16>(Tok::Arrow);
                 bool qualified = mn.tok > 1 && tok_is(s, mn.tok - 2, Tok::ColonColon);
-                Val object = arrow ? rvalue(e, mn.first) : expr(e, mn.first);
+                Val object = arrow ? arrow_object(e, mn.first) : expr(e, mn.first);
                 if (e->why != nullptr) return Val{};
                 QualType ended = object.type;
                 if (arrow) {

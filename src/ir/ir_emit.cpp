@@ -3915,7 +3915,24 @@ void declare_local(Emit* e, u32 decl) {
             for (u32 child = nothing ? p->decls.data[layout->decl].first_child : 0; child != 0; child = p->decls.data[child].next) {
                 if (p->decls.data[child].kind == DeclKind::Field && p->decls.data[child].init != 0) nothing = false;
             }
-            if (!nothing) fail(e, "an array of objects that have a constructor or members with initializers");
+            if (!nothing) {
+                // Each element is made as an object declared alone would be, in order.
+                u64 size = 0;
+                u64 element_size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (layout == nullptr || !sema_size_align(s, type, &size, &align, &why) || !sema_size_align(s, element, &element_size, &align, &why) || element_size == 0 ||
+                    size / element_size > 64) {
+                    fail(e, "an array of objects that have a constructor or members with initializers");
+                    return;
+                }
+                char* array_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+                int array_len = std::snprintf(array_text, 16, "%%v%u", decl);
+                Str array = Str{array_text, static_cast<u64>(array_len)};
+                for (u64 i = 0; i < size / element_size && e->why == nullptr; ++i) {
+                    construct_into(e, element & ~kQualMask, 0, true, offset_address(e, array, i * element_size));
+                }
+            }
         }
         return;
     }

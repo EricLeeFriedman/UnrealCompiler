@@ -579,6 +579,10 @@ expressions without one says how much is left. What it does:
   `__atomic_exchange_n`, `__atomic_load_n`, `__atomic_store_n` and
   `__atomic_compare_exchange_n`, are typed by what the pointer points to
   (`atomic_builtin_call`).
+  In a member function of a class written inside a class template, typed in an instance of
+  the template (`TSizedHeapAllocator<32>::ForAnyElementType`, which every `TArray` has),
+  `this` points to the class in that instance (`typer_begin_inst`): the class is not a
+  template itself, and is named by its declaration and the instance it is in.
   A call by an unqualified name finds only the functions declared before it, as the language
   has it. In a template's instance, the arguments' namespaces are then looked in whole, since
   the instance is made after the template is written: `later(t)` in a template finds a
@@ -1224,6 +1228,8 @@ fills m with x. A member of a base that is a template's instance has its type re
 instance (`field_place` gives it). The atomic operations are `atomicrmw`, `load atomic`,
 `store atomic` and `cmpxchg`, always in the strictest order, which satisfies any that is
 asked for; a compare-exchange that does not exchange stores what it found in `*expected`.
+A local array of objects declared with no initializer has each element made in order, as an
+object declared alone would be (up to 64 elements).
 
 Vectors: `v[i]` of a vector that is a value is `extractelement`; `-v`, `+v` and `~v` work element by element, and a comparison of two vectors gives a
 vector of signed integers as wide as the elements, all ones where it holds (`long` elements
@@ -1385,21 +1391,21 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 38 |
-| Functions generated in them, all computing what clang's do | 477 |
-| Signatures the same as in clang's IR (the other function is one clang inlines and does not write) | 476 |
+| Cases | 40 |
+| Functions generated in them, all computing what clang's do | 498 |
+| Signatures the same as in clang's IR (the other function is one clang inlines and does not write) | 497 |
 
-On the 72 quick-benchmark compiles, 135,882 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 136,033 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 126,752 are generated: 93%. LLVM accepts all 72 modules
+each compile that uses them). 127,306 are generated: 94%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, default arguments and lambdas. No module is complete yet:
-the one with the fewest functions missing lacks 29, nearly all of them functions of the
+the one with the fewest functions missing lacks 24, nearly all of them functions of the
 headers every compile includes, so each of those that is generated brings all 72 closer. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 6.5 s after parsing.
+that was generated. Writing all 72 modules takes 6.6 s after parsing.
 (A function declared `static` after an attribute, as the compiler's own headers declare
 theirs, was counted as one other object files could call; without those the count that
 should be defined fell by about 8,700.)

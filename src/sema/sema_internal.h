@@ -270,6 +270,41 @@ void body_begin_variable(Sema* s, Typer* t, u32 variable);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+// A range-based for, "for (T x : r) body", as the statements it stands for:
+//   auto&& range = r; auto it = begin; auto end = end;
+//   for (; it != end; ++it) { T x = *it; body }
+// For an array, begin and end are its first element's address and the one past its last, and
+// the three operators are the built-in ones. For an object, begin and end are its class's
+// members of those names, and each operator is a function overload resolution chose, or the
+// built-in one (0) where both are pointers.
+struct RangeFor {
+    u32 variable;  // the variable the statement declares
+    u32 range;     // the node of what it goes over
+    u32 body;      // the statement repeated
+    u32 init;      // "for (init; x : r)": the statement before, or 0
+    bool is_array;
+    bool differ_negated;   // "it != end" is by an operator==, whose answer is turned around
+    bool differ_reversed;  //   and it takes end first
+    u64 bound;             // an array's
+    Expr over;             // the range expression
+    QualType iterator;     // what begin gives: for an array, a pointer to its element
+    QualType sentinel;     // what end gives
+    u32 begin_fn;
+    u32 begin_inst;
+    u32 end_fn;
+    u32 end_inst;
+    u32 differ_fn;  // "it != end"
+    u32 differ_inst;
+    u32 next_fn;    // "++it"
+    u32 next_inst;
+    u32 star_fn;    // "*it"
+    u32 star_inst;
+    Expr element;   // what "*it" is
+};
+UC_ASSERT_PLAIN_DATA(RangeFor);
+// False if the statement at `node` is not one that is followed.
+bool body_range_for(Typer* t, u32 node, RangeFor* out);
+bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth);
 // The type of the variable `decl` declared with auto ("auto x = init;", "const auto& x = init;"),
 // a reference type for a reference; 0 if it is not one of the forms followed.
 QualType body_auto_type(Typer* t, u32 decl);

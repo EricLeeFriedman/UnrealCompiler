@@ -172,6 +172,11 @@ struct Module {
     Array<u64> static_keys;        // the static local variables defined: (instance << 32) | declaration,
     Array<Str> static_names;       //   each with the name it has in the module ("@" and all)
     Array<Str> static_definitions; //   and its definition's text
+    Array<Str> static_guards;      //   and, for one made the first time through, its guard's name; else empty
+    Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
+    Array<QualType> static_end_types;  //   and its type
+    bool uses_guards;              // _Init_thread_header and its kind
+    bool uses_atexit;
 };
 
 struct Emit {
@@ -222,6 +227,10 @@ struct Emit {
     u32 captured[64];      // a lambda's function: the variables it captures, whose slot holds the
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
     const ClosureCall* closure;  // set for one call: it is of a closure, not of a declared function
+    u32 guards;                  // how many static locals of the function are made the first time through
+    QualType call_type;          // set for one call that no expression stands for: what the call gives,
+    const Val* call_given;       //   and its operands, worked out already: the object first if the function
+    u32 call_given_count;        //   is a member that takes one, then the arguments
     Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
@@ -1509,7 +1518,7 @@ QualType declared_type(Emit* e, u32 decl) {
             if (made.type != 0) return made.type & ~kQualMask;
         }
         // "auto x = init;": what the initializer makes it.
-        if (d.kind == DeclKind::Var && d.init != 0 && type != 0 && unresolved_why(e->s, type) == Why::Auto) {
+        if (d.kind == DeclKind::Var && type != 0 && unresolved_why(e->s, type) == Why::Auto) {
             QualType deduced = body_auto_type(&e->typer, decl);
             if (deduced != 0) return deduced;
         }
@@ -1840,14 +1849,16 @@ bool is_imported(Sema* s, u32 decl) {
 // gives it, so that the program keeps one; that is known for one in the function's outermost
 // block. Only a variable whose first value is known while compiling: a number or a pointer
 // with a constant initializer or none, or an object of plain bytes with none.
-Str static_local(Emit* e, u32 decl) {
+Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
     Module* m = e->m;
     const Decl& d = p->decls.data[decl];
     u64 key = (u64{e->inst} << 32) | decl;
     for (u32 i = 0; i < m->static_keys.count; ++i) {
-        if (m->static_keys.data[i] == key) return m->static_names.data[i];
+        if (m->static_keys.data[i] != key) continue;
+        if (guard != nullptr) *guard = m->static_guards.data[i];
+        return m->static_names.data[i];
     }
     if (has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) {
         fail(e, "a local variable that is thread_local or extern");
@@ -1905,9 +1916,17 @@ Str static_local(Emit* e, u32 decl) {
     } else {
         ok = false;
     }
+    bool guarded = false;
     if (!ok) {
-        fail(e, "a static local variable made the first time through, or from a list");
-        return Str{};
+        // Not a value known while compiling: zeros, and made the first time the declaration is
+        // come to (declare_local), behind a guard.
+        bool number = sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat || sc.kind == kVector;
+        if (!sema_size_align(s, type, &size, &align, &why) || size == 0 || !(number || (c.kind == TypeKind::Record && plain_layout(s, type) != nullptr))) {
+            fail(e, "a static local variable made the first time through, of this type");
+            return Str{};
+        }
+        guarded = true;
+        std::snprintf(value, 32, "%s", sc.kind == kPointer ? "null" : sc.kind == kFloat ? "0.0" : sc.kind == kVector ? "zeroinitializer" : "0");
     }
     // Its name, and how other object files see it.
     bool comdat = false;
@@ -1927,6 +1946,25 @@ Str static_local(Emit* e, u32 decl) {
     }
     put(e->scratch, str_lit("\""));
     Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    Str guard_name = {};
+    if (guarded) {
+        // The guard: 0 until the variable is made. Shared with the variable, where that is:
+        // named after it ("?$TSS<n>@", what the variable is in, "@4HA"), and kept with it.
+        u64 last = name.len;
+        for (u64 i = 0; i + 1 < name.len; ++i) {
+            if (name.data[i] == '@' && name.data[i + 1] == '4') last = i;
+        }
+        u64 first = 3;  // past '@', '"' and '?'
+        while (first < name.len && name.data[first] != '@') ++first;
+        u64 guard_at = arena_pos(e->scratch);
+        if (shared && first < last && last < name.len) {
+            putf(e->scratch, "@\"?$TSS%u%.*s@4HA\"", e->guards, static_cast<int>(last - first), name.data + first);
+        } else {
+            putf(e->scratch, "@\"static.%u.%u.guard\"", decl, e->inst);
+        }
+        guard_name = Str{reinterpret_cast<const char*>(e->scratch->base) + guard_at, arena_pos(e->scratch) - guard_at};
+        ++e->guards;
+    }
     u64 text_at = arena_pos(e->scratch);
     if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
     putf(e->scratch, "%.*s = %s global ", S(name), shared ? "linkonce_odr dso_local" : "internal");
@@ -1936,11 +1974,19 @@ Str static_local(Emit* e, u32 decl) {
         putf(e->scratch, "[%llu x i8] zeroinitializer", static_cast<unsigned long long>(size));
     }
     putf(e->scratch, "%s, align %u\n\n", shared ? ", comdat" : "", align);
+    if (guarded) {
+        putf(e->scratch, "%.*s = %s global i32 0", S(guard_name), shared ? "linkonce_odr dso_local" : "internal");
+        if (shared) putf(e->scratch, ", comdat($%.*s)", static_cast<int>(name.len - 1), name.data + 1);
+        put(e->scratch, str_lit(", align 4\n\n"));
+        m->uses_guards = true;
+    }
     Str text = Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
     (void)mark;
     m->static_keys.push(key);
     m->static_names.push(name);
     m->static_definitions.push(text);
+    m->static_guards.push(guard_name);
+    if (guard != nullptr) *guard = guard_name;
     return name;
 }
 
@@ -2692,12 +2738,19 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     bool direct = e->direct;
     e->direct = false;
     // (A constructor is called for an object at `constructed`, not for an expression.)
-    Expr typed = constructed.len != 0 ? Expr{} : body_expr(&e->typer, node);
-    if (constructed.len == 0 && typed.type == 0) return fail(e, "a call with no type");
+    Expr typed = constructed.len != 0 || e->call_type != 0 ? Expr{} : body_expr(&e->typer, node);
+    if (constructed.len == 0 && e->call_type == 0 && typed.type == 0) return fail(e, "a call with no type");
     const ClosureCall* closure = e->closure;
     e->closure = nullptr;
     Str leading = e->leading;
     e->leading = Str{};
+    QualType call_type = e->call_type;
+    const Val* given = e->call_given;
+    u32 given_count = e->call_given_count;
+    e->call_type = 0;
+    e->call_given = nullptr;
+    e->call_given_count = 0;
+    if (call_type != 0) typed.type = call_type;
     const Decl& d = p->decls.data[callee];
     if (closure == nullptr && d.kind != DeclKind::Function) return fail(e, "a call of something that is not a function");
     // A member function that is not static is given the object's address first.
@@ -2726,8 +2779,13 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 return fail(e, "a call of a virtual function whose slot is not known");
             }
             QualType cls = 0;
-            if (object_node != 0) {
-                Val target = arrow ? arrow_object(e, object_node) : expr(e, object_node);
+            if (object_node != 0 || given != nullptr) {
+                if (given != nullptr && given_count == 0) return fail(e, "a call of a member function with no object");
+                Val target = given != nullptr ? given[0] : arrow ? arrow_object(e, object_node) : expr(e, object_node);
+                if (given != nullptr) {
+                    ++given;
+                    --given_count;
+                }
                 if (e->why != nullptr) return Val{};
                 cls = target.type;
                 if (arrow) {
@@ -2778,6 +2836,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     u32 all_args[kMaxCallArgs] = {};
     u32 all_count = 0;
     for (u32 at = 0; at < arg_count && all_count < kMaxCallArgs; ++at) all_args[all_count++] = arg_nodes[at];
+    if (given != nullptr) all_count = given_count < kMaxCallArgs ? given_count : u32{kMaxCallArgs};  // (no nodes: the values are at hand)
     u32 default_owner = 0;  // the declaration the defaults are written in: they are typed there
     if (leading.len != 0) {
         // The size an operator new is given, before the arguments written.
@@ -2789,7 +2848,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         args[0].scalar = Scalar{kInt, 64, false};
         argc = 1;
     }
-    if (!extra_zero && all_count == arg_count && all_count < ft.c && closure == nullptr && leading.len == 0) {
+    if (!extra_zero && all_count == arg_count && all_count < ft.c && closure == nullptr && leading.len == 0 && given == nullptr) {
         u32 declarations[3] = {callee, member_declaration(s, callee, callee_inst), definition_of(s, callee, callee_inst)};
         for (u32 at = all_count; at < ft.c && at < kMaxCallArgs; ++at) {
             u32 found = 0;
@@ -2819,7 +2878,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             passed[argc] = pass;
             if (pass.how == kPassBad) return fail(e, "an argument of this type");
             if (is_reference(s, param)) {
-                Val referred = with_address(e, expr(e, arg));
+                Val referred = with_address(e, given != nullptr ? given[at] : expr(e, arg));
                 if (e->why != nullptr) return Val{};
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
@@ -2841,11 +2900,17 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 referred.scalar = Scalar{kPointer, 64, false};
                 args[argc] = referred;
             } else if (pass.how == kPassScalar) {
-                args[argc] = convert(e, rvalue(e, arg), param & ~kQualMask, false);
+                Val value = given == nullptr ? rvalue(e, arg) : given[at].is_lvalue ? load(e, given[at]) : given[at];
+                args[argc] = convert(e, value, param & ~kQualMask, false);
             } else {
                 // An object: a copy of it, which is the callee's own.
                 Str copy = temp_slot(e, pass.size, pass.align);
-                object_into(e, arg, copy, param & ~kQualMask);
+                if (given != nullptr) {
+                    if (!given[at].is_lvalue || canonical(s, given[at].type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument of another class");
+                    copy_object(e, copy, given[at].text, param & ~kQualMask, false, 0);
+                } else {
+                    object_into(e, arg, copy, param & ~kQualMask);
+                }
                 if (e->why != nullptr) return Val{};
                 Val v = {};
                 if (pass.how == kPassAddress) {
@@ -2862,6 +2927,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         } else {
             // Past the parameters of a function that takes any number: the default promotions.
             if (!(ft.flags & kTypeVariadic)) return fail(e, "a call with more arguments than parameters");
+            if (given != nullptr) return fail(e, "a call with more arguments than parameters");
             Val v = rvalue(e, arg);
             Scalar sc = v.scalar.kind == kFloat ? Scalar{kFloat, 64, false} : promoted(v.scalar);
             v.text = to_scalar(e, v, sc, false);
@@ -4745,7 +4811,7 @@ bool names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
     return false;
 }
 
-void declare_local(Emit* e, u32 decl) {
+void declare_local(Emit* e, u32 decl, bool made_now = false) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -4755,9 +4821,56 @@ void declare_local(Emit* e, u32 decl) {
         // effect, and it is not made.
         return;
     }
-    if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) {
-        // A static one is in the module, with its first value: nothing is done here.
-        static_local(e, decl);
+    if (!made_now && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_))) {
+        // A static one is in the module. With a first value known while compiling, nothing is
+        // done here. Otherwise it is made the first time through, by whichever thread comes
+        // first, as the C++ runtime's guard functions arrange: the guard is 0 until then,
+        // _Init_thread_header waits for another thread that is making it and says (-1) if
+        // this one must, and _Init_thread_footer marks it made.
+        Str guard = {};
+        Str name = static_local(e, decl, &guard);
+        if (e->why != nullptr || guard.len == 0) return;
+        Module* m = e->m;
+        use_intrinsic(e, "nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)");
+        ensure_block(e);
+        Str state = temp_name(e);
+        Str epoch_at = temp_name(e);
+        Str epoch = temp_name(e);
+        Str newer = temp_name(e);
+        u32 attempt = e->labels++;
+        u32 make = e->labels++;
+        u32 done = e->labels++;
+        putf(e->out, "  %.*s = load atomic i32, ptr %.*s unordered, align 4\n", S(state), S(guard));
+        putf(e->out, "  %.*s = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)\n", S(epoch_at));
+        putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(epoch), S(epoch_at));
+        putf(e->out, "  %.*s = icmp sgt i32 %.*s, %.*s\n", S(newer), S(state), S(epoch));
+        branch_if(e, newer, attempt, done);
+        begin_block(e, attempt);
+        Str again = temp_name(e);
+        Str mine = temp_name(e);
+        putf(e->out, "  call void @_Init_thread_header(ptr %.*s)\n", S(guard));
+        putf(e->out, "  %.*s = load atomic i32, ptr %.*s unordered, align 4\n", S(again), S(guard));
+        putf(e->out, "  %.*s = icmp eq i32 %.*s, -1\n", S(mine), S(again));
+        branch_if(e, mine, make, done);
+        begin_block(e, make);
+        // (Made as a local of the frame would be, in the module's variable instead of a slot.)
+        putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
+        u32 alive = e->clean_count;
+        declare_local(e, decl, true);
+        if (e->why != nullptr) return;
+        e->clean_count = alive;  // it is ended when the program is, not with the block
+        QualType made = declared_type(e, decl);
+        ensure_block(e);
+        if (needs_destruction(s, made, 0)) {
+            Str registered = temp_name(e);
+            putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
+            m->static_end_names.push(name);
+            m->static_end_types.push(made & ~kQualMask);
+            m->uses_atexit = true;
+        }
+        putf(e->out, "  call void @_Init_thread_footer(ptr %.*s)\n", S(guard));
+        branch(e, done);
+        begin_block(e, done);
         return;
     }
     QualType type = declared_type(e, decl);
@@ -4987,7 +5100,7 @@ void statement(Emit* e, u32 node) {
     u32 alive = e->clean_count;
     statement_inner(e, node);
     switch (kind) {
-        case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do: case NodeKind::For:
+        case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do: case NodeKind::For: case NodeKind::RangeFor:
             if (!e->terminated) destroy_down_to(e, alive);
             e->clean_count = alive;
             break;
@@ -5039,6 +5152,194 @@ Str declared_condition(Emit* e, u32 node) {
     return bit;
 }
 
+// A call of function `fn` that no expression stands for, with its operands worked out (the
+// object first, for a member): gives a `type`. An object it returns is made at `into`, if given.
+Val call_given(Emit* e, u32 node, u32 fn, u32 inst, QualType type, const Val* operands, u32 count, Str into) {
+    e->call_type = type;
+    e->call_given = operands;
+    e->call_given_count = count;
+    e->into = into;
+    return emit_call(e, node, fn, inst, 0, false, nullptr, 0, false);
+}
+
+// "for (T x : r) body": see RangeFor for the statements it stands for. The range must be an
+// object that has an address. The iterator and the end are kept in slots of the frame.
+void range_for_statement(Emit* e, u32 node) {
+    Sema* s = e->s;
+    RangeFor rf = {};
+    if (!body_range_for(&e->typer, node, &rf)) {
+        fail(e, "a range-based for over something not followed");
+        return;
+    }
+    if (e->loop_depth == 64) {
+        fail(e, "loops nested this deep");
+        return;
+    }
+    statement(e, rf.init);
+    QualType var_type = declared_type(e, rf.variable);
+    if (var_type == 0 || is_unresolved(s, var_type)) {
+        fail(e, "a local variable with no type");
+        return;
+    }
+    Val over = expr(e, rf.range);
+    if (e->why != nullptr) return;
+    if (!over.is_lvalue) {
+        fail(e, "a range-based for over a value that is not an object");
+        return;
+    }
+    u64 it_size = 0;
+    u64 end_size = 0;
+    u32 it_align = 0;
+    u32 end_align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, rf.iterator, &it_size, &it_align, &why) || !sema_size_align(s, rf.sentinel, &end_size, &end_align, &why)) {
+        fail(e, "a range-based for whose iterator's size is not known");
+        return;
+    }
+    Val it = {};
+    it.text = temp_slot(e, static_cast<u32>(it_size), it_align);
+    it.type = rf.iterator;
+    it.scalar = scalar_of(s, rf.iterator);
+    it.is_lvalue = true;
+    Val end = {};
+    end.text = temp_slot(e, static_cast<u32>(end_size), end_align);
+    end.type = rf.sentinel;
+    end.scalar = scalar_of(s, rf.sentinel);
+    end.is_lvalue = true;
+    bool pointers = it.scalar.kind == kPointer && end.scalar.kind == kPointer;
+    u64 step_bytes = 0;
+    if (pointers) {
+        u32 element_align = 0;
+        if (!sema_size_align(s, canonical_type(s, rf.iterator).a, &step_bytes, &element_align, &why) || step_bytes == 0) {
+            fail(e, "a range-based for over elements whose size is not known");
+            return;
+        }
+    }
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    if (rf.is_array) {
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(over.text), S(it.text));
+        Str past = offset_address(e, over.text, rf.bound * step_bytes);
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(past), S(end.text));
+    } else {
+        // (A class that is an iterator is ended with the loop, if it has anything to end.)
+        Val first = call_given(e, node, rf.begin_fn, rf.begin_inst, rf.iterator, &over, 1, pointers ? Str{} : it.text);
+        if (e->why != nullptr) return;
+        if (pointers) store(e, first.is_lvalue ? load(e, first) : first, it.text);
+        Val last = call_given(e, node, rf.end_fn, rf.end_inst, rf.sentinel, &over, 1, pointers ? Str{} : end.text);
+        if (e->why != nullptr) return;
+        if (pointers) store(e, last.is_lvalue ? load(e, last) : last, end.text);
+        if (!pointers) {
+            push_clean(e, it.text, rf.iterator);
+            push_clean(e, end.text, rf.sentinel);
+        }
+        flush_temps(e);
+    }
+    u32 top = e->labels++;
+    u32 body = e->labels++;
+    u32 step = e->labels++;
+    u32 done = e->labels++;
+    begin_block(e, top);
+    Str more = {};
+    if (rf.differ_fn == 0) {
+        Val a = load(e, it);
+        Val b = load(e, end);
+        more = temp_name(e);
+        putf(e->out, "  %.*s = icmp ne ptr %.*s, %.*s\n", S(more), S(a.text), S(b.text));
+    } else {
+        Val operands[2] = {it, end};
+        if (rf.differ_reversed) {
+            operands[0] = end;
+            operands[1] = it;
+        }
+        Val differs = call_given(e, node, rf.differ_fn, rf.differ_inst, type_builtin(s, Builtin::Bool), operands, 2, Str{});
+        if (e->why != nullptr) return;
+        more = to_scalar(e, differs.is_lvalue ? load(e, differs) : differs, Scalar{kBool, 8, false}, false);
+        if (rf.differ_negated) {
+            Str turned = temp_name(e);
+            putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(turned), S(more));
+            more = turned;
+        }
+        flush_temps(e);
+    }
+    if (e->why != nullptr) return;
+    branch_if(e, more, body, done);
+    begin_block(e, body);
+    u32 alive = e->clean_count;
+    // The variable, made anew each time round from "*it".
+    char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+    int slot_len = std::snprintf(slot_text, 16, "%%v%u", rf.variable);
+    Str slot = Str{slot_text, static_cast<u64>(slot_len)};
+    bool by_reference = is_reference(s, var_type);
+    QualType held = by_reference ? canonical_type(s, var_type).a : var_type;
+    bool is_class = canonical_type(s, held).kind == TypeKind::Record;
+    Val element = {};
+    if (rf.star_fn == 0) {
+        element.text = load(e, it).text;
+        element.type = rf.element.type;
+        element.scalar = scalar_of(s, rf.element.type);
+        element.is_lvalue = true;
+    } else {
+        // (An object "*it" returns by value is the variable itself, where the variable is one of its class.)
+        bool same = !by_reference && is_class && rf.element.category == kPrvalue && canonical(s, rf.element.type & ~kQualMask) == canonical(s, held & ~kQualMask);
+        element = call_given(e, node, rf.star_fn, rf.star_inst, rf.element.type, &it, 1, same ? slot : Str{});
+        if (e->why != nullptr) return;
+        if (same) {
+            flush_temps(e);
+            push_clean(e, slot, held & ~kQualMask);
+            element = Val{};
+        }
+    }
+    if (element.text.len != 0) {
+        if (by_reference) {
+            if (element.is_lvalue) {
+                Str address = reference_to(e, with_address(e, element), held);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(address), S(slot));
+            } else {
+                fail(e, "a range-based for's reference to a value that is not an object");
+                return;
+            }
+        } else if (is_class) {
+            if (!element.is_lvalue || plain_layout(s, held) == nullptr) {
+                fail(e, "a range-based for's variable of a class, from this");
+                return;
+            }
+            Str from = reference_to(e, element, held);
+            if (e->why != nullptr) return;
+            copy_object(e, slot, from, held & ~kQualMask, false, 0);
+            push_clean(e, slot, held & ~kQualMask);
+        } else {
+            Val value = convert(e, element.is_lvalue ? load(e, element) : element, held & ~kQualMask, false);
+            store(e, value, slot);
+        }
+        flush_temps(e);
+    }
+    if (e->why != nullptr) return;
+    e->loop_clean[e->loop_depth] = alive;
+    e->continue_clean[e->loop_depth] = alive;
+    e->break_to[e->loop_depth] = done;
+    e->continue_to[e->loop_depth++] = step;
+    statement(e, rf.body);
+    --e->loop_depth;
+    if (!e->terminated) destroy_down_to(e, alive);
+    e->clean_count = alive;
+    begin_block(e, step);
+    if (rf.next_fn == 0) {
+        Val was = load(e, it);
+        Str next = offset_address(e, was.text, step_bytes);
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(next), S(it.text));
+    } else {
+        Val ignored = call_given(e, node, rf.next_fn, rf.next_inst, rf.iterator, &it, 1, Str{});
+        (void)ignored;
+        flush_temps(e);
+    }
+    if (e->why != nullptr) return;
+    if (!e->terminated) branch(e, top);
+    begin_block(e, done);
+}
+
 void statement_inner(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     Sema* s = e->s;
@@ -5051,6 +5352,7 @@ void statement_inner(Emit* e, u32 node) {
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) statement(e, child);
             return;
         case NodeKind::DeclStmt: declaration_statement(e, n); return;
+        case NodeKind::RangeFor: range_for_statement(e, node); return;
         case NodeKind::If: {
             if (n.op != 0) {
                 // Only the branch taken exists.
@@ -5311,7 +5613,6 @@ void statement_inner(Emit* e, u32 node) {
             statement(e, n.last);
             return;
         }
-        case NodeKind::RangeFor: fail(e, "a range-based for"); return;
         case NodeKind::Try: fail(e, "try"); return;
         case NodeKind::Label:
         case NodeKind::Goto: fail(e, "goto"); return;
@@ -6683,6 +6984,26 @@ static void emit_deleter(Module* m, QualType type) {
     putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
 }
 
+// The function that ends static local `index` of those to end with the program: atexit calls it.
+static void emit_static_end(Module* m, u32 index) {
+    Emit emit = {};
+    Emit* e = &emit;
+    e->m = m;
+    e->s = m->s;
+    e->out = m->out;
+    e->scratch = m->scratch;
+    e->labels = 1;
+    u64 start = arena_pos(m->out);
+    putf(m->out, "define internal void @\"static.end.%u\"() {\nL0:\n", index);
+    destroy_object(e, m->static_end_names.data[index], m->static_end_types.data[index], 0);
+    if (e->why != nullptr) {
+        // (Still defined, so that the module is whole: the object is then not ended.)
+        arena_reset_to(m->out, start);
+        putf(m->out, "; not generated: static.end.%u: %s\n\ndefine internal void @\"static.end.%u\"() {\nL0:\n", index, e->why, index);
+    }
+    put(m->out, str_lit("  ret void\n}\n\n"));
+}
+
 // The table of virtual functions of class `type`: a constant that holds its functions'
 // addresses in slot order, one for the program. Each function is asked for.
 static void emit_table(Module* m, QualType type) {
@@ -6799,6 +7120,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->static_keys.init(scratch, 16);
     m->static_names.init(scratch, 16);
     m->static_definitions.init(scratch, 16);
+    m->static_guards.init(scratch, 16);
+    m->static_end_names.init(scratch, 16);
+    m->static_end_types.init(scratch, 16);
     m->captures.init(scratch, 32);
     m->deleters.init(scratch, 64);
     *stats = IrStats{};
@@ -6839,8 +7163,10 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     u32 wanted_done = 0;
     u32 tables_done = 0;
     u32 deleters_done = 0;
-    while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count) {
+    u32 ends_done = 0;
+    while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count) {
         for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
+        for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
         for (; wanted_done < m->wanted.count; ++wanted_done) {
             Entity wanted = m->wanted.data[wanted_done];
             emit_one(m, wanted.decl, wanted.inst, stats);
@@ -6848,6 +7174,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
     }
     if (m->uses_purecall) put(out, str_lit("declare dso_local void @_purecall()\n\n"));
+    if (m->uses_guards) {
+        put(out, str_lit("@_Init_thread_epoch = external thread_local global i32, align 4\n\ndeclare dso_local void @_Init_thread_header(ptr)\n\n"
+                         "declare dso_local void @_Init_thread_footer(ptr)\n\n"));
+    }
+    if (m->uses_atexit) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));
     for (u32 i = 0; i < m->intrinsics.count; ++i) putf(out, "declare %.*s\n\n", S(m->intrinsics.data[i]));
     if (m->uses_delete) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
     if (m->uses_new) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)\n\n"));

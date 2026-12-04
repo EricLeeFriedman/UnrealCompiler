@@ -2262,7 +2262,121 @@ void use_intrinsic(Emit* e, const char* declaration) {
     for (u32 i = 0; i < e->m->intrinsics.count; ++i) {
         if (str_eq(e->m->intrinsics.data[i], text)) return;
     }
-    e->m->intrinsics.push(text);
+    e->m->intrinsics.push(push_str(e->m->scratch, text));
+}
+
+// The compiler's own functions on vectors: a shuffle is LLVM's shufflevector with the places
+// worked out from the immediate, a square root its intrinsic, a comparison an element-wise
+// comparison widened to all-ones and zero elements.
+Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, u32 callee, bool* handled) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    *handled = true;
+    Val v = {};
+    v.type = type;
+    v.scalar = scalar_of(s, type);
+    Scalar sc = v.scalar;
+    const char* ty = reg_type(sc);
+    auto immediate = [&](u32 node, u64* out) -> bool {
+        Value value = {};
+        Why why = Why::None;
+        if (!eval_node(s, node, e->typer.env, &value, &why)) return false;
+        *out = value.bits;
+        return true;
+    };
+    bool shufps = str_eq(name, str_lit("__builtin_ia32_shufps")) || str_eq(name, str_lit("__builtin_ia32_shufps256"));
+    bool shufpd = str_eq(name, str_lit("__builtin_ia32_shufpd")) || str_eq(name, str_lit("__builtin_ia32_shufpd256"));
+    bool general = str_eq(name, str_lit("__builtin_shufflevector"));
+    if (shufps || shufpd || general) {
+        i64 places[64] = {};
+        u32 count = 0;
+        Val a = argc >= 2 ? rvalue(e, args[0]) : Val{};
+        Val b = argc >= 2 ? rvalue(e, args[1]) : Val{};
+        if (e->why != nullptr) return Val{};
+        if (argc < 2 || a.scalar.kind != kVector || b.scalar.kind != kVector || a.scalar.lanes != b.scalar.lanes) return fail(e, "a shuffle of these");
+        if (general) {
+            u32 third = p->nodes.data[p->nodes.data[p->nodes.data[callee].next].next].next;
+            for (u32 arg = third; arg != 0; arg = p->nodes.data[arg].next) {
+                u64 at = 0;
+                if (count == 64 || !immediate(arg, &at)) return fail(e, "a shuffle whose places are not constants");
+                places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
+            }
+        } else {
+            u64 imm = 0;
+            if (argc != 3 || !immediate(args[2], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
+            u32 lanes = a.scalar.lanes;
+            if (shufps && (lanes == 4 || lanes == 8)) {
+                // In each 128 bits: two elements of the first vector, then two of the second.
+                for (u32 half = 0; half < lanes; half += 4) {
+                    places[count++] = half + (imm & 3);
+                    places[count++] = half + ((imm >> 2) & 3);
+                    places[count++] = lanes + half + ((imm >> 4) & 3);
+                    places[count++] = lanes + half + ((imm >> 6) & 3);
+                }
+            } else if (shufpd && (lanes == 2 || lanes == 4)) {
+                // In each 128 bits: one element of the first vector, then one of the second.
+                for (u32 half = 0; half < lanes; half += 2) {
+                    places[count++] = half + ((imm >> half) & 1);
+                    places[count++] = lanes + half + ((imm >> (half + 1)) & 1);
+                }
+            } else {
+                return fail(e, "a shuffle of vectors of this size");
+            }
+        }
+        if (count != sc.lanes) return fail(e, "a shuffle whose result is not as wide as its places");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = shufflevector %s %.*s, %s %.*s, <%u x i32> <", S(v.text), reg_type(a.scalar), S(a.text), reg_type(b.scalar), S(b.text), count);
+        for (u32 i = 0; i < count; ++i) {
+            if (places[i] < 0) {
+                putf(e->out, "%si32 poison", i != 0 ? ", " : "");
+            } else {
+                putf(e->out, "%si32 %lld", i != 0 ? ", " : "", static_cast<long long>(places[i]));
+            }
+        }
+        put(e->out, str_lit(">\n"));
+        return v;
+    }
+    if (name.len > 20 && std::memcmp(name.data, "__builtin_ia32_sqrtp", 20) == 0 && argc == 1 && sc.lane_float) {
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        char* declaration = static_cast<char*>(arena_push(e->scratch, 96, 1));
+        std::snprintf(declaration, 96, "%s @llvm.sqrt.v%u%s(%s)", ty, static_cast<unsigned>(sc.lanes), sc.bits == 32 ? "f32" : "f64", ty);
+        use_intrinsic(e, declaration);
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call %s @llvm.sqrt.v%u%s(%s %.*s)\n", S(v.text), ty, static_cast<unsigned>(sc.lanes), sc.bits == 32 ? "f32" : "f64", ty, S(a.text));
+        return v;
+    }
+    if (name.len > 19 && std::memcmp(name.data, "__builtin_ia32_cmp", 18) == 0 && argc == 2 && sc.lane_float) {
+        // "cmp", how, "ps" or "pd".
+        Str how = Str{name.data + 18, name.len - 20};
+        struct Compare {
+            const char* name;
+            const char* predicate;
+        };
+        static const Compare compares[] = {{"eq", "oeq"}, {"lt", "olt"}, {"le", "ole"}, {"unord", "uno"}, {"neq", "une"}, {"nlt", "uge"}, {"nle", "ugt"}, {"ord", "ord"}};
+        const char* predicate = nullptr;
+        for (const Compare& c : compares) {
+            if (str_eq(how, str_from_cstr(c.name))) predicate = c.predicate;
+        }
+        if (predicate == nullptr) return fail(e, "a vector comparison not generated yet");
+        Val a = rvalue(e, args[0]);
+        Val b = rvalue(e, args[1]);
+        if (e->why != nullptr) return Val{};
+        Scalar mask = sc;
+        mask.lane_float = false;
+        ensure_block(e);
+        Str bits = temp_name(e);
+        Str wide = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = fcmp %s %s %.*s, %.*s\n", S(bits), predicate, ty, S(a.text), S(b.text));
+        putf(e->out, "  %.*s = sext <%u x i1> %.*s to %s\n", S(wide), static_cast<unsigned>(sc.lanes), S(bits), reg_type(mask));
+        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(v.text), reg_type(mask), S(wide), ty);
+        return v;
+    }
+    *handled = false;
+    return Val{};
 }
 
 // A call of one of the compiler's own functions, which semantic analysis types and names no
@@ -2307,6 +2421,11 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             put(e->out, str_lit("  call void @llvm.debugtrap()\n"));
         }
         return v;
+    }
+    if (v.scalar.kind == kVector) {
+        bool vector_handled = false;
+        Val made = vector_builtin(e, name, type, args, argc, n.first, &vector_handled);
+        if (vector_handled) return made;
     }
     // One or two integers in, an integer out: LLVM's intrinsic on the argument's width, and
     // the result brought to the type the function is declared to return.

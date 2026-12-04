@@ -1419,6 +1419,45 @@ Expr builtin_call(Sema* s, u32 tok) {
     return unknown();
 }
 
+// The compiler's own functions on vectors, which the SSE headers are written with. Those that
+// give a vector of their first argument's type: the shuffles by an immediate, square roots,
+// and the comparisons, whose answer is a vector of all-ones and zero elements of that type.
+// "__builtin_shufflevector(a, b, i...)" gives as many of a's elements as there are indices.
+Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const PpToken& name = tok_at(s, tok);
+    if (name.kind != Tok::Identifier || first_arg == 0) return unknown();
+    Str text = ident_text(s, name.ident);
+    Expr first = type_expr(t, first_arg, depth + 1);
+    if (first.type == 0) return unknown();
+    const Type fc = canonical_type(s, first.type);
+    if (fc.kind != TypeKind::Vector) return unknown();
+    QualType same = canonical(s, first.type) & ~kQualMask;
+    if (str_eq(text, str_lit("__builtin_shufflevector"))) {
+        u32 count = 0;
+        u32 second = p->nodes.data[first_arg].next;
+        for (u32 arg = second != 0 ? p->nodes.data[second].next : 0; arg != 0; arg = p->nodes.data[arg].next) ++count;
+        u64 element = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (count == 0 || (count & (count - 1)) != 0 || !sema_size_align(s, fc.a, &element, &align, &why) || element == 0) return unknown();
+        return prvalue(type_vector(s, fc.a, static_cast<u32>(count * element)));
+    }
+    static const char* const same_as_first[] = {
+        "__builtin_ia32_shufps", "__builtin_ia32_shufpd", "__builtin_ia32_shufps256", "__builtin_ia32_shufpd256",
+        "__builtin_ia32_sqrtps", "__builtin_ia32_sqrtpd", "__builtin_ia32_sqrtps256", "__builtin_ia32_sqrtpd256",
+        "__builtin_ia32_cmpeqps", "__builtin_ia32_cmpltps", "__builtin_ia32_cmpleps", "__builtin_ia32_cmpunordps",
+        "__builtin_ia32_cmpneqps", "__builtin_ia32_cmpnltps", "__builtin_ia32_cmpnleps", "__builtin_ia32_cmpordps",
+        "__builtin_ia32_cmpeqpd", "__builtin_ia32_cmpltpd", "__builtin_ia32_cmplepd", "__builtin_ia32_cmpunordpd",
+        "__builtin_ia32_cmpneqpd", "__builtin_ia32_cmpnltpd", "__builtin_ia32_cmpnlepd", "__builtin_ia32_cmpordpd",
+    };
+    for (const char* known : same_as_first) {
+        if (str_eq(text, str_from_cstr(known))) return prvalue(same);
+    }
+    return unknown();
+}
+
 Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -1476,6 +1515,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         if (!own_operator && target->ref == 0 && (plain || operator_name != 0)) {
             Expr builtin = operator_name == 0 ? builtin_call(s, target->tok) : unknown();
+            if (builtin.type == 0 && operator_name == 0) builtin = vector_builtin_call(t, target->tok, callee.next, depth);
             if (builtin.type != 0) {
                 s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);  // the compiler's own: no function to name
                 return builtin;

@@ -134,7 +134,7 @@ def main():
                     f.write(text)
             job, jobs, ours_path = (os.path.join(folder, name) for name in ("job.txt", "jobs.txt", "ours"))
             with open(job, "w", encoding="utf-8", newline="\n") as f:
-                f.write(f"cwd {folder}\nmain main.cpp\npredefines {os.path.join(folder, 'predefines.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
+                f.write(f"cwd {folder}\nmain main.cpp\npredefines {os.path.join(folder, 'predefines.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 0\n")
             with open(jobs, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"{job}\t{ours_path}\n")
             ran = subprocess.run([os.path.abspath(args.sema_dump), "--jobs", jobs, "--ir"], capture_output=True)

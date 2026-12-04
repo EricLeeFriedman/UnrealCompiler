@@ -254,7 +254,7 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0) {
         QualType result = canonical(s, ft.a);
         const Type rc = type_of(s, result);
         // A class or an enum returned by value is written with its qualifiers before it.
-        if (rc.kind == TypeKind::Record || rc.kind == TypeKind::Enum) {
+        if (rc.kind == TypeKind::Record || rc.kind == TypeKind::Enum || rc.kind == TypeKind::Vector) {
             put(m, '?');
             put(m, qualifier_code(qt_quals(result)));
         }
@@ -419,6 +419,51 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put_name(m, ident_text(s, d.name));
             }
             return put_scope(m, c.a, around);
+        }
+        case TypeKind::Vector: {
+            // A vector is named as the union or struct the Microsoft headers have for it:
+            // "__m128" for four floats, "__m128d" for two doubles, "__m128i" for two long
+            // longs, and so for 256 and 512 bits; "__m64" for one long long. Any other is
+            // "__vector<element, count>" in the namespace "__clang".
+            const Type ec = canonical_type(s, c.a);
+            if (ec.kind != TypeKind::Builtin || builtin_size(ec.builtin) == 0) return false;
+            u32 bits = c.b * 8;
+            u32 count = c.b / builtin_size(ec.builtin);
+            const char* named = nullptr;
+            bool is_struct = false;
+            if (bits == 64 && ec.builtin == Builtin::LongLong) named = "__m64";
+            if (ec.builtin == Builtin::Float) named = bits == 128 ? "__m128" : bits == 256 ? "__m256" : bits == 512 ? "__m512" : nullptr;
+            if (ec.builtin == Builtin::LongLong && bits >= 128) named = bits == 128 ? "__m128i" : bits == 256 ? "__m256i" : bits == 512 ? "__m512i" : nullptr;
+            if (ec.builtin == Builtin::Double) {
+                named = bits == 128 ? "__m128d" : bits == 256 ? "__m256d" : bits == 512 ? "__m512d" : nullptr;
+                is_struct = named != nullptr;
+            }
+            put(m, is_struct ? 'U' : 'T');
+            if (named != nullptr) {
+                put_name(m, str_from_cstr(named));
+                put(m, '@');
+                return true;
+            }
+            const char* element = builtin_code(ec.builtin);
+            if (element == nullptr) return false;
+            u64 start = m->out->pos;
+            put(m, str_lit("?$__vector@"));
+            put(m, str_from_cstr(element));
+            put(m, str_lit("$0"));
+            put_number(m, count);
+            put(m, '@');
+            Str whole = Str{reinterpret_cast<const char*>(m->out->base) + start, m->out->pos - start};
+            bool again = false;
+            for (u32 i = 0; i < m->name_count && !again; ++i) {
+                if (!str_eq(m->names[i], whole)) continue;
+                m->out->pos = start;
+                put(m, static_cast<char>('0' + i));
+                again = true;
+            }
+            if (!again && m->name_count < 10) m->names[m->name_count++] = whole;
+            put_name(m, str_lit("__clang"));
+            put(m, '@');
+            return true;
         }
         default: return false;
     }

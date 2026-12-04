@@ -876,6 +876,7 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
     const Type c = canonical_type(s, type);
     switch (c.kind) {
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
+        case TypeKind::Vector:  // (a vector of numbers: nothing is associated)
             associate_type(s, a, c.a, depth + 1);
             break;
         case TypeKind::MemberPointer:

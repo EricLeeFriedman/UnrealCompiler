@@ -45,6 +45,10 @@
 // class's table holds the function "delete" calls, which the module defines with the table:
 // it destroys the object and then, if asked, frees it.
 //
+// Vectors (GNU vector_size, which is what __m128 and its kind are): values of LLVM's vector
+// types, passed and returned as they are, with the arithmetic operators element by element,
+// a cast between two of one size as the same bits, and "v[i]" as the element in memory.
+//
 // Functions in templates' instances: a function template's specialization, a member of a
 // class template's. One is generated when something generated calls it, from the template's
 // body typed in the instance, under the name the instance gives it.
@@ -63,14 +67,16 @@ namespace uc {
 
 namespace {
 
-enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer };
+enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer, kVector };
 enum : u32 { kNoLabel = 0xFFFFFFFFu };
 
 // What a type is to the machine. A bool is one bit as a value and a byte in memory.
 struct Scalar {
     u8 kind;
-    u8 bits;         // kInt and kFloat: 8, 16, 32 or 64
-    bool is_signed;  // kInt
+    u8 bits;         // kInt and kFloat: 8, 16, 32 or 64; kVector: of one element
+    bool is_signed;  // kInt, and a kVector's elements if they are integers
+    u8 lanes;        // kVector: how many elements
+    bool lane_float; // kVector: the elements are floating
 };
 UC_ASSERT_PLAIN_DATA(Scalar);
 
@@ -215,6 +221,20 @@ Scalar scalar_of(Sema* s, QualType type) {
         case TypeKind::Pointer:
         case TypeKind::LValueRef:
         case TypeKind::RValueRef: return Scalar{kPointer, 64, false};
+        case TypeKind::Vector: {
+            // So many numbers side by side, which the machine has registers for.
+            Scalar element = scalar_of(s, c.a);
+            if ((element.kind != kInt && element.kind != kFloat) || element.bits == 0) return none;
+            u32 lanes = c.b * 8 / element.bits;
+            if (lanes == 0 || lanes > 64 || (lanes & (lanes - 1)) != 0) return none;
+            Scalar v = {};
+            v.kind = kVector;
+            v.bits = element.bits;
+            v.is_signed = element.is_signed;
+            v.lanes = static_cast<u8>(lanes);
+            v.lane_float = element.kind == kFloat;
+            return v;
+        }
         case TypeKind::Enum: {
             u32 def = tag_definition(s, c.a);
             QualType under = decl_type(s, def != 0 ? def : c.a, c.d);
@@ -258,6 +278,20 @@ const char* reg_type(Scalar sc) {
         case kPointer: return "ptr";
         case kFloat: return sc.bits == 32 ? "float" : "double";
         case kInt: return sc.bits == 8 ? "i8" : sc.bits == 16 ? "i16" : sc.bits == 32 ? "i32" : "i64";
+        case kVector: {
+            static const char* const floats[2][7] = {{"<1 x float>", "<2 x float>", "<4 x float>", "<8 x float>", "<16 x float>", "<32 x float>", "<64 x float>"},
+                                                     {"<1 x double>", "<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>", "<32 x double>",
+                                                      "<64 x double>"}};
+            static const char* const ints[4][7] = {{"<1 x i8>", "<2 x i8>", "<4 x i8>", "<8 x i8>", "<16 x i8>", "<32 x i8>", "<64 x i8>"},
+                                                   {"<1 x i16>", "<2 x i16>", "<4 x i16>", "<8 x i16>", "<16 x i16>", "<32 x i16>", "<64 x i16>"},
+                                                   {"<1 x i32>", "<2 x i32>", "<4 x i32>", "<8 x i32>", "<16 x i32>", "<32 x i32>", "<64 x i32>"},
+                                                   {"<1 x i64>", "<2 x i64>", "<4 x i64>", "<8 x i64>", "<16 x i64>", "<32 x i64>", "<64 x i64>"}};
+            u32 lanes = 0;
+            while ((1u << lanes) < sc.lanes) ++lanes;
+            if (lanes > 6) return nullptr;
+            if (sc.lane_float) return floats[sc.bits == 64 ? 1 : 0][lanes];
+            return ints[sc.bits == 8 ? 0 : sc.bits == 16 ? 1 : sc.bits == 32 ? 2 : 3][lanes];
+        }
         default: return nullptr;
     }
 }
@@ -265,7 +299,13 @@ const char* reg_type(Scalar sc) {
 // The type of a value in memory.
 const char* mem_type(Scalar sc) { return sc.kind == kBool ? "i8" : reg_type(sc); }
 
-u32 scalar_align(Scalar sc) { return sc.kind == kPointer ? 8 : sc.kind == kBool ? 1 : sc.bits / 8u; }
+u32 scalar_align(Scalar sc) {
+    // (Where it stands alone a vector is aligned to its size, but a member of a packed class
+    // may be anywhere: loads and stores claim nothing about where it is, and LLVM aligns the
+    // slots it keeps as it likes.)
+    if (sc.kind == kVector) return 1;
+    return sc.kind == kPointer ? 8 : sc.kind == kBool ? 1 : sc.bits / 8u;
+}
 
 bool is_reference(Sema* s, QualType type) {
     TypeKind kind = canonical_type(s, type).kind;
@@ -649,6 +689,18 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     if (from.kind == kNone || from.kind == kVoid || to.kind == kNone || to.kind == kVoid) {
         fail(e, "a conversion of this type");
         return Str{};
+    }
+    if (from.kind == kVector || to.kind == kVector) {
+        // One vector as another of the same size is the same bits.
+        if (from.kind != kVector || to.kind != kVector || from.bits * from.lanes != to.bits * to.lanes) {
+            fail(e, "a conversion between a vector and something that is not one of its size");
+            return Str{};
+        }
+        if (from.bits == to.bits && from.lane_float == to.lane_float) return v.text;
+        ensure_block(e);
+        Str made = temp_name(e);
+        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(made), reg_type(from), S(v.text), reg_type(to));
+        return made;
     }
     ensure_block(e);
     if (to.kind == kBool) {
@@ -1525,7 +1577,7 @@ Str pointer_add(Emit* e, Val pointer, Val index, bool negate) {
 // One arithmetic operation on two values already of the type `sc`.
 Str arithmetic(Emit* e, Tok op, Scalar sc, Str a, Str b) {
     const char* name = nullptr;
-    bool fl = sc.kind == kFloat;
+    bool fl = sc.kind == kFloat || (sc.kind == kVector && sc.lane_float);
     const char* wrap = sc.kind == kInt && sc.is_signed ? " nsw" : "";
     switch (op) {
         case Tok::Plus: name = fl ? "fadd" : "add"; break;
@@ -1540,7 +1592,7 @@ Str arithmetic(Emit* e, Tok op, Scalar sc, Str a, Str b) {
         case Tok::GreaterGreater: name = fl ? nullptr : sc.is_signed ? "ashr" : "lshr"; wrap = ""; break;
         default: break;
     }
-    if (name == nullptr || (sc.kind != kInt && sc.kind != kFloat)) {
+    if (name == nullptr || (sc.kind != kInt && sc.kind != kFloat && sc.kind != kVector)) {
         fail(e, "an arithmetic operator on this type");
         return Str{};
     }
@@ -1585,7 +1637,7 @@ Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
         fail(e, "this operator on a pointer");
         return Str{};
     }
-    if (is_shift(op)) {
+    if (is_shift(op) && a.scalar.kind != kVector && b.scalar.kind != kVector) {
         // The result has the left operand's promoted type; the count is brought to its width.
         Scalar sc = promoted(a.scalar);
         if (sc.kind != kInt || (b.scalar.kind != kInt && b.scalar.kind != kBool)) {
@@ -1596,6 +1648,16 @@ Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
         Str x = to_scalar(e, a, sc, false);
         Str y = to_scalar(e, b, Scalar{kInt, sc.bits, false}, false);
         return arithmetic(e, op, sc, x, y);
+    }
+    if (a.scalar.kind == kVector || b.scalar.kind == kVector) {
+        // Element by element, on two vectors of the same kind.
+        if (a.scalar.kind != kVector || b.scalar.kind != kVector) {
+            fail(e, "an operator on a vector and a number");
+            return Str{};
+        }
+        *result = a.scalar;
+        Str y = to_scalar(e, b, a.scalar, false);
+        return arithmetic(e, op, a.scalar, a.text, y);
     }
     Scalar sc = common_scalar(a.scalar, b.scalar);
     *result = sc;
@@ -1697,7 +1759,7 @@ Val binary_expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     // What was worked out here must be what semantic analysis says the expression is.
     Scalar want = scalar_of(s, typed.type);
-    if (want.kind != made.kind || want.bits != made.bits) return fail(e, "an operator whose type is not the operands' common type");
+    if (want.kind != made.kind || want.bits != made.bits || want.lanes != made.lanes) return fail(e, "an operator whose type is not the operands' common type");
     v.scalar = want;
     return v;
 }
@@ -2434,7 +2496,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         }
         if (init == 0) {
             value.scalar = sc;
-            value.text = sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+            value.text = sc.kind == kVector ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
         } else {
             value = convert(e, rvalue(e, init), field_type & ~kQualMask, false);
         }
@@ -2697,6 +2759,29 @@ Val subscript_expr(Emit* e, u32 node) {
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a subscript with no type");
     if (is_overloaded(e, node)) return operator_call(e, node);
+    {
+        // An element of a vector: the vector in memory is its elements one after another.
+        Expr whole = body_expr(&e->typer, n.first);
+        if (whole.type != 0 && canonical_type(s, whole.type).kind == TypeKind::Vector) {
+            Val vector = expr(e, n.first);
+            Val index = rvalue(e, n.last);
+            if (e->why != nullptr) return Val{};
+            if (!vector.is_lvalue || vector.scalar.kind != kVector) return fail(e, "an element of a vector that is not in memory");
+            Str offset = to_scalar(e, index, Scalar{kInt, 64, index.scalar.is_signed}, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str scaled = temp_name(e);
+            Str place = temp_name(e);
+            putf(e->out, "  %.*s = mul i64 %.*s, %u\n", S(scaled), S(offset), vector.scalar.bits / 8u);
+            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(place), S(vector.text), S(scaled));
+            Val element = {};
+            element.text = place;
+            element.type = typed.type;
+            element.scalar = scalar_of(s, typed.type);
+            element.is_lvalue = true;
+            return element;
+        }
+    }
     Val a = rvalue(e, n.first);
     Val b = rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
@@ -2816,7 +2901,7 @@ Val expr(Emit* e, u32 node) {
                     Val zero = {};
                     zero.type = typed.type;
                     zero.scalar = scalar;
-                    zero.text = scalar.kind == kPointer ? str_lit("null") : scalar.kind == kFloat ? str_lit("0.0") : scalar.kind == kBool ? str_lit("false") : str_lit("0");
+                    zero.text = scalar.kind == kVector ? str_lit("zeroinitializer") : scalar.kind == kPointer ? str_lit("null") : scalar.kind == kFloat ? str_lit("0.0") : scalar.kind == kBool ? str_lit("false") : str_lit("0");
                     return zero;
                 }
                 Val value = rvalue(e, operand);
@@ -2907,6 +2992,31 @@ void declare_local(Emit* e, u32 decl) {
         }
         return;
     }
+    if (canonical_type(s, type).kind == TypeKind::Vector && p->nodes.data[d.init].kind == NodeKind::InitList) {
+        // A vector from a list: zeros, then each element in its place.
+        Scalar vsc = scalar_of(s, type);
+        QualType element_type = canonical_type(s, type).a;
+        Scalar esc = scalar_of(s, element_type);
+        if (vsc.kind != kVector || (esc.kind != kInt && esc.kind != kFloat)) {
+            fail(e, "a vector of this type");
+            return;
+        }
+        char* vslot = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        int vlen = std::snprintf(vslot, 16, "%%v%u", decl);
+        Str object = Str{vslot, static_cast<u64>(vlen)};
+        ensure_block(e);
+        putf(e->out, "  store %s zeroinitializer, ptr %.*s, align %u\n", reg_type(vsc), S(object), scalar_align(vsc));
+        u32 index = 0;
+        for (u32 item = p->nodes.data[d.init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
+            if (index >= vsc.lanes) {
+                fail(e, "a vector with more initializers than elements");
+                return;
+            }
+            Val value = convert(e, rvalue(e, item), element_type & ~kQualMask, false);
+            store(e, value, offset_address(e, object, u64{index} * (esc.bits / 8u)));
+        }
+        return;
+    }
     // "T x = a", "T x(a)" and "T x{a}" are the same for these types; "T x{}" is zero.
     u32 init = d.init;
     const Node* in = &p->nodes.data[init];
@@ -2967,7 +3077,7 @@ void declare_local(Emit* e, u32 decl) {
     if (zero) {
         value.scalar = sc;
         value.type = type;
-        value.text = sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+        value.text = sc.kind == kVector ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
     } else {
         value = convert(e, rvalue(e, init), type & ~kQualMask, false);
     }
@@ -3619,7 +3729,7 @@ void member_initializers(Emit* e, u32 fn) {
         Val value = {};
         if (value_node == 0) {
             value.scalar = sc;
-            value.text = sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+            value.text = sc.kind == kVector ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
         } else {
             value = convert(e, rvalue(e, value_node), field_type & ~kQualMask, false);
         }

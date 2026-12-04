@@ -1351,6 +1351,13 @@ such function is in any library):
 - `__builtin_bit_cast(T, x)` is x's bytes read as a T, for a T that is a number, an enum or a
   pointer, as many bytes as x.
 
+A condition that declares a variable, "if (T* x = f())" (`declared_condition`): the variable
+is declared as a statement would declare it, and the condition is the variable as a bool,
+through its class's conversion function if it is an object. In an `if` it lasts to the end
+of the statement, both branches, and is ended there. In a `while` it is made anew each time
+round, which is generated for a variable with nothing to end (a pointer, a number); a `for`
+whose condition declares is not generated yet.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1519,14 +1526,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 50 |
-| Functions generated in them, all computing what clang's do | 663 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 636 |
+| Cases | 51 |
+| Functions generated in them, all computing what clang's do | 676 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 649 |
 
-On the 72 quick-benchmark compiles, 157,648 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 163,723 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 151,453 are generated: 96%. LLVM accepts all 72 modules
+each compile that uses them). 156,994 are generated: 96%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

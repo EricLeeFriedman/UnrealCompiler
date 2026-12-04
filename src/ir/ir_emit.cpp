@@ -1361,6 +1361,7 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align);
 Val constant_expr(Emit* e, u32 node, QualType type);
 void object_into(Emit* e, u32 node, Str to, QualType type);
 Val declared_expr(Emit* e, u32 node, u32 decl);
+Val local_value(Emit* e, u32 decl, QualType declared);
 void value_into(Emit* e, u32 node, Str to, QualType type);
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to);
 void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
@@ -2095,6 +2096,14 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         v.scalar = scalar_of(s, declared);
         return v;
     }
+    return local_value(e, decl, declared);
+}
+
+// The local variable or parameter `decl`, of the declared type `declared`, in its slot.
+Val local_value(Emit* e, u32 decl, QualType declared) {
+    Sema* s = e->s;
+    Val v = {};
+    v.is_lvalue = true;
     char* slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
     int len = std::snprintf(slot, 16, "%%v%u", decl);
     v.text = Str{slot, static_cast<u64>(len)};
@@ -4862,6 +4871,40 @@ Str full_condition(Emit* e, u32 node) {
     return bit;
 }
 
+// "if (T x = init)", the declaration at `node`: x is declared, and the condition is x as a
+// bool. x lasts as long as the statement.
+Str declared_condition(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 variable = 0;
+    for (u32 decl = n.ref; decl < n.extra; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.parent != n.last) continue;
+        if (d.kind != DeclKind::Var || variable != 0) {
+            fail(e, "a condition that declares more than a variable");
+            return Str{};
+        }
+        variable = decl;
+    }
+    if (variable == 0 || has_specifier(s, variable, Kw::static_) || has_specifier(s, variable, Kw::thread_local_)) {
+        fail(e, "a condition that declares more than a variable");
+        return Str{};
+    }
+    declaration_statement(e, n);
+    if (e->why != nullptr) return Str{};
+    Val v = local_value(e, variable, declared_type(e, variable));
+    if (v.scalar.kind == kNone && canonical_type(s, v.type).kind == TypeKind::Record) {
+        v = through_conversion(e, v, true);
+    } else {
+        v = load(e, v);
+    }
+    if (e->why != nullptr) return Str{};
+    Str bit = to_scalar(e, v, Scalar{kBool, 8, false}, false);
+    flush_temps(e);
+    return bit;
+}
+
 void statement_inner(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     Sema* s = e->s;
@@ -4892,11 +4935,11 @@ void statement_inner(Emit* e, u32 node) {
             for (u32 child = n.first; child != 0 && count < 4; child = p->nodes.data[child].next) kids[count++] = child;
             u32 at = 0;
             if (n.reserved & 1) statement(e, kids[at++]);
-            if (count < at + 2 || p->nodes.data[kids[at]].kind == NodeKind::DeclStmt) {
-                fail(e, "a condition that declares a variable");
+            if (count < at + 2) {
+                fail(e, "an if statement of this form");
                 return;
             }
-            Str bit = full_condition(e, kids[at]);
+            Str bit = p->nodes.data[kids[at]].kind == NodeKind::DeclStmt ? declared_condition(e, kids[at]) : full_condition(e, kids[at]);
             if (e->why != nullptr) return;
             bool has_else = (n.reserved & 2) != 0 && count == at + 3;
             u32 yes = e->labels++;
@@ -4914,8 +4957,8 @@ void statement_inner(Emit* e, u32 node) {
             return;
         }
         case NodeKind::While: {
-            if (n.first == 0 || n.first == n.last || p->nodes.data[n.first].kind == NodeKind::DeclStmt) {
-                fail(e, "a condition that declares a variable");
+            if (n.first == 0 || n.first == n.last) {
+                fail(e, "a while statement of this form");
                 return;
             }
             if (e->loop_depth == 64) {
@@ -4926,8 +4969,16 @@ void statement_inner(Emit* e, u32 node) {
             u32 body = e->labels++;
             u32 end = e->labels++;
             begin_block(e, top);
-            Str bit = full_condition(e, n.first);
+            bool declares = p->nodes.data[n.first].kind == NodeKind::DeclStmt;
+            u32 alive = e->clean_count;
+            Str bit = declares ? declared_condition(e, n.first) : full_condition(e, n.first);
             if (e->why != nullptr) return;
+            // "while (T x = init)": x is made anew each time round, which is only a store for
+            // one with nothing to end.
+            if (declares && e->clean_count != alive) {
+                fail(e, "a loop condition that declares a variable with a destructor");
+                return;
+            }
             branch_if(e, bit, body, end);
             begin_block(e, body);
             e->loop_clean[e->loop_depth] = e->clean_count;

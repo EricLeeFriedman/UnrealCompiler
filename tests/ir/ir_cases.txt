@@ -386,9 +386,85 @@ int run() {
            (n < m) + n.v + *m + t[3] + t.cells[2] + m.v;
 }
 
+==== constructors
+struct Point {
+    int x;
+    int y;
+    Point() : x(1), y(2) {}
+    Point(int a, int b) : x(a), y(b) {}
+    explicit Point(int both) : x(both), y(both) { y += 1; }
+    int sum() const { return x + y; }
+};
+struct Defaults {
+    int a = 7;
+    short b{3};
+    double c = 1.5;
+    int raw;
+    Point at{4, 5};
+    Point origin;
+    int cells[3] = {1, 2};
+};
+struct Rect {
+    Point low;
+    Point high;
+    int area;
+    Rect(int w, int h) : high(w, h), area(w * h) { if (w < 0) return; area += low.sum(); }
+    Rect(const Point& a, const Point& b);
+};
+Rect::Rect(const Point& a, const Point& b) : low(a), high(b), area(0) { area = (high.x - low.x) * (high.y - low.y); }
+struct Base {
+    int id;
+    Base() : id(100) {}
+    explicit Base(int i) : id(i) {}
+};
+struct Derived : Base {
+    int extra;
+    Point p;
+    Derived() : extra(5) {}
+    Derived(int i, int e) : Base(i), extra(e), p(e) {}
+};
+struct Counter {
+    int n = 10;
+    Counter() { n *= 2; }
+    Counter(Counter const&) = default;
+};
+struct Small { int v; Small(int x) : v(x * 2) {} };
+struct Holder { Small s; int k; Holder() : s(21), k(s.v) {} };
+Point make(int a) { return Point(a, a * 2); }
+Small small(int a) { return a; }
+int take(Point p) { return p.sum(); }
+int take_small(Small s) { return s.v; }
+int ref(const Point& p) { return p.x * 100 + p.y; }
+int run() {
+    Point a;
+    Point b(3, 4);
+    Point c{5, 6};
+    Point d = Point(7);
+    Point e = b;
+    Point f = make(8);
+    Defaults g;
+    Defaults h{};
+    Rect r(3, 4);
+    Rect q(a, c);
+    Derived i;
+    Derived j(9, 2);
+    Counter k;
+    Counter l = k;
+    Holder m;
+    int total = a.sum() + b.sum() * 2 + c.sum() * 3 + d.sum() + e.sum() + f.sum();
+    total += g.a + g.b + (int)(g.c * 2) + g.at.sum() + g.origin.sum() + g.cells[1] + h.a + h.raw + h.cells[2];
+    total += r.area + r.low.x + r.high.y + q.area;
+    total += i.id + i.extra + i.p.sum() + j.id + j.extra + j.p.sum();
+    total += k.n + l.n + m.s.v + m.k;
+    total += take(Point(1, 1)) + take(b) + take_small(4) + take_small(Small(5)) + small(6).v + ref(Point()) + ref(Point{2, 3}) + Point(10).sum();
+    return total;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a; Made() : a(1) {} virtual int get() { return a; } };
+struct Kept { int a; Kept() : a(1) {} Kept(const Kept& o) : a(o.a + 1) {} };
+int kept() { Kept k; Kept c = k; return c.a; }
 int made() { Made m; return m.get(); }
 struct Owner { int a; ~Owner() {} };
 int owned(Owner o) { return o.a; }

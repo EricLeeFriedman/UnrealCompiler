@@ -2808,7 +2808,8 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
     if (init != 0) {
         const Node n = p->nodes.data[init];
         u32 first_arg = 0;
-        if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList) {
+        if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit) {
+            // (A constructor's "m(a, b)": the arguments are the initializer's children.)
             braces = n.kind == NodeKind::InitList;
             first_arg = n.first;
         } else if (n.kind == NodeKind::Construct && !direct) {
@@ -2856,11 +2857,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             ++argc;
         }
         // "T x(f())" and "T x{f()}" with a value of the class: the object is that value.
-        if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList) && argc == 1 && args[0].category == kPrvalue &&
+        if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit) && argc == 1 && args[0].category == kPrvalue &&
             (canonical(s, args[0].type) & ~kQualMask) == self) {
             // "T x(T(a))": what makes that value makes the object. (With braces clang's tree
             // keeps the list, and no constructor shows.)
-            if (n.kind == NodeKind::ParenInit && p->nodes.data[first_arg].kind == NodeKind::Construct) {
+            if (n.kind != NodeKind::InitList && p->nodes.data[first_arg].kind == NodeKind::Construct) {
                 return constructor_for(t, type, first_arg, false, depth + 1);
             }
             return none;
@@ -3453,6 +3454,8 @@ void body_begin(Sema* s, Typer* t, u32 function, u32 inst) {
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
 
 u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
+
+OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct) { return constructor_for(t, type, init, direct, 0); }
 
 bool body_member(Typer* t, u32 node, u32* decl, u32* inst) {
     u32 quals = 0;

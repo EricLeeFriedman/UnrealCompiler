@@ -327,6 +327,11 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
 // class is given without declaring them. Overload::None if no constructor is meant: an
 // aggregate initialized with braces. `braces` for "T{a}" and "T x{a}".
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces);
+// The constructor that initializes an object of class `type` in the body `t` reads, from what
+// is written at Node `init`: nothing (0), "(a, b)", "{a, b}", or an expression. `direct` for
+// "T x(a)" and "T(a)", not for "T x = a". Overload::None where no constructor is called: an
+// aggregate's braces, or a value of the class that the object simply is.
+OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
 // lookup: `args` are what the literal passes, a string's first character and its length.
 OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const Expr* args, u32 argc);

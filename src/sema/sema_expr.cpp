@@ -646,12 +646,50 @@ bool simple_declarator(Sema* s, u32 decl, Tok* op) {
     return false;
 }
 
+// The range-based for statement that declares variable `decl`, or 0.
+u32 range_statement_of(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (!s->range_vars_filled) {
+        s->range_vars_filled = true;
+        for (u32 node = 1; node < p->nodes.count; ++node) {
+            const Node& n = p->nodes.data[node];
+            if (n.kind != NodeKind::RangeFor) continue;
+            u32 declared = (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first;
+            if (declared == 0 || p->nodes.data[declared].kind != NodeKind::DeclStmt) continue;
+            const Node& dn = p->nodes.data[declared];
+            for (u32 var = dn.ref; var < dn.extra; ++var) {
+                if (p->decls.data[var].kind == DeclKind::Var && p->decls.data[var].parent == dn.last) s->range_vars.put(var, node);
+            }
+        }
+    }
+    const u64* found = s->range_vars.find(decl);
+    return found != nullptr ? static_cast<u32>(*found) : 0;
+}
+
+// What a variable declared with auto is made from: its initializer, or for the variable of a
+// range-based for an element of the range.
+Expr auto_source(Typer* t, u32 decl, u32 depth) {
+    Sema* s = t->s;
+    u32 init = s->p->decls.data[decl].init;
+    if (init == 0) {
+        u32 statement = range_statement_of(s, decl);
+        RangeFor info = {};
+        if (statement == 0 || !range_for_info(t, statement, &info, depth + 1)) return unknown();
+        return info.element;
+    }
+    const Node in = s->p->nodes.data[init];
+    if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+        if (in.first == 0 || in.first != in.last) return unknown();
+        init = in.first;
+    }
+    return type_expr(t, init, depth + 1);
+}
+
 // "auto x = init;": the variable's type, deduced from the initializer for the simple forms.
 Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
-    const Decl d = s->p->decls.data[decl];
     const DeclSyntax* sx = syntax_or_null(s, decl);
-    if (d.init == 0 || sx == nullptr || depth > 48) return unknown();
+    if (sx == nullptr || depth > 48) return unknown();
     // Only "auto" and "const auto".
     u32 quals = 0;
     bool is_auto = false;
@@ -669,13 +707,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     }
     Tok op = Tok::None;
     if (!is_auto || !simple_declarator(s, decl, &op)) return unknown();
-    u32 init = d.init;
-    const Node in = s->p->nodes.data[init];
-    if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
-        if (in.first == 0 || in.first != in.last) return unknown();
-        init = in.first;
-    }
-    Expr e = type_expr(t, init, depth + 1);
+    Expr e = auto_source(t, decl, depth);
     if (e.type == 0) return unknown();
     const Type c = canonical_type(s, e.type);
     switch (op) {
@@ -3818,6 +3850,97 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
 
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
 
+// The member function `word` ("begin", "end") of the class the range `over` is, called with no
+// arguments: what it gives.
+static bool range_member(Sema* s, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
+    const Type c = canonical_type(s, over.type);
+    StrId id = {};
+    if (c.kind != TypeKind::Record || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
+    u32 found = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, c.a, c.d, id.value, &found, inst, &why, 0) != Found::Yes) return false;
+    bool certain = false;
+    *fn = pick_function(s, found, *inst, 0, qt_quals(canonical(s, over.type)), &certain);
+    if (*fn == 0 || !certain) return false;
+    want_body(s, *fn, *inst);
+    *result = call_result(s, *fn, *inst);
+    return result->type != 0;
+}
+
+bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[node];
+    *out = {};
+    if (n.kind != NodeKind::RangeFor || depth > 48) return false;
+    u32 kids[4] = {};
+    u32 count = 0;
+    for (u32 child = n.first; child != 0 && count < 4; child = p->nodes.data[child].next) kids[count++] = child;
+    u32 at = (n.reserved & 1) ? 1 : 0;
+    if (count != at + 3 || p->nodes.data[kids[at]].kind != NodeKind::DeclStmt) return false;
+    out->init = at != 0 ? kids[0] : 0;
+    out->range = kids[at + 1];
+    out->body = kids[at + 2];
+    const Node dn = p->nodes.data[kids[at]];
+    for (u32 var = dn.ref; var < dn.extra; ++var) {
+        if (p->decls.data[var].kind != DeclKind::Var || p->decls.data[var].parent != dn.last) continue;
+        if (out->variable != 0) return false;  // (a structured binding: not followed)
+        out->variable = var;
+    }
+    if (out->variable == 0) return false;
+    out->over = type_expr(t, out->range, depth + 1);
+    if (out->over.type == 0 || is_unresolved(s, out->over.type)) return false;
+    const Type c = canonical_type(s, out->over.type);
+    if (c.kind == TypeKind::Array) {
+        if (c.flags & kTypeIncomplete) return false;
+        out->is_array = true;
+        out->bound = c.b;
+        QualType element = add_quals(s, c.a, qt_quals(canonical(s, out->over.type)));
+        out->iterator = type_pointer(s, element);
+        out->sentinel = out->iterator;
+        out->element = lvalue(element);
+        return true;
+    }
+    Expr first = {};
+    Expr last = {};
+    if (!range_member(s, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first) ||
+        !range_member(s, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
+        return false;
+    }
+    out->iterator = canonical(s, first.type) & ~kQualMask;
+    out->sentinel = canonical(s, last.type) & ~kQualMask;
+    const Type ic = canonical_type(s, out->iterator);
+    const Type ec = canonical_type(s, out->sentinel);
+    if (ic.kind == TypeKind::Pointer && ec.kind == TypeKind::Pointer) {
+        out->element = lvalue(ic.a);
+        return true;
+    }
+    if (ic.kind != TypeKind::Record) return false;
+    Expr operands[2] = {lvalue(out->iterator), lvalue(out->sentinel)};
+    OverloadResult differ = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual), operands, 2, false);
+    if (differ.kind == Overload::None) {
+        differ = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, 2, true);
+        out->differ_negated = true;
+    }
+    OverloadResult next = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::PlusPlus), operands, 1, false);
+    OverloadResult star = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Star), operands, 1, false);
+    if (differ.kind != Overload::Chosen || next.kind != Overload::Chosen || star.kind != Overload::Chosen || star.value.type == 0) return false;
+    out->differ_fn = differ.decl;
+    out->differ_inst = differ.inst;
+    out->differ_reversed = differ.reversed;
+    out->next_fn = next.decl;
+    out->next_inst = next.inst;
+    out->star_fn = star.decl;
+    out->star_inst = star.inst;
+    out->element = star.value;
+    want_body(s, differ.decl, differ.inst);
+    want_body(s, next.decl, next.inst);
+    want_body(s, star.decl, star.inst);
+    return true;
+}
+
+bool body_range_for(Typer* t, u32 node, RangeFor* out) { return range_for_info(t, node, out, 0); }
+
 QualType body_auto_type(Typer* t, u32 decl) {
     Sema* s = t->s;
     Expr e = auto_variable(t, decl, 0);
@@ -3827,10 +3950,7 @@ QualType body_auto_type(Typer* t, u32 decl) {
     if (op == Tok::Amp) return type_reference(s, e.type, false);
     if (op == Tok::AmpAmp) {
         // "auto&& x = init;" refers to an lvalue as "auto&" does, and to anything else as an rvalue.
-        u32 init = s->p->decls.data[decl].init;
-        const Node in = s->p->nodes.data[init];
-        if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first;
-        return type_reference(s, e.type, type_expr(t, init, 0).category != kLvalue);
+        return type_reference(s, e.type, auto_source(t, decl, 0).category != kLvalue);
     }
     return e.type;
 }

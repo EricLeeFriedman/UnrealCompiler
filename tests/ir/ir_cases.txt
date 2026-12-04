@@ -2075,6 +2075,68 @@ int run() {
     return (int)(a.x + a.y * 10 + e.x * 100 + e.y * 1000 + by_value(d) + by_value(b) * 3 + s.x + s.y + t.x * 7 + t.y);
 }
 
+==== trait_that_asks_about_itself
+template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { typedef T type; };
+template <class A, class B> struct is_same { static constexpr bool value = false; }; template <class A> struct is_same<A, A> { static constexpr bool value = true; };
+struct Unused;
+template <typename T, typename = void, typename = void> struct TV { enum { Value = false }; };
+template <typename T, typename TC> struct TV<T, TC, typename enable_if<TV<T>::Value && is_same<TC, typename T::FReal>::value, void>::type> { enum { Value = true }; };
+struct Vd { typedef double FReal; }; template <> struct TV<Vd> { enum { Value = true }; };
+template <class T> int p1() { if constexpr (TV<T, double>::Value) return 1; else return 2; }
+template <class T> int p2() { if constexpr (TV<T>::Value) return 1; else return 2; }
+int run() { return p1<int>() + p1<Vd>() * 10 + p2<int>() * 100 + p2<Vd>() * 1000; }
+
+==== static_locals_made_once
+int made = 0; int ended = 0;
+int next() { return ++made * 10; }
+struct Name { int id; Name(int i) : id(i) { made += 100; } };
+struct Kept { int v; Kept(int x) : v(x) { made += 1000; } ~Kept() { ended += v; } };
+int counted() { static int first = next(); return first; }
+inline const Name& name() { static const Name n(7); return n; }
+inline Kept& kept(int x) { static Kept k(x); return k; }
+template <class T> T& single() { static T one = T(); static T two = one + 5; return two; }
+struct Pool { int slots[4]; int used; Pool() : used(1) { slots[0] = 9; } static Pool& get() { static Pool p; return p; } };
+int branchy(bool yes) { if (yes) { static int inside = next(); return inside; } return -1; }
+float ratio() { static float r = (float)next() / 4.0f; return r; }
+int run() {
+    int a = counted() + counted();
+    int b = name().id + name().id;
+    int c = kept(3).v + kept(50).v;
+    int d = single<int>() + single<long long>();
+    Pool::get().used += 2;
+    int e = Pool::get().used + Pool::get().slots[0];
+    int f = branchy(false) + branchy(true) + branchy(true);
+    return a + b * 3 + c * 5 + d * 7 + e * 11 + f + (int)(ratio() * 8) + made * 13 + ended;
+}
+
+==== range_based_for
+int ended = 0;
+struct P { int a; int b; };
+struct Arr { int items[5]; int n; int* begin() { return items; } int* end() { return items + n; } const int* begin() const { return items; } const int* end() const { return items + n; } };
+struct Node { int v; Node* next; };
+struct List { Node* head;
+    struct It { Node* at; It(Node* n) : at(n) {} It& operator++() { at = at->next; return *this; } int& operator*() const { return at->v; } bool operator!=(const It& o) const { return at != o.at; } };
+    It begin() { return It(head); } It end() { return It(nullptr); } };
+struct Count { int from; int to;
+    struct It { int i; int operator*() const { return i; } It& operator++() { ++i; return *this; } friend bool operator==(const It& a, const It& b) { return a.i == b.i; } ~It() { ++ended; } };
+    It begin() const { return It{from}; } It end() const { return It{to}; } };
+struct Pairs { P items[3];
+    struct It { const P* at; P operator*() const { return *at; } It& operator++() { ++at; return *this; } bool operator!=(const It& o) const { return at != o.at; } };
+    It begin() const { It r = {items}; return r; } It end() const { It r = {items + 3}; return r; } };
+int over_array() { int a[4] = {1, 2, 3, 4}; int total = 0; for (int x : a) total += x; for (int& x : a) x *= 2; for (const int& x : a) total += x * 10; for (auto x : a) total += x; return total; }
+int over_objects() { P ps[2] = {{1, 2}, {3, 4}}; int total = 0; for (const P& p : ps) total += p.a * p.b; for (P p : ps) { p.a = 100; total += p.a; } for (auto& p : ps) p.b += 1; return total + ps[0].b + ps[1].b; }
+int over_class(const Arr& c, Arr& m) { int total = 0; for (int x : c) total += x; for (int& x : m) x += 1; for (auto&& x : m) total += x * 3; return total; }
+int over_list(List& l) { int total = 0; for (int& v : l) { if (v == 2) continue; if (v == 9) break; total += v; v = 0; } return total; }
+int over_count() { int total = 0; Count c = {3, 7}; for (int i : c) total += i; for (auto i : c) { if (i == 5) break; total += i * 100; } return total; }
+int over_pairs(const Pairs& ps) { int total = 0; for (P p : ps) total += p.a + p.b; for (const auto& p : ps.items) total += p.a; for (int k = 2; const P& p : ps.items) total += p.b * k; return total; }
+template <class T> int sum(const T& a) { int total = 0; for (const auto& x : a) total += (int)x; return total; }
+int run() {
+    Arr c = {{1, 2, 3, 4, 5}, 3}; Arr m = {{10, 20, 30, 40, 50}, 2};
+    Node n3 = {9, nullptr}; Node n2 = {5, &n3}; Node n1 = {2, &n2}; Node n0 = {1, &n1}; List l = {&n0};
+    Pairs ps = {{{1, 2}, {3, 4}, {5, 6}}};
+    return over_array() + over_objects() * 3 + over_class(c, m) * 5 + over_list(l) * 7 + n0.v + n2.v + over_count() + over_pairs(ps) * 11 + sum(c) + sum(ps.items[0].a == 1 ? m : c) + ended * 13;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

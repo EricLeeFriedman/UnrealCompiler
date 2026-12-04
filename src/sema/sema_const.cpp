@@ -1446,8 +1446,23 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         case NodeKind::Binary: {
             Tok op = static_cast<Tok>(n.op);
             Value a = {};
-            if (!eval(e, n.first, &a, depth + 1)) return false;
             u32 right = s->p->nodes.data[n.first].next;
+            if (!eval(e, n.first, &a, depth + 1)) {
+                // "A && B" where A needs the answer being worked out (a trait asked about
+                // itself while its specializations are chosen) and B cannot be written with
+                // these arguments: the arguments do not fit, which is an answer. So is B
+                // deciding the whole by itself.
+                if (e->why != Why::Cycle || (op != Tok::AmpAmp && op != Tok::PipePipe) || right == 0) return false;
+                e->why = Why::None;
+                Value b = {};
+                if (!eval(e, right, &b, depth + 1)) {
+                    if (e->why != Why::Substitution) e->why = Why::Cycle;
+                    return false;
+                }
+                if (is_true(b) != (op == Tok::PipePipe)) return fail(e, Why::Cycle);
+                *out = bool_value(s, is_true(b));
+                return true;
+            }
             if (op == Tok::AmpAmp && !is_true(a)) {
                 *out = bool_value(s, false);
                 return true;

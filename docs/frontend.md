@@ -1403,6 +1403,36 @@ Smaller forms, each generated as the others of its kind:
   base part (`value_into`): "Base b = Derived(x);", and a Derived given where a Base is
   taken by value.
 
+A range-based for, "for (T x : r) body", is the statements the language says it stands for
+(`RangeFor`, `range_for_info`, `range_for_statement`): the iterator and the end are kept in
+slots of the frame, and each time round "it != end" is asked, x is made from "*it", the
+body runs, and "++it". For an array these are addresses and the built-in operators. For an
+object, begin and end are its class's members of those names, and each operator is the
+function overload resolution chooses for an iterator and an end of those types, or the
+built-in one where both are pointers; "it != end" may be by an operator==, turned around. A
+variable declared `auto` there has the type an element gives it (`auto_source`; the
+statement that declares a variable is found through `Sema::range_vars`, filled once). The
+calls are of functions with operands already worked out, which no expression stands for
+(`call_given`). Not followed: begin and end found outside the class, a range that is a
+temporary, and a structured binding.
+
+A static local variable whose first value is not known while compiling is made the first
+time its declaration is come to, as the C++ runtime's guard arranges for threads (as clang
+does it): the guard is 0 until then; if it is behind the thread's epoch,
+`_Init_thread_header` waits for a thread that is making the variable and says, with -1,
+whether this one must; the variable is made where it is, in the module, as a local of the
+frame would be made; `_Init_thread_footer` marks it made. One with a destructor is given to
+`atexit`, by a function of the module's that ends it. In a function other object files may
+define, the guard is shared with the variable, named after it ("?$TSS0@", what the variable
+is in, "@4HA"; the number is ours, the count of such variables in the function, and may
+differ from clang's).
+
+"A && B" in a constant expression where A needs an answer that is being worked out and B
+cannot be written with the arguments at hand is that the arguments do not fit, which is an
+answer (`eval`): `TIsUECoreVariant<T, U>`'s specializations ask `TIsUECoreVariant<T>::Value
+&& std::is_same<U, typename T::FReal>::value`, and for a T with no FReal the first is the
+very question being asked.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1549,9 +1579,9 @@ with an operand of class or enum type, since semantic analysis does not look for
 overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
-the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes, range-based
-`for`, closures passed to templates, static locals made the first time through, exceptions, and initializers that are not
-constants.
+the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes,
+closures passed to templates, parameter packs in function bodies, exceptions, and initializers
+that are not constants.
 
 ### How it is checked
 
@@ -1571,14 +1601,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 57 |
-| Functions generated in them, all computing what clang's do | 755 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 728 |
+| Cases | 60 |
+| Functions generated in them, all computing what clang's do | 804 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 776 |
 
-On the 72 quick-benchmark compiles, 171,157 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 175,677 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 164,648 are generated: 96%. LLVM accepts all 72 modules
+each compile that uses them). 169,647 are generated: 97%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

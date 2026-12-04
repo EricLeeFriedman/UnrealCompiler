@@ -822,8 +822,7 @@ Value* place_of(Eval* e, u32 node, u32 depth) {
     if (n.kind == NodeKind::Name && n.ref != 0) {
         for (u32 i = e->frame->count; i-- > 0;) {
             if (e->frame->decls[i] != n.ref) continue;
-            if (e->frame->values[i].object != 0) break;  // an array, or a pointer: not assigned to
-            return &e->frame->values[i];
+            return &e->frame->values[i];  // (a pointer into an array too: "p++" moves it along)
         }
     }
     if (n.kind == NodeKind::Subscript && n.first != 0 && e->cells != nullptr) {
@@ -853,6 +852,14 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
     if (n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) {
         Value before = *place;
         Value after = {};
+        if (before.object != 0) {
+            // A pointer into an array: the next element, or the one before.
+            if (op != Tok::PlusPlus && before.bits == 0) return fail(e, Why::Call);
+            *place = before;
+            place->bits = op == Tok::PlusPlus ? before.bits + 1 : before.bits - 1;
+            *out = n.kind == NodeKind::Postfix ? before : *place;
+            return true;
+        }
         if (!apply_binary(s, op == Tok::PlusPlus ? Tok::Plus : Tok::Minus, before, int_value(1), &after)) return fail(e, Why::Call);
         *place = stored_as(before, after);
         *out = n.kind == NodeKind::Postfix ? before : *place;
@@ -864,6 +871,7 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
     // The place again: evaluating the value may have declared nothing, but it is cheap to be sure.
     place = place_of(e, n.first, depth + 1);
     if (place == nullptr) return false;
+    if (place->object != 0) return fail(e, Why::Call);  // a pointer is only stepped
     if (op != Tok::Equal) {
         Tok plain = Tok::None;
         switch (op) {
@@ -1064,16 +1072,29 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                     fail(e, Why::Call);
                     return Flow::Fail;
                 }
+                // (What the condition and the body declare is gone when the body is done.)
+                u32 declared = e->frame != nullptr ? e->frame->count : 0;
                 if (!(first && n.kind == NodeKind::Do) && p->nodes.data[cond].kind != NodeKind::None) {
                     Value holds = {};
-                    if (p->nodes.data[cond].kind == NodeKind::DeclStmt || !eval(e, cond, &holds, depth + 1)) {
+                    if (p->nodes.data[cond].kind == NodeKind::DeclStmt) {
+                        // "while (char c = *p++)": the variable, and whether it is not zero.
+                        if (e->frame == nullptr || exec(e, cond, result, depth + 1) != Flow::Next || e->frame->count != declared + 1) {
+                            fail(e, Why::Call);
+                            return Flow::Fail;
+                        }
+                        holds = e->frame->values[declared];
+                    } else if (!eval(e, cond, &holds, depth + 1)) {
                         fail(e, Why::Call);
                         return Flow::Fail;
                     }
-                    if (!is_true(holds)) break;
+                    if (!is_true(holds)) {
+                        if (e->frame != nullptr) e->frame->count = declared;
+                        break;
+                    }
                 }
                 Flow flow = exec(e, body, result, depth + 1);
                 if (flow == Flow::Return || flow == Flow::Fail) return flow;
+                if (e->frame != nullptr && n.kind != NodeKind::Do) e->frame->count = declared;
                 if (flow == Flow::Break) break;
                 if (step != 0 && p->nodes.data[step].kind != NodeKind::None) {
                     Value ignored = {};
@@ -1113,7 +1134,25 @@ bool is_constexpr_function(const Sema* s, u32 fn) {
 
 // f(args): the one constexpr function of that name that takes that many arguments, run on the
 // arguments' values.
+bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth);
+
+// (The store of arrays is there before the outermost call's arguments are read: a string
+// literal among them is an array too.)
 bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
+    if (e->cells != nullptr) return eval_call_in(e, n, out, depth);
+    Sema* s = e->s;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    own.cap = 1024;
+    own.data = push_array<Value>(&s->scratch, own.cap);
+    e->cells = &own;
+    bool ok = eval_call_in(e, n, out, depth);
+    e->cells = nullptr;
+    temp_end(temp);
+    return ok;
+}
+
+bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (n.first == 0 || e->calls >= 32) return fail(e, Why::Call);
@@ -1278,6 +1317,88 @@ bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
     return true;
 }
 
+// A string literal of plain characters, as an argument of a constexpr call: an array of its
+// characters with the zero that ends them, among the call's arrays, and a pointer to the first
+// (what "__FILE__" is to a function that hashes it).
+bool eval_string(Eval* e, const Node& n, Value* out) {
+    Sema* s = e->s;
+    Cells* cells = e->cells;
+    if (cells == nullptr || cells->count >= cells->cap) return fail(e, Why::Constant);
+    u32 base = cells->count++;
+    u64 length = 0;
+    QualType char_type = type_builtin(s, Builtin::Char);
+    auto push = [&](u64 unit) -> bool {
+        if (cells->count >= cells->cap) return false;
+        Value v = make_value(static_cast<u64>(static_cast<i64>(static_cast<i8>(unit))), 32, false);
+        v.type = char_type;
+        cells->data[cells->count++] = v;
+        ++length;
+        return true;
+    };
+    bool ok = true;
+    for (u32 t = n.tok; t < n.extra && ok; ++t) {
+        const PpToken& tok = tok_at(s, t);
+        if (tok.kind != Tok::StringLiteral || (tok.flags & kTokHasUdSuffix)) {
+            ok = false;
+            break;
+        }
+        Temp temp = temp_begin(&s->scratch);
+        Str text = pp_spelling(s->p->pp, &s->scratch, tok);
+        ok = text.len >= 2 && text.data[0] == '"' && text.data[text.len - 1] == '"';
+        for (u64 at = 1; ok && at + 1 < text.len;) {
+            u8 c = static_cast<u8>(text.data[at++]);
+            if (c != '\\') {
+                ok = push(c);
+                continue;
+            }
+            if (at + 1 >= text.len) {
+                ok = false;
+                break;
+            }
+            char escape = text.data[at++];
+            u64 value = 0;
+            switch (escape) {
+                case 'n': value = 10; break;
+                case 't': value = 9; break;
+                case 'r': value = 13; break;
+                case 'a': value = 7; break;
+                case 'b': value = 8; break;
+                case 'f': value = 12; break;
+                case 'v': value = 11; break;
+                case '\\': case '\'': case '"': case '?': value = static_cast<u8>(escape); break;
+                case 'x':
+                    for (; at + 1 < text.len; ++at) {
+                        char h = text.data[at];
+                        u32 digit = h >= '0' && h <= '9' ? static_cast<u32>(h - '0') : h >= 'a' && h <= 'f' ? static_cast<u32>(h - 'a' + 10)
+                                    : h >= 'A' && h <= 'F' ? static_cast<u32>(h - 'A' + 10) : 99u;
+                        if (digit == 99) break;
+                        value = value * 16 + digit;
+                    }
+                    break;
+                default:
+                    if (escape >= '0' && escape <= '7') {
+                        value = static_cast<u64>(escape - '0');
+                        for (u32 k = 1; k < 3 && at + 1 < text.len && text.data[at] >= '0' && text.data[at] <= '7'; ++k) value = value * 8 + static_cast<u64>(text.data[at++] - '0');
+                    } else {
+                        ok = false;  // a universal character name, or an escape not read here
+                    }
+                    break;
+            }
+            ok = ok && value <= 255 && push(value);
+        }
+        temp_end(temp);
+    }
+    ok = ok && push(0);
+    if (!ok) {
+        cells->count = base;
+        return fail(e, Why::Constant);
+    }
+    cells->data[base] = make_value(length, 64, true);
+    *out = make_value(0, 64, true);
+    out->object = base + 1;
+    return true;
+}
+
 bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 256) return fail(e, Why::Constant);
@@ -1285,6 +1406,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     switch (n.kind) {
         case NodeKind::Number: return eval_number(s, n.tok, out) || fail(e, Why::Constant);
         case NodeKind::Char: return eval_char(s, n.tok, out) || fail(e, Why::Constant);
+        case NodeKind::String: return eval_string(e, n, out);
         case NodeKind::Bool:
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
             return true;
@@ -1302,6 +1424,15 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (static_cast<Tok>(n.op) == Tok::PlusPlus || static_cast<Tok>(n.op) == Tok::MinusMinus) return eval_write(e, n, out, depth);
             Value v = {};
             if (!eval(e, n.first, &v, depth + 1)) return false;
+            if (static_cast<Tok>(n.op) == Tok::Star) {
+                // What a pointer into an array points to.
+                if (v.object == 0 || e->cells == nullptr || v.object > e->cells->count) return fail(e, Why::Constant);
+                u64 length = e->cells->data[v.object - 1].bits;
+                if (v.bits >= length) return fail(e, Why::Call);
+                *out = e->cells->data[v.object + v.bits];
+                return true;
+            }
+            if (v.object != 0) return fail(e, Why::Constant);
             switch (static_cast<Tok>(n.op)) {
                 case Tok::Plus:
                     *out = make_value(v.bits, v.width, v.is_unsigned);

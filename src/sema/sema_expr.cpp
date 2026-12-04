@@ -1152,10 +1152,35 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     return true;
 }
 
+// "v<args>" where v is a variable template: the specialization, by its arguments.
+bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
+    Sema* s = t->s;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!resolve_name(t, n, &decl, &inst) || s->p->decls.data[decl].kind != DeclKind::VarTemplate) return false;
+    u32 less = n.tok + 1;
+    if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 8);
+    Why why = Why::None;
+    bool ok = read_template_args(s, less, t->env, &args, &why) &&
+              variable_template_instance(s, template_key(s, decl), inst, args.data, args.count, pattern, inst_out, &why);
+    temp_end(temp);
+    return ok;
+}
+
 Expr name_expr(Typer* t, const Node& n, u32 depth) {
     u32 decl = 0;
     u32 inst = 0;
     if (!resolve_name(t, n, &decl, &inst)) return unknown();
+    if (t->s->p->decls.data[decl].kind == DeclKind::VarTemplate) {
+        // A variable template's specialization is a variable of the type declared, with the arguments.
+        u32 pattern = 0;
+        u32 var_inst = 0;
+        if (!variable_instance(t, n, &pattern, &var_inst)) return unknown();
+        return of_declared(t->s, expr_decl_type(t->s, pattern, var_inst), true);
+    }
     return decl_expr(t, decl, inst, depth);
 }
 
@@ -3694,6 +3719,8 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
 
 u32 body_capture_mode(Sema* s, u32 lambda, u32 name) { return capture_mode(s, lambda, name); }
+
+bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst) { return variable_instance(t, t->s->p->nodes.data[node], pattern, inst); }
 
 QualType body_closure_result(Typer* t, u32 lambda) { return closure_result(t, lambda, 0); }
 

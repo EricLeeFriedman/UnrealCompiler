@@ -1834,6 +1834,51 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         through_using(s, &named, &named_inst);
         if (named != decl && p->decls.data[named].kind == DeclKind::Field) return declared_expr(e, node, named);
     }
+    if (d.kind == DeclKind::VarTemplate) {
+        // "v<args>": the variable template's specialization, a variable every object file
+        // that names it defines and the program keeps one of. Defined here only where its
+        // initializer is nothing or zero.
+        u32 pattern = 0;
+        u32 var_inst = 0;
+        if (!body_variable_instance(&e->typer, node, &pattern, &var_inst)) return fail(e, "a variable template's specialization that is not known");
+        QualType var_type = decl_type(s, pattern, var_inst);
+        if (var_type == 0 || is_unresolved(s, var_type) || is_reference(s, var_type)) return fail(e, "a variable template's specialization of this type");
+        Scalar var_scalar = scalar_of(s, var_type);
+        bool object = canonical_type(s, var_type).kind == TypeKind::Record;
+        if (object) {
+            // An object that is all zeros and needs no ending: one with no table of virtual
+            // functions and no destructor to run (std::atomic<uint8>, which "ensure" keeps).
+            Why layout_why = Why::None;
+            const RecordLayout* var_layout = sema_type_layout(s, var_type, &layout_why);
+            if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0 || needs_destruction(s, var_type, 0)) {
+                return fail(e, "a variable template's specialization of this type");
+            }
+        } else if (var_scalar.kind == kNone || var_scalar.kind == kVoid) {
+            return fail(e, "a variable template's specialization of this type");
+        }
+        u32 init = p->decls.data[pattern].init;
+        if (init != 0) {
+            Value value = {};
+            Why why = Why::None;
+            NodeKind init_kind = p->nodes.data[init].kind;
+            bool zero = init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0);
+            if (!zero) return fail(e, "a variable template's specialization with an initializer that is not zero");
+        }
+        Str name = mangled(e, pattern, var_inst);
+        if (name.len == 0) return fail(e, "a variable with no mangled name yet");
+        note_used(e->m, name, pattern, var_inst, false);
+        char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
+        text[0] = '@';
+        text[1] = '"';
+        std::memcpy(text + 2, name.data, name.len);
+        text[name.len + 2] = '"';
+        Val made = {};
+        made.text = Str{text, name.len + 3};
+        made.type = var_type;
+        made.scalar = var_scalar;
+        made.is_lvalue = true;
+        return made;
+    }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return fail(e, "a name that is not a variable");
     QualType declared = declared_type(e, decl);
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a variable with no type");
@@ -6265,6 +6310,23 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         if (used.defined) continue;
         if (used.is_function) {
             declare_function(m, used);
+            continue;
+        }
+        if (used.inst != 0 && s->insts.data[used.inst].tmpl != 0 && s->p->decls.data[s->insts.data[used.inst].tmpl].kind == DeclKind::VarTemplate) {
+            // A variable template's specialization: defined here, zero, and one kept by the program.
+            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global ", S(used.name), S(used.name));
+            u64 at = arena_pos(out);
+            u32 var_align = 1;
+            QualType var_type = decl_type(s, used.decl, used.inst);
+            if (!put_object_type(s, out, var_type, &var_align)) {
+                // (An object whose class is not one of plain bytes: as many bytes.)
+                arena_reset_to(out, at);
+                u64 var_size = 1;
+                Why size_why = Why::None;
+                sema_size_align(s, var_type, &var_size, &var_align, &size_why);
+                putf(out, "[%llu x i8]", static_cast<unsigned long long>(var_size));
+            }
+            putf(out, " zeroinitializer, comdat, align %u\n\n", var_align);
             continue;
         }
         // A variable defined elsewhere: its type here only says how it is aligned, and one

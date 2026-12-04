@@ -85,6 +85,10 @@ struct M { template <class T> void put(T x) {} template <class T> static T make(
 template <class T, class U = int> U dflt(T t) { return U(); }
 template <N::E e> void en() {}
 template <bool B> void bo() {}
+template <unsigned long long Uid> bool executed = false;
+namespace N { template <class T, int K> T table = T(); }
+constexpr unsigned long long hash_of(const char* name, unsigned line) { unsigned r = 5381; while (char c = *name++) { r = ((r << 5) + r) + c; } return ((unsigned long long)r << 32) | line; }
+bool* variables() { N::table<int, 3> = 1; N::table<N::S, -1>.a = 2; executed<7> = true; return &executed<hash_of("file.cpp", 12)>; }
 template <bool B, class T = void> struct only_if {}; template <class T> struct only_if<true, T> { using type = T; };
 template <class T, typename only_if<sizeof(T) <= 8>::type* = nullptr> unsigned hash(T x) { return 1; }
 template <class T, int* = nullptr, void* = nullptr> void nulls(T x) {}

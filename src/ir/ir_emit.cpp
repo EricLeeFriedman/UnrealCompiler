@@ -13,6 +13,13 @@
 // functions of classes that are not templates, with "this", and calls of them that are not
 // virtual. An object is so many bytes to LLVM: its fields are addressed by offset.
 //
+// Objects are passed and returned as the Windows x64 convention has it (`param_passing`,
+// `result_passing`): one of 1, 2, 4 or 8 bytes as an integer of that size, any other by the
+// address of a copy the caller makes; a result through a pointer the caller gives, unless it
+// is that small, is an aggregate, and the function is not a member function with "this". An
+// expression that is an object is always an address here: a call's result is put in a
+// temporary slot of the caller's.
+//
 // Each expression is generated from its node and the type semantic analysis gave it. The
 // conversions the language applies without their being written (the usual arithmetic
 // conversions, an argument to its parameter's type, a condition to bool) have no nodes: they
@@ -95,6 +102,12 @@ struct Emit {
     u32 case_nodes[256];   // the Case and Default nodes of the switches being generated, innermost last
     u32 case_labels[256];
     u32 case_count;
+    u32 indirect[kMaxCallArgs];  // the parameters whose slot holds the address of the object, not the object
+    u32 indirect_count;
+    u32 slot_sizes[256];   // the temporary slots made so far: "%m<index>", written at the function's start
+    u32 slot_aligns[256];  //   when the body is done
+    u32 slot_count;
+    Str into;              // set for one call: where its result, an object, is to be made
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
 
@@ -518,6 +531,80 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
     return made;
 }
 
+// ---- how values are passed -------------------------------------------------------------------
+
+enum : u8 { kPassBad, kPassVoid, kPassScalar, kPassCoerced, kPassAddress };
+
+// How a parameter or a result travels. kPassScalar: as its own machine type. kPassCoerced: an
+// object of 1, 2, 4 or 8 bytes, as an integer of that size. kPassAddress: an object by the
+// address of a copy; as a result, through a pointer the caller gives before the arguments.
+struct Passing {
+    u8 how;
+    Scalar scalar;  // kPassScalar: the value's; kPassCoerced: the integer's
+    u32 size;       // of an object
+    u32 align;
+};
+UC_ASSERT_PLAIN_DATA(Passing);
+
+Passing param_passing(Sema* s, QualType type) {
+    Passing pass = {};
+    if (type == 0 || is_unresolved(s, type)) return pass;
+    if (canonical_type(s, type).kind == TypeKind::Record) {
+        const RecordLayout* layout = plain_layout(s, type);
+        if (layout == nullptr || layout->size == 0) return pass;
+        pass.size = layout->size;
+        pass.align = layout->align;
+        bool small = layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8;
+        pass.how = small ? kPassCoerced : kPassAddress;
+        if (small) pass.scalar = Scalar{kInt, static_cast<u8>(layout->size * 8), false};
+        return pass;
+    }
+    pass.scalar = scalar_of(s, type);
+    pass.how = pass.scalar.kind == kNone || pass.scalar.kind == kVoid ? kPassBad : kPassScalar;
+    return pass;
+}
+
+// `with_this`: the function is a member function that is not static, whose object results
+// always go through the caller's pointer.
+Passing result_passing(Sema* s, QualType type, bool with_this) {
+    Passing pass = {};
+    if (type == 0 || is_unresolved(s, type)) return pass;
+    if (canonical_type(s, type).kind != TypeKind::Record) {
+        pass.scalar = scalar_of(s, type);
+        pass.how = pass.scalar.kind == kNone ? kPassBad : pass.scalar.kind == kVoid ? kPassVoid : kPassScalar;
+        return pass;
+    }
+    pass = param_passing(s, type);
+    if (pass.how != kPassCoerced) return pass;
+    // In a register only if the class is an aggregate as C++14 had it: no base, and no member
+    // that is not public.
+    const RecordLayout* layout = plain_layout(s, type);
+    bool aggregate = !with_this && layout->base_count == 0;
+    for (u32 child = s->p->decls.data[layout->decl].first_child; child != 0 && aggregate; child = s->p->decls.data[child].next) {
+        const Decl& d = s->p->decls.data[child];
+        if (d.kind == DeclKind::Field && (d.reserved & kDeclAccessMask) != kDeclPublic) aggregate = false;
+    }
+    if (!aggregate) {
+        pass.how = kPassAddress;
+        pass.scalar = Scalar{};
+    }
+    return pass;
+}
+
+// A slot for a temporary of `size` bytes: its name. The slots are written at the function's
+// start once the body is done.
+Str temp_slot(Emit* e, u32 size, u32 align) {
+    if (e->slot_count == 256) {
+        fail(e, "a function with this many temporaries");
+        return Str{};
+    }
+    e->slot_sizes[e->slot_count] = size;
+    e->slot_aligns[e->slot_count] = align;
+    char* text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+    int n = std::snprintf(text, 16, "%%m%u", e->slot_count++);
+    return Str{text, static_cast<u64>(n)};
+}
+
 // `address` + `offset` bytes.
 Str offset_address(Emit* e, Str address, u64 offset) {
     if (offset == 0 || e->why != nullptr) return address;
@@ -546,6 +633,7 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout) {
 Val expr(Emit* e, u32 node);
 Val rvalue(Emit* e, u32 node);
 Val constant_expr(Emit* e, u32 node, QualType type);
+void object_into(Emit* e, u32 node, Str to, QualType type);
 
 // The value of "this".
 Str this_pointer(Emit* e) {
@@ -847,7 +935,16 @@ Val name_expr(Emit* e, u32 node) {
     char* slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
     int len = std::snprintf(slot, 16, "%%v%u", n.ref);
     v.text = Str{slot, static_cast<u64>(len)};
-    if (is_reference(s, declared)) {
+    bool indirect = false;
+    for (u32 i = 0; i < e->indirect_count; ++i) indirect = indirect || e->indirect[i] == n.ref;
+    if (indirect) {
+        // An object passed by address: the slot holds where the caller's copy is.
+        ensure_block(e);
+        Str address = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(v.text));
+        v.text = address;
+        v.type = declared;
+    } else if (is_reference(s, declared)) {
         // The slot holds the address of what it refers to.
         ensure_block(e);
         Str address = temp_name(e);
@@ -1358,21 +1455,56 @@ Val call_expr(Emit* e, u32 node) {
     if (ft.kind != TypeKind::Function) return fail(e, "a call of something that is not a function");
     Str name = mangled(e, callee);
     if (name.len == 0) return fail(e, "a call of a function with no mangled name yet");
+    Str into = e->into;
+    e->into = Str{};
+    Passing result = result_passing(s, ft.a, has_object);
+    if (result.how == kPassBad) return fail(e, "a call of a function that returns this type");
     // The arguments, each as its parameter's type.
     Val args[kMaxCallArgs] = {};
+    Passing passed[kMaxCallArgs] = {};
     u32 argc = 0;
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
         if (argc < ft.c) {
             QualType param = s->type_lists.data[ft.b + argc];
+            Passing pass = param_passing(s, param);
+            passed[argc] = pass;
+            if (pass.how == kPassBad) return fail(e, "an argument of this type");
             if (is_reference(s, param)) {
                 Val referred = expr(e, arg);
-                if (e->why == nullptr && !referred.is_lvalue) return fail(e, "a reference parameter bound to a temporary");
+                if (e->why != nullptr) return Val{};
+                if (!referred.is_lvalue) {
+                    // A reference to a value that is not an object yet: the value is put in a
+                    // temporary, as the referred type, and that is what is referred to.
+                    QualType to = canonical_type(s, param).a & ~kQualMask;
+                    Val made = convert(e, referred, to, false);
+                    if (e->why != nullptr) return Val{};
+                    if (made.scalar.kind == kNone || made.scalar.kind == kVoid) return fail(e, "a reference bound to a temporary of this type");
+                    Str slot = temp_slot(e, scalar_align(made.scalar), scalar_align(made.scalar));
+                    store(e, made, slot);
+                    referred.text = slot;
+                }
                 referred.is_lvalue = false;
                 referred.scalar = Scalar{kPointer, 64, false};
                 args[argc] = referred;
-            } else {
+            } else if (pass.how == kPassScalar) {
                 args[argc] = convert(e, rvalue(e, arg), param & ~kQualMask, false);
+            } else {
+                // An object: a copy of it, which is the callee's own.
+                Str copy = temp_slot(e, pass.size, pass.align);
+                object_into(e, arg, copy, param & ~kQualMask);
+                if (e->why != nullptr) return Val{};
+                Val v = {};
+                if (pass.how == kPassAddress) {
+                    v.text = copy;
+                    v.scalar = Scalar{kPointer, 64, false};
+                } else {
+                    ensure_block(e);
+                    v.text = temp_name(e);
+                    v.scalar = pass.scalar;
+                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(v.text), reg_type(pass.scalar), S(copy), pass.align);
+                }
+                args[argc] = v;
             }
         } else {
             // Past the parameters of a function that takes any number: the default promotions.
@@ -1405,37 +1537,223 @@ Val call_expr(Emit* e, u32 node) {
     v.type = by_reference ? canonical_type(s, ft.a).a : typed.type;
     v.scalar = scalar_of(s, v.type);
     v.is_lvalue = by_reference;
-    Scalar returned = scalar_of(s, ft.a);
-    if (returned.kind == kNone) return fail(e, "a call of a function that returns this type");
+    // An object that is the result is made where the caller wants it, or in a temporary.
+    Str made = {};
+    if (result.how == kPassAddress || result.how == kPassCoerced) {
+        made = into.len != 0 ? into : temp_slot(e, result.size, result.align);
+        if (e->why != nullptr) return Val{};
+        v.is_lvalue = true;
+    }
     ensure_block(e);
     put(e->out, str_lit("  "));
-    if (returned.kind != kVoid) {
+    if (result.how == kPassScalar || result.how == kPassCoerced) {
         v.text = temp_name(e);
         putf(e->out, "%.*s = ", S(v.text));
     }
     put(e->out, str_lit("call "));
-    if (!put_signature_type(e, ft.a, true)) return fail(e, "a call of a function that returns this type");
+    if (result.how == kPassScalar) {
+        if (!put_signature_type(e, ft.a, true)) return fail(e, "a call of a function that returns this type");
+    } else {
+        put(e->out, str_from_cstr(result.how == kPassCoerced ? reg_type(result.scalar) : "void"));
+    }
     if (ft.flags & kTypeVariadic) {
         // A function that takes any number is called by its whole type.
+        if (result.how == kPassAddress) return fail(e, "a function that takes any number of arguments and returns an object");
         put(e->out, str_lit(" ("));
         if (has_object) put(e->out, ft.c != 0 ? str_lit("ptr, ") : str_lit("ptr"));
         for (u32 i = 0; i < ft.c; ++i) {
             if (i != 0) put(e->out, str_lit(", "));
-            Scalar sc = scalar_of(s, s->type_lists.data[ft.b + i]);
-            if (sc.kind == kNone) return fail(e, "a parameter of this type");
-            put(e->out, str_from_cstr(reg_type(sc)));
+            put(e->out, str_from_cstr(passed[i].how == kPassAddress ? "ptr" : reg_type(passed[i].scalar)));
         }
         put(e->out, ft.c != 0 || has_object ? str_lit(", ...)") : str_lit("...)"));
     }
     putf(e->out, " @\"%.*s\"(", S(name));
-    if (has_object) putf(e->out, "ptr %.*s", S(object));
+    bool first = true;
+    if (has_object) {
+        putf(e->out, "ptr %.*s", S(object));
+        first = false;
+    }
+    if (result.how == kPassAddress) {
+        putf(e->out, "%sptr sret([%u x i8]) align %u %.*s", first ? "" : ", ", result.size, result.align, S(made));
+        first = false;
+    }
     for (u32 i = 0; i < argc; ++i) {
-        if (i != 0 || has_object) put(e->out, str_lit(", "));
+        if (!first) put(e->out, str_lit(", "));
+        first = false;
         if (args[i].scalar.kind == kNone || args[i].scalar.kind == kVoid) return fail(e, "an argument of this type");
         putf(e->out, "%s%s %.*s", reg_type(args[i].scalar), args[i].scalar.kind == kBool ? " zeroext" : "", S(args[i].text));
     }
     put(e->out, str_lit(")\n"));
+    if (result.how == kPassCoerced) {
+        // The integer is the object's bytes.
+        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", reg_type(result.scalar), S(v.text), S(made), result.align);
+    }
+    if (made.len != 0) {
+        v.text = made;
+        v.scalar = Scalar{};
+    }
     return v;
+}
+
+// The elements of an array from a list of initializers: zeros, then each initializer in its
+// element, in order.
+void array_into(Emit* e, u32 list, Str to, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    u64 size = 0;
+    u64 element_size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Array || (c.flags & kTypeIncomplete) || !plain_type(s, type, 0) || !sema_size_align(s, type, &size, &align, &why) ||
+        !sema_size_align(s, c.a, &element_size, &align, &why)) {
+        fail(e, "a list of initializers for an array of this kind");
+        return;
+    }
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    e->m->uses_memset = true;
+    putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(to), static_cast<unsigned long long>(size));
+    u64 index = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
+        if (index >= c.b || p->nodes.data[item].kind == NodeKind::Designator) {
+            fail(e, "a list of initializers of this form");
+            return;
+        }
+        Str address = offset_address(e, to, index * element_size);
+        TypeKind kind = canonical_type(s, c.a).kind;
+        if (kind == TypeKind::Record) {
+            object_into(e, item, address, c.a & ~kQualMask);
+        } else if (kind == TypeKind::Array) {
+            if (p->nodes.data[item].kind != NodeKind::InitList) {
+                fail(e, "an array in an array without its own list");
+                return;
+            }
+            array_into(e, item, address, c.a);
+        } else if (p->nodes.data[item].kind == NodeKind::InitList) {
+            fail(e, "a list of initializers for a number");
+            return;
+        } else {
+            Val value = convert(e, rvalue(e, item), c.a & ~kQualMask, false);
+            store(e, value, address);
+        }
+    }
+}
+
+// The fields of an object of a plain class from a list of initializers: zeros, then each
+// initializer in its field, in order. A field that is an object takes a list or an object.
+void list_into(Emit* e, u32 list, Str to, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const RecordLayout* layout = plain_layout(s, type);
+    if (layout == nullptr) {
+        fail(e, "a list of initializers for a class that is not plain");
+        return;
+    }
+    if (layout->base_count != 0 || (layout->flags & kLayoutUnion)) {
+        fail(e, "a list of initializers for a class with bases or for a union");
+        return;
+    }
+    copy_bytes(e, to, Str{}, layout);
+    u32 index = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
+        if (index >= layout->field_count || p->nodes.data[item].kind == NodeKind::Designator) {
+            fail(e, "a list of initializers of this form");
+            return;
+        }
+        u32 field = s->field_decls.data[layout->first_field + index];
+        QualType field_type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
+        u64 bits = s->field_offsets.data[layout->first_field + index];
+        if (field_type == 0 || is_unresolved(s, field_type) || is_reference(s, field_type) || bits % 8 != 0) {
+            fail(e, "a list of initializers for a member of this kind");
+            return;
+        }
+        Str address = offset_address(e, to, bits / 8);
+        if (canonical_type(s, field_type).kind == TypeKind::Record) {
+            object_into(e, item, address, field_type & ~kQualMask);
+            continue;
+        }
+        if (canonical_type(s, field_type).kind == TypeKind::Array && p->nodes.data[item].kind == NodeKind::InitList) {
+            array_into(e, item, address, field_type);
+            continue;
+        }
+        Scalar sc = scalar_of(s, field_type);
+        if (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[item].kind == NodeKind::InitList) {
+            fail(e, "a list of initializers for a member that is not a number, a pointer or an object");
+            return;
+        }
+        Val value = convert(e, rvalue(e, item), field_type & ~kQualMask, false);
+        store(e, value, address);
+    }
+}
+
+// Makes the object of class `type` that the expression at `node` is, at `to`: a list of
+// initializers fills it, a call writes its result there, and another object is copied.
+void object_into(Emit* e, u32 node, Str to, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (e->why != nullptr) return;
+    const RecordLayout* layout = plain_layout(s, type);
+    if (layout == nullptr) {
+        fail(e, "an object of a class that is not plain");
+        return;
+    }
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) {
+        // "{}" is zeros, "{x}" with x of the class is x, anything else the fields.
+        if (n.first != 0 && n.first == n.last) {
+            Expr only = body_expr(&e->typer, n.first);
+            if (only.type != 0 && canonical(s, only.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+                object_into(e, n.first, to, type);
+                return;
+            }
+        }
+        if (n.kind == NodeKind::ParenInit && n.first != 0) {
+            fail(e, "an object made from arguments in parentheses");
+            return;
+        }
+        list_into(e, node, to, type);
+        return;
+    }
+    if (n.kind == NodeKind::Construct) {
+        // "T{...}" and "T()": the type, then the list or the arguments.
+        Expr typed = body_expr(&e->typer, node);
+        if (typed.type == 0 || canonical(s, typed.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
+            fail(e, "a temporary of another class");
+            return;
+        }
+        u32 after = n.first != 0 ? p->nodes.data[n.first].next : 0;
+        if (after == 0) {
+            copy_bytes(e, to, Str{}, layout);
+        } else if (p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0) {
+            object_into(e, after, to, type);
+        } else if (p->nodes.data[after].next == 0) {
+            object_into(e, after, to, type);  // "T(x)": x, which must be of the class
+        } else {
+            fail(e, "a temporary made from several arguments");
+        }
+        return;
+    }
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || canonical(s, typed.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
+        fail(e, "an object made from something that is not one of its class");
+        return;
+    }
+    if (n.kind == NodeKind::Call && typed.category == kPrvalue) {
+        e->into = to;
+        Val made = expr(e, node);
+        e->into = Str{};
+        if (e->why == nullptr && !str_eq(made.text, to)) copy_bytes(e, to, made.text, layout);
+        return;
+    }
+    Val from = expr(e, node);
+    if (e->why != nullptr) return;
+    if (!from.is_lvalue) {
+        fail(e, "an object made from a value that has no address");
+        return;
+    }
+    copy_bytes(e, to, from.text, layout);
 }
 
 Val cast_expr(Emit* e, u32 node) {
@@ -1549,7 +1867,19 @@ Val expr(Emit* e, u32 node) {
             v.scalar = Scalar{kPointer, 64, false};
             return v;
         }
-        case NodeKind::Construct: return fail(e, "a temporary object");
+        case NodeKind::Construct: {
+            // "T{...}" of a plain class: made in a temporary slot. Of a number, a cast.
+            Expr typed = body_expr(&e->typer, node);
+            if (typed.type == 0) return fail(e, "a temporary with no type");
+            const RecordLayout* layout = plain_layout(s, typed.type);
+            if (layout == nullptr) return fail(e, "a temporary object of a class that is not plain");
+            Val v = {};
+            v.text = temp_slot(e, layout->size, layout->align);
+            v.type = typed.type;
+            v.is_lvalue = true;
+            object_into(e, node, v.text, typed.type & ~kQualMask);
+            return v;
+        }
         case NodeKind::Lambda: return fail(e, "a lambda");
         case NodeKind::New:
         case NodeKind::Delete: return fail(e, "new or delete");
@@ -1590,48 +1920,9 @@ void declare_local(Emit* e, u32 decl) {
             fail(e, "a local variable of a class that is not plain");
             return;
         }
-        char slot_text[16] = {};
-        int slot_len = std::snprintf(slot_text, sizeof(slot_text), "%%v%u", decl);
-        Str object = Str{slot_text, static_cast<u64>(slot_len)};
-        const Node& in = p->nodes.data[d.init];
-        u32 single = in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList ? (in.first != 0 && in.first == in.last ? in.first : 0) : d.init;
-        Expr given = single != 0 ? body_expr(&e->typer, single) : Expr{};
-        if (given.type != 0 && canonical(s, given.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
-            Val from = expr(e, single);
-            if (e->why != nullptr) return;
-            if (!from.is_lvalue) {
-                fail(e, "an object made from a temporary");
-                return;
-            }
-            copy_bytes(e, object, from.text, layout);
-            return;
-        }
-        if (in.kind != NodeKind::InitList) {
-            fail(e, "an object made from something that is not one of its class");
-            return;
-        }
-        if (layout->base_count != 0 || (layout->flags & kLayoutUnion)) {
-            fail(e, "a list of initializers for a class with bases or for a union");
-            return;
-        }
-        copy_bytes(e, object, Str{}, layout);
-        u32 index = 0;
-        for (u32 item = in.first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
-            if (index >= layout->field_count || p->nodes.data[item].kind == NodeKind::InitList || p->nodes.data[item].kind == NodeKind::Designator) {
-                fail(e, "a list of initializers of this form");
-                return;
-            }
-            u32 field = s->field_decls.data[layout->first_field + index];
-            QualType field_type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
-            Scalar sc = scalar_of(s, field_type);
-            u64 bits = s->field_offsets.data[layout->first_field + index];
-            if (sc.kind == kNone || sc.kind == kVoid || is_reference(s, field_type) || bits % 8 != 0) {
-                fail(e, "a list of initializers for a member that is not a number or a pointer");
-                return;
-            }
-            Val value = convert(e, rvalue(e, item), field_type & ~kQualMask, false);
-            store(e, value, offset_address(e, object, bits / 8));
-        }
+        char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
+        object_into(e, d.init, Str{slot_text, static_cast<u64>(slot_len)}, type & ~kQualMask);
         return;
     }
     // "T x = a", "T x(a)" and "T x{a}" are the same for these types; "T x{}" is zero.
@@ -1640,7 +1931,13 @@ void declare_local(Emit* e, u32 decl) {
     bool zero = false;
     if (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) {
         if (canonical_type(s, type).kind == TypeKind::Array) {
-            fail(e, "an array with initializers");
+            if (in->kind != NodeKind::InitList) {
+                fail(e, "an array with an initializer in parentheses");
+                return;
+            }
+            char* array_slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
+            int array_len = std::snprintf(array_slot, 16, "%%v%u", decl);
+            array_into(e, init, Str{array_slot, static_cast<u64>(array_len)}, type);
             return;
         }
         if (in->first == 0) {
@@ -1862,6 +2159,29 @@ void statement(Emit* e, u32 node) {
                 }
                 ensure_block(e);
                 putf(e->out, "  ret ptr %.*s\n", S(object.text));
+                e->terminated = true;
+                return;
+            }
+            if (canonical_type(s, e->result).kind == TypeKind::Record) {
+                // An object: made where the caller said, or handed back as an integer.
+                Passing pass = result_passing(s, e->result, e->this_class != 0);
+                if (pass.how == kPassAddress) {
+                    object_into(e, n.first, str_lit("%ret"), e->result & ~kQualMask);
+                    if (e->why != nullptr) return;
+                    ensure_block(e);
+                    put(e->out, str_lit("  ret void\n"));
+                } else if (pass.how == kPassCoerced) {
+                    Str slot = temp_slot(e, pass.size, pass.align);
+                    object_into(e, n.first, slot, e->result & ~kQualMask);
+                    if (e->why != nullptr) return;
+                    ensure_block(e);
+                    Str bits = temp_name(e);
+                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(bits), reg_type(pass.scalar), S(slot), pass.align);
+                    putf(e->out, "  ret %s %.*s\n", reg_type(pass.scalar), S(bits));
+                } else {
+                    fail(e, "a function that returns this type");
+                    return;
+                }
                 e->terminated = true;
                 return;
             }
@@ -2130,7 +2450,14 @@ bool emit_function(Module* m, u32 fn, Str name, const char** why) {
         // static or inline; either says it here.
         const char* linkage = linkage_of(s, fn, true, &comdat);
         putf(e->out, "define %s", linkage);
-        if (!put_signature_type(e, ft.a, true)) fail(e, "a function that returns this type");
+        Passing result = result_passing(s, ft.a, has_this);
+        if (result.how == kPassBad) {
+            fail(e, "a function that returns this type");
+        } else if (result.how == kPassScalar) {
+            put_signature_type(e, ft.a, true);
+        } else {
+            put(e->out, str_from_cstr(result.how == kPassCoerced ? reg_type(result.scalar) : "void"));
+        }
         putf(e->out, " @\"%.*s\"(", S(name));
         // The parameters, in order: each has a slot its argument is stored in.
         u32 params[kMaxCallArgs] = {};
@@ -2145,21 +2472,44 @@ bool emit_function(Module* m, u32 fn, Str name, const char** why) {
             params[count++] = child;
         }
         if (e->why == nullptr && count != ft.c) fail(e, "a function whose parameters are not all declared");
-        if (has_this) put(e->out, str_lit("ptr %this"));
+        bool first_param = true;
+        if (has_this) {
+            put(e->out, str_lit("ptr %this"));
+            first_param = false;
+        }
+        if (result.how == kPassAddress) {
+            putf(e->out, "%sptr sret([%u x i8]) align %u %%ret", first_param ? "" : ", ", result.size, result.align);
+            first_param = false;
+        }
+        Passing passed[kMaxCallArgs] = {};
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
-            if (i != 0 || has_this) put(e->out, str_lit(", "));
-            if (!put_signature_type(e, s->type_lists.data[ft.b + i], false)) fail(e, "a parameter of this type");
+            if (!first_param) put(e->out, str_lit(", "));
+            first_param = false;
+            passed[i] = param_passing(s, s->type_lists.data[ft.b + i]);
+            if (passed[i].how == kPassBad) {
+                fail(e, "a parameter of this type");
+            } else if (passed[i].how == kPassScalar) {
+                put_signature_type(e, s->type_lists.data[ft.b + i], false);
+            } else {
+                put(e->out, str_from_cstr(passed[i].how == kPassAddress ? "ptr" : reg_type(passed[i].scalar)));
+            }
             putf(e->out, " %%a%u", i);
         }
         putf(e->out, ")%s {\nL0:\n", comdat ? " comdat" : "");
         e->labels = 1;
+        u64 slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
         if (has_this) put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
-            QualType param = s->type_lists.data[ft.b + i];
-            Scalar sc = scalar_of(s, param);
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
-            putf(e->out, " = alloca %s, align %u\n", mem_type(sc), scalar_align(sc));
+            if (passed[i].how == kPassScalar) {
+                putf(e->out, " = alloca %s, align %u\n", mem_type(passed[i].scalar), scalar_align(passed[i].scalar));
+            } else if (passed[i].how == kPassCoerced) {
+                putf(e->out, " = alloca [%u x i8], align %u\n", passed[i].size, passed[i].align);
+            } else {
+                put(e->out, str_lit(" = alloca ptr, align 8\n"));
+                e->indirect[e->indirect_count++] = params[i];
+            }
         }
         u32 block = 0;
         for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
@@ -2173,17 +2523,34 @@ bool emit_function(Module* m, u32 fn, Str name, const char** why) {
         put_local_slots(e, block, 0);
         if (has_this && e->why == nullptr) put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
-            QualType param = s->type_lists.data[ft.b + i];
-            Val arg = {};
-            arg.scalar = scalar_of(s, param);
-            char text[16] = {};
-            int len = std::snprintf(text, sizeof(text), "%%a%u", i);
-            arg.text = Str{text, static_cast<u64>(len)};
-            char slot[16] = {};
-            int slot_len = std::snprintf(slot, sizeof(slot), "%%v%u", params[i]);
-            store(e, arg, Str{slot, static_cast<u64>(slot_len)});
+            if (passed[i].how == kPassScalar) {
+                Val arg = {};
+                arg.scalar = passed[i].scalar;
+                char text[16] = {};
+                int len = std::snprintf(text, sizeof(text), "%%a%u", i);
+                arg.text = Str{text, static_cast<u64>(len)};
+                char slot[16] = {};
+                int slot_len = std::snprintf(slot, sizeof(slot), "%%v%u", params[i]);
+                store(e, arg, Str{slot, static_cast<u64>(slot_len)});
+            } else if (passed[i].how == kPassCoerced) {
+                putf(e->out, "  store %s %%a%u, ptr %%v%u, align %u\n", reg_type(passed[i].scalar), i, params[i], passed[i].align);
+            } else {
+                putf(e->out, "  store ptr %%a%u, ptr %%v%u, align 8\n", i, params[i]);
+            }
         }
         statement(e, block);
+        if (e->why == nullptr && e->slot_count != 0) {
+            // The temporaries' slots, put in before everything after the block's label.
+            u64 mark = arena_pos(e->scratch);
+            for (u32 i = 0; i < e->slot_count; ++i) {
+                putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i]);
+            }
+            u64 len = arena_pos(e->scratch) - mark;
+            u64 tail = arena_pos(e->out) - slots_at;
+            arena_push(e->out, len, 1);
+            std::memmove(e->out->base + slots_at + len, e->out->base + slots_at, tail);
+            std::memcpy(e->out->base + slots_at, e->scratch->base + mark, len);
+        }
         if (e->why == nullptr && !e->terminated) {
             Scalar sc = scalar_of(s, ft.a);
             if (sc.kind == kVoid) {
@@ -2259,29 +2626,49 @@ void declare_function(Module* m, const Used& used) {
     Sema* s = m->s;
     QualType type = decl_type(s, used.decl, 0);
     const Type ft = canonical_type(s, type);
-    // One that could not be generated may be here without a call of it having been: its types
-    // are then ones a call cannot have, and it needs no declaration.
-    bool callable = ft.kind == TypeKind::Function && scalar_of(s, ft.a).kind != kNone;
-    for (u32 i = 0; callable && i < ft.c; ++i) callable = scalar_of(s, s->type_lists.data[ft.b + i]).kind > kVoid;
-    if (!callable) return;
-    Emit emit = {};
-    emit.s = s;
-    emit.out = m->out;
     const Decl& d = s->p->decls.data[used.decl];
     bool has_object = false;
     if (s->p->scopes.data[d.scope].kind == ScopeKind::Class) {
         has_object = !(has_specifier(s, member_declaration(s, used.decl, 0), Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
                        d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray);
     }
+    // One that could not be generated may be here without a call of it having been: its types
+    // are then ones a call cannot have, and it needs no declaration.
+    if (ft.kind != TypeKind::Function) return;
+    Passing result = result_passing(s, ft.a, has_object);
+    bool callable = result.how != kPassBad;
+    for (u32 i = 0; callable && i < ft.c; ++i) callable = param_passing(s, s->type_lists.data[ft.b + i]).how != kPassBad;
+    if (!callable) return;
+    Emit emit = {};
+    emit.s = s;
+    emit.out = m->out;
     put(m->out, str_lit("declare dso_local "));
-    put_signature_type(&emit, ft.a, true);
-    putf(m->out, " @\"%.*s\"(", S(used.name));
-    if (has_object) put(m->out, ft.c != 0 ? str_lit("ptr, ") : str_lit("ptr"));
-    for (u32 i = 0; i < ft.c; ++i) {
-        if (i != 0) put(m->out, str_lit(", "));
-        put_signature_type(&emit, s->type_lists.data[ft.b + i], false);
+    if (result.how == kPassScalar) {
+        put_signature_type(&emit, ft.a, true);
+    } else {
+        put(m->out, str_from_cstr(result.how == kPassCoerced ? reg_type(result.scalar) : "void"));
     }
-    if (ft.flags & kTypeVariadic) put(m->out, ft.c != 0 || has_object ? str_lit(", ...") : str_lit("..."));
+    putf(m->out, " @\"%.*s\"(", S(used.name));
+    bool first = true;
+    if (has_object) {
+        put(m->out, str_lit("ptr"));
+        first = false;
+    }
+    if (result.how == kPassAddress) {
+        putf(m->out, "%sptr sret([%u x i8]) align %u", first ? "" : ", ", result.size, result.align);
+        first = false;
+    }
+    for (u32 i = 0; i < ft.c; ++i) {
+        if (!first) put(m->out, str_lit(", "));
+        first = false;
+        Passing pass = param_passing(s, s->type_lists.data[ft.b + i]);
+        if (pass.how == kPassScalar) {
+            put_signature_type(&emit, s->type_lists.data[ft.b + i], false);
+        } else {
+            put(m->out, str_from_cstr(pass.how == kPassAddress ? "ptr" : reg_type(pass.scalar)));
+        }
+    }
+    if (ft.flags & kTypeVariadic) put(m->out, first ? str_lit("...") : str_lit(", ..."));
     put(m->out, str_lit(")\n\n"));
 }
 

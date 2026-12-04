@@ -390,7 +390,10 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
         case TypeKind::Record:
         case TypeKind::Enum: {
             const Decl& d = p->decls.data[c.a];
-            if (d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclLocal)) return false;
+            // "typedef struct { ... } X;": the struct goes by the typedef's name.
+            bool by_typedef = d.name == 0 && c.kind == TypeKind::Record && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && c.d == 0;
+            u32 own_name = by_typedef ? d.target : d.name;
+            if (own_name == 0 || own_name >= kNameSpecial || (d.flags & kDeclLocal)) return false;
             // A class template's specialization is named with its arguments; a class or an
             // enum inside one by its own name, with the specialization among its scopes.
             bool specialization = false;
@@ -421,7 +424,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             if (specialization) {
                 if (!put_template_name(m, d.name, c.d, false)) return false;
             } else {
-                put_name(m, ident_text(s, d.name));
+                put_name(m, ident_text(s, own_name));
             }
             return put_scope(m, c.a, around);
         }

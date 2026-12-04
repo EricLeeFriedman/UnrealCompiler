@@ -1474,9 +1474,39 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_isgreater", Builtin::Int},    {"__builtin_isgreaterequal", Builtin::Int},
         {"__builtin_isless", Builtin::Int},       {"__builtin_islessequal", Builtin::Int},
         {"__builtin_islessgreater", Builtin::Int}, {"__builtin_isunordered", Builtin::Int},
+        // What the standard library's atomics read and write memory with.
+        {"__iso_volatile_load8", Builtin::Char},  {"__iso_volatile_load16", Builtin::Short},
+        {"__iso_volatile_load32", Builtin::Int},  {"__iso_volatile_load64", Builtin::LongLong},
+        {"__iso_volatile_store8", Builtin::Void}, {"__iso_volatile_store16", Builtin::Void},
+        {"__iso_volatile_store32", Builtin::Void}, {"__iso_volatile_store64", Builtin::Void},
     };
     for (const Known& k : known) {
         if (text.len == std::strlen(k.name) && std::memcmp(text.data, k.name, text.len) == 0) return prvalue(type_builtin(s, k.result));
+    }
+    // "_InterlockedExchange(p, v)" and its kind, on a long, or on what the name ends with: 8,
+    // 16 or 64 bits, or a pointer. Each gives a value of that type.
+    if (text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) {
+        Str rest = Str{text.data + 12, text.len - 12};
+        Builtin held = Builtin::Long;
+        bool pointer = false;
+        if (rest.len > 7 && std::memcmp(rest.data + rest.len - 7, "Pointer", 7) == 0) {
+            pointer = true;
+            rest.len -= 7;
+        } else if (rest.len > 2 && std::memcmp(rest.data + rest.len - 2, "64", 2) == 0) {
+            held = Builtin::LongLong;
+            rest.len -= 2;
+        } else if (rest.len > 2 && std::memcmp(rest.data + rest.len - 2, "16", 2) == 0) {
+            held = Builtin::Short;
+            rest.len -= 2;
+        } else if (rest.len > 1 && rest.data[rest.len - 1] == '8') {
+            held = Builtin::Char;
+            rest.len -= 1;
+        }
+        static const char* const operations[] = {"Exchange", "CompareExchange", "ExchangeAdd", "And", "Or", "Xor", "Increment", "Decrement"};
+        for (u32 i = 0; i < 8; ++i) {
+            if (!str_eq(rest, str_from_cstr(operations[i])) || (pointer && i > 1)) continue;
+            return prvalue(pointer ? type_pointer(s, type_builtin(s, Builtin::Void)) : type_builtin(s, held));
+        }
     }
     return unknown();
 }
@@ -1496,6 +1526,12 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     const PpToken& name = tok_at(s, tok);
     if (name.kind != Tok::Identifier || first_arg == 0) return unknown();
     Str text = ident_text(s, name.ident);
+    if (str_eq(text, str_lit("__builtin_addressof"))) {
+        // The address of its operand, whatever operator& the operand's class has.
+        Expr operand = type_expr(t, first_arg, depth + 1);
+        if (operand.type == 0 || operand.category != kLvalue || s->p->nodes.data[first_arg].next != 0) return unknown();
+        return prvalue(type_pointer(s, operand.type));
+    }
     if (text.len < 10 || std::memcmp(text.data, "__atomic_", 9) != 0) return unknown();
     Str rest = Str{text.data + 9, text.len - 9};
     Expr first = type_expr(t, first_arg, depth + 1);
@@ -2535,6 +2571,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Kw k = kw_at(s, n.tok);
             if (k == Kw::builtin_offsetof) return prvalue(type_builtin(s, Builtin::ULongLong));
             if (k == Kw::noop || k == Kw::builtin_types_compatible_p) return prvalue(type_builtin(s, Builtin::Int));
+            if (k == Kw::builtin_bit_cast) {
+                // "__builtin_bit_cast(T, x)": the bytes of x as a T.
+                QualType to = node_type(t, n.first);
+                if (to == 0 || is_unresolved(s, to)) return unknown();
+                return prvalue(to & ~kQualMask);
+            }
             return unknown();
         }
         case NodeKind::Noexcept:

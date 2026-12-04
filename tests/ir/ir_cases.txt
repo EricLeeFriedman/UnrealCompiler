@@ -1883,6 +1883,45 @@ int run() {
     return p->get() + o->get() * 3 + (x == y) * 100 + (x == z) * 1000 + hash(z) + (k1 == k2) * 5 + (k1.h == k1.h) * 7 + (k1.h != k2.h) * 11 + (k1.h < k2.h) * 13 + st.load() + si.load() + autos(3, one);
 }
 
+==== atomic_internals
+extern "C" {
+long _InterlockedExchange(long volatile*, long); long _InterlockedExchangeAdd(long volatile*, long); long _InterlockedCompareExchange(long volatile*, long, long);
+long _InterlockedIncrement(long volatile*); long _InterlockedDecrement(long volatile*); long _InterlockedAnd(long volatile*, long); long _InterlockedOr(long volatile*, long); long _InterlockedXor(long volatile*, long);
+long long _InterlockedExchange64(long long volatile*, long long); long long _InterlockedCompareExchange64(long long volatile*, long long, long long); long long _InterlockedIncrement64(long long volatile*);
+char _InterlockedExchange8(char volatile*, char); short _InterlockedExchangeAdd16(short volatile*, short);
+void* _InterlockedExchangePointer(void* volatile*, void*); void* _InterlockedCompareExchangePointer(void* volatile*, void*, void*);
+int __iso_volatile_load32(const volatile int*); void __iso_volatile_store32(volatile int*, int); long long __iso_volatile_load64(const volatile long long*);
+void __iso_volatile_store8(volatile char*, char); short __iso_volatile_load16(const volatile short*);
+}
+enum class E : int { A = 3, B = 9 };
+struct Odd { int v; Odd* operator&() { return nullptr; } };
+template <class T> T* addr(T& x) { return __builtin_addressof(x); }
+template <class To, class From> To cast(const From& v) { return __builtin_bit_cast(To, v); }
+int l32(const volatile int* m) { return __iso_volatile_load32(m); }
+void s32(volatile int* m, int b) { __iso_volatile_store32(m, b); }
+long long l64(const volatile long long* m) { return __iso_volatile_load64(m); }
+void s8(volatile char* m, char b) { __iso_volatile_store8(m, b); }
+short l16(const volatile short* m) { return __iso_volatile_load16(m); }
+template <class T> struct Storage { T held;
+    void store(T x) { (void)_InterlockedExchange(reinterpret_cast<volatile long*>(addr(held)), cast<long>(x)); }
+    T load() const { int bytes = __iso_volatile_load32(reinterpret_cast<const volatile int*>(addr(held))); return reinterpret_cast<T&>(bytes); }
+    bool swap_if(T& expected, T wanted) { long was = _InterlockedCompareExchange(reinterpret_cast<volatile long*>(addr(held)), cast<long>(wanted), cast<long>(expected)); if (was == cast<long>(expected)) return true; expected = reinterpret_cast<T&>(was); return false; } };
+int interlocked() {
+    long a = 10; long long w = 5; char c = 1; short h = 300; int one = 1; int two = 2; void* p = &one;
+    long r = _InterlockedExchange(&a, 20) + _InterlockedExchangeAdd(&a, 5) * 2 + _InterlockedCompareExchange(&a, 7, 25) * 3 + _InterlockedCompareExchange(&a, 9, 1000) * 5;
+    r += _InterlockedIncrement(&a) * 7 + _InterlockedDecrement(&a) * 11 + _InterlockedAnd(&a, 6) + _InterlockedOr(&a, 8) + _InterlockedXor(&a, 3) + a * 13;
+    r += (long)_InterlockedExchange64(&w, 1ll << 40) + (long)(_InterlockedCompareExchange64(&w, 3, 1ll << 40) >> 38) + (long)_InterlockedIncrement64(&w) + _InterlockedExchange8(&c, 5) + c + _InterlockedExchangeAdd16(&h, 7) + h;
+    r += *(int*)_InterlockedExchangePointer(&p, &two) * 17 + *(int*)_InterlockedCompareExchangePointer(&p, &one, &two) * 19 + *(int*)p * 23;
+    return (int)r;
+}
+int run() {
+    int a = 5; long long w = 1ll << 40; char c = 1; short h = 300; Odd o = {4}; float f = 1.0f;
+    s32(&a, l32(&a) + 2); s8(&c, 7);
+    Storage<E> st; st.store(E::B); E want = E::A; bool first = st.swap_if(want, E::A); bool second = st.swap_if(want, E::A);
+    Storage<int> si; si.store(41);
+    return a + (int)(l64(&w) >> 38) + c + l16(&h) + addr(o)->v + cast<int>(E::B) + (int)cast<E>(3) + (cast<int>(f) >> 20) + (int)cast<float>(0x40000000) + (int)st.load() * 100 + first * 1000 + second * 2000 + (int)want * 10000 + si.load() + interlocked();
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

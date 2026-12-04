@@ -175,6 +175,11 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             // (A literal given for a parameter of a function template has no type here: an
             // integer.)
             const Type vt = arg.type != 0 ? canonical_type(s, arg.type) : Type{};
+            if (vt.kind == TypeKind::Pointer && arg.value == 0) {
+                // A null pointer, as "std::enable_if_t<...>* = nullptr" is given: zero.
+                put(m, str_lit("$0A@"));
+                return true;
+            }
             if (arg.type != 0 && vt.kind != TypeKind::Builtin && vt.kind != TypeKind::Enum) return false;
             if (vt.kind == TypeKind::Builtin && (vt.builtin == Builtin::NullPtr || vt.builtin == Builtin::Float || vt.builtin == Builtin::Double)) return false;
             put(m, str_lit("$0"));

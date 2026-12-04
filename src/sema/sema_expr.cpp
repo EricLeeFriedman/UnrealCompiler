@@ -2383,6 +2383,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::CStyleCast:
         case NodeKind::NamedCast:
         case NodeKind::Construct: return cast_expr(t, n);
+        case NodeKind::CompoundLiteral: {
+            // "(T){...}", C's way to write a value of T, which C++ compilers take too: a
+            // temporary of that type.
+            QualType type = node_type(t, n.first);
+            if (type == 0 || (canonical_type(s, type).flags & kTypeIncomplete)) return unknown();
+            return prvalue(type);
+        }
         case NodeKind::Sizeof:
         case NodeKind::Alignof:
         case NodeKind::SizeofPack: return prvalue(type_builtin(s, Builtin::ULongLong));
@@ -3559,6 +3566,8 @@ void body_begin(Sema* s, Typer* t, u32 function, u32 inst) {
         typer_begin_body(s, t, function);
     }
 }
+
+void body_begin_variable(Sema* s, Typer* t, u32 variable) { typer_begin(s, t, variable); }
 
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
 

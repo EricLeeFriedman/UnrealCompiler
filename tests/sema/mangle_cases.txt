@@ -82,6 +82,9 @@ struct M { template <class T> void put(T x) {} template <class T> static T make(
 template <class T, class U = int> U dflt(T t) { return U(); }
 template <N::E e> void en() {}
 template <bool B> void bo() {}
+template <bool B, class T = void> struct only_if {}; template <class T> struct only_if<true, T> { using type = T; };
+template <class T, typename only_if<sizeof(T) <= 8>::type* = nullptr> unsigned hash(T x) { return 1; }
+template <class T, int* = nullptr, void* = nullptr> void nulls(T x) {}
 void use() {
     id(1); id(2.0); id<char>('a'); N::S s; id(s); id(&s);
     two(1, 2.0f, 3); ptr(&s, s);
@@ -95,6 +98,7 @@ void use() {
     en<N::e1>(); bo<true>(); bo<false>();
     id(b); id<const int&>(1);
     two(b, b, b); two(s, &s, s);
+    hash(1); hash(2.0); hash(&s); nulls('c');
 }
 
 ==== member_templates

@@ -1015,7 +1015,7 @@ function, an array that is not pointed to, member pointers, and anything in a fu
 
 `tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
-name ours writes must be one of clang's. 11 cases, 259 names. On the C and C++ runtime headers
+name ours writes must be one of clang's. 11 cases, 263 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
 `<functional>`, `<chrono>`) and a function that uses them, 7,853 of the 7,914 names ours
 writes are clang's (a destructor compared as the tool compares it), 386 of them function
@@ -1167,9 +1167,19 @@ those. The arithmetic, bitwise, shift, comparison, logical, assignment, incremen
 conditional, comma, cast, subscript, indirection and address operators on them, pointer
 arithmetic included. Calls of such functions by name, recursion and functions that take any
 number of arguments included. `if`, `while`, `do`, `for`, `switch`, `return`, `break`,
-`continue`. String literals of plain characters, which become constants of the module: the
-escapes are decoded here, and the length must be the one semantic analysis gave the literal's
-type. Variables of namespaces with those types whose initializer is a constant. A function other
+`continue`. String literals, which become constants of the module: the escapes are decoded
+here, and the length must be the one semantic analysis gave the literal's type. A literal of
+wider characters (`L"..."`, which is what `TEXT("...")` is, `u"..."`, `U"..."`) is an array
+of 16 or 32 bit numbers: the source's UTF-8 is decoded and written as UTF-16 or UTF-32, a
+`\u` or `\U` name likewise, and a `\x` escape is one unit as written. An array of characters
+declared with a string literal is the literal's characters copied in, with zeros after them.
+`__extension__ x` is x, and a compound literal `(T){a, b}` is a vector with those elements, a
+number, or a plain class in a temporary slot (semantic analysis gives it the type T). A
+`constexpr` variable of a namespace whose value semantic analysis does not work out, a vector
+most of all (`GlobalVectorConstants::FloatOne` is
+`MakeVectorRegisterFloatConstant(1.f, 1.f, 1.f, 1.f)`), is what its initializer computes,
+generated where the variable is used and typed where it is declared
+(`body_begin_variable`); LLVM folds it. Variables of namespaces with those types whose initializer is a constant. A function other
 object files can call is always generated; one they cannot (`static` or `inline`) only when
 something generated calls it, as clang does, which is what keeps the thousands of inline
 functions in the compiler's own headers out of every module.
@@ -1304,8 +1314,7 @@ with an operand of class or enum type, since semantic analysis does not look for
 overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
-bit-fields, the rest of the compiler's own functions, `new` and `delete`,
-wide string literals, range-based
+bit-fields, the rest of the compiler's own functions, `new` and `delete`, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
@@ -1327,20 +1336,20 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 26 |
-| Functions generated in them, all computing what clang's do | 346 |
-| Signatures the same as in clang's IR | 346 |
+| Cases | 29 |
+| Functions generated in them, all computing what clang's do | 368 |
+| Signatures the same as in clang's IR | 368 |
 
-On the 72 quick-benchmark compiles, 123,177 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 128,923 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 104,733 are generated: 85%. LLVM accepts all 72 modules
-(`clang -msse4.2 -c` on each). What stops the rest, most often first: a constant semantic analysis
-could not evaluate (the vector constants of Unreal's math, most of all), an operator or a call
-it did not resolve, a function whose mangled name is not written yet, wide string literals,
-default arguments, bit-fields and lambdas. The count of functions that
+each compile that uses them). 114,376 are generated: 89%. LLVM accepts all 72 modules
+(`clang -msse4.2 -c` on each). What stops the rest, most often first: an operator or a call semantic
+analysis did not resolve, a constant it could not evaluate (constants of class type), a call
+through something that is not a function's name, a class used as a value where only numbers
+are handled, default arguments, bit-fields and lambdas. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 5.3 s after parsing.
+that was generated. Writing all 72 modules takes 6.0 s after parsing.
 (A function declared `static` after an attribute, as the compiler's own headers declare
 theirs, was counted as one other object files could call; without those the count that
 should be defined fell by about 8,700.)

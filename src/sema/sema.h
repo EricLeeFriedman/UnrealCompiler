@@ -224,6 +224,20 @@ struct RecordLayout {
 };
 UC_ASSERT_PLAIN_DATA(RecordLayout);
 
+// One slot of a class's table of virtual functions.
+enum : u8 {
+    kSlotFunction,    // `decl` in `inst`: the function that is called through the slot
+    kSlotDestructor,  // the destructor of class `decl` in `inst`, as "delete" calls it
+    kSlotPure,        // `decl` in `inst`, which is pure: nothing to call
+};
+struct VSlot {
+    u32 decl;
+    u32 inst;
+    u8 kind;
+    u8 reserved[3];
+};
+UC_ASSERT_PLAIN_DATA(VSlot);
+
 // ---- per declaration ------------------------------------------------------------------------
 
 enum : u16 {
@@ -413,6 +427,23 @@ void sema_print_type(Sema* s, QualType t, Arena* out);
 // -fdump-record-layouts-complete does, and for each one that is not, a line
 // "*** Not laid out <reason> <name>". The records of template specializations follow the others.
 Str sema_dump_layouts(Sema* s, Arena* arena);
+
+// The table of virtual functions an object of class `class_decl` (in `inst`) has at its start,
+// the Microsoft way: the slots, in order, pushed on `out`. Nothing is pushed for a class with
+// no virtual functions. False if it is not worked out: a virtual base, a base or a signature
+// that is not known. Only the table at the object's start: a class with several bases that
+// have tables has others, which this does not give.
+bool sema_vtable(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out);
+// The slot of virtual member function `fn` (its declaration in its class, in `inst`) in the
+// table at the start of an object of its class. False if it has none there or it is not known.
+bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index);
+// A line for each class that has one table of virtual functions: the table's mangled name
+// ("??_7S@@6B@"), then a tab and the mangled name of each slot's function ("_purecall" for a
+// pure one, "?" for one with no name yet). For checking against the tables in clang's IR.
+Str sema_dump_vtables(Sema* s, Arena* arena);
+// The mangled name of class type `record` as it is inside other names: "S@N@@". False if it
+// has none yet.
+bool sema_mangle_class(Sema* s, QualType record, Arena* out);
 
 // The name declaration `decl` (a function or a variable) has in an object file, the Microsoft
 // way, written to `out`. `inst` is the instance it is read in: a class template's

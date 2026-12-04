@@ -1167,4 +1167,200 @@ const RecordLayout* sema_type_layout(Sema* s, QualType record, Why* why) {
     return layout_of(s, c.a, c.d, why);
 }
 
+// ---- tables of virtual functions ---------------------------------------------------------------
+
+// The virtual functions class definition `def` declares, in the order the Microsoft table has
+// them: the functions of one name are together, where the first of that name is declared
+// (virtual or not), and among themselves in the reverse of the order they are declared in.
+static void ordered_virtuals(Sema* s, u32 def, u32 inst, Array<u32>* out, bool* unknown) {
+    const Parser* p = s->p;
+    Temp temp = temp_begin(&s->scratch);
+    Array<u32> names = {};
+    names.init(&s->scratch);
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if ((d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate) || (d.flags & kDeclFriend)) continue;
+        bool seen = false;
+        for (u32 name : names) seen = seen || name == d.name;
+        if (!seen) names.push(d.name);
+    }
+    for (u32 name : names) {
+        u32 group_at = out->count;
+        for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+            const Decl& d = p->decls.data[c];
+            if (d.kind != DeclKind::Function || d.name != name || (d.flags & kDeclFriend) || d.parent != def) continue;
+            if (method_facts(s, c, inst, unknown) & kFactVirtual) out->push(c);
+        }
+        for (u32 x = group_at, y = out->count; x + 1 < y; ++x, --y) {
+            u32 swap = out->data[x];
+            out->data[x] = out->data[y - 1];
+            out->data[y - 1] = swap;
+        }
+    }
+    // (`out` may be on the scratch arena too: what was pushed stays, the names go.)
+    if (out->arena != &s->scratch) temp_end(temp);
+}
+
+static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 depth) {
+    const Parser* p = s->p;
+    Why why = Why::None;
+    const RecordLayout* layout = depth < 64 ? layout_of(s, class_decl, inst, &why) : nullptr;
+    if (layout == nullptr) return false;
+    if (!(layout->flags & kLayoutPolymorphic)) return true;
+    if (layout->vbase_count != 0) return false;
+    u32 def = layout->decl;
+    u32 env = layout->inst;
+    Entity primary = layout->primary_base;
+    if (primary.decl != 0 && !vtable_of(s, primary.decl, primary.inst, out, depth + 1)) return false;
+    bool unknown = false;
+    Temp temp = temp_begin(&s->scratch);
+    Array<u32> virtuals = {};
+    virtuals.init(&s->scratch);
+    ordered_virtuals(s, def, env, &virtuals, &unknown);
+    bool declares_destructor = false;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        declares_destructor = declares_destructor || (p->decls.data[c].kind == DeclKind::Function && p->decls.data[c].name == kNameDestructor);
+    }
+    // A destructor's slot is its class's own, whether the class declares one or not.
+    if (!declares_destructor) {
+        for (u32 i = 0; i < out->count; ++i) {
+            if (out->data[i].kind == kSlotDestructor) out->data[i] = VSlot{def, env, kSlotDestructor, {}};
+        }
+    }
+    bool ok = true;
+    for (u32 i = 0; i < virtuals.count && ok; ++i) {
+        u32 fn = virtuals.data[i];
+        const DeclSyntax* sx = syntax_or_null(s, fn);
+        bool pure = sx != nullptr && (sx->extra & kSyntaxPure) != 0;
+        if (p->decls.data[fn].name == kNameDestructor) {
+            bool replaced = false;
+            for (u32 k = 0; k < out->count; ++k) {
+                if (out->data[k].kind != kSlotDestructor) continue;
+                out->data[k] = VSlot{def, env, kSlotDestructor, {}};
+                replaced = true;
+            }
+            if (!replaced) out->push(VSlot{def, env, kSlotDestructor, {}});
+            continue;
+        }
+        VSlot slot = {fn, env, static_cast<u8>(pure ? kSlotPure : kSlotFunction), {}};
+        Array<Entity> overridden = {};
+        overridden.init(&s->scratch);
+        find_overridden(s, def, env, Entity{fn, env}, &overridden, &unknown, 0);
+        if (overridden.count == 0) {
+            out->push(slot);
+            continue;
+        }
+        // In place of what it overrides, where that is in this table; what it overrides in
+        // another base's table is not here.
+        for (Entity o : overridden) {
+            for (u32 k = 0; k < out->count; ++k) {
+                if (out->data[k].kind != kSlotDestructor && out->data[k].decl == o.decl && out->data[k].inst == o.inst) out->data[k] = slot;
+            }
+        }
+    }
+    if (out->arena != &s->scratch) temp_end(temp);
+    return ok && !unknown;
+}
+
+bool sema_vtable(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out) { return vtable_of(s, class_decl, inst, out, 0); }
+
+bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index) {
+    const Parser* p = s->p;
+    u32 cls = p->decls.data[fn].parent;
+    if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Array<VSlot> slots = {};
+    slots.init(&s->scratch);
+    bool found = false;
+    if (vtable_of(s, cls, inst, &slots, 0)) {
+        bool destructor = p->decls.data[fn].name == kNameDestructor;
+        for (u32 i = 0; i < slots.count && !found; ++i) {
+            const VSlot& slot = slots.data[i];
+            bool same = destructor ? slot.kind == kSlotDestructor : slot.kind != kSlotDestructor && slot.decl == fn && slot.inst == inst;
+            if (same) {
+                *index = i;
+                found = true;
+            }
+        }
+    }
+    temp_end(temp);
+    return found;
+}
+
+Str sema_dump_vtables(Sema* s, Arena* arena) {
+    const Parser* p = s->p;
+    u64 start = arena->pos;
+    // Every record laid out first; what that writes is dropped.
+    sema_dump_layouts(s, arena);
+    arena->pos = start;
+    for (u32 i = 0; i < s->layouts.count; ++i) {
+        const RecordLayout layout = s->layouts.data[i];
+        if (!(layout.flags & kLayoutPolymorphic) || layout.vbase_count != 0) continue;
+        if (decl_is_dependent(s, layout.decl) && layout.inst == 0) continue;
+        // One table only: no base but the first has one.
+        bool one = true;
+        Entity primary = {};
+        if (layout.primary_base.decl != 0) {
+            Why why = Why::None;
+            const RecordLayout* pl = layout_of(s, layout.primary_base.decl, layout.primary_base.inst, &why);
+            if (pl != nullptr) primary = Entity{pl->decl, pl->inst};
+        }
+        for (u32 b = 0; b < layout.base_count && one; ++b) {
+            const BasePlace base = s->bases.data[layout.first_base + b];
+            Why why = Why::None;
+            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+            if (bl == nullptr) {
+                one = false;
+            } else if ((bl->flags & kLayoutPolymorphic) && !(base.offset == 0 && bl->decl == primary.decl && bl->inst == primary.inst)) {
+                one = false;
+            }
+        }
+        if (!one) continue;
+        Temp temp = temp_begin(&s->scratch);
+        Array<VSlot> slots = {};
+        slots.init(&s->scratch);
+        QualType type = type_record(s, tag_key(s, layout.name_decl != 0 ? layout.name_decl : layout.decl), layout.inst);
+        u64 line = arena->pos;
+        bool ok = vtable_of(s, layout.decl, layout.inst, &slots, 0) && slots.count != 0;
+        if (ok) {
+            std::memcpy(arena_push(arena, 4, 1), "??_7", 4);
+            ok = sema_mangle_class(s, type, arena);
+            std::memcpy(arena_push(arena, 3, 1), "6B@", 3);
+        }
+        for (u32 k = 0; ok && k < slots.count; ++k) {
+            const VSlot& slot = slots.data[k];
+            *static_cast<char*>(arena_push(arena, 1, 1)) = '\t';
+            if (slot.kind == kSlotPure) {
+                std::memcpy(arena_push(arena, 9, 1), "_purecall", 9);
+            } else if (slot.kind == kSlotDestructor) {
+                // The destructor "delete" calls: "??_G", the class, and how a public virtual
+                // member function that takes an unsigned int and returns a pointer is written.
+                u32 declared = 0;
+                for (u32 c = p->decls.data[slot.decl].first_child; c != 0; c = p->decls.data[c].next) {
+                    if (p->decls.data[c].kind == DeclKind::Function && p->decls.data[c].name == kNameDestructor) declared = c;
+                }
+                u8 access = declared != 0 ? p->decls.data[declared].reserved & kDeclAccessMask : kDeclPublic;
+                std::memcpy(arena_push(arena, 4, 1), "??_G", 4);
+                // (The class as its layout names it: a specialization by its template.)
+                Why slot_why = Why::None;
+                const RecordLayout* sl = layout_of(s, slot.decl, slot.inst, &slot_why);
+                u32 named = sl != nullptr && sl->name_decl != 0 ? sl->name_decl : slot.decl;
+                QualType of = type_record(s, tag_key(s, named), slot.inst);
+                if (!sema_mangle_class(s, of, arena)) *static_cast<char*>(arena_push(arena, 1, 1)) = '?';
+                *static_cast<char*>(arena_push(arena, 1, 1)) = access == kDeclPrivate ? 'E' : access == kDeclProtected ? 'M' : 'U';
+                std::memcpy(arena_push(arena, 10, 1), "EAAPEAXI@Z", 10);
+            } else if (!sema_mangle(s, slot.decl, slot.inst, arena)) {
+                *static_cast<char*>(arena_push(arena, 1, 1)) = '?';
+            }
+        }
+        temp_end(temp);
+        if (ok) {
+            *static_cast<char*>(arena_push(arena, 1, 1)) = '\n';
+        } else {
+            arena->pos = line;
+        }
+    }
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
 }  // namespace uc

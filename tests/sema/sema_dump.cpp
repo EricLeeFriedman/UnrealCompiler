@@ -30,6 +30,7 @@ int main(int argc, char** argv) {
     bool types = false;
     bool mangle = false;  // write each function's and variable's mangled name to <output file>.mangled
     bool ir = false;      // write the translation unit's LLVM module to <output file>.ll
+    bool vtables = false; // write each class's table of virtual functions to <output file>.vtables
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
             list_path = argv[++i];
@@ -41,6 +42,8 @@ int main(int argc, char** argv) {
             mangle = true;
         } else if (strcmp(argv[i], "--ir") == 0) {
             ir = true;
+        } else if (strcmp(argv[i], "--vtables") == 0) {
+            vtables = true;
         } else if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
             trace_path = argv[++i];
         } else {
@@ -125,7 +128,8 @@ int main(int argc, char** argv) {
             sema_begin(&sema, &parser, options);
             arena_reset(&out_arena);
             IrStats ir_stats = {};
-            Str text = ir ? ir_emit_module(&sema, &out_arena, &trace_arena, &ir_stats)
+            Str text = vtables ? sema_dump_vtables(&sema, &out_arena)
+                       : ir ? ir_emit_module(&sema, &out_arena, &trace_arena, &ir_stats)
                           : mangle ? sema_dump_mangled(&sema, &out_arena)
                                    : types ? sema_dump_expression_types(&sema, &out_arena) : sema_dump_layouts(&sema, &out_arena);
             double sema_seconds = seconds_since(t1);
@@ -149,7 +153,7 @@ int main(int argc, char** argv) {
             printf(" errors %u\n", parser.error_count + pp.error_count);
             if (!ok || pp.error_count != 0) failed = 1;
             char out_path[1024] = {};
-            snprintf(out_path, sizeof(out_path), "%s%s", job.out_path.data, ir ? ".ll" : mangle ? ".mangled" : types ? ".types" : "");
+            snprintf(out_path, sizeof(out_path), "%s%s", job.out_path.data, vtables ? ".vtables" : ir ? ".ll" : mangle ? ".mangled" : types ? ".types" : "");
             if (types) {
                 char list_path_out[1024] = {};
                 snprintf(list_path_out, sizeof(list_path_out), "%s.typedefs", job.out_path.data);

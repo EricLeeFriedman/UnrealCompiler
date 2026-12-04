@@ -33,6 +33,8 @@ void by_value(const int, const Flag, const double, int, Flag, double);
 extern "C" { static inline wchar_t* legacy(wchar_t* const text, const wchar_t* const delimiters) { return text; } int plain_c(int); }
 extern "C++" { int back_to_cpp(int); }
 
+void restricted(int* __restrict p, const int& __restrict r, int* const __restrict q, int&& __restrict m) {}
+
 ==== template_types
 template <class T> struct TArray { T* data; }; template <class K, class V> class TMap {}; template <class T, int N> struct TStatic {};
 template <class... Ts> struct TTuple {}; template <bool B> struct TFlag {}; enum class EKind { A, B }; template <EKind K> struct TKind {};

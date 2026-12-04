@@ -1018,7 +1018,12 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 return prvalue(canonical(s, arg.type) & ~kQualMask);
             }
             case DeclKind::UsingDecl:
-                if (d.target == 0) return unknown();
+                if (d.target == 0) {
+                    u32 was = decl;
+                    through_using(s, &decl, &inst);
+                    if (decl == was) return unknown();
+                    continue;
+                }
                 decl = d.target;
                 {
                     bool outside = false;
@@ -1311,6 +1316,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     Why why = Why::None;
     Found found = lookup_in_class(s, cls.decl, cls.inst, ident, decl, inst, &why, 0);
     if (found == Found::No) t->invalid = true;
+    if (found == Found::Yes) through_using(s, decl, inst);
     return found == Found::Yes;
 }
 
@@ -1423,6 +1429,8 @@ Expr builtin_call(Sema* s, u32 tok) {
 // give a vector of their first argument's type: the shuffles by an immediate, square roots,
 // and the comparisons, whose answer is a vector of all-ones and zero elements of that type.
 // "__builtin_shufflevector(a, b, i...)" gives as many of a's elements as there are indices.
+QualType node_type(Typer* t, u32 type_node);
+
 Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -1444,16 +1452,65 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         if (count == 0 || (count & (count - 1)) != 0 || !sema_size_align(s, fc.a, &element, &align, &why) || element == 0) return unknown();
         return prvalue(type_vector(s, fc.a, static_cast<u32>(count * element)));
     }
-    static const char* const same_as_first[] = {
-        "__builtin_ia32_shufps", "__builtin_ia32_shufpd", "__builtin_ia32_shufps256", "__builtin_ia32_shufpd256",
-        "__builtin_ia32_sqrtps", "__builtin_ia32_sqrtpd", "__builtin_ia32_sqrtps256", "__builtin_ia32_sqrtpd256",
-        "__builtin_ia32_cmpeqps", "__builtin_ia32_cmpltps", "__builtin_ia32_cmpleps", "__builtin_ia32_cmpunordps",
-        "__builtin_ia32_cmpneqps", "__builtin_ia32_cmpnltps", "__builtin_ia32_cmpnleps", "__builtin_ia32_cmpordps",
-        "__builtin_ia32_cmpeqpd", "__builtin_ia32_cmpltpd", "__builtin_ia32_cmplepd", "__builtin_ia32_cmpunordpd",
-        "__builtin_ia32_cmpneqpd", "__builtin_ia32_cmpnltpd", "__builtin_ia32_cmpnlepd", "__builtin_ia32_cmpordpd",
+    if (str_eq(text, str_lit("__builtin_convertvector"))) {
+        // The second argument is the vector type to convert to.
+        u32 second = p->nodes.data[first_arg].next;
+        QualType to = second != 0 ? node_type(t, second) : 0;
+        if (to == 0 || canonical_type(s, to).kind != TypeKind::Vector) return unknown();
+        return prvalue(canonical(s, to) & ~kQualMask);
+    }
+    // What each gives: a vector of its first argument's type, or a type of its own.
+    enum Gives : u8 { kSame, kInt, kLongLong, kVoid, kInts4, kFloats4, kChars16, kShorts8 };
+    struct Known {
+        const char* name;
+        Gives gives;
     };
-    for (const char* known : same_as_first) {
-        if (str_eq(text, str_from_cstr(known))) return prvalue(same);
+    static const Known known[] = {
+        {"shufps", kSame}, {"shufpd", kSame}, {"shufps256", kSame}, {"shufpd256", kSame},
+        {"sqrtps", kSame}, {"sqrtpd", kSame}, {"sqrtps256", kSame}, {"sqrtpd256", kSame}, {"sqrtss", kSame}, {"sqrtsd", kSame},
+        {"cmpeqps", kSame}, {"cmpltps", kSame}, {"cmpleps", kSame}, {"cmpunordps", kSame},
+        {"cmpneqps", kSame}, {"cmpnltps", kSame}, {"cmpnleps", kSame}, {"cmpordps", kSame},
+        {"cmpeqpd", kSame}, {"cmpltpd", kSame}, {"cmplepd", kSame}, {"cmpunordpd", kSame},
+        {"cmpneqpd", kSame}, {"cmpnltpd", kSame}, {"cmpnlepd", kSame}, {"cmpordpd", kSame},
+        {"roundps", kSame}, {"roundpd", kSame}, {"roundps256", kSame}, {"roundpd256", kSame},
+        {"minps", kSame}, {"maxps", kSame}, {"minpd", kSame}, {"maxpd", kSame},
+        {"minss", kSame}, {"maxss", kSame}, {"minsd", kSame}, {"maxsd", kSame},
+        {"rsqrtps", kSame}, {"rcpps", kSame}, {"rsqrtss", kSame}, {"rcpss", kSame},
+        {"pshufd", kSame}, {"blendps", kSame}, {"blendpd", kSame}, {"insertps128", kSame}, {"pshufb128", kSame},
+        {"pslldi128", kSame}, {"psrldi128", kSame}, {"psradi128", kSame}, {"psllwi128", kSame}, {"psrlwi128", kSame},
+        {"psrawi128", kSame}, {"psllqi128", kSame}, {"psrlqi128", kSame},
+        {"movmskps", kInt}, {"movmskpd", kInt}, {"pmovmskb128", kInt},
+        {"cvtss2si", kInt}, {"cvttss2si", kInt}, {"cvtsd2si", kInt}, {"cvttsd2si", kInt},
+        {"cvtss2si64", kLongLong}, {"cvttss2si64", kLongLong}, {"cvtsd2si64", kLongLong}, {"cvttsd2si64", kLongLong},
+        {"cvtps2dq", kInts4}, {"cvttps2dq", kInts4}, {"cvtpd2dq", kInts4}, {"cvttpd2dq", kInts4}, {"cvtpd2ps", kFloats4},
+        {"packsswb128", kChars16}, {"packuswb128", kChars16}, {"packssdw128", kShorts8}, {"packusdw128", kShorts8},
+    };
+    Gives gives = kSame;
+    bool is_known = str_eq(text, str_lit("__builtin_elementwise_min")) || str_eq(text, str_lit("__builtin_elementwise_max")) ||
+                    str_eq(text, str_lit("__builtin_elementwise_abs"));
+    if (str_eq(text, str_lit("__builtin_nontemporal_store"))) {
+        is_known = true;
+        gives = kVoid;
+    }
+    if (!is_known && text.len > 15 && std::memcmp(text.data, "__builtin_ia32_", 15) == 0) {
+        Str rest = Str{text.data + 15, text.len - 15};
+        for (const Known& k : known) {
+            if (!str_eq(rest, str_from_cstr(k.name))) continue;
+            is_known = true;
+            gives = k.gives;
+            break;
+        }
+    }
+    if (!is_known) return unknown();
+    switch (gives) {
+        case kSame: return prvalue(same);
+        case kInt: return prvalue(type_builtin(s, Builtin::Int));
+        case kLongLong: return prvalue(type_builtin(s, Builtin::LongLong));
+        case kVoid: return prvalue(type_builtin(s, Builtin::Void));
+        case kInts4: return prvalue(type_vector(s, type_builtin(s, Builtin::Int), 16));
+        case kFloats4: return prvalue(type_vector(s, type_builtin(s, Builtin::Float), 16));
+        case kChars16: return prvalue(type_vector(s, type_builtin(s, Builtin::Char), 16));
+        case kShorts8: return prvalue(type_vector(s, type_builtin(s, Builtin::Short), 16));
     }
     return unknown();
 }
@@ -1547,7 +1604,9 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         if (!own_operator && !resolve_name(t, *target, &found, &inst)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
-        if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return call_object(t, node_key(t, node), n.first, argc, depth);
+        // "using Base::f;" in a class names the base's functions: overload resolution follows it.
+        bool by_using = kind == DeclKind::UsingDecl && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class;
+        if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate && !by_using) return call_object(t, node_key(t, node), n.first, argc, depth);
         // An unqualified call also looks in the namespaces of its arguments' types: with an
         // argument of class or enum type, another function may be found there.
         bool qualified = target->extra != 0 && target->extra != target->tok;
@@ -1572,7 +1631,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth, &written_less)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Field || kind == DeclKind::Var) return call_object(t, node_key(t, node), n.first, argc, depth);
-        if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return unknown();
+        if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate && kind != DeclKind::UsingDecl) return unknown();
         // The object: through "->", what the pointer points to.
         object_or_null = &object;
         Expr written = type_expr(t, target->first, depth + 1);
@@ -1587,7 +1646,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     // Decided by how many arguments there are? Not for an unqualified call, unless nothing but
     // the declarations lookup found can be meant: no argument has a namespace to look in, and
     // none of the declarations is a friend's, which lookup should not have found.
-    bool by_count_ok = written_less == 0;
+    bool by_count_ok = written_less == 0 && p->decls.data[found].kind != DeclKind::UsingDecl;
     if (with_adl && by_count_ok) {
         for (u32 arg = callee.next; arg != 0 && by_count_ok; arg = p->nodes.data[arg].next) {
             Type c = canonical_type(s, type_expr(t, arg, depth + 1).type);

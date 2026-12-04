@@ -747,7 +747,8 @@ void put_type(Sema* s, Buf* out, QualType t, Str declarator, bool brief) {
         }
         default: break;
     }
-    if (quals != 0) {
+    // (A vector's qualifiers are printed after it, as clang prints a type under an attribute.)
+    if (quals != 0 && ty.kind != TypeKind::Vector) {
         put_quals(out, quals);
         put(out, " ");
     }
@@ -773,6 +774,10 @@ void put_type(Sema* s, Buf* out, QualType t, Str declarator, bool brief) {
             put_type(s, out, ty.a, Str{}, brief);
             put(out, ")))) ");
             put_type(s, out, ty.a, Str{}, brief);
+            if (quals != 0) {
+                put(out, " ");
+                put_quals(out, quals);
+            }
             break;
         }
         case TypeKind::Unresolved: put_unresolved(s, out, ty.b); break;

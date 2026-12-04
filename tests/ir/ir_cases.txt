@@ -781,11 +781,11 @@ int references() {
 int run() { return animals() + references(); }
 
 ==== vectors
-typedef float V4f __attribute__((__vector_size__(16)));
-typedef double V2d __attribute__((__vector_size__(16)));
-typedef int V4i __attribute__((__vector_size__(16)));
-typedef long long V2q __attribute__((__vector_size__(16)));
-typedef double V4d __attribute__((__vector_size__(32)));
+typedef float V4f __attribute__((__vector_size__(16), __aligned__(16)));
+typedef double V2d __attribute__((__vector_size__(16), __aligned__(16)));
+typedef int V4i __attribute__((__vector_size__(16), __aligned__(16)));
+typedef long long V2q __attribute__((__vector_size__(16), __aligned__(16)));
+typedef double V4d __attribute__((__vector_size__(32), __aligned__(32)));
 struct Register { V2d xy; V2d zw; };
 struct Mixed { int tag; V4f v; char c; };
 V4f add(V4f a, V4f b) { return a + b; }

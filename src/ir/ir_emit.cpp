@@ -4004,7 +4004,8 @@ static void emit_deleter(Module* m, QualType type) {
     u32 own_delete = 0;
     u32 delete_inst = 0;
     if (lookup_in_class(s, cls, inst, kNameOperatorDelete, &own_delete, &delete_inst, &why, 0) != Found::No) {
-        putf(m->out, "; not generated: %.*s: a class with an operator delete of its own\n\n", S(name));
+        // (The table still names it: declared, so that the module is whole.)
+        putf(m->out, "; not generated: %.*s: a class with an operator delete of its own\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), S(name));
         return;
     }
     u64 start = arena_pos(m->out);
@@ -4019,7 +4020,7 @@ static void emit_deleter(Module* m, QualType type) {
     destroy_object(e, str_lit("%this"), type, 0);
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
-        putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);
+        putf(m->out, "; not generated: %.*s: %s\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), e->why, S(name));
         return;
     }
     m->uses_delete = true;

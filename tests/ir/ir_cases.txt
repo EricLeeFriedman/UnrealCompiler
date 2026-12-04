@@ -210,9 +210,80 @@ int run() {
            checksum(e + 12) % 1000 + at(1);
 }
 
+==== plain_classes
+struct Point { int x; int y; };
+struct Box { Point low; Point high; char tag; double weight; int cells[4]; };
+union Bits { unsigned whole; unsigned char bytes[4]; float real; };
+struct Base { int id; short kind; };
+struct Derived : Base { long long payload; Point at; };
+int sum(const Point& p) { return p.x + p.y; }
+void move(Point* p, int dx, int dy) { p->x += dx; p->y -= dy; }
+int area(const Box& b) { return (b.high.x - b.low.x) * (b.high.y - b.low.y); }
+void grow(Box& b) { b.high.x++; ++b.high.y; b.weight *= 1.5; b.cells[2] = b.tag; }
+int unions() { Bits b; b.whole = 0x01020304u; b.bytes[1] = 9; return (int)(b.whole >> 8) + b.bytes[3]; }
+int bases(Derived* d) { d->id = 7; d->kind = -2; d->payload = 1LL << 33; d->at.y = 5; Base* b = d; return b->id + b->kind + (int)(d->payload >> 30) + d->at.y + (int)sizeof(Derived); }
+int run() {
+    Point a = {3, 4};
+    Point b = a;
+    Point c{};
+    Point d;
+    d = b;
+    c.x = 10;
+    move(&b, 5, 1);
+    Box box = {};
+    box.low = a;
+    box.high = b;
+    box.tag = 'q';
+    box.weight = 2.0;
+    grow(box);
+    Point* p = &box.high;
+    Derived derived;
+    Point pts[3];
+    pts[1] = a;
+    pts[2].y = pts[1].x * 2;
+    return sum(a) + sum(b) * 10 + sum(c) + sum(d) + area(box) + (int)box.weight + box.cells[2] + p->x + unions() + bases(&derived) + pts[2].y +
+           (int)sizeof(Box);
+}
+
+==== member_functions
+struct Counter {
+    int count;
+    int step;
+    void reset(int s) { count = 0; step = s; }
+    int next() { count += step; return count; }
+    int peek() const { return this->count + step; }
+    Counter& twice() { next(); next(); return *this; }
+    static int scale(int v) { return v * 3; }
+    int later(int v) const;
+    bool operator<(const Counter& other) const { return count < other.count; }
+};
+int Counter::later(int v) const { return peek() + scale(v); }
+struct Wide { long long a; double b; char c; long long total() const { return a + (long long)b + c; } void set(long long v) { a = v; b = v / 2.0; c = 'x'; } };
+struct Base { int id; int get() const { return id; } void put(int v) { id = v; } };
+struct Derived : Base { int extra; int both() { put(extra * 2); return get() + extra; } };
+struct Outer { struct Inner { int v; int twice() const { return v * 2; } }; Inner in; int go() { return in.twice() + 1; } };
+namespace N { struct Deep { int v; int get() const; }; int Deep::get() const { return v + 100; } }
+int use(Counter* c) { return c->next() + c->twice().peek(); }
+int run() {
+    Counter c;
+    c.reset(5);
+    int total = c.next() + c.peek() + use(&c) + Counter::scale(4) + c.later(2);
+    Wide w;
+    w.set(40);
+    Derived d;
+    d.extra = 6;
+    Outer o;
+    o.in.v = 21;
+    N::Deep deep = {7};
+    return total + (int)w.total() + d.both() + d.get() + o.go() + o.in.twice() + deep.get();
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 int member(Pair p) { return p.a; }
+struct Made { int a; Made() : a(1) {} virtual int get() { return a; } };
+int made() { Made m; return m.get(); }
+Pair give() { Pair p = {1, 2}; return p; }
 const wchar_t* text() { return L"abc"; }
 int closure(int a) { auto f = [a] { return a; }; return f(); }
 int counted() { static int n = 0; return ++n; }

@@ -222,6 +222,7 @@ struct Emit {
     u32 captured[64];      // a lambda's function: the variables it captures, whose slot holds the
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
     const ClosureCall* closure;  // set for one call: it is of a closure, not of a declared function
+    Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
 
@@ -2687,6 +2688,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (constructed.len == 0 && typed.type == 0) return fail(e, "a call with no type");
     const ClosureCall* closure = e->closure;
     e->closure = nullptr;
+    Str leading = e->leading;
+    e->leading = Str{};
     const Decl& d = p->decls.data[callee];
     if (closure == nullptr && d.kind != DeclKind::Function) return fail(e, "a call of something that is not a function");
     // A member function that is not static is given the object's address first.
@@ -2768,7 +2771,17 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     u32 all_count = 0;
     for (u32 at = 0; at < arg_count && all_count < kMaxCallArgs; ++at) all_args[all_count++] = arg_nodes[at];
     u32 default_owner = 0;  // the declaration the defaults are written in: they are typed there
-    if (!extra_zero && all_count == arg_count && all_count < ft.c && closure == nullptr) {
+    if (leading.len != 0) {
+        // The size an operator new is given, before the arguments written.
+        if (ft.c == 0 || scalar_of(s, s->type_lists.data[ft.b]).kind != kInt || scalar_of(s, s->type_lists.data[ft.b]).bits != 64) {
+            return fail(e, "an operator new whose first parameter is not a size");
+        }
+        passed[0] = param_passing(s, s->type_lists.data[ft.b]);
+        args[0].text = leading;
+        args[0].scalar = Scalar{kInt, 64, false};
+        argc = 1;
+    }
+    if (!extra_zero && all_count == arg_count && all_count < ft.c && closure == nullptr && leading.len == 0) {
         u32 declarations[3] = {callee, member_declaration(s, callee, callee_inst), definition_of(s, callee, callee_inst)};
         for (u32 at = all_count; at < ft.c && at < kMaxCallArgs; ++at) {
             u32 found = 0;
@@ -3609,13 +3622,34 @@ Val new_expr(Emit* e, u32 node) {
     if (placement != 0) {
         // The memory is given: one argument that is a pointer.
         u32 where = p->nodes.data[placement].first;
-        if (where == 0 || p->nodes.data[where].next != 0 || bound != 0) return fail(e, "new with these placement arguments");
+        if (where == 0 || bound != 0) return fail(e, "new with these placement arguments");
         Expr where_typed = body_expr(&e->typer, where);
         TypeKind where_kind = where_typed.type != 0 ? canonical_type(s, where_typed.type).kind : TypeKind::None;
-        if (where_kind != TypeKind::Pointer && where_kind != TypeKind::Array) return fail(e, "new with these placement arguments");
-        Val given = rvalue(e, where);
-        if (e->why != nullptr) return Val{};
-        v.text = given.text;
+        u32 allocator = 0;
+        u32 allocator_inst = 0;
+        if (p->nodes.data[where].next == 0 && (where_kind == TypeKind::Pointer || where_kind == TypeKind::Array)) {
+            Val given = rvalue(e, where);
+            if (e->why != nullptr) return Val{};
+            v.text = given.text;
+        } else if (body_callee(&e->typer, node, &allocator, &allocator_inst)) {
+            // An operator new of the program's, given the size and what is written: the
+            // memory is what it returns.
+            u32 given[kMaxCallArgs] = {};
+            u32 given_count = 0;
+            for (u32 arg = where; arg != 0; arg = p->nodes.data[arg].next) {
+                if (given_count == kMaxCallArgs) return fail(e, "new with these placement arguments");
+                given[given_count++] = arg;
+            }
+            char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
+            int len = std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(size));
+            e->leading = Str{text, static_cast<u64>(len)};
+            Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, given, given_count, false);
+            if (e->why != nullptr) return Val{};
+            if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
+            v.text = memory.text;
+        } else {
+            return fail(e, "new with these placement arguments");
+        }
     } else {
         if (align > 16) return fail(e, "new of a type aligned more than the allocator aligns");
         if (own_allocation(s, made, bound != 0 ? kNameOperatorNewArray : kNameOperatorNew)) return fail(e, "new of a class with its own operator new");

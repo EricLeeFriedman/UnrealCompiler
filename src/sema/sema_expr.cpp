@@ -2388,8 +2388,9 @@ Expr cast_expr(Typer* t, const Node& n) {
     return prvalue(result);
 }
 
-Expr new_expr(Typer* t, const Node& n) {
+Expr new_expr(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
+    const Node n = s->p->nodes.data[node];
     u32 type_node = 0;
     for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
         if (s->p->nodes.data[child].kind == NodeKind::Type) type_node = child;
@@ -2424,6 +2425,32 @@ Expr new_expr(Typer* t, const Node& n) {
         // Further bounds, "new T[n][3]", make the element an array: not followed.
         u32 close = skip_group(s, end, tn.extra);
         if (close != tn.extra) return unknown();
+    }
+    // "new (x) T" where x is not a pointer to the memory: an operator new of the program's
+    // takes x after the size ("new (Array) T", by Unreal's operator new(size_t, TArray&)).
+    // It is found as a call "operator new(size, x)" would find it, and noted for the node.
+    u32 placement = 0;
+    for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
+        if (s->p->nodes.data[child].kind == NodeKind::NewPlacement) placement = child;
+    }
+    if (placement != 0 && !array && s->p->nodes.data[placement].first != 0) {
+        Expr args[kMaxCallArgs] = {};
+        u32 argc = 0;
+        args[argc++] = prvalue(type_builtin(s, Builtin::ULongLong));
+        bool typed = true;
+        for (u32 arg = s->p->nodes.data[placement].first; arg != 0 && typed; arg = s->p->nodes.data[arg].next) {
+            if (argc == kMaxCallArgs) {
+                typed = false;
+                break;
+            }
+            args[argc] = type_expr(t, arg, depth + 1);
+            typed = args[argc++].type != 0;
+        }
+        TypeKind only = typed && argc == 2 ? canonical_type(s, args[1].type).kind : TypeKind::None;
+        if (typed && only != TypeKind::Pointer && only != TypeKind::Array) {
+            OverloadResult r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
+            if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+        }
     }
     return prvalue(type_pointer(s, canonical(s, type)));
 }
@@ -2583,7 +2610,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::TypeTrait: return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Throw:
         case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));
-        case NodeKind::New: return new_expr(t, n);
+        case NodeKind::New: return new_expr(t, node, depth);
         default: return unknown();
     }
 }

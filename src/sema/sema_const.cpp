@@ -1511,6 +1511,15 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             // sizeof...(Ts): the parameter is the token inside the parentheses.
             u32 name_tok = n.tok + 3;
             u32 decl = name_tok < s->p->toks.count && tok_is(s, n.tok + 1, Tok::Ellipsis) ? s->p->tok_ref.data[name_tok] : 0;
+            if (decl != 0 && s->p->decls.data[decl].kind == DeclKind::Param && (s->p->decls.data[decl].flags & kDeclPack)) {
+                // sizeof...(args), a function parameter pack: how many parameters it is here.
+                u32 first = 0;
+                u32 count = 0;
+                u32 types = 0;
+                if (!param_pack_range(s, decl, e->env.inst, &first, &count, &types)) return fail(e, Why::Dependent);
+                *out = make_value(count, 64, true);
+                return true;
+            }
             TArg arg = {};
             if (decl == 0 || !is_template_param(s->p->decls.data[decl].kind) || !find_whole_binding(s, e->env.inst, decl, &arg) ||
                 arg.kind != ArgKind::Pack) {

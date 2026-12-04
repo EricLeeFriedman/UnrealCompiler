@@ -825,10 +825,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 254,583 | 89.7% |
+| The same type and value category, spelled the same | 254,596 | 89.7% |
 | The same by names | 17,084 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,146 | 4.3% |
+| Not typed by us | 12,133 | 4.3% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -896,9 +896,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,384 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 80,671 | 95.6% |
+| The same function, by its parameters' types | 80,678 | 95.6% |
 | Different | 0 | |
-| Not resolved by us | 3,713 | 4.4% |
+| Not resolved by us | 3,706 | 4.4% |
 
 An overloaded operator is a call too, and is checked the same way: `sema_dump --types` writes
 `$(a;b)` after the word of an operator expression that calls an operator function (its
@@ -1282,6 +1282,24 @@ call (an array among the call's own, `eval_string`), follows a pointer through i
 and runs a loop whose condition declares a variable. The names come out as clang's: on the
 benchmark's compiles every `bGEnsureHasExecuted` both write for the same line is the same.
 
+`decltype(expression)` written in no function, in an instance of a template (an alias
+template's own type most of all: `template <class A> using TAllocatorSizeType_T =
+decltype(std::declval<A&>().GetInitialCapacity());`), is the type of the expression typed in
+that instance (`decltype_type`). `TArray` passes that type to `ReallocTo` and its kind, which
+is what every growing or shrinking array calls.
+
+A call that is not resolved to a function says why in the reason the function is left out
+for (`body_call_why`): a function template whose arguments are not deduced, a conversion
+that is not judged, no best candidate, nothing that can take the arguments.
+
+Unreal checks a format string against its arguments while compiling:
+`AssertFormatStatus<Result.Status, ...>()`, where `Result` is what a constexpr parse of the
+format string gives. That parse is not run here. A program that compiles has the status Ok,
+whose specialization does nothing (every other one fails a static_assert), so the call is
+generated as nothing: this is knowledge of that one function, by its name and its namespace
+(`FormatStringSan`). A `constexpr` local variable that no expression of the function names
+(it is read only in template arguments or a static_assert, as that `Result` is) is not made.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1450,21 +1468,21 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 45 |
-| Functions generated in them, all computing what clang's do | 584 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 557 |
+| Cases | 46 |
+| Functions generated in them, all computing what clang's do | 589 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 562 |
 
-On the 72 quick-benchmark compiles, 149,602 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 150,966 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 139,187 are generated: 93%. LLVM accepts all 72 modules
+each compile that uses them). 143,591 are generated: 95%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:
-the one with the fewest functions missing lacks 17, nearly all of them functions of the
+the one with the fewest functions missing lacks 15, nearly all of them functions of the
 headers every compile includes, so each of those that is generated brings all 72 closer. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 7.1 s after parsing.
+that was generated. Writing all 72 modules takes 7.3 s after parsing.
 (A function declared `static` after an attribute, as the compiler's own headers declare
 theirs, was counted as one other object files could call; without those the count that
 should be defined fell by about 8,700.)

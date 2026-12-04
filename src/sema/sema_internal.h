@@ -274,6 +274,8 @@ Expr body_expr(Typer* t, u32 node);
 // list: 0 not at all, 1 by copy, 2 by reference. What calling it returns, worked out with `t`
 // the typer where it is written; 0 if that is not known. Whether `decl` is a variable a
 // capture list declares, "[x = init]".
+// Why the Call at `node` is not resolved to a function (a kWhy), or kWhyNone if nothing says.
+u32 body_call_why(Typer* t, u32 node);
 u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 // The specialization of a variable template the Name at `node` names, "v<args>": the
 // variable's declaration and its instance. False if it is not one, or is not known.

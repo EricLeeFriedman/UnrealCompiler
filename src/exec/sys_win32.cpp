@@ -85,6 +85,28 @@ bool file_delete(Arena* scratch, Str path) {
     return gone;
 }
 
+// Creates one directory whose parent exists. `*no_parent` reports that the parent does not.
+static bool make_dir(Arena* scratch, Str path, bool* no_parent) {
+    Temp temp = temp_begin(scratch);
+    OsStr wide_path = wide(scratch, path);
+    bool there = CreateDirectoryW(wide_path.ptr, nullptr) != 0;
+    DWORD error = there ? 0 : GetLastError();
+    temp_end(temp);
+    *no_parent = error == ERROR_PATH_NOT_FOUND;
+    return there || error == ERROR_ALREADY_EXISTS;
+}
+
+bool dir_create(Arena* scratch, Str path) {
+    bool no_parent = false;
+    if (make_dir(scratch, path, &no_parent)) return true;
+    if (!no_parent) return false;
+    // Each parent in turn, outermost first. The ones that exist, and "D:", fail harmlessly.
+    for (u64 i = 1; i < path.len; ++i) {
+        if (path.data[i] == '\\' || path.data[i] == '/') make_dir(scratch, Str{path.data, i}, &no_parent);
+    }
+    return make_dir(scratch, path, &no_parent);
+}
+
 bool env_set(Arena* scratch, Str name, Str value) {
     Temp temp = temp_begin(scratch);
     OsStr wide_name = wide(scratch, name);

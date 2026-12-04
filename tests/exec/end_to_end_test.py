@@ -246,6 +246,16 @@ class EndToEnd(unittest.TestCase):
         # Four half-second sleeps one after another would take two seconds.
         self.assertLess(run["wall_ms"], 1900)
 
+    def test_creates_output_directories(self):
+        b = Build(self.root)
+        out = self.root / "new dir" / "deeper" / "out.txt"
+        b.add(["write", out, "made"], outputs=[out])
+        b.add(["write", out.with_name("second.txt"), "made"], outputs=[out.with_name("second.txt")])
+        result = ucc_build("run", b.write())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(out.read_text(), "made")
+        self.assertTrue(out.with_name("second.txt").exists())
+
     def test_history_reorders_the_next_run(self):
         b = Build(self.root)
         quick = b.add(["quiet"], outputs=[self.root / "quick.txt"], status="quick")

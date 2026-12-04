@@ -804,9 +804,11 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
 }
 
 // The first "return" of a lambda's body that returns a value, not looking inside lambdas
-// nested in it: *found is set if a return is found at all. Returns the returned expression,
-// or 0.
-u32 first_return(const Parser* p, u32 node, bool* found, u32 depth) {
+// nested in it, nor in the branch of an "if constexpr" that is not taken where the condition
+// has a value in `env`: *found is set if a return is found at all. Returns the returned
+// expression, or 0.
+u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
+    const Parser* p = s->p;
     if (node == 0 || depth > 64) return 0;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda) return 0;
@@ -821,14 +823,25 @@ u32 first_return(const Parser* p, u32 node, bool* found, u32 depth) {
             break;
         default: return 0;  // an expression or a declaration: no statement inside
     }
+    u32 skipped = 0;  // the branch not taken
+    if (n.kind == NodeKind::If && n.op == 1) {
+        u32 condition = (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first;
+        u32 taken = condition != 0 ? p->nodes.data[condition].next : 0;
+        Value value = {};
+        Why why = Why::None;
+        if (taken != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && eval_node(s, condition, env, &value, &why)) {
+            skipped = value.bits != 0 ? p->nodes.data[taken].next : taken;
+        }
+    }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (child == skipped) continue;
         NodeKind kind = p->nodes.data[child].kind;
         bool statement = kind == NodeKind::Compound || kind == NodeKind::If || kind == NodeKind::Switch || kind == NodeKind::While ||
                          kind == NodeKind::Do || kind == NodeKind::For || kind == NodeKind::RangeFor || kind == NodeKind::Label ||
                          kind == NodeKind::Case || kind == NodeKind::Default || kind == NodeKind::Try || kind == NodeKind::Handler ||
                          kind == NodeKind::SehTry || kind == NodeKind::SehExcept || kind == NodeKind::SehFinally || kind == NodeKind::Return;
         if (!statement) continue;
-        u32 value = first_return(p, child, found, depth + 1);
+        u32 value = first_return(s, env, child, found, depth + 1);
         if (value != 0) return value;
     }
     return 0;
@@ -878,7 +891,7 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth) {
         if (written != 0 && !is_unresolved(s, written)) result = written;
     } else if (!generic && body_tok != 0 && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
         bool found = false;
-        u32 value = first_return(p, n.last, &found, 0);
+        u32 value = first_return(s, t->env, n.last, &found, 0);
         if (value == 0) {
             result = type_builtin(s, Builtin::Void);
         } else if (t->lambda_count < 8) {
@@ -3135,6 +3148,36 @@ static void put_operator(Sema* s, Typer* t, u32 node, Arena* out) {
 // xvalue. "@?" if the type is not known.
 static Str annotate_expression_word(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
 
+// The typer is the one for `function`'s body, in the annotation's instance.
+static void annotation_begin(Annotation* a, u32 function) {
+    if (a->function == function) return;
+    if (a->inst != 0) {
+        typer_begin_inst(a->s, &a->typer, function, a->inst);
+    } else {
+        typer_begin_body(a->s, &a->typer, function);
+    }
+    a->function = function;
+}
+
+// Which branch of an "if constexpr" in an instance's body is taken: its condition's value
+// with the instance's arguments. 0 where that is not a constant here: inside a generic
+// lambda, or a condition this stage cannot evaluate.
+static int annotate_branch(void* context, u32 node, u32 function) {
+    Annotation* a = static_cast<Annotation*>(context);
+    Sema* s = a->s;
+    const Parser* p = s->p;
+    if (a->inst == 0) return 0;
+    annotation_begin(a, function);
+    const Node& n = p->nodes.data[node];
+    u32 condition = n.first;
+    if ((n.reserved & 1) && condition != 0) condition = p->nodes.data[condition].next;
+    if (condition == 0 || p->nodes.data[condition].kind == NodeKind::DeclStmt) return 0;
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_node(s, condition, a->typer.env, &value, &why)) return 0;
+    return value.bits != 0 ? 1 : 2;
+}
+
 static Str annotate_expression(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
     Annotation* a = static_cast<Annotation*>(context);
     Str word = annotate_expression_word(context, node, function, lambdas, lambda_count, scratch);
@@ -3153,14 +3196,7 @@ static Str annotate_expression(void* context, u32 node, u32 function, const u32*
 static Str annotate_expression_word(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
     Annotation* a = static_cast<Annotation*>(context);
     Sema* s = a->s;
-    if (a->function != function) {
-        if (a->inst != 0) {
-            typer_begin_inst(s, &a->typer, function, a->inst);
-        } else {
-            typer_begin_body(s, &a->typer, function);
-        }
-        a->function = function;
-    }
+    annotation_begin(a, function);
     a->typer.lambda_count = min_of<u32>(lambda_count, 8);
     for (u32 i = 0; i < a->typer.lambda_count; ++i) a->typer.lambdas[i] = lambdas[i];
     if (s->p->nodes.data[node].kind == NodeKind::Call) {
@@ -3400,7 +3436,7 @@ Str sema_dump_expression_types(Sema* s, Arena* arena) {
         *static_cast<char*>(arena_push(arena, 1, 1)) = ' ';
         a.function = 0;
         a.inst = body.inst;
-        parse_dump_body(s->p, arena, body.decl, annotate_expression, &a);
+        parse_dump_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
     }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

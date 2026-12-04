@@ -452,8 +452,12 @@ Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds);
 // nothing; and about each DeclStmt, for what follows that word.
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
 Str parse_dump_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr);
+// Which branch of the "if constexpr" at `node` is taken: 1 the first, 2 the other (or none,
+// if it has no else), 0 if that is not known. The branch not taken is written as clang has it
+// in an instance, as an empty "Compound", and the function is asked nothing about what is in it.
+using BodyBranch = int (*)(void* context, u32 node, u32 function);
 // The same line for one function that has a body, whatever it is inside.
-Str parse_dump_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context);
+Str parse_dump_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
 
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);

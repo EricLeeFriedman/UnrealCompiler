@@ -392,11 +392,13 @@ bool is_expression_word(NodeKind kind) {
 
 // On put_body's stack: the body of a lambda ends here.
 const u32 kLambdaEnd = 0xFFFFFFFFu;
+const u32 kEmptyCompound = 0xFFFFFFFEu;  // a branch of an "if constexpr" that is not taken
 
 struct Annotator {
     BodyAnnotation annotate;
     void* context;
     u32 function;
+    BodyBranch branch;
 };
 
 void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
@@ -412,6 +414,10 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
         u32 id = stack.pop();
         if (id == kLambdaEnd) {
             --lambda_count;
+            continue;
+        }
+        if (id == kEmptyCompound) {
+            put(out, str_lit(" Compound"));
             continue;
         }
         const Node& n = p->nodes.data[id];
@@ -501,6 +507,21 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
                     stack.push(n.last);
                 }
                 continue;
+            case NodeKind::If: {
+                // "if constexpr" where the branch taken is known: the other is empty.
+                int taken = n.op == 1 && annotator.branch != nullptr ? annotator.branch(annotator.context, id, annotator.function) : 0;
+                if (taken == 0) break;
+                bool has_init = (n.reserved & 1) != 0;
+                bool has_else = (n.reserved & 2) != 0;
+                u32 count = 0;
+                for (u32 child = n.first; child != 0 && count < 4; child = p->nodes.data[child].next) kids[count++] = child;
+                if (count != (has_init ? 1u : 0u) + 2u + (has_else ? 1u : 0u)) break;
+                u32 then_at = has_init ? 2 : 1;
+                if (taken == 2) kids[then_at] = kEmptyCompound;
+                if (taken == 1 && has_else) kids[then_at + 1] = kEmptyCompound;
+                while (count-- > 0) stack.push(kids[count]);
+                continue;
+            }
             default: break;
         }
         // Children, first on top.
@@ -518,7 +539,7 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
 }  // namespace
 
 // A function's name as the dump has it, then a tab, its body's words and a newline.
-static void put_function(Parser* p, Out* out, u32 decl, BodyAnnotation annotate, void* context) {
+static void put_function(Parser* p, Out* out, u32 decl, BodyAnnotation annotate, void* context, BodyBranch branch) {
     const Decl& d = p->decls.data[decl];
     // Every operator function is "operator": clang writes a conversion's with its type.
     u64 name_at = out->len;
@@ -534,20 +555,20 @@ static void put_function(Parser* p, Out* out, u32 decl, BodyAnnotation annotate,
     const Node& body = p->nodes.data[d.init];
     if (body.op != 0) put(out, str_lit(" Try"));
     for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) {
-        if (p->nodes.data[child].kind != NodeKind::MemInit) put_body(p, out, child, Annotator{annotate, context, decl});
+        if (p->nodes.data[child].kind != NodeKind::MemInit) put_body(p, out, child, Annotator{annotate, context, decl, branch});
     }
     if (out->len == words_at) put(out, str_lit(" "));  // no words at all
     out->data[words_at] = '\t';
     put(out, str_lit("\n"));
 }
 
-Str parse_dump_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context) {
+Str parse_dump_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch) {
     Out out = {};
     out.arena = arena;
     out.scratch = &p->arena;
     const Decl& d = p->decls.data[function];
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return Str{};
-    put_function(p, &out, function, annotate, context);
+    put_function(p, &out, function, annotate, context, branch);
     return Str{out.data, out.len};
 }
 
@@ -559,7 +580,7 @@ Str parse_dump_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* co
     while (decl != 0) {
         const Decl& d = p->decls.data[decl];
         if (d.kind == DeclKind::Function && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body && !inside_function(p, d.scope)) {
-            put_function(p, &out, decl, annotate, context);
+            put_function(p, &out, decl, annotate, context, nullptr);
         }
         if (d.first_child != 0) {
             decl = d.first_child;

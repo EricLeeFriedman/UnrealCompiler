@@ -17,6 +17,7 @@ frontend has its first three stages: the lexer, the preprocessor and the parser
 |---|---|
 | `src/` | The compiler, compile server and driver shim |
 | `src/server/` | The compile server (`ucc-server`) and the driver shim UBT runs as `clang-cl.exe` |
+| `src/exec/` | The build executor (`ucc-build`): runs the whole action list of a UBT build ([docs/ubt-executor.md](docs/ubt-executor.md)) |
 | `src/lex/` | The lexer |
 | `tools/lex/` | Compares our lexer with clang's on engine source |
 | `src/pp/` | The preprocessor |

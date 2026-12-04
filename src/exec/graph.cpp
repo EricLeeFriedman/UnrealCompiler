@@ -1,0 +1,450 @@
+#include "exec/graph.h"
+
+#include "base/hash.h"
+#include "base/hash_map.h"
+#include "exec/cmdline.h"
+#include "exec/json.h"
+
+namespace uc::exec {
+
+static const u32 kDefaultCostMs = 1000;
+
+bool graph_init(Graph* graph) {
+    if (!arena_init(&graph->arena, {.reserve_size = gigabytes(8), .name = "action graph"})) return false;
+    if (!arena_init(&graph->scratch, {.reserve_size = gigabytes(4), .name = "action graph scratch"})) return false;
+    if (!strtab_init(&graph->strings)) return false;
+    graph->env.init(&graph->arena);
+    graph->actions.init(&graph->arena);
+    graph->edges.init(&graph->arena);
+    graph->reverse_edges.init(&graph->arena);
+    graph->files.init(&graph->arena);
+    graph->rsp_args.init(&graph->arena);
+    graph->order.init(&graph->arena);
+    graph->compiles.init(&graph->arena);
+    graph->groups.init(&graph->arena);
+    return true;
+}
+
+void graph_destroy(Graph* graph) {
+    strtab_destroy(&graph->strings);
+    arena_destroy(&graph->scratch);
+    arena_destroy(&graph->arena);
+    *graph = {};
+}
+
+// ---------------------------------------------------------------- loading
+
+// A string value, interned. JSON null gives the empty string.
+static bool read_string(Graph* graph, JsonReader* r, StrId* out) {
+    if (json_null(r)) {
+        *out = {};
+        return true;
+    }
+    Temp temp = temp_begin(&graph->scratch);
+    Str text = {};
+    bool ok = json_string(r, &graph->scratch, &text);
+    if (ok) *out = strtab_intern(&graph->strings, text);
+    temp_end(temp);
+    return ok;
+}
+
+static bool read_flag(JsonReader* r, u8* flags, u8 bit) {
+    bool value = false;
+    if (!json_bool(r, &value)) return false;
+    if (value) *flags |= bit;
+    return true;
+}
+
+static bool read_ids(Graph* graph, JsonReader* r, Range* out) {
+    out->first = graph->edges.count;
+    if (!json_array_begin(r)) return false;
+    while (json_array_next(r)) {
+        double id = 0;
+        if (!json_number(r, &id)) return false;
+        graph->edges.push(static_cast<u32>(id));
+    }
+    out->count = graph->edges.count - out->first;
+    return !r->error;
+}
+
+static bool read_files(Graph* graph, JsonReader* r, Range* out) {
+    out->first = graph->files.count;
+    if (!json_array_begin(r)) return false;
+    while (json_array_next(r)) {
+        StrId file = {};
+        if (!read_string(graph, r, &file)) return false;
+        graph->files.push(file);
+    }
+    out->count = graph->files.count - out->first;
+    return !r->error;
+}
+
+// UBT gives the response file as its lines. Each line holds one or more arguments, quoted as
+// they are in the file; they are stored unquoted, one entry per argument.
+static bool read_response_file(Graph* graph, JsonReader* r, Range* out) {
+    out->first = graph->rsp_args.count;
+    if (json_null(r)) return true;
+    if (!json_array_begin(r)) return false;
+    while (json_array_next(r)) {
+        Temp temp = temp_begin(&graph->scratch);
+        Str line = {};
+        bool ok = json_string(r, &graph->scratch, &line);
+        if (ok) {
+            ArgCursor cursor = args_begin(line);
+            Str arg = {};
+            while (args_next(&cursor, &graph->scratch, &arg)) graph->rsp_args.push(strtab_intern(&graph->strings, arg));
+        }
+        temp_end(temp);
+        if (!ok) return false;
+    }
+    out->count = graph->rsp_args.count - out->first;
+    return !r->error;
+}
+
+static bool key_is(Str key, const char* name) { return str_eq(key, str_from_cstr(name)); }
+
+static bool read_action(Graph* graph, JsonReader* r) {
+    Action action = {};
+    action.id = graph->actions.count;  // UBT numbers them in order; an explicit Id overrides this
+    action.cost_ms = kDefaultCostMs;
+    if (!json_object_begin(r)) return false;
+    for (;;) {
+        Temp temp = temp_begin(&graph->scratch);
+        Str key = {};
+        bool more = json_object_next(r, &graph->scratch, &key);
+        bool ok = true;
+        if (!more) {
+            // The end of the object, or an error.
+        } else if (key_is(key, "Id")) {
+            double id = 0;
+            ok = json_number(r, &id);
+            action.id = static_cast<u32>(id);
+        } else if (key_is(key, "Type")) {
+            ok = read_string(graph, r, &action.type);
+            Str type = graph_str(graph, action.type);
+            if (str_eq(type, str_lit("Compile"))) action.kind = ActionKind::Compile;
+            else if (str_eq(type, str_lit("Link"))) action.kind = ActionKind::Link;
+        } else if (key_is(key, "WorkingDirectory")) {
+            ok = read_string(graph, r, &action.working_dir);
+        } else if (key_is(key, "CommandPath")) {
+            ok = read_string(graph, r, &action.command_path);
+        } else if (key_is(key, "CommandArguments")) {
+            ok = read_string(graph, r, &action.command_args);
+        } else if (key_is(key, "CommandDescription")) {
+            ok = read_string(graph, r, &action.description);
+        } else if (key_is(key, "StatusDescription")) {
+            ok = read_string(graph, r, &action.status);
+        } else if (key_is(key, "DependencyListFile")) {
+            ok = read_string(graph, r, &action.dependency_list);
+        } else if (key_is(key, "bDeleteProducedItemsOnError")) {
+            ok = read_flag(r, &action.flags, kActionDeleteOutputsOnError);
+        } else if (key_is(key, "bShouldOutputStatusDescription")) {
+            ok = read_flag(r, &action.flags, kActionShowStatus);
+        } else if (key_is(key, "bShouldOutputLog")) {
+            ok = read_flag(r, &action.flags, kActionShowLog);
+        } else if (key_is(key, "PrerequisiteActions")) {
+            ok = read_ids(graph, r, &action.prereqs);
+        } else if (key_is(key, "ProducedItems")) {
+            ok = read_files(graph, r, &action.outputs);
+        } else if (key_is(key, "ResponseFileContents")) {
+            ok = read_response_file(graph, r, &action.rsp);
+        } else {
+            ok = json_skip(r);
+        }
+        temp_end(temp);
+        if (!more || !ok) break;
+    }
+    if (r->error) return false;
+    graph->actions.push(action);
+    return true;
+}
+
+static bool read_environment(Graph* graph, JsonReader* r) {
+    if (!json_object_begin(r)) return false;
+    for (;;) {
+        Temp temp = temp_begin(&graph->scratch);
+        Str key = {};
+        bool more = json_object_next(r, &graph->scratch, &key);
+        EnvVar var = {};
+        bool ok = more;
+        if (more) {
+            var.name = strtab_intern(&graph->strings, key);
+            ok = read_string(graph, r, &var.value);
+        }
+        temp_end(temp);
+        if (!ok) break;
+        graph->env.push(var);
+    }
+    return !r->error;
+}
+
+bool graph_load(Graph* graph, Str json, GraphError* error) {
+    JsonReader reader = {};
+    JsonReader* r = &reader;
+    json_begin(r, json);
+    json_object_begin(r);
+    for (;;) {
+        Temp temp = temp_begin(&graph->scratch);
+        Str key = {};
+        bool more = json_object_next(r, &graph->scratch, &key);
+        bool ok = true;
+        if (!more) {
+            // The end of the object, or an error.
+        } else if (key_is(key, "Environment")) {
+            ok = read_environment(graph, r);
+        } else if (key_is(key, "Actions")) {
+            ok = json_array_begin(r);
+            while (ok && json_array_next(r)) ok = read_action(graph, r);
+        } else {
+            ok = json_skip(r);
+        }
+        temp_end(temp);
+        if (!more || !ok) break;
+    }
+    if (r->error) {
+        error->message = r->error;
+        error->offset = json_offset(r);
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- linking
+
+bool graph_link(Graph* graph, GraphError* error) {
+    u32 n = graph->actions.count;
+    Action* actions = graph->actions.data;
+    Temp temp = temp_begin(&graph->scratch);
+    bool ok = true;
+
+    HashMap<u32, u32> by_id = {};
+    by_id.init(&graph->scratch, n);
+    for (u32 i = 0; i < n && ok; ++i) {
+        bool added = false;
+        // The all-ones id is the one key the map cannot hold; UBT counts up from zero.
+        if (actions[i].id != 0xFFFFFFFFu) by_id.find_or_add(actions[i].id, i, &added);
+        if (!added) {
+            *error = {"two actions have the same Id", 0, actions[i].id};
+            ok = false;
+        }
+    }
+
+    // Prerequisite ids become indices, and each action learns how many wait on it.
+    u32* waiting = push_array_zero<u32>(&graph->scratch, u64{n} + 1);
+    for (u32 i = 0; i < n && ok; ++i) {
+        for (u32 e = actions[i].prereqs.first, e_end = e + actions[i].prereqs.count; e < e_end; ++e) {
+            u32* index = by_id.find(graph->edges[e]);
+            if (!index) {
+                *error = {"an action names a prerequisite that is not in the file", 0, actions[i].id};
+                ok = false;
+                break;
+            }
+            graph->edges[e] = *index;
+            ++waiting[*index];
+        }
+    }
+
+    if (ok) {
+        graph->reverse_edges.clear();
+        u32* filled = graph->reverse_edges.push_n(graph->edges.count);
+        u32 first = 0;
+        for (u32 i = 0; i < n; ++i) {
+            actions[i].dependents = {first, 0};
+            first += waiting[i];
+        }
+        for (u32 i = 0; i < n; ++i) {
+            for (u32 e = actions[i].prereqs.first, e_end = e + actions[i].prereqs.count; e < e_end; ++e) {
+                Action* before = &actions[graph->edges[e]];
+                filled[before->dependents.first + before->dependents.count++] = i;
+            }
+        }
+
+        // Order: an action goes in once all its prerequisites are in.
+        u32* missing = waiting;  // reused: now the number of prerequisites not yet ordered
+        for (u32 i = 0; i < n; ++i) missing[i] = actions[i].prereqs.count;
+        graph->order.clear();
+        graph->order.reserve(n);
+        for (u32 i = 0; i < n; ++i) {
+            if (missing[i] == 0) graph->order.push(i);
+        }
+        for (u32 head = 0; head < graph->order.count; ++head) {
+            const Action& done = actions[graph->order[head]];
+            for (u32 e = done.dependents.first, e_end = e + done.dependents.count; e < e_end; ++e) {
+                u32 after = graph->reverse_edges[e];
+                if (--missing[after] == 0) graph->order.push(after);
+            }
+        }
+        if (graph->order.count != n) {
+            u32 stuck = 0;
+            while (missing[stuck] == 0) ++stuck;
+            *error = {"the actions depend on each other in a cycle", 0, actions[stuck].id};
+            ok = false;
+        }
+    }
+
+    if (ok) {
+        // Priority: the cost of the longest chain that starts at the action. Whatever is at the
+        // head of the longest chain bounds how soon the build can end, so it should start first.
+        u32* chain = push_array<u32>(&graph->scratch, u64{n} + 1);
+        graph->longest_chain = 0;
+        for (u32 k = n; k-- > 0;) {
+            u32 i = graph->order[k];
+            u32 priority = 0;
+            u32 length = 0;
+            for (u32 e = actions[i].dependents.first, e_end = e + actions[i].dependents.count; e < e_end; ++e) {
+                u32 after = graph->reverse_edges[e];
+                priority = max_of(priority, actions[after].priority);
+                length = max_of(length, chain[after]);
+            }
+            u64 total = u64{priority} + actions[i].cost_ms;
+            actions[i].priority = static_cast<u32>(min_of<u64>(total, 0xFFFFFFFFull));
+            chain[i] = length + 1;
+            graph->longest_chain = max_of(graph->longest_chain, chain[i]);
+        }
+    }
+    temp_end(temp);
+    return ok;
+}
+
+// ---------------------------------------------------------------- analysis
+
+static bool starts_with(Str s, Str prefix) {
+    return s.len >= prefix.len && std::memcmp(s.data, prefix.data, prefix.len) == 0;
+}
+
+// True if `arg` names `file`: it ends with the file's name, as a whole path component. This is
+// how an argument such as /Fo"../Intermediate/x/Actor.cpp.obj" is matched to the output
+// D:\engine\Engine\Intermediate\x\Actor.cpp.obj without resolving the path.
+static bool names_file(Str arg, Str file) {
+    Str leaf = path_leaf(file);
+    if (leaf.len == 0 || !path_ends_with(arg, leaf)) return false;
+    if (arg.len == leaf.len) return true;
+    char before = arg.data[arg.len - leaf.len - 1];
+    return before == '/' || before == '\\';
+}
+
+// The action that builds the PCH named by an argument's path, or 0. `path` may name the .pch
+// itself (cl: /Fp"x.h.pch") or the header it was made from (clang-cl: /FI"x.h" with x.h.pch
+// beside it).
+static u32 find_pch(Graph* graph, const HashMap<u32, u32>& pch_by_path, Str cwd, Str path) {
+    Temp temp = temp_begin(&graph->scratch);
+    Str normal = path_normalize(&graph->scratch, cwd, path);
+    char* with_suffix = push_array<char>(&graph->scratch, normal.len + 4);
+    std::memcpy(with_suffix, normal.data, normal.len);
+    std::memcpy(with_suffix + normal.len, ".pch", 4);
+    u32 found = 0;
+    Str candidates[2] = {normal, Str{with_suffix, normal.len + 4}};
+    for (u32 c = 0; c < 2 && found == 0; ++c) {
+        StrId id = {};
+        if (!strtab_find(&graph->strings, candidates[c], &id)) continue;
+        u32* action = pch_by_path.find(id.value);
+        if (action) found = *action + 1;
+    }
+    temp_end(temp);
+    return found;
+}
+
+void graph_analyze(Graph* graph) {
+    u32 n = graph->actions.count;
+    Action* actions = graph->actions.data;
+    graph->compiles.clear();
+    if (n != 0) std::memset(static_cast<void*>(graph->compiles.push_n(n)), 0, u64{n} * sizeof(Compile));
+    graph->groups.clear();
+    graph->groups.push(Group{});  // index 0 means "no group"
+    graph->compile_count = 0;
+    graph->pch_count = 0;
+
+    Temp temp = temp_begin(&graph->scratch);
+
+    // Every PCH some action builds, by normalised path.
+    HashMap<u32, u32> pch_by_path = {};
+    pch_by_path.init(&graph->scratch);
+    for (u32 i = 0; i < n; ++i) {
+        if (actions[i].kind != ActionKind::Compile) continue;
+        Str cwd = graph_str(graph, actions[i].working_dir);
+        for (u32 f = actions[i].outputs.first, f_end = f + actions[i].outputs.count; f < f_end; ++f) {
+            Str file = graph_str(graph, graph->files[f]);
+            if (!path_ends_with(file, str_lit(".pch"))) continue;
+            Temp inner = temp_begin(&graph->scratch);
+            StrId id = strtab_intern(&graph->strings, path_normalize(&graph->scratch, cwd, file));
+            temp_end(inner);
+            pch_by_path.put(id.value, i);
+            if (!graph->compiles[i].creates_pch) ++graph->pch_count;
+            graph->compiles[i].creates_pch = true;
+        }
+    }
+
+    HashMap<u64, u32> group_by_key = {};
+    group_by_key.init(&graph->scratch);
+    for (u32 i = 0; i < n; ++i) {
+        const Action& action = actions[i];
+        if (action.kind != ActionKind::Compile || action.rsp.count == 0) continue;
+        Compile* compile = &graph->compiles[i];
+        Str cwd = graph_str(graph, action.working_dir);
+
+        // The source file is the first argument that is not an option or a nested response file.
+        u32 source_arg = action.rsp.count;
+        for (u32 k = 0; k < action.rsp.count; ++k) {
+            Str arg = graph_str(graph, graph->rsp_args[action.rsp.first + k]);
+            if (arg.len != 0 && arg.data[0] != '/' && arg.data[0] != '-' && arg.data[0] != '@') {
+                source_arg = k;
+                break;
+            }
+        }
+        if (source_arg == action.rsp.count) continue;
+        {
+            Temp inner = temp_begin(&graph->scratch);
+            Str source = graph_str(graph, graph->rsp_args[action.rsp.first + source_arg]);
+            compile->source = strtab_intern(&graph->strings, path_normalize(&graph->scratch, cwd, source));
+            temp_end(inner);
+        }
+
+        // The settings key covers everything a compile is told except which file to read and
+        // which files to write.
+        u64 key = hash_str(graph_str(graph, action.command_path));
+        key = hash_str(cwd, key);
+        for (u32 k = 0; k < action.rsp.count; ++k) {
+            if (k == source_arg) continue;
+            Str arg = graph_str(graph, graph->rsp_args[action.rsp.first + k]);
+            bool own_output = false;
+            for (u32 f = action.outputs.first; f < action.outputs.first + action.outputs.count && !own_output; ++f)
+                own_output = names_file(arg, graph_str(graph, graph->files[f]));
+            if (own_output) continue;
+            key = hash_str(arg, key);
+
+            if (compile->pch_action == 0 && (starts_with(arg, str_lit("/FI")) || starts_with(arg, str_lit("/Fp")))) {
+                u32 pch = find_pch(graph, pch_by_path, cwd, Str{arg.data + 3, arg.len - 3});
+                if (pch != i + 1) compile->pch_action = pch;
+            }
+        }
+        if (key == ~0ull) key = 0;  // the one value the map cannot hold
+
+        bool added = false;
+        u32* slot = group_by_key.find_or_add(key, graph->groups.count, &added);
+        u32 index = *slot;
+        if (added) {
+            Group group = {};
+            group.key = key;
+            group.pch_action = compile->pch_action;
+            if (action.outputs.count != 0) {
+                Str parent = path_parent_leaf(graph_str(graph, graph->files[action.outputs.first]));
+                group.label = strtab_intern(&graph->strings, parent);
+            }
+            graph->groups.push(group);
+        }
+        Group* group = &graph->groups[index];
+        if (group->last) graph->compiles[group->last - 1].next_in_group = i + 1;
+        else group->first = i + 1;
+        group->last = i + 1;
+        ++group->count;
+        compile->group = index;
+        ++graph->compile_count;
+    }
+    for (u32 i = 0; i < n; ++i) {
+        u32 pch = graph->compiles[i].pch_action;
+        if (pch) ++graph->compiles[pch - 1].pch_users;
+    }
+    temp_end(temp);
+}
+
+}  // namespace uc::exec

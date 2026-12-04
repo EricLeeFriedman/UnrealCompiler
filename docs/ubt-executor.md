@@ -1,0 +1,96 @@
+# The build executor (`ucc-build`)
+
+Unreal Build Tool normally hands a compiler one command line at a time. `ucc-build` takes the
+whole build instead: every action UBT decided has to run, with its command, its outputs and what
+it waits on, before the first process starts. That view is what the larger speedups need. It
+shows which translation units are compiled with identical settings, which precompiled header
+each one starts from, and which actions the most other work is waiting on.
+
+Our frontend cannot write object files yet, so today every action still runs as the command UBT
+wrote (clang-cl, cl, the linker). What exists now is the executor itself, the analysis, and the
+place where our compiler plugs in.
+
+## How it gets the actions
+
+No engine change is needed. UBT 5.8 has `-WriteOutdatedActions=<file>`: it plans the build as
+usual, deletes outputs that are out of date, writes every outdated action to a JSON file and
+runs nothing. `ucc-build` reads that file.
+
+```
+ucc-build ubt [options] -- <UnrealBuildTool> <its arguments>   plan with UBT, then run
+ucc-build run [options] <actions.json>                         run a file UBT wrote earlier
+ucc-build analyze [options] <actions.json>                     describe it, run nothing
+```
+
+For example, with the engine at `engine\`:
+
+```
+ucc-build ubt --report report.json -- engine\Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.exe ^
+    BlankCppEditor Win64 Development -Project=...\BlankCpp.uproject -Compiler=Clang -NoUBA
+```
+
+`ucc-build ubt` adds `-WriteOutdatedActions` itself, sets the environment variables the file
+lists, runs the actions and exits with 0 if all succeeded, 1 if an action failed, 2 for a usage
+or load error, or UBT's own exit code if planning failed.
+
+Options: `--jobs <n>` (default one per physical core), `--stop-on-error`, `--report <file>`,
+`--quiet`, and for `ubt` `--keep-actions` and `--actions <file>`.
+
+## What it works out
+
+Measured on the full BlankCppEditor build, clang-cl 20.1.8, non-unity, 25,486 actions
+(23,442 compiles, 1,931 links, 113 others). Loading and analysing the 92 MB file takes 0.3 s.
+
+- **Order and priority.** Each action's priority is the cost of the longest chain of work from
+  it to the end of the build. The scheduler always starts the ready action with the highest
+  priority, so precompiled headers and the things many others wait on go first. Ties go to the
+  action with more direct dependents, then to file order. The longest chain in that build is 7.
+- **Groups.** Translation units whose command, working directory and every argument except the
+  source file and their own outputs are identical form a group. That build has 23,439
+  translation units in 1,001 groups; only 24 are alone. The largest are Engine (1,609), UnrealEd
+  (659), Core (645) and PCG (577). A group is the unit that will share one parse of its headers
+  and its template instances, and the unit that would be shipped to a Horde agent as one batch.
+- **Precompiled headers.** Which action builds each PCH and which translation units include it,
+  for both clang-cl (`/FI` of a header with a `.pch` beside it) and MSVC (`/Yu` with `/Fp`).
+  That build has 12, included by 23,089 translation units; one shared PCH serves 15,889.
+
+`--report` writes all of this as JSON, with each action's start time, wall time and CPU time
+after a run.
+
+## Running
+
+One worker thread per job slot takes the highest-priority ready action and runs it. Each action
+has a `Route`. `Spawn` starts the command UBT wrote. `Frontend` is the hook for our compiler:
+once it can write object files, the analysis marks the compiles it accepts and the executor
+hands those over, a group at a time, instead of starting a process for each.
+
+A spawned action's output is captured and printed with its progress line, so lines from two
+actions never mix. On failure, its outputs are deleted when UBT asked for that, and everything
+that depends on it is skipped while unrelated work carries on (or stops, with
+`--stop-on-error`). Child processes run at below-normal priority in a job that ends them if
+`ucc-build` dies.
+
+A cut of the real build, the Core PCH and 48 Core translation units, runs through it in 16.7 s
+on 14 job slots.
+
+## Limits
+
+- Everything is spawned; nothing goes to our frontend or the compile server yet.
+- Costs are a fixed one second per action, so priority is chain length for now. Timings from
+  earlier runs are not fed back.
+- The job count is fixed. There is no throttling on memory, and UBT's action weights are not
+  used (they are all 1 in the export).
+- ISPC and resource compiles count as compiles in the totals. They form their own groups.
+- Group keys are hashes for one run, not stable names across runs.
+- UBT writes the action file in place of running the build, so steps it does after the actions
+  (such as its deploy step) do not happen. Run UBT once more afterwards for those; it finds
+  everything up to date.
+- Nothing is distributed. Groups are shaped so they can be sent to Horde agents later.
+
+## Code
+
+`src/exec/`: `json` (a pull reader that walks the file without building a tree), `graph`
+(loading, linking and analysis), `run` (the scheduler), `sys_*` (processes, files, locks),
+`report` and `main`. Tests are in `tests/exec/`: unit tests with a stand-in for process
+spawning, and an end-to-end test that drives `ucc-build` with small scripts as the tools and a
+fake UBT.

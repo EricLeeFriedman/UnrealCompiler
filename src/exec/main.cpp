@@ -1,0 +1,220 @@
+// ucc-build: the build executor.
+//
+// Unreal Build Tool decides what a build has to do; this program does it. UBT is asked to write
+// its outdated actions to a file instead of running them (-WriteOutdatedActions), and ucc-build
+// reads that file, so it knows the whole build before the first process starts: every compile
+// with its settings, every dependency between actions. It groups the translation units that are
+// compiled with identical settings, finds each one's precompiled header, and runs the actions
+// in one process, the ones the most work is waiting on first.
+//
+// Every action is run as the command UBT wrote, which is the fallback compiler (clang-cl or
+// cl) for compiles. Route::Frontend in exec/graph.h is where our own compiler takes over.
+#include "base/arena.h"
+#include "exec/cmdline.h"
+#include "exec/graph.h"
+#include "exec/report.h"
+#include "exec/run.h"
+#include "exec/sys.h"
+#include "exec/text.h"
+#include "server/client.h"
+#include "server/os.h"
+
+namespace uc::exec {
+
+using ucc::errf;
+
+static const char kUsage[] =
+    "ucc-build: runs the actions of an Unreal Build Tool build\n"
+    "\n"
+    "  ucc-build ubt [options] -- <UnrealBuildTool> <its arguments>\n"
+    "      Run UBT to plan the build, then run the actions it planned.\n"
+    "  ucc-build run [options] <actions.json>\n"
+    "      Run the actions in a file written by UBT's -WriteOutdatedActions=<file>.\n"
+    "  ucc-build analyze [options] <actions.json>\n"
+    "      Describe the actions without running them.\n"
+    "\n"
+    "options:\n"
+    "  --jobs <n>         actions to run at once (default: one per physical core)\n"
+    "  --stop-on-error    start nothing new after the first failure\n"
+    "  --report <file>    write groups, PCHs and per-action timings as JSON\n"
+    "  --quiet            print only failures and the summary\n"
+    "  --keep-actions     ubt: do not delete the action file afterwards\n"
+    "  --actions <file>   ubt: where UBT writes the action file (default: a temporary file)\n";
+
+struct Options {
+    Str command;
+    Str actions_path;
+    Str report_path;
+    RunOptions run;
+    bool keep_actions;
+    Slice<Str> ubt;  // the UBT executable and its arguments
+};
+
+static void print(Str text) { ucc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len}); }
+
+static bool parse_u32(Str text, u32* out) {
+    if (text.len == 0 || text.len > 9) return false;
+    u32 value = 0;
+    for (u64 i = 0; i < text.len; ++i) {
+        if (text.data[i] < '0' || text.data[i] > '9') return false;
+        value = value * 10 + static_cast<u32>(text.data[i] - '0');
+    }
+    *out = value;
+    return true;
+}
+
+static bool parse_options(Slice<Str> args, Options* options) {
+    if (args.count == 0) return false;
+    options->command = args[0];
+    bool is_ubt = str_eq(options->command, str_lit("ubt"));
+    if (!is_ubt && !str_eq(options->command, str_lit("run")) && !str_eq(options->command, str_lit("analyze")))
+        return false;
+    for (u64 i = 1; i < args.count; ++i) {
+        Str arg = args[i];
+        bool has_value = i + 1 < args.count;
+        if (str_eq(arg, str_lit("--"))) {
+            if (!is_ubt) return false;
+            options->ubt = Slice<Str>{args.data + i + 1, args.count - i - 1};
+            break;
+        } else if (str_eq(arg, str_lit("--jobs")) && has_value) {
+            if (!parse_u32(args[++i], &options->run.jobs)) return false;
+        } else if (str_eq(arg, str_lit("--report")) && has_value) {
+            options->report_path = args[++i];
+        } else if (str_eq(arg, str_lit("--actions")) && has_value && is_ubt) {
+            options->actions_path = args[++i];
+        } else if (str_eq(arg, str_lit("--stop-on-error"))) {
+            options->run.stop_on_error = true;
+        } else if (str_eq(arg, str_lit("--quiet"))) {
+            options->run.quiet = true;
+        } else if (str_eq(arg, str_lit("--keep-actions"))) {
+            options->keep_actions = true;
+        } else if (!is_ubt && arg.len != 0 && arg.data[0] != '-' && options->actions_path.len == 0) {
+            options->actions_path = arg;
+        } else {
+            return false;
+        }
+    }
+    return is_ubt ? options->ubt.count != 0 : options->actions_path.len != 0;
+}
+
+// Loads, analyses and (unless only analysing) runs the actions in `path`. Returns the exit code.
+static int build(Arena* arena, const Options& options, Str path) {
+    Graph* graph = push_struct_zero<Graph>(arena);
+    if (!graph_init(graph)) {
+        errf("ucc-build: could not reserve memory for the action graph\n");
+        return 2;
+    }
+    GraphError error = {};
+    {
+        Temp temp = temp_begin(arena);
+        Str json = {};
+        bool ok = file_read(arena, path, &json);
+        if (!ok) {
+            errf("ucc-build: cannot read %s\n", push_str(arena, path).data);
+        } else if (!graph_load(graph, json, &error)) {
+            errf("ucc-build: %s is not a UBT action file: %s at byte %llu\n", push_str(arena, path).data,
+                 error.message, static_cast<unsigned long long>(error.offset));
+            ok = false;
+        }
+        temp_end(temp);  // the text is not needed again: everything kept is in the graph
+        if (!ok) return 2;
+    }
+    if (!graph_link(graph, &error)) {
+        errf("ucc-build: %s (action %u)\n", error.message, error.action);
+        return 2;
+    }
+    graph_analyze(graph);
+
+    Text text = {};
+    text_init(&text, arena);
+    bool run = !str_eq(options.command, str_lit("analyze"));
+    if (!options.run.quiet || !run) put_analysis_summary(&text, *graph);
+    print(text_str(&text));
+    text.chars.clear();
+
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    bool ok = true;
+    if (run && graph->actions.count != 0) {
+        // UBT's own environment changes (PATH for the toolchain, among others) reach the tools
+        // by being set here and inherited.
+        for (u32 i = 0; i < graph->env.count; ++i)
+            env_set(arena, graph_str(graph, graph->env[i].name), graph_str(graph, graph->env[i].value));
+        Spawner spawner = {};
+        if (!spawner_init(&spawner)) {
+            errf("ucc-build: could not prepare to start processes\n");
+            return 2;
+        }
+        ok = run_graph(graph, options.run, run_action_spawn, &spawner, &results, &summary);
+        put_run_summary(&text, summary);
+        print(text_str(&text));
+        text.chars.clear();
+    }
+
+    if (options.report_path.len != 0) {
+        bool ran = results.count != 0;
+        put_report_json(&text, *graph, ran ? &results : nullptr, ran ? &summary : nullptr);
+        if (!file_write(arena, options.report_path, text_str(&text)))
+            errf("ucc-build: cannot write %s\n", push_str(arena, options.report_path).data);
+    }
+    return ok ? 0 : 1;
+}
+
+// Runs UBT with -WriteOutdatedActions, then the actions it wrote.
+static int build_with_ubt(Arena* arena, const Options& options) {
+    Str actions_path = options.actions_path;
+    if (actions_path.len == 0) {
+        Text name = {};
+        text_init(&name, arena);
+        put(&name, temp_dir(arena));
+        put(&name, "/ucc-build-actions-");
+        put_u64(&name, ucc::os_pid());
+        put(&name, ".json");
+        actions_path = push_str(arena, text_str(&name));
+    }
+    file_delete(arena, actions_path);  // a file left by an earlier run must not be taken for this one's
+
+    Text option = {};
+    text_init(&option, arena);
+    put(&option, "-WriteOutdatedActions=");
+    put(&option, actions_path);
+    Str option_text = push_str(arena, text_str(&option));
+
+    Text line = {};
+    text_init(&line, arena);
+    for (u64 i = 1; i < options.ubt.count; ++i) put_arg(&line, options.ubt[i]);
+    put_arg(&line, option_text);
+
+    SpawnDesc desc = {};
+    desc.command_path = options.ubt[0];
+    desc.arguments = text_str(&line);
+    desc.inherit_stdio = true;
+    Spawner spawner = {};  // not used when stdio is inherited
+    SpawnResult planned = spawn_and_wait(&spawner, arena, desc);
+    if (!planned.started) {
+        errf("ucc-build: could not start %s (system error %u)\n", push_str(arena, options.ubt[0]).data,
+             planned.os_error);
+        return 2;
+    }
+    if (planned.exit_code != 0) return planned.exit_code;
+
+    int code = build(arena, options, actions_path);
+    if (!options.keep_actions) file_delete(arena, actions_path);
+    return code;
+}
+
+static int run_main(int argc, char** argv) {
+    Arena arena = {};
+    if (!arena_init(&arena, {.reserve_size = gigabytes(8), .name = "ucc-build"})) return 2;
+    Options options = {};
+    if (!parse_options(program_args(&arena, argc, argv), &options)) {
+        errf("%s", kUsage);
+        return 2;
+    }
+    if (str_eq(options.command, str_lit("ubt"))) return build_with_ubt(&arena, options);
+    return build(&arena, options, options.actions_path);
+}
+
+}  // namespace uc::exec
+
+int main(int argc, char** argv) { return uc::exec::run_main(argc, argv); }

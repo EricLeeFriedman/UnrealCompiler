@@ -1,0 +1,575 @@
+// Unit tests for the build executor: the JSON reader, command-line text, the action graph and
+// its analysis, and the scheduler (with a stand-in for running processes). Any platform.
+#include "base/arena.h"
+#include "base/atomic.h"
+#include "exec/cmdline.h"
+#include "exec/graph.h"
+#include "exec/json.h"
+#include "exec/report.h"
+#include "exec/run.h"
+#include "exec/text.h"
+
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+
+using namespace uc;
+using namespace uc::exec;
+
+static int g_failures;
+#define CHECK(x)                                                    \
+    do {                                                            \
+        if (!(x)) {                                                 \
+            printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); \
+            ++g_failures;                                           \
+        }                                                           \
+    } while (0)
+
+static Str s(const char* text) { return str_from_cstr(text); }
+static bool same(Str a, const char* b) { return str_eq(a, s(b)); }
+
+// ---------------------------------------------------------------- JSON
+
+static void test_json_values(Arena* arena) {
+    JsonReader r = {};
+    json_begin(&r, s("\xEF\xBB\xBF{ \"a\": 1, \"b\": -2.5e1, \"c\": \"x\\\\y\\n\\u00e9\\ud83d\\ude00\", \"d\": true,"
+                     " \"e\": [1, [2, {\"k\": null}], \"s\"], \"f\": false, \"g\": null, \"h\": [] , \"i\": {} }"));
+    CHECK(json_object_begin(&r));
+    Str key = {};
+    double number = 0;
+    bool flag = false;
+    Str text = {};
+
+    CHECK(json_object_next(&r, arena, &key) && same(key, "a"));
+    CHECK(json_number(&r, &number) && number == 1);
+    CHECK(json_object_next(&r, arena, &key) && same(key, "b"));
+    CHECK(json_number(&r, &number) && number == -25);
+    CHECK(json_object_next(&r, arena, &key) && same(key, "c"));
+    CHECK(json_string(&r, arena, &text) && same(text, "x\\y\n\xC3\xA9\xF0\x9F\x98\x80"));
+    CHECK(json_object_next(&r, arena, &key) && same(key, "d"));
+    CHECK(json_bool(&r, &flag) && flag);
+    CHECK(json_object_next(&r, arena, &key) && same(key, "e"));
+    CHECK(json_skip(&r));
+    CHECK(json_object_next(&r, arena, &key) && same(key, "f"));
+    CHECK(json_bool(&r, &flag) && !flag);
+    CHECK(json_object_next(&r, arena, &key) && same(key, "g"));
+    CHECK(json_null(&r));
+    CHECK(json_object_next(&r, arena, &key) && same(key, "h"));
+    CHECK(json_array_begin(&r) && !json_array_next(&r));
+    CHECK(json_object_next(&r, arena, &key) && same(key, "i"));
+    CHECK(json_object_begin(&r) && !json_object_next(&r, arena, &key));
+    CHECK(!json_object_next(&r, arena, &key));
+    CHECK(r.error == nullptr);
+}
+
+static void test_json_arrays(Arena* arena) {
+    JsonReader r = {};
+    json_begin(&r, s("[[1,2],[],[3]]"));
+    u32 outer = 0;
+    double sum = 0;
+    CHECK(json_array_begin(&r));
+    while (json_array_next(&r)) {
+        ++outer;
+        CHECK(json_array_begin(&r));
+        while (json_array_next(&r)) {
+            double value = 0;
+            CHECK(json_number(&r, &value));
+            sum += value;
+        }
+    }
+    CHECK(outer == 3 && sum == 6 && r.error == nullptr);
+    (void)arena;
+}
+
+static bool json_fails(Arena* arena, const char* text) {
+    JsonReader r = {};
+    json_begin(&r, s(text));
+    Str key = {};
+    Str value = {};
+    json_object_begin(&r);
+    while (json_object_next(&r, arena, &key)) json_string(&r, arena, &value);
+    return r.error != nullptr;
+}
+
+static void test_json_errors(Arena* arena) {
+    CHECK(json_fails(arena, ""));
+    CHECK(json_fails(arena, "[]"));
+    CHECK(json_fails(arena, "{\"a\": \"b\""));
+    CHECK(json_fails(arena, "{\"a\": \"b\" \"c\": \"d\"}"));
+    CHECK(json_fails(arena, "{\"a\" \"b\"}"));
+    CHECK(json_fails(arena, "{\"a\": \"unterminated}"));
+    CHECK(json_fails(arena, "{\"a\": \"bad \\q escape\"}"));
+    CHECK(json_fails(arena, "{\"a\": \"bad \\u12 escape\"}"));
+    CHECK(json_fails(arena, "{\"a\": 5}"));
+    CHECK(!json_fails(arena, "{\"a\": \"b\", \"c\": \"d\"}"));
+
+    // After an error nothing more is read.
+    JsonReader r = {};
+    json_begin(&r, s("{\"a\": tru}"));
+    Str key = {};
+    bool flag = false;
+    json_object_begin(&r);
+    json_object_next(&r, arena, &key);
+    CHECK(!json_bool(&r, &flag));
+    const char* at = r.at;
+    CHECK(!json_skip(&r) && !json_object_next(&r, arena, &key) && r.at == at);
+}
+
+// ---------------------------------------------------------------- command lines and paths
+
+static void check_args(Arena* arena, const char* line, std::initializer_list<const char*> expected) {
+    ArgCursor cursor = args_begin(s(line));
+    Str arg = {};
+    for (const char* want : expected) {
+        bool got = args_next(&cursor, arena, &arg);
+        CHECK(got);
+        if (!got) return;
+        if (!same(arg, want)) printf("  args of [%s]: got [%s], want [%s]\n", line, arg.data, want);
+        CHECK(same(arg, want));
+        CHECK(arg.data[arg.len] == '\0');
+    }
+    CHECK(!args_next(&cursor, arena, &arg));
+}
+
+static void test_args(Arena* arena) {
+    check_args(arena, "", {});
+    check_args(arena, "  \t\r\n ", {});
+    check_args(arena, "a b\tc\r\nd", {"a", "b", "c", "d"});
+    check_args(arena, "/I \"Runtime/Core/Public\"", {"/I", "Runtime/Core/Public"});
+    check_args(arena, "/Fo\"../a b/x.obj\" /DNAME=\"quoted value\"", {"/Fo../a b/x.obj", "/DNAME=quoted value"});
+    check_args(arena, "\"C:\\dir\\\\\" next", {"C:\\dir\\", "next"});
+    check_args(arena, "a\\\\b \"c\\\"d\" \"e\\\\\\\"f\"", {"a\\\\b", "c\"d", "e\\\"f"});
+    check_args(arena, "/DX=\\\"str\\\"", {"/DX=\"str\""});
+    check_args(arena, "\"\" x", {"", "x"});
+    check_args(arena, "/C \"copy /Y \"a\" \"b\" 1>nul\"", {"/C", "copy /Y a b 1>nul"});
+}
+
+static void test_put_arg(Arena* arena) {
+    const char* cases[] = {"plain", "", "two words", "quote\"inside", "trailing\\", "space and trailing\\",
+                           "back\\\\slashes\\\"mixed here", "C:\\Program Files\\x\\", "tab\there"};
+    Text line = {};
+    text_init(&line, arena);
+    for (const char* text : cases) put_arg(&line, s(text));
+    ArgCursor cursor = args_begin(text_str(&line));
+    Str arg = {};
+    for (const char* text : cases) {
+        CHECK(args_next(&cursor, arena, &arg));
+        if (!same(arg, text)) printf("  put_arg round trip: got [%s], want [%s]\n", arg.data, text);
+        CHECK(same(arg, text));
+    }
+    CHECK(!args_next(&cursor, arena, &arg));
+}
+
+static void test_paths(Arena* arena) {
+    CHECK(same(path_normalize(arena, s("D:\\Engine\\Source"), s("../Intermediate/X/A.cpp.obj")),
+               "d:/engine/intermediate/x/a.cpp.obj"));
+    CHECK(same(path_normalize(arena, s("D:\\Engine\\Source"), s("Runtime\\.\\Core//Public/")),
+               "d:/engine/source/runtime/core/public"));
+    CHECK(same(path_normalize(arena, s("D:\\Engine\\Source"), s("C:/Other/File.H")), "c:/other/file.h"));
+    CHECK(same(path_normalize(arena, s("D:\\A"), s("..\\..\\..\\x")), "d:/x"));
+    CHECK(same(path_normalize(arena, s("/work/src"), s("../out/a.o")), "/work/out/a.o"));
+    CHECK(same(path_normalize(arena, s("/work/src"), s("/abs/b.o")), "/abs/b.o"));
+    CHECK(same(path_normalize(arena, s(""), s("rel/x")), "/rel/x"));
+    CHECK(same(path_leaf(s("a/b\\c.obj")), "c.obj") && same(path_leaf(s("c.obj")), "c.obj"));
+    CHECK(same(path_parent_leaf(s("a/b\\c.obj")), "b") && same(path_parent_leaf(s("c.obj")), ""));
+    CHECK(path_ends_with(s("x/Dir\\File.PCH"), s("dir/file.pch")) && !path_ends_with(s("a.pch"), s("b.pch")));
+    CHECK(!path_ends_with(s("ch"), s(".pch")));
+}
+
+// ---------------------------------------------------------------- the action graph
+
+// A small build in the shape UBT exports: a PCH, three translation units that use it (two with
+// the same settings, one with an extra define), one without it, a link and a copy step.
+static const char kBuild[] = R"json({
+  "Environment": { "UCC_TEST_VAR": "value with \"quotes\"", "PATH": "C:\\tools" },
+  "Actions": [
+    { "Id": 0, "Type": "Compile", "WorkingDirectory": "D:\\Engine\\Source",
+      "CommandPath": "C:\\LLVM\\bin\\clang-cl.exe", "CommandArguments": "@\"../Int/Core/PCH.Core.h.obj.rsp\" ",
+      "ResponseFileContents": [ "\"../Int/Core/PCH.Core.cpp\"", "/I \"Runtime/Core/Public\"", "/Yc\"PCH.Core.h\"",
+        "/Fp\"../Int/Core/PCH.Core.h.pch\"", "/Fo\"../Int/Core/PCH.Core.h.obj\"",
+        "/clang:-MD /clang:-MF\"../Int/Core/PCH.Core.h.d\"" ],
+      "CommandDescription": "Compile [x64]", "StatusDescription": "PCH.Core.cpp",
+      "bDeleteProducedItemsOnError": true, "bShouldOutputStatusDescription": true, "bShouldOutputLog": true,
+      "Weight": 1, "PrerequisiteActions": [],
+      "ProducedItems": [ "D:\\Engine\\Int\\Core\\PCH.Core.h.obj", "D:\\Engine\\Int\\Core\\PCH.Core.h.d",
+        "D:\\Engine\\Int\\Core\\PCH.Core.h.pch" ],
+      "DeleteItems": [], "RootPaths": { "bUseVfs": false, "Nested": [1, {"x": "}"}] },
+      "DependencyListFile": "D:\\Engine\\Int\\Core\\PCH.Core.h.d" },
+    { "Id": 1, "Type": "Compile", "WorkingDirectory": "D:\\Engine\\Source",
+      "CommandPath": "C:\\LLVM\\bin\\clang-cl.exe", "CommandArguments": "@\"../Int/Core/A.cpp.obj.rsp\" ",
+      "ResponseFileContents": [ "\"Runtime/Core/Private/A.cpp\"", "@\"../Int/Core/Core.Shared.rsp\"",
+        "/FI\"../Int/Core/PCH.Core.h\"", "/FI\"../Int/Core/Definitions.Core.h\"", "/Fo\"../Int/Core/A.cpp.obj\"",
+        "/clang:-MD /clang:-MF\"../Int/Core/A.cpp.d\"" ],
+      "CommandDescription": "Compile [x64]", "StatusDescription": "A.cpp", "bShouldOutputStatusDescription": true,
+      "PrerequisiteActions": [ 0 ],
+      "ProducedItems": [ "D:\\Engine\\Int\\Core\\A.cpp.obj", "D:\\Engine\\Int\\Core\\A.cpp.d" ] },
+    { "Id": 2, "Type": "Compile", "WorkingDirectory": "D:\\Engine\\Source",
+      "CommandPath": "C:\\LLVM\\bin\\clang-cl.exe", "CommandArguments": "@\"../Int/Core/B.cpp.obj.rsp\" ",
+      "ResponseFileContents": [ "\"Runtime/Core/Private/B.cpp\"", "@\"../Int/Core/Core.Shared.rsp\"",
+        "/FI\"../Int/Core/PCH.Core.h\"", "/FI\"../Int/Core/Definitions.Core.h\"", "/Fo\"../Int/Core/B.cpp.obj\"",
+        "/clang:-MD /clang:-MF\"../Int/Core/B.cpp.d\"" ],
+      "CommandDescription": "Compile [x64]", "StatusDescription": "B.cpp", "bShouldOutputStatusDescription": true,
+      "PrerequisiteActions": [ 0 ],
+      "ProducedItems": [ "D:\\Engine\\Int\\Core\\B.cpp.obj", "D:\\Engine\\Int\\Core\\B.cpp.d" ] },
+    { "Id": 3, "Type": "Compile", "WorkingDirectory": "D:\\Engine\\Source",
+      "CommandPath": "C:\\LLVM\\bin\\clang-cl.exe", "CommandArguments": "@\"../Int/Core/C.cpp.obj.rsp\" ",
+      "ResponseFileContents": [ "\"Runtime/Core/Private/C.cpp\"", "@\"../Int/Core/Core.Shared.rsp\"",
+        "/FI\"../Int/Core/PCH.Core.h\"", "/FI\"../Int/Core/Definitions.Core.h\"", "/DEXTRA=1",
+        "/Fo\"../Int/Core/C.cpp.obj\"", "/clang:-MD /clang:-MF\"../Int/Core/C.cpp.d\"" ],
+      "CommandDescription": "Compile [x64]", "StatusDescription": "C.cpp", "bShouldOutputStatusDescription": true,
+      "PrerequisiteActions": [ 0 ],
+      "ProducedItems": [ "D:\\Engine\\Int\\Core\\C.cpp.obj", "D:\\Engine\\Int\\Core\\C.cpp.d" ] },
+    { "Id": 4, "Type": "Compile", "WorkingDirectory": "D:\\Engine\\Source",
+      "CommandPath": "C:\\LLVM\\bin\\clang-cl.exe", "CommandArguments": "@\"../Int/Zlib/z.c.obj.rsp\" ",
+      "ResponseFileContents": [ "\"ThirdParty/zlib/z.c\"", "/I \"ThirdParty/zlib\"", "/Fo\"../Int/Zlib/z.c.obj\"" ],
+      "CommandDescription": "Compile [x64]", "StatusDescription": "z.c", "bShouldOutputStatusDescription": true,
+      "PrerequisiteActions": [],
+      "ProducedItems": [ "D:\\Engine\\Int\\Zlib\\z.c.obj" ] },
+    { "Id": 5, "Type": "Link", "WorkingDirectory": "D:\\Engine\\Source",
+      "CommandPath": "C:\\LLVM\\bin\\lld-link.exe", "CommandArguments": "@\"../Int/Core/Core.dll.rsp\"",
+      "ResponseFileContents": [ "/NOLOGO", "\"../Int/Core/A.cpp.obj\"", "\"../Int/Core/B.cpp.obj\"" ],
+      "CommandDescription": "Link [x64]", "StatusDescription": "Core.dll", "bShouldOutputStatusDescription": true,
+      "PrerequisiteActions": [ 0, 1, 2, 3, 4 ],
+      "ProducedItems": [ "D:\\Engine\\Binaries\\Core.dll" ] },
+    { "Id": 6, "Type": "BuildProject", "WorkingDirectory": "D:\\Engine\\Source",
+      "CommandPath": "C:\\WINDOWS\\system32\\cmd.exe", "CommandArguments": "/C \"copy /Y \"a\" \"b\" 1>nul\"",
+      "ResponseFileContents": [], "CommandDescription": "Copy", "StatusDescription": null,
+      "PrerequisiteActions": [ 5 ], "ProducedItems": [ "D:\\Engine\\Binaries\\b" ] }
+  ]
+})json";
+
+static Graph* load(Arena* arena, const char* json) {
+    Graph* graph = push_struct_zero<Graph>(arena);
+    CHECK(graph_init(graph));
+    GraphError error = {};
+    bool ok = graph_load(graph, s(json), &error) && graph_link(graph, &error);
+    if (!ok) printf("  load failed: %s (offset %llu, action %u)\n", error.message,
+                    static_cast<unsigned long long>(error.offset), error.action);
+    CHECK(ok);
+    graph_analyze(graph);
+    return graph;
+}
+
+static void test_graph_load(Arena* arena) {
+    Graph* g = load(arena, kBuild);
+    CHECK(g->actions.count == 7);
+    CHECK(g->env.count == 2);
+    CHECK(same(graph_str(g, g->env[0].name), "UCC_TEST_VAR"));
+    CHECK(same(graph_str(g, g->env[0].value), "value with \"quotes\""));
+
+    const Action& pch = g->actions[0];
+    CHECK(pch.kind == ActionKind::Compile && pch.route == Route::Spawn);
+    CHECK(same(graph_str(g, pch.working_dir), "D:\\Engine\\Source"));
+    CHECK(same(graph_str(g, pch.command_path), "C:\\LLVM\\bin\\clang-cl.exe"));
+    CHECK(same(graph_str(g, pch.command_args), "@\"../Int/Core/PCH.Core.h.obj.rsp\" "));
+    CHECK(same(graph_str(g, pch.description), "Compile [x64]") && same(graph_str(g, pch.status), "PCH.Core.cpp"));
+    CHECK(same(graph_str(g, pch.dependency_list), "D:\\Engine\\Int\\Core\\PCH.Core.h.d"));
+    CHECK(pch.flags == (kActionDeleteOutputsOnError | kActionShowStatus | kActionShowLog));
+    CHECK(pch.outputs.count == 3 && pch.prereqs.count == 0 && pch.dependents.count == 4);
+    // Eight arguments: the two lines that hold two each were split.
+    CHECK(pch.rsp.count == 8);
+    CHECK(same(graph_str(g, g->rsp_args[pch.rsp.first]), "../Int/Core/PCH.Core.cpp"));
+    CHECK(same(graph_str(g, g->rsp_args[pch.rsp.first + 1]), "/I"));
+    CHECK(same(graph_str(g, g->rsp_args[pch.rsp.first + 7]), "/clang:-MF../Int/Core/PCH.Core.h.d"));
+
+    const Action& copy = g->actions[6];
+    CHECK(copy.kind == ActionKind::Other && copy.flags == 0 && copy.status.value == 0);
+    CHECK(same(graph_str(g, copy.command_args), "/C \"copy /Y \"a\" \"b\" 1>nul\""));
+    CHECK(g->actions[5].kind == ActionKind::Link && g->actions[5].prereqs.count == 5);
+
+    // Order: every action after its prerequisites.
+    CHECK(g->order.count == 7);
+    u32 position[7] = {};
+    for (u32 k = 0; k < 7; ++k) position[g->order[k]] = k;
+    for (u32 i = 0; i < 7; ++i) {
+        for (u32 e = g->actions[i].prereqs.first, e_end = e + g->actions[i].prereqs.count; e < e_end; ++e) CHECK(position[g->edges[e]] < position[i]);
+    }
+    // PCH -> translation unit -> link -> copy.
+    CHECK(g->longest_chain == 4);
+    CHECK(g->actions[0].priority == 4000 && g->actions[1].priority == 3000 && g->actions[4].priority == 3000);
+    CHECK(g->actions[5].priority == 2000 && g->actions[6].priority == 1000);
+    graph_destroy(g);
+}
+
+static void test_graph_analysis(Arena* arena) {
+    Graph* g = load(arena, kBuild);
+    CHECK(g->compiles.count == 7);
+    CHECK(g->compile_count == 5 && g->pch_count == 1);
+    CHECK(g->groups.count == 1 + 4);  // the PCH, {A, B}, {C}, {z}
+
+    const Compile* c = g->compiles.data;
+    CHECK(c[0].creates_pch && c[0].pch_users == 3 && c[0].pch_action == 0);
+    CHECK(same(graph_str(g, c[0].source), "d:/engine/int/core/pch.core.cpp"));
+    CHECK(same(graph_str(g, c[1].source), "d:/engine/source/runtime/core/private/a.cpp"));
+    CHECK(c[1].pch_action == 1 && c[2].pch_action == 1 && c[3].pch_action == 1 && c[4].pch_action == 0);
+    CHECK(c[1].group != 0 && c[1].group == c[2].group);
+    CHECK(c[3].group != 0 && c[3].group != c[1].group);
+    CHECK(c[4].group != 0 && c[4].group != c[1].group && c[4].group != c[3].group);
+    CHECK(c[0].group != c[1].group);
+    CHECK(c[5].group == 0 && c[5].source.value == 0 && c[6].group == 0);
+
+    const Group& ab = g->groups[c[1].group];
+    CHECK(ab.count == 2 && ab.first == 2 && ab.last == 3 && ab.pch_action == 1);
+    CHECK(c[1].next_in_group == 3 && c[2].next_in_group == 0);
+    CHECK(same(graph_str(g, ab.label), "Core"));
+    CHECK(same(graph_str(g, g->groups[c[4].group].label), "Zlib"));
+    CHECK(g->groups[c[4].group].pch_action == 0);
+
+    Text text = {};
+    text_init(&text, arena);
+    put_analysis_summary(&text, *g);
+    put_char(&text, '\0');
+    CHECK(strstr(text.chars.data, "7 actions (5 compile, 1 link, 1 other), longest chain 4") != nullptr);
+    CHECK(strstr(text.chars.data, "5 translation units in 4 groups with identical settings (3 alone") != nullptr);
+    CHECK(strstr(text.chars.data, "  2 Core (PCH.Core.h.pch)") != nullptr);
+    CHECK(strstr(text.chars.data, "1 precompiled headers, included by 3 translation units; PCH.Core.h.pch by 3") != nullptr);
+    graph_destroy(g);
+}
+
+// The cl form: /Yu names the header and /Fp the PCH file; outputs follow /sourceDependencies.
+static void test_graph_msvc(Arena* arena) {
+    static const char kMsvc[] = R"json({ "Environment": {}, "Actions": [
+      { "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "C:\\VS\\cl.exe",
+        "CommandArguments": "@x.rsp", "ResponseFileContents": [ "\"../Int/PCH.cpp\"", "/Yc\"PCH.h\"",
+          "/Fp\"../Int/PCH.h.pch\"", "/Fo\"../Int/PCH.h.obj\"", "/sourceDependencies \"../Int/PCH.h.dep.json\"" ],
+        "PrerequisiteActions": [],
+        "ProducedItems": [ "D:\\E\\Int\\PCH.h.obj", "D:\\E\\Int\\PCH.h.dep.json", "D:\\E\\Int\\PCH.h.pch" ] },
+      { "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "C:\\VS\\cl.exe",
+        "CommandArguments": "@a.rsp", "ResponseFileContents": [ "\"A.cpp\"", "/Yu\"PCH.h\"",
+          "/Fp\"../Int/PCH.h.pch\"", "/Fo\"../Int/A.cpp.obj\"", "/sourceDependencies \"../Int/A.cpp.dep.json\"" ],
+        "PrerequisiteActions": [ 0 ],
+        "ProducedItems": [ "D:\\E\\Int\\A.cpp.obj", "D:\\E\\Int\\A.cpp.dep.json" ] },
+      { "Type": "Compile", "WorkingDirectory": "D:\\E\\Source", "CommandPath": "C:\\VS\\cl.exe",
+        "CommandArguments": "@b.rsp", "ResponseFileContents": [ "\"B.cpp\"", "/Yu\"PCH.h\"",
+          "/Fp\"../Int/PCH.h.pch\"", "/Fo\"../Int/B.cpp.obj\"", "/sourceDependencies \"../Int/B.cpp.dep.json\"" ],
+        "PrerequisiteActions": [ 0 ],
+        "ProducedItems": [ "D:\\E\\Int\\B.cpp.obj", "D:\\E\\Int\\B.cpp.dep.json" ] } ] })json";
+    Graph* g = load(arena, kMsvc);
+    CHECK(g->actions.count == 3 && g->actions[2].id == 2);  // ids default to the position
+    CHECK(g->compiles[0].creates_pch && g->compiles[0].pch_users == 2);
+    CHECK(g->compiles[1].pch_action == 1 && g->compiles[2].pch_action == 1);
+    CHECK(g->compiles[1].group == g->compiles[2].group && g->groups[g->compiles[1].group].count == 2);
+    CHECK(g->groups.count == 1 + 2);
+    graph_destroy(g);
+}
+
+static const char* link_error(Arena* arena, const char* json) {
+    Graph* graph = push_struct_zero<Graph>(arena);
+    CHECK(graph_init(graph));
+    GraphError error = {};
+    CHECK(graph_load(graph, s(json), &error));
+    bool ok = graph_link(graph, &error);
+    graph_destroy(graph);
+    return ok ? nullptr : error.message;
+}
+
+static void test_graph_errors(Arena* arena) {
+    const char* unknown = link_error(arena, R"({"Actions":[{"Id":1,"PrerequisiteActions":[7]}]})");
+    CHECK(unknown && strstr(unknown, "prerequisite"));
+    const char* cycle = link_error(arena, R"({"Actions":[{"Id":1,"PrerequisiteActions":[2]},{"Id":2,"PrerequisiteActions":[1]},{"Id":3,"PrerequisiteActions":[]}]})");
+    CHECK(cycle && strstr(cycle, "cycle"));
+    const char* twice = link_error(arena, R"({"Actions":[{"Id":1},{"Id":1}]})");
+    CHECK(twice && strstr(twice, "same Id"));
+    CHECK(link_error(arena, R"({"Actions":[]})") == nullptr);
+    CHECK(link_error(arena, R"({"Environment":{},"Other":[1,2,{"a":[]}],"Actions":[{"Id":5},{"Id":9,"PrerequisiteActions":[5,5]}]})") == nullptr);
+
+    Graph* graph = push_struct_zero<Graph>(arena);
+    CHECK(graph_init(graph));
+    GraphError error = {};
+    CHECK(!graph_load(graph, s("{\"Actions\":[{\"Id\":1,\"Type\":5}]}"), &error));
+    CHECK(error.message != nullptr && error.offset == 27);
+    graph_destroy(graph);
+}
+
+// ---------------------------------------------------------------- the scheduler
+
+// Stands in for running a process: records the order actions start in, fails the ones named.
+struct FakeRun {
+    u32 started[64];
+    u32 count;        // atomic
+    u32 running;      // atomic
+    u32 peak;         // atomic
+    u64 fail_mask;    // bit i: action i exits with code 3
+    u64 no_start_mask;
+};
+
+static SpawnResult fake_run(void* context, Arena* arena, const Graph& graph, u32 action) {
+    FakeRun* fake = static_cast<FakeRun*>(context);
+    fake->started[atomic_add(&fake->count, 1u)] = action;
+    atomic_max(&fake->peak, atomic_add(&fake->running, 1u) + 1);
+    SpawnResult result = {};
+    result.started = !((fake->no_start_mask >> action) & 1);
+    result.exit_code = result.started ? (((fake->fail_mask >> action) & 1) ? 3 : 0) : -1;
+    result.os_error = result.started ? 0 : 2;
+    result.wall_ns = 1000;
+    result.cpu_ns = 500;
+    Str status = graph_str(&graph, graph.actions[action].status);
+    char* text = push_array<char>(arena, status.len + 1);
+    if (status.len) memcpy(text, status.data, status.len);
+    text[status.len] = '\n';
+    result.output = Str{text, status.len + 1};
+    atomic_sub(&fake->running, 1u);
+    return result;
+}
+
+static u32 position_of(const FakeRun& fake, u32 action) {
+    for (u32 i = 0; i < fake.count; ++i) {
+        if (fake.started[i] == action) return i;
+    }
+    return 0xFFFFFFFFu;
+}
+
+static void test_run_order(Arena* arena) {
+    Graph* g = load(arena, kBuild);
+    FakeRun fake = {};
+    RunOptions options = {};
+    options.jobs = 1;
+    options.quiet = true;
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    CHECK(run_graph(g, options, fake_run, &fake, &results, &summary));
+    CHECK(fake.count == 7 && fake.peak == 1);
+    // With one job the order is fully determined: the PCH heads the longest chain, then the
+    // actions the link waits on in file order, then the link and the copy.
+    const u32 expected[7] = {0, 1, 2, 3, 4, 5, 6};
+    for (u32 i = 0; i < 7; ++i) CHECK(fake.started[i] == expected[i]);
+    CHECK(summary.succeeded == 7 && summary.failed == 0 && summary.skipped == 0 && summary.jobs == 1);
+    CHECK(summary.cpu_ns == 7 * 500);
+    for (u32 i = 0; i < 7; ++i) {
+        CHECK(results[i].state == ActionState::Succeeded && results[i].sequence == i + 1 && results[i].wall_ns == 1000);
+    }
+
+    Text text = {};
+    text_init(&text, arena);
+    put_report_json(&text, *g, &results, &summary);
+    put_char(&text, '\0');
+    CHECK(strstr(text.chars.data, "\"succeeded\":7") != nullptr);
+    CHECK(strstr(text.chars.data, "\"source\":\"d:/engine/source/runtime/core/private/a.cpp\"") != nullptr);
+    CHECK(strstr(text.chars.data, "\"label\":\"Core\"") != nullptr && strstr(text.chars.data, "\"actions\":[1,2]") != nullptr);
+    CHECK(strstr(text.chars.data, "\"users\":3") != nullptr && strstr(text.chars.data, "\"state\":\"ok\"") != nullptr);
+    graph_destroy(g);
+}
+
+// The action with the longer chain behind it starts first, whatever its place in the file.
+static void test_run_priority(Arena* arena) {
+    Graph* g = load(arena, R"({"Actions":[
+        {"Id":0,"StatusDescription":"leaf"},
+        {"Id":1,"StatusDescription":"two-after"},
+        {"Id":2,"StatusDescription":"head-of-chain"},
+        {"Id":3,"PrerequisiteActions":[2]},
+        {"Id":4,"PrerequisiteActions":[3]},
+        {"Id":5,"PrerequisiteActions":[4]},
+        {"Id":6,"PrerequisiteActions":[1]},
+        {"Id":7,"PrerequisiteActions":[1]}]})");
+    FakeRun fake = {};
+    RunOptions options = {};
+    options.jobs = 1;
+    options.quiet = true;
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    CHECK(run_graph(g, options, fake_run, &fake, &results, &summary));
+    CHECK(fake.count == 8);
+    CHECK(fake.started[0] == 2);  // chain of four
+    CHECK(fake.started[1] == 3);  // three still to go
+    // Then 1 and 4 both have two actions' worth behind them; 1 has more waiting on it directly.
+    CHECK(fake.started[2] == 1 && fake.started[3] == 4);
+    CHECK(position_of(fake, 0) > position_of(fake, 4));
+    graph_destroy(g);
+}
+
+static void test_run_parallel(Arena* arena) {
+    Graph* g = load(arena, kBuild);
+    FakeRun fake = {};
+    RunOptions options = {};
+    options.jobs = 4;
+    options.quiet = true;
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    CHECK(run_graph(g, options, fake_run, &fake, &results, &summary));
+    CHECK(fake.count == 7 && fake.peak <= 4 && summary.peak_running <= 4 && summary.jobs == 4);
+    for (u32 i = 0; i < 7; ++i) {
+        for (u32 e = g->actions[i].prereqs.first, e_end = e + g->actions[i].prereqs.count; e < e_end; ++e)
+            CHECK(position_of(fake, g->edges[e]) < position_of(fake, i));
+    }
+    graph_destroy(g);
+}
+
+static void test_run_failure(Arena* arena) {
+    // B.cpp fails: the link and the copy are skipped, everything else still runs.
+    Graph* g = load(arena, kBuild);
+    FakeRun fake = {};
+    fake.fail_mask = 1u << 2;
+    RunOptions options = {};
+    options.jobs = 1;
+    options.quiet = true;
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    CHECK(!run_graph(g, options, fake_run, &fake, &results, &summary));
+    CHECK(fake.count == 5);
+    CHECK(summary.succeeded == 4 && summary.failed == 1 && summary.skipped == 2);
+    CHECK(results[2].state == ActionState::Failed && results[2].exit_code == 3);
+    CHECK(results[5].state == ActionState::Skipped && results[6].state == ActionState::Skipped);
+    CHECK(results[5].sequence == 0 && results[3].state == ActionState::Succeeded);
+    graph_destroy(g);
+
+    // With stop_on_error nothing starts after the failure.
+    g = load(arena, kBuild);
+    fake = {};
+    fake.fail_mask = 1u << 1;
+    options.stop_on_error = true;
+    CHECK(!run_graph(g, options, fake_run, &fake, &results, &summary));
+    CHECK(fake.count == 2);
+    CHECK(summary.succeeded == 1 && summary.failed == 1 && summary.skipped == 5);
+    CHECK(results[4].state == ActionState::Skipped);
+    graph_destroy(g);
+
+    // A command that cannot be started is a failure too.
+    g = load(arena, kBuild);
+    fake = {};
+    fake.no_start_mask = 1u << 0;
+    options.stop_on_error = false;
+    options.jobs = 3;
+    CHECK(!run_graph(g, options, fake_run, &fake, &results, &summary));
+    CHECK(summary.succeeded == 1 && summary.failed == 1 && summary.skipped == 5);
+    CHECK(results[0].state == ActionState::Failed && results[0].os_error == 2);
+    CHECK(results[4].state == ActionState::Succeeded);
+    graph_destroy(g);
+}
+
+static void test_run_empty(Arena* arena) {
+    Graph* g = load(arena, R"({"Actions":[]})");
+    FakeRun fake = {};
+    RunOptions options = {};
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    CHECK(run_graph(g, options, fake_run, &fake, &results, &summary));
+    CHECK(fake.count == 0 && results.count == 0 && summary.succeeded == 0);
+    graph_destroy(g);
+}
+
+int main() {
+    Arena arena = {};
+    if (!arena_init(&arena, {.reserve_size = megabytes(256), .name = "exec test"})) return 2;
+    test_json_values(&arena);
+    test_json_arrays(&arena);
+    test_json_errors(&arena);
+    test_args(&arena);
+    test_put_arg(&arena);
+    test_paths(&arena);
+    test_graph_load(&arena);
+    test_graph_analysis(&arena);
+    test_graph_msvc(&arena);
+    test_graph_errors(&arena);
+    test_run_order(&arena);
+    test_run_priority(&arena);
+    test_run_parallel(&arena);
+    test_run_failure(&arena);
+    test_run_empty(&arena);
+    arena_destroy(&arena);
+    if (g_failures) {
+        printf("%d check(s) failed\n", g_failures);
+        return 1;
+    }
+    printf("exec tests passed\n");
+    return 0;
+}

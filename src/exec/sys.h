@@ -1,0 +1,92 @@
+// What the executor needs from the operating system beyond the compile server's layer
+// (server/os.h): whole files, a lock, and child processes whose output is captured.
+//
+// Paths and command lines are UTF-8 here and converted at the call. Windows is the product; the
+// POSIX versions exist so the same executor runs in tests on Linux.
+#pragma once
+
+#include "base/arena.h"
+
+namespace uc::exec {
+
+// ---------------------------------------------------------------- files and environment
+
+// Reads a whole file into `arena`, of any size the arena can hold. A NUL follows the data.
+bool file_read(Arena* arena, Str path, Str* out);
+// Creates or replaces a file.
+bool file_write(Arena* scratch, Str path, Str data);
+// Deletes a file. True if it is gone afterwards, including when it was never there.
+bool file_delete(Arena* scratch, Str path);
+
+// Sets a variable in this process's environment, which the processes it starts inherit.
+bool env_set(Arena* scratch, Str name, Str value);
+// A directory for short-lived files, without a trailing slash.
+Str temp_dir(Arena* arena);
+
+// The program's arguments as UTF-8, without the program name. On Windows they come from the
+// wide command line, because `argv` has already been converted to the ANSI code page.
+Slice<Str> program_args(Arena* arena, int argc, char** argv);
+
+// How many actions to run at once when not told: one per physical core, as UBT does.
+u32 default_job_count();
+
+// ---------------------------------------------------------------- locking
+
+// A mutex and a condition variable. All-zero is not usable: call the init function first. They
+// are never destroyed; the executor's live as long as the process.
+struct Lock {
+    u64 storage[8];
+};
+struct Cond {
+    u64 storage[8];
+};
+UC_ASSERT_PLAIN_DATA(Lock);
+UC_ASSERT_PLAIN_DATA(Cond);
+
+void lock_init(Lock* lock);
+void lock_acquire(Lock* lock);
+void lock_release(Lock* lock);
+void cond_init(Cond* cond);
+// Releases `lock`, waits to be woken, and takes the lock again. May wake for no reason.
+void cond_wait(Cond* cond, Lock* lock);
+void cond_wake_all(Cond* cond);
+
+// ---------------------------------------------------------------- child processes
+
+// Shared by every spawn. All-zero before spawner_init.
+struct Spawner {
+    void* job;  // Windows: a job that kills every child if this process dies
+    void* nul;  // Windows: an inheritable handle to NUL, the children's stdin
+    int null_fd;  // POSIX: /dev/null
+};
+UC_ASSERT_PLAIN_DATA(Spawner);
+
+bool spawner_init(Spawner* spawner);
+
+struct SpawnDesc {
+    Str command_path;  // the executable, as a full path
+    Str arguments;     // a command line without the program name, quoted the Windows way
+    Str working_dir;   // empty: this process's
+    // False: stdout and stderr are captured, merged in the order written, and stdin is empty.
+    // True: the child shares this process's stdin, stdout and stderr, and nothing is captured.
+    bool inherit_stdio;
+    bool below_normal_priority;
+};
+
+struct SpawnResult {
+    bool started;
+    i32 exit_code;  // -1 unless the process ran to an exit
+    u32 os_error;   // why it could not be started
+    u64 wall_ns;
+    u64 cpu_ns;     // user and kernel time of the process itself; 0 if unknown
+    Str output;     // in the arena passed to spawn_and_wait
+};
+UC_ASSERT_PLAIN_DATA(SpawnDesc);
+UC_ASSERT_PLAIN_DATA(SpawnResult);
+
+// Starts a process and waits for it to exit. Safe to call from many threads at once, each with
+// its own arena. Captured output is complete once the process itself has exited: a process it
+// left running that still holds the pipe does not keep the call waiting.
+SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc);
+
+}  // namespace uc::exec

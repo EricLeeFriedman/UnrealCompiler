@@ -1,0 +1,227 @@
+// POSIX side of exec/sys.h. Linux is where CI runs the executor's tests; it is not a product
+// target.
+#ifndef _WIN32
+
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE  // pipe2, posix_spawn_file_actions_addchdir_np, wait4
+#endif
+
+#include "base/heap_guard.h"
+#include "exec/cmdline.h"
+#include "exec/sys.h"
+#include "server/os.h"
+
+#include <cerrno>
+#include <cstdlib>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <spawn.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
+
+namespace uc::exec {
+
+// ---------------------------------------------------------------- files and environment
+
+bool file_read(Arena* arena, Str path, Str* out) {
+    Temp temp = temp_begin(arena);
+    int fd = open(push_str(arena, path).data, O_RDONLY | O_CLOEXEC);
+    temp_end(temp);
+    if (fd < 0) return false;
+    struct stat info = {};
+    if (fstat(fd, &info) != 0 || info.st_size < 0) {
+        close(fd);
+        return false;
+    }
+    u64 want = static_cast<u64>(info.st_size);
+    char* data = push_array<char>(arena, want + 1);
+    u64 got = 0;
+    while (got < want) {
+        ssize_t n = read(fd, data + got, want - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        got += static_cast<u64>(n);
+    }
+    close(fd);
+    data[got] = '\0';
+    *out = Str{data, got};
+    return got == want;
+}
+
+bool file_write(Arena* scratch, Str path, Str data) {
+    Temp temp = temp_begin(scratch);
+    int fd = open(push_str(scratch, path).data, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    temp_end(temp);
+    if (fd < 0) return false;
+    u64 done = 0;
+    while (done < data.len) {
+        ssize_t n = write(fd, data.data + done, data.len - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        done += static_cast<u64>(n);
+    }
+    close(fd);
+    return done == data.len;
+}
+
+bool file_delete(Arena* scratch, Str path) {
+    Temp temp = temp_begin(scratch);
+    bool gone = unlink(push_str(scratch, path).data) == 0 || errno == ENOENT;
+    temp_end(temp);
+    return gone;
+}
+
+bool env_set(Arena* scratch, Str name, Str value) {
+    Temp temp = temp_begin(scratch);
+    heap_allow_begin("setenv copies the variable; startup only");
+    bool ok = setenv(push_str(scratch, name).data, push_str(scratch, value).data, 1) == 0;
+    heap_allow_end();
+    temp_end(temp);
+    return ok;
+}
+
+Str temp_dir(Arena* arena) {
+    const char* dir = getenv("TMPDIR");
+    Str text = str_from_cstr(dir && dir[0] ? dir : "/tmp");
+    while (text.len > 1 && text.data[text.len - 1] == '/') --text.len;
+    return push_str(arena, text);
+}
+
+Slice<Str> program_args(Arena* arena, int argc, char** argv) {
+    u64 count = argc > 1 ? static_cast<u64>(argc - 1) : 0;
+    Str* args = push_array<Str>(arena, count ? count : 1);
+    for (u64 i = 0; i < count; ++i) args[i] = str_from_cstr(argv[i + 1]);
+    return Slice<Str>{args, count};
+}
+
+u32 default_job_count() { return ucc::os_cpu_count(); }
+
+// ---------------------------------------------------------------- locking
+
+static_assert(sizeof(pthread_mutex_t) <= sizeof(Lock) && sizeof(pthread_cond_t) <= sizeof(Cond));
+static pthread_mutex_t* native(Lock* lock) { return reinterpret_cast<pthread_mutex_t*>(lock->storage); }
+static pthread_cond_t* native(Cond* cond) { return reinterpret_cast<pthread_cond_t*>(cond->storage); }
+
+void lock_init(Lock* lock) { pthread_mutex_init(native(lock), nullptr); }
+void lock_acquire(Lock* lock) { pthread_mutex_lock(native(lock)); }
+void lock_release(Lock* lock) { pthread_mutex_unlock(native(lock)); }
+void cond_init(Cond* cond) { pthread_cond_init(native(cond), nullptr); }
+void cond_wait(Cond* cond, Lock* lock) { pthread_cond_wait(native(cond), native(lock)); }
+void cond_wake_all(Cond* cond) { pthread_cond_broadcast(native(cond)); }
+
+// ---------------------------------------------------------------- child processes
+
+bool spawner_init(Spawner* spawner) {
+    spawner->null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+    return spawner->null_fd >= 0;
+}
+
+static u64 timeval_ns(const timeval& t) {
+    return static_cast<u64>(t.tv_sec) * 1000000000ull + static_cast<u64>(t.tv_usec) * 1000ull;
+}
+
+SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc) {
+    SpawnResult result = {};
+    result.exit_code = -1;
+    Temp temp = temp_begin(arena);
+
+    // argv: the program, then the command line split by the rules it was quoted with.
+    u32 argc = 1;
+    {
+        Temp count_temp = temp_begin(arena);
+        ArgCursor cursor = args_begin(desc.arguments);
+        Str arg = {};
+        while (args_next(&cursor, arena, &arg)) ++argc;
+        temp_end(count_temp);
+    }
+    char** argv = push_array<char*>(arena, u64{argc} + 1);
+    argv[0] = const_cast<char*>(push_str(arena, desc.command_path).data);
+    {
+        ArgCursor cursor = args_begin(desc.arguments);
+        Str arg = {};
+        for (u32 i = 1; args_next(&cursor, arena, &arg); ++i) argv[i] = const_cast<char*>(arg.data);
+    }
+    argv[argc] = nullptr;
+    const char* cwd = desc.working_dir.len ? push_str(arena, desc.working_dir).data : nullptr;
+
+    int fds[2] = {-1, -1};
+    if (!desc.inherit_stdio && pipe2(fds, O_CLOEXEC) != 0) {
+        result.os_error = static_cast<u32>(errno);
+        temp_end(temp);
+        return result;
+    }
+
+    u64 started = ucc::os_now_ns();
+    pid_t pid = 0;
+    heap_allow_begin("posix_spawn file actions allocate in glibc");
+    posix_spawn_file_actions_t actions;  // plain-data-ok: initialised by the call on the next line
+    posix_spawn_file_actions_init(&actions);
+    if (!desc.inherit_stdio) {
+        posix_spawn_file_actions_adddup2(&actions, spawner->null_fd, 0);
+        posix_spawn_file_actions_adddup2(&actions, fds[1], 1);
+        posix_spawn_file_actions_adddup2(&actions, fds[1], 2);
+    }
+    if (cwd) posix_spawn_file_actions_addchdir_np(&actions, cwd);
+    int rc = posix_spawn(&pid, argv[0], &actions, nullptr, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    heap_allow_end();
+    if (fds[1] >= 0) close(fds[1]);
+    temp_end(temp);
+    if (rc != 0) {
+        if (fds[0] >= 0) close(fds[0]);
+        result.os_error = static_cast<u32>(rc);
+        return result;
+    }
+    result.started = true;
+
+    int status = 0;
+    rusage usage = {};
+    bool reaped = false;
+    if (fds[0] >= 0) {
+        char* text = static_cast<char*>(arena_push(arena, 0, 1));
+        u64 len = 0;
+        const u64 kChunk = 64 * 1024;
+        for (;;) {
+            // Wake now and then to see whether the process has gone while something it started
+            // still holds the pipe open.
+            pollfd waiting = {fds[0], POLLIN, 0};
+            int ready = poll(&waiting, 1, reaped ? 0 : 100);
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready == 0) {
+                if (reaped) break;  // exited, and the pipe has run dry
+                pid_t done = wait4(pid, &status, WNOHANG, &usage);
+                reaped = done == pid;
+                continue;
+            }
+            u64 before = arena_pos(arena);
+            char* chunk = push_array<char>(arena, kChunk);
+            ssize_t n = read(fds[0], chunk, kChunk);
+            if (n < 0 && errno == EINTR) n = -2;
+            // Keep exactly what was read, so the next chunk starts where this one's data ends.
+            arena_reset_to(arena, before + (n > 0 ? static_cast<u64>(n) : 0));
+            if (n == -2) continue;
+            if (n <= 0) break;
+            len += static_cast<u64>(n);
+        }
+        close(fds[0]);
+        result.output = Str{text, len};
+    }
+    if (!reaped) {
+        while (wait4(pid, &status, 0, &usage) < 0 && errno == EINTR) {}
+    }
+    // desc.below_normal_priority is not applied here: the product is Windows.
+    result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    result.wall_ns = ucc::os_now_ns() - started;
+    result.cpu_ns = timeval_ns(usage.ru_utime) + timeval_ns(usage.ru_stime);
+    return result;
+}
+
+}  // namespace uc::exec
+
+#endif  // !_WIN32

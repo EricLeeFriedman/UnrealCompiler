@@ -5,6 +5,8 @@ add_library(uc_exec_core STATIC
   cmdline.h
   graph.cpp
   graph.h
+  history.cpp
+  history.h
   json.cpp
   json.h
   report.cpp

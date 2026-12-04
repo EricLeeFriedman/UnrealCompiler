@@ -4,6 +4,7 @@
 #include "base/atomic.h"
 #include "exec/cmdline.h"
 #include "exec/graph.h"
+#include "exec/history.h"
 #include "exec/json.h"
 #include "exec/report.h"
 #include "exec/run.h"
@@ -547,6 +548,87 @@ static void test_run_empty(Arena* arena) {
     graph_destroy(g);
 }
 
+// ---------------------------------------------------------------- history
+
+static void put_history_line(Text* text, u64 key, u32 ms) {
+    char line[64];
+    int n = snprintf(line, sizeof(line), "%016llx %u\n", static_cast<unsigned long long>(key), ms);
+    put(text, Str{line, static_cast<u64>(n)});
+}
+
+static void test_history(Arena* arena) {
+    Graph* g = load(arena, kBuild);
+    CHECK(g->timed_count == 0 && g->critical_path_ms == 4000 && g->total_cost_ms == 7000);
+    for (u32 i = 0; i < 7; ++i) {
+        CHECK(history_key(*g, i) != ~0ull);
+        for (u32 j = 0; j < i; ++j) CHECK(history_key(*g, i) != history_key(*g, j));
+    }
+
+    // Times for A.cpp, z.c and the link; B.cpp shares A's group, C.cpp is alone in its own.
+    Text old = {};
+    text_init(&old, arena);
+    put(&old, "ucc-build history 1\n");
+    put_history_line(&old, history_key(*g, 1), 4000);
+    put(&old, "not an entry\n0123456789abcdef x\n\n");
+    put_history_line(&old, history_key(*g, 4), 9000);
+    put_history_line(&old, 0x1234, 77);  // an action that is not part of this build
+    put(&old, "\r\n");
+    put_history_line(&old, history_key(*g, 5), 2000);
+    history_apply(g, text_str(&old));
+
+    const Action* a = g->actions.data;
+    CHECK(g->timed_count == 3 && g->estimated_count == 1);
+    CHECK(a[0].cost_ms == 1000 && a[1].cost_ms == 4000 && a[2].cost_ms == 4000 && a[3].cost_ms == 1000);
+    CHECK(a[4].cost_ms == 9000 && a[5].cost_ms == 2000 && a[6].cost_ms == 1000);
+    CHECK(a[6].priority == 1000 && a[5].priority == 3000 && a[1].priority == 7000 && a[2].priority == 7000);
+    CHECK(a[3].priority == 4000 && a[4].priority == 12000 && a[0].priority == 8000);
+    CHECK(g->critical_path_ms == 12000 && g->total_cost_ms == 22000 && g->longest_chain == 4);
+
+    Text summary_text = {};
+    text_init(&summary_text, arena);
+    put_timing_summary(&summary_text, *g);
+    put_char(&summary_text, '\0');
+    CHECK(strstr(summary_text.chars.data, "for 3 actions, 1 more estimated from their group; 22.000 s of work, "
+                                          "critical path 12.000 s") != nullptr);
+
+    // The slow file with nothing before it now starts ahead of the PCH.
+    FakeRun fake = {};
+    RunOptions options = {};
+    options.jobs = 1;
+    options.quiet = true;
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    CHECK(run_graph(g, options, fake_run, &fake, &results, &summary));
+    const u32 expected[7] = {4, 0, 1, 2, 3, 5, 6};
+    for (u32 i = 0; i < 7; ++i) CHECK(fake.started[i] == expected[i]);
+
+    // Every action ran, so every one gets a new time; the entry of the absent action is kept.
+    results[3].state = ActionState::Failed;
+    Text fresh = {};
+    text_init(&fresh, arena);
+    put_history(&fresh, g, results, text_str(&old));
+    put_char(&fresh, '\0');
+    CHECK(strncmp(fresh.chars.data, "ucc-build history 1\n", 20) == 0);
+    CHECK(strstr(fresh.chars.data, "0000000000001234 77\n") != nullptr);
+    CHECK(strstr(fresh.chars.data, "not an entry") == nullptr);
+    u32 lines = 0;
+    for (u32 i = 0; i < fresh.chars.count; ++i) lines += fresh.chars[i] == '\n';
+    CHECK(lines == 1 + 6 + 1);
+    graph_destroy(g);
+
+    Graph* again = load(arena, kBuild);
+    history_apply(again, Str{fresh.chars.data, fresh.chars.count - 1});
+    CHECK(again->timed_count == 6 && again->estimated_count == 0);
+    CHECK(again->actions[1].cost_ms == 1 && again->actions[3].cost_ms == 1000);
+    graph_destroy(again);
+
+    // An empty history changes nothing.
+    Graph* plain = load(arena, kBuild);
+    history_apply(plain, Str{});
+    CHECK(plain->timed_count == 0 && plain->critical_path_ms == 4000);
+    graph_destroy(plain);
+}
+
 int main() {
     Arena arena = {};
     if (!arena_init(&arena, {.reserve_size = megabytes(256), .name = "exec test"})) return 2;
@@ -565,6 +647,7 @@ int main() {
     test_run_parallel(&arena);
     test_run_failure(&arena);
     test_run_empty(&arena);
+    test_history(&arena);
     arena_destroy(&arena);
     if (g_failures) {
         printf("%d check(s) failed\n", g_failures);

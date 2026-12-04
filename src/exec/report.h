@@ -11,6 +11,9 @@ namespace uc::exec {
 // A short description of the analysed graph: action counts, settings groups, PCHs.
 void put_analysis_summary(Text* text, const Graph& graph);
 
+// One line on what the history file says the build will cost; nothing if no action has a time.
+void put_timing_summary(Text* text, const Graph& graph);
+
 // One line on how a run went.
 void put_run_summary(Text* text, const RunSummary& summary);
 

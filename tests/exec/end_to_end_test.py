@@ -4,7 +4,7 @@
 Writes action files in the format of UBT's -WriteOutdatedActions, whose tools are small Python
 scripts, and runs the real ucc-build on them. Covers: order by dependency, captured output,
 working directory, quoting, UBT's environment block, failures (outputs deleted, dependents
-skipped, exit code), --stop-on-error, the JSON report, and the `ubt` mode with a stand-in for
+skipped, exit code), --stop-on-error, the JSON report, --history, and the `ubt` mode with a stand-in for
 UnrealBuildTool.
 
 Works on Windows and Linux. Run through ctest, or directly:
@@ -245,6 +245,38 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(run["jobs"], 4)
         # Four half-second sleeps one after another would take two seconds.
         self.assertLess(run["wall_ms"], 1900)
+
+    def test_history_reorders_the_next_run(self):
+        b = Build(self.root)
+        quick = b.add(["quiet"], outputs=[self.root / "quick.txt"], status="quick")
+        slow = b.add(["sleep", "0.6", self.root / "slow.txt"], outputs=[self.root / "slow.txt"], status="slow")
+        actions = b.write()
+        history = self.root / "history.txt"
+        report = self.root / "report.json"
+
+        def sequences():
+            listed = json.loads(report.read_text(encoding="utf-8"))["action_list"]
+            return {a["id"]: a for a in listed}
+
+        # First run: nothing is known, so the actions start in file order.
+        result = ucc_build("run", actions, "--jobs", "1", "--history", history, "--report", report)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("times from earlier runs", result.stdout)
+        self.assertEqual(sequences()[quick]["sequence"], 1)
+        lines = history.read_text().splitlines()
+        self.assertEqual(lines[0], "ucc-build history 1")
+        self.assertEqual(len(lines), 3)
+        times = sorted(int(line.split()[1]) for line in lines[1:])
+        self.assertGreaterEqual(times[1], 500)
+
+        # Second run: the slow action is known to be the longer one and goes first.
+        result = ucc_build("run", actions, "--jobs", "1", "--history", history, "--report", report)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("times from earlier runs for 2 actions", result.stdout)
+        by_id = sequences()
+        self.assertEqual(by_id[slow]["sequence"], 1)
+        self.assertGreaterEqual(by_id[slow]["cost_ms"], 500)
+        self.assertEqual(len(history.read_text().splitlines()), 3)
 
     def test_large_output_is_complete(self):
         b = Build(self.root)

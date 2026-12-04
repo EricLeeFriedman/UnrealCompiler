@@ -34,7 +34,7 @@ lists, runs the actions and exits with 0 if all succeeded, 1 if an action failed
 or load error, or UBT's own exit code if planning failed.
 
 Options: `--jobs <n>` (default one per physical core), `--stop-on-error`, `--report <file>`,
-`--quiet`, and for `ubt` `--keep-actions` and `--actions <file>`.
+`--history <file>`, `--quiet`, and for `ubt` `--keep-actions` and `--actions <file>`.
 
 ## What it works out
 
@@ -71,13 +71,33 @@ that depends on it is skipped while unrelated work carries on (or stops, with
 `ucc-build` dies.
 
 A cut of the real build, the Core PCH and 48 Core translation units, runs through it in 16.7 s
-on 14 job slots.
+on 14 job slots the first time and 10.4 s once the files are in the disk cache.
+
+## Timings between builds
+
+With `--history <file>`, a run ends by writing how long each action that succeeded took, and the
+next run starts by reading it. An action's cost is then its measured time instead of a flat one
+second, so priority follows the real critical path, and the build's cost is known before it
+starts:
+
+```
+ucc-build: times from earlier runs for 49 actions, 0 more estimated from their group; 77.941 s of work, critical path 10.414 s
+```
+
+"Work" is what one job would take. The critical path is the costliest chain of actions that
+must run one after another, which no number of jobs can beat. For the Core cut that is the PCH
+(6.6 s) and then the slowest file, and the run above finished in exactly that time.
+
+A translation unit with no measurement, such as a new file, takes the average of the measured
+members of its settings group. Entries for actions that did not run this time are kept. The file
+is text: a header, then a key and milliseconds per line. The key is a hash of the action's first
+output path, so it names the same action in every later export.
 
 ## Limits
 
 - Everything is spawned; nothing goes to our frontend or the compile server yet.
-- Costs are a fixed one second per action, so priority is chain length for now. Timings from
-  earlier runs are not fed back.
+- Without `--history`, costs are a fixed one second per action and priority is chain length.
+  The history keeps the last time seen, not an average, and never drops old entries.
 - The job count is fixed. There is no throttling on memory, and UBT's action weights are not
   used (they are all 1 in the export).
 - ISPC and resource compiles count as compiles in the totals. They form their own groups.
@@ -90,7 +110,7 @@ on 14 job slots.
 ## Code
 
 `src/exec/`: `json` (a pull reader that walks the file without building a tree), `graph`
-(loading, linking and analysis), `run` (the scheduler), `sys_*` (processes, files, locks),
-`report` and `main`. Tests are in `tests/exec/`: unit tests with a stand-in for process
+(loading, linking and analysis), `history` (times between builds), `run` (the scheduler),
+`sys_*` (processes, files, locks), `report` and `main`. Tests are in `tests/exec/`: unit tests with a stand-in for process
 spawning, and an end-to-end test that drives `ucc-build` with small scripts as the tools and a
 fake UBT.

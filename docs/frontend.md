@@ -1258,11 +1258,21 @@ kind are in clang's headers) is a value of LLVM's vector type: passed and return
 kept in a slot like a number, a member of a class at the layout's offset. The arithmetic and
 bitwise operators work element by element, a cast between two vectors of one size is the
 same bits, `v[i]` is the element in memory, and a list fills the elements. Loads and stores
-of a vector claim no alignment, since a member of a packed class may be anywhere. What the
-headers build on top with the compiler's own functions (`__builtin_ia32_...`,
-`__builtin_shufflevector`) is not generated yet. In a mangled name a vector is the union or
+of a vector claim no alignment, since a member of a packed class may be anywhere. In a mangled name a vector is the union or
 struct the Microsoft headers have for it (`T__m128@@`, `U__m128d@@`, `T__m128i@@`, and so
 for 256 and 512 bits), any other `__clang::__vector<element, count>`.
+
+The compiler's own functions (`builtin_expr`, `vector_builtin`). Semantic analysis gives a
+call of one its type and names no function for it; the generator writes what the function
+means. `__builtin_expect` is its first argument, `__builtin_is_constant_evaluated` is false,
+`__builtin_unreachable` and `__builtin_trap` end the block, and the bit counts and rotations
+are LLVM's intrinsics (`llvm.ctpop`, `llvm.ctlz`, `llvm.cttz`, `llvm.fshl`, `llvm.fshr`). Of
+those the vector headers are written with: `__builtin_ia32_shufps` and `shufpd` (128 and 256
+bits) are a `shufflevector` whose places are worked out from the immediate,
+`__builtin_shufflevector` one whose places are its arguments (-1 is any element), the square
+roots are `llvm.sqrt`, and the comparisons (`cmpltps` and the rest) are an `fcmp` widened to
+elements of all ones or zero. Rounding, `__builtin_convertvector` and the stores that go
+around the cache are not generated yet.
 
 An operator the program overloads is a call of the function semantic analysis chose for it
 (`operator_call`): the operands are the arguments, and for a member the first is the object it
@@ -1273,7 +1283,7 @@ with an operand of class or enum type, since semantic analysis does not look for
 overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
-bit-fields, the compiler's own functions (which the vector headers use), `new` and `delete`,
+bit-fields, the rest of the compiler's own functions, `new` and `delete`,
 wide string literals, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
@@ -1296,16 +1306,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 21 |
-| Functions generated in them, all computing what clang's do | 275 |
-| Signatures the same as in clang's IR | 275 |
+| Cases | 23 |
+| Functions generated in them, all computing what clang's do | 294 |
+| Signatures the same as in clang's IR | 294 |
 
-On the 72 quick-benchmark compiles, 128,683 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 128,295 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 92,991 are generated: 72%. LLVM accepts all 72 modules
+each compile that uses them). 97,415 are generated: 76%. LLVM accepts all 72 modules
 (`clang -c` on each). What stops the rest, most often first: a call or an operator semantic
-analysis did not resolve (the compiler's own functions most of all), a constant it could not
+analysis did not resolve, a constant it could not
 evaluate, a call through something that is not a function's name. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
 that was generated. Writing all 72 modules takes 6.4 s after parsing.

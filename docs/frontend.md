@@ -18,7 +18,7 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: the bodies of template instances | done for the functions calls and operators resolve to | clang's dump of the bodies it instantiated |
 | Semantic analysis: constructors | done for the variables a function declares and the objects `T(a)` and `new T(a)` make | the constructor clang's dump names for each |
 | Semantic analysis: conversions, destructors, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
-| Code generation: LLVM IR | begun: functions of numbers, pointers and plain classes, member functions | running each module against clang's own compile of the same source |
+| Code generation: LLVM IR | begun: functions of numbers, pointers and plain classes, member functions, constructors, overloaded operators | running each module against clang's own compile of the same source |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
 extensions and compatibility (`/std:c++20`, `-fms-compatibility-version=19.50`).
@@ -1125,9 +1125,10 @@ object files can call is always generated; one they cannot (`static` or `inline`
 something generated calls it, as clang does, which is what keeps the thousands of inline
 functions in the compiler's own headers out of every module.
 
-Objects of plain classes: a class with no constructor, destructor, assignment operator or
-virtual function of its own, no member with an initializer, a reference or a bit-field, and
-bases and members that are plain too (`plain_class`). Such an object is so many bytes to
+Objects of plain classes: a class whose bytes are all there is to an object of it. It has no
+destructor, copy or move constructor or copy assignment of its own (one that is `= default`
+is none), nothing virtual, no member that is a reference or a bit-field, and bases and
+members that are plain too (`plain_class`). It may have other constructors. Such an object is so many bytes to
 LLVM, `[size x i8]` with the layout's alignment, and a field is addressed by the offset the
 record layout gives it, through unnamed members and bases. They can be locals, with `{}`,
 `{a, b}` or another object as the initializer, be copied by assignment (`memcpy`), and be
@@ -1149,6 +1150,17 @@ slots are put at the function's start once its body is done. A reference paramet
 value that is not an object gets a temporary too. Lists of initializers fill nested objects
 and arrays.
 
+Constructors. Where an object is made (a variable, a temporary `T(a)`, a member, an argument
+or a returned value of class type), `construct_into` asks semantic analysis which constructor
+what is written means (`body_constructor`) and does that: a constructor of the class's own is
+called with the arguments written, and returns the object's address as the Microsoft
+convention has it; where the class has none (`T x;`, `T x{}`), the members' own initializers
+are stored, after zeros if parentheses or braces are written; a copy is the bytes; and where
+no constructor is called (an aggregate's braces, a value that is the object) the list fills
+the members, those it does not reach getting their own initializers. A constructor's
+definition makes each base and then each member in the order they are declared, from its
+initializer in the constructor's list if it has one, and then runs the body.
+
 An operator the program overloads is a call of the function semantic analysis chose for it
 (`operator_call`): the operands are the arguments, and for a member the first is the object it
 is called on. That covers the binary, unary, assignment, increment and subscript operators
@@ -1157,8 +1169,9 @@ operator decided by another operator's function (`a != b` through `operator==`),
 with an operand of class or enum type, since semantic analysis does not look for an
 overloaded comma.
 
-**Not yet.** Classes that are not plain (constructors, destructors, and so objects of most of
-Unreal's classes), virtual calls, templates' instances, wide string literals, range-based
+**Not yet.** Classes that are not plain (destructors and copy constructors of their own, and
+so objects of many of Unreal's classes), virtual calls, templates' instances, wide string
+literals, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
@@ -1180,16 +1193,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 14 |
-| Functions generated in them, all computing what clang's do | 127 |
-| Signatures the same as in clang's IR | 127 |
+| Cases | 15 |
+| Functions generated in them, all computing what clang's do | 146 |
+| Signatures the same as in clang's IR | 146 |
 
-On the 72 quick-benchmark compiles, 94,336 functions of namespaces and of classes that are
+On the 72 quick-benchmark compiles, 95,662 functions of namespaces and of classes that are
 not templates should be defined (most of them the same header functions counted once for
-each compile that calls them), and 19,387 are generated: 21%. LLVM accepts all 72 modules
+each compile that calls them), and 23,045 are generated: 24%. LLVM accepts all 72 modules
 (`clang -c` on each). What stops the rest, most often first: a parameter or a result of a
 class that is not plain, a mangled name not written yet (functions of vector types), a call
 of a virtual function, a call of a function in a template's instance. (A friend defined
 inside a class template is not counted: each specialization of the template makes its own.)
 The functions of templates' instances, which are much of Unreal's code, are not counted
-yet. Writing all 72 modules takes 3.2 s after parsing.
+yet. Writing all 72 modules takes 4.1 s after parsing.

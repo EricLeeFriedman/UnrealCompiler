@@ -1989,6 +1989,30 @@ int run() {
     return *one + two->a * 10 + two->b * 100 + (int)(*three >> 30) + pool.used * 1000 + list.count + four->a + five->b + list.items[1].a + *six + (int)((char*)six - pool.bytes) * 7 + *seven;
 }
 
+==== base_named_with_template_arguments
+struct Rel { int a; int b; explicit Rel(int i) : a(i), b(i * 2) {} };
+template <class A> struct Bits { int n; A alloc; };
+template <class A> class BitIt : public Rel { public:
+  explicit BitIt(const Bits<A>& arr) : Rel(0), array(arr), mask(~0U), cur(0) { if (array.n) cur = 1; }
+  explicit BitIt(const Bits<A>& arr, int start) : Rel(start), array(arr), mask(~0U), cur(start) {}
+  const Bits<A>& array; unsigned mask; int cur; };
+struct Al { typedef int BitAlloc; };
+template <class T, class Allocator> class Sparse { public:
+  Bits<typename Allocator::BitAlloc> flags; T data;
+  template <bool bConst> class TBase { public:
+    typedef BitIt<typename Allocator::BitAlloc> BitArrayItType;
+    explicit TBase(Sparse& a, const BitArrayItType& it) : arr(a), bit(it) {}
+    Sparse& arr; BitArrayItType bit; };
+  class TIterator : public TBase<false> { public:
+    TIterator(Sparse& a) : TBase<false>(a, BitIt<typename Allocator::BitAlloc>(a.flags)) {}
+    TIterator(Sparse& a, const typename TBase<false>::BitArrayItType& it) : TBase<false>(a, it) {} };
+};
+template <class T> struct Holder { T held; int tag; Holder(T x, int t) : held(x), tag(t) {} };
+struct Both : Holder<int>, Rel { Both(int x) : Holder<int>(x, 7), Rel(x + 1) {} };
+template <class T> struct Wrapped : public Holder<T> { Wrapped(T x) : Holder<T>(x, 9) {} };
+int run() { Sparse<int, Al> s; s.flags.n = 3; s.data = 4; Sparse<int, Al>::TIterator it(s); Sparse<int, Al>::TIterator second(s, it.bit); Both b(5); Wrapped<long long> w(40);
+    return it.bit.cur + it.arr.data + second.bit.cur * 10 + b.held * 100 + b.tag * 1000 + b.b + (int)w.held + w.tag; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

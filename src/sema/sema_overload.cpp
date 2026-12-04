@@ -1065,6 +1065,10 @@ void add_member_candidates(Set* set, u32 name, const Expr* object, const Expr* a
 // -1 if candidate `a` is better than `b`, 1 if `b` is, 0 if neither. Both are viable, with as
 // many conversions.
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
+    // One function, as written and with its operands swapped ("a == b" by a base's member
+    // operator==, where each operand becomes the base once as the object and once as the
+    // argument): the operator as written.
+    if (a.decl != 0 && a.decl == b.decl && a.inst == b.inst && a.reversed != b.reversed && a.implicit == b.implicit) return a.reversed ? 1 : -1;
     bool a_better = false;
     bool b_better = false;
     u32 n = min_of(a.conv_count, b.conv_count);

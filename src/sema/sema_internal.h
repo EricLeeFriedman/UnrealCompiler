@@ -270,6 +270,12 @@ void body_begin_variable(Sema* s, Typer* t, u32 variable);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+// The type of the variable `decl` declared with auto ("auto x = init;", "const auto& x = init;"),
+// a reference type for a reference; 0 if it is not one of the forms followed.
+QualType body_auto_type(Typer* t, u32 decl);
+// The operator-> of an object of class type `cls` ("p->m" calls it for the pointer), with its
+// instance in *inst; 0 if the class has none or which one is not certain.
+u32 body_arrow_function(Sema* s, QualType cls, u32* inst);
 // Lambdas. How the lambda at Node `lambda` captures the variable named `name`, by its capture
 // list: 0 not at all, 1 by copy, 2 by reference. What calling it returns, worked out with `t`
 // the typer where it is written; 0 if that is not known. Whether `decl` is a variable a

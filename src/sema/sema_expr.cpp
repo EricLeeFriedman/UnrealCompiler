@@ -3746,6 +3746,36 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
 
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
 
+QualType body_auto_type(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    Expr e = auto_variable(t, decl, 0);
+    if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+    Tok op = Tok::None;
+    if (!simple_declarator(s, decl, &op)) return 0;
+    if (op == Tok::Amp) return type_reference(s, e.type, false);
+    if (op == Tok::AmpAmp) {
+        // "auto&& x = init;" refers to an lvalue as "auto&" does, and to anything else as an rvalue.
+        u32 init = s->p->decls.data[decl].init;
+        const Node in = s->p->nodes.data[init];
+        if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first;
+        return type_reference(s, e.type, type_expr(t, init, 0).category != kLvalue);
+    }
+    return e.type;
+}
+
+u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
+    const Type c = canonical_type(s, cls);
+    if (c.kind != TypeKind::Record) return 0;
+    u32 found = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, inst, &why, 0) != Found::Yes) return 0;
+    bool certain = false;
+    u32 fn = pick_function(s, found, *inst, 0, qt_quals(canonical(s, cls)), &certain);
+    if (fn == 0 || !certain) return 0;
+    want_body(s, fn, *inst);
+    return fn;
+}
+
 u32 body_call_why(Typer* t, u32 node) {
     if (type_expr(t, node, 0).type == 0) return kWhyArgument;
     const u64* chosen = t->s->callees.find(node_key(t, node));

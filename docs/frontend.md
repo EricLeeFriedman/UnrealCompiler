@@ -1321,6 +1321,22 @@ variable whose first value is known while compiling, which is a number or a poin
 constant initializer or none, or an object or an array of plain bytes with none. One made
 the first time through (the guarded kind) is not generated yet.
 
+"x->m" where x is an object goes through its class's `operator->` (`arrow_object`), and
+through the `operator->` of what that returns if it is an object again, down to a pointer.
+Semantic analysis says which function (`body_arrow_function`); the object must be one with an
+address, not a temporary. Before this, such an expression was only generated when the class
+also had a conversion function to the same pointer, which is what `TObjectPtr` has and a
+handle class with only `operator->` does not.
+
+A local variable declared with `auto` has the type its initializer gives it
+(`body_auto_type`: "auto", "const auto", "auto&", "auto*" and "auto&&" of an lvalue), and is
+then made as any other local of that type.
+
+"a == b" where both are of a class that takes `operator==` from a base, as a member, has two
+candidates that are one function: as written, and with the operands swapped, and in each the
+one operand becomes the base as the object and the other as the argument. That is the
+operator as written (`compare_candidates`), not an ambiguity.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1489,14 +1505,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 48 |
-| Functions generated in them, all computing what clang's do | 615 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 588 |
+| Cases | 49 |
+| Functions generated in them, all computing what clang's do | 640 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 613 |
 
-On the 72 quick-benchmark compiles, 153,731 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 157,510 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 147,211 are generated: 96%. LLVM accepts all 72 modules
+each compile that uses them). 150,985 are generated: 96%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

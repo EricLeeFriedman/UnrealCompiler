@@ -84,6 +84,47 @@ bool has_keyword(Sema* s, u32 decl, Kw kw) {
     return false;
 }
 
+// Whether constructor or conversion function `fn` is explicit in `inst`: 1, 0, or -1 for
+// "explicit(condition)" whose condition has no value there.
+// The "explicit" among the declaration specifiers of `fn`, or 0. (What stands in parentheses
+// or angle brackets is passed over: a requires-clause may come first.)
+u32 explicit_token(Sema* s, u32 fn) {
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr) return 0;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        if (kw_at(s, tok) == Kw::explicit_) return tok;
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::LParen) {
+            u32 after = skip_group(s, tok, sx->spec_end);
+            if (after <= tok) return 0;
+            tok = after - 1;
+        } else if (kind == Tok::Less) {
+            u32 after = skip_template_args(s, tok);
+            if (after != 0 && after <= sx->spec_end) tok = after - 1;
+        }
+    }
+    return 0;
+}
+
+int explicit_in(Sema* s, u32 fn, u32 inst) {
+    {
+        u32 tok = explicit_token(s, fn);
+        if (tok == 0) return 0;
+        if (!tok_is(s, tok + 1, Tok::LParen)) return 1;
+        const u32* condition = s->p->requires_clauses.find(tok);
+        Value v = {};
+        Why why = Why::None;
+        if (condition == nullptr || *condition == 0 || !eval_node(s, *condition, Env{inst, fn}, &v, &why)) return -1;
+        return v.bits != 0 ? 1 : 0;
+    }
+}
+
+// Whether `fn` is written "explicit(condition)".
+bool explicit_is_conditional(Sema* s, u32 fn) {
+    u32 tok = explicit_token(s, fn);
+    return tok != 0 && tok_is(s, tok + 1, Tok::LParen);
+}
+
 // How many classes up from `derived` its base `base` is: 0 if they are the same class, -1 if
 // it is not a base, -2 if that cannot be told.
 int base_distance(Sema* s, Entity derived, Entity base, u32 depth) {
@@ -158,10 +199,20 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
             // A constructor template: with its arguments deduced from the one argument, a
             // constructor like any other.
             u32 fn = d.target;
-            if (has_keyword(s, x, Kw::explicit_) || has_keyword(s, fn, Kw::explicit_)) continue;
+            bool conditional = explicit_is_conditional(s, fn);
+            if (!conditional && (has_keyword(s, x, Kw::explicit_) || has_keyword(s, fn, Kw::explicit_))) continue;
             u32 made = 0;
             int deduced = deduce_call(s, x, env, nullptr, 0, &arg, 1, &made);
             if (deduced == 0) continue;
+            if (conditional) {
+                // "explicit(condition)": asked with the arguments deduced.
+                int is_explicit = deduced == 1 ? explicit_in(s, fn, made) : -1;
+                if (is_explicit == 1) continue;
+                if (is_explicit < 0) {
+                    unknown = true;
+                    continue;
+                }
+            }
             QualType type = deduced == 1 ? decl_type(s, fn, made) : 0;
             const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
             if (ft.kind != TypeKind::Function || ft.c != 1) {
@@ -528,6 +579,7 @@ struct Set {
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
+    bool copy_init;    // constructors for "T x = a": one that is explicit is not a candidate
     const Entity* friend_classes;  // while the arguments' classes' friends are found: those classes, as `friend_defs` has their definitions
 };
 
@@ -718,6 +770,16 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     // A function that is not a template, with a requires-clause of its own (a member of a
     // class template, constrained by the class's arguments): not a candidate where it fails.
     if (!c.is_template && trailing_clause_holds(s, fn, inst) == 0) return;
+    if (set->copy_init && explicit_is_conditional(s, fn)) {
+        // "explicit(condition)", for "T x = a": not a candidate where the condition holds
+        // with the arguments deduced.
+        int is_explicit = !c.is_template || deduced ? explicit_in(s, fn, inst) : -1;
+        if (is_explicit == 1) return;
+        if (is_explicit < 0) {
+            set->list.push(c);
+            return;
+        }
+    }
     QualType type = c.is_template && !deduced ? decl_type_written(s, fn) : expr_decl_type(s, fn, inst);
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
     if (ft.kind != TypeKind::Function || ((!c.is_template || deduced) && is_unresolved(s, type))) {
@@ -1502,11 +1564,12 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
     Set set = {};
     set.s = s;
     set.list.init(&s->scratch, 16);
+    set.copy_init = copy_init;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
-        if (copy_init && fn != 0 && has_keyword(s, fn, Kw::explicit_)) continue;
+        if (copy_init && fn != 0 && has_keyword(s, fn, Kw::explicit_) && !explicit_is_conditional(s, fn)) continue;
         // A constructor defined after it was declared is one constructor.
         bool again = false;
         if (d.kind == DeclKind::Function) {

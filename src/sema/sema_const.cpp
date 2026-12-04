@@ -1458,14 +1458,17 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 // itself while its specializations are chosen) and B cannot be written with
                 // these arguments: the arguments do not fit, which is an answer. So is B
                 // deciding the whole by itself.
-                if (e->why != Why::Cycle || (op != Tok::AmpAmp && op != Tok::PipePipe) || right == 0) return false;
+                // (Likewise where A is only not worked out here, a trait this does not compute:
+                // B that is false decides "A && B", and B that is true "A || B".)
+                Why first = e->why;
+                if (first == Why::Substitution || (op != Tok::AmpAmp && op != Tok::PipePipe) || right == 0) return false;
                 e->why = Why::None;
                 Value b = {};
                 if (!eval(e, right, &b, depth + 1)) {
-                    if (e->why != Why::Substitution) e->why = Why::Cycle;
+                    if (e->why != Why::Substitution) e->why = first;
                     return false;
                 }
-                if (is_true(b) != (op == Tok::PipePipe)) return fail(e, Why::Cycle);
+                if (is_true(b) != (op == Tok::PipePipe)) return fail(e, first);
                 *out = bool_value(s, is_true(b));
                 return true;
             }

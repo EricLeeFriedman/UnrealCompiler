@@ -1374,11 +1374,22 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 case Kw::w64: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr:
                     bump(p);
                     continue;
-                case Kw::explicit_:
+                case Kw::explicit_: {
+                    // "explicit(condition)": the condition is kept as a requires-clause's
+                    // expression is, by the "explicit" token.
+                    u32 explicit_tok = p->pos;
                     bump(p);
-                    if (at(p, Tok::LParen) && !skip_balanced(p)) ok = fail(p, "expected ')'");
+                    if (at(p, Tok::LParen)) {
+                        bump(p);
+                        u32 saved = nest_begin(p);
+                        ok = parse_constant_expression(p);
+                        nest_end(p, saved);
+                        if (ok && p->tentative == 0 && p->node != 0) p->requires_clauses.put(explicit_tok, p->node);
+                        ok = ok && expect(p, Tok::RParen, "expected ')'");
+                    }
                     if (!ok) break;
                     continue;
+                }
                 case Kw::auto_:
                 case Kw::auto_type:
                     if (ds->has_type) {

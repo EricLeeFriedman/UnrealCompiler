@@ -3572,6 +3572,8 @@ bool body_member(Typer* t, u32 node, u32* decl, u32* inst) {
     return member_decl(t, t->s->p->nodes.data[node], decl, inst, &quals, &category, 0);
 }
 
+bool body_name(Typer* t, u32 node, u32* decl, u32* inst) { return resolve_name(t, t->s->p->nodes.data[node], decl, inst); }
+
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {
     if (type_expr(t, node, 0).type == 0) return false;
     const u64* chosen = t->s->callees.find(node_key(t, node));

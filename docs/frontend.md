@@ -448,7 +448,15 @@ it is being worked out fails whatever asks: a variable is not a constant inside 
 initializer, so the template whose `enable_if` asks does not substitute, and the question is
 answered without it. (The adapter `operator<<(FArchive&, T&)` is declared for a `T` that
 `FArchive` cannot already take, which asks whether `Ar << Value` is valid while that is being
-decided.) Concepts more than 8 deep are not known.
+decided.) An operator's answer is remembered for its operands' types, but not one worked out
+while a candidate was left out this way: outside the concept's question the candidate is
+there. Unreal's two adapters, `operator<<(FArchive&, T&)` and
+`operator<<(FStructuredArchiveSlot, T&)`, each ask whether the other kind of archive takes
+`T`, and `Slot << Field` is the second adapter only once the question inside it has found
+nothing else. For that nothing else to be certain, a class argument to a parameter that is a
+reference to another class, not const, is judged: it fits only through a conversion function
+of the argument's class to an lvalue (`conversion_functions`), and a class with none does not
+fit. Concepts more than 8 deep are not known.
 
 The compiler's type traits (`sema_traits.cpp`): the ones that ask what kind of type something
 is are answered from the type; `__is_base_of`, `__is_empty`, `__is_polymorphic`, `__is_final`
@@ -801,10 +809,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 254,262 | 89.6% |
+| The same type and value category, spelled the same | 254,342 | 89.6% |
 | The same by names | 17,084 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,467 | 4.4% |
+| Not typed by us | 12,387 | 4.4% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -872,9 +880,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,384 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 80,543 | 95.5% |
+| The same function, by its parameters' types | 80,547 | 95.5% |
 | Different | 0 | |
-| Not resolved by us | 3,841 | 4.6% |
+| Not resolved by us | 3,837 | 4.5% |
 
 An overloaded operator is a call too, and is checked the same way: `sema_dump --types` writes
 `$(a;b)` after the word of an operator expression that calls an operator function (its
@@ -1319,16 +1327,20 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 25 |
-| Functions generated in them, all computing what clang's do | 334 |
-| Signatures the same as in clang's IR | 334 |
+| Cases | 26 |
+| Functions generated in them, all computing what clang's do | 346 |
+| Signatures the same as in clang's IR | 346 |
 
-On the 72 quick-benchmark compiles, 129,356 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 123,177 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 103,153 are generated: 80%. LLVM accepts all 72 modules
-(`clang -msse4.2 -c` on each). What stops the rest, most often first: a call or an operator semantic
-analysis did not resolve, a constant it could not
-evaluate, a call through something that is not a function's name. The count of functions that
+each compile that uses them). 104,733 are generated: 85%. LLVM accepts all 72 modules
+(`clang -msse4.2 -c` on each). What stops the rest, most often first: a constant semantic analysis
+could not evaluate (the vector constants of Unreal's math, most of all), an operator or a call
+it did not resolve, a function whose mangled name is not written yet, wide string literals,
+default arguments, bit-fields and lambdas. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 6.6 s after parsing.
+that was generated. Writing all 72 modules takes 5.3 s after parsing.
+(A function declared `static` after an attribute, as the compiler's own headers declare
+theirs, was counted as one other object files could call; without those the count that
+should be defined fell by about 8,700.)

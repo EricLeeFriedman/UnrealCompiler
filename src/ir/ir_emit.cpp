@@ -1461,7 +1461,18 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
     if (sx == nullptr) return false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Tok kind = tok_at(s, tok).kind;
-        if (kind == Tok::Less || kind == Tok::LParen) return false;
+        if (kind == Tok::Less) return false;
+        if (kind == Tok::LParen) {
+            // What is in parentheses is an attribute's or a decltype's, not a specifier:
+            // "__attribute__((...)) static inline void f()".
+            u32 depth = 0;
+            for (; tok < sx->spec_end; ++tok) {
+                Tok inner = tok_at(s, tok).kind;
+                if (inner == Tok::LParen) ++depth;
+                if (inner == Tok::RParen && --depth == 0) break;
+            }
+            continue;
+        }
         if (kw_at(s, tok) == kw) return true;
     }
     return false;
@@ -1549,7 +1560,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
 }
 
 // What a name means as an operand.
-Val name_expr(Emit* e, u32 node) { return declared_expr(e, node, e->s->p->nodes.data[node].ref); }
+// A name: the declaration semantic analysis took it for, which is not always the one the
+// parser found (a member of an unnamed struct or union inside the class is found by neither
+// the parser nor a plain lookup of the scope).
+Val name_expr(Emit* e, u32 node) {
+    const Node& n = e->s->p->nodes.data[node];
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!body_name(&e->typer, node, &decl, &inst)) decl = n.ref;
+    return declared_expr(e, node, decl);
+}
 
 // The size of what a pointer type points to, or 0.
 u64 pointee_size(Emit* e, QualType pointer) {
@@ -3507,7 +3527,8 @@ void declaration_statement(Emit* e, const Node& n) {
             case DeclKind::UsingDirective:
             case DeclKind::NamespaceAlias:
             case DeclKind::Enum:
-            case DeclKind::Enumerator: break;
+            case DeclKind::Enumerator:
+            case DeclKind::Class: break;  // a class's own functions are generated when they are called
             default: fail(e, "a local declaration that is not a variable"); break;
         }
     }

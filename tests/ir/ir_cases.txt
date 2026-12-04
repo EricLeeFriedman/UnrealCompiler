@@ -974,6 +974,57 @@ int run() {
     return total;
 }
 
+==== concepts_that_ask_about_each_other
+namespace std { template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; }
+namespace P {
+template <typename Concept, typename... Ts> static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+template <typename Concept, typename... Ts> static char (&ModelsResolve(...))[1];
+}
+template <typename Concept, typename... Args> constexpr bool TModels_V = sizeof(P::ModelsResolve<Concept, Args...>(0)) == 2;
+template <typename DestType> struct CInsertable { template <typename T> auto Requires(DestType Dest, T& Val) -> decltype(Dest << Val); };
+struct F { int x; };
+struct Text { int n; };
+struct Builder { int length; };
+struct Arch { int total; Arch& operator<<(F*& v) { total += v->x; return *this; } Arch& operator<<(int& v) { total += v; return *this; } };
+struct Slot { Arch* under; void operator<<(int& v) { *under << v; } void operator<<(char& v) { v = 1; } };
+Builder& operator<<(Builder& b, const Text& t) { b.length += t.n; return b; }
+template <typename T, std::enable_if_t<!TModels_V<CInsertable<Arch&>, T> && TModels_V<CInsertable<Slot>, T>, int> = 0>
+Arch& operator<<(Arch& Ar, T& Obj) { Slot s = {&Ar}; s << Obj; return Ar; }
+template <typename T, std::enable_if_t<TModels_V<CInsertable<Arch&>, T> && !TModels_V<CInsertable<Slot>, T>, int> = 0>
+void operator<<(Slot S, T& Obj) { *S.under << Obj; }
+struct G { int x; int more; };
+struct Vec {
+    union {
+        struct { int X; int Y; };
+        int XY[2];
+    };
+    int sum() const { return X + Y * 10; }
+    void set(int v) { X = v; XY[1] = v + 1; }
+};
+void put(Slot s, G*& g) { s << (F*&)g; }
+int local_class(int x) {
+    struct Pair { int a; int b; };
+    Pair p = {x, x + 1};
+    return p.a * p.b;
+}
+int run() {
+    Arch a = {};
+    Slot s = {&a};
+    G g = {41, 0};
+    G* pg = &g;
+    put(s, pg);
+    int one = 1;
+    s << one;
+    char c = 0;
+    a << c;
+    Builder b = {};
+    Text t = {5};
+    b << t;
+    Vec v = {};
+    v.set(3);
+    return a.total + c * 100 + b.length * 1000 + v.sum() * 10000 + local_class(6) * 1000000;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

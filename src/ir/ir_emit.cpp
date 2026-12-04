@@ -116,6 +116,7 @@ struct Module {
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
     Array<Str> strings;            // the bytes of the string literals used, each with its zero: "@.str.<index>"
+    Array<u8> string_units;        // for each of them, how many bytes a character is: 1, 2 or 4
     Array<QualType> tables;        // the classes whose table of virtual functions the module defines
     Array<QualType> deleters;      // the classes whose destructor for "delete" the module defines
     bool uses_delete;
@@ -166,6 +167,7 @@ struct Emit {
     u32 continue_clean[64];  //   and how many when the loop a continue goes back to began
     u32 conditional;       // > 0: generating something that may not be evaluated, where a temporary
                            //   with a destructor cannot be made yet
+    u32 initializers;     // how many constexpr variables' initializers deep what is generated is
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
 
@@ -1287,6 +1289,34 @@ Val constant_expr(Emit* e, u32 node, QualType type) {
     return constant(e, type, value.bits);
 }
 
+Val rvalue(Emit* e, u32 node);
+Val convert(Emit* e, Val v, QualType to, bool is_explicit);
+
+// A vector from a list of its elements, "{a, b, c, d}": those, and zeros after them.
+Val vector_from_list(Emit* e, QualType type, u32 list) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Scalar scalar = scalar_of(s, type);
+    QualType element = canonical_type(s, type).a;
+    Scalar lane = scalar_of(s, element);
+    if (scalar.kind != kVector || (lane.kind != kInt && lane.kind != kFloat)) return fail(e, "a vector of this type");
+    Val made = {};
+    made.type = type & ~kQualMask;
+    made.scalar = scalar;
+    made.text = str_lit("zeroinitializer");
+    u32 index = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++index) {
+        if (index >= scalar.lanes) return fail(e, "a vector with more initializers than elements");
+        Val value = convert(e, rvalue(e, item), element & ~kQualMask, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Str next = temp_name(e);
+        putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i32 %u\n", S(next), reg_type(scalar), S(made.text), reg_type(lane), S(value.text), index);
+        made.text = next;
+    }
+    return made;
+}
+
 // A floating literal: the digits, without the separators and the suffix, as LLVM writes a
 // double that must be exact, in hexadecimal.
 Val float_literal(Emit* e, u32 tok, QualType type) {
@@ -1318,25 +1348,67 @@ Val float_literal(Emit* e, u32 tok, QualType type) {
     return v;
 }
 
-// A string literal of plain characters: its bytes, with the zero that ends them, are a constant
-// of the module, and the expression is that array.
+// One character of a string literal, as the units of the literal's kind: itself for a unit of
+// 8 bits (the source is UTF-8 and so is the string), UTF-16 or UTF-32 for wider ones.
+void push_units(Arena* to, u32 code, u32 unit, bool as_written) {
+    auto push = [&](u32 value) {
+        u8* at = static_cast<u8*>(arena_push(to, unit, 1));
+        for (u32 i = 0; i < unit; ++i) at[i] = static_cast<u8>(value >> (8 * i));
+    };
+    if (as_written || (unit == 2 && code < 0x10000) || unit == 4) {
+        push(code);
+    } else if (unit == 2) {
+        code -= 0x10000;
+        push(0xD800 + (code >> 10));
+        push(0xDC00 + (code & 0x3FF));
+    } else if (code < 0x80) {
+        push(code);
+    } else if (code < 0x800) {
+        push(0xC0 | (code >> 6));
+        push(0x80 | (code & 0x3F));
+    } else if (code < 0x10000) {
+        push(0xE0 | (code >> 12));
+        push(0x80 | ((code >> 6) & 0x3F));
+        push(0x80 | (code & 0x3F));
+    } else {
+        push(0xF0 | (code >> 18));
+        push(0x80 | ((code >> 12) & 0x3F));
+        push(0x80 | ((code >> 6) & 0x3F));
+        push(0x80 | (code & 0x3F));
+    }
+}
+
+// A string literal: its characters, with the zero that ends them, are a constant of the
+// module, and the expression is that array. The elements are of 8, 16 or 32 bits, as the
+// literal's prefix says (semantic analysis gave the array its type by it).
 Val string_literal(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a string literal with no type");
     const Type array = canonical_type(s, typed.type);
-    if (array.kind != TypeKind::Array || scalar_of(s, array.a).bits != 8) return fail(e, "a string literal of wide characters");
+    if (array.kind != TypeKind::Array || scalar_of(s, array.a).kind != kInt) return fail(e, "a string literal that is not an array of characters");
+    u32 unit = scalar_of(s, array.a).bits / 8;
+    if (unit != 1 && unit != 2 && unit != 4) return fail(e, "a string literal that is not an array of characters");
     u64 start = arena_pos(e->scratch);
     for (u32 t = n.tok; t < n.extra; ++t) {
         const PpToken& tok = tok_at(s, t);
-        if (tok.kind != Tok::StringLiteral || (tok.flags & kTokHasUdSuffix)) return fail(e, "a string literal of this kind");
+        bool is_string = tok.kind == Tok::StringLiteral || tok.kind == Tok::WideStringLiteral || tok.kind == Tok::Utf8StringLiteral ||
+                         tok.kind == Tok::Utf16StringLiteral || tok.kind == Tok::Utf32StringLiteral;
+        if (!is_string || (tok.flags & kTokHasUdSuffix)) return fail(e, "a string literal of this kind");
         Temp temp = temp_begin(&s->scratch);
         Str text = pp_spelling(s->p->pp, &s->scratch, tok);
-        bool raw = text.len != 0 && text.data[0] == 'R';
-        u64 begin = raw ? 2 : 1;
+        // The prefix: u8, u, U or L, then R for a raw one.
+        u64 prefix = 0;
+        if (text.len > 2 && text.data[0] == 'u' && text.data[1] == '8') {
+            prefix = 2;
+        } else if (text.len > 1 && (text.data[0] == 'u' || text.data[0] == 'U' || text.data[0] == 'L')) {
+            prefix = 1;
+        }
+        bool raw = text.len > prefix && text.data[prefix] == 'R';
+        u64 begin = prefix + (raw ? 2 : 1);
         u64 end = text.len != 0 ? text.len - 1 : 0;
-        bool ok = text.len >= 2 && text.data[begin - 1] == '"' && text.data[end] == '"';
+        bool ok = text.len >= begin + 1 && text.data[begin - 1] == '"' && text.data[end] == '"';
         if (ok && raw) {
             // R"delim( ... )delim"
             u64 open = begin;
@@ -1355,6 +1427,7 @@ Val string_literal(Emit* e, u32 node) {
                 }
                 char escape = text.data[at++];
                 u32 value = 0;
+                bool as_written = true;  // one unit of that value; a universal character name is a character
                 switch (escape) {
                     case 'n': value = 10; break;
                     case 't': value = 9; break;
@@ -1364,16 +1437,22 @@ Val string_literal(Emit* e, u32 node) {
                     case 'f': value = 12; break;
                     case 'v': value = 11; break;
                     case '\\': case '\'': case '"': case '?': value = static_cast<u8>(escape); break;
-                    case 'x':
-                        for (; at < end; ++at) {
+                    case 'x': case 'u': case 'U': {
+                        u32 most = escape == 'x' ? 99u : escape == 'u' ? 4u : 8u;
+                        u32 digits = 0;
+                        for (; at < end && digits < most; ++at, ++digits) {
                             char h = text.data[at];
                             u32 digit = h >= '0' && h <= '9' ? static_cast<u32>(h - '0')
                                         : h >= 'a' && h <= 'f' ? static_cast<u32>(h - 'a' + 10)
                                         : h >= 'A' && h <= 'F' ? static_cast<u32>(h - 'A' + 10) : 99u;
                             if (digit == 99) break;
+                            if (value > 0x0FFFFFFFu) ok = false;
                             value = value * 16 + digit;
                         }
+                        if (digits == 0 || (escape != 'x' && (digits != most || value > 0x10FFFF || (value >= 0xD800 && value < 0xE000)))) ok = false;
+                        as_written = escape == 'x';
                         break;
+                    }
                     default:
                         if (escape >= '0' && escape <= '7') {
                             value = static_cast<u32>(escape - '0');
@@ -1381,23 +1460,42 @@ Val string_literal(Emit* e, u32 node) {
                                 value = value * 8 + static_cast<u32>(text.data[at++] - '0');
                             }
                         } else {
-                            ok = false;  // a universal character name, or an escape not known here
+                            ok = false;  // an escape not known here
                         }
                         break;
                 }
-                if (value > 255) ok = false;
-                c = static_cast<u8>(value);
+                if (as_written && unit < 4 && value >= (1u << (8 * unit))) ok = false;
+                if (ok) push_units(e->scratch, value, unit, as_written);
+                continue;
             }
-            if (ok) *static_cast<u8*>(arena_push(e->scratch, 1, 1)) = c;
+            if (unit == 1 || c < 0x80) {
+                push_units(e->scratch, c, unit, true);
+                continue;
+            }
+            // A character of the source, which is UTF-8, in a literal of wider units.
+            u32 more = c >= 0xF0 ? 3u : c >= 0xE0 ? 2u : c >= 0xC0 ? 1u : 9u;
+            u32 code = more == 3 ? c & 0x07u : more == 2 ? c & 0x0Fu : c & 0x1Fu;
+            if (more == 9 || at + more > end) {
+                ok = false;
+                break;
+            }
+            for (u32 k = 0; k < more; ++k) {
+                u8 next = static_cast<u8>(text.data[at++]);
+                if ((next & 0xC0) != 0x80) ok = false;
+                code = (code << 6) | (next & 0x3Fu);
+            }
+            if (code > 0x10FFFF) ok = false;
+            if (ok) push_units(e->scratch, code, unit, false);
         }
         temp_end(temp);
         if (!ok) return fail(e, "a string literal with an escape not generated yet");
     }
-    *static_cast<u8*>(arena_push(e->scratch, 1, 1)) = 0;
+    push_units(e->scratch, 0, unit, true);
     Str bytes = Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
     // What was decoded here must be as long as semantic analysis says the array is.
-    if (bytes.len != array.b) return fail(e, "a string literal whose length is not its type's");
+    if (bytes.len != array.b * unit) return fail(e, "a string literal whose length is not its type's");
     u32 index = e->m->strings.push(bytes);
+    e->m->string_units.push(static_cast<u8>(unit));
     char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
     int len = std::snprintf(name, 24, "@.str.%u", index);
     Val v = {};
@@ -1518,7 +1616,28 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         }
         if (is_reference(s, declared)) return fail(e, "a reference that is a variable of a namespace");
         // A const variable of a namespace has no name others can use: its value is used.
-        if (qt_quals(canonical(s, declared)) & kQualConst) return constant_expr(e, node, typed.type);
+        if (qt_quals(canonical(s, declared)) & kQualConst) {
+            Value value = {};
+            Why why = Why::None;
+            if (eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            // A value semantic analysis does not work out (a vector, as the constants of
+            // Unreal's math are): what a constexpr variable's initializer computes is computed
+            // here, typed where the variable is declared. LLVM folds it.
+            Scalar sc = scalar_of(s, declared);
+            NodeKind init_kind = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
+            bool plain_init = d.init != 0 && init_kind != NodeKind::ParenInit && init_kind != NodeKind::InitList;
+            if (!plain_init || (sc.kind != kVector && sc.kind != kInt && sc.kind != kFloat && sc.kind != kBool) || !has_specifier(s, decl, Kw::constexpr_) ||
+                p->scopes.data[d.scope].kind != ScopeKind::Namespace || decl_is_dependent(s, decl) || e->initializers >= 4) {
+                return fail(e, "an expression that should be a constant and has no value here");
+            }
+            Typer around = e->typer;
+            body_begin_variable(s, &e->typer, decl);
+            ++e->initializers;
+            Val made = convert(e, rvalue(e, d.init), declared & ~kQualMask, false);
+            --e->initializers;
+            e->typer = around;
+            return made;
+        }
         Str name = mangled(e, decl, 0);
         if (name.len == 0) return fail(e, "a variable with no mangled name yet");
         note_used(e->m, name, decl, 0, false);
@@ -2141,7 +2260,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     Val made = convert(e, referred, to, false);
                     if (e->why != nullptr) return Val{};
                     if (made.scalar.kind == kNone || made.scalar.kind == kVoid) return fail(e, "a reference bound to a temporary of this type");
-                    Str holder = temp_slot(e, scalar_align(made.scalar), scalar_align(made.scalar));
+                    // (A vector standing alone is aligned to its size, which whoever takes the reference may count on.)
+                    u32 holder_size = made.scalar.kind == kVector ? made.scalar.lanes * (made.scalar.bits / 8u) : scalar_align(made.scalar);
+                    Str holder = temp_slot(e, holder_size, holder_size);
                     store(e, made, holder);
                     referred.text = holder;
                 } else {
@@ -3235,6 +3356,10 @@ Val expr(Emit* e, u32 node) {
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Paren: return n.first != 0 ? expr(e, n.first) : fail(e, "empty parentheses");
+        case NodeKind::Extension:
+            // "__extension__ x" is x.
+            if (n.first == 0 || kw_at(s, n.tok) != Kw::extension) return fail(e, "the real or imaginary part of a number");
+            return expr(e, n.first);
         case NodeKind::Number: {
             Expr typed = body_expr(&e->typer, node);
             if (typed.type == 0) return fail(e, "a literal with no type");
@@ -3320,6 +3445,7 @@ Val expr(Emit* e, u32 node) {
                 u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
                 if (operand != 0 && p->nodes.data[operand].kind == NodeKind::InitList) {
                     const Node& list = p->nodes.data[operand];
+                    if (scalar.kind == kVector && list.first != list.last && p->nodes.data[operand].next == 0) return vector_from_list(e, typed.type, operand);
                     if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
                     operand = list.first;
                 } else if (operand != 0 && p->nodes.data[operand].next != 0) {
@@ -3353,6 +3479,32 @@ Val expr(Emit* e, u32 node) {
                     construct_into(e, typed.type & ~kQualMask, node, false, v.text);
                 }
             }
+            return v;
+        }
+        case NodeKind::CompoundLiteral: {
+            // "(T){a, b}", which the vector headers are written with: a vector with those
+            // elements and zeros after them, a number, or a plain class in a temporary slot.
+            Expr typed = body_expr(&e->typer, node);
+            if (typed.type == 0) return fail(e, "a compound literal with no type");
+            u32 list = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList) return fail(e, "a compound literal of this form");
+            Scalar scalar = scalar_of(s, typed.type);
+            if (scalar.kind == kVector) return vector_from_list(e, typed.type, list);
+            if (scalar.kind != kNone && scalar.kind != kVoid && !is_reference(s, typed.type)) {
+                const Node& items = p->nodes.data[list];
+                if (items.first == 0 || items.first != items.last) return fail(e, "a number made from a list of several");
+                Val value = rvalue(e, items.first);
+                if (e->why != nullptr) return Val{};
+                return convert(e, value, typed.type & ~kQualMask, true);
+            }
+            const RecordLayout* layout = plain_layout(s, typed.type);
+            if (layout == nullptr) return fail(e, "a temporary object of a class that is not plain");
+            Val v = {};
+            v.text = temp_slot(e, layout->size, layout->align);
+            v.type = typed.type;
+            v.is_lvalue = true;
+            push_temp(e, v.text, typed.type & ~kQualMask);
+            construct_into(e, typed.type & ~kQualMask, list, true, v.text);
             return v;
         }
         case NodeKind::Lambda: return fail(e, "a lambda");
@@ -3470,7 +3622,35 @@ void declare_local(Emit* e, u32 decl) {
         }
     }
     if (canonical_type(s, type).kind == TypeKind::Array) {
-        fail(e, "an array with an initializer");
+        // An array of characters from a string literal: the literal's characters, and zeros
+        // after them if the array is longer.
+        u32 from = init;
+        while (p->nodes.data[from].kind == NodeKind::Paren && p->nodes.data[from].first != 0) from = p->nodes.data[from].first;
+        u64 size = 0;
+        u64 literal_size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (p->nodes.data[from].kind != NodeKind::String || !sema_size_align(s, type, &size, &align, &why)) {
+            fail(e, "an array with an initializer");
+            return;
+        }
+        Val literal = string_literal(e, from);
+        if (e->why != nullptr) return;
+        u32 literal_align = 0;
+        if (!sema_size_align(s, literal.type, &literal_size, &literal_align, &why) || literal_align != align) {
+            fail(e, "an array with an initializer");
+            return;
+        }
+        char* array_slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        std::snprintf(array_slot, 16, "%%v%u", decl);
+        ensure_block(e);
+        if (literal_size < size) {
+            e->m->uses_memset = true;
+            putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %s, i8 0, i64 %llu, i1 false)\n", align, array_slot, static_cast<unsigned long long>(size));
+        }
+        e->m->uses_memcpy = true;
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, array_slot, align, S(literal.text),
+             static_cast<unsigned long long>(literal_size < size ? literal_size : size));
         return;
     }
     char slot[16] = {};
@@ -4677,6 +4857,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
     m->strings.init(scratch, 64);
+    m->string_units.init(scratch, 64);
     m->tables.init(scratch, 64);
     m->intrinsics.init(scratch, 16);
     m->deleters.init(scratch, 64);
@@ -4732,6 +4913,18 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
     for (u32 i = 0; i < m->strings.count; ++i) {
         Str bytes = m->strings.data[i];
+        u32 unit = m->string_units.data[i];
+        if (unit != 1) {
+            // Wider characters are written as numbers.
+            putf(out, "@.str.%u = private unnamed_addr constant [%llu x i%u] [", i, static_cast<unsigned long long>(bytes.len / unit), unit * 8);
+            for (u64 k = 0; k < bytes.len; k += unit) {
+                u32 value = 0;
+                for (u32 b = 0; b < unit; ++b) value |= static_cast<u32>(static_cast<u8>(bytes.data[k + b])) << (8 * b);
+                putf(out, "%si%u %u", k != 0 ? ", " : "", unit * 8, static_cast<unsigned>(value));
+            }
+            putf(out, "], align %u\n\n", unit);
+            continue;
+        }
         putf(out, "@.str.%u = private unnamed_addr constant [%llu x i8] c\"", i, static_cast<unsigned long long>(bytes.len));
         for (u64 k = 0; k < bytes.len; ++k) {
             u8 c = static_cast<u8>(bytes.data[k]);

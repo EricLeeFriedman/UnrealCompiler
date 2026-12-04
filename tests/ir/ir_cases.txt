@@ -1025,6 +1025,73 @@ int run() {
     return a.total + c * 100 + b.length * 1000 + v.sum() * 10000 + local_class(6) * 1000000;
 }
 
+==== wide_strings
+int length(const wchar_t* s) { int n = 0; while (s[n] != 0) ++n; return n; }
+int sum(const wchar_t* s) { int t = 0; for (int i = 0; s[i] != 0; ++i) t += s[i] * (i + 1); return t; }
+int sum16(const char16_t* s) { int t = 0; for (int i = 0; s[i] != 0; ++i) t += s[i] * (i + 1); return t; }
+int sum32(const char32_t* s) { int t = 0; for (int i = 0; s[i] != 0; ++i) t += (int)(s[i] % 1000) * (i + 1); return t; }
+int sum8(const char8_t* s) { int t = 0; for (int i = 0; s[i] != 0; ++i) t += s[i] * (i + 1); return t; }
+const wchar_t* name() { return L"Name" L" and more"; }
+int run() {
+    const wchar_t* plain = L"Hello, world";
+    const wchar_t* escapes = L"a\tb\n\x41\x1234\101\\ \u00e9 \U0001F600 end";
+    const wchar_t* raw = LR"x(one "two" \three)x";
+    const wchar_t* accents = L"caf\u00e9 \u2013 \u2603 \U0001f600";
+    wchar_t local[] = L"abc";
+    char narrow[8] = "xyz";
+    char exact[3] = {'a', 'b', 'c'};
+    return length(plain) + sum(plain) % 1000 + length(escapes) * 3 + sum(escapes) % 1000 + sum(raw) % 1000 + length(accents) * 7 + sum(accents) % 1000 +
+           length(name()) + sum16(u"sixteen \u20ac \U0001f600") % 1000 + sum32(U"thirty-two \U0001f600 \U0001F601") % 1000 + sum8(u8"eight \u00e9") % 1000 +
+           (int)sizeof(local) + local[1] + narrow[2] + narrow[3] + narrow[7] + exact[2] + (int)sizeof(L"four") + sum("narrow \u00e9 \u2603"[9] == 0 ? L"x" : L"yz");
+}
+
+==== compound_literals
+typedef float V4f __attribute__((__vector_size__(16), __aligned__(16)));
+typedef int V4i __attribute__((__vector_size__(16), __aligned__(16)));
+typedef long long V2q __attribute__((__vector_size__(16), __aligned__(16)));
+struct Pair { int a; int b; };
+V4f set(float a, float b, float c, float d) { return __extension__ (V4f){ a, b, c, d }; }
+V4f first(float a) { return __extension__ (V4f){ a }; }
+V4i ints(int a, short b) { return (V4i)__extension__ (V4i){ a, b, a + b, 7 }; }
+V2q longs(int a) { return __extension__ (V2q){ a, -1 }; }
+int number(int x) { return __extension__ (int){ x + 1 }; }
+int pair(int x) { Pair p = (Pair){ x, x * 2 }; return p.a + p.b; }
+int run() {
+    V4f v = set(1, 2, 3, 4);
+    V4f f = first(9);
+    V4i i = ints(5, -2);
+    V2q q = longs(11);
+    return (int)(v[0] + v[1] * 2 + v[2] * 3 + v[3] * 4) + (int)(f[0] + f[1] + f[3]) + i[0] + i[1] * 3 + i[2] * 5 + i[3] * 7 + (int)(q[0] + q[1] * 100) + number(4) + pair(6);
+}
+
+==== constants_that_are_vectors
+typedef float V4f __attribute__((__vector_size__(16), __aligned__(16)));
+typedef int V4i __attribute__((__vector_size__(16), __aligned__(16)));
+constexpr V4f make(float x, float y, float z, float w) { return V4f { x, y, z, w }; }
+constexpr V4i make_i(int x, int y, int z, int w) { return V4i { x, y, z, w }; }
+namespace Constants {
+    inline constexpr V4f One = make(1.f, 1.f, 1.f, 1.f);
+    inline constexpr V4f Ramp = make(1.f, 2.f, 3.f, 4.f);
+    inline constexpr V4i Mask = make_i(~0, 0, ~0, 0);
+    inline constexpr V4f Twice = make(2.f * 3.f, 8.f, 10.f, 12.f);
+    constexpr float Half = 0.5f;
+}
+V4f add_one(V4f v) { return v + Constants::One; }
+V4f scaled(V4f v) { return v * Constants::Ramp + Constants::Twice; }
+V4i masked(V4i v) { return v & Constants::Mask; }
+float through_reference(const V4f& v) { return v[2]; }
+int run() {
+    V4f a = {10, 20, 30, 40};
+    V4f b = add_one(a);
+    V4f c = scaled(a);
+    V4i i = {7, 7, 7, 7};
+    V4i m = masked(i);
+    V4f made = make(a[0], 0, 0, 0);
+    V4i made_i = make_i(m[0], 0, 0, 0);
+    return (int)made[0] + made_i[0] + (int)(b[0] + b[1] + b[2] + b[3]) + (int)(c[0] + c[1] * 2 + c[2] * 3 + c[3] * 4) + m[0] + m[1] * 10 + m[2] * 100 + m[3] * 1000 +
+           (int)through_reference(Constants::Ramp) * 5000 + (int)(Constants::Half * 4);
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

@@ -2206,11 +2206,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             const Type oc = canonical_type(s, object.type);
             if (oc.kind == TypeKind::Record) {
                 if (t->in_template && index.type == 0) return unknown();
-                Expr quick = member_operator(s, Entity{oc.a, oc.d}, qt_quals(canonical(s, object.type)), kNameOperatorSubscript, 1);
+                // (The function chosen is kept by the node, for whoever generates the call.)
+                Expr quick = member_operator(s, Entity{oc.a, oc.d}, qt_quals(canonical(s, object.type)), kNameOperatorSubscript, 1, node_key(t, node));
                 if (quick.type != 0 || index.type == 0) return quick;
                 Expr operands[2] = {object, index};
                 OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
-                if (r.kind == Overload::Chosen) want_body(s, r.decl, r.inst);
+                if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
                 return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
             }
             if (index.type == 0 || may_be_overloaded(s, index)) return unknown();

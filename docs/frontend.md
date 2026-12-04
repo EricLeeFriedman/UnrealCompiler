@@ -1358,6 +1358,19 @@ of the statement, both branches, and is ended there. In a `while` it is made ane
 round, which is generated for a variable with nothing to end (a pointer, a number); a `for`
 whose condition declares is not generated yet.
 
+"using ::operator>=;" in a namespace names the global operator functions of that name
+(`add_scope_candidates`; the parser names no declaration for an operator, so the global
+scope's are looked up). Unreal writes it in namespace UE for each comparison
+(`UE_OPS_NAMESPACE_VISIBLE`), so that its global comparison templates are found from inside
+namespaces that have operators of their own. Not followed, the using-declaration itself
+stood as a candidate nothing could be said about, and every comparison of objects written
+inside namespace UE was left undecided: `Ar.UEVer() >= ...` in `operator<<(FArchive&,
+TVector<double>&)`, which every compile has.
+
+An operator on objects that no function is chosen for says why, as a call does
+(`body_call_why` gives what overload resolution noted, whether or not the expression then
+got a type).
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1526,14 +1539,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 51 |
-| Functions generated in them, all computing what clang's do | 676 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 649 |
+| Cases | 52 |
+| Functions generated in them, all computing what clang's do | 688 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 661 |
 
-On the 72 quick-benchmark compiles, 163,723 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 163,929 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 156,994 are generated: 96%. LLVM accepts all 72 modules
+each compile that uses them). 157,342 are generated: 96%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

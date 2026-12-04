@@ -3819,9 +3819,10 @@ u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
 }
 
 u32 body_call_why(Typer* t, u32 node) {
-    if (type_expr(t, node, 0).type == 0) return kWhyArgument;
+    bool typed = type_expr(t, node, 0).type != 0;
     const u64* chosen = t->s->callees.find(node_key(t, node));
-    return chosen != nullptr && (*chosen >> 32) == 0xFFFFFFFFu ? static_cast<u32>(*chosen) : u32{kWhyNone};
+    if (chosen != nullptr && (*chosen >> 32) == 0xFFFFFFFFu && static_cast<u32>(*chosen) != kWhyNone) return static_cast<u32>(*chosen);
+    return typed ? u32{kWhyNone} : u32{kWhyArgument};
 }
 
 u32 body_capture_mode(Sema* s, u32 lambda, u32 name) { return capture_mode(s, lambda, name); }

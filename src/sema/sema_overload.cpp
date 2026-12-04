@@ -862,6 +862,19 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 found = d.target;
                 follow = true;
             }
+            if (!follow && d.target == 0 && d.name >= kNameOperatorTok && p->scopes.data[scope].kind == ScopeKind::Namespace && d.tok >= 2 &&
+                tok_is(s, d.tok - 1, Tok::ColonColon) && kw_at(s, d.tok - 2) == Kw::using_) {
+                // "using ::operator==;" in a namespace, which is how Unreal lets its global
+                // comparison operators be found from inside one that has operators of its
+                // own: the parser names no declaration for an operator, so the global scope's.
+                u32 global = scope;
+                while (p->scopes.data[global].parent != 0) global = p->scopes.data[global].parent;
+                const u32* named_there = p->names.find((u64{global} << 32) | d.name);
+                if (named_there != nullptr && *named_there != 0 && global != scope) {
+                    found = *named_there;
+                    follow = true;
+                }
+            }
             DeclKind named = follow ? p->decls.data[found].kind : DeclKind::None;
             if (named == DeclKind::Function || named == DeclKind::FunctionTemplate || named == DeclKind::UsingDecl) {
                 ++set->using_depth;

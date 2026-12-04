@@ -413,8 +413,20 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             return bound;
         }
         if (!const_ref) {
-            // Only an lvalue will do; a class might still give one through a conversion function.
-            if (ft.kind == TypeKind::Record && distance < 0 && user_ok) return conv_of(Rank::Unknown);
+            // Only an lvalue will do; a class might still give one through a conversion function
+            // of its own or of a base ("operator T&()").
+            if (ft.kind == TypeKind::Record && distance < 0 && user_ok) {
+                bool any = false;
+                bool unknown = false;
+                conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown);
+                if (unknown) return conv_of(Rank::Unknown);
+                if (any) {
+                    Conv through = conv_of(Rank::User);
+                    through.is_ref = true;
+                    through.ref_quals = static_cast<u8>(tq);
+                    return through;
+                }
+            }
             return conv_of(Rank::None);
         }
         if (distance >= 0) return qualified_enough ? bound : conv_of(Rank::None);
@@ -1228,6 +1240,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
         std::memcpy(static_cast<void*>(&out), s->operator_result_words.data + *known, sizeof(OverloadResult));
         return out;
     }
+    u32 cut_before = s->models_cut;
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
     set.s = s;
@@ -1244,7 +1257,10 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     out = choose(&set);
     temp_end(temp);
     // Not an answer that is unknown inside a concept's question, where depth can cut one short.
-    if (s->unevaluated == 0 || out.kind != Overload::Unknown) {
+    // Nor one for which a candidate was left out because its own concept was being asked about
+    // (Unreal's two adapters between FArchive and structured archives each ask whether the
+    // other applies): outside that question the candidate is there.
+    if ((s->unevaluated == 0 || out.kind != Overload::Unknown) && s->models_cut == cut_before) {
         u32 at = s->operator_result_words.count;
         for (u32 i = 0; i < words; ++i) s->operator_result_words.push(0);
         std::memcpy(static_cast<void*>(s->operator_result_words.data + at), &out, sizeof(OverloadResult));

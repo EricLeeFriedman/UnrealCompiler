@@ -1966,7 +1966,7 @@ static int models_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* o
     if (d.name == 0 || d.name >= kNameSpecial || count == 0 || args[0].kind != ArgKind::Type) return -1;
     if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || p->scopes.data[d.scope].parent != 0) return -1;
     if (!str_eq(ident_text(s, d.name), str_lit("TModels_V"))) return -1;
-    u64 key = hash_u64(args[0].type);
+    u64 key = hash_u64(canonical(s, args[0].type));
     for (u32 i = 1; i < count; ++i) {
         if (args[i].kind != ArgKind::Type) return -1;
         key = hash_u64(key ^ (u64{canonical(s, args[i].type)} << 8) ^ i);
@@ -1978,6 +1978,7 @@ static int models_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* o
             // own initializer, so whatever asks (a template's enable_if, as a rule) fails to
             // substitute, and the question is answered without it.
             *why = Why::Substitution;
+            ++s->models_cut;
             return 0;
         }
         holds = static_cast<int>(*known) - 1;

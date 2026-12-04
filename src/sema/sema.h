@@ -381,6 +381,8 @@ struct Sema {
                                         //   after it are not found by unqualified lookup. 0: no limit
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
                                         //   whole, as for a call in a template's instance
+    u32 models_cut;                     // how many times a concept was asked about inside its own
+                                        // question, and whatever asked was left out for it
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
     HashMap<u64, u64> deductions;       // a hash of a function template and a call's argument types to what

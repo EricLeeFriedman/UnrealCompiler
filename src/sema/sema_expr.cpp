@@ -1005,7 +1005,16 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
             case DeclKind::TemplateValueParam: {
                 // In an instance, the value it stands for there.
                 TArg arg = {};
-                if (t->body_inst == 0 || !find_binding(s, t->env.inst, decl, &arg) || arg.kind != ArgKind::Value || arg.type == 0) return unknown();
+                if (t->body_inst == 0 || !find_binding(s, t->env.inst, decl, &arg) || arg.kind != ArgKind::Value) return unknown();
+                if (arg.type == 0) {
+                    // A literal written for a function template's parameter carries no type:
+                    // the parameter's own, where that is a type and not another parameter.
+                    QualType declared = decl_type(s, decl, t->env.inst);
+                    if (declared == 0 || is_unresolved(s, declared)) return unknown();
+                    TypeKind kind = canonical_type(s, declared).kind;
+                    if (kind != TypeKind::Builtin && kind != TypeKind::Enum) return unknown();
+                    return prvalue(canonical(s, declared) & ~kQualMask);
+                }
                 return prvalue(canonical(s, arg.type) & ~kQualMask);
             }
             case DeclKind::UsingDecl:

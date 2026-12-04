@@ -53,6 +53,10 @@ Conv conv_of(Rank rank) {
 // -1 if `a` is the better conversion, 1 if `b` is, 0 if neither.
 int compare_conv(const Conv& a, const Conv& b) {
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
+    // (Through a constructor or a conversion function: what it makes is a value, which an
+    // rvalue reference takes before an lvalue reference does. That is the move constructor
+    // before the copy constructor for "T x = y" where y's class converts itself to T.)
+    if (a.rank == Rank::User && a.is_ref && b.is_ref && a.rref != b.rref) return a.rref ? -1 : 1;
     if (a.rank == Rank::User || a.rank == Rank::Ellipsis) return 0;
     if (a.is_ref && b.is_ref) {
         // An rvalue reference bound to an rvalue beats an lvalue reference bound to it.
@@ -393,7 +397,18 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     const Type ft = type_of(s, from);
     // Whether the reference could bind to the argument itself: the same type or a base of it.
     int distance = -1;
-    if ((target & ~kQualMask) == (from & ~kQualMask)) {
+    // (An array's qualifiers are its elements': "const T (&)[N]" binds to an array of T.)
+    bool same_array = false;
+    if (tt.kind == TypeKind::Array && ft.kind == TypeKind::Array && tt.b == ft.b && ((tt.flags ^ ft.flags) & kTypeIncomplete) == 0) {
+        QualType target_element = canonical(s, tt.a);
+        QualType from_element = canonical(s, ft.a);
+        if ((target_element & ~kQualMask) == (from_element & ~kQualMask)) {
+            same_array = true;
+            tq |= qt_quals(target_element);
+            fq |= qt_quals(from_element);
+        }
+    }
+    if ((target & ~kQualMask) == (from & ~kQualMask) || same_array) {
         distance = 0;
     } else if (tt.kind == TypeKind::Record && ft.kind == TypeKind::Record) {
         distance = base_distance(s, Entity{ft.a, ft.d}, Entity{tt.a, tt.d}, 0);
@@ -700,6 +715,9 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     } else if (set->written_count != 0) {
         return;  // "f<int>(x)" is not a function that is not a template
     }
+    // A function that is not a template, with a requires-clause of its own (a member of a
+    // class template, constrained by the class's arguments): not a candidate where it fails.
+    if (!c.is_template && trailing_clause_holds(s, fn, inst) == 0) return;
     QualType type = c.is_template && !deduced ? decl_type_written(s, fn) : expr_decl_type(s, fn, inst);
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
     if (ft.kind != TypeKind::Function || ((!c.is_template || deduced) && is_unresolved(s, type))) {
@@ -1679,6 +1697,34 @@ u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst) {
 }
 
 // The type a conversion function converts to: what is written after "operator".
+u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst) {
+    const Parser* p = s->p;
+    const Type fc = canonical_type(s, from);
+    if (fc.kind != TypeKind::Record) return 0;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, fc.a, fc.d, &def, &env, &why)) return 0;
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    QualType wanted = canonical(s, to) & ~kQualMask;
+    u32 chosen = 0;
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function || has_keyword(s, x, Kw::explicit_)) continue;
+        QualType target = conversion_target(s, x, env);
+        if (target == 0 || is_unresolved(s, target)) return 0;
+        Type tc = canonical_type(s, target);
+        QualType made = canonical(s, target);
+        if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) made = canonical(s, tc.a);
+        if ((made & ~kQualMask) != wanted) continue;
+        // (Declared again, in the class and where it is defined: the latest stands for it.)
+        if (chosen == 0) chosen = x;
+    }
+    *inst = env;
+    return chosen;
+}
+
 QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     u32 tok = s->p->decls.data[fn].tok;
     if (kw_at(s, tok) != Kw::operator_) return 0;

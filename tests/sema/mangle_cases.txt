@@ -203,3 +203,14 @@ V4f e(V4f x) { return x; }
 V4i g(V4i x, V4i y, V16c z, V4i w) { return x; }
 struct S { V4f v; V2d w; };
 S f(S s, V4i i) { return s; }
+
+==== array_variables
+int counts[3];
+extern const int limits[2];
+const int limits[2] = {1, 2};
+unsigned char bytes[16];
+struct Holder { static unsigned empty[1]; static const char name[4]; protected: static long long wide[2]; };
+unsigned Holder::empty[1] = {7};
+const char Holder::name[4] = "abc";
+long long Holder::wide[2];
+namespace N { int* slots[4]; struct P { int a; }; P items[2]; }

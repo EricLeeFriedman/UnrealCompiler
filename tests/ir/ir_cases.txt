@@ -2181,6 +2181,61 @@ int file_len() { const char* f = __builtin_FILE(); const char* g = __FILE__; int
 bool lam(int k) { return CHECKED(k != 0); }
 int run() { return line_here() + in_macro() * 10 + file_len() * 100 + lam(0) * 1000 + lam(1) * 10000; }
 
+==== members_with_requires_and_array_statics
+template <class A> struct Traits { enum { Aligned = false }; };
+struct Plain { int base; int resize(int a, int b, unsigned long long n) { return base + a + b + (int)n; } };
+struct Fancy { int base; int resize(int a, int b, unsigned long long n, unsigned align) { return base + a + b + (int)n + (int)align * 1000; } };
+template <> struct Traits<Fancy> { enum { Aligned = true }; };
+template <class S> struct Inline { S second;
+    int resize(int a, int b, unsigned long long n) requires (!Traits<S>::Aligned) { return second.resize(a, b, n) + 1; }
+    int resize(int a, int b, unsigned long long n, unsigned align = 16) requires (!!Traits<S>::Aligned) { return second.resize(a, b, n, align) + 2; }
+    int grow(int a, int b) { return resize(a, b, sizeof(unsigned)); } };
+struct Bits { static unsigned Empty[1]; unsigned* hash; void reset() { hash = Empty; } static constexpr int Len() { return (int)(sizeof(Empty) / sizeof(Empty[0])); } };
+unsigned Bits::Empty[1] = {7};
+int run() { Inline<Plain> p; p.second.base = 10; Inline<Fancy> f; f.second.base = 20; Bits b; b.reset(); return p.grow(1, 2) + f.grow(3, 4) + (int)*b.hash + Bits::Len(); }
+
+==== counting_arrays
+template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { typedef T type; };
+template <typename T, typename enable_if<(__is_array(T)), int>::type = 0> auto Helper(T& t) -> char(&)[sizeof(t) / sizeof(t[0]) + 1];
+template <typename T, unsigned N> char (&Helper2(const T (&)[N]))[N + 1];
+#define COUNT(a) (sizeof(Helper(a)) - 1)
+#define COUNT2(a) (sizeof(Helper2(a)) - 1)
+struct H { unsigned char Hash[20]; static constexpr int Len() { return COUNT(Hash) * 2; } static constexpr int Len2() { return COUNT2(Hash) * 2; } int m() const { return (int)COUNT(Hash); } };
+int local() { int a[7]; return (int)COUNT(a); }
+int local2() { int a[7]; return (int)COUNT2(a); }
+template <typename T, unsigned N> int A1(const T (&)[N]) { return N; }
+template <typename T, unsigned N> int A2(T (&a)[N]) { return N + (int)sizeof(a); }
+template <unsigned N> int A3(int (&a)[N]) { return N; }
+template <typename T> int A4(T (&a)[7]) { return (int)sizeof(T); }
+template <typename T, unsigned long long N> int A5(T (&a)[N]) { return (int)N; }
+int taken() { int a[7]; const long long b[3] = {1, 2, 3}; return A1(a) + A1(b) * 10 + A2(a) * 100 + A3(a) * 1000 + A4(a) + A5(b); }
+int run() { H h; return H::Len() + H::Len2() * 100 + local() * 10000 + local2() * 100000 + h.m() + taken(); }
+
+==== packs_in_lists_of_initializers
+template <unsigned... I> struct Seq {};
+struct Out { int total; int count; Out& operator<<(int v) { total = total * 10 + v; ++count; return *this; } };
+template <class S, class... Ts> struct Base;
+template <unsigned... I, class... Ts> struct Base<Seq<I...>, Ts...> { int vals[4];
+    template <unsigned K> int get() const { return vals[K]; }
+    static void write(Out& o, Base& t) { int temp[] = {0, (o << t.template get<I>(), 0)...}; (void)temp; }
+    static int sum(const Base& t) { int each[] = {t.template get<I>()...}; int total = 0; for (int v : each) total += v; return total + (int)(sizeof(each) / sizeof(each[0])) * 1000; } };
+template <class... Ts> int widths(Ts...) { int sizes[] = {(int)sizeof(Ts)..., 1}; int total = 0; for (int v : sizes) total = total * 10 + v; return total; }
+int run() { Base<Seq<0, 1, 2>, int, char, long long> b = {{4, 5, 6, 7}}; Out o = {0, 0}; Base<Seq<0, 1, 2>, int, char, long long>::write(o, b); return o.total + o.count * 1000 + Base<Seq<0, 1, 2>, int, char, long long>::sum(b) + widths((char)1, 2, 3ll) * 7; }
+
+==== references_to_converted_arguments
+int ended = 0;
+struct Pair { int k; int v; };
+struct Init { int key; int value; Init(const Pair& p) : key(p.k), value(p.v) {} ~Init() { ++ended; } };
+struct Text { const char* s; int n; Text(const char* t) : s(t), n(0) { while (t[n] != 0) ++n; } };
+struct Small { int x; operator Pair() const { Pair p = {x, x * 2}; return p; } };
+struct Num { long long v; Num(int i) : v(i * 3) {} };
+int key_of(const Init& i) { return i.key * 10 + i.value; }
+int length(const Text& t) { return t.n; }
+int sum(const Pair& p) { return p.k + p.v; }
+long long triple(const Num& n) { return n.v; }
+struct Funcs { static int get(const Init& e) { return e.key; } };
+int run() { Pair p = {3, 4}; Small s = {5}; return key_of(p) + length("hello") * 100 + sum(s) * 1000 + (int)triple(7) + Funcs::get(p) * 7 + ended * 100000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

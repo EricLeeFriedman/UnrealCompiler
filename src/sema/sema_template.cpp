@@ -957,6 +957,14 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         if (forwarding && arg.category == kLvalue) from = type_reference(s, from, false);
         // A reference to a more qualified type binds too.
         if (!forwarding) from |= qt_quals(pattern);
+        // (To an array of more qualified elements, "const T (&)[N]", likewise: an array's
+        // qualifiers are its elements'.)
+        const Type from_array = type_of(s, from);
+        if (!forwarding && from_array.kind == TypeKind::Array && !(from_array.flags & kTypeIncomplete) &&
+            (inner.kind == TypeKind::Array || inner.kind == TypeKind::DependentArray)) {
+            u32 more = qt_quals(canonical(s, inner.a)) | qt_quals(pattern);
+            if (more != 0) from = type_array(s, canonical(s, from_array.a) | more, from_array.b, false);
+        }
     } else {
         // By value: an array or a function is a pointer, and qualifiers do not count.
         const Type ft = type_of(s, from);
@@ -1053,6 +1061,8 @@ bool is_constrained_param(const Sema* s, u32 param) {
 }
 
 }  // namespace
+
+int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 
 namespace {
 

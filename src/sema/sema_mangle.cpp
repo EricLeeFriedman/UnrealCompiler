@@ -729,21 +729,36 @@ bool mangle_variable(Mangler* m, u32 var) {
     }
     if (p->scopes.data[d.scope].kind == ScopeKind::Class) {
         u8 access = d.reserved & kDeclAccessMask;
-        if (access == 0) {
+        u32 owner = p->scopes.data[d.scope].owner;
+        if (access == 0 || d.parent != owner) {
             // A static member's definition outside its class: its declaration in the class
             // says how it may be reached.
             const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-            for (u32 x = latest != nullptr ? *latest : 0; x != 0 && access == 0; x = p->decls.data[x].prev_named) {
+            u8 declared = 0;
+            for (u32 x = latest != nullptr ? *latest : 0; x != 0 && declared == 0; x = p->decls.data[x].prev_named) {
                 const Decl& other = p->decls.data[x];
-                if (other.kind == DeclKind::Var && other.scope == d.scope) access = other.reserved & kDeclAccessMask;
+                if (other.kind == DeclKind::Var && other.scope == d.scope && other.parent == owner) declared = other.reserved & kDeclAccessMask;
             }
+            if (declared != 0) access = declared;
         }
         if (access == 0) return false;
         put(m, access == kDeclPrivate ? '0' : access == kDeclProtected ? '1' : '2');
     } else {
         put(m, '3');
     }
-    if (c.kind == TypeKind::Array || c.kind == TypeKind::Function) return false;
+    if (c.kind == TypeKind::Array) {
+        // An array is written as a pointer to its element would be, "PA" (to a const one,
+        // "QB"), then the element, then the element's qualifiers again. An array of arrays is
+        // not written yet.
+        QualType element = canonical(s, c.a);
+        u32 quals = qt_quals(element) | qt_quals(q);
+        if (type_of(s, element).kind == TypeKind::Array || type_of(s, element).kind == TypeKind::Function || (quals & kQualVolatile)) return false;
+        put(m, (quals & kQualConst) ? str_lit("QB") : str_lit("PA"));
+        if (!put_type(m, element & ~kQualMask, false)) return false;
+        put(m, qualifier_code(quals));
+        return true;
+    }
+    if (c.kind == TypeKind::Function) return false;
     if (!put_type(m, q, false)) return false;
     // After the type: for a pointer or a reference, that it is a 64-bit one and the qualifiers
     // of what it points to; for anything else, the variable's own.

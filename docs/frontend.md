@@ -1337,6 +1337,20 @@ candidates that are one function: as written, and with the operands swapped, and
 one operand becomes the base as the object and the other as the argument. That is the
 operator as written (`compare_candidates`), not an ambiguity.
 
+What the standard library's `std::atomic` is written with is the compiler's own, and is
+instructions, not calls (`builtin_expr`), whether or not a header declares the names (no
+such function is in any library):
+
+- `__iso_volatile_load32(p)` and `__iso_volatile_store32(p, v)`, and those of 8, 16 and 64
+  bits: a volatile load and store.
+- `_InterlockedExchange`, `_InterlockedExchangeAdd`, `_InterlockedAnd`, `_InterlockedOr` and
+  `_InterlockedXor` give what was there (`atomicrmw`); `_InterlockedIncrement` and
+  `_InterlockedDecrement` what is there now; `_InterlockedCompareExchange` what was there
+  (`cmpxchg`). Each is on a long, or on what its name ends with: 8, 16, 64, or `Pointer`.
+- `__builtin_addressof(x)` is x's address whatever `operator&` its class has.
+- `__builtin_bit_cast(T, x)` is x's bytes read as a T, for a T that is a number, an enum or a
+  pointer, as many bytes as x.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1505,14 +1519,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 49 |
-| Functions generated in them, all computing what clang's do | 640 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 613 |
+| Cases | 50 |
+| Functions generated in them, all computing what clang's do | 663 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 636 |
 
-On the 72 quick-benchmark compiles, 157,510 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 157,648 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 150,985 are generated: 96%. LLVM accepts all 72 modules
+each compile that uses them). 151,453 are generated: 96%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

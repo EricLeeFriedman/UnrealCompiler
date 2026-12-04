@@ -3386,6 +3386,83 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         return fail(e, "an atomic operation not generated yet");
     }
+    if (name.len > 12 && std::memcmp(name.data, "_Interlocked", 12) == 0) {
+        // An atomic operation on what the first argument points to, which is of the type the
+        // function gives: (p, v) exchanges, adds or combines and gives what was there, (p)
+        // counts up or down and gives what is there now, and (p, v, expected) exchanges if
+        // what is there is `expected` and gives what was there.
+        Scalar sc = v.scalar;
+        if (sc.kind != kInt && sc.kind != kPointer) return fail(e, "an atomic operation on this");
+        Str rest = Str{name.data + 12, name.len - 12};
+        while (rest.len != 0 && rest.data[rest.len - 1] >= '0' && rest.data[rest.len - 1] <= '9') --rest.len;
+        if (sc.kind == kPointer && rest.len > 7) rest.len -= 7;
+        const char* ty = reg_type(sc);
+        u32 align = scalar_align(sc);
+        const char* operation = str_eq(rest, str_lit("Exchange")) ? "xchg" : str_eq(rest, str_lit("ExchangeAdd")) ? "add" : str_eq(rest, str_lit("And")) ? "and"
+                                : str_eq(rest, str_lit("Or")) ? "or" : str_eq(rest, str_lit("Xor")) ? "xor" : nullptr;
+        if (operation != nullptr && argc == 2) {
+            Val place = rvalue(e, args[0]);
+            Val operand = convert(e, rvalue(e, args[1]), type, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(v.text), operation, S(place.text), ty, S(operand.text), align);
+            return v;
+        }
+        bool up = str_eq(rest, str_lit("Increment"));
+        if ((up || str_eq(rest, str_lit("Decrement"))) && argc == 1 && sc.kind == kInt) {
+            Val place = rvalue(e, args[0]);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str was = temp_name(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s 1 seq_cst, align %u\n", S(was), up ? "add" : "sub", S(place.text), ty, align);
+            putf(e->out, "  %.*s = %s %s %.*s, 1\n", S(v.text), up ? "add" : "sub", ty, S(was));
+            return v;
+        }
+        if (str_eq(rest, str_lit("CompareExchange")) && argc == 3) {
+            Val place = rvalue(e, args[0]);
+            Val desired = convert(e, rvalue(e, args[1]), type, false);
+            Val expected = convert(e, rvalue(e, args[2]), type, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str pair = temp_name(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = cmpxchg volatile ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), S(place.text), ty, S(expected.text), ty, S(desired.text), align);
+            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n", S(v.text), ty, S(pair));
+            return v;
+        }
+        return fail(e, "an atomic operation not generated yet");
+    }
+    if (name.len > 19 && std::memcmp(name.data, "__iso_volatile_", 15) == 0) {
+        // A read or a write of memory that must happen as written, 8 to 64 bits wide.
+        bool is_load = std::memcmp(name.data + 15, "load", 4) == 0;
+        Str width = Str{name.data + (is_load ? 19 : 20), name.len - (is_load ? 19 : 20)};
+        u32 bits = str_eq(width, str_lit("8")) ? 8 : str_eq(width, str_lit("16")) ? 16 : str_eq(width, str_lit("32")) ? 32 : str_eq(width, str_lit("64")) ? 64 : 0;
+        if (bits == 0 || argc != (is_load ? 1u : 2u)) return fail(e, "a volatile read or write of this form");
+        Scalar held = {kInt, static_cast<u8>(bits), true};
+        Val place = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (place.scalar.kind != kPointer) return fail(e, "a volatile read or write of this form");
+        if (is_load) {
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = load volatile i%u, ptr %.*s, align %u\n", S(v.text), bits, S(place.text), bits / 8);
+            return v;
+        }
+        Str value = to_scalar(e, rvalue(e, args[1]), held, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        putf(e->out, "  store volatile i%u %.*s, ptr %.*s, align %u\n", bits, S(value), S(place.text), bits / 8);
+        return v;
+    }
+    if (str_eq(name, str_lit("__builtin_addressof")) && argc == 1) {
+        Val object = expr(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (!object.is_lvalue || object.bit_width != 0) return fail(e, "the address of something that has none");
+        v.text = object.text;
+        return v;
+    }
     if (str_eq(name, str_lit("__builtin_expect")) && argc == 2) {
         // The value is the first argument; the second only says what it will likely be.
         Val value = rvalue(e, args[0]);
@@ -3709,6 +3786,19 @@ Val call_expr(Emit* e, u32 node) {
             case kWhyNoCandidate: return fail(e, "a call nothing found can take");
             case kWhyTooMany: return fail(e, "a call with more candidates than are looked at");
             default: return fail(e, "a call that is not of a function by name");
+        }
+    }
+    {
+        // The compiler's own atomic functions, where a header declares them: no such function
+        // is anywhere, they are instructions.
+        const Decl& cd = p->decls.data[callee];
+        if (cd.kind == DeclKind::Function && cd.name != 0 && cd.name < kNameSpecial && home_scope(p, callee).kind != ScopeKind::Class) {
+            Str text = ident_text(s, cd.name);
+            if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0)) {
+                bool handled = false;
+                Val made = builtin_expr(e, node, text, body_expr(&e->typer, node).type, &handled);
+                if (handled) return made;
+            }
         }
     }
     u32 args[kMaxCallArgs] = {};
@@ -4451,6 +4541,35 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Delete: return delete_expr(e, node);
         case NodeKind::InitList: return fail(e, "a list of initializers");
         case NodeKind::Throw: return fail(e, "throw");
+        case NodeKind::Builtin: {
+            if (kw_at(s, n.tok) != Kw::builtin_bit_cast || n.first == 0 || s->p->nodes.data[n.first].next == 0) return fail(e, "an expression not generated yet");
+            // "__builtin_bit_cast(T, x)": x's bytes, read as a T. Both are as many bytes.
+            Expr typed = body_expr(&e->typer, node);
+            if (typed.type == 0) return fail(e, "a bit cast with no type");
+            Val from = expr(e, s->p->nodes.data[n.first].next);
+            if (e->why != nullptr) return Val{};
+            Scalar to = scalar_of(s, typed.type);
+            u64 size_to = 0;
+            u64 size_from = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (to.kind == kNone || to.kind == kVoid || !sema_size_align(s, typed.type, &size_to, &align, &why) || !sema_size_align(s, from.type, &size_from, &align, &why) ||
+                size_to != size_from || from.bit_width != 0) {
+                return fail(e, "a bit cast between these types");
+            }
+            Val bytes = {};
+            bytes.type = typed.type;
+            bytes.scalar = to;
+            bytes.is_lvalue = true;
+            if (from.is_lvalue) {
+                bytes.text = from.text;
+            } else {
+                if (from.scalar.kind == kNone || from.scalar.kind == kVoid) return fail(e, "a bit cast of a temporary object");
+                bytes.text = temp_slot(e, static_cast<u32>(size_from), align);
+                store(e, from, bytes.text);
+            }
+            return load(e, bytes);
+        }
         default: return fail(e, "an expression not generated yet");
     }
 }

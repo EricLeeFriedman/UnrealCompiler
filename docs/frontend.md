@@ -1371,6 +1371,14 @@ An operator on objects that no function is chosen for says why, as a call does
 (`body_call_why` gives what overload resolution noted, whether or not the expression then
 got a type).
 
+"new (x) T(...)" where x is not a pointer to the memory calls an operator new of the
+program's with the size and x: "new (Array) T", by Unreal's `operator new(size_t, TArray&)`,
+and those of its sparse arrays, sets and chunked arrays. Semantic analysis finds the
+function as a call "operator new(size, x)" would and notes it for the expression
+(`new_expr`); the generator calls it with the size before the arguments written
+(`Emit::leading`) and makes the object in what it returns. A class's own operator new and
+the array form are not followed here.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1539,14 +1547,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 52 |
-| Functions generated in them, all computing what clang's do | 688 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 661 |
+| Cases | 53 |
+| Functions generated in them, all computing what clang's do | 696 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 669 |
 
-On the 72 quick-benchmark compiles, 163,929 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 168,583 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 157,342 are generated: 96%. LLVM accepts all 72 modules
+each compile that uses them). 161,447 are generated: 96%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

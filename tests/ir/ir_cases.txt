@@ -1922,6 +1922,23 @@ int run() {
     return a + (int)(l64(&w) >> 38) + c + l16(&h) + addr(o)->v + cast<int>(E::B) + (int)cast<E>(3) + (cast<int>(f) >> 20) + (int)cast<float>(0x40000000) + (int)st.load() * 100 + first * 1000 + second * 2000 + (int)want * 10000 + si.load() + interlocked();
 }
 
+==== conditions_that_declare
+struct Node { int v; Node* next; };
+struct Flag { int v; explicit operator bool() const { return v != 0; } };
+struct Kept { int* count; int v; Kept(int* c, int x) : count(c), v(x) { *count += 1; } ~Kept() { *count += 100; } explicit operator bool() const { return v > 2; } };
+Node* find(Node* from, int v) { for (Node* n = from; n; n = n->next) if (n->v == v) return n; return nullptr; }
+int pick(Node* list, int v) { if (Node* n = find(list, v)) return n->v * 10; else return -1; }
+int sum(Node* list) { int total = 0; Node* at = list; while (Node* n = at) { total += n->v; at = n->next; } return total; }
+int count_down(int from) { int steps = 0; while (int left = from - steps) { if (left == 2) break; ++steps; } return steps; }
+int flagged(int x) { if (Flag f = Flag{x}) return f.v + 1; return 0; }
+int with_init(int x) { if (int y = x * 2; int z = y - 4) return z; else return y + 100; }
+int kept(int x) { int count = 0; if (Kept k = Kept(&count, x)) { count += k.v; } else { count += 7; } return count; }
+int autos(Node* list) { if (auto* n = find(list, 2)) { if (auto v = n->v - 2) return v; return 50; } return 60; }
+int run() {
+    Node c = {3, nullptr}; Node b = {2, &c}; Node a = {1, &b};
+    return pick(&a, 3) + pick(&a, 9) + sum(&a) * 100 + count_down(9) * 1000 + flagged(4) + flagged(0) + with_init(2) + with_init(5) + kept(1) * 3 + kept(5) * 7 + autos(&a);
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

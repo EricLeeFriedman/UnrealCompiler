@@ -2874,6 +2874,14 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
             const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
             if (ft.kind == TypeKind::Function) {
                 t->is_const = (ft.flags & kTypeConst) != 0;
+            } else if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Cycle && sx != nullptr) {
+                // Its type is being worked out from what this very body returns ("auto f()
+                // const { return m; }"): what stands after its parameters says.
+                for (u32 tok = sx->decl_end, steps = 0; tok > sx->decl_first && steps < 8; ++steps) {
+                    --tok;
+                    if (tok_is(s, tok, Tok::RParen)) break;
+                    if (kw_at(s, tok) == Kw::const_) t->is_const = true;
+                }
             } else {
                 t->cls = 0;
             }
@@ -3175,7 +3183,13 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             DeclKind kind = p->decls.data[decl].kind;
             if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field) {
                 QualType declared = expr_decl_type(s, decl, inst);
-                if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+                if (declared != 0 && !is_unresolved(s, declared)) {
+                    out = declared;
+                } else if (kind == DeclKind::Var && declared != 0 && unresolved_why(s, declared) == Why::Auto) {
+                    // A variable declared auto: the type its initializer gives it.
+                    QualType deduced = body_auto_type(&t, decl);
+                    if (deduced != 0 && !is_unresolved(s, deduced)) out = deduced;
+                }
             }
         }
     } else if (n.kind == NodeKind::Member) {
@@ -4088,6 +4102,57 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
 }
 
 bool body_range_for(Typer* t, u32 node, RangeFor* out) { return range_for_info(t, node, out, 0); }
+
+static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype);
+
+QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype) {
+    // Kept, beside what lambdas return: worked out once, and 0 while it is being worked out
+    // (a function that calls itself before its first return).
+    u64 key = hash_u64((u64{inst} << 32) | fn) ^ 0xD1B54A32D192ED03ull;
+    if (const QualType* known = s->closure_results.find(key)) return *known;
+    s->closure_results.put(key, 0);
+    QualType result = deduce_return(s, fn, inst, as_decltype);
+    s->closure_results.put(key, result);
+    return result;
+}
+
+static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype) {
+    const Parser* p = s->p;
+    u32 definition = function_definition(s, fn, inst);
+    u32 body = definition != 0 ? p->decls.data[definition].init : 0;
+    if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return 0;
+    u32 block = 0;
+    for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
+        if (p->nodes.data[child].kind != NodeKind::MemInit) block = child;
+    }
+    if (block == 0) return 0;
+    Typer t = {};
+    if (inst != 0) {
+        typer_begin_inst(s, &t, definition, inst);
+    } else {
+        typer_begin_body(s, &t, definition);
+    }
+    if (t.in_template) return 0;
+    bool found = false;
+    u32 value = first_return(s, t.env, block, &found, 0);
+    if (value == 0) return type_builtin(s, Builtin::Void);
+    while (p->nodes.data[value].kind == NodeKind::Paren && p->nodes.data[value].first != 0 && !as_decltype) value = p->nodes.data[value].first;
+    Expr e = type_expr(&t, value, 0);
+    if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+    QualType type = canonical(s, e.type);
+    const Type c = type_of(s, type);
+    if (as_decltype) {
+        // (A name or a member not in parentheses is its declared type, which is not worked out here.)
+        NodeKind returned = p->nodes.data[value].kind;
+        if (returned == NodeKind::Name || returned == NodeKind::Member) return 0;
+        if (e.category == kLvalue) return type_reference(s, type, false);
+        if (e.category != kPrvalue) return type_reference(s, type, true);
+        return c.kind == TypeKind::Record ? type : type & ~kQualMask;
+    }
+    if (c.kind == TypeKind::Array) return type_pointer(s, c.a);
+    if (c.kind == TypeKind::Function) return type_pointer(s, type & ~kQualMask);
+    return type & ~kQualMask;
+}
 
 bool declares_comma_operator(Sema* s) {
     if (s->comma_operators == 0) {

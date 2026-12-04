@@ -1485,6 +1485,29 @@ template parameter packs it names (`array_from_initializer` for the bound, `arra
 the values). A comma whose operands are objects is the built-in one where the program
 declares no "operator," at all (`declares_comma_operator`).
 
+A function declared to return `auto` or `decltype(auto)`, with no type after "->", returns
+what its body returns first (`deduced_return`, asked for when the function's type is read:
+`read_decl_type`), as `auto` has it (an array is a pointer, a reference what it refers to,
+qualifiers go) or as `decltype` has it (a reference for an lvalue). It is worked out once,
+and is not known while it is being worked out, so a function that calls itself before its
+first return is not followed. A member function's body is typed with its class's "this"
+even then: whether it is a const one is read from what stands after its parameters
+(`typer_begin`).
+
+A template type parameter written with a concept, "template <CChar C>", is checked once the
+argument is deduced (`param_constraint_holds`): the concept with the argument first, then
+the arguments written for it.
+
+`decltype(n)` of a variable declared `auto` is the type its initializer gives it. What a
+function's body declares is read in the function's own instance, which for a member template
+of a class template is inside the class's (`owner_inst`): "using N = decltype(n);" there.
+
+"const T" takes an array of const elements, and T is then the array of elements without it
+(`deduce_type`), which is how `std::remove_cv_t` works on an array. An array type that is a
+template argument is written "$$BY", its bounds, and its element, as clang writes it. "+a" of
+an array is its first element's address. A constant variable template's specialization whose
+value is known where it is named is that value.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1653,14 +1676,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 67 |
-| Functions generated in them, all computing what clang's do | 877 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 847 |
+| Cases | 72 |
+| Functions generated in them, all computing what clang's do | 929 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 892 |
 
-On the 72 quick-benchmark compiles, 181,531 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 182,936 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 176,769 are generated: 97%. LLVM accepts all 72 modules
+each compile that uses them). 178,532 are generated: 98%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

@@ -2037,6 +2037,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         QualType var_type = decl_type(s, pattern, var_inst);
         if (var_type == 0 || is_unresolved(s, var_type) || is_reference(s, var_type)) return fail(e, "a variable template's specialization of this type");
         Scalar var_scalar = scalar_of(s, var_type);
+        if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool)) {
+            // A constant whose value is known where it is named is that value ("TIsX_V<T>").
+            Value known = {};
+            Why known_why = Why::None;
+            if (eval_node(s, node, e->typer.env, &known, &known_why)) return constant(e, typed.type, known.bits);
+        }
         bool object = canonical_type(s, var_type).kind == TypeKind::Record;
         if (object) {
             // An object that is all zeros and needs no ending: one with no table of virtual
@@ -2614,6 +2620,11 @@ Val unary_expr(Emit* e, u32 node) {
         case Tok::Tilde: {
             Val operand = rvalue(e, n.first);
             if (e->why != nullptr) return Val{};
+            if (op == Tok::Plus && operand.scalar.kind == kPointer && v.scalar.kind == kPointer) {
+                // "+p", and "+a" of an array, which is its first element's address.
+                v.text = operand.text;
+                return v;
+            }
             if (v.scalar.kind == kVector && operand.scalar.kind == kVector && operand.scalar.lanes == v.scalar.lanes && operand.scalar.bits == v.scalar.bits &&
                 operand.scalar.lane_float == v.scalar.lane_float) {
                 // A vector, element by element.

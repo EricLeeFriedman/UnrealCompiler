@@ -1640,6 +1640,24 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         }
         default: break;
     }
+    if (d.kind == DeclKind::Function && result != 0 && is_unresolved(s, result)) {
+        // "auto f() { return x; }" and "decltype(auto) f() { ... }": what the body returns.
+        const Type ft = type_of(s, result);
+        const Type returned = ft.kind == TypeKind::Function && ft.a != 0 ? type_of(s, ft.a) : Type{};
+        Why why = returned.kind == TypeKind::Unresolved ? static_cast<Why>(returned.a) : Why::None;
+        bool as_decltype = why == Why::Decltype && kw_at(s, returned.b) == Kw::decltype_ && tok_is(s, returned.b + 1, Tok::LParen) &&
+                           kw_at(s, returned.b + 2) == Kw::auto_ && tok_is(s, returned.b + 3, Tok::RParen);
+        if ((why == Why::Auto || as_decltype) && ft.c <= 32) {
+            QualType params[32] = {};
+            bool known = true;
+            for (u32 i = 0; i < ft.c; ++i) {
+                params[i] = s->type_lists.data[ft.b + i];
+                known = known && !is_unresolved(s, params[i]);
+            }
+            QualType deduced = known ? deduced_return(s, decl, inst, as_decltype) : 0;
+            if (deduced != 0 && !is_unresolved(s, deduced)) result = type_function(s, deduced, params, ft.c, static_cast<u16>(ft.flags & ~kTypeUnresolvedPart));
+        }
+    }
     if (as_written) return result;
     info = info_of(s, decl, inst);
     info->type = result;

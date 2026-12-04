@@ -36,4 +36,7 @@ const TypeCase kMangleCases[] = {
     {"array_variables",
      "int counts[3];\nextern const int limits[2];\nconst int limits[2] = {1, 2};\nunsigned char bytes[16];\nstruct Holder { static unsigned empty[1]; static const char name[4]; protected: static long long wide[2]; };\nunsigned Holder::empty[1] = {7};\nconst char Holder::name[4] = \"abc\";\nlong long Holder::wide[2];\nnamespace N { int* slots[4]; struct P { int a; }; P items[2]; }\n",
      "\?counts@@3PAHA\n\?limits@@3QBHB\n\?limits@@3QBHB\n\?bytes@@3PAEA\n\?empty@Holder@@2PAIA\n\?name@Holder@@2QBDB\n\?wide@Holder@@1PA_JA\n\?empty@Holder@@2PAIA\n\?name@Holder@@2QBDB\n\?wide@Holder@@1PA_JA\n\?slots@N@@3PAPEAHA\n\?items@N@@3PAUP@1@A\n"},
+    {"arrays_as_template_arguments",
+     "template <class T> struct Box { T* p; };\ntemplate <class T, class U> int both(T&& t, U* u) { return 0; }\ntemplate <class T> int one(T& t) { return 0; }\nvoid use(Box<int[3]>& a, Box<const char[2][4]>& b) {}\nint run() { int a[3]; const unsigned char b[20] = {}; long long c[2][5]; both(a, &a); both(b, &b); one(a); one(b); one(c); return one(\"text\"); }\n",
+     "\?use@@YAXAEAU\?$Box@$$BY02H@@AEAU\?$Box@$$BY113$$CBD@@@Z\n\?run@@YAHXZ\n\?\?$both@AEAY02H$$BY02H@@YAHAEAY02HPEAY02H@Z\n\?\?$both@AEAY0BE@$$CBE$$BY0BE@$$CBE@@YAHAEAY0BE@$$CBEPEAY0BE@$$CBE@Z\n\?\?$one@$$BY02H@@YAHAEAY02H@Z\n\?\?$one@$$BY0BE@$$CBE@@YAHAEAY0BE@$$CBE@Z\n\?\?$one@$$BY114_J@@YAHAEAY114_J@Z\n\?\?$one@$$BY04$$CBD@@YAHAEAY04$$CBD@Z\n"},
 };

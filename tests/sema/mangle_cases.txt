@@ -214,3 +214,10 @@ unsigned Holder::empty[1] = {7};
 const char Holder::name[4] = "abc";
 long long Holder::wide[2];
 namespace N { int* slots[4]; struct P { int a; }; P items[2]; }
+
+==== arrays_as_template_arguments
+template <class T> struct Box { T* p; };
+template <class T, class U> int both(T&& t, U* u) { return 0; }
+template <class T> int one(T& t) { return 0; }
+void use(Box<int[3]>& a, Box<const char[2][4]>& b) {}
+int run() { int a[3]; const unsigned char b[20] = {}; long long c[2][5]; both(a, &a); both(b, &b); one(a); one(b); one(c); return one("text"); }

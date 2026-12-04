@@ -131,3 +131,42 @@ void pp(int* const* a, const char* const& b, int* volatile* c, int** d, int* con
 int* const* gpp;
 template <class T> void cr(const T& a, const T* b) {}
 void use4() { int* p = 0; const char* q = 0; cr(p, &p); cr(q, &q); }
+
+==== conversions_virtuals_friends_and_definitions_outside
+namespace N { struct S { int a; }; }
+struct Conv { operator int() const; operator N::S*(); explicit operator bool() const noexcept; operator const char*() const; template <class T> operator T() const { return T(); } };
+Conv::operator int() const { return 1; }
+struct Base { virtual void v1(); virtual int v2(int) const; virtual ~Base(); void nv(); };
+struct Derived : Base { void v1(); int v2(int) const; void nv(); virtual void own(); };
+struct More : Derived { void v1(); void own(); int v2(long) const; };
+void Derived::v1() {}
+struct Fr { friend void fr1(Fr) {} friend bool operator==(const Fr&, const Fr&) { return true; } friend struct Other; friend void fr2(Fr); int x; };
+void fr2(Fr) {}
+namespace N { struct G { friend int gf(G, int) { return 0; } template <class T> friend void gt(G, T) {} }; }
+template <class T> struct Tp { template <class U> void out(U u); template <class U> static U sout(); void plain(); };
+template <class T> template <class U> void Tp<T>::out(U u) {}
+template <class T> template <class U> U Tp<T>::sout() { return U(); }
+template <class T> void Tp<T>::plain() {}
+struct NT { template <class U> void out(U u); };
+template <class U> void NT::out(U u) {}
+template <class T> T spec(T x) { return x; }
+template <> int spec<int>(int x) { return x; }
+template <> N::S spec<N::S>(N::S x) { return x; }
+template <class T> T vt = T();
+template <class T> constexpr int cvt = sizeof(T);
+template <class T> struct Has { static T sv; template <class U> static U mv; };
+template <class T> T Has<T>::sv;
+namespace { int anon_var; void anon_fn() {} struct AnonS { void m(); }; }
+void takes(AnonS*) {}
+void use() {
+    Conv c; int i = c; N::S* p = c; if (c) {} const char* s = c; double d = c;
+    Fr f; fr1(f); f == f; fr2(f);
+    N::G g; gf(g, 1); gt(g, 2.0);
+    Tp<int> t; t.out(1.5); Tp<int>::sout<char>(); t.plain();
+    NT n; n.out(1);
+    spec(1); spec(2.0); N::S ss; spec(ss);
+    vt<int> = 1; vt<double> = 2; int k = cvt<long long>;
+    Has<int>::sv = 1;
+    anon_var = 1; anon_fn();
+    More m; m.v1(); m.own(); m.v2(1L);
+}

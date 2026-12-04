@@ -75,12 +75,74 @@ bool same_args(Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
     return true;
 }
 
+// Whether `other`, a function with a body, is a definition of `fn`: its type in `inst` is
+// `fn`'s. *type is `fn`'s type there, read once.
+bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
+    const Parser* p = s->p;
+    if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
+    u32 body = p->decls.data[other].init;
+    if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
+    if (*type == 0) *type = decl_type(s, fn, inst);
+    if (*type == 0 || is_unresolved(s, *type)) return false;
+    QualType other_type = decl_type(s, other, inst);
+    return other_type != 0 && !is_unresolved(s, other_type) && canonical(s, other_type) == canonical(s, *type);
+}
+
+// The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
+// class template, a member template or a function template that is declared first and defined
+// later. It is the one of that name in the same scope whose type in `inst` is `fn`'s. `fn`
+// itself if there is none here.
+u32 function_definition(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return fn;
+    bool is_template = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate;
+    u32 placed = is_template ? d.parent : fn;
+    const Decl& pd = p->decls.data[placed];
+    QualType type = 0;
+    // A later declaration in the same namespace.
+    const u32* latest = p->names.find((u64{pd.scope} << 32) | pd.name);
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (x == placed || xd.kind != pd.kind || xd.scope != pd.scope) continue;
+        u32 other = is_template ? xd.target : x;
+        if (defines(s, fn, other, inst, &type)) return other;
+    }
+    if (p->scopes.data[pd.scope].kind != ScopeKind::Class) return fn;
+    // A member defined outside its class is not among the class's names: they are gathered
+    // once, by class and name.
+    if (!s->outside_built) {
+        s->outside_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate) continue;
+            if (xd.scope == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class || xd.parent == p->scopes.data[xd.scope].owner) continue;
+            if (xd.kind == DeclKind::Function && xd.parent != 0 && p->decls.data[xd.parent].kind == DeclKind::FunctionTemplate) continue;
+            if (xd.flags & (kDeclHidden | kDeclFriend | kDeclLocal)) continue;
+            u32* head = s->outside_defs.find_or_add((u64{xd.scope} << 32) | xd.name, 0);
+            s->outside_list.push(Entity{x, *head});
+            *head = static_cast<u32>(s->outside_list.count);
+        }
+    }
+    const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
+    for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+        u32 x = s->outside_list.data[at - 1].decl;
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != pd.kind) continue;
+        u32 other = is_template ? xd.target : x;
+        if (defines(s, fn, other, inst, &type)) return other;
+    }
+    return fn;
+}
+
 // A function in a template's instance that an expression means: if its body is here, the body
 // is wanted in that instance.
 void want_body(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
-    if (s->unevaluated != 0) return;
-    if (inst == 0 || p->decls.data[fn].init == 0 || p->nodes.data[p->decls.data[fn].init].kind != NodeKind::Body) return;
+    if (s->unevaluated != 0 || inst == 0) return;
+    fn = function_definition(s, fn, inst);
+    if (p->decls.data[fn].init == 0 || p->nodes.data[p->decls.data[fn].init].kind != NodeKind::Body) return;
     // One body for each list of arguments: the instances deduction makes are not shared.
     for (u32 i = 0; i < s->body_insts.count; ++i) {
         const Entity& have = s->body_insts.data[i];

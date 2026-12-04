@@ -12,6 +12,10 @@ counted, and listed with --show-missing.
 
 clang's dump names a destructor by the variant it calls first ("??_D...XXZ"); the name of the
 destructor itself, which is what ours writes, is "??1...@XZ": compared as that.
+
+An unnamed namespace is "?A0x" and eight digits, a hash of the file's name that tells one
+translation unit's from another's. Ours and clang's are different hashes, and nothing outside
+the translation unit can name what is inside, so the digits are not compared.
 """
 import argparse
 import importlib.util
@@ -30,6 +34,7 @@ c_string = _pp_cases.c_string
 
 MANGLED = re.compile(r'"mangledName": "([^"]*)"')
 VARIANT_DESTRUCTOR = re.compile(r"^\?\?_D(.*)XXZ$")
+UNNAMED_NAMESPACE = re.compile(r"\?A0x[0-9A-Fa-f]{1,8}@")
 
 
 def parse_cases(text):
@@ -50,6 +55,7 @@ def parse_cases(text):
 def comparable(name):
     """One of our names as clang's dump would have it: a virtual destructor's, which the dump
     shows only by a variant that is never virtual, with the letter of one that is not."""
+    name = UNNAMED_NAMESPACE.sub("?A0x@", name)
     if not name.startswith("??1"):
         return name
     at = name.find("@@")
@@ -64,6 +70,7 @@ def clang_names(clang, folder):
         sys.exit(f"clang failed:\n{result.stderr}")
     names = set()
     for name in MANGLED.findall(result.stdout):
+        name = UNNAMED_NAMESPACE.sub("?A0x@", name)
         m = VARIANT_DESTRUCTOR.match(name)
         names.add("??1" + m.group(1) + "@XZ" if m else name)
     return names

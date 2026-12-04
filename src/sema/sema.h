@@ -348,6 +348,12 @@ struct Sema {
                                              //   0 while that is worked out or if it is not known
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
+    HashMap<u64, u32> outside_defs;     // a class's scope << 32 | a name to the latest function or function
+                                        //   template of that name defined outside the class, + 1: an index
+                                        //   into outside_list. Filled the first time one is asked for.
+    Array<Entity> outside_list;         // those definitions: `decl`, and in `inst` the one before it of the
+                                        //   same name, + 1
+    bool outside_built;
     HashMap<u64, u32> body_inst_index;  // instance << 32 | function to its place in body_insts + 1
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the

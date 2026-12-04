@@ -568,9 +568,62 @@ int run() {
     return total;
 }
 
+==== virtual_functions
+struct Shape {
+    int id;
+    virtual int area() const { return 0; }
+    virtual int sides() const = 0;
+    virtual void scale(int k) { id *= k; }
+    int describe() const { return area() * 10 + sides(); }
+};
+struct Square : Shape {
+    int side;
+    Square(int s) : side(s) { id = 1; }
+    int area() const override { return side * side; }
+    int sides() const override { return 4; }
+    void scale(int k) override { side *= k; Shape::scale(k); }
+};
+struct Rect : Square {
+    int other;
+    Rect(int a, int b) : Square(a), other(b) {}
+    int area() const override { return side * other; }
+    virtual int extra() const { return 99; }
+    virtual int extra(int k) const { return k; }
+};
+struct Dot : Shape {
+    int sides() const override;
+    Dot() { id = 7; }
+};
+int Dot::sides() const { return 0; }
+struct Plain { int v; };
+struct Named : Plain { virtual int name() const { return v; } int tail; };
+int total(const Shape& s) { return s.describe(); }
+int through(Shape* s) { s->scale(2); return s->area() + s->id; }
+int both(Rect* r) { Square* s = r; Shape* b = r; return s->area() + b->sides() + r->extra() + r->extra(5); }
+int copy_out(const Square& s) { Square c = s; return c.area() + c.sides(); }
+Square give(int n) { return Square(n); }
+int take(Square s) { return s.area(); }
+int run() {
+    Square sq(3);
+    Rect re(2, 5);
+    Dot dot;
+    Named n;
+    n.v = 6;
+    n.tail = 1;
+    Shape* shapes[3] = {&sq, &re, &dot};
+    int sum = 0;
+    for (int i = 0; i < 3; ++i) sum += shapes[i]->describe();
+    Square assigned(1);
+    assigned = sq;
+    Square& as_square = re;
+    Square sliced = as_square;
+    return sum + total(re) + through(&sq) + through(&re) + both(&re) + copy_out(re) + give(4).area() + take(re) + n.name() + n.tail + assigned.area() +
+           sliced.area() + sliced.sides() + dot.id + (int)sizeof(Rect) + (int)sizeof(Named);
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
-struct Made { int a; Made() : a(1) {} virtual int get() { return a; } };
+struct Made { int a; Made() : a(1) {} virtual int get() { return a; } virtual ~Made() {} };
 struct Kept { int a; Kept() : a(1) {} Kept(const Kept& o) : a(o.a + 1) {} };
 int kept() { Kept k; Kept c = k; return c.a; }
 int made() { Made m; return m.get(); }

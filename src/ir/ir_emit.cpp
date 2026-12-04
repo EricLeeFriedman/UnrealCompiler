@@ -41,7 +41,9 @@
 // expression statement, the condition or the initializer it is made in; a parameter passed by
 // value by the function that was called, which is how the Microsoft convention has it. It is
 // copied by its copy constructor, or member by member where the class has none of its own.
-// Nothing is unwound for exceptions: none are generated.
+// Nothing is unwound for exceptions: none are generated. A virtual destructor's slot in the
+// class's table holds the function "delete" calls, which the module defines with the table:
+// it destroys the object and then, if asked, frees it.
 //
 // Functions in templates' instances: a function template's specialization, a member of a
 // class template's. One is generated when something generated calls it, from the template's
@@ -105,6 +107,8 @@ struct Module {
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
     Array<Str> strings;            // the bytes of the string literals used, each with its zero: "@.str.<index>"
     Array<QualType> tables;        // the classes whose table of virtual functions the module defines
+    Array<QualType> deleters;      // the classes whose destructor for "delete" the module defines
+    bool uses_delete;
     bool uses_memcpy;
     bool uses_memset;
     bool uses_purecall;
@@ -308,8 +312,7 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
     if (layout->flags & kLayoutVbptr) return false;
     if (layout->vbase_count != 0 || depth > 32) return false;
     if (layout->flags & kLayoutPolymorphic) {
-        // One table, at the object's start, and no destructor in it (destructors are not
-        // generated yet).
+        // One table, at the object's start.
         Entity primary = {};
         if (layout->primary_base.decl != 0) {
             Why why = Why::None;
@@ -328,7 +331,6 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
         Array<VSlot> slots = {};
         slots.init(&s->scratch);
         bool ok = sema_vtable(s, layout->decl, layout->inst, &slots) && slots.count != 0;
-        for (u32 i = 0; i < slots.count && ok; ++i) ok = slots.data[i].kind != kSlotDestructor;
         temp_end(temp);
         if (!ok) return false;
     }
@@ -353,7 +355,10 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
         if (d.kind != DeclKind::Field) continue;
         const DeclSyntax* sx = syntax_or_null(s, child);
         if (sx != nullptr && sx->extra != 0) return false;
-        if (!plain_type(s, decl_type(s, child, layout->inst), depth + 1)) return false;
+        // (A member that is a reference is the address it holds.)
+        QualType member = decl_type(s, child, layout->inst);
+        bool reference = member != 0 && !is_unresolved(s, member) && is_reference(s, member);
+        if (!reference && !plain_type(s, member, depth + 1)) return false;
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
         // An unnamed struct or union that is a member: its own members.
@@ -1119,6 +1124,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl);
 void value_into(Emit* e, u32 node, Str to, QualType type);
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to);
 void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
+void bind_member(Emit* e, QualType field_type, u32 init, Str address);
 void array_into(Emit* e, u32 list, Str to, QualType type);
 Val operator_call(Emit* e, u32 node);
 
@@ -1144,9 +1150,16 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     u64 offset = 0;
     if (layout == nullptr || !field_place(s, layout, field, &offset, 0)) return fail(e, "a member whose place is not known");
     QualType declared = decl_type(s, field, layout->inst);
-    if (declared == 0 || is_unresolved(s, declared) || is_reference(s, declared)) return fail(e, "a member that is a reference");
+    if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a member with no type");
     Val v = {};
     v.text = offset_address(e, address, offset);
+    if (is_reference(s, declared) && e->why == nullptr) {
+        // The member holds the address of what it refers to.
+        ensure_block(e);
+        Str referred = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(referred), S(v.text));
+        v.text = referred;
+    }
     v.type = type;
     v.scalar = scalar_of(s, type);
     v.is_lvalue = true;
@@ -2308,11 +2321,15 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         u32 field = s->field_decls.data[layout->first_field + index];
         QualType field_type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
         u64 bits = s->field_offsets.data[layout->first_field + index];
-        if (field_type == 0 || is_unresolved(s, field_type) || is_reference(s, field_type) || bits % 8 != 0) {
+        if (field_type == 0 || is_unresolved(s, field_type) || bits % 8 != 0) {
             fail(e, "a list of initializers for a member of this kind");
             return;
         }
         Str address = offset_address(e, to, bits / 8);
+        if (is_reference(s, field_type)) {
+            bind_member(e, field_type, item, address);
+            continue;
+        }
         if (canonical_type(s, field_type).kind == TypeKind::Record) {
             object_into(e, item, address, field_type & ~kQualMask);
             continue;
@@ -2331,6 +2348,37 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
     }
     // The members the list does not reach have their own initializers, if any.
     for (; index < layout->field_count && e->why == nullptr; ++index) default_member(e, layout, index, to);
+}
+
+// A member that is a reference, at `address`, is bound to what its initializer names.
+void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (e->why != nullptr) return;
+    if (init != 0) {
+        const Node& in = p->nodes.data[init];
+        if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) {
+            if (in.first != in.last) {
+                fail(e, "a reference with more than one initializer");
+                return;
+            }
+            init = in.first;
+        }
+    }
+    if (init == 0) {
+        fail(e, "a reference with no initializer");
+        return;
+    }
+    Val object = expr(e, init);
+    if (e->why != nullptr) return;
+    if (!object.is_lvalue) {
+        fail(e, "a member that is a reference bound to a temporary");
+        return;
+    }
+    Str bound = reference_to(e, object, canonical_type(s, field_type).a);
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
 }
 
 // Member `i` of an object of `layout`'s class at `to`, given no initializer where the object
@@ -2356,7 +2404,9 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         return;
     }
     Str address = offset_address(e, to, bits / 8);
-    if (kind == TypeKind::Record) {
+    if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
+        bind_member(e, field_type, fd.init, address);
+    } else if (kind == TypeKind::Record) {
         const Node* in = fd.init != 0 ? &p->nodes.data[fd.init] : nullptr;
         bool direct = in != nullptr && (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList);
         construct_into(e, field_type & ~kQualMask, fd.init, direct, address);
@@ -3534,6 +3584,10 @@ void member_initializers(Emit* e, u32 fn) {
         if (mi != 0) ++used;
         if (init == 0 && kind != TypeKind::Record) continue;
         Str address = offset_address(e, self, bits / 8);
+        if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
+            bind_member(e, field_type, init, address);
+            continue;
+        }
         if (kind == TypeKind::Record) {
             NodeKind init_kind = init != 0 ? p->nodes.data[init].kind : NodeKind::None;
             bool direct = init_kind == NodeKind::ParenInit || init_kind == NodeKind::InitList || init_kind == NodeKind::MemInit;
@@ -3724,6 +3778,14 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             }
         }
         if (is_constructor) member_initializers(e, fn);
+        if (e->is_destructor && e->why == nullptr) {
+            // While it is being destroyed the object is one of this class: its table says so.
+            const RecordLayout* own = plain_layout(s, e->this_class);
+            if (own != nullptr && (own->flags & kLayoutPolymorphic)) {
+                Str self = this_pointer(e);
+                store_table(e, self, plain_layout(s, e->this_class));
+            }
+        }
         statement(e, block);
         if (e->why == nullptr && !e->terminated) leave(e);
         if (e->is_destructor && e->why == nullptr) {
@@ -3901,6 +3963,72 @@ void declare_function(Module* m, const Used& used) {
 
 }  // namespace
 
+// The mangled name of the destructor "delete" calls for class `type`: "??_G", the class, and
+// how a virtual member function with the destructor's access that takes an unsigned int and
+// returns a pointer is written. On the module's scratch arena; empty if the class has no name.
+static Str deleter_name(Module* m, QualType type) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, type, &why);
+    if (layout == nullptr) return Str{};
+    u32 declared = 0;
+    for (u32 c = p->decls.data[layout->decl].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Function && p->decls.data[c].name == kNameDestructor) declared = c;
+    }
+    u8 access = declared != 0 ? p->decls.data[declared].reserved & kDeclAccessMask : kDeclPublic;
+    u64 start = arena_pos(m->scratch);
+    put(m->scratch, str_lit("??_G"));
+    if (!sema_mangle_class(s, type, m->scratch)) {
+        arena_reset_to(m->scratch, start);
+        return Str{};
+    }
+    put(m->scratch, access == kDeclPrivate ? str_lit("E") : access == kDeclProtected ? str_lit("M") : str_lit("U"));
+    put(m->scratch, str_lit("EAAPEAXI@Z"));
+    return Str{reinterpret_cast<const char*>(m->scratch->base) + start, arena_pos(m->scratch) - start};
+}
+
+// The destructor "delete" calls for class `type`: it destroys the object and then, if its
+// second argument is not 0, frees it; it returns the object's address.
+static void emit_deleter(Module* m, QualType type) {
+    Sema* s = m->s;
+    Str name = deleter_name(m, type);
+    Why why = Why::None;
+    const RecordLayout* found = sema_type_layout(s, type, &why);
+    if (name.len == 0 || found == nullptr) return;
+    u32 size = found->size;
+    u32 cls = found->decl;
+    u32 inst = found->inst;
+    // A class that frees its own objects (an operator delete of its own, or a base's) is not
+    // followed yet.
+    u32 own_delete = 0;
+    u32 delete_inst = 0;
+    if (lookup_in_class(s, cls, inst, kNameOperatorDelete, &own_delete, &delete_inst, &why, 0) != Found::No) {
+        // (The table still names it: declared, so that the module is whole.)
+        putf(m->out, "; not generated: %.*s: a class with an operator delete of its own\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), S(name));
+        return;
+    }
+    u64 start = arena_pos(m->out);
+    Emit emit = {};
+    Emit* e = &emit;
+    e->m = m;
+    e->s = s;
+    e->out = m->out;
+    e->scratch = m->scratch;
+    e->labels = 3;
+    putf(m->out, "define linkonce_odr dso_local ptr @\"%.*s\"(ptr %%this, i32 %%flags) comdat {\nL0:\n", S(name));
+    destroy_object(e, str_lit("%this"), type, 0);
+    if (e->why != nullptr) {
+        arena_reset_to(m->out, start);
+        putf(m->out, "; not generated: %.*s: %s\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), e->why, S(name));
+        return;
+    }
+    m->uses_delete = true;
+    put(m->out, str_lit("  %keep = icmp eq i32 %flags, 0\n  br i1 %keep, label %L2, label %L1\nL1:\n"));
+    putf(m->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %%this, i64 %u)\n  br label %%L2\nL2:\n  ret ptr %%this\n}\n\n", size);
+    putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+}
+
 // The table of virtual functions of class `type`: a constant that holds its functions'
 // addresses in slot order, one for the program. Each function is asked for.
 static void emit_table(Module* m, QualType type) {
@@ -3929,8 +4057,24 @@ static void emit_table(Module* m, QualType type) {
             continue;
         }
         u64 at = arena_pos(m->scratch);
+        if (slot.kind == kSlotDestructor) {
+            // The destructor "delete" calls, of the class the slot is for: defined below.
+            Why slot_why = Why::None;
+            const RecordLayout* sl = layout_of(s, slot.decl, slot.inst, &slot_why);
+            QualType of = sl != nullptr ? layout_type(s, sl) : 0;
+            Str deleter = of != 0 ? deleter_name(m, of) : Str{};
+            if (deleter.len == 0) {
+                put(m->out, str_lit("ptr null"));
+                continue;
+            }
+            putf(m->out, "ptr @\"%.*s\"", S(deleter));
+            bool listed = false;
+            for (u32 k = 0; k < m->deleters.count; ++k) listed = listed || m->deleters.data[k] == of;
+            if (!listed) m->deleters.push(of);
+            continue;
+        }
         if (slot.kind != kSlotFunction || !sema_mangle(s, slot.decl, slot.inst, m->scratch)) {
-            put(m->out, str_lit("ptr null"));  // (not reached: such a class is not plain)
+            put(m->out, str_lit("ptr null"));
             continue;
         }
         Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
@@ -3995,6 +4139,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->is_wanted.init(scratch, 64);
     m->strings.init(scratch, 64);
     m->tables.init(scratch, 64);
+    m->deleters.init(scratch, 64);
     *stats = IrStats{};
     put(out, str_lit("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"));
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
@@ -4032,7 +4177,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     // asks for its functions, and a function may make objects of more classes.
     u32 wanted_done = 0;
     u32 tables_done = 0;
-    while (wanted_done < m->wanted.count || tables_done < m->tables.count) {
+    u32 deleters_done = 0;
+    while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count) {
+        for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
         for (; wanted_done < m->wanted.count; ++wanted_done) {
             Entity wanted = m->wanted.data[wanted_done];
             emit_one(m, wanted.decl, wanted.inst, stats);
@@ -4040,6 +4187,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
     }
     if (m->uses_purecall) put(out, str_lit("declare dso_local void @_purecall()\n\n"));
+    if (m->uses_delete) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
     for (u32 i = 0; i < m->strings.count; ++i) {
         Str bytes = m->strings.data[i];

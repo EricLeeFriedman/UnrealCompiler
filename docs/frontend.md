@@ -1163,8 +1163,8 @@ something generated calls it, as clang does, which is what keeps the thousands o
 functions in the compiler's own headers out of every module.
 
 Objects of the classes the generator handles (`plain_class`): no virtual base, at most one
-table of virtual functions, no member that is a reference or a bit-field, and bases and
-members that are handled too. Such an object is so many bytes to
+table of virtual functions, no member that is a bit-field, and bases and members that are
+handled too. Such an object is so many bytes to
 LLVM, `[size x i8]` with the layout's alignment, and a field is addressed by the offset the
 record layout gives it, through unnamed members and bases. They can be locals, with `{}`,
 `{a, b}` or another object as the initializer, be copied by assignment (`memcpy`), and be
@@ -1240,7 +1240,18 @@ then destroys the members and the bases, last made first; a `return` in it goes 
 copy calls the class's copy constructor, or with none of its own copies base by base and
 member by member; an assignment likewise. Nothing is generated for exceptions: Unreal is
 compiled without them. Not yet: a temporary with a destructor made in a branch of `?:` or
-after `&&` and `||`, arrays of objects with destructors, and virtual destructors.
+after `&&` and `||`, and arrays of objects with destructors.
+
+A virtual destructor has one slot in the class's table, and what is there is not the
+destructor but the function `delete` calls (`??_G`): it destroys the object and then, if its
+second argument is not 0, frees it with `operator delete`. The module defines that function
+with each table it defines (`emit_deleter`). A class with an `operator delete` of its own is
+not followed yet, and its function is left out. A destructor of a class with a table first
+points the object at that class's own table, so that a virtual call made while the object is
+being destroyed reaches the class being destroyed and not one derived from it.
+
+A member that is a reference is the address it holds: reading the member reads through it, a
+constructor's initializer or a list binds it, and a copy copies the address.
 
 An operator the program overloads is a call of the function semantic analysis chose for it
 (`operator_call`): the operands are the arguments, and for a member the first is the object it
@@ -1250,9 +1261,8 @@ operator decided by another operator's function (`a != b` through `operator==`),
 with an operand of class or enum type, since semantic analysis does not look for an
 overloaded comma.
 
-**Not yet.** Virtual destructors, classes with several tables of virtual functions or with
-virtual bases, members that are references or bit-fields, vector types, wide string
-literals, range-based
+**Not yet.** Classes with several tables of virtual functions or with virtual bases,
+bit-fields, vector types, `new` and `delete`, wide string literals, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
@@ -1274,16 +1284,17 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 19 |
-| Functions generated in them, all computing what clang's do | 239 |
-| Signatures the same as in clang's IR | 239 |
+| Cases | 20 |
+| Functions generated in them, all computing what clang's do | 262 |
+| Signatures the same as in clang's IR | 262 |
 
-On the 72 quick-benchmark compiles, 111,015 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 111,659 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 57,241 are generated: 52%. LLVM accepts all 72 modules
-(`clang -c` on each). What stops the rest, most often first: a parameter or a result of a
-class that is not plain, a mangled name not written yet (functions of vector types), a call
-semantic analysis did not resolve. The count of functions that
+each compile that uses them). 66,480 are generated: 60%. LLVM accepts all 72 modules
+(`clang -c` on each). What stops the rest, most often first: a mangled name not written yet
+(functions of vector types), a result or a parameter of a class the generator does not
+handle (structs of vectors among them), an operator or a call semantic analysis did not
+resolve. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 5.7 s after parsing.
+that was generated. Writing all 72 modules takes 6.2 s after parsing.

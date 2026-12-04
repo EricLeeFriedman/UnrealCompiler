@@ -1117,15 +1117,17 @@ and results of integer, bool, enum, floating, pointer and reference type, and lo
 those. The arithmetic, bitwise, shift, comparison, logical, assignment, increment,
 conditional, comma, cast, subscript, indirection and address operators on them, pointer
 arithmetic included. Calls of such functions by name, recursion and functions that take any
-number of arguments included. `if`, `while`, `do`, `for`, `return`, `break`, `continue`.
-Variables of namespaces with those types whose initializer is a constant. A function other
+number of arguments included. `if`, `while`, `do`, `for`, `switch`, `return`, `break`,
+`continue`. String literals of plain characters, which become constants of the module: the
+escapes are decoded here, and the length must be the one semantic analysis gave the literal's
+type. Variables of namespaces with those types whose initializer is a constant. A function other
 object files can call is always generated; one they cannot (`static` or `inline`) only when
 something generated calls it, as clang does, which is what keeps the thousands of inline
 functions in the compiler's own headers out of every module.
 
 **Not yet.** Classes (members, member functions, constructors, temporaries), templates'
-instances, overloaded operators, string literals, `switch`, range-based `for`, lambdas,
-static locals, default arguments, exceptions, and initializers that are not constants.
+instances, overloaded operators, wide string literals, range-based `for`, lambdas, static
+locals, default arguments, exceptions, and initializers that are not constants.
 
 ### How it is checked
 
@@ -1140,11 +1142,11 @@ no clang, requires the same text.
 
 | | |
 |---|---:|
-| Cases | 8 |
-| Functions generated in them, all computing what clang's do | 49 |
+| Cases | 10 |
+| Functions generated in them, all computing what clang's do | 61 |
 
 On the 72 quick-benchmark compiles, 90,285 functions of namespaces should be defined (most
-of them the same header functions counted once for each compile that calls them), and 7,425
+of them the same header functions counted once for each compile that calls them), and 7,659
 are generated: 8%. LLVM accepts all 72 modules (`clang -c` on each). What stops the rest,
 most often first: a mangled name not written yet (operator functions and functions of vector types among them), a parameter
 or result of class type, an overloaded operator, a call of a member function. Member

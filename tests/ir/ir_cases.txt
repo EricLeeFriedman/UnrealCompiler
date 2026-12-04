@@ -1223,6 +1223,155 @@ int run() {
            (int)(le[0] + le[1] * 2) + ne[1] + ne[2] * 2 + ne[7] * 4 + sum(negated(a)) + (int)(nf[0] + nf[2]) + (int)(kept[1] + kept[3]) + sum(as_is(b));
 }
 
+==== members_of_unnamed_structs_and_unions
+typedef long long V2q __attribute__((__vector_size__(16), __aligned__(16)));
+struct Vec {
+    union {
+        struct { double X; double Y; double Z; };
+        double XYZ[3];
+    };
+    Vec(double x, double y, double z) : X(x), Y(y), Z(z) {}
+    explicit Vec(double all) : X(all), Y(all), Z(all) {}
+};
+struct Color {
+    union {
+        struct { unsigned char B, G, R, A; };
+        unsigned Bits;
+    };
+    int extra;
+    Color(unsigned char r, unsigned char g, unsigned char b) : B(b), G(g), R(r), A(255), extra(7) {}
+    explicit Color(unsigned bits) : Bits(bits), extra(9) {}
+};
+union Packed {
+    unsigned long long whole;
+    struct { unsigned low; unsigned high; } parts;
+    Packed(unsigned long long w) : whole(w) {}
+};
+struct Named {
+    int before;
+    struct { int a; int b = 5; };
+    int after = 11;
+    Named(int x) : before(x), a(x * 2) {}
+};
+static __inline__ void __attribute__((__always_inline__, __nodebug__)) quiet(void) { __asm__ volatile("nop"); }
+long long first_of(V2q v) { return ((V2q)v)[0] + (v + v)[1]; }
+int run() {
+    Vec v(1.5, 2.5, 3.5);
+    Vec w(2.0);
+    Color c(10, 20, 30);
+    Color d(0x01020304u);
+    Packed p(0x0000000700000009ULL);
+    Named n(4);
+    quiet();
+    V2q q = {40, 2};
+    return (int)(v.XYZ[0] + v.XYZ[1] * 2 + v.XYZ[2] * 4) + (int)(w.X + w.Y + w.Z) + (int)(c.Bits % 100000) + c.extra + d.R + d.A * 3 + d.extra +
+           (int)(p.parts.low + p.parts.high * 10) + n.before + n.a + n.b + n.after + (int)first_of(q);
+}
+
+==== conditionals_of_objects
+struct Frame {
+    int value;
+    Frame() : value(0) {}
+    Frame(int v) : value(v) {}
+    Frame operator+(int n) const { return Frame(value + n); }
+};
+struct Big { long long a; long long b; long long c; };
+struct Time {
+    Frame number;
+    float sub;
+    Frame ceil() const { return sub == 0.f ? number : number + 1; }
+    Frame round() const { return sub < .5f ? number : number + 1; }
+};
+Big pick(bool first, const Big& x, const Big& y) { return first ? x : y; }
+long long pick_member(bool first, Big& x, Big& y) { return (first ? x : y).b; }
+void set_member(bool first, Big& x, Big& y) { (first ? x : y).c = 99; }
+Big made(bool first, long long n) { return first ? Big{n, n + 1, n + 2} : Big{-n, 0, 5}; }
+int run() {
+    Time t = {Frame(10), 0.25f};
+    Time u = {Frame(20), 0.f};
+    Big x = {1, 2, 3};
+    Big y = {10, 20, 30};
+    Big p = pick(true, x, y);
+    Big q = pick(false, x, y);
+    set_member(false, x, y);
+    Big m = made(true, 7);
+    Big n = made(false, 7);
+    return t.ceil().value + t.round().value * 2 + u.ceil().value * 3 + u.round().value * 5 + (int)(p.a + q.a * 7 + pick_member(true, x, y) + pick_member(false, x, y) * 11) +
+           (int)(y.c + x.c) + (int)(m.a + m.b + m.c + n.a + n.c);
+}
+
+==== unions_from_lists_and_inherited_statics
+float logf_(float x) { return x * 0.5f; }
+double log_(double x) { return x * 0.25; }
+struct Generic {
+    static float Loge(float Value) { return logf_(Value); }
+    static double Loge(double Value) { return log_(Value); }
+    static constexpr float LoadHalf(const unsigned short* Ptr) {
+        unsigned short FP16 = *Ptr;
+        constexpr unsigned shifted_exp = 0x7c00 << 13;
+        union FP32T { unsigned u; float f; } FP32 = {}, magic = { 113 << 23 };
+        FP32.u = (FP16 & 0x7fff) << 13;
+        unsigned exp = shifted_exp & FP32.u;
+        FP32.u += (unsigned)(127 - 15) << 23;
+        if (exp == shifted_exp) {
+            FP32.u += (unsigned)(128 - 16) << 23;
+        } else if (exp == 0) {
+            FP32.u += 1 << 23;
+            FP32.f -= magic.f;
+        }
+        FP32.u |= (FP16 & 0x8000) << 16;
+        return FP32.f;
+    }
+};
+struct Microsoft : Generic { static int Other(int x) { return x; } };
+template <class Base> struct TSSE : public Base { static int More(int x) { return x + 1; } };
+struct Windows : TSSE<Microsoft> {};
+typedef Windows FPlatformMath;
+struct Math : FPlatformMath {
+    static float Log2(float Value) { constexpr float k = 1.44269502f; return Loge(Value) * k; }
+    static double Log2(double Value) { constexpr double k = 1.4426950408889634; return Loge(Value) * k; }
+    static int Both(int x) { return More(x) + Other(x); }
+    int member(int x) const { return More(x) * 2; }
+};
+union Bits { float f; unsigned u; };
+unsigned bits_of(float x) { Bits b = { x }; return b.u; }
+int run() {
+    unsigned short halves[3] = {0x3C00, 0xC000, 0x0001};
+    Math m;
+    return (int)(Math::Log2(100.0f)) + (int)(Math::Log2(1000.0) * 10) + Math::Both(5) + m.member(3) + (int)(Generic::LoadHalf(&halves[0]) * 100) +
+           (int)(Generic::LoadHalf(&halves[1]) * 10) + (int)(bits_of(1.0f) >> 20) + (Generic::LoadHalf(&halves[2]) > 0 ? 1000 : 0);
+}
+
+==== delegating_constructors_and_static_members
+typedef struct { float val[4]; } FourFloats;
+struct Name { int index; int number; explicit Name(int i) : index(i), number(i * 2) {} };
+struct Image {
+    int index;
+    int number;
+    int extra = 3;
+    Image(int i);
+    Image(const Name& n) : index(n.index), number(n.number) {}
+    Image(int a, int b) : Image(a + b) { extra += 100; }
+};
+Image::Image(int i) : Image(Name(i)) {}
+struct Time {
+    static const float MaxSub;
+    static const int Count;
+    static constexpr float Half = 0.5f;
+    static float clamp(float x) { return x > MaxSub ? MaxSub : x; }
+};
+const float Time::MaxSub = 0.75f;
+const int Time::Count = 12;
+FourFloats load_four(const float* p) { FourFloats r; r.val[0] = p[0]; r.val[1] = p[1]; r.val[2] = p[2]; r.val[3] = p[3]; return r; }
+int run() {
+    Image a(5);
+    Image b(2, 4);
+    float f[4] = {1, 2, 3, 4};
+    FourFloats four = load_four(f);
+    return a.index + a.number * 3 + a.extra + b.index * 7 + b.number + b.extra + (int)(Time::clamp(2.0f) * 100) + (int)(Time::clamp(0.25f) * 1000) + Time::Count +
+           (int)(Time::Half * 10) + (int)(four.val[0] + four.val[3] * 2);
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

@@ -1453,9 +1453,10 @@ Val vector_from_list(Emit* e, QualType type, u32 list) {
 
 // A floating literal: the digits, without the separators and the suffix, as LLVM writes a
 // double that must be exact, in hexadecimal.
-Val float_literal(Emit* e, u32 tok, QualType type) {
-    Sema* s = e->s;
-    Str text = pp_spelling(s->p->pp, e->scratch, tok_at(s, tok));
+// The number a floating literal token is, as LLVM writes one of `bits` bits: the sixteen
+// hexadecimal digits of the double it is (of the float, widened). False if it is not read.
+bool float_text(Sema* s, Arena* scratch, u32 tok, u32 bits, bool negative, Str* text_out) {
+    Str text = pp_spelling(s->p->pp, scratch, tok_at(s, tok));
     char digits[128] = {};
     u32 count = 0;
     bool hex = text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
@@ -1468,17 +1469,24 @@ Val float_literal(Emit* e, u32 tok, QualType type) {
     }
     char* end = nullptr;
     double value = std::strtod(digits, &end);
-    if (end == digits || *end != 0) return fail(e, "a floating literal of this form");
+    if (end == digits || *end != 0) return false;
+    if (negative) value = -value;
+    if (bits == 32) value = static_cast<double>(static_cast<float>(value));
+    u64 pattern = 0;
+    std::memcpy(&pattern, &value, sizeof(pattern));
+    char* out = static_cast<char*>(arena_push(scratch, 24, 1));
+    int n = std::snprintf(out, 24, "0x%016llX", static_cast<unsigned long long>(pattern));
+    *text_out = Str{out, static_cast<u64>(n)};
+    return true;
+}
+
+Val float_literal(Emit* e, u32 tok, QualType type) {
+    Sema* s = e->s;
     Val v = {};
     v.type = type;
     v.scalar = scalar_of(s, type);
     if (v.scalar.kind != kFloat) return fail(e, "a floating literal of this type");
-    if (v.scalar.bits == 32) value = static_cast<double>(static_cast<float>(value));
-    u64 bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    char* out = static_cast<char*>(arena_push(e->scratch, 24, 1));
-    int n = std::snprintf(out, 24, "0x%016llX", static_cast<unsigned long long>(bits));
-    v.text = Str{out, static_cast<u64>(n)};
+    if (!float_text(s, e->scratch, tok, v.scalar.bits, false, &v.text)) return fail(e, "a floating literal of this form");
     return v;
 }
 
@@ -1762,7 +1770,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         if (is_reference(s, declared)) return fail(e, "a reference that is a variable of a namespace");
         // A const variable of a namespace has no name others can use, unless it is declared
         // extern: its value is used.
-        if ((qt_quals(canonical(s, declared)) & kQualConst) && !variable_is_extern(s, decl)) {
+        // (A static member declared in its class with no value there is defined elsewhere.)
+        bool elsewhere = p->scopes.data[d.scope].kind == ScopeKind::Class && d.init == 0;
+        if ((qt_quals(canonical(s, declared)) & kQualConst) && !variable_is_extern(s, decl) && !elsewhere) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
@@ -1775,7 +1785,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             const RecordLayout* layout = sc.kind == kNone ? plain_layout(s, declared) : nullptr;
             bool number = sc.kind == kVector || sc.kind == kInt || sc.kind == kFloat || sc.kind == kBool;
             if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !has_specifier(s, decl, Kw::constexpr_) ||
-                p->scopes.data[d.scope].kind != ScopeKind::Namespace || decl_is_dependent(s, decl) || e->initializers >= 4) {
+                decl_is_dependent(s, decl) || e->initializers >= 4) {
                 return fail(e, "an expression that should be a constant and has no value here");
             }
             Typer around = e->typer;
@@ -2293,7 +2303,12 @@ Val conditional_expr(Emit* e, u32 node) {
     if (third == 0) return fail(e, "a conditional without its middle operand");
     Scalar sc = scalar_of(s, typed.type);
     bool is_lvalue = typed.category == kLvalue;
-    if (sc.kind == kNone) return fail(e, "a conditional of this type");
+    // An object of a plain class: one of two objects where both operands are lvalues, else
+    // made in a temporary slot by whichever operand is chosen.
+    const RecordLayout* layout = sc.kind == kNone ? plain_layout(s, typed.type) : nullptr;
+    if (sc.kind == kNone && layout == nullptr) return fail(e, "a conditional of this type");
+    Str made = {};
+    if (layout != nullptr && !is_lvalue) made = temp_slot(e, layout->size, layout->align);
     Str bit = condition(e, first);
     if (e->why != nullptr) return Val{};
     u32 yes = e->labels++;
@@ -2311,6 +2326,8 @@ Val conditional_expr(Emit* e, u32 node) {
             Val v = with_address(e, expr(e, operands[i]));
             if (e->why == nullptr && !v.is_lvalue) return fail(e, "a conditional whose operand is not an lvalue");
             values[i] = v.text;
+        } else if (made.len != 0) {
+            object_into(e, operands[i], made, typed.type & ~kQualMask);
         } else {
             Val v = rvalue(e, operands[i]);
             if (e->why == nullptr && sc.kind != kVoid) values[i] = to_scalar(e, v, sc, false);
@@ -2327,6 +2344,13 @@ Val conditional_expr(Emit* e, u32 node) {
     v.scalar = sc;
     v.is_lvalue = is_lvalue;
     if (sc.kind == kVoid) return v;
+    if (made.len != 0) {
+        // (Made on either path, so it is there to be destroyed whichever was taken.)
+        v.text = made;
+        v.is_lvalue = true;
+        push_temp(e, made, typed.type & ~kQualMask);
+        return v;
+    }
     v.text = temp_name(e);
     putf(e->out, "  %.*s = phi %s [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(v.text), is_lvalue ? "ptr" : reg_type(sc), S(values[0]), from[0],
          S(values[1]), from[1]);
@@ -3127,8 +3151,14 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         fail(e, "a list of initializers for a class that is not plain");
         return;
     }
-    if (layout->base_count != 0 || (layout->flags & kLayoutUnion)) {
-        fail(e, "a list of initializers for a class with bases or for a union");
+    if (layout->base_count != 0) {
+        fail(e, "a list of initializers for a class with bases");
+        return;
+    }
+    // (A union takes one initializer, for its first member.)
+    const Node& items = p->nodes.data[list];
+    if ((layout->flags & kLayoutUnion) && items.first != items.last) {
+        fail(e, "a list of several initializers for a union");
         return;
     }
     copy_bytes(e, to, Str{}, layout);
@@ -3531,10 +3561,21 @@ Val subscript_expr(Emit* e, u32 node) {
             Val vector = expr(e, n.first);
             Val index = rvalue(e, n.last);
             if (e->why != nullptr) return Val{};
-            if (!vector.is_lvalue || vector.scalar.kind != kVector) return fail(e, "an element of a vector that is not in memory");
+            if (vector.scalar.kind != kVector) return fail(e, "an element of something that is not a vector");
             Str offset = to_scalar(e, index, Scalar{kInt, 64, index.scalar.is_signed}, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
+            if (!vector.is_lvalue) {
+                // Of a vector that is a value: that element of it.
+                Val element = {};
+                element.text = temp_name(e);
+                element.type = typed.type & ~kQualMask;
+                element.scalar = scalar_of(s, typed.type);
+                Scalar lane = element.scalar;
+                if ((lane.kind != kInt && lane.kind != kFloat) || lane.bits != vector.scalar.bits) return fail(e, "an element of a vector of this type");
+                putf(e->out, "  %.*s = extractelement %s %.*s, i64 %.*s\n", S(element.text), reg_type(vector.scalar), S(vector.text), S(offset));
+                return element;
+            }
             Str scaled = temp_name(e);
             Str place = temp_name(e);
             putf(e->out, "  %.*s = mul i64 %.*s, %u\n", S(scaled), S(offset), vector.scalar.bits / 8u);
@@ -4232,8 +4273,25 @@ void statement_inner(Emit* e, u32 node) {
         case NodeKind::SehExcept:
         case NodeKind::SehFinally:
         case NodeKind::SehLeave:
-        case NodeKind::Asm:
         case NodeKind::MsIfExists: fail(e, "a statement not generated yet"); return;
+        case NodeKind::Asm: {
+            // The one the compiler's headers have, __asm__ volatile("nop"): that instruction.
+            u32 tok = n.tok + 1;
+            while (kw_at(s, tok) == Kw::volatile_ || kw_at(s, tok) == Kw::inline_) ++tok;
+            bool is_nop = tok_is(s, tok, Tok::LParen) && tok_at(s, tok + 1).kind == Tok::StringLiteral && tok_is(s, tok + 2, Tok::RParen);
+            if (is_nop) {
+                Temp temp = temp_begin(&s->scratch);
+                is_nop = str_eq(pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok + 1)), str_lit("\"nop\""));
+                temp_end(temp);
+            }
+            if (!is_nop) {
+                fail(e, "assembly");
+                return;
+            }
+            ensure_block(e);
+            put(e->out, str_lit("  call void asm sideeffect \"nop\", \"~{dirflag},~{fpsr},~{flags}\"()\n"));
+            return;
+        }
         default: expr(e, node); return;  // an expression statement
     }
 }
@@ -4448,39 +4506,19 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     return "dso_local ";
 }
 
-// What a constructor does before its body: each base, then each member in the order they are
-// declared, is made from its initializer in the constructor's list, or else as a member with
-// no constructor called for its class is (default_into).
-void member_initializers(Emit* e, u32 fn) {
+// A constructor's initializers for the members of an object of `layout`'s class, which is at
+// byte `base` of the object being made (itself, or an unnamed struct or union inside it, whose
+// members are named as the class's own): each member in order, from the initializer written
+// for it in `body`, or its own default one. *used counts the initializers followed.
+void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* used, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (e->why != nullptr) return;
-    const RecordLayout* layout = plain_layout(s, e->this_class);
-    if (layout == nullptr) {
-        fail(e, "a constructor of a class that is not plain");
+    if (depth > 8) {
+        fail(e, "members nested too deep");
         return;
     }
-    if (layout->flags & kLayoutUnion) {
-        fail(e, "a union's constructor");
-        return;
-    }
-    u32 body = p->decls.data[fn].init;
     Str self = this_pointer(e);
-    // The initializer written for declaration `named` (a field, or a base's class), or 0.
-    auto written = [&](u32 named, bool is_base) -> u32 {
-        for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
-            const Node& mi = p->nodes.data[child];
-            if (mi.kind != NodeKind::MemInit) continue;
-            if (!is_base && mi.ref == named) return child;
-            if (!is_base) continue;
-            if (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Field) continue;
-            // A base is named by its class, however the name was found: by the class's name.
-            const PpToken& name = tok_at(s, mi.tok);
-            bool same_name = name.kind == Tok::Identifier && name.ident == p->decls.data[named].name && mi.extra == mi.tok + 1;
-            if (same_name || (mi.ref != 0 && tag_key(s, mi.ref) == tag_key(s, named))) return child;
-        }
-        return 0;
-    };
+    bool in_union = (layout->flags & kLayoutUnion) != 0;
     // What an initializer gives: "m{a, b}" its list, "m(a, b)" itself, whose children are the
     // arguments.
     auto list_of = [&](u32 mi) -> u32 {
@@ -4488,26 +4526,32 @@ void member_initializers(Emit* e, u32 fn) {
         u32 first = p->nodes.data[mi].first;
         return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 ? first : mi;
     };
-    u32 used = 0;
-    for (u32 i = 0; i + layout->vbase_count < layout->base_count && e->why == nullptr; ++i) {
-        const BasePlace& base = s->bases.data[layout->first_base + i];
-        u32 mi = written(base.decl, true);
-        if (mi != 0) ++used;
-        Why base_why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
-        if (bl == nullptr) {
-            fail(e, "a base whose layout is not known");
-            return;
-        }
-        construct_into(e, layout_type(s, bl), list_of(mi), true, offset_address(e, self, base.offset));
-        layout = plain_layout(s, e->this_class);
-    }
-    store_table(e, self, layout);
     for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
         const Decl& fd = p->decls.data[field];
+        if (fd.kind == DeclKind::Class) {
+            // An unnamed struct or union: its members.
+            Why why = Why::None;
+            const RecordLayout* inner = layout_of(s, field, layout->inst, &why);
+            u64 inner_bits = s->field_offsets.data[layout->first_field + i];
+            if (inner == nullptr || inner_bits % 8 != 0) {
+                fail(e, "a member whose place is not known");
+                return;
+            }
+            init_members(e, body, inner, base + inner_bits / 8, used, depth + 1);
+            continue;
+        }
         if (fd.kind != DeclKind::Field) continue;
-        u32 mi = written(field, false);
+        // The initializer written for it: by the declaration the parser found, or, for a
+        // member of an unnamed struct or union, which it does not find, by its name.
+        u32 mi = 0;
+        for (u32 child = p->nodes.data[body].first; child != 0 && mi == 0; child = p->nodes.data[child].next) {
+            const Node& written = p->nodes.data[child];
+            if (written.kind != NodeKind::MemInit) continue;
+            const PpToken& name = tok_at(s, written.tok);
+            bool by_name = depth != 0 && written.ref == 0 && name.kind == Tok::Identifier && name.ident == fd.name && written.extra == written.tok + 1;
+            if (written.ref == field || by_name) mi = child;
+        }
         u64 bits = s->field_offsets.data[layout->first_field + i];
         QualType field_type = decl_type(s, field, layout->inst);
         if (field_type == 0 || is_unresolved(s, field_type)) {
@@ -4516,9 +4560,11 @@ void member_initializers(Emit* e, u32 fn) {
         }
         TypeKind kind = canonical_type(s, field_type).kind;
         u32 init = mi != 0 ? list_of(mi) : fd.init;
-        if (mi != 0) ++used;
+        // (Of the members of a union, only the one that is given a value is made.)
+        if (in_union && init == 0) continue;
+        if (mi != 0) ++*used;
         if (init == 0 && kind != TypeKind::Record) continue;
-        Str address = offset_address(e, self, bits / 8);
+        Str address = offset_address(e, self, base + bits / 8);
         if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
             bind_member(e, field_type, init, address);
             continue;
@@ -4565,6 +4611,74 @@ void member_initializers(Emit* e, u32 fn) {
         }
         store_member(e, value, address, layout, field, bits);
     }
+}
+
+// What a constructor does before its body: each base, then each member in the order they are
+// declared, is made from its initializer in the constructor's list, or else as a member with
+// no constructor called for its class is (default_into).
+void member_initializers(Emit* e, u32 fn) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (e->why != nullptr) return;
+    const RecordLayout* layout = plain_layout(s, e->this_class);
+    if (layout == nullptr) {
+        fail(e, "a constructor of a class that is not plain");
+        return;
+    }
+    u32 body = p->decls.data[fn].init;
+    Str self = this_pointer(e);
+    // The initializer written for declaration `named` (a field, or a base's class), or 0.
+    auto written = [&](u32 named, bool is_base) -> u32 {
+        for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
+            const Node& mi = p->nodes.data[child];
+            if (mi.kind != NodeKind::MemInit) continue;
+            if (!is_base && mi.ref == named) return child;
+            if (!is_base) continue;
+            if (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Field) continue;
+            // A base is named by its class, however the name was found: by the class's name.
+            const PpToken& name = tok_at(s, mi.tok);
+            bool same_name = name.kind == Tok::Identifier && name.ident == p->decls.data[named].name && mi.extra == mi.tok + 1;
+            if (same_name || (mi.ref != 0 && tag_key(s, mi.ref) == tag_key(s, named))) return child;
+        }
+        return 0;
+    };
+    // What an initializer gives: "m{a, b}" its list, "m(a, b)" itself, whose children are the
+    // arguments.
+    auto list_of = [&](u32 mi) -> u32 {
+        if (mi == 0) return 0;
+        u32 first = p->nodes.data[mi].first;
+        return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 ? first : mi;
+    };
+    // A constructor that hands the whole object to another of the class's constructors,
+    // ": T(args)": that one is called, and makes everything.
+    for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& mi = p->nodes.data[child];
+        if (mi.kind != NodeKind::MemInit) continue;
+        u32 own = layout->name_decl != 0 ? layout->name_decl : layout->decl;
+        const PpToken& name = tok_at(s, mi.tok);
+        bool by_class = mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Class && tag_key(s, mi.ref) == tag_key(s, own);
+        bool by_name = name.kind == Tok::Identifier && name.ident == p->decls.data[own].name && mi.extra == mi.tok + 1 &&
+                       (mi.ref == 0 || p->decls.data[mi.ref].kind != DeclKind::Field);
+        if (!by_class && !by_name) continue;
+        construct_into(e, e->this_class & ~kQualMask, list_of(child), true, self);
+        return;
+    }
+    u32 used = 0;
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count && e->why == nullptr; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        u32 mi = written(base.decl, true);
+        if (mi != 0) ++used;
+        Why base_why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        if (bl == nullptr) {
+            fail(e, "a base whose layout is not known");
+            return;
+        }
+        construct_into(e, layout_type(s, bl), list_of(mi), true, offset_address(e, self, base.offset));
+        layout = plain_layout(s, e->this_class);
+    }
+    store_table(e, self, layout);
+    init_members(e, body, layout, 0, &used, 0);
     // An initializer that names neither a base nor a member here (the class itself, a member
     // of an unnamed union) is not followed.
     u32 total = 0;
@@ -4810,11 +4924,26 @@ void emit_variable(Module* m, u32 var) {
     if (is_extern && d.init == 0) return;  // a declaration: defined elsewhere, or later here
     // The initializer's value, if it is a constant.
     u64 bits = 0;
+    Str floating = str_lit("0.0");
     if (d.init != 0) {
         Value value = {};
         Why why = Why::None;
+        // (A floating variable from a literal, "= -0.5f": that number.)
+        u32 literal = d.init;
+        bool negative = false;
+        for (u32 steps = 0; steps < 8 && sc.kind == kFloat; ++steps) {
+            const Node& in = p->nodes.data[literal];
+            bool minus = in.kind == NodeKind::Unary && static_cast<Tok>(in.op) == Tok::Minus;
+            if ((in.kind != NodeKind::Paren && !minus) || in.first == 0) break;
+            negative = negative != minus;
+            literal = in.first;
+        }
+        const PpToken& number = tok_at(s, p->nodes.data[literal].tok);
+        bool is_literal = sc.kind == kFloat && p->nodes.data[literal].kind == NodeKind::Number && number.kind == Tok::Number && !(number.flags & kTokHasUdSuffix);
         if (p->nodes.data[d.init].kind == NodeKind::Nullptr) {
             // (A null pointer: nothing to evaluate.)
+        } else if (is_literal && float_text(s, m->scratch, p->nodes.data[literal].tok, sc.bits, negative, &floating)) {
+            // (Written below.)
         } else if (sc.kind == kFloat || !eval_node(s, d.init, Env{0, var}, &value, &why)) {
             putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
             return;
@@ -4831,7 +4960,7 @@ void emit_variable(Module* m, u32 var) {
     if (sc.kind == kPointer) {
         put(m->out, str_lit("null"));
     } else if (sc.kind == kFloat) {
-        put(m->out, str_lit("0.0"));
+        put(m->out, floating);
     } else {
         putf(m->out, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits));
     }

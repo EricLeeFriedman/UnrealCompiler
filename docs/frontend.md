@@ -566,7 +566,10 @@ expressions without one says how much is left. What it does:
   for a call on an object, `Ar.IsLoading()`, and for one by the name alone in a member
   function (`FArchive` takes most of its interface from a private base this way). A
   `using Base::m;` of something that is not a function is the base's member itself
-  (`through_using`).
+  (`through_using`). A function called by its name alone that the parser found no declaration
+  for is looked for in the class the calling function is a member of, a static member
+  function's too: the parser does not look into a base that is a template's instance, which
+  is where `FMath` has `Loge` from (`TUnrealPlatformMathSSE4Base<...>`).
   A call by an unqualified name finds only the functions declared before it, as the language
   has it. In a template's instance, the arguments' namespaces are then looked in whole, since
   the instance is made after the template is written: `later(t)` in a template finds a
@@ -809,10 +812,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 254,378 | 89.6% |
+| The same type and value category, spelled the same | 254,406 | 89.6% |
 | The same by names | 17,084 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,351 | 4.4% |
+| Not typed by us | 12,323 | 4.3% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -880,9 +883,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,384 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 80,547 | 95.5% |
+| The same function, by its parameters' types | 80,607 | 95.5% |
 | Different | 0 | |
-| Not resolved by us | 3,837 | 4.5% |
+| Not resolved by us | 3,777 | 4.5% |
 
 An overloaded operator is a call too, and is checked the same way: `sema_dump --types` writes
 `$(a;b)` after the word of an operator expression that calls an operator function (its
@@ -1015,7 +1018,7 @@ function, an array that is not pointed to, member pointers, and anything in a fu
 
 `tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
-name ours writes must be one of clang's. 11 cases, 267 names. On the C and C++ runtime headers
+name ours writes must be one of clang's. 11 cases, 269 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
 `<functional>`, `<chrono>`) and a function that uses them, 7,853 of the 7,914 names ours
 writes are clang's (a destructor compared as the tool compares it), 386 of them function
@@ -1195,7 +1198,19 @@ list of initializers, a constructor's initializers, a default member initializer
 is not of the bytes) a bit-field is written the same way (`store_member`), and something
 that would take its address (a reference bound to it) gets its value in a temporary.
 
-Vectors: `-v`, `+v` and `~v` work element by element, and a comparison of two vectors gives a
+A constructor's initializers (`member_initializers`, `init_members`): the bases, then each
+member in order from the initializer written for it or its own default one. A member of an
+unnamed struct or union inside the class is initialized as one of the class's own, found by
+its name, and of a union's members only the one given a value is made, which is also how a
+union's own constructor works. `: T(args)` naming the class itself hands the whole object to
+that constructor. A list of initializers for a union fills its first member. A conditional
+whose result is an object of a plain class is one of two objects where both operands are
+lvalues, and otherwise is made in a temporary slot by whichever operand is chosen. A static
+member declared in its class with no value there is defined elsewhere and used by its
+mangled name; a floating variable of a namespace or a class defined with a literal is that
+number. `__asm__ volatile("nop")`, which the compiler's `__nop` is, is that instruction.
+
+Vectors: `v[i]` of a vector that is a value is `extractelement`; `-v`, `+v` and `~v` work element by element, and a comparison of two vectors gives a
 vector of signed integers as wide as the elements, all ones where it holds (`long` elements
 for 32 bits, which is the type clang gives it here). Microsoft's `127i8` and `5ui16` are a
 `char` or a `short` or the unsigned type of that width. Variables of namespaces with those types whose initializer is a constant. A function other
@@ -1355,21 +1370,21 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 32 |
-| Functions generated in them, all computing what clang's do | 402 |
-| Signatures the same as in clang's IR | 402 |
+| Cases | 36 |
+| Functions generated in them, all computing what clang's do | 440 |
+| Signatures the same as in clang's IR (the other function is one clang inlines and does not write) | 439 |
 
-On the 72 quick-benchmark compiles, 131,329 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 132,349 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 119,701 are generated: 91%. LLVM accepts all 72 modules
+each compile that uses them). 122,061 are generated: 92%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, default arguments and lambdas. No module is complete yet:
-the one with the fewest functions missing lacks 53, nearly all of them functions of the
+the one with the fewest functions missing lacks 39, nearly all of them functions of the
 headers every compile includes, so each of those that is generated brings all 72 closer. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 7.0 s after parsing.
+that was generated. Writing all 72 modules takes 6.3 s after parsing.
 (A function declared `static` after an attribute, as the compiler's own headers declare
 theirs, was counted as one other object files could call; without those the count that
 should be defined fell by about 8,700.)

@@ -830,3 +830,16 @@ void microsoft_suffixes() {
     (void)(127i8); (void)(5ui8); (void)(1000i16); (void)(7ui16); (void)(3i32); (void)(9ui32); (void)(4i64); (void)(6ui64);
     (void)(1 + 2i8); (void)(-127i8 - 1); (void)(100 <= 127i8);
 }
+
+==== static_functions_of_a_template_base
+struct GenericMath { static float Loge(float Value); static double Loge(double Value); int field; };
+struct MicrosoftMath : GenericMath { static int Other(int x); };
+template <class Base> struct TSSEMath : public Base { static int More(int x); };
+struct WindowsMath : TSSEMath<MicrosoftMath> {};
+typedef WindowsMath PlatformMath;
+struct UnrealMath : PlatformMath {
+    static float Log2(float Value) { return Loge(Value) * 1.5f; }
+    static double Log2(double Value) { return Loge(Value) * 1.5; }
+    static int Both(int x) { return More(x) + Other(x); }
+    int member(int x) const { return More(x) + Other(x) + (int)Loge(1.0f); }
+};

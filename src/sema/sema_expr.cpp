@@ -1582,6 +1582,30 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
                 own_operator = in_class == Found::Yes;
             }
         }
+        if (!own_operator && target->ref == 0 && plain && operator_name == 0 && !t->in_template && t->body_inst == 0) {
+            // A name the parser found no declaration for, in a member function of a class:
+            // a function the class has from a base that is a template's instance, which the
+            // parser does not look into ("Loge" in FMath, whose base is
+            // TUnrealPlatformMathSSE4Base<...>). A static member function looks there too.
+            const Decl& self = p->decls.data[t->function];
+            const Scope& home = p->scopes.data[self.scope];
+            u32 owner = t->cls != 0 ? t->cls : home.kind == ScopeKind::Class && !(self.flags & kDeclFriend) ? home.owner : 0;
+            const PpToken& word = tok_at(s, target->tok);
+            if (owner != 0 && word.kind == Tok::Identifier && word.reserved == 0 && !decl_is_dependent(s, owner)) {
+                const Type own = canonical_type(s, type_record(s, tag_key(s, owner), 0));
+                Why why = Why::None;
+                u32 member = 0;
+                u32 member_inst = 0;
+                if (own.kind == TypeKind::Record && lookup_in_class(s, own.a, own.d, word.ident, &member, &member_inst, &why, 0) == Found::Yes) {
+                    DeclKind member_kind = p->decls.data[member].kind;
+                    if (member_kind == DeclKind::Function || member_kind == DeclKind::FunctionTemplate) {
+                        found = member;
+                        inst = member_inst;
+                        own_operator = true;  // (found in the class, as an operator function of its own is)
+                    }
+                }
+            }
+        }
         if (!own_operator && target->ref == 0 && (plain || operator_name != 0)) {
             Expr builtin = operator_name == 0 ? builtin_call(s, target->tok) : unknown();
             if (builtin.type == 0 && operator_name == 0) builtin = vector_builtin_call(t, target->tok, callee.next, depth);

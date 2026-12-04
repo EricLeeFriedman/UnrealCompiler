@@ -6,6 +6,8 @@ const int kc = 3; int* ptr; const char* text; char* const cptr = nullptr; N::S o
 extern "C" { void c_function(int); int c_variable; } extern "C" int c_single(double);
 N::S returns(); const N::S returns_const(); N::S& returns_ref(); E returns_enum(); void (*returns_fp())(int); void variadic(int, ...); void many(N::S*, N::S*, N::S*, const char*, const char*);
 unsigned short us(signed char, short, unsigned, long, unsigned long, float, long double, char16_t, char32_t, char8_t, decltype(nullptr));
+typedef struct { float val[4]; } FourFloats; typedef union { int i; float f; } IntOrFloat; namespace N { typedef struct { int x; } Inner; }
+FourFloats load_four(const float*); void store_four(float*, const FourFloats&, IntOrFloat, N::Inner*);
 extern const int extern_const; extern const N::S extern_object; namespace N { extern const double* const extern_pointer; extern const int defined_later; const int defined_later = 2; }
 
 ==== members

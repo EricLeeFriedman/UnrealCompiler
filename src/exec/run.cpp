@@ -36,6 +36,8 @@ struct Runner {
     u32 started;
     u32 running;
     bool stopping;
+    u32 workers_waiting;  // worker threads that have started and wait for `go`
+    bool go;              // every worker has started and the heap is sealed
     RunSummary summary;
 };
 UC_ASSERT_PLAIN_DATA(Worker);
@@ -167,6 +169,9 @@ static void worker_main(void* param) {
     Arena* arena = &worker->arena;
 
     lock_acquire(&r->lock);
+    ++r->workers_waiting;
+    cond_wake_all(&r->changed);
+    while (!r->go) cond_wait(&r->changed, &r->lock);
     for (;;) {
         while (r->ready_count == 0 && r->finished != r->total) cond_wait(&r->changed, &r->lock);
         if (r->ready_count == 0) break;  // everything has finished
@@ -263,8 +268,15 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
         }
         ++running_workers;
     }
-    // From here until the workers are done, nothing may use the heap.
+    // From here until the workers are done, nothing may use the heap. Starting a thread may
+    // (the runtime allocates for it, and a sanitizer's start-up does), so the workers hold off
+    // until every one of them is running.
+    lock_acquire(&r->lock);
+    while (r->workers_waiting != running_workers) cond_wait(&r->changed, &r->lock);
     heap_seal();
+    r->go = true;
+    cond_wake_all(&r->changed);
+    lock_release(&r->lock);
     for (u32 i = 0; i < running_workers; ++i) ucc::os_thread_join(&workers[i].thread);
     heap_unseal();
     for (u32 i = 0; i < running_workers; ++i) arena_destroy(&workers[i].arena);

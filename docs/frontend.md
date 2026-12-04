@@ -598,6 +598,13 @@ template's value parameter is the value it stands for. Typing one body asks for 
 own calls resolve to, so the list grows until nothing new is asked for. One body is kept for
 each list of arguments, though deduction makes a new instance at each call.
 
+A call resolves to a declaration, and the body may be on another: a member of a class
+template or a member template defined outside the class, or a function template declared
+first and defined later. `function_definition` finds it: the function of that name in the same
+scope that has a body and whose type, read in the instance, is the declaration's. Definitions
+outside a class are not among the class's names, so they are gathered once by class and name
+(`Sema::outside_defs`).
+
 The branch of an `if constexpr` that an instance does not take is not typed, so the calls in
 it ask for no bodies: `if constexpr (is_signed_v<T>) ... else ...` in an instance for `int`
 makes nothing that only its `else` names. The condition is evaluated with the instance's
@@ -824,10 +831,10 @@ written: every lambda is spelled alike).
 
 | 7,581 instantiated bodies in clang's dump | |
 |---|---:|
-| Ours too | 2,524 |
-| Expressions in those: the same as clang's | 11,091 of 11,199 |
+| Ours too | 2,759 |
+| Expressions in those: the same as clang's | 14,908 of 15,082 |
 | Different | 0 |
-| Calls in those: the same function | 5,143 of 5,768 |
+| Calls in those: the same function | 6,164 of 6,851 |
 | Different | 0 |
 | Variables and objects made in those: the same constructor | 1,453 of 1,467 |
 | Different | 0 |
@@ -978,24 +985,33 @@ The parser records what this needs and did not keep: the access each member is d
 (`kDeclPrivate`, `kDeclProtected`, `kDeclPublic` in `Decl::reserved`) and whether a
 declaration is inside `extern "C"` (`kDeclCLinkage`).
 
+A conversion function is `??B`, and the type it converts to is its return type:
+`??BFName@@QEBA_NXZ` for `FName::operator bool() const`. A friend declared in a class is a
+member of the namespace around the class. A member function is virtual if it says `virtual`,
+`override` or `final`, or if it overrides a virtual function of a base without saying so
+(`function_facts`, which the layout's vtables already use); where a base that could decide
+that is not known, the function is not named. An unnamed namespace is `?A0x` and eight digits
+that tell one translation unit's from another's: ours are a hash of the main file's name,
+clang's another hash of it, and since nothing outside the translation unit can name what is
+inside, the comparison ignores the digits.
+
 Not mangled yet, and not guessed: a variable template's specialization, an explicit
-specialization of a function template, a member template defined outside its class, a template
-argument that is a template, an array or a function, an array that is not pointed to, member
-pointers, conversion functions, friends defined in a class, and anything in an unnamed
-namespace or a function. A member function is taken for virtual if it
-says `virtual`, `override` or `final`; one that overrides without saying so is not found.
+specialization of a function template (calls to one are named as the primary template's
+specialization, which is the same name, but its body is the primary's), a conversion function
+template, a friend of a class template, a template argument that is a template, an array or a
+function, an array that is not pointed to, member pointers, and anything in a function.
 
 `tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
-name ours writes must be one of clang's. 9 cases, 218 names. On the C and C++ runtime headers
+name ours writes must be one of clang's. 10 cases, 252 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
-`<functional>`, `<chrono>`) and a function that uses them, 7,749 of the 7,808 names ours
-writes are clang's (a destructor compared as the tool compares it), 374 of them function
-templates' specializations. The other 59 are of specializations clang's tree does not have:
-21 function templates' and 38 members of class templates'. They were 69 while both branches
-of an `if constexpr` were typed in an instance (`_UIntegral_to_buff<char, int>` came from the
-branch of `_Integral_to_string<char, int>` that is for unsigned types). The 59 were not each
-traced to a cause.
+`<functional>`, `<chrono>`) and a function that uses them, 7,853 of the 7,914 names ours
+writes are clang's (a destructor compared as the tool compares it), 386 of them function
+templates' specializations. The other 61 are of specializations clang's tree does not have:
+21 function templates' and 40 members of class templates'. They were more while both
+branches of an `if constexpr` were typed in an instance (`_UIntegral_to_buff<char, int>` came
+from the branch of `_Integral_to_string<char, int>` that is for unsigned types). The 61 were
+not each traced to a cause.
 
 Typing `<chrono>` used not to end. `_Is_valid_type<_Ty>` calls itself with arguments that are
 written, `_Is_valid_type<month>`, and a written argument is a new type each time it is read,

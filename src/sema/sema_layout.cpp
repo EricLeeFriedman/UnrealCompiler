@@ -1056,6 +1056,8 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
 
 }  // namespace
 
+u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown) { return method_facts(s, fn, inst, unknown); }
+
 bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, Why* why) {
     {
         DeclInfo* info = info_of(s, def, inst);

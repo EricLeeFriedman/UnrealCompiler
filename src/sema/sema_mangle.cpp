@@ -9,8 +9,8 @@
 // What is mangled so far: functions and variables, the members of class templates'
 // specializations and function templates' specializations, with built-in types, pointers,
 // references, classes, enums, pointers to functions and to arrays. Anything else (a variable
-// template, an unnamed namespace, a member pointer, a conversion function) is not mangled:
-// sema_mangle says so, and nothing is guessed.
+// template, a member pointer, anything inside a function) is not mangled: sema_mangle says so,
+// and nothing is guessed.
 #include "sema/sema_internal.h"
 
 #include <cstring>
@@ -50,19 +50,31 @@ void put_name(Mangler* m, Str name) {
 
 bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 
-// The names of what `decl` is declared inside, innermost first, and the "@" that ends them.
-// `inst` is the instance `decl` is read in: a class template among the scopes is then the
+// The names of scope `sc` and those around it, innermost first, and the "@" that ends them.
+// `inst` is the instance they are read in: a class template among the scopes is then the
 // specialization that instance is of, named with its arguments. False for anything inside a
 // function, an unnamed namespace, or a template that `inst` has no arguments for.
-bool put_scope(Mangler* m, u32 decl, u32 inst) {
+bool put_scopes(Mangler* m, u32 sc, u32 inst) {
     Sema* s = m->s;
     const Parser* p = s->p;
-    u32 sc = p->decls.data[decl].scope;
     for (u32 steps = 0; sc != 0 && p->scopes.data[sc].parent != 0; ++steps) {
         const Scope& scope = p->scopes.data[sc];
         if (steps > 64 || scope.owner == 0) return false;
         if (scope.kind != ScopeKind::Namespace && scope.kind != ScopeKind::Class) return false;
         const Decl& owner = p->decls.data[scope.owner];
+        if (owner.name == kNameAnonNamespace && scope.kind == ScopeKind::Namespace) {
+            // An unnamed namespace: "?A0x" and eight digits that tell this translation unit's
+            // from another's, here from the name of its file. (clang's digits are another
+            // hash of that name; nothing outside the translation unit can name what is inside,
+            // so no two compilers need agree.)
+            Str file = p->pp != nullptr ? p->pp->options.main_file : Str{};
+            u32 digits = static_cast<u32>(hash_str(file));
+            put(m, str_lit("?A0x"));
+            for (u32 i = 0; i < 8; ++i) put(m, "0123456789ABCDEF"[(digits >> (28 - 4 * i)) & 15]);
+            put(m, '@');
+            sc = owner.scope;
+            continue;
+        }
         if (owner.name == 0 || owner.name >= kNameSpecial) return false;
         if (scope.kind == ScopeKind::Class && (owner.flags & (kDeclTemplated | kDeclSpecialization))) {
             // The specialization: the instance, among `inst` and those around it, this class
@@ -84,6 +96,9 @@ bool put_scope(Mangler* m, u32 decl, u32 inst) {
     put(m, '@');
     return true;
 }
+
+// The names of what `decl` is declared inside.
+bool put_scope(Mangler* m, u32 decl, u32 inst) { return put_scopes(m, m->s->p->decls.data[decl].scope, inst); }
 
 // 1 to 10 are the digits 0 to 9; other numbers are hexadecimal in the letters A to P, then
 // "@". A negative one has "?" before it.
@@ -410,7 +425,14 @@ u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
         const Decl& d = p->decls.data[x];
         if (x == fn || d.kind != DeclKind::Function || d.parent != cls) continue;
         QualType other = decl_type(s, x, inst);
-        if (other != 0 && !is_unresolved(s, other) && canonical(s, other) == canonical(s, type)) return x;
+        if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+        // Conversion functions differ in what they convert to, which their types do not say.
+        if (d.name == kNameConversion) {
+            QualType a = conversion_target(s, fn, inst);
+            QualType b = conversion_target(s, x, inst);
+            if (a == 0 || b == 0 || canonical(s, a) != canonical(s, b)) continue;
+        }
+        return x;
     }
     return 0;
 }
@@ -444,8 +466,7 @@ const char* operator_code(u32 name) {
     if (name == kNameOperatorDeleteArray) return "_V";
     if (name == kNameOperatorCall) return "R";
     if (name == kNameOperatorSubscript) return "A";
-    // (A conversion function is "B" and the type it converts to, which its declared type does
-    // not hold here: not mangled yet.)
+    if (name == kNameConversion) return "B";  // the type it converts to is its return type
     if (name < kNameOperatorTok) return nullptr;
     switch (static_cast<Tok>(name - kNameOperatorTok)) {
         case Tok::Equal: return "4";
@@ -495,8 +516,14 @@ bool mangle_function(Mangler* m, u32 fn) {
     const Decl& d = p->decls.data[fn];
     QualType type = decl_type(s, fn, m->inst);
     if (type == 0 || is_unresolved(s, type)) return false;
-    const Type ft = canonical_type(s, type);
+    Type ft = canonical_type(s, type);
     if (ft.kind != TypeKind::Function) return false;
+    if (d.name == kNameConversion) {
+        // What it returns is what it converts to.
+        QualType target = conversion_target(s, fn, m->inst);
+        if (target == 0 || is_unresolved(s, target)) return false;
+        ft.a = target;
+    }
     // A function template's specialization: `fn` is the template's function, read in the
     // instance that holds its arguments. What it is inside is what the template is inside,
     // read in the instance around that one.
@@ -508,9 +535,18 @@ bool mangle_function(Mangler* m, u32 fn) {
         around = own.parent;
     }
     u32 placed = tmpl != 0 ? tmpl : fn;  // the declaration whose scope is the function's
-    const Scope& scope = p->scopes.data[p->decls.data[placed].scope];
+    u32 placed_scope = p->decls.data[placed].scope;
+    if ((d.flags | p->decls.data[placed].flags) & kDeclFriend) {
+        // A friend declared in a class is a member of the namespace around the class. Not one
+        // of a class template: each specialization of that declares its own.
+        while (p->scopes.data[placed_scope].kind == ScopeKind::Class) {
+            u32 owner = p->scopes.data[placed_scope].owner;
+            if (owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+            placed_scope = p->scopes.data[placed_scope].parent;
+        }
+    }
+    const Scope& scope = p->scopes.data[placed_scope];
     bool is_member = scope.kind == ScopeKind::Class;
-    if ((d.flags | p->decls.data[placed].flags) & kDeclFriend) return false;  // a member of the namespace around its class: not followed
     put(m, '?');
     if (tmpl != 0) {
         if (!put_template_name(m, d.name, m->inst, true)) return false;
@@ -522,14 +558,28 @@ bool mangle_function(Mangler* m, u32 fn) {
         put(m, '?');
         put(m, str_from_cstr(code));
     }
-    if (!put_scope(m, placed, around)) return false;
+    if (!put_scopes(m, placed_scope, around)) return false;
     bool special = d.name == kNameConstructor || d.name == kNameDestructor;
     if (!is_member) {
         put(m, 'Y');
         return put_function(m, ft, false, tmpl != 0 ? fn : first_declaration(s, fn));
     }
     // A member: by its access, and whether it is static or virtual.
-    u32 declared = tmpl != 0 ? (p->decls.data[tmpl].parent == scope.owner ? fn : 0) : in_class_declaration(s, fn, scope.owner, m->inst);
+    u32 declared = 0;
+    if (tmpl == 0) {
+        declared = in_class_declaration(s, fn, scope.owner, m->inst);
+    } else if (p->decls.data[tmpl].parent == scope.owner) {
+        declared = fn;
+    } else {
+        // A member template defined outside its class: the template's declaration in the class.
+        u32 key = template_key(s, tmpl);
+        for (u32 x = p->decls.data[scope.owner].first_child; x != 0 && declared == 0; x = p->decls.data[x].next) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.kind != DeclKind::FunctionTemplate || xd.name != d.name || xd.target == 0 || template_key(s, x) != key) continue;
+            declared = xd.target;
+            placed = x;
+        }
+    }
     if (declared == 0) return false;
     const DeclSyntax* sx = syntax_or_null(s, declared);
     u32 extra = sx != nullptr ? sx->extra : 0;
@@ -538,7 +588,13 @@ bool mangle_function(Mangler* m, u32 fn) {
     char code = access == kDeclPrivate ? 'A' : access == kDeclProtected ? 'I' : 'Q';
     bool is_static = (extra & kSyntaxStatic) != 0 || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
                      d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray;
+    // Virtual if it says so, or if it overrides a virtual function of a base without saying.
     bool is_virtual = (extra & (kSyntaxVirtual | kSyntaxOverride | kSyntaxFinal)) != 0;
+    if (!is_virtual && !is_static && tmpl == 0 && d.name != kNameConstructor) {
+        bool unknown = false;
+        is_virtual = (function_facts(s, declared, around, &unknown) & kFactVirtual) != 0;
+        if (!is_virtual && unknown) return false;
+    }
     if (is_static) code = static_cast<char>(code + 2);
     if (is_virtual) code = static_cast<char>(code + 4);
     put(m, code);

@@ -168,6 +168,13 @@ bool arg_is_dependent(const Sema* s, const TArg& a);
 const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
 // The direct bases of a class in an instance: its definition's base clause, read once.
 bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, Why* why);
+// The type conversion function `fn` converts to, read in `inst`: what is written after
+// "operator". 0 if `fn` is not written that way.
+QualType conversion_target(Sema* s, u32 fn, u32 inst);
+// kFactVirtual and kFactOverrides of member function `fn`, as declared in its class, in the
+// class's instance: virtual if it says so or if it overrides a virtual function of a base.
+// *unknown is set if a base or a signature that could decide it is not known.
+u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 

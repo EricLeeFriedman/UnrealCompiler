@@ -199,21 +199,6 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
     return unknown ? Rank::Unknown : any ? Rank::User : Rank::None;
 }
 
-// The type a conversion function converts to: what is written after "operator".
-QualType conversion_target(Sema* s, u32 fn, u32 inst) {
-    u32 tok = s->p->decls.data[fn].tok;
-    if (kw_at(s, tok) != Kw::operator_) return 0;
-    const DeclSyntax* sx = syntax_or_null(s, fn);
-    u32 end = tok + 1;
-    u32 limit = sx != nullptr && sx->decl_end > end ? sx->decl_end : end;
-    while (end < limit && !tok_is(s, end, Tok::LParen)) {
-        u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
-        end = after != 0 ? after : end + 1;
-    }
-    if (end >= limit) return 0;
-    return read_type_id(s, tok + 1, end, Env{inst, fn});
-}
-
 // Whether an object of class `from` can be made into `to` by one of its conversion functions,
 // its bases' included.
 void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u32 depth, bool* any, bool* unknown) {
@@ -1560,6 +1545,21 @@ int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr
     }
     if (found_count == 0) return 0;
     return several ? -1 : 1;
+}
+
+// The type a conversion function converts to: what is written after "operator".
+QualType conversion_target(Sema* s, u32 fn, u32 inst) {
+    u32 tok = s->p->decls.data[fn].tok;
+    if (kw_at(s, tok) != Kw::operator_) return 0;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    u32 end = tok + 1;
+    u32 limit = sx != nullptr && sx->decl_end > end ? sx->decl_end : end;
+    while (end < limit && !tok_is(s, end, Tok::LParen)) {
+        u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
+        end = after != 0 ? after : end + 1;
+    }
+    if (end >= limit) return 0;
+    return read_type_id(s, tok + 1, end, Env{inst, fn});
 }
 
 }  // namespace uc

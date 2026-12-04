@@ -18,6 +18,9 @@ bool file_write(Arena* scratch, Str path, Str data);
 // Deletes a file. True if it is gone afterwards, including when it was never there.
 bool file_delete(Arena* scratch, Str path);
 
+// Creates a directory and any parents it lacks. True if it exists afterwards.
+bool dir_create(Arena* scratch, Str path);
+
 // Sets a variable in this process's environment, which the processes it starts inherit.
 bool env_set(Arena* scratch, Str name, Str value);
 // A directory for short-lived files, without a trailing slash.

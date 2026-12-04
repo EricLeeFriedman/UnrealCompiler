@@ -152,6 +152,19 @@ static int build(Arena* arena, const Options& options, Str path) {
         // by being set here and inherited.
         for (u32 i = 0; i < graph->env.count; ++i)
             env_set(arena, graph_str(graph, graph->env[i].name), graph_str(graph, graph->env[i].value));
+        // The directories the outputs go to. UBT makes them before it writes the file, but the
+        // file may be run again after they were cleaned away. Outputs of one module are listed
+        // together, so comparing with the previous directory skips nearly every repeat.
+        Str previous = {};
+        for (u32 f = 0; f < graph->files.count; ++f) {
+            Str file = graph_str(graph, graph->files[f]);
+            u64 leaf = path_leaf(file).len;
+            if (leaf + 1 >= file.len) continue;  // no directory part
+            Str dir = Str{file.data, file.len - leaf - 1};
+            if (str_eq(dir, previous)) continue;
+            previous = dir;
+            dir_create(arena, dir);
+        }
         Spawner spawner = {};
         if (!spawner_init(&spawner)) {
             errf("ucc-build: could not prepare to start processes\n");

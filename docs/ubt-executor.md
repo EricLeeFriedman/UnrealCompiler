@@ -73,6 +73,28 @@ that depends on it is skipped while unrelated work carries on (or stops, with
 A cut of the real build, the Core PCH and 48 Core translation units, runs through it in 16.7 s
 on 14 job slots the first time and 10.4 s once the files are in the disk cache.
 
+## Against UBT's own executor
+
+Everything the Core DLL needs, 861 actions (855 compiles, 5 links, a copy), builds through
+`ucc-build` and links. `tools/ubt/compare_executors.py` times the two executors on one action
+file, deleting every output before each run and checking they all exist after it:
+
+| Executor | Median of 2 runs | Best |
+|---|---|---|
+| UBT (`-Mode=Execute -NoUBA`) | 104.0 s | 103.9 s |
+| `ucc-build run` | 105.7 s | 103.4 s |
+
+That is parity, as it should be while both start the same commands. The run is about 1,270 CPU
+seconds on 14 job slots, so the compilers are the cost and the executor is not.
+
+UBT's Execute mode cannot replay its own export as written: the export names each action's
+prerequisite actions, but the replay rebuilds the order from prerequisite files, which the
+export leaves out, so every action starts at once and the links fail. The script gives UBT a
+copy with those files filled in.
+
+`ucc-build` creates the directories outputs go to before it runs, as UBT does, so an action file
+can be run again after the intermediates were cleaned.
+
 ## Timings between builds
 
 With `--history <file>`, a run ends by writing how long each action that succeeded took, and the

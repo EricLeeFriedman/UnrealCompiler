@@ -48,5 +48,6 @@ letting the server build snapshots before the TUs that need them. This is also w
 `ucc-build` takes the whole action list of a build from UBT's `-WriteOutdatedActions` export,
 works out groups of translation units with identical settings, PCH use and priorities, and runs
 the actions itself. Every action is still a spawned command; handing groups to the server or our
-frontend, so no process is spawned per action, is next. See
+frontend, so no process is spawned per action, is next. `compare_executors.py` times it against
+UBT's own executor on the same action file. See
 [docs/ubt-executor.md](../../docs/ubt-executor.md).

@@ -2380,8 +2380,17 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
             declare_function(m, used);
             continue;
         }
-        Scalar sc = scalar_of(s, decl_type(s, used.decl, 0));
-        putf(out, "@\"%.*s\" = external dso_local global %s, align %u\n\n", S(used.name), mem_type(sc), scalar_align(sc));
+        // A variable defined elsewhere: its type here only says how it is aligned, and one
+        // that is not plain bytes (an object with a constructor) is named as a byte.
+        putf(out, "@\"%.*s\" = external dso_local global ", S(used.name));
+        u64 type_at = arena_pos(out);
+        u32 align = 1;
+        if (!put_object_type(s, out, decl_type(s, used.decl, 0), &align)) {
+            arena_reset_to(out, type_at);
+            put(out, str_lit("i8"));
+            align = 1;
+        }
+        putf(out, ", align %u\n\n", align);
     }
     temp_end(temp);
     return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};

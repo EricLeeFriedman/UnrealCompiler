@@ -39,4 +39,7 @@ const TypeCase kMangleCases[] = {
     {"arrays_as_template_arguments",
      "template <class T> struct Box { T* p; };\ntemplate <class T, class U> int both(T&& t, U* u) { return 0; }\ntemplate <class T> int one(T& t) { return 0; }\nvoid use(Box<int[3]>& a, Box<const char[2][4]>& b) {}\nint run() { int a[3]; const unsigned char b[20] = {}; long long c[2][5]; both(a, &a); both(b, &b); one(a); one(b); one(c); return one(\"text\"); }\n",
      "\?use@@YAXAEAU\?$Box@$$BY02H@@AEAU\?$Box@$$BY113$$CBD@@@Z\n\?run@@YAHXZ\n\?\?$both@AEAY02H$$BY02H@@YAHAEAY02HPEAY02H@Z\n\?\?$both@AEAY0BE@$$CBE$$BY0BE@$$CBE@@YAHAEAY0BE@$$CBEPEAY0BE@$$CBE@Z\n\?\?$one@$$BY02H@@YAHAEAY02H@Z\n\?\?$one@$$BY0BE@$$CBE@@YAHAEAY0BE@$$CBE@Z\n\?\?$one@$$BY114_J@@YAHAEAY114_J@Z\n\?\?$one@$$BY04$$CBD@@YAHAEAY04$$CBD@Z\n"},
+    {"member_functions_for_lvalues_and_rvalues",
+     "struct S { int v;\n    int a() & { return v; } int a() const & { return v + 1; } int a() && { return v + 2; } int a() const && { return v + 3; }\n    template <unsigned I> int get() & { return v + I; } template <unsigned I> int get() const && { return v - I; } };\nint run() { S s = {1}; const S c = {2}; return s.a() + c.a() + static_cast<S&&>(s).a() + static_cast<const S&&>(c).a() + s.get<2>() + static_cast<const S&&>(c).get<3>(); }\n",
+     "\?a@S@@QEGAAHXZ\n\?a@S@@QEGBAHXZ\n\?a@S@@QEHAAHXZ\n\?a@S@@QEHBAHXZ\n\?run@@YAHXZ\n\?\?$get@$01@S@@QEGAAHXZ\n\?\?$get@$02@S@@QEHBAHXZ\n"},
 };

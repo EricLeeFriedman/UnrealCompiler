@@ -688,8 +688,10 @@ bool mangle_function(Mangler* m, u32 fn) {
     if (is_virtual) code = static_cast<char>(code + 4);
     put(m, code);
     if (!is_static) {
-        if (ft.flags & (kTypeRefLValue | kTypeRefRValue)) return false;
         put(m, 'E');
+        // ("f() &" and "f() &&": G and H, before the qualifiers.)
+        if (ft.flags & kTypeRefLValue) put(m, 'G');
+        if (ft.flags & kTypeRefRValue) put(m, 'H');
         put(m, qualifier_code(((ft.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ft.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u)));
     }
     return put_function(m, ft, special, declared);

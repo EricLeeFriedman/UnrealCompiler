@@ -2303,6 +2303,26 @@ template <class E, class S = int> struct View { typedef S SizeType; const E* dat
         count = (SizeType)n; } };
 int run() { A<int> a; B b; C<long long> c; D<int> d(5ll); F<int> f; unsigned char h[20] = {1}; View<unsigned char> v(h); return a.f(1ll) + b.f(1) * 10 + c.f(2) * 100 + d.v * 1000 + f.f(3ll) * 10000 + v.count * 100000 + v.data[0]; }
 
+==== tuple_elements_by_index
+template <class T> struct RemRef { typedef T type; }; template <class T> struct RemRef<T&> { typedef T type; }; template <class T> struct RemRef<T&&> { typedef T type; };
+template <bool B, class A, class C> struct Cond { typedef A type; }; template <class A, class C> struct Cond<false, A, C> { typedef C type; };
+template <class T> T&& fwd(typename RemRef<T>::type& x) { return static_cast<T&&>(x); }
+template <class T, unsigned I, unsigned N> struct Elem { T Value; };
+template <class T> struct Elem<T, 0, 2> { T Key; };
+template <class T, class Base> decltype(auto) as_base(typename RemRef<T>::type& obj) { return (Base&)obj; }
+template <unsigned I, unsigned N> struct Getter {
+    template <class D, class Tup> static inline decltype(auto) GetImpl(const volatile Elem<D, I, N>& e, Tup&& t) {
+        decltype(auto) Result = (as_base<Tup, Elem<D, I, N>>(t).Value);
+        return static_cast<typename Cond<false, D, decltype(Result)>::type>(Result); }
+    template <class Tup> static decltype(auto) Get(Tup&& t) { return GetImpl(t, fwd<Tup>(t)); } };
+template <> struct Getter<0, 2> {
+    template <class Tup> static inline decltype(auto) Get(Tup&& t) { decltype(auto) Result = (t.Key); return static_cast<decltype(Result)>(Result); } };
+struct Pair : Elem<int, 0, 2>, Elem<long long, 1, 2> {
+    template <unsigned I> decltype(auto) Get() & { return Getter<I, 2>::Get(static_cast<Pair&>(*this)); } };
+struct Out { long long total; Out& operator<<(int& v) { total = total * 10 + v; v += 1; return *this; } Out& operator<<(long long& v) { total = total * 100 + v; v += 2; return *this; } };
+int local_ref(int& x) { decltype(auto) r = (x); r += 5; decltype(auto) c = x; c += 100; return x + c; }
+int run() { Pair p; p.Key = 3; p.Value = 45; Out o = {0}; o << p.Get<0>() << p.Get<1>(); int a = 1; return (int)o.total + p.Key * 1000 + (int)p.Value * 10000 + local_ref(a) * 1000000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

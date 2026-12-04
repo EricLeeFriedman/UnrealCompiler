@@ -1523,7 +1523,7 @@ QualType declared_type(Emit* e, u32 decl) {
             if (made.type != 0) return made.type & ~kQualMask;
         }
         // "auto x = init;": what the initializer makes it.
-        if (d.kind == DeclKind::Var && type != 0 && unresolved_why(e->s, type) == Why::Auto) {
+        if (d.kind == DeclKind::Var && type != 0 && (unresolved_why(e->s, type) == Why::Auto || unresolved_why(e->s, type) == Why::Decltype)) {
             QualType deduced = body_auto_type(&e->typer, decl);
             if (deduced != 0) return deduced;
         }

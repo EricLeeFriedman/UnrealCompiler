@@ -290,6 +290,15 @@ void body_pack_end(Typer* t, const PackUse& use, u32 before);
 // (*count), which of the function's parameters its first is (*first), and where the function
 // type's parameter types are in Sema::type_lists (*types). False if that is not known.
 bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32* types);
+// Whether the concept a template type parameter is written with, "template <C T>", holds for
+// the type `argument` deduced for it: 1, 0, or -1 if that is not evaluated.
+int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env);
+// What function `fn`, declared to return "auto" or "decltype(auto)" with no type after "->",
+// returns in `inst`: the type of what its body returns first, as auto has it (an array is a
+// pointer, a reference is what it refers to, qualifiers go) or as decltype has it (a reference
+// for an lvalue). void if it returns nothing. 0 if that is not known: no body here, a body in
+// a template with no arguments, or an expression that is not typed.
+QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype);
 // Whether the program declares an "operator," anywhere: where it declares none, a comma is the
 // built-in one whatever its operands are.
 bool declares_comma_operator(Sema* s);

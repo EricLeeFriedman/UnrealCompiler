@@ -163,7 +163,32 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             if (arg.type == 0 || is_unresolved(s, arg.type)) return false;
             QualType q = canonical(s, arg.type);
             TypeKind kind = type_of(s, q).kind;
-            if (kind == TypeKind::Function || kind == TypeKind::Array) return false;
+            if (kind == TypeKind::Array) {
+                // An array: "$$BY", how many bounds it has, each bound, the element, with
+                // "$$C" and its qualifiers before one that has them.
+                u64 bounds[8] = {};
+                u32 count = 0;
+                QualType element = q;
+                u32 quals = 0;
+                for (;;) {
+                    const Type ec = type_of(s, element);
+                    if (ec.kind != TypeKind::Array) break;
+                    if (count == 8 || (ec.flags & kTypeIncomplete)) return false;
+                    quals |= qt_quals(element);
+                    bounds[count++] = ec.b;
+                    element = canonical(s, ec.a);
+                }
+                quals |= qt_quals(element);
+                put(m, str_lit("$$BY"));
+                put_number(m, count);
+                for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
+                if (quals & (kQualConst | kQualVolatile)) {
+                    put(m, str_lit("$$C"));
+                    put(m, qualifier_code(quals));
+                }
+                return put_type(m, element & ~kQualMask, false);
+            }
+            if (kind == TypeKind::Function) return false;
             bool pointer = kind == TypeKind::Pointer || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
             if (!pointer && (qt_quals(q) & (kQualConst | kQualVolatile))) {
                 put(m, str_lit("$$C"));

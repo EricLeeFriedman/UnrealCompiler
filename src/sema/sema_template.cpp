@@ -535,6 +535,15 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
         case TypeKind::Param: {
             int slot = slot_of(d, pt.a);
             if (slot < 0) return true;  // someone else's parameter: nothing to deduce here
+            if ((pq & ~aq) != 0 && at.kind == TypeKind::Array) {
+                // An array's qualifiers are its elements': "const T" takes an array of const
+                // elements, and T is then the array of elements without it.
+                QualType element = canonical(s, at.a);
+                u32 all = aq | qt_quals(element);
+                if ((pq & ~all) != 0) return false;
+                QualType bare = type_array(s, (element & ~kQualMask) | (qt_quals(element) & ~pq), at.b, (at.flags & kTypeIncomplete) != 0);
+                return bind_slot(d, slot, type_arg(bare | (aq & ~pq)));
+            }
             if ((pq & ~aq) != 0) return false;
             return bind_slot(d, slot, type_arg((ca & ~kQualMask) | (aq & ~pq)));
         }
@@ -1177,9 +1186,6 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     Deduction d = {};
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams || written_count > d.count) return -1;
-    for (u32 i = 0; i < d.count; ++i) {
-        if (is_constrained_param(s, d.params[i])) return -1;
-    }
     for (u32 i = 0; i < written_count; ++i) {
         if (written[i].kind != ArgKind::Type && written[i].kind != ArgKind::Value && written[i].kind != ArgKind::Template) return -1;
         // Arguments written for a parameter pack: how many of them are the pack's is not followed.
@@ -1323,7 +1329,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         }
     }
     u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
-    // Its constraints, with the arguments in place.
+    // Its constraints, with the arguments in place: a parameter written with a concept,
+    // "template <C T>", then the requires-clauses.
+    for (u32 i = 0; i < d.count; ++i) {
+        if (!is_constrained_param(s, d.params[i])) continue;
+        int fits = param_constraint_holds(s, d.params[i], d.slots[i], Env{inst, fn});
+        if (fits != 1) return fits;
+    }
     int holds = clause_holds(s, leading_requires(s, fn), Env{inst, fn});
     if (holds == 1) holds = clause_holds(s, trailing_requires(s, fn), Env{inst, fn});
     if (holds != 1) return holds;
@@ -1493,6 +1505,13 @@ u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside) {
         }
     }
     if (cls == 0) return 0;
+    // (What a function's body declares is read in the function's own instance, which for a
+    // member template is inside the class's: "using N = decltype(n);" names the body's n.)
+    if ((p->decls.data[decl].flags & kDeclLocal) && inst != 0) {
+        for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
+            if (s->insts.data[i].pattern == cls) return inst;
+        }
+    }
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
         if (s->insts.data[i].pattern == cls) return i;
     }

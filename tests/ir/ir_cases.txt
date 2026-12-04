@@ -2236,6 +2236,73 @@ long long triple(const Num& n) { return n.v; }
 struct Funcs { static int get(const Init& e) { return e.key; } };
 int run() { Pair p = {3, 4}; Small s = {5}; return key_of(p) + length("hello") * 100 + sum(s) * 1000 + (int)triple(7) + Funcs::get(p) * 7 + ended * 100000; }
 
+==== parameters_written_with_concepts
+template <class T> inline constexpr bool IsChar = false;
+template <> inline constexpr bool IsChar<char> = true;
+template <> inline constexpr bool IsChar<wchar_t> = true;
+template <class T> concept CChar = IsChar<T>;
+template <class T, class U> concept CSameSize = sizeof(T) == sizeof(U);
+template <CChar C> constexpr int length(const C* s) { int n = 0; if (s) { while (s[n]) ++n; } return n; }
+template <class T> int length(const T* s) requires (!IsChar<T>) { return -1; }
+template <CSameSize<int> T> int sized(T v) { return (int)v + 1; }
+template <class T> int sized(T v) requires (sizeof(T) != sizeof(int)) { return (int)v + 100; }
+template <class C> struct View { const C* data; int size; constexpr View(const C* d) : data(d), size(length(d)) {} };
+int run() { int nums[2] = {1, 2}; View<char> a("hello"); View<wchar_t> b(L"wide!!"); return length("abc") + length(L"de") * 10 + length(nums) * 100 + a.size * 1000 + b.size * 10000 + sized(5) + sized(7u) + sized((short)9) + sized(11ll); }
+
+==== functions_that_return_auto
+auto f1(int x) { return x + 1; }
+inline auto f2(const int& x) { return x; }
+template <class T> auto f3(T x) { return x; }
+template <class T> auto f4(T&& x) { return +x; }
+decltype(auto) f5(int& x) { return (x); }
+struct S { int v; auto get() const { return v; } };
+int p1() { return f1(2); }
+int p2() { int a = 4; return f2(a); }
+int p3() { return f3(5); }
+int p4(int (&a)[3]) { return *f4(a); }
+int p5() { int a = 6; f5(a) = 7; return a; }
+int p6() { S s = {8}; return s.get(); }
+int run() { int a[3] = {4, 5, 6}; return p1() + p2() * 10 + p3() * 100 + p4(a) * 1000 + p5() * 10000 + p6() * 100000; }
+
+==== data_of_arrays_and_containers
+template <class T> T&& declv();
+template <class T> inline constexpr bool IsPtr = false; template <class T> inline constexpr bool IsPtr<T*> = true;
+template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { typedef T type; };
+template <class T> constexpr auto data1(T&& c) -> decltype(c.data()) { return c.data(); }
+template <class T, typename enable_if<IsPtr<decltype(+declv<T>())>, int>::type = 0> constexpr auto data1(T&& c) { return +c; }
+template <class T> constexpr auto data(T&& c) -> decltype(data1((T&&)c)) { return data1((T&&)c); }
+struct Vec { int items[3]; const int* data() const { return items; } };
+int p1(int (&a)[4]) { auto p = +a; return p[1]; }
+int p2(const unsigned char (&a)[4]) { return *data1(a); }
+int p3(const unsigned char (&a)[4]) { return data(a)[2]; }
+int p4(const Vec& v) { return data(v)[1]; }
+int p5(int* q) { return *+q; }
+int run() { int a[4] = {1, 2, 3, 4}; unsigned char b[4] = {5, 6, 7, 8}; Vec v = {{9, 10, 11}}; return p1(a) + p2(b) * 10 + p3(b) * 100 + p4(v) * 1000 + p5(a); }
+
+==== decltype_of_auto_variables
+template <class A, class B> inline constexpr bool same = false; template <class A> inline constexpr bool same<A, A> = true;
+template <class T> struct rc { typedef T type; }; template <class T> struct rc<const T> { typedef T type; };
+template <class T> int k() { if constexpr (same<typename rc<T>::type, unsigned char[4]>) return 1; else return 2; }
+unsigned long long count() { return 9; }
+template <class T> int width(T v) { const auto n = v; using N = decltype(n); auto& r = v; using R = decltype(r);
+    if constexpr (sizeof(N) > sizeof(int) || (sizeof(N) == sizeof(int) && same<N, const unsigned>)) { return 100 + (int)n + same<R, T&>; } else { return (int)n + same<R, T&> * 10; } }
+int run() { return width(3) + width(4u) * 10 + width(count()) * 1000 + width((short)2) * 100000 + k<const unsigned char[4]>() * 1000000 + k<unsigned char[4]>() * 2000000 + k<const int>() * 4000000; }
+
+==== locals_of_member_templates
+template <class E> struct A { template <class R> int f(R x) { const auto n = x; using N = decltype(n); if constexpr (sizeof(N) > 4) return 1; return 2; } };
+struct B { template <class R> int f(R x) { const auto n = x; using N = decltype(n); if constexpr (sizeof(N) > 4) return 1; return 2; } };
+template <class E> struct C { int f(E x) { const auto n = x; using N = decltype(n); if constexpr (sizeof(N) > 4) return 1; return 2; } };
+template <class E> struct D { template <class R> D(R x) { const auto n = x; using N = decltype(n); if constexpr (sizeof(N) > 4) v = 1; else v = 2; } int v; };
+template <class E> struct F { template <class R> int f(R x) { const auto n = x; if constexpr (sizeof(decltype(n)) > 4) return 1; return 2; } };
+template <class T> T&& fw(T& x) { return static_cast<T&&>(x); }
+template <class T, int N> constexpr unsigned long long num(const T (&)[N]) { return N; }
+template <class E, class S = int> struct View { typedef S SizeType; const E* data; S count;
+    template <class R> constexpr View(R&& other) : data(other) {
+        const auto n = num(fw<R>(other)); using N = decltype(n);
+        if constexpr (sizeof(N) > sizeof(SizeType) || (sizeof(N) == sizeof(SizeType) && N(-1) > N(0))) { if (n > 1000) count = -1; }
+        count = (SizeType)n; } };
+int run() { A<int> a; B b; C<long long> c; D<int> d(5ll); F<int> f; unsigned char h[20] = {1}; View<unsigned char> v(h); return a.f(1ll) + b.f(1) * 10 + c.f(2) * 100 + d.v * 1000 + f.f(3ll) * 10000 + v.count * 100000 + v.data[0]; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

@@ -1753,6 +1753,47 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
 
 }  // namespace
 
+int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[param];
+    if (argument.kind != ArgKind::Type) return -1;
+    // "template <C T>" and "template <C<A> T>": the concept's name is what stands before the
+    // parameter's name, or before the arguments written for it.
+    u32 end = d.name != 0 ? d.tok : d.tok + 1;
+    if (end == 0) return -1;
+    u32 last = end - 1;
+    if (tok_is(s, last, Tok::Ellipsis) && last > 0) --last;
+    u32 less = 0;
+    u32 concept_tok = last;
+    if (tok_is(s, last, Tok::Greater)) {
+        // Back to the "<" this ">" closes.
+        u32 depth = 0;
+        for (u32 tok = last, steps = 0; tok > 0 && steps < 256; --tok, ++steps) {
+            if (tok_is(s, tok, Tok::Greater)) ++depth;
+            if (tok_is(s, tok, Tok::Less) && --depth == 0) {
+                less = tok;
+                break;
+            }
+        }
+        if (less == 0 || skip_template_args(s, less) != last + 1) return -1;
+        concept_tok = less - 1;
+    }
+    u32 concept_decl = concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0;
+    if (concept_decl == 0 || p->decls.data[concept_decl].kind != DeclKind::Concept) return -1;
+    Eval e = {s, env, Why::None, nullptr, 0};
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 8);
+    args.push(argument);
+    Why why = Why::None;
+    bool ok = less == 0 || read_template_args(s, less, env, &args, &why);
+    Value v = {};
+    bool evaluated = ok && eval_concept(&e, concept_decl, args.data, args.count, &v);
+    temp_end(temp);
+    if (!evaluated) return ok && e.why == Why::Substitution ? 0 : -1;
+    return v.bits != 0 ? 1 : 0;
+}
+
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     if (eval(&e, node, out, 0)) return true;

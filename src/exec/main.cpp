@@ -12,6 +12,7 @@
 #include "base/arena.h"
 #include "exec/cmdline.h"
 #include "exec/graph.h"
+#include "exec/history.h"
 #include "exec/report.h"
 #include "exec/run.h"
 #include "exec/sys.h"
@@ -37,6 +38,7 @@ static const char kUsage[] =
     "  --jobs <n>         actions to run at once (default: one per physical core)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
     "  --report <file>    write groups, PCHs and per-action timings as JSON\n"
+    "  --history <file>   schedule by the action times in this file, and add this run's to it\n"
     "  --quiet            print only failures and the summary\n"
     "  --keep-actions     ubt: do not delete the action file afterwards\n"
     "  --actions <file>   ubt: where UBT writes the action file (default: a temporary file)\n";
@@ -45,6 +47,7 @@ struct Options {
     Str command;
     Str actions_path;
     Str report_path;
+    Str history_path;
     RunOptions run;
     bool keep_actions;
     Slice<Str> ubt;  // the UBT executable and its arguments
@@ -80,6 +83,8 @@ static bool parse_options(Slice<Str> args, Options* options) {
             if (!parse_u32(args[++i], &options->run.jobs)) return false;
         } else if (str_eq(arg, str_lit("--report")) && has_value) {
             options->report_path = args[++i];
+        } else if (str_eq(arg, str_lit("--history")) && has_value) {
+            options->history_path = args[++i];
         } else if (str_eq(arg, str_lit("--actions")) && has_value && is_ubt) {
             options->actions_path = args[++i];
         } else if (str_eq(arg, str_lit("--stop-on-error"))) {
@@ -124,11 +129,18 @@ static int build(Arena* arena, const Options& options, Str path) {
         return 2;
     }
     graph_analyze(graph);
+    // A history file that does not exist yet is the first run with one.
+    Str history = {};
+    if (options.history_path.len != 0 && file_read(arena, options.history_path, &history))
+        history_apply(graph, history);
 
     Text text = {};
     text_init(&text, arena);
     bool run = !str_eq(options.command, str_lit("analyze"));
-    if (!options.run.quiet || !run) put_analysis_summary(&text, *graph);
+    if (!options.run.quiet || !run) {
+        put_analysis_summary(&text, *graph);
+        put_timing_summary(&text, *graph);
+    }
     print(text_str(&text));
     text.chars.clear();
 
@@ -149,6 +161,12 @@ static int build(Arena* arena, const Options& options, Str path) {
         put_run_summary(&text, summary);
         print(text_str(&text));
         text.chars.clear();
+        if (options.history_path.len != 0) {
+            put_history(&text, graph, results, history);
+            if (!file_write(arena, options.history_path, text_str(&text)))
+                errf("ucc-build: cannot write %s\n", push_str(arena, options.history_path).data);
+            text.chars.clear();
+        }
     }
 
     if (options.report_path.len != 0) {

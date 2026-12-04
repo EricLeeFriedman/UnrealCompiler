@@ -94,6 +94,19 @@ void put_analysis_summary(Text* text, const Graph& graph) {
     put_char(text, '\n');
 }
 
+void put_timing_summary(Text* text, const Graph& graph) {
+    if (graph.timed_count == 0) return;
+    put(text, "ucc-build: times from earlier runs for ");
+    put_u64(text, graph.timed_count);
+    put(text, " actions, ");
+    put_u64(text, graph.estimated_count);
+    put(text, " more estimated from their group; ");
+    put_seconds(text, graph.total_cost_ms * 1000000);
+    put(text, " s of work, critical path ");
+    put_seconds(text, u64{graph.critical_path_ms} * 1000000);
+    put(text, " s\n");
+}
+
 void put_run_summary(Text* text, const RunSummary& summary) {
     put(text, "ucc-build: ");
     put_u64(text, summary.succeeded);
@@ -260,6 +273,9 @@ void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* 
         put(text, ",");
         put_key(text, "status");
         put_json(text, graph_str(&graph, action.status));
+        put(text, ",");
+        put_key(text, "cost_ms");
+        put_u64(text, action.cost_ms);
         put(text, ",");
         put_key(text, "priority");
         put_u64(text, action.priority);

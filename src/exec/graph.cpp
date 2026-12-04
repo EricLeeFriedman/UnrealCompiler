@@ -282,28 +282,38 @@ bool graph_link(Graph* graph, GraphError* error) {
         }
     }
 
-    if (ok) {
-        // Priority: the cost of the longest chain that starts at the action. Whatever is at the
-        // head of the longest chain bounds how soon the build can end, so it should start first.
-        u32* chain = push_array<u32>(&graph->scratch, u64{n} + 1);
-        graph->longest_chain = 0;
-        for (u32 k = n; k-- > 0;) {
-            u32 i = graph->order[k];
-            u32 priority = 0;
-            u32 length = 0;
-            for (u32 e = actions[i].dependents.first, e_end = e + actions[i].dependents.count; e < e_end; ++e) {
-                u32 after = graph->reverse_edges[e];
-                priority = max_of(priority, actions[after].priority);
-                length = max_of(length, chain[after]);
-            }
-            u64 total = u64{priority} + actions[i].cost_ms;
-            actions[i].priority = static_cast<u32>(min_of<u64>(total, 0xFFFFFFFFull));
-            chain[i] = length + 1;
-            graph->longest_chain = max_of(graph->longest_chain, chain[i]);
+    temp_end(temp);
+    if (ok) graph_prioritize(graph);
+    return ok;
+}
+
+void graph_prioritize(Graph* graph) {
+    u32 n = graph->actions.count;
+    Action* actions = graph->actions.data;
+    Temp temp = temp_begin(&graph->scratch);
+    // Priority: the cost of the longest chain that starts at the action. Whatever is at the
+    // head of the longest chain bounds how soon the build can end, so it should start first.
+    u32* chain = push_array<u32>(&graph->scratch, u64{n} + 1);
+    graph->longest_chain = 0;
+    graph->critical_path_ms = 0;
+    graph->total_cost_ms = 0;
+    for (u32 k = n; k-- > 0;) {
+        u32 i = graph->order[k];
+        u32 priority = 0;
+        u32 length = 0;
+        for (u32 e = actions[i].dependents.first, e_end = e + actions[i].dependents.count; e < e_end; ++e) {
+            u32 after = graph->reverse_edges[e];
+            priority = max_of(priority, actions[after].priority);
+            length = max_of(length, chain[after]);
         }
+        u64 total = u64{priority} + actions[i].cost_ms;
+        actions[i].priority = static_cast<u32>(min_of<u64>(total, 0xFFFFFFFFull));
+        chain[i] = length + 1;
+        graph->longest_chain = max_of(graph->longest_chain, chain[i]);
+        graph->critical_path_ms = max_of(graph->critical_path_ms, actions[i].priority);
+        graph->total_cost_ms += actions[i].cost_ms;
     }
     temp_end(temp);
-    return ok;
 }
 
 // ---------------------------------------------------------------- analysis

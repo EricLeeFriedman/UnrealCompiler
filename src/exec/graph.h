@@ -111,6 +111,10 @@ struct Graph {
     u32 compile_count;        // compiles that are in a group
     u32 pch_count;
     u32 longest_chain;        // actions on the longest path through the graph
+    u32 critical_path_ms;     // cost of the costliest path: no number of jobs finishes sooner
+    u32 timed_count;          // actions whose cost is a measured time from an earlier run
+    u32 estimated_count;      // actions whose cost is the average of their group's measured members
+    u64 total_cost_ms;        // cost of every action: the time one job would take
 };
 UC_ASSERT_PLAIN_DATA(Graph);
 
@@ -131,6 +135,10 @@ bool graph_load(Graph* graph, Str json, GraphError* error);
 // Resolves prerequisite ids to indices, builds the reverse edges, orders the actions and gives
 // each its priority. Fails if a prerequisite is unknown or the graph has a cycle.
 bool graph_link(Graph* graph, GraphError* error);
+
+// Works out every action's priority, the critical path and the total cost from the actions'
+// `cost_ms`. graph_link does this; call it again after changing costs.
+void graph_prioritize(Graph* graph);
 
 // Fills `compiles` and `groups`: finds each compile's source, its settings group and its PCH.
 // Call after graph_link.

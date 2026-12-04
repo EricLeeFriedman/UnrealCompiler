@@ -624,6 +624,15 @@ bool mangle_variable(Mangler* m, u32 var) {
     if (!put_scope(m, var, m->inst)) return false;
     if (p->scopes.data[d.scope].kind == ScopeKind::Class) {
         u8 access = d.reserved & kDeclAccessMask;
+        if (access == 0) {
+            // A static member's definition outside its class: its declaration in the class
+            // says how it may be reached.
+            const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+            for (u32 x = latest != nullptr ? *latest : 0; x != 0 && access == 0; x = p->decls.data[x].prev_named) {
+                const Decl& other = p->decls.data[x];
+                if (other.kind == DeclKind::Var && other.scope == d.scope) access = other.reserved & kDeclAccessMask;
+            }
+        }
         if (access == 0) return false;
         put(m, access == kDeclPrivate ? '0' : access == kDeclProtected ? '1' : '2');
     } else {

@@ -557,13 +557,67 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     return made;
 }
 
+bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 depth);
+Str offset_address(Emit* e, Str address, u64 offset);
+
+// Where, in an object of class `from`, the part that is its base `to` begins; or for a base
+// `from` of `to`, the same number with *down set. False if neither is a base of the other.
+bool class_offset(Sema* s, QualType from, QualType to, u64* offset, bool* down) {
+    Why why = Why::None;
+    const RecordLayout* a = sema_type_layout(s, from, &why);
+    const RecordLayout* b = sema_type_layout(s, to, &why);
+    *down = false;
+    if (a == nullptr || b == nullptr) return false;
+    if (base_place(s, a, b->decl, offset, 0)) return true;
+    *down = true;
+    return base_place(s, b, a->decl, offset, 0);
+}
+
 Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
+    Sema* s = e->s;
     Val made = {};
     made.type = to;
-    made.scalar = scalar_of(e->s, to);
+    made.scalar = scalar_of(s, to);
     if (made.scalar.kind == kVoid) return made;
+    if (e->why == nullptr && v.type != 0 && canonical_type(s, v.type).kind == TypeKind::Pointer && canonical_type(s, to).kind == TypeKind::Pointer) {
+        // A pointer to an object as a pointer to its base points at the base's part of it
+        // (and back, for a cast that says so); a null pointer stays null.
+        QualType from_class = canonical(s, canonical_type(s, v.type).a) & ~kQualMask;
+        QualType to_class = canonical(s, canonical_type(s, to).a) & ~kQualMask;
+        bool classes = canonical_type(s, from_class).kind == TypeKind::Record && canonical_type(s, to_class).kind == TypeKind::Record;
+        u64 offset = 0;
+        bool down = false;
+        if (classes && from_class != to_class && class_offset(s, from_class, to_class, &offset, &down) && offset != 0) {
+            if (down && !is_explicit) return fail(e, "a pointer to a base used as a pointer to a derived class");
+            ensure_block(e);
+            Str is_null = temp_name(e);
+            Str moved = temp_name(e);
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(v.text));
+            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %s%llu\n", S(moved), S(v.text), down ? "-" : "", static_cast<unsigned long long>(offset));
+            putf(e->out, "  %.*s = select i1 %.*s, ptr null, ptr %.*s\n", S(made.text), S(is_null), S(moved));
+            return made;
+        }
+    }
     made.text = to_scalar(e, v, made.scalar, is_explicit);
     return made;
+}
+
+// The address a reference to `referred` holds when it is bound to the object `object`: the
+// object's, or for a reference to a base class the base's part of it.
+Str reference_to(Emit* e, Val object, QualType referred) {
+    Sema* s = e->s;
+    if (e->why != nullptr) return Str{};
+    QualType from = canonical(s, object.type) & ~kQualMask;
+    QualType to = canonical(s, referred) & ~kQualMask;
+    if (from == to || canonical_type(s, from).kind != TypeKind::Record || canonical_type(s, to).kind != TypeKind::Record) return object.text;
+    u64 offset = 0;
+    bool down = false;
+    if (!class_offset(s, from, to, &offset, &down) || down) {
+        fail(e, "a reference bound to an object of a class that is not derived from its own");
+        return Str{};
+    }
+    return offset_address(e, object.text, offset);
 }
 
 // ---- how values are passed -------------------------------------------------------------------
@@ -669,6 +723,7 @@ Val expr(Emit* e, u32 node);
 Val rvalue(Emit* e, u32 node);
 Val constant_expr(Emit* e, u32 node, QualType type);
 void object_into(Emit* e, u32 node, Str to, QualType type);
+Val declared_expr(Emit* e, u32 node, u32 decl);
 void value_into(Emit* e, u32 node, Str to, QualType type);
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to);
 void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
@@ -718,6 +773,7 @@ Val member_expr(Emit* e, u32 node) {
     if (!body_member(&e->typer, node, &decl, &inst)) return fail(e, "a member that is not decided");
     const Decl& d = p->decls.data[decl];
     if (d.kind == DeclKind::Enumerator) return constant_expr(e, node, typed.type);
+    if (d.kind == DeclKind::Var) return declared_expr(e, node, decl);  // a static member: "a.m" is the class's m
     if (d.kind != DeclKind::Field) return fail(e, "a member that is not a field");
     bool arrow = n.op == static_cast<u16>(Tok::Arrow);
     Val object = arrow ? rvalue(e, n.first) : expr(e, n.first);
@@ -951,34 +1007,41 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
 
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
 
-// What a name means as an operand.
-Val name_expr(Emit* e, u32 node) {
+// What declaration `decl`, named by the expression at `node`, means as an operand.
+Val declared_expr(Emit* e, u32 node, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    const Node& n = p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
-    if (typed.type == 0 || n.ref == 0) return fail(e, "a name with no type");
-    const Decl& d = p->decls.data[n.ref];
+    if (typed.type == 0 || decl == 0) return fail(e, "a name with no type");
+    const Decl& d = p->decls.data[decl];
     if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::TemplateValueParam) return constant_expr(e, node, typed.type);
     if (d.kind == DeclKind::Field) {
         // A member named alone in a member function: this->m.
         Str self = this_pointer(e);
-        return field_of(e, self, e->this_class, n.ref, typed.type, typed.bit_width);
+        return field_of(e, self, e->this_class, decl, typed.type, typed.bit_width);
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return fail(e, "a name that is not a variable");
-    QualType declared = declared_type(e, n.ref);
+    QualType declared = declared_type(e, decl);
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a variable with no type");
     Val v = {};
     v.is_lvalue = true;
     bool local = d.kind == DeclKind::Param || (d.flags & kDeclLocal) != 0;
     if (!local) {
-        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) return fail(e, "a static member");
+        if (p->scopes.data[d.scope].kind == ScopeKind::Class) {
+            // A static member of a class that is not a template.
+            u32 owner = p->scopes.data[d.scope].owner;
+            if (e->inst != 0 || owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner)) {
+                return fail(e, "a static member of a class template");
+            }
+        } else if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) {
+            return fail(e, "a static member");
+        }
         if (is_reference(s, declared)) return fail(e, "a reference that is a variable of a namespace");
         // A const variable of a namespace has no name others can use: its value is used.
         if (qt_quals(canonical(s, declared)) & kQualConst) return constant_expr(e, node, typed.type);
-        Str name = mangled(e, n.ref, 0);
+        Str name = mangled(e, decl, 0);
         if (name.len == 0) return fail(e, "a variable with no mangled name yet");
-        note_used(e->m, name, n.ref, 0, false);
+        note_used(e->m, name, decl, 0, false);
         char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
         text[0] = '@';
         text[1] = '"';
@@ -989,12 +1052,12 @@ Val name_expr(Emit* e, u32 node) {
         v.scalar = scalar_of(s, declared);
         return v;
     }
-    if (has_specifier(s, n.ref, Kw::static_) || has_specifier(s, n.ref, Kw::thread_local_)) return fail(e, "a static local variable");
+    if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_)) return fail(e, "a static local variable");
     char* slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
-    int len = std::snprintf(slot, 16, "%%v%u", n.ref);
+    int len = std::snprintf(slot, 16, "%%v%u", decl);
     v.text = Str{slot, static_cast<u64>(len)};
     bool indirect = false;
-    for (u32 i = 0; i < e->indirect_count; ++i) indirect = indirect || e->indirect[i] == n.ref;
+    for (u32 i = 0; i < e->indirect_count; ++i) indirect = indirect || e->indirect[i] == decl;
     if (indirect) {
         // An object passed by address: the slot holds where the caller's copy is.
         ensure_block(e);
@@ -1015,6 +1078,9 @@ Val name_expr(Emit* e, u32 node) {
     v.scalar = scalar_of(s, v.type);
     return v;
 }
+
+// What a name means as an operand.
+Val name_expr(Emit* e, u32 node) { return declared_expr(e, node, e->s->p->nodes.data[node].ref); }
 
 // The size of what a pointer type points to, or 0.
 u64 pointee_size(Emit* e, QualType pointer) {
@@ -1526,8 +1592,28 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     Val args[kMaxCallArgs] = {};
     Passing passed[kMaxCallArgs] = {};
     u32 argc = 0;
-    for (u32 at = 0; at < arg_count; ++at) {
-        u32 arg = arg_nodes[at];
+    // An argument left out is its parameter's default, written where the function is declared.
+    u32 all_args[kMaxCallArgs] = {};
+    u32 all_count = 0;
+    for (u32 at = 0; at < arg_count && all_count < kMaxCallArgs; ++at) all_args[all_count++] = arg_nodes[at];
+    if (!extra_zero && all_count == arg_count && all_count < ft.c && callee_inst == 0) {
+        u32 declarations[3] = {callee, member_declaration(s, callee, 0), definition_of(s, callee, 0)};
+        for (u32 at = all_count; at < ft.c && at < kMaxCallArgs; ++at) {
+            u32 found = 0;
+            for (u32 which = 0; which < 3 && found == 0; ++which) {
+                u32 index = 0;
+                for (u32 child = p->decls.data[declarations[which]].first_child; child != 0; child = p->decls.data[child].next) {
+                    const Decl& pd = p->decls.data[child];
+                    if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != declarations[which]) continue;
+                    if (index++ == at) found = pd.init;
+                }
+            }
+            if (found == 0) break;
+            all_args[all_count++] = found;
+        }
+    }
+    for (u32 at = 0; at < all_count; ++at) {
+        u32 arg = all_args[at];
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
         if (argc < ft.c) {
             QualType param = s->type_lists.data[ft.b + argc];
@@ -1547,6 +1633,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     Str slot = temp_slot(e, scalar_align(made.scalar), scalar_align(made.scalar));
                     store(e, made, slot);
                     referred.text = slot;
+                } else {
+                    referred.text = reference_to(e, referred, canonical_type(s, param).a);
+                    if (e->why != nullptr) return Val{};
                 }
                 referred.is_lvalue = false;
                 referred.scalar = Scalar{kPointer, 64, false};
@@ -2073,9 +2162,33 @@ Val cast_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a cast with no type");
-    if (typed.category != kPrvalue) return fail(e, "a cast to a reference");
     if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return fail(e, "dynamic_cast");
     if (n.last == 0 || n.last == n.first) return fail(e, "a cast without an operand");
+    if (typed.category != kPrvalue) {
+        // A cast to a reference names the same object: "static_cast<T&&>(x)" is x. To a base
+        // class, the base's part of it.
+        Val object = expr(e, n.last);
+        if (e->why != nullptr) return Val{};
+        if (!object.is_lvalue) return fail(e, "a cast of a value to a reference");
+        QualType from = canonical(s, object.type) & ~kQualMask;
+        QualType to = canonical(s, typed.type) & ~kQualMask;
+        Val v = object;
+        if (from != to) {
+            if (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
+                Why why = Why::None;
+                const RecordLayout* layout = sema_type_layout(s, from, &why);
+                const RecordLayout* base = sema_type_layout(s, to, &why);
+                u64 offset = 0;
+                if (layout == nullptr || base == nullptr || !base_place(s, layout, base->decl, &offset, 0)) return fail(e, "a cast to a reference to a class that is not a base");
+                v.text = offset_address(e, object.text, offset);
+            } else if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_) {
+                return fail(e, "a static_cast to a reference to another type");
+            }
+        }
+        v.type = typed.type;
+        v.scalar = scalar_of(s, typed.type);
+        return v;
+    }
     Val operand = rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
     return convert(e, operand, typed.type, true);
@@ -2244,6 +2357,7 @@ Val expr(Emit* e, u32 node) {
 
 void statement(Emit* e, u32 node);
 void switch_statement(Emit* e, const Node& n);
+bool decided_branch(Emit* e, u32 node, u32* taken, u32* init);
 
 // The slot of a local variable or a parameter.
 void put_slot(Emit* e, u32 decl) { putf(e->out, "%%v%u", decl); }
@@ -2331,8 +2445,10 @@ void declare_local(Emit* e, u32 decl) {
             fail(e, "a reference bound to a temporary");
             return;
         }
+        Str bound = reference_to(e, object, canonical_type(s, type).a);
+        if (e->why != nullptr) return;
         ensure_block(e);
-        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(object.text), S(address));
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
         return;
     }
     Scalar sc = scalar_of(s, type);
@@ -2383,7 +2499,15 @@ void statement(Emit* e, u32 node) {
         case NodeKind::DeclStmt: declaration_statement(e, n); return;
         case NodeKind::If: {
             if (n.op != 0) {
-                fail(e, "if constexpr or if consteval");
+                // Only the branch taken exists.
+                u32 taken = 0;
+                u32 init = 0;
+                if (!decided_branch(e, node, &taken, &init)) {
+                    fail(e, "an if constexpr whose condition has no value here");
+                    return;
+                }
+                statement(e, init);
+                statement(e, taken);
                 return;
             }
             u32 kids[4] = {};
@@ -2532,8 +2656,10 @@ void statement(Emit* e, u32 node) {
                     fail(e, "a reference returned to a temporary");
                     return;
                 }
+                Str bound = reference_to(e, object, canonical_type(s, e->result).a);
+                if (e->why != nullptr) return;
                 ensure_block(e);
-                putf(e->out, "  ret ptr %.*s\n", S(object.text));
+                putf(e->out, "  ret ptr %.*s\n", S(bound));
                 e->terminated = true;
                 return;
             }
@@ -2618,6 +2744,34 @@ void statement(Emit* e, u32 node) {
         case NodeKind::MsIfExists: fail(e, "a statement not generated yet"); return;
         default: expr(e, node); return;  // an expression statement
     }
+}
+
+// Of an "if constexpr" or an "if consteval" at `node`: whether which branch is taken is known,
+// and that branch (0 if it is the missing else). *init is the init-statement, or 0.
+bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 kids[4] = {};
+    u32 count = 0;
+    for (u32 child = n.first; child != 0 && count < 4; child = p->nodes.data[child].next) kids[count++] = child;
+    *taken = 0;
+    *init = 0;
+    if (n.op == 2 || n.op == 3) {
+        // Nothing generated is evaluated at compile time: "if consteval" takes its else.
+        if (n.op == 3) *taken = count > 0 ? kids[0] : 0;
+        if (n.op == 2) *taken = count > 1 ? kids[1] : 0;
+        return true;
+    }
+    u32 at = 0;
+    if (n.reserved & 1) *init = kids[at++];
+    if (count < at + 2 || p->nodes.data[kids[at]].kind == NodeKind::DeclStmt) return false;
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_node(s, kids[at], e->typer.env, &value, &why)) return false;
+    bool has_else = (n.reserved & 2) != 0 && count == at + 3;
+    *taken = value.bits != 0 ? kids[at + 1] : has_else ? kids[at + 2] : 0;
+    return true;
 }
 
 // The Case and Default statements of a switch's body, not those of a switch inside it: each
@@ -2754,6 +2908,18 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
             }
             putf(e->out, ", align %u\n", align);
         }
+        return;
+    }
+    if (n.kind == NodeKind::If && n.op != 0) {
+        // Only the branch taken: the other may not even have types here.
+        u32 taken = 0;
+        u32 init = 0;
+        if (!decided_branch(e, node, &taken, &init)) {
+            fail(e, "an if constexpr whose condition has no value here");
+            return;
+        }
+        put_local_slots(e, init, depth + 1);
+        put_local_slots(e, taken, depth + 1);
         return;
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) put_local_slots(e, child, depth + 1);
@@ -3233,7 +3399,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (where != ScopeKind::Namespace && where != ScopeKind::Class) continue;
         if (d.kind == DeclKind::Var) {
-            if (where == ScopeKind::Namespace) emit_variable(m, decl);
+            // A variable of a namespace, or a static member's definition outside its class.
+            if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) emit_variable(m, decl);
             continue;
         }
         if (where == ScopeKind::Class) {

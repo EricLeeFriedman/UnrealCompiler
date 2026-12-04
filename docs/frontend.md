@@ -1168,6 +1168,16 @@ other function: the template's body typed in the instance (`body_begin` with the
 its types read there, under the name the instance gives it (`sema_mangle`), and `linkonce_odr`
 since every object file that uses it makes it. Nothing is generated for a template itself.
 
+A reference or a pointer to an object of a derived class, used as one to a base class, is
+moved to the base's part of the object, which the layout places (`class_offset`): in an
+argument, a reference being bound, a returned reference, a cast, a pointer conversion. A null
+pointer stays null. `static_cast` back down subtracts. A cast to a reference of the same
+class, which is what `std::move` and `std::forward` are, is the same object. An argument
+left out is its parameter's default, generated where the call is. `if constexpr` generates
+only the branch taken, and declares only that branch's variables; `if consteval` takes its
+else. A static member of a class that is not a template is a variable like any other, and
+its definition outside the class is generated.
+
 An operator the program overloads is a call of the function semantic analysis chose for it
 (`operator_call`): the operands are the arguments, and for a member the first is the object it
 is called on. That covers the binary, unary, assignment, increment and subscript operators
@@ -1199,16 +1209,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 16 |
-| Functions generated in them, all computing what clang's do | 178 |
-| Signatures the same as in clang's IR | 178 |
+| Cases | 17 |
+| Functions generated in them, all computing what clang's do | 194 |
+| Signatures the same as in clang's IR | 194 |
 
-On the 72 quick-benchmark compiles, 105,876 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 106,742 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 35,495 are generated: 34%. LLVM accepts all 72 modules
+each compile that uses them). 38,182 are generated: 36%. LLVM accepts all 72 modules
 (`clang -c` on each). What stops the rest, most often first: a parameter or a result of a
 class that is not plain, a mangled name not written yet (functions of vector types), a call
 of a virtual function, a call semantic analysis did not resolve. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 4.4 s after parsing.
+that was generated. Writing all 72 modules takes 4.2 s after parsing.

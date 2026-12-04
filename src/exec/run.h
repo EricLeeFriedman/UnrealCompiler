@@ -1,0 +1,61 @@
+// Runs an action graph: every action after its prerequisites, as many at once as there are job
+// slots, and among the actions that are ready always the one the most remaining work hangs on.
+#pragma once
+
+#include "exec/graph.h"
+#include "exec/sys.h"
+
+namespace uc::exec {
+
+struct RunOptions {
+    u32 jobs;            // actions at once; 0 = default_job_count()
+    bool stop_on_error;  // after the first failure start nothing new (running actions finish)
+    bool quiet;          // print only failures
+};
+UC_ASSERT_PLAIN_DATA(RunOptions);
+
+enum class ActionState : u8 {
+    Waiting,  // on prerequisites
+    Ready,
+    Running,
+    Succeeded,
+    Failed,   // exit code other than 0, or could not be started
+    Skipped,  // a prerequisite failed, or the run was stopping
+};
+
+struct ActionResult {
+    ActionState state;
+    i32 exit_code;
+    u32 os_error;
+    u32 sequence;  // 1 for the first action started, 2 for the second, ...; 0 if never started
+    u64 start_ns;  // since the run began
+    u64 wall_ns;
+    u64 cpu_ns;
+};
+UC_ASSERT_PLAIN_DATA(ActionResult);
+
+struct RunSummary {
+    u32 jobs;
+    u32 succeeded;
+    u32 failed;
+    u32 skipped;
+    u32 peak_running;
+    u64 wall_ns;
+    u64 cpu_ns;  // of the processes that were run
+};
+UC_ASSERT_PLAIN_DATA(RunSummary);
+
+// Carries out one action and waits for it. Called from worker threads, each with its own arena,
+// which holds the returned output until the action has been reported. The default starts the
+// action's command; tests substitute their own.
+using RunActionFn = SpawnResult (*)(void* context, Arena* arena, const Graph& graph, u32 action);
+
+// The default RunActionFn. `context` is a Spawner*.
+SpawnResult run_action_spawn(void* context, Arena* arena, const Graph& graph, u32 action);
+
+// Runs every action of a linked graph. `results` gets one entry per action, allocated in the
+// graph's arena. Returns true if every action succeeded. The heap is sealed while actions run.
+bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, void* context,
+               Slice<ActionResult>* results, RunSummary* summary);
+
+}  // namespace uc::exec

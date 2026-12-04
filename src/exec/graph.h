@@ -1,0 +1,141 @@
+// The action graph of one build: everything Unreal Build Tool decided has to run, read from the
+// file its -WriteOutdatedActions option writes, plus what we work out from it.
+//
+// Having the whole build in hand before the first process starts is the point of the executor.
+// The per-action view UBT gives a compiler ("here is one command line") hides what this shows:
+// which translation units are compiled with identical settings, which precompiled header each
+// one starts from, and which actions the most other work is waiting on.
+//
+// Strings are interned in `strings`; actions refer to each other by index into `actions`.
+#pragma once
+
+#include "base/array.h"
+#include "base/string_table.h"
+
+namespace uc::exec {
+
+// A run of entries in one of the graph's arrays. Loops read `first` and `count` straight from the
+// owner (`for (u32 e = a.prereqs.first, end = e + a.prereqs.count; ...)`) instead of copying the
+// Range to a local first: MSVC 14.52 at /O2 loads such a copy as one 64-bit value and then uses
+// all 64 bits, count included, as the index of the loop's first iteration.
+struct Range {
+    u32 first;
+    u32 count;
+};
+
+enum class ActionKind : u8 {
+    Other,    // run as given, nothing more is known about it
+    Compile,  // UBT's "Compile": a C++ translation unit, a PCH, a resource, an ISPC file
+    Link,
+};
+
+// How an action is carried out. Every action is Spawn today. Frontend is the hook for our own
+// compiler: once it can write object files, graph_analyze marks the compiles it accepts and the
+// executor hands those to it instead of starting the command UBT wrote.
+enum class Route : u8 {
+    Spawn,     // start `command_path` with `command_args`: clang-cl, cl, the linker, anything else
+    Frontend,  // compile in our own frontend (not implemented)
+};
+
+constexpr u8 kActionDeleteOutputsOnError = 1;  // UBT: bDeleteProducedItemsOnError
+constexpr u8 kActionShowStatus = 2;            // UBT: bShouldOutputStatusDescription
+constexpr u8 kActionShowLog = 4;               // UBT: bShouldOutputLog
+
+struct Action {
+    u32 id;  // the Id UBT gave it; prerequisites are named by it in the file
+    ActionKind kind;
+    Route route;
+    u8 flags;
+    StrId type;  // UBT's ActionType as text
+    StrId working_dir;
+    StrId command_path;
+    StrId command_args;
+    StrId description;      // "Compile [x64]"
+    StrId status;           // "Actor.cpp"
+    StrId dependency_list;  // the .d or .dep.json the compiler writes, if any
+    Range prereqs;          // in Graph::edges: actions that must finish before this one starts
+    Range dependents;       // in Graph::reverse_edges: actions waiting on this one
+    Range outputs;          // in Graph::files: what it produces
+    Range rsp;              // in Graph::rsp_args: the response file's arguments, unquoted
+    u32 cost_ms;            // estimated run time
+    u32 priority;           // cost of the longest chain of actions from this one to the end of the build
+};
+UC_ASSERT_PLAIN_DATA(Action);
+
+struct EnvVar {
+    StrId name;
+    StrId value;
+};
+
+// What is known about a compile, one per action (all-zero for every other action).
+struct Compile {
+    StrId source;        // the translation unit, as path_normalize gives it; 0 if not understood
+    u32 group;           // index into Graph::groups, 0 for none
+    u32 next_in_group;   // action index + 1 of the next member, 0 at the end
+    u32 pch_action;      // action index + 1 of the action that builds the PCH this one includes
+    u32 pch_users;       // for an action that builds a PCH: how many compiles include it
+    bool creates_pch;
+};
+UC_ASSERT_PLAIN_DATA(Compile);
+
+// Compiles whose settings are identical: same compiler, working directory and arguments, apart
+// from the source file and the files the compile writes. Every member sees the same include
+// paths, definitions, forced includes and PCH, so whatever one learns about a header holds for
+// all of them. These are the units to parse shared headers for once, to share template
+// instantiations within, and to send to a build agent as one batch.
+struct Group {
+    u64 key;
+    u32 count;
+    u32 first;       // action index + 1
+    u32 last;        // action index + 1
+    u32 pch_action;  // action index + 1, or 0: the PCH every member includes
+    StrId label;     // the directory the objects go to, which is UBT's module name
+};
+UC_ASSERT_PLAIN_DATA(Group);
+
+struct Graph {
+    Arena arena;    // every array below
+    Arena scratch;  // temporaries while loading and analysing
+    StringTable strings;
+
+    Array<EnvVar> env;  // variables UBT set for the tools it runs
+    Array<Action> actions;
+    Array<u32> edges;
+    Array<u32> reverse_edges;
+    Array<StrId> files;
+    Array<StrId> rsp_args;
+    Array<u32> order;  // every action after its prerequisites
+
+    Array<Compile> compiles;  // parallel to `actions` after graph_analyze
+    Array<Group> groups;      // element 0 is unused
+    u32 compile_count;        // compiles that are in a group
+    u32 pch_count;
+    u32 longest_chain;        // actions on the longest path through the graph
+};
+UC_ASSERT_PLAIN_DATA(Graph);
+
+struct GraphError {
+    const char* message;  // null on success; a string literal
+    u64 offset;           // byte offset in the text, for load errors
+    u32 action;           // UBT id of the action involved, where there is one
+};
+UC_ASSERT_PLAIN_DATA(GraphError);
+
+// Reserves the graph's memory. The graph must be all-zero.
+bool graph_init(Graph* graph);
+void graph_destroy(Graph* graph);
+
+// Reads UBT's action export. `json` is only read during the call.
+bool graph_load(Graph* graph, Str json, GraphError* error);
+
+// Resolves prerequisite ids to indices, builds the reverse edges, orders the actions and gives
+// each its priority. Fails if a prerequisite is unknown or the graph has a cycle.
+bool graph_link(Graph* graph, GraphError* error);
+
+// Fills `compiles` and `groups`: finds each compile's source, its settings group and its PCH.
+// Call after graph_link.
+void graph_analyze(Graph* graph);
+
+inline Str graph_str(const Graph* graph, StrId id) { return strtab_get(&graph->strings, id); }
+
+}  // namespace uc::exec

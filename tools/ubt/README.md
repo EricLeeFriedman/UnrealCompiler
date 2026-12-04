@@ -43,8 +43,10 @@ Subclass the Windows toolchain so actions carry PCH relationships, module and in
 letting the server build snapshots before the TUs that need them. This is also what lets MSVC
 `cl.exe` actions go through the server.
 
-## 3. Custom executor, not started
+## 3. Custom executor, first stage done
 
-Hand the whole action list to the server in one message, so no process is spawned per action.
-This removes the shim's process-creation cost, which is the larger part of today's overhead, and is
-the route to working with UBA-style distribution.
+`ucc-build` takes the whole action list of a build from UBT's `-WriteOutdatedActions` export,
+works out groups of translation units with identical settings, PCH use and priorities, and runs
+the actions itself. Every action is still a spawned command; handing groups to the server or our
+frontend, so no process is spawned per action, is next. See
+[docs/ubt-executor.md](../../docs/ubt-executor.md).

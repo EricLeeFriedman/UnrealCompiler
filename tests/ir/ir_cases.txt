@@ -1,0 +1,148 @@
+==== integer_arithmetic
+int add(int a, int b) { return a + b; }
+int ops(int a, int b) { return a * b - a / b + a % b; }
+unsigned bits(unsigned a, unsigned b) { return (a & b) | (a ^ b) | ~a >> 28 | b << 3; }
+long long wide(long long a, int b) { return a * b + (a >> 3) - (b << 2); }
+int neg(int a) { return -a + +a - ~a; }
+int shifts(int a, unsigned char n, long long big) { return (a << n) + (a >> n) + (int)(big >> 33) + (int)((unsigned)a >> 1); }
+unsigned udiv(unsigned a, unsigned b) { return a / b + a % b; }
+int run() {
+    return add(3, 4) + ops(17, 5) + (int)bits(0xF0F0u, 0x1234u) + (int)wide(123456789012LL, 7) + neg(9) + shifts(-64, 3, 1LL << 40) +
+           (int)udiv(4000000000u, 7u);
+}
+
+==== conversions
+long long widen(short s, signed char c, unsigned short u, bool b) { long long x = s; x = x * c - u; x += b; return x; }
+int narrow(long long v) { char c = (char)v; unsigned char u = (unsigned char)v; short s = (short)v; return c + u + s; }
+double to_double(int i, unsigned u, long long l, float f) { return i + u + l + f; }
+int from_double(double d, float f) { return (int)d + (int)f + (int)(unsigned)(d * -2) + (int)(long long)(f * 1000); }
+bool truth(int i, double d, int* p) { bool a = i; bool b = d; bool c = p; return a && b && !c; }
+unsigned mixed(int a, unsigned b) { return a + b; }
+bool compare(int a, unsigned b, long long c, unsigned char d) { return a < c && b > d && (unsigned)a > b && c >= d; }
+float fl(float a, double b) { float r = a * b; r += 1; return r / 3; }
+int run() {
+    int total = (int)widen(-300, -5, 65000, true) + narrow(0x1234567890ABCDLL) + (int)(to_double(-3, 4000000000u, 5, 2.5f) / 1000);
+    total += from_double(-7.9, 3.99f) + truth(1, 0.5, nullptr) + (int)mixed(-1, 2u) + compare(-1, 7u, 5, 3);
+    return total + (int)(fl(1.5f, 2.25) * 1000);
+}
+
+==== control_flow
+int fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); }
+int loops(int n) {
+    int sum = 0;
+    for (int i = 0; i < n; ++i) {
+        if (i % 3 == 0) continue;
+        sum += i;
+        if (sum > 1000) break;
+    }
+    int j = n;
+    while (j > 0) sum -= j--;
+    do { sum = -sum * 3 + 1; } while (sum < 50);
+    for (;;) { if (++sum % 7 == 0) break; }
+    return sum;
+}
+int nested(int n) {
+    int count = 0;
+    for (int i = 0; i < n; i++)
+        for (int k = i; k < n; k++) {
+            if (k == i + 2) break;
+            if ((i + k) % 2) continue;
+            count += i * k;
+        }
+    return count;
+}
+int early(int a) {
+    if (a < 0) return -1;
+    else if (a == 0) return 0;
+    if (a > 100) { return 100; }
+    return a;
+}
+int logic(int a, int b) { return (a > 0 && b > 0) + (a > 0 || b > 0) * 2 + (!a) * 4 + (a && !b ? 8 : 16); }
+void nothing(int) {}
+int run() {
+    nothing(1);
+    return fact(6) + loops(20) + nested(9) + early(-5) + early(0) + early(500) + early(42) + logic(1, 0) + logic(0, 3);
+}
+
+==== pointers_and_arrays
+int sum(const int* p, int n) { int s = 0; for (int i = 0; i < n; ++i) s += p[i]; return s; }
+void fill(int* p, int n, int v) { while (n-- > 0) *p++ = v++; }
+int walk(int n) {
+    int a[10];
+    for (int i = 0; i < 10; i++) a[i] = i * n;
+    int* p = a + 2;
+    p[1] += *p;
+    ++p;
+    int* q = &a[9];
+    return p[0] + a[9] + (int)(q - p) + (int)sizeof(a) + (p < q) + (p == a + 3) + 2[a];
+}
+int grid() {
+    int g[3][4];
+    for (int i = 0; i < 3; ++i) for (int j = 0; j < 4; ++j) g[i][j] = i * 10 + j;
+    int* row = g[2];
+    return g[1][2] + row[3] + *(*(g + 1) + 1);
+}
+long long bytes() { char c[5]; c[0] = 'a'; c[4] = 'e'; long long d[2]; d[1] = 7; char* e = c + 4; return *e - c[0] + d[1] + (e - c); }
+void swap(int* a, int* b) { int t = *a; *a = *b; *b = t; }
+int pp(int** h) { **h += 5; return **h; }
+int run() {
+    int a[6];
+    fill(a, 6, 10);
+    int x = 1, y = 2;
+    swap(&x, &y);
+    int* px = &x;
+    return sum(a, 6) + walk(3) + grid() + (int)bytes() + x * 10 + y + pp(&px);
+}
+
+==== references
+void set(int& r, int v) { r = v; }
+int& pick(bool first, int& a, int& b) { return first ? a : b; }
+int twice(const int& a) { return a * 2; }
+void bump(long long& x, short& s) { x += 1; s -= 1; }
+int run() {
+    int a = 1, b = 2;
+    set(pick(false, a, b), 40);
+    int& r = a;
+    r += 5;
+    int& chosen = pick(true, a, b);
+    chosen++;
+    long long big = 100;
+    short small = 7;
+    bump(big, small);
+    return a + b + twice(r) + (int)big + small;
+}
+
+==== enums_and_globals
+enum Color { Red, Green = 5, Blue };
+enum class Mode : unsigned char { A = 1, B = 200 };
+int counter = 5;
+static int hidden = 3;
+const int kLimit = 7;
+bool flag = true;
+long long big = 1LL << 40;
+unsigned char small = 250;
+int* nothing = nullptr;
+int enums(Color c, Mode m) { return c == Green ? (int)m : c + Blue; }
+Mode next(Mode m) { return m == Mode::A ? Mode::B : Mode::A; }
+static int bump() { return ++hidden + counter++; }
+inline int limit() { return kLimit * 2; }
+int run() {
+    small += 10;
+    int total = enums(Green, Mode::B) + enums(Red, Mode::A) + (int)next(Mode::A) + bump() + bump() + limit();
+    return total + counter + hidden + flag + (int)(big >> 38) + small + (nothing == nullptr);
+}
+
+==== floating_point
+double poly(double x) { return 3.0 * x * x - 2.5 * x + 1e2 - 0x1p-2; }
+float mixf(float a, int b) { float r = a / b; r -= 0.125f; return -r; }
+bool order(double a, double b) { return a < b || a >= b * 2 || a == b || a != a; }
+double steps(int n) { double x = 0; for (int i = 0; i < n; ++i) { x += 0.5; x *= 1.25; } x++; --x; return x; }
+int run() { return (int)(poly(2.5) * 100) + (int)(mixf(7.0f, 2) * 1000) + order(1.5, 2.5) + order(4.0, 3.0) + (int)(steps(6) * 1000); }
+
+==== not_generated_yet
+struct Pair { int a; int b; };
+int member(Pair p) { return p.a; }
+const char* text() { return "abc"; }
+int choose(int a) { switch (a) { case 1: return 5; default: return 6; } }
+int fine(int a) { return a + 1; }
+int run() { return fine(1); }

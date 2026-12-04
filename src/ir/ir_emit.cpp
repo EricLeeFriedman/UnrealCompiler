@@ -1,0 +1,1768 @@
+// LLVM IR for function bodies whose values are numbers and pointers.
+//
+// What is generated: functions of namespaces that are not templates, with parameters, locals
+// and results of integer, bool, enum, floating, pointer and reference type, and local arrays
+// of those; the arithmetic, comparison, logical, assignment, increment, cast, conditional,
+// comma, subscript and address operators on them; calls of such functions by name; if, while,
+// do, for, return, break and continue. Variables of namespaces with those types are defined
+// where their initializer is a constant.
+//
+// Each expression is generated from its node and the type semantic analysis gave it. The
+// conversions the language applies without their being written (the usual arithmetic
+// conversions, an argument to its parameter's type, a condition to bool) have no nodes: they
+// are worked out here from the two types.
+//
+// Anything else stops the function: `fail` records what it was, and the function is left out.
+#include "ir/ir.h"
+
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "sema/sema_internal.h"
+
+namespace uc {
+
+namespace {
+
+enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer };
+
+// What a type is to the machine. A bool is one bit as a value and a byte in memory.
+struct Scalar {
+    u8 kind;
+    u8 bits;         // kInt and kFloat: 8, 16, 32 or 64
+    bool is_signed;  // kInt
+};
+UC_ASSERT_PLAIN_DATA(Scalar);
+
+// An operand: a constant or a temporary's name. Of an lvalue it is the address of the object,
+// and `type` and `scalar` are the object's.
+struct Val {
+    Str text;
+    QualType type;
+    Scalar scalar;
+    bool is_lvalue;
+};
+UC_ASSERT_PLAIN_DATA(Val);
+
+// A name the module uses: a function called or a variable read. `defined` once the module
+// has its definition.
+struct Used {
+    Str name;
+    u32 decl;
+    bool is_function;
+    bool defined;
+};
+UC_ASSERT_PLAIN_DATA(Used);
+
+struct Module {
+    Sema* s;
+    Arena* out;
+    Arena* scratch;
+    Array<Used> used;
+    HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
+    Array<u32> wanted;             // static and inline functions that are called: generated after the rest
+    HashMap<u32, u32> is_wanted;   // by declaration
+};
+
+struct Emit {
+    Module* m;
+    Sema* s;
+    Arena* out;
+    Arena* scratch;
+    Typer typer;
+    u32 fn;
+    QualType result;       // what the function returns
+    u32 temps;
+    u32 labels;
+    u32 block;             // the label of the block being written
+    bool terminated;       // the block has its branch or return
+    u32 break_to[64];
+    u32 continue_to[64];
+    u32 loop_depth;
+    const char* why;       // not null: the function cannot be generated, and this is what stopped it
+};
+
+// ---- text ------------------------------------------------------------------------------------
+
+void put(Arena* a, Str text) {
+    if (text.len != 0) std::memcpy(arena_push(a, text.len, 1), text.data, text.len);
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 2, 3)))
+#endif
+void putf(Arena* a, const char* format, ...) {
+    char buffer[512];  // plain-data-ok: vsnprintf fills it
+    va_list args;
+    va_start(args, format);
+    int n = std::vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    if (n < 0) return;
+    if (static_cast<u64>(n) < sizeof(buffer)) {
+        put(a, Str{buffer, static_cast<u64>(n)});
+        return;
+    }
+    // Longer than the buffer (a long mangled name): written in place.
+    char* at = static_cast<char*>(arena_push(a, static_cast<u64>(n) + 1, 1));
+    va_start(args, format);
+    std::vsnprintf(at, static_cast<u64>(n) + 1, format, args);
+    va_end(args);
+    arena_reset_to(a, arena_pos(a) - 1);  // the terminating zero
+}
+
+Val fail(Emit* e, const char* why) {
+    if (e->why == nullptr) e->why = why;
+    return Val{};
+}
+
+Str temp_name(Emit* e) {
+    char* text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+    int n = std::snprintf(text, 16, "%%t%u", e->temps++);
+    return Str{text, static_cast<u64>(n)};
+}
+
+Str number_text(Emit* e, u64 value) {
+    char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
+    int n = std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(value));
+    return Str{text, static_cast<u64>(n)};
+}
+
+#define S(str) static_cast<int>((str).len), (str).data
+
+// ---- types -----------------------------------------------------------------------------------
+
+Scalar scalar_of(Sema* s, QualType type) {
+    Scalar none = {};
+    if (type == 0 || is_unresolved(s, type)) return none;
+    const Type c = canonical_type(s, type);
+    switch (c.kind) {
+        case TypeKind::Pointer:
+        case TypeKind::LValueRef:
+        case TypeKind::RValueRef: return Scalar{kPointer, 64, false};
+        case TypeKind::Enum: {
+            u32 def = tag_definition(s, c.a);
+            QualType under = decl_type(s, def != 0 ? def : c.a, c.d);
+            if (under == 0 || is_unresolved(s, under) || canonical_type(s, under).kind != TypeKind::Builtin) return none;
+            return scalar_of(s, under);
+        }
+        case TypeKind::Builtin:
+            switch (c.builtin) {
+                case Builtin::Void: return Scalar{kVoid, 0, false};
+                case Builtin::Bool: return Scalar{kBool, 8, false};
+                case Builtin::Char:
+                case Builtin::SChar: return Scalar{kInt, 8, true};
+                case Builtin::UChar:
+                case Builtin::Char8: return Scalar{kInt, 8, false};
+                case Builtin::Short: return Scalar{kInt, 16, true};
+                case Builtin::UShort:
+                case Builtin::WChar:
+                case Builtin::Char16: return Scalar{kInt, 16, false};
+                case Builtin::Int:
+                case Builtin::Long: return Scalar{kInt, 32, true};
+                case Builtin::UInt:
+                case Builtin::ULong:
+                case Builtin::Char32: return Scalar{kInt, 32, false};
+                case Builtin::LongLong: return Scalar{kInt, 64, true};
+                case Builtin::ULongLong: return Scalar{kInt, 64, false};
+                case Builtin::Float: return Scalar{kFloat, 32, false};
+                case Builtin::Double:
+                case Builtin::LongDouble: return Scalar{kFloat, 64, false};  // long double is double here
+                case Builtin::NullPtr: return Scalar{kPointer, 64, false};
+                default: return none;
+            }
+        default: return none;
+    }
+}
+
+// The type of a value in a register.
+const char* reg_type(Scalar sc) {
+    switch (sc.kind) {
+        case kVoid: return "void";
+        case kBool: return "i1";
+        case kPointer: return "ptr";
+        case kFloat: return sc.bits == 32 ? "float" : "double";
+        case kInt: return sc.bits == 8 ? "i8" : sc.bits == 16 ? "i16" : sc.bits == 32 ? "i32" : "i64";
+        default: return nullptr;
+    }
+}
+
+// The type of a value in memory.
+const char* mem_type(Scalar sc) { return sc.kind == kBool ? "i8" : reg_type(sc); }
+
+u32 scalar_align(Scalar sc) { return sc.kind == kPointer ? 8 : sc.kind == kBool ? 1 : sc.bits / 8u; }
+
+bool is_reference(Sema* s, QualType type) {
+    TypeKind kind = canonical_type(s, type).kind;
+    return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
+}
+
+// The type of an object in memory, written to `a`: a scalar's, or an array's of them. False if
+// it is neither.
+bool put_object_type(Sema* s, Arena* a, QualType type, u32* align) {
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) {
+        if (c.flags & kTypeIncomplete) return false;
+        putf(a, "[%u x ", c.b);
+        if (!put_object_type(s, a, c.a, align)) return false;
+        put(a, str_lit("]"));
+        return true;
+    }
+    Scalar sc = scalar_of(s, type);
+    if (sc.kind == kNone || sc.kind == kVoid) return false;
+    put(a, str_from_cstr(mem_type(sc)));
+    *align = scalar_align(sc);
+    return true;
+}
+
+// ---- blocks ----------------------------------------------------------------------------------
+
+// Begins the block `label`, falling into it from the one before if that has not ended.
+void begin_block(Emit* e, u32 label) {
+    if (!e->terminated) putf(e->out, "  br label %%L%u\n", label);
+    putf(e->out, "L%u:\n", label);
+    e->block = label;
+    e->terminated = false;
+}
+
+// Code after a return or a jump is in a block nothing reaches.
+void ensure_block(Emit* e) {
+    if (e->terminated) begin_block(e, e->labels++);
+}
+
+void branch(Emit* e, u32 label) {
+    ensure_block(e);
+    putf(e->out, "  br label %%L%u\n", label);
+    e->terminated = true;
+}
+
+void branch_if(Emit* e, Str condition, u32 yes, u32 no) {
+    ensure_block(e);
+    putf(e->out, "  br i1 %.*s, label %%L%u, label %%L%u\n", S(condition), yes, no);
+    e->terminated = true;
+}
+
+// ---- loads, stores and conversions -----------------------------------------------------------
+
+Val constant(Emit* e, QualType type, u64 bits) {
+    Val v = {};
+    v.type = type;
+    v.scalar = scalar_of(e->s, type);
+    if (v.scalar.kind == kPointer) {
+        if (bits != 0) return fail(e, "a pointer constant that is not null");
+        v.text = str_lit("null");
+        return v;
+    }
+    if (v.scalar.kind != kInt && v.scalar.kind != kBool) return fail(e, "a constant of this type");
+    if (v.scalar.kind == kBool) {
+        v.text = bits != 0 ? str_lit("true") : str_lit("false");
+        return v;
+    }
+    u64 mask = v.scalar.bits == 64 ? ~0ull : (1ull << v.scalar.bits) - 1;
+    v.text = number_text(e, bits & mask);
+    return v;
+}
+
+Val load(Emit* e, Val lvalue) {
+    if (e->why != nullptr) return Val{};
+    Val v = lvalue;
+    v.is_lvalue = false;
+    const Type c = canonical_type(e->s, lvalue.type);
+    if (c.kind == TypeKind::Array) {
+        // An array used as a value is a pointer to its first element: the same address.
+        v.type = type_pointer(e->s, c.a);
+        v.scalar = Scalar{kPointer, 64, false};
+        return v;
+    }
+    if (lvalue.scalar.kind == kNone || lvalue.scalar.kind == kVoid) return fail(e, "a value of this type");
+    ensure_block(e);
+    Str loaded = temp_name(e);
+    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(loaded), mem_type(lvalue.scalar), S(lvalue.text), scalar_align(lvalue.scalar));
+    if (lvalue.scalar.kind == kBool) {
+        Str bit = temp_name(e);
+        putf(e->out, "  %.*s = trunc i8 %.*s to i1\n", S(bit), S(loaded));
+        loaded = bit;
+    }
+    v.text = loaded;
+    v.type = lvalue.type & ~kQualMask;
+    return v;
+}
+
+// Stores the value `v`, already of the object's type, at `address`.
+void store(Emit* e, Val v, Str address) {
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    Str text = v.text;
+    if (v.scalar.kind == kBool) {
+        text = temp_name(e);
+        putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(text), S(v.text));
+    }
+    putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", mem_type(v.scalar), S(text), S(address), scalar_align(v.scalar));
+}
+
+// The value `v` as a value of the machine type `to`. `is_explicit` for a cast that is written,
+// which may turn a pointer into an integer or back.
+Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
+    if (e->why != nullptr) return Str{};
+    Scalar from = v.scalar;
+    const char* op = nullptr;
+    if (from.kind == kNone || from.kind == kVoid || to.kind == kNone || to.kind == kVoid) {
+        fail(e, "a conversion of this type");
+        return Str{};
+    }
+    ensure_block(e);
+    if (to.kind == kBool) {
+        if (from.kind == kBool) return v.text;
+        Str made = temp_name(e);
+        if (from.kind == kFloat) {
+            putf(e->out, "  %.*s = fcmp une %s %.*s, 0.0\n", S(made), reg_type(from), S(v.text));
+        } else {
+            putf(e->out, "  %.*s = icmp ne %s %.*s, %s\n", S(made), reg_type(from), S(v.text), from.kind == kPointer ? "null" : "0");
+        }
+        return made;
+    }
+    if (to.kind == kPointer) {
+        if (from.kind == kPointer) return v.text;
+        if (from.kind == kInt && str_eq(v.text, str_lit("0"))) return str_lit("null");  // a null pointer constant
+        if (from.kind != kInt || !is_explicit) {
+            fail(e, "a conversion to a pointer");
+            return Str{};
+        }
+        Str wide = to_scalar(e, v, Scalar{kInt, 64, from.is_signed}, false);
+        Str made = temp_name(e);
+        putf(e->out, "  %.*s = inttoptr i64 %.*s to ptr\n", S(made), S(wide));
+        return made;
+    }
+    if (to.kind == kInt) {
+        if (from.kind == kInt && from.bits == to.bits) return v.text;
+        if (from.kind == kBool) {
+            op = "zext";
+        } else if (from.kind == kInt) {
+            op = from.bits > to.bits ? "trunc" : from.is_signed ? "sext" : "zext";
+        } else if (from.kind == kFloat) {
+            op = to.is_signed ? "fptosi" : "fptoui";
+        } else if (is_explicit) {
+            op = "ptrtoint";
+            if (to.bits != 64) {
+                Str wide = temp_name(e);
+                putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(wide), S(v.text));
+                Str made = temp_name(e);
+                putf(e->out, "  %.*s = trunc i64 %.*s to %s\n", S(made), S(wide), reg_type(to));
+                return made;
+            }
+        } else {
+            fail(e, "a conversion of a pointer to an integer");
+            return Str{};
+        }
+    } else {
+        // To a floating type.
+        if (from.kind == kFloat && from.bits == to.bits) return v.text;
+        if (from.kind == kFloat) {
+            op = from.bits > to.bits ? "fptrunc" : "fpext";
+        } else if (from.kind == kBool) {
+            op = "uitofp";
+        } else if (from.kind == kInt) {
+            op = from.is_signed ? "sitofp" : "uitofp";
+        } else {
+            fail(e, "a conversion of a pointer to a floating type");
+            return Str{};
+        }
+    }
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = %s %s %.*s to %s\n", S(made), op, reg_type(from), S(v.text), reg_type(to));
+    return made;
+}
+
+Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
+    Val made = {};
+    made.type = to;
+    made.scalar = scalar_of(e->s, to);
+    if (made.scalar.kind == kVoid) return made;
+    made.text = to_scalar(e, v, made.scalar, is_explicit);
+    return made;
+}
+
+// ---- expressions -----------------------------------------------------------------------------
+
+Val expr(Emit* e, u32 node);
+
+Val rvalue(Emit* e, u32 node) {
+    Val v = expr(e, node);
+    return v.is_lvalue ? load(e, v) : v;
+}
+
+// The integral promotions: what is narrower than int becomes int.
+Scalar promoted(Scalar sc) {
+    if (sc.kind == kBool || (sc.kind == kInt && sc.bits < 32)) return Scalar{kInt, 32, true};
+    return sc;
+}
+
+// The usual arithmetic conversions: the type two operands of a binary operator share.
+Scalar common_scalar(Scalar a, Scalar b) {
+    if (a.kind == kFloat || b.kind == kFloat) {
+        u8 bits = 32;
+        if (a.kind == kFloat && a.bits > bits) bits = a.bits;
+        if (b.kind == kFloat && b.bits > bits) bits = b.bits;
+        return Scalar{kFloat, bits, false};
+    }
+    a = promoted(a);
+    b = promoted(b);
+    if (a.bits == b.bits) return Scalar{kInt, a.bits, a.is_signed && b.is_signed};
+    return a.bits > b.bits ? a : b;
+}
+
+// The declaration's type in the function being generated.
+QualType declared_type(Emit* e, u32 decl) { return expr_decl_type(e->s, decl, e->typer.body_inst); }
+
+// The value of a constant expression, as a constant of the node's type.
+Val constant_expr(Emit* e, u32 node, QualType type) {
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_node(e->s, node, e->typer.env, &value, &why)) return fail(e, "an expression that should be a constant and has no value here");
+    return constant(e, type, value.bits);
+}
+
+// A floating literal: the digits, without the separators and the suffix, as LLVM writes a
+// double that must be exact, in hexadecimal.
+Val float_literal(Emit* e, u32 tok, QualType type) {
+    Sema* s = e->s;
+    Str text = pp_spelling(s->p->pp, e->scratch, tok_at(s, tok));
+    char digits[128] = {};
+    u32 count = 0;
+    bool hex = text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
+    for (u64 i = 0; i < text.len && count + 1 < sizeof(digits); ++i) {
+        char c = text.data[i];
+        if (c == '\'') continue;
+        bool suffix = c == 'l' || c == 'L' || ((c == 'f' || c == 'F') && !hex);
+        if (suffix) break;
+        digits[count++] = c;
+    }
+    char* end = nullptr;
+    double value = std::strtod(digits, &end);
+    if (end == digits || *end != 0) return fail(e, "a floating literal of this form");
+    Val v = {};
+    v.type = type;
+    v.scalar = scalar_of(s, type);
+    if (v.scalar.kind != kFloat) return fail(e, "a floating literal of this type");
+    if (v.scalar.bits == 32) value = static_cast<double>(static_cast<float>(value));
+    u64 bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    char* out = static_cast<char*>(arena_push(e->scratch, 24, 1));
+    int n = std::snprintf(out, 24, "0x%016llX", static_cast<unsigned long long>(bits));
+    v.text = Str{out, static_cast<u64>(n)};
+    return v;
+}
+
+// Notes that the module uses `name`, and returns its place in Module::used.
+u32 note_used(Module* m, Str name, u32 decl, bool is_function) {
+    u32* at = m->used_index.find_or_add(hash_str(name), 0);
+    if (*at != 0 && str_eq(m->used.data[*at - 1].name, name)) return *at - 1;
+    if (*at != 0) {
+        // Another name with the same hash has the place: this one is looked for in the list.
+        for (u32 i = 0; i < m->used.count; ++i) {
+            if (str_eq(m->used.data[i].name, name)) return i;
+        }
+        Used other = {};
+        other.name = push_str(m->scratch, name);
+        other.decl = decl;
+        other.is_function = is_function;
+        return m->used.push(other);
+    }
+    Used used = {};
+    used.name = push_str(m->scratch, name);
+    used.decl = decl;
+    used.is_function = is_function;
+    u32 index = m->used.push(used);
+    *m->used_index.find_or_add(hash_str(name), 0) = index + 1;
+    return index;
+}
+
+// The mangled name of a function or a variable, on `scratch`. Empty if it has none yet.
+Str mangled(Emit* e, u32 decl) {
+    u64 start = arena_pos(e->scratch);
+    if (!sema_mangle(e->s, decl, 0, e->scratch)) return Str{};
+    return Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
+}
+
+bool has_specifier(Sema* s, u32 decl, Kw kw) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::Less || kind == Tok::LParen) return false;
+        if (kw_at(s, tok) == kw) return true;
+    }
+    return false;
+}
+
+const char* linkage_of(Sema* s, u32 decl, bool is_function, bool* comdat);
+
+// What a name means as an operand.
+Val name_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || n.ref == 0) return fail(e, "a name with no type");
+    const Decl& d = p->decls.data[n.ref];
+    if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::TemplateValueParam) return constant_expr(e, node, typed.type);
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return fail(e, "a name that is not a variable");
+    QualType declared = declared_type(e, n.ref);
+    if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a variable with no type");
+    Val v = {};
+    v.is_lvalue = true;
+    bool local = d.kind == DeclKind::Param || (d.flags & kDeclLocal) != 0;
+    if (!local) {
+        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) return fail(e, "a static member");
+        if (is_reference(s, declared)) return fail(e, "a reference that is a variable of a namespace");
+        // A const variable of a namespace has no name others can use: its value is used.
+        if (qt_quals(canonical(s, declared)) & kQualConst) return constant_expr(e, node, typed.type);
+        Str name = mangled(e, n.ref);
+        if (name.len == 0) return fail(e, "a variable with no mangled name yet");
+        note_used(e->m, name, n.ref, false);
+        char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
+        text[0] = '@';
+        text[1] = '"';
+        std::memcpy(text + 2, name.data, name.len);
+        text[name.len + 2] = '"';
+        v.text = Str{text, name.len + 3};
+        v.type = declared;
+        v.scalar = scalar_of(s, declared);
+        return v;
+    }
+    if (has_specifier(s, n.ref, Kw::static_) || has_specifier(s, n.ref, Kw::thread_local_)) return fail(e, "a static local variable");
+    char* slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
+    int len = std::snprintf(slot, 16, "%%v%u", n.ref);
+    v.text = Str{slot, static_cast<u64>(len)};
+    if (is_reference(s, declared)) {
+        // The slot holds the address of what it refers to.
+        ensure_block(e);
+        Str address = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(v.text));
+        v.text = address;
+        v.type = canonical_type(s, declared).a;
+    } else {
+        v.type = declared;
+    }
+    v.scalar = scalar_of(s, v.type);
+    return v;
+}
+
+// The size of what a pointer type points to, or 0.
+u64 pointee_size(Emit* e, QualType pointer) {
+    const Type c = canonical_type(e->s, pointer);
+    if (c.kind != TypeKind::Pointer) return 0;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(e->s, c.a, &size, &align, &why)) return 0;
+    return size;
+}
+
+// pointer + index, the index counted in objects. `negate` for pointer - index.
+Str pointer_add(Emit* e, Val pointer, Val index, bool negate) {
+    u64 size = pointee_size(e, pointer.type);
+    if (size == 0) {
+        fail(e, "arithmetic on a pointer to something of no known size");
+        return Str{};
+    }
+    Str offset = to_scalar(e, index, Scalar{kInt, 64, index.scalar.kind == kBool ? false : index.scalar.is_signed}, false);
+    if (e->why != nullptr) return Str{};
+    if (negate) {
+        Str made = temp_name(e);
+        putf(e->out, "  %.*s = sub i64 0, %.*s\n", S(made), S(offset));
+        offset = made;
+    }
+    if (size != 1) {
+        Str made = temp_name(e);
+        putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(made), S(offset), static_cast<unsigned long long>(size));
+        offset = made;
+    }
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(made), S(pointer.text), S(offset));
+    return made;
+}
+
+// One arithmetic operation on two values already of the type `sc`.
+Str arithmetic(Emit* e, Tok op, Scalar sc, Str a, Str b) {
+    const char* name = nullptr;
+    bool fl = sc.kind == kFloat;
+    const char* wrap = sc.kind == kInt && sc.is_signed ? " nsw" : "";
+    switch (op) {
+        case Tok::Plus: name = fl ? "fadd" : "add"; break;
+        case Tok::Minus: name = fl ? "fsub" : "sub"; break;
+        case Tok::Star: name = fl ? "fmul" : "mul"; break;
+        case Tok::Slash: name = fl ? "fdiv" : sc.is_signed ? "sdiv" : "udiv"; wrap = ""; break;
+        case Tok::Percent: name = fl ? nullptr : sc.is_signed ? "srem" : "urem"; wrap = ""; break;
+        case Tok::Amp: name = fl ? nullptr : "and"; wrap = ""; break;
+        case Tok::Pipe: name = fl ? nullptr : "or"; wrap = ""; break;
+        case Tok::Caret: name = fl ? nullptr : "xor"; wrap = ""; break;
+        case Tok::LessLess: name = fl ? nullptr : "shl"; wrap = ""; break;
+        case Tok::GreaterGreater: name = fl ? nullptr : sc.is_signed ? "ashr" : "lshr"; wrap = ""; break;
+        default: break;
+    }
+    if (name == nullptr || (sc.kind != kInt && sc.kind != kFloat)) {
+        fail(e, "an arithmetic operator on this type");
+        return Str{};
+    }
+    ensure_block(e);
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = %s%s %s %.*s, %.*s\n", S(made), name, fl ? "" : wrap, reg_type(sc), S(a), S(b));
+    return made;
+}
+
+bool is_shift(Tok op) { return op == Tok::LessLess || op == Tok::GreaterGreater; }
+
+// a op b for the arithmetic operators, by the built-in rules: the result as a value of the
+// machine type *result.
+Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
+    if (e->why != nullptr) return Str{};
+    if (a.scalar.kind == kPointer || b.scalar.kind == kPointer) {
+        *result = Scalar{kPointer, 64, false};
+        if (op == Tok::Plus && a.scalar.kind == kPointer && b.scalar.kind != kPointer) return pointer_add(e, a, b, false);
+        if (op == Tok::Plus && b.scalar.kind == kPointer && a.scalar.kind != kPointer) return pointer_add(e, b, a, false);
+        if (op == Tok::Minus && a.scalar.kind == kPointer && b.scalar.kind != kPointer) return pointer_add(e, a, b, true);
+        if (op == Tok::Minus && a.scalar.kind == kPointer && b.scalar.kind == kPointer) {
+            u64 size = pointee_size(e, a.type);
+            if (size == 0) {
+                fail(e, "a difference of pointers to something of no known size");
+                return Str{};
+            }
+            ensure_block(e);
+            Str x = temp_name(e);
+            Str y = temp_name(e);
+            Str made = temp_name(e);
+            putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(x), S(a.text));
+            putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(y), S(b.text));
+            putf(e->out, "  %.*s = sub i64 %.*s, %.*s\n", S(made), S(x), S(y));
+            if (size != 1) {
+                Str divided = temp_name(e);
+                putf(e->out, "  %.*s = sdiv exact i64 %.*s, %llu\n", S(divided), S(made), static_cast<unsigned long long>(size));
+                made = divided;
+            }
+            *result = Scalar{kInt, 64, true};
+            return made;
+        }
+        fail(e, "this operator on a pointer");
+        return Str{};
+    }
+    if (is_shift(op)) {
+        // The result has the left operand's promoted type; the count is brought to its width.
+        Scalar sc = promoted(a.scalar);
+        if (sc.kind != kInt || (b.scalar.kind != kInt && b.scalar.kind != kBool)) {
+            fail(e, "a shift of this type");
+            return Str{};
+        }
+        *result = sc;
+        Str x = to_scalar(e, a, sc, false);
+        Str y = to_scalar(e, b, Scalar{kInt, sc.bits, false}, false);
+        return arithmetic(e, op, sc, x, y);
+    }
+    Scalar sc = common_scalar(a.scalar, b.scalar);
+    *result = sc;
+    Str x = to_scalar(e, a, sc, false);
+    Str y = to_scalar(e, b, sc, false);
+    return arithmetic(e, op, sc, x, y);
+}
+
+Val comparison(Emit* e, Tok op, Val a, Val b, QualType type) {
+    if (e->why != nullptr) return Val{};
+    Scalar sc = {};
+    if (a.scalar.kind == kPointer || b.scalar.kind == kPointer) {
+        sc = Scalar{kPointer, 64, false};
+    } else {
+        sc = common_scalar(a.scalar, b.scalar);
+    }
+    Str x = to_scalar(e, a, sc, false);
+    Str y = to_scalar(e, b, sc, false);
+    if (e->why != nullptr) return Val{};
+    const char* how = nullptr;
+    bool fl = sc.kind == kFloat;
+    bool sg = sc.kind == kInt && sc.is_signed;
+    switch (op) {
+        case Tok::EqualEqual: how = fl ? "oeq" : "eq"; break;
+        case Tok::ExclaimEqual: how = fl ? "une" : "ne"; break;
+        case Tok::Less: how = fl ? "olt" : sg ? "slt" : "ult"; break;
+        case Tok::Greater: how = fl ? "ogt" : sg ? "sgt" : "ugt"; break;
+        case Tok::LessEqual: how = fl ? "ole" : sg ? "sle" : "ule"; break;
+        case Tok::GreaterEqual: how = fl ? "oge" : sg ? "sge" : "uge"; break;
+        default: return fail(e, "a comparison operator not generated yet");
+    }
+    ensure_block(e);
+    Val v = {};
+    v.type = type;
+    v.scalar = Scalar{kBool, 8, false};
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = %s %s %s %.*s, %.*s\n", S(v.text), fl ? "fcmp" : "icmp", how, reg_type(sc), S(x), S(y));
+    return v;
+}
+
+// An expression as a condition: one bit.
+Str condition(Emit* e, u32 node) {
+    Val v = rvalue(e, node);
+    if (e->why != nullptr) return Str{};
+    return to_scalar(e, v, Scalar{kBool, 8, false}, false);
+}
+
+// "a && b" and "a || b": the right operand is evaluated only if the left does not decide.
+Val logical(Emit* e, const Node& n, bool is_and, QualType type) {
+    Str left = condition(e, n.first);
+    if (e->why != nullptr) return Val{};
+    u32 from = e->block;
+    u32 right_label = e->labels++;
+    u32 end_label = e->labels++;
+    branch_if(e, left, is_and ? right_label : end_label, is_and ? end_label : right_label);
+    begin_block(e, right_label);
+    Str right = condition(e, n.last);
+    if (e->why != nullptr) return Val{};
+    u32 right_end = e->block;
+    begin_block(e, end_label);
+    Val v = {};
+    v.type = type;
+    v.scalar = Scalar{kBool, 8, false};
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = phi i1 [ %s, %%L%u ], [ %.*s, %%L%u ]\n", S(v.text), is_and ? "false" : "true", from, S(right), right_end);
+    return v;
+}
+
+// Whether the node is an operator the program overloads: semantic analysis named a function.
+bool is_overloaded(Emit* e, u32 node) {
+    u32 decl = 0;
+    u32 inst = 0;
+    return body_callee(&e->typer, node, &decl, &inst);
+}
+
+Val binary_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0) return fail(e, "an operator with no type");
+    if (is_overloaded(e, node)) return fail(e, "an overloaded operator");
+    Tok op = tok_at(s, n.tok).kind;
+    if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical(e, n, op == Tok::AmpAmp, typed.type);
+    Val a = rvalue(e, n.first);
+    Val b = rvalue(e, n.last);
+    if (e->why != nullptr) return Val{};
+    switch (op) {
+        case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
+            return comparison(e, op, a, b, typed.type);
+        default: break;
+    }
+    Scalar made = {};
+    Val v = {};
+    v.text = binary_arithmetic(e, op, a, b, &made);
+    v.scalar = made;
+    v.type = typed.type;
+    if (e->why != nullptr) return Val{};
+    // What was worked out here must be what semantic analysis says the expression is.
+    Scalar want = scalar_of(s, typed.type);
+    if (want.kind != made.kind || want.bits != made.bits) return fail(e, "an operator whose type is not the operands' common type");
+    v.scalar = want;
+    return v;
+}
+
+Tok compound_operator(Tok op) {
+    switch (op) {
+        case Tok::PlusEqual: return Tok::Plus;
+        case Tok::MinusEqual: return Tok::Minus;
+        case Tok::StarEqual: return Tok::Star;
+        case Tok::SlashEqual: return Tok::Slash;
+        case Tok::PercentEqual: return Tok::Percent;
+        case Tok::AmpEqual: return Tok::Amp;
+        case Tok::PipeEqual: return Tok::Pipe;
+        case Tok::CaretEqual: return Tok::Caret;
+        case Tok::LessLessEqual: return Tok::LessLess;
+        case Tok::GreaterGreaterEqual: return Tok::GreaterGreater;
+        default: return Tok::Eof;
+    }
+}
+
+Val assign_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    if (body_expr(&e->typer, node).type == 0) return fail(e, "an assignment with no type");
+    if (is_overloaded(e, node)) return fail(e, "an overloaded assignment");
+    Tok op = tok_at(s, n.tok).kind;
+    Val right = rvalue(e, n.last);
+    Val left = expr(e, n.first);
+    if (e->why != nullptr) return Val{};
+    if (!left.is_lvalue || left.scalar.kind == kNone) return fail(e, "an assignment to this");
+    Val value = {};
+    if (op == Tok::Equal) {
+        value = convert(e, right, left.type & ~kQualMask, false);
+    } else {
+        Tok inner = compound_operator(op);
+        if (inner == Tok::Eof) return fail(e, "an assignment operator not generated yet");
+        Val current = load(e, left);
+        Scalar made = {};
+        Val computed = {};
+        computed.text = binary_arithmetic(e, inner, current, right, &made);
+        computed.scalar = made;
+        if (e->why != nullptr) return Val{};
+        value = convert(e, computed, left.type & ~kQualMask, false);
+    }
+    store(e, value, left.text);
+    return left;
+}
+
+// ++ and --, before or after: the new value is stored, and `*old` is the value before.
+Val increment(Emit* e, u32 operand, bool up, Val* old) {
+    Val left = expr(e, operand);
+    if (e->why != nullptr) return Val{};
+    if (!left.is_lvalue) return fail(e, "an increment of this");
+    Val current = load(e, left);
+    if (e->why != nullptr) return Val{};
+    *old = current;
+    Val next = current;
+    Scalar sc = current.scalar;
+    ensure_block(e);
+    if (sc.kind == kPointer) {
+        Val one = {};
+        one.text = str_lit("1");
+        one.scalar = Scalar{kInt, 64, true};
+        next.text = pointer_add(e, current, one, !up);
+    } else if (sc.kind == kInt) {
+        next.text = temp_name(e);
+        // What is narrower than int is promoted, added to and brought back: it wraps.
+        const char* wrap = sc.is_signed && sc.bits >= 32 ? " nsw" : "";
+        putf(e->out, "  %.*s = add%s %s %.*s, %s\n", S(next.text), wrap, reg_type(sc), S(current.text), up ? "1" : "-1");
+    } else if (sc.kind == kFloat) {
+        next.text = temp_name(e);
+        putf(e->out, "  %.*s = fadd %s %.*s, %s\n", S(next.text), reg_type(sc), S(current.text), up ? "1.0" : "-1.0");
+    } else {
+        return fail(e, "an increment of this type");
+    }
+    store(e, next, left.text);
+    return left;
+}
+
+Val unary_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0) return fail(e, "an operator with no type");
+    if (is_overloaded(e, node)) return fail(e, "an overloaded operator");
+    Tok op = tok_at(s, n.tok).kind;
+    Val v = {};
+    v.type = typed.type;
+    v.scalar = scalar_of(s, typed.type);
+    switch (op) {
+        case Tok::PlusPlus:
+        case Tok::MinusMinus: {
+            Val old = {};
+            return increment(e, n.first, op == Tok::PlusPlus, &old);
+        }
+        case Tok::Star: {
+            Val pointer = rvalue(e, n.first);
+            if (e->why != nullptr) return Val{};
+            if (pointer.scalar.kind != kPointer) return fail(e, "an indirection through this");
+            if (canonical_type(s, typed.type).kind == TypeKind::Function) return fail(e, "an indirection through a pointer to a function");
+            v.text = pointer.text;
+            v.is_lvalue = true;
+            return v;
+        }
+        case Tok::Amp: {
+            Val object = expr(e, n.first);
+            if (e->why != nullptr) return Val{};
+            if (!object.is_lvalue) return fail(e, "the address of this");
+            v.text = object.text;
+            return v;
+        }
+        case Tok::Exclaim: {
+            Str bit = condition(e, n.first);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(v.text), S(bit));
+            return v;
+        }
+        case Tok::Plus:
+        case Tok::Minus:
+        case Tok::Tilde: {
+            Val operand = rvalue(e, n.first);
+            if (e->why != nullptr) return Val{};
+            if (v.scalar.kind != kInt && v.scalar.kind != kFloat) return fail(e, "a unary operator on this type");
+            Str x = to_scalar(e, operand, v.scalar, false);
+            if (e->why != nullptr) return Val{};
+            if (op == Tok::Plus) {
+                v.text = x;
+                return v;
+            }
+            ensure_block(e);
+            v.text = temp_name(e);
+            if (op == Tok::Tilde) {
+                if (v.scalar.kind != kInt) return fail(e, "a complement of this type");
+                putf(e->out, "  %.*s = xor %s %.*s, -1\n", S(v.text), reg_type(v.scalar), S(x));
+            } else if (v.scalar.kind == kFloat) {
+                putf(e->out, "  %.*s = fneg %s %.*s\n", S(v.text), reg_type(v.scalar), S(x));
+            } else {
+                putf(e->out, "  %.*s = sub%s %s 0, %.*s\n", S(v.text), v.scalar.is_signed ? " nsw" : "", reg_type(v.scalar), S(x));
+            }
+            return v;
+        }
+        default: return fail(e, "a unary operator not generated yet");
+    }
+}
+
+Val conditional_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0) return fail(e, "a conditional with no type");
+    u32 first = n.first;
+    u32 second = first != 0 ? s->p->nodes.data[first].next : 0;
+    u32 third = second != 0 ? s->p->nodes.data[second].next : 0;
+    if (third == 0) return fail(e, "a conditional without its middle operand");
+    Scalar sc = scalar_of(s, typed.type);
+    bool is_lvalue = typed.category == kLvalue;
+    if (sc.kind == kNone) return fail(e, "a conditional of this type");
+    Str bit = condition(e, first);
+    if (e->why != nullptr) return Val{};
+    u32 yes = e->labels++;
+    u32 no = e->labels++;
+    u32 end = e->labels++;
+    branch_if(e, bit, yes, no);
+    Str values[2] = {};
+    u32 from[2] = {};
+    u32 operands[2] = {second, third};
+    u32 labels[2] = {yes, no};
+    for (u32 i = 0; i < 2; ++i) {
+        begin_block(e, labels[i]);
+        if (is_lvalue) {
+            Val v = expr(e, operands[i]);
+            if (e->why == nullptr && !v.is_lvalue) return fail(e, "a conditional whose operand is not an lvalue");
+            values[i] = v.text;
+        } else {
+            Val v = rvalue(e, operands[i]);
+            if (e->why == nullptr && sc.kind != kVoid) values[i] = to_scalar(e, v, sc, false);
+        }
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        from[i] = e->block;
+        branch(e, end);
+    }
+    begin_block(e, end);
+    Val v = {};
+    v.type = typed.type;
+    v.scalar = sc;
+    v.is_lvalue = is_lvalue;
+    if (sc.kind == kVoid) return v;
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = phi %s [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(v.text), is_lvalue ? "ptr" : reg_type(sc), S(values[0]), from[0],
+         S(values[1]), from[1]);
+    return v;
+}
+
+// A type as a function's parameter or result: written to the output. False if it cannot be.
+// A bool is passed as a bit that fills its byte with zeros; a result says so before its type.
+bool put_signature_type(Emit* e, QualType type, bool is_result) {
+    Scalar sc = scalar_of(e->s, type);
+    if (sc.kind == kNone) return false;
+    if (sc.kind == kBool && is_result) put(e->out, str_lit("zeroext "));
+    put(e->out, str_from_cstr(reg_type(sc)));
+    if (sc.kind == kBool && !is_result) put(e->out, str_lit(" zeroext"));
+    return true;
+}
+
+Val call_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0) return fail(e, "a call with no type");
+    u32 callee = 0;
+    u32 callee_inst = 0;
+    if (!body_callee(&e->typer, node, &callee, &callee_inst)) return fail(e, "a call that is not of a function by name");
+    if (callee_inst != 0) return fail(e, "a call of a function in a template's instance");
+    const Decl& d = p->decls.data[callee];
+    if (d.kind != DeclKind::Function) return fail(e, "a call of something that is not a function");
+    if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) return fail(e, "a call of a member function");
+    QualType fn_type = decl_type(s, callee, 0);
+    if (fn_type == 0 || is_unresolved(s, fn_type)) return fail(e, "a call of a function with no type");
+    const Type ft = canonical_type(s, fn_type);
+    if (ft.kind != TypeKind::Function) return fail(e, "a call of something that is not a function");
+    Str name = mangled(e, callee);
+    if (name.len == 0) return fail(e, "a call of a function with no mangled name yet");
+    // The arguments, each as its parameter's type.
+    Val args[kMaxCallArgs] = {};
+    u32 argc = 0;
+    for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
+        if (argc < ft.c) {
+            QualType param = s->type_lists.data[ft.b + argc];
+            if (is_reference(s, param)) {
+                Val object = expr(e, arg);
+                if (e->why == nullptr && !object.is_lvalue) return fail(e, "a reference parameter bound to a temporary");
+                object.is_lvalue = false;
+                object.scalar = Scalar{kPointer, 64, false};
+                args[argc] = object;
+            } else {
+                args[argc] = convert(e, rvalue(e, arg), param & ~kQualMask, false);
+            }
+        } else {
+            // Past the parameters of a function that takes any number: the default promotions.
+            if (!(ft.flags & kTypeVariadic)) return fail(e, "a call with more arguments than parameters");
+            Val v = rvalue(e, arg);
+            Scalar sc = v.scalar.kind == kFloat ? Scalar{kFloat, 64, false} : promoted(v.scalar);
+            v.text = to_scalar(e, v, sc, false);
+            v.scalar = sc;
+            args[argc] = v;
+        }
+        if (e->why != nullptr) return Val{};
+        ++argc;
+    }
+    if (argc < ft.c) return fail(e, "a call that leaves arguments to their defaults");
+    note_used(e->m, name, callee, true);
+    {
+        // A static or an inline function is generated only if it is called: now it is.
+        u32 definition = definition_of(s, callee, 0);
+        const Decl& dd = p->decls.data[definition];
+        bool comdat = false;
+        bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
+        if (has_body && linkage_of(s, definition, true, &comdat)[0] != 'd') {
+            bool added = false;
+            e->m->is_wanted.find_or_add(definition, 1, &added);
+            if (added) e->m->wanted.push(definition);
+        }
+    }
+    Val v = {};
+    bool by_reference = is_reference(s, ft.a);
+    v.type = by_reference ? canonical_type(s, ft.a).a : typed.type;
+    v.scalar = scalar_of(s, v.type);
+    v.is_lvalue = by_reference;
+    Scalar returned = scalar_of(s, ft.a);
+    if (returned.kind == kNone) return fail(e, "a call of a function that returns this type");
+    ensure_block(e);
+    put(e->out, str_lit("  "));
+    if (returned.kind != kVoid) {
+        v.text = temp_name(e);
+        putf(e->out, "%.*s = ", S(v.text));
+    }
+    put(e->out, str_lit("call "));
+    if (!put_signature_type(e, ft.a, true)) return fail(e, "a call of a function that returns this type");
+    if (ft.flags & kTypeVariadic) {
+        // A function that takes any number is called by its whole type.
+        put(e->out, str_lit(" ("));
+        for (u32 i = 0; i < ft.c; ++i) {
+            if (i != 0) put(e->out, str_lit(", "));
+            Scalar sc = scalar_of(s, s->type_lists.data[ft.b + i]);
+            if (sc.kind == kNone) return fail(e, "a parameter of this type");
+            put(e->out, str_from_cstr(reg_type(sc)));
+        }
+        put(e->out, ft.c != 0 ? str_lit(", ...)") : str_lit("...)"));
+    }
+    putf(e->out, " @\"%.*s\"(", S(name));
+    for (u32 i = 0; i < argc; ++i) {
+        if (i != 0) put(e->out, str_lit(", "));
+        if (args[i].scalar.kind == kNone || args[i].scalar.kind == kVoid) return fail(e, "an argument of this type");
+        putf(e->out, "%s%s %.*s", reg_type(args[i].scalar), args[i].scalar.kind == kBool ? " zeroext" : "", S(args[i].text));
+    }
+    put(e->out, str_lit(")\n"));
+    return v;
+}
+
+Val cast_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0) return fail(e, "a cast with no type");
+    if (typed.category != kPrvalue) return fail(e, "a cast to a reference");
+    if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return fail(e, "dynamic_cast");
+    if (n.last == 0 || n.last == n.first) return fail(e, "a cast without an operand");
+    Val operand = rvalue(e, n.last);
+    if (e->why != nullptr) return Val{};
+    return convert(e, operand, typed.type, true);
+}
+
+Val subscript_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0) return fail(e, "a subscript with no type");
+    if (is_overloaded(e, node)) return fail(e, "an overloaded subscript");
+    Val a = rvalue(e, n.first);
+    Val b = rvalue(e, n.last);
+    if (e->why != nullptr) return Val{};
+    // "p[i]" and "i[p]" are both *(p + i).
+    if (a.scalar.kind != kPointer) {
+        Val swap = a;
+        a = b;
+        b = swap;
+    }
+    if (a.scalar.kind != kPointer || b.scalar.kind == kPointer) return fail(e, "a subscript of this");
+    Val v = {};
+    v.text = pointer_add(e, a, b, false);
+    v.type = typed.type;
+    v.scalar = scalar_of(s, typed.type);
+    v.is_lvalue = true;
+    return v;
+}
+
+Val expr(Emit* e, u32 node) {
+    if (e->why != nullptr) return Val{};
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Paren: return n.first != 0 ? expr(e, n.first) : fail(e, "empty parentheses");
+        case NodeKind::Number: {
+            Expr typed = body_expr(&e->typer, node);
+            if (typed.type == 0) return fail(e, "a literal with no type");
+            if (scalar_of(s, typed.type).kind == kFloat) return float_literal(e, n.tok, typed.type);
+            return constant_expr(e, node, typed.type);
+        }
+        case NodeKind::Char:
+        case NodeKind::Bool:
+        case NodeKind::Sizeof:
+        case NodeKind::Alignof:
+        case NodeKind::TypeTrait:
+        case NodeKind::Noexcept: {
+            Expr typed = body_expr(&e->typer, node);
+            if (typed.type == 0) return fail(e, "a constant with no type");
+            return constant_expr(e, node, typed.type);
+        }
+        case NodeKind::Nullptr: {
+            Val v = {};
+            v.text = str_lit("null");
+            v.type = type_builtin(s, Builtin::NullPtr);
+            v.scalar = Scalar{kPointer, 64, false};
+            return v;
+        }
+        case NodeKind::Name: return name_expr(e, node);
+        case NodeKind::Unary: return unary_expr(e, node);
+        case NodeKind::Postfix: {
+            if (body_expr(&e->typer, node).type == 0) return fail(e, "an operator with no type");
+            if (is_overloaded(e, node)) return fail(e, "an overloaded operator");
+            Val old = {};
+            increment(e, n.first, tok_at(s, n.tok).kind == Tok::PlusPlus, &old);
+            return old;
+        }
+        case NodeKind::Binary: return binary_expr(e, node);
+        case NodeKind::Assign: return assign_expr(e, node);
+        case NodeKind::Conditional: return conditional_expr(e, node);
+        case NodeKind::Comma: {
+            if (is_overloaded(e, node)) return fail(e, "an overloaded comma");
+            expr(e, n.first);
+            return expr(e, n.last);
+        }
+        case NodeKind::Call: return call_expr(e, node);
+        case NodeKind::CStyleCast:
+        case NodeKind::NamedCast: return cast_expr(e, node);
+        case NodeKind::Subscript: return subscript_expr(e, node);
+        case NodeKind::String: return fail(e, "a string literal");
+        case NodeKind::Member: return fail(e, "a member");
+        case NodeKind::This: return fail(e, "this");
+        case NodeKind::Construct: return fail(e, "a temporary object");
+        case NodeKind::Lambda: return fail(e, "a lambda");
+        case NodeKind::New:
+        case NodeKind::Delete: return fail(e, "new or delete");
+        case NodeKind::InitList: return fail(e, "a list of initializers");
+        case NodeKind::Throw: return fail(e, "throw");
+        default: return fail(e, "an expression not generated yet");
+    }
+}
+
+// ---- statements ------------------------------------------------------------------------------
+
+void statement(Emit* e, u32 node);
+
+// The slot of a local variable or a parameter.
+void put_slot(Emit* e, u32 decl) { putf(e->out, "%%v%u", decl); }
+
+// A variable's declaration: its initializer is stored in its slot.
+void declare_local(Emit* e, u32 decl) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) {
+        fail(e, "a local variable that is static or extern");
+        return;
+    }
+    QualType type = declared_type(e, decl);
+    if (type == 0 || is_unresolved(s, type)) {
+        fail(e, "a local variable with no type");
+        return;
+    }
+    if (d.init == 0) return;
+    // "T x = a", "T x(a)" and "T x{a}" are the same for these types; "T x{}" is zero.
+    u32 init = d.init;
+    const Node* in = &p->nodes.data[init];
+    bool zero = false;
+    if (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) {
+        if (canonical_type(s, type).kind == TypeKind::Array) {
+            fail(e, "an array with initializers");
+            return;
+        }
+        if (in->first == 0) {
+            zero = true;
+        } else if (in->first != in->last) {
+            fail(e, "a variable with more than one initializer");
+            return;
+        } else {
+            init = in->first;
+        }
+    }
+    if (canonical_type(s, type).kind == TypeKind::Array) {
+        fail(e, "an array with an initializer");
+        return;
+    }
+    char slot[16] = {};
+    int len = std::snprintf(slot, sizeof(slot), "%%v%u", decl);
+    Str address = Str{slot, static_cast<u64>(len)};
+    if (is_reference(s, type)) {
+        if (zero) {
+            fail(e, "a reference with no initializer");
+            return;
+        }
+        Val object = expr(e, init);
+        if (e->why != nullptr) return;
+        if (!object.is_lvalue) {
+            fail(e, "a reference bound to a temporary");
+            return;
+        }
+        ensure_block(e);
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(object.text), S(address));
+        return;
+    }
+    Scalar sc = scalar_of(s, type);
+    if (sc.kind == kNone || sc.kind == kVoid) {
+        fail(e, "a local variable of this type");
+        return;
+    }
+    Val value = {};
+    if (zero) {
+        value.scalar = sc;
+        value.type = type;
+        value.text = sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+    } else {
+        value = convert(e, rvalue(e, init), type & ~kQualMask, false);
+    }
+    store(e, value, address);
+}
+
+void declaration_statement(Emit* e, const Node& n) {
+    const Parser* p = e->s->p;
+    for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.parent != n.last) continue;
+        switch (d.kind) {
+            case DeclKind::Var: declare_local(e, decl); break;
+            case DeclKind::Typedef:
+            case DeclKind::UsingDecl:
+            case DeclKind::UsingDirective:
+            case DeclKind::NamespaceAlias:
+            case DeclKind::Enum:
+            case DeclKind::Enumerator: break;
+            default: fail(e, "a local declaration that is not a variable"); break;
+        }
+    }
+}
+
+void statement(Emit* e, u32 node) {
+    if (e->why != nullptr || node == 0) return;
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::None:
+        case NodeKind::Null: return;
+        case NodeKind::Compound:
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) statement(e, child);
+            return;
+        case NodeKind::DeclStmt: declaration_statement(e, n); return;
+        case NodeKind::If: {
+            if (n.op != 0) {
+                fail(e, "if constexpr or if consteval");
+                return;
+            }
+            u32 kids[4] = {};
+            u32 count = 0;
+            for (u32 child = n.first; child != 0 && count < 4; child = p->nodes.data[child].next) kids[count++] = child;
+            u32 at = 0;
+            if (n.reserved & 1) statement(e, kids[at++]);
+            if (count < at + 2 || p->nodes.data[kids[at]].kind == NodeKind::DeclStmt) {
+                fail(e, "a condition that declares a variable");
+                return;
+            }
+            Str bit = condition(e, kids[at]);
+            if (e->why != nullptr) return;
+            bool has_else = (n.reserved & 2) != 0 && count == at + 3;
+            u32 yes = e->labels++;
+            u32 no = has_else ? e->labels++ : 0;
+            u32 end = e->labels++;
+            branch_if(e, bit, yes, has_else ? no : end);
+            begin_block(e, yes);
+            statement(e, kids[at + 1]);
+            if (has_else) {
+                if (!e->terminated) branch(e, end);
+                begin_block(e, no);
+                statement(e, kids[at + 2]);
+            }
+            begin_block(e, end);
+            return;
+        }
+        case NodeKind::While: {
+            if (n.first == 0 || n.first == n.last || p->nodes.data[n.first].kind == NodeKind::DeclStmt) {
+                fail(e, "a condition that declares a variable");
+                return;
+            }
+            if (e->loop_depth == 64) {
+                fail(e, "loops nested this deep");
+                return;
+            }
+            u32 top = e->labels++;
+            u32 body = e->labels++;
+            u32 end = e->labels++;
+            begin_block(e, top);
+            Str bit = condition(e, n.first);
+            if (e->why != nullptr) return;
+            branch_if(e, bit, body, end);
+            begin_block(e, body);
+            e->break_to[e->loop_depth] = end;
+            e->continue_to[e->loop_depth++] = top;
+            statement(e, n.last);
+            --e->loop_depth;
+            if (!e->terminated) branch(e, top);
+            begin_block(e, end);
+            return;
+        }
+        case NodeKind::Do: {
+            if (n.first == 0 || n.first == n.last) {
+                fail(e, "a do statement of this form");
+                return;
+            }
+            if (e->loop_depth == 64) {
+                fail(e, "loops nested this deep");
+                return;
+            }
+            u32 body = e->labels++;
+            u32 test = e->labels++;
+            u32 end = e->labels++;
+            begin_block(e, body);
+            e->break_to[e->loop_depth] = end;
+            e->continue_to[e->loop_depth++] = test;
+            statement(e, n.first);
+            --e->loop_depth;
+            begin_block(e, test);
+            Str bit = condition(e, n.last);
+            if (e->why != nullptr) return;
+            branch_if(e, bit, body, end);
+            begin_block(e, end);
+            return;
+        }
+        case NodeKind::For: {
+            u32 kids[4] = {};
+            u32 count = 0;
+            for (u32 child = n.first; child != 0 && count < 4; child = p->nodes.data[child].next) kids[count++] = child;
+            if (count != 4) {
+                fail(e, "a for statement of this form");
+                return;
+            }
+            if (e->loop_depth == 64) {
+                fail(e, "loops nested this deep");
+                return;
+            }
+            statement(e, kids[0]);
+            u32 top = e->labels++;
+            u32 body = e->labels++;
+            u32 step = e->labels++;
+            u32 end = e->labels++;
+            begin_block(e, top);
+            NodeKind test = p->nodes.data[kids[1]].kind;
+            if (test == NodeKind::DeclStmt) {
+                fail(e, "a condition that declares a variable");
+                return;
+            }
+            if (test == NodeKind::None || test == NodeKind::Null) {
+                branch(e, body);
+            } else {
+                Str bit = condition(e, kids[1]);
+                if (e->why != nullptr) return;
+                branch_if(e, bit, body, end);
+            }
+            begin_block(e, body);
+            e->break_to[e->loop_depth] = end;
+            e->continue_to[e->loop_depth++] = step;
+            statement(e, kids[3]);
+            --e->loop_depth;
+            begin_block(e, step);
+            statement(e, kids[2]);
+            if (!e->terminated) branch(e, top);
+            begin_block(e, end);
+            return;
+        }
+        case NodeKind::Return: {
+            Scalar sc = scalar_of(s, e->result);
+            if (n.first == 0) {
+                if (sc.kind != kVoid) {
+                    fail(e, "a return without a value");
+                    return;
+                }
+                ensure_block(e);
+                put(e->out, str_lit("  ret void\n"));
+                e->terminated = true;
+                return;
+            }
+            if (is_reference(s, e->result)) {
+                Val object = expr(e, n.first);
+                if (e->why != nullptr) return;
+                if (!object.is_lvalue) {
+                    fail(e, "a reference returned to a temporary");
+                    return;
+                }
+                ensure_block(e);
+                putf(e->out, "  ret ptr %.*s\n", S(object.text));
+                e->terminated = true;
+                return;
+            }
+            Val value = rvalue(e, n.first);
+            if (e->why != nullptr) return;
+            if (sc.kind == kVoid) {
+                // "return f();" in a function that returns nothing.
+                ensure_block(e);
+                put(e->out, str_lit("  ret void\n"));
+                e->terminated = true;
+                return;
+            }
+            Val made = convert(e, value, e->result & ~kQualMask, false);
+            if (e->why != nullptr) return;
+            ensure_block(e);
+            putf(e->out, "  ret %s %.*s\n", reg_type(sc), S(made.text));
+            e->terminated = true;
+            return;
+        }
+        case NodeKind::Break:
+        case NodeKind::Continue:
+            if (e->loop_depth == 0) {
+                fail(e, "break or continue outside a loop");
+                return;
+            }
+            branch(e, n.kind == NodeKind::Break ? e->break_to[e->loop_depth - 1] : e->continue_to[e->loop_depth - 1]);
+            return;
+        case NodeKind::Switch: fail(e, "switch"); return;
+        case NodeKind::RangeFor: fail(e, "a range-based for"); return;
+        case NodeKind::Try: fail(e, "try"); return;
+        case NodeKind::Label:
+        case NodeKind::Goto: fail(e, "goto"); return;
+        case NodeKind::Case:
+        case NodeKind::Default:
+        case NodeKind::CoReturn:
+        case NodeKind::Handler:
+        case NodeKind::SehTry:
+        case NodeKind::SehExcept:
+        case NodeKind::SehFinally:
+        case NodeKind::SehLeave:
+        case NodeKind::Asm:
+        case NodeKind::MsIfExists: fail(e, "a statement not generated yet"); return;
+        default: expr(e, node); return;  // an expression statement
+    }
+}
+
+// The slots of the variables a body declares, however deep: all at the function's start,
+// where LLVM makes registers of them.
+void put_local_slots(Emit* e, u32 node, u32 depth) {
+    if (e->why != nullptr || node == 0) return;
+    if (depth > 400) {
+        fail(e, "statements nested this deep");
+        return;
+    }
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) {
+        fail(e, "a lambda");
+        return;
+    }
+    if (n.kind == NodeKind::DeclStmt) {
+        for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.kind != DeclKind::Var || d.parent != n.last) continue;
+            QualType type = declared_type(e, decl);
+            if (type == 0 || is_unresolved(s, type)) {
+                fail(e, "a local variable with no type");
+                return;
+            }
+            put(e->out, str_lit("  "));
+            put_slot(e, decl);
+            put(e->out, str_lit(" = alloca "));
+            u32 align = 8;
+            if (is_reference(s, type)) {
+                put(e->out, str_lit("ptr"));
+            } else if (!put_object_type(s, e->out, type, &align)) {
+                fail(e, "a local variable of this type");
+                return;
+            }
+            putf(e->out, ", align %u\n", align);
+        }
+        return;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) put_local_slots(e, child, depth + 1);
+}
+
+// ---- functions and the module ----------------------------------------------------------------
+
+// How a function or a variable is seen from other object files.
+const char* linkage_of(Sema* s, u32 decl, bool is_function, bool* comdat) {
+    *comdat = false;
+    if (has_specifier(s, decl, Kw::static_)) return "internal ";
+    if (is_function && (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_))) {
+        *comdat = true;
+        return "linkonce_odr dso_local ";
+    }
+    return "dso_local ";
+}
+
+// One function's definition. False, with nothing written and *why set, if it cannot be generated.
+bool emit_function(Module* m, u32 fn, Str name, const char** why) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    u64 start = arena_pos(m->out);
+    // (The operands' names stay on `scratch` until the module is done: the module's own list
+    // of what is used grows there too, while functions are generated.)
+    Emit emit = {};
+    Emit* e = &emit;
+    e->m = m;
+    e->s = s;
+    e->out = m->out;
+    e->scratch = m->scratch;
+    e->fn = fn;
+    body_begin(s, &e->typer, fn, 0);
+    const Decl& d = p->decls.data[fn];
+    QualType type = decl_type(s, fn, 0);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function) {
+        fail(e, "a function with no type");
+    } else if (ft.flags & kTypeVariadic) {
+        fail(e, "a function that takes any number of arguments");
+    } else {
+        e->result = ft.a;
+        bool comdat = false;
+        // A definition's linkage is its first declaration's, which may be the one that says
+        // static or inline; either says it here.
+        const char* linkage = linkage_of(s, fn, true, &comdat);
+        putf(e->out, "define %s", linkage);
+        if (!put_signature_type(e, ft.a, true)) fail(e, "a function that returns this type");
+        putf(e->out, " @\"%.*s\"(", S(name));
+        // The parameters, in order: each has a slot its argument is stored in.
+        u32 params[kMaxCallArgs] = {};
+        u32 count = 0;
+        for (u32 child = d.first_child; child != 0 && e->why == nullptr; child = p->decls.data[child].next) {
+            const Decl& pd = p->decls.data[child];
+            if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != fn) continue;
+            if (count == kMaxCallArgs) {
+                fail(e, "a function with this many parameters");
+                break;
+            }
+            params[count++] = child;
+        }
+        if (e->why == nullptr && count != ft.c) fail(e, "a function whose parameters are not all declared");
+        for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+            if (i != 0) put(e->out, str_lit(", "));
+            if (!put_signature_type(e, s->type_lists.data[ft.b + i], false)) fail(e, "a parameter of this type");
+            putf(e->out, " %%a%u", i);
+        }
+        putf(e->out, ")%s {\nL0:\n", comdat ? " comdat" : "");
+        e->labels = 1;
+        for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+            QualType param = s->type_lists.data[ft.b + i];
+            Scalar sc = scalar_of(s, param);
+            put(e->out, str_lit("  "));
+            put_slot(e, params[i]);
+            putf(e->out, " = alloca %s, align %u\n", mem_type(sc), scalar_align(sc));
+        }
+        u32 block = 0;
+        for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+            if (p->nodes.data[child].kind == NodeKind::MemInit) {
+                fail(e, "a constructor");
+            } else {
+                block = child;
+            }
+        }
+        if (p->nodes.data[d.init].op != 0) fail(e, "a function-try-block");
+        put_local_slots(e, block, 0);
+        for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+            QualType param = s->type_lists.data[ft.b + i];
+            Val arg = {};
+            arg.scalar = scalar_of(s, param);
+            char text[16] = {};
+            int len = std::snprintf(text, sizeof(text), "%%a%u", i);
+            arg.text = Str{text, static_cast<u64>(len)};
+            char slot[16] = {};
+            int slot_len = std::snprintf(slot, sizeof(slot), "%%v%u", params[i]);
+            store(e, arg, Str{slot, static_cast<u64>(slot_len)});
+        }
+        statement(e, block);
+        if (e->why == nullptr && !e->terminated) {
+            Scalar sc = scalar_of(s, ft.a);
+            if (sc.kind == kVoid) {
+                put(e->out, str_lit("  ret void\n"));
+            } else if (d.name != 0 && d.name < kNameSpecial && str_eq(ident_text(s, d.name), str_lit("main")) &&
+                       p->scopes.data[d.scope].parent == 0) {
+                put(e->out, str_lit("  ret i32 0\n"));  // main returns 0 if it does not say
+            } else {
+                put(e->out, str_lit("  unreachable\n"));  // flowing off the end has no meaning
+            }
+        }
+        put(e->out, str_lit("}\n\n"));
+        if (e->why == nullptr && comdat) putf(e->out, "$\"%.*s\" = comdat any\n\n", S(name));
+    }
+    bool ok = e->why == nullptr;
+    if (!ok) {
+        *why = e->why;
+        arena_reset_to(m->out, start);
+    }
+    return ok;
+}
+
+// A variable of a namespace: its definition if it has a constant initializer or none.
+void emit_variable(Module* m, u32 var) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[var];
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden)) || decl_is_dependent(s, var)) return;
+    QualType type = decl_type(s, var, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    Scalar sc = scalar_of(s, type);
+    if (sc.kind == kNone || sc.kind == kVoid || is_reference(s, type)) return;
+    u64 mark = arena_pos(m->scratch);
+    if (!sema_mangle(s, var, 0, m->scratch)) return;
+    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
+    u32 index = note_used(m, name, var, false);
+    if (m->used.data[index].defined) return;
+    bool is_extern = has_specifier(s, var, Kw::extern_);
+    if (is_extern && d.init == 0) return;  // a declaration: defined elsewhere, or later here
+    // The initializer's value, if it is a constant.
+    u64 bits = 0;
+    if (d.init != 0) {
+        Value value = {};
+        Why why = Why::None;
+        if (p->nodes.data[d.init].kind == NodeKind::Nullptr) {
+            // (A null pointer: nothing to evaluate.)
+        } else if (sc.kind == kFloat || !eval_node(s, d.init, Env{0, var}, &value, &why)) {
+            putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+            return;
+        }
+        bits = sc.bits == 64 || sc.kind == kPointer ? value.bits : value.bits & ((1ull << sc.bits) - 1);
+        if (sc.kind == kPointer && bits != 0) {
+            putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+            return;
+        }
+    }
+    bool comdat = false;
+    const char* linkage = linkage_of(s, var, false, &comdat);
+    putf(m->out, "@\"%.*s\" = %sglobal %s ", S(name), linkage, mem_type(sc));
+    if (sc.kind == kPointer) {
+        put(m->out, str_lit("null"));
+    } else if (sc.kind == kFloat) {
+        put(m->out, str_lit("0.0"));
+    } else {
+        putf(m->out, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits));
+    }
+    putf(m->out, ", align %u\n\n", scalar_align(sc));
+    m->used.data[index].defined = true;
+}
+
+// The declaration of a function the module calls and does not define.
+void declare_function(Module* m, const Used& used) {
+    Sema* s = m->s;
+    QualType type = decl_type(s, used.decl, 0);
+    const Type ft = canonical_type(s, type);
+    // One that could not be generated may be here without a call of it having been: its types
+    // are then ones a call cannot have, and it needs no declaration.
+    bool callable = ft.kind == TypeKind::Function && scalar_of(s, ft.a).kind != kNone;
+    for (u32 i = 0; callable && i < ft.c; ++i) callable = scalar_of(s, s->type_lists.data[ft.b + i]).kind > kVoid;
+    if (!callable) return;
+    Emit emit = {};
+    emit.s = s;
+    emit.out = m->out;
+    put(m->out, str_lit("declare dso_local "));
+    put_signature_type(&emit, ft.a, true);
+    putf(m->out, " @\"%.*s\"(", S(used.name));
+    for (u32 i = 0; i < ft.c; ++i) {
+        if (i != 0) put(m->out, str_lit(", "));
+        put_signature_type(&emit, s->type_lists.data[ft.b + i], false);
+    }
+    if (ft.flags & kTypeVariadic) put(m->out, ft.c != 0 ? str_lit(", ...") : str_lit("..."));
+    put(m->out, str_lit(")\n\n"));
+}
+
+}  // namespace
+
+// Generates function `decl`, or writes the line that says why not.
+static void emit_one(Module* m, u32 decl, IrStats* stats) {
+    Sema* s = m->s;
+    const Decl& d = s->p->decls.data[decl];
+    ++stats->functions;
+    u64 mark = arena_pos(m->scratch);
+    const char* why = nullptr;
+    Str name = {};
+    if (sema_mangle(s, decl, 0, m->scratch)) {
+        name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
+    } else {
+        why = "a function with no mangled name yet";
+    }
+    if (why == nullptr) {
+        // Defined once, though a call may have named it already.
+        u32 index = note_used(m, name, decl, true);
+        if (m->used.data[index].defined) {
+            --stats->functions;
+            return;
+        }
+        if (emit_function(m, decl, name, &why)) {
+            m->used.data[index].defined = true;
+            ++stats->generated;
+            return;
+        }
+    }
+    Str shown = name.len != 0 ? name : d.name != 0 && d.name < kNameSpecial ? ident_text(s, d.name) : str_lit("(a function)");
+    putf(m->out, "; not generated: %.*s: %s\n\n", S(shown), why);
+}
+
+Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
+    const Parser* p = s->p;
+    u64 start = arena_pos(out);
+    Temp temp = temp_begin(scratch);
+    Module module = {};
+    Module* m = &module;
+    m->s = s;
+    m->out = out;
+    m->scratch = scratch;
+    m->used.init(scratch, 64);
+    m->used_index.init(scratch, 64);
+    m->wanted.init(scratch, 64);
+    m->is_wanted.init(scratch, 64);
+    *stats = IrStats{};
+    put(out, str_lit("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"));
+    put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) continue;
+        if (d.kind == DeclKind::Var) {
+            emit_variable(m, decl);
+            continue;
+        }
+        if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) continue;
+        if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden | kDeclLambda)) || decl_is_dependent(s, decl)) continue;
+        // One that other object files cannot call waits until something here calls it.
+        bool comdat = false;
+        if (linkage_of(s, decl, true, &comdat)[0] != 'd') continue;
+        emit_one(m, decl, stats);
+    }
+    for (u32 i = 0; i < m->wanted.count; ++i) emit_one(m, m->wanted.data[i], stats);
+    // What is used and not defined here is declared.
+    for (u32 i = 0; i < m->used.count; ++i) {
+        const Used used = m->used.data[i];
+        if (used.defined) continue;
+        if (used.is_function) {
+            declare_function(m, used);
+            continue;
+        }
+        Scalar sc = scalar_of(s, decl_type(s, used.decl, 0));
+        putf(out, "@\"%.*s\" = external dso_local global %s, align %u\n\n", S(used.name), mem_type(sc), scalar_align(sc));
+    }
+    temp_end(temp);
+    return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};
+}
+
+}  // namespace uc

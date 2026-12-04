@@ -232,6 +232,39 @@ bool expr_is_scoped_enum(Sema* s, const Type& c);
 // gives it; `type` as it is if the initializer does not say.
 QualType array_from_initializer(Sema* s, u32 decl, QualType type);
 
+// What the typing of one function body keeps as it goes.
+struct Typer {
+    Sema* s;
+    Env env;            // the function being read
+    u32 function;
+    u32 cls;            // the class the function is a member of: its definition, or 0
+    u32 cls_inst;
+    bool is_const;      // a const member function
+    u32 lambdas[8];     // the Lambda nodes the expression is in the body of, outermost first
+    u32 lambda_count;
+    u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
+    bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
+    bool this_known;    // the class is not a template: "this" has a type that can be written
+    QualType this_type; // in an instance: the class "this" points to; 0 where it is tag_key(cls)
+    u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
+                        // operator_expr decides is kept under it. 0 where nothing is kept
+    bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
+    bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
+};
+UC_ASSERT_PLAIN_DATA(Typer);
+
+// Starts on the body of `function`, typed in `inst` or, with 0, as it is written.
+void body_begin(Sema* s, Typer* t, u32 function, u32 inst);
+// The type and value category of the expression at `node` of that body; a type of 0 if it is
+// not known.
+Expr body_expr(Typer* t, u32 node);
+// The function the Call (or the operator expression) at `node` means, and the instance it is
+// in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
+bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// The declaration of function `fn` that has its body, if `fn` itself has none: the one of that
+// name in the same scope whose type, read in `inst`, is `fn`'s. `fn` if there is none here.
+u32 definition_of(Sema* s, u32 fn, u32 inst);
+
 // ---- overloads (sema_overload.cpp) ----------------------------------------------------------
 
 enum class Overload : u8 {

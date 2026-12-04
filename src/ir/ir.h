@@ -1,0 +1,31 @@
+// Code generation: LLVM IR, as text, from the functions semantic analysis has typed.
+//
+// The module is what clang would hand its own back end for the same translation unit, less
+// optimized: every local is a stack slot that is loaded and stored, as clang writes it at -O0,
+// and LLVM's passes make registers of them. Names are the Microsoft mangled names, so a
+// function generated here links against one clang compiled.
+//
+// It is built up one kind of function at a time. A function that uses something not generated
+// yet is left out whole, with a line that says what stopped it: nothing is guessed. See
+// docs/frontend.md.
+#pragma once
+
+#include "sema/sema.h"
+
+namespace uc {
+
+struct IrStats {
+    u32 functions;  // the functions the module should define: see ir_emit_module
+    u32 generated;  // of those, how many it does
+};
+UC_ASSERT_PLAIN_DATA(IrStats);
+
+// Writes the translation unit's module to `out`: the functions that can be generated, the
+// variables of namespaces, and declarations of what they use from elsewhere. The functions are
+// those of namespaces, outside templates, that other object files can call, and of the ones
+// they cannot (static or inline), those that something generated calls. For each function left
+// out there is a comment, "; not generated: <name>: <what stopped it>". `scratch` is used and
+// left as it was.
+Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats);
+
+}  // namespace uc

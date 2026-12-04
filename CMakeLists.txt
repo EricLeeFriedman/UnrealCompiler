@@ -74,7 +74,7 @@ enable_testing()
 add_subdirectory(src/base)
 
 # Components owned by other work streams add themselves by dropping in a CMakeLists.txt.
-foreach(component lex pp parse sema server driver)
+foreach(component lex pp parse sema ir server driver)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/${component}/CMakeLists.txt")
         add_subdirectory(src/${component})
     endif()

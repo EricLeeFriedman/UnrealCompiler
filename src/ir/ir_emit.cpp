@@ -3478,6 +3478,38 @@ Val call_expr(Emit* e, u32 node) {
     if (!body_callee(&e->typer, node, &callee, &callee_inst)) {
         Expr called = body_expr(&e->typer, n.first);
         if (called.type != 0 && canonical_type(s, called.type).kind == TypeKind::Closure) return closure_call(e, node);
+        {
+            // "p->~T()", "x.~T()" and "p->T::~T()": the object is ended where it is.
+            u32 member = n.first;
+            while (p->nodes.data[member].kind == NodeKind::Paren && p->nodes.data[member].first != 0) member = p->nodes.data[member].first;
+            const Node& mn = p->nodes.data[member];
+            if (mn.kind == NodeKind::Member && mn.tok > 0 && tok_is(s, mn.tok - 1, Tok::Tilde) && mn.first != 0 && p->nodes.data[n.first].next == 0) {
+                bool arrow = mn.op == static_cast<u16>(Tok::Arrow);
+                bool qualified = mn.tok > 1 && tok_is(s, mn.tok - 2, Tok::ColonColon);
+                Val object = arrow ? rvalue(e, mn.first) : expr(e, mn.first);
+                if (e->why != nullptr) return Val{};
+                QualType ended = object.type;
+                if (arrow) {
+                    const Type pc = canonical_type(s, object.type);
+                    if (pc.kind != TypeKind::Pointer) return fail(e, "-> on something that is not a pointer");
+                    ended = pc.a;
+                } else if (!object.is_lvalue) {
+                    return fail(e, "a destructor called on a value");
+                }
+                ended = canonical(s, ended) & ~kQualMask;
+                if (canonical_type(s, ended).kind == TypeKind::Record) {
+                    const RecordLayout* layout = plain_layout(s, ended);
+                    if (layout == nullptr) return fail(e, "a destructor called for a class that is not plain");
+                    // (Not named with its class, a virtual destructor is the object's own class's.)
+                    if (!qualified && (layout->flags & kLayoutPolymorphic)) return fail(e, "a destructor called through the table of virtual functions");
+                    destroy_object(e, object.text, ended, 0);
+                }
+                Val nothing = {};
+                nothing.type = type_builtin(s, Builtin::Void);
+                nothing.scalar = Scalar{kVoid, 0, false};
+                return nothing;
+            }
+        }
         // One of the compiler's own functions, perhaps.
         u32 named = n.first;
         while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;

@@ -1046,11 +1046,14 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 return prvalue(canonical(s, arg.type) & ~kQualMask);
             }
             case DeclKind::UsingDecl:
-                if (d.target == 0) {
+                if (d.target == 0 || p->scopes.data[d.scope].kind == ScopeKind::Class) {
+                    // In a class, "using Base::m;": the member of the base as this instance
+                    // of the class has it. (What the parser took the name for is the member
+                    // of the base template as it is written, with no arguments.)
                     u32 was = decl;
                     through_using(s, &decl, &inst);
-                    if (decl == was) return unknown();
-                    continue;
+                    if (decl != was) continue;
+                    if (d.target == 0) return unknown();
                 }
                 decl = d.target;
                 {
@@ -1734,6 +1737,14 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         }
     } else if (target->kind == NodeKind::Member) {
         u8 category = kLvalue;
+        if (target->tok > 0 && tok_is(s, target->tok - 1, Tok::Tilde) && argc == 0) {
+            // "p->~T()" and "p->T::~T()": the object is ended, and the call is of nothing.
+            // (What T is, a class or not, is the object's own type.)
+            Expr ended = target->first != 0 ? type_expr(t, target->first, depth + 1) : unknown();
+            if (ended.type == 0) return unknown();
+            s->callees.put(node_key(t, node), u64{0xFFFFFFFCu} << 32);  // a destructor by its name
+            return prvalue(type_builtin(s, Builtin::Void));
+        }
         if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth, &written_less)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
         if (kind == DeclKind::Field || kind == DeclKind::Var) return call_object(t, node_key(t, node), n.first, argc, depth);

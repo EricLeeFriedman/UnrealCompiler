@@ -2611,6 +2611,16 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
         // A specialization is named by the template's first class and the instance.
         t->this_known = true;
         t->this_type = type_record(s, p->decls.data[in->tmpl].target, cls_inst);
+    } else if (in->pattern != t->cls && !(p->decls.data[t->cls].flags & kDeclSpecialization) && !(in->flags & (kInstDependent | kInstRaw))) {
+        // A class written inside a class template, in an instance of it
+        // ("TSizedHeapAllocator<32>::ForAnyElementType"): named by the class and the instance
+        // it is in.
+        bool arguments_known = true;
+        for (u32 k = 0; k < in->arg_count && arguments_known; ++k) arguments_known = !arg_is_dependent(s, s->targs.data[in->first_arg + k]);
+        if (arguments_known) {
+            t->this_known = true;
+            t->this_type = type_record(s, tag_key(s, t->cls), cls_inst);
+        }
     }
 }
 

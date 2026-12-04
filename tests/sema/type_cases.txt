@@ -870,3 +870,21 @@ struct FIntInterval : TInterval<int> {
 void friends_of_instances(const TInterval<float>& f, const TInterval<int>& i, const FFloatInterval& w) {
     Intersect(f, f); Intersect(i, i); Intersect(w, w); Same(f, f); Same(i, i);
 }
+
+==== this_in_a_class_inside_a_template_instance
+template <int N, typename D> struct TOuterBase {
+    struct Inner {
+        int* Data;
+        int* Get() const { return Data; }
+        bool Has() const { return !!Data; }
+        Inner* Self() { return this; }
+        int Count() const { return N; }
+    };
+};
+template <int N> struct TOuter : TOuterBase<N, TOuter<N>> {
+    struct Inner : TOuterBase<N, TOuter<N>>::Inner {
+        void* Raw() const { return this->Data; }
+        int Twice() const { return this->Count() * 2; }
+    };
+};
+void uses_inner() { TOuter<3>::Inner x; x.Get(); x.Has(); x.Self(); x.Raw(); x.Twice(); }

@@ -1458,6 +1458,78 @@ int run() {
     return (int)(c.Min * 10 + c.Max) + k.Min * 100 + k.Max + plain.Min + (int)(Math::Clamp(7.5, 0.0, 2.5) * 1000) + Math::Clamp(-3, 0, 9) + Math::Clamp(50, 0, 9) * 7;
 }
 
+==== classes_inside_a_template_instance
+struct Element {};
+int freed = 0;
+Element* held = nullptr;
+void Free(void* p) { if (p != nullptr) ++freed; }
+template <int IndexSize, typename Derived>
+class TAllocatorBase {
+public:
+    class ForAny {
+    public:
+        ForAny() = default;
+        ForAny(const ForAny&) = delete;
+        ForAny& operator=(const ForAny&) = delete;
+        inline ~ForAny() { if (Data) { Free(Data); } }
+        inline Element* GetAllocation() const { return Data; }
+        bool HasAllocation() const { return !!Data; }
+        void Set(Element* p) { Data = p; }
+        int Size() const { return IndexSize; }
+    protected:
+        Element* Data = nullptr;
+    };
+};
+struct Memory {};
+template <int IndexSize, typename Base = Memory>
+class THeapAllocator : public TAllocatorBase<IndexSize, THeapAllocator<IndexSize, Base>> {
+    typedef TAllocatorBase<IndexSize, THeapAllocator<IndexSize, Base>> Super;
+public:
+    class ForAny : public Super::ForAny {
+    public:
+        ForAny() = default;
+        void* Allocation() const { return this->Data; }
+        int Twice() const { return this->Size() * 2; }
+    };
+    template <typename ElementType>
+    class ForElement : public ForAny {
+    public:
+        ForElement() {}
+        inline ElementType* GetAllocation() const { return (ElementType*)ForAny::GetAllocation(); }
+    };
+};
+int use() {
+    THeapAllocator<32>::ForElement<int> a;
+    THeapAllocator<64>::ForAny b;
+    Element local;
+    b.Set(&local);
+    held = b.GetAllocation();
+    return (a.GetAllocation() != nullptr ? 1 : 0) + (b.Allocation() != nullptr ? 10 : 0) + (b.HasAllocation() ? 100 : 0) + a.Twice() * 1000 + b.Size() * 100000;
+}
+int run() { return use() + freed * 7 + (held != nullptr ? 3 : 0); }
+
+==== arrays_of_objects
+typedef double V2d __attribute__((__vector_size__(16), __aligned__(16)));
+struct Wide {
+    V2d xy;
+    V2d zw;
+    Wide() = default;
+    Wide(double x, double y, double z, double w) : xy{x, y}, zw{z, w} {}
+};
+struct Counted { int n; Counted() : n(7) {} };
+struct WithDefault { int a = 3; int b; };
+double rows(const double* m) {
+    Wide r[4];
+    for (int i = 0; i < 4; ++i) r[i] = Wide(m[i], m[i] + 1, m[i] + 2, m[i] + 3);
+    return r[0].xy[0] + r[1].xy[1] + r[2].zw[0] + r[3].zw[1];
+}
+int counted() { Counted c[3]; Counted d[2][2]; return c[0].n + c[2].n * 10 + d[1][1].n * 100; }
+int with_default() { WithDefault w[2]; w[0].b = 1; w[1].b = 2; return w[0].a + w[1].a * 10 + w[0].b + w[1].b; }
+int run() {
+    double m[4] = {1, 10, 100, 1000};
+    return (int)rows(m) + counted() + with_default();
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

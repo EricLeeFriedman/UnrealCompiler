@@ -18,7 +18,7 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: the bodies of template instances | done for the functions calls and operators resolve to | clang's dump of the bodies it instantiated |
 | Semantic analysis: constructors | done for the variables a function declares and the objects `T(a)` and `new T(a)` make | the constructor clang's dump names for each |
 | Semantic analysis: conversions, destructors, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
-| Code generation: LLVM IR | begun: functions of numbers, pointers and plain classes, member functions, constructors, overloaded operators, templates' instances | running each module against clang's own compile of the same source |
+| Code generation: LLVM IR | begun: functions of numbers, pointers and plain classes, member functions, constructors, overloaded operators, templates' instances, virtual functions | running each module against clang's own compile of the same source |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
 extensions and compatibility (`/std:c++20`, `-fms-compatibility-version=19.50`).
@@ -1215,6 +1215,18 @@ only the branch taken, and declares only that branch's variables; `if consteval`
 else. A static member of a class that is not a template is a variable like any other, and
 its definition outside the class is generated.
 
+Virtual functions. A call of one loads the object's pointer to its class's table, and the
+function from the slot `sema_vtable_slot` gives it; a function named with its class
+(`Base::f()`) is called directly. A class with virtual functions is plain too if it has one
+table, at its start, and no destructor in it: an object is then its bytes and the pointer to
+the table. Whatever makes an object stores the pointer (a constructor after its bases', a
+copy after the bytes, so that a copy of a derived object's base part is a base object), and
+an assignment leaves the pointer as it is. Such an object is never passed in a register.
+The module defines the table of each class it makes an object of (`emit_table`), as one
+array of the functions' addresses under the table's mangled name, and asks for those
+functions. The tables have no run-time type information before them, which is how Unreal is
+compiled (`/GR-`); a compile with it on would need that slot too.
+
 An operator the program overloads is a call of the function semantic analysis chose for it
 (`operator_call`): the operands are the arguments, and for a member the first is the object it
 is called on. That covers the binary, unary, assignment, increment and subscript operators
@@ -1224,7 +1236,8 @@ with an operand of class or enum type, since semantic analysis does not look for
 overloaded comma.
 
 **Not yet.** Classes that are not plain (destructors and copy constructors of their own, and
-so objects of many of Unreal's classes), virtual calls, wide string literals, range-based
+so objects of many of Unreal's classes; several tables of virtual functions), wide string
+literals, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
@@ -1246,16 +1259,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 17 |
-| Functions generated in them, all computing what clang's do | 194 |
-| Signatures the same as in clang's IR | 194 |
+| Cases | 18 |
+| Functions generated in them, all computing what clang's do | 215 |
+| Signatures the same as in clang's IR | 215 |
 
-On the 72 quick-benchmark compiles, 106,742 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 106,842 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 38,182 are generated: 36%. LLVM accepts all 72 modules
+each compile that uses them). 49,821 are generated: 47%. LLVM accepts all 72 modules
 (`clang -c` on each). What stops the rest, most often first: a parameter or a result of a
 class that is not plain, a mangled name not written yet (functions of vector types), a call
-of a virtual function, a call semantic analysis did not resolve. The count of functions that
+semantic analysis did not resolve. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 4.2 s after parsing.
+that was generated. Writing all 72 modules takes 5.2 s after parsing.

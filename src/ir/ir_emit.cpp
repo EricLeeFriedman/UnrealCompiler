@@ -122,6 +122,9 @@ struct Module {
     Array<QualType> tables;        // the classes whose table of virtual functions the module defines
     Array<QualType> deleters;      // the classes whose destructor for "delete" the module defines
     bool uses_delete;
+    bool uses_new;                 // "operator new(size_t)", and the three below: the array form, and the two that free
+    bool uses_new_array;
+    bool uses_delete_array;
     bool uses_memcpy;
     bool uses_memset;
     bool uses_purecall;
@@ -3106,6 +3109,163 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     return Val{};
 }
 
+// Whether the class `type` is, or a base of it, declares the allocation function `name` of
+// its own (operator new or delete): those are not called here yet. True too if that is not
+// known.
+bool own_allocation(Sema* s, QualType type, u32 name) {
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    return lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0) != Found::No;
+}
+
+// "new T", "new T(args)", "new T{args}", "new T[n]" and "new (p) T(args)". The memory is the
+// global operator new's, or for the last the pointer given (the form that allocates nothing,
+// "operator new(size_t, void*)"); then the object is made there.
+Val new_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || canonical_type(s, typed.type).kind != TypeKind::Pointer) return fail(e, "new with no type");
+    QualType made = canonical_type(s, typed.type).a & ~kQualMask;
+    u32 placement = 0;
+    u32 bound = 0;
+    u32 init = 0;
+    bool has_init = false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        NodeKind kind = p->nodes.data[child].kind;
+        if (kind == NodeKind::NewPlacement) {
+            placement = child;
+        } else if (kind == NodeKind::ParenInit || kind == NodeKind::InitList) {
+            init = child;
+            has_init = true;
+        } else if (kind != NodeKind::Type) {
+            if (bound != 0) return fail(e, "new of an array of arrays");
+            bound = child;
+        }
+    }
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (canonical_type(s, made).kind == TypeKind::Array || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
+    Scalar sc = scalar_of(s, made);
+    bool is_class = canonical_type(s, made).kind == TypeKind::Record;
+    if (is_class && plain_layout(s, made) == nullptr) return fail(e, "new of a class that is not plain");
+    if (!is_class && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
+    Val v = {};
+    v.type = typed.type;
+    v.scalar = Scalar{kPointer, 64, false};
+    if (placement != 0) {
+        // The memory is given: one argument that is a pointer.
+        u32 where = p->nodes.data[placement].first;
+        if (where == 0 || p->nodes.data[where].next != 0 || bound != 0) return fail(e, "new with these placement arguments");
+        Expr where_typed = body_expr(&e->typer, where);
+        TypeKind where_kind = where_typed.type != 0 ? canonical_type(s, where_typed.type).kind : TypeKind::None;
+        if (where_kind != TypeKind::Pointer && where_kind != TypeKind::Array) return fail(e, "new with these placement arguments");
+        Val given = rvalue(e, where);
+        if (e->why != nullptr) return Val{};
+        v.text = given.text;
+    } else {
+        if (align > 16) return fail(e, "new of a type aligned more than the allocator aligns");
+        if (own_allocation(s, made, bound != 0 ? kNameOperatorNewArray : kNameOperatorNew)) return fail(e, "new of a class with its own operator new");
+        if (bound != 0) {
+            // (An array of objects with destructors keeps its length before it, for delete[].)
+            if (is_class && (needs_destruction(s, made, 0) || !bytes_type(s, made, 0))) return fail(e, "new of an array of objects that are not plain bytes");
+            Val count = rvalue(e, bound);
+            Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str bytes = temp_name(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(elements), static_cast<unsigned long long>(size));
+            putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(v.text), S(bytes));
+            e->m->uses_new_array = true;
+            if (has_init) {
+                // "new T[n]()": zeros.
+                if (p->nodes.data[init].first != 0) return fail(e, "new of an array with initializers");
+                e->m->uses_memset = true;
+                putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
+            }
+            return v;
+        }
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %llu)\n", S(v.text), static_cast<unsigned long long>(size));
+        e->m->uses_new = true;
+    }
+    if (is_class) {
+        construct_into(e, made, init, true, v.text);
+        return v;
+    }
+    if (!has_init) return v;  // a number or a pointer with no initializer is left as it is
+    const Node& in = p->nodes.data[init];
+    if (in.first != in.last) return fail(e, "new of a number from several initializers");
+    Val value = {};
+    if (in.first == 0) {
+        value.scalar = sc;
+        value.text = sc.kind == kVector ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+    } else {
+        value = convert(e, rvalue(e, in.first), made, false);
+    }
+    store(e, value, v.text);
+    return v;
+}
+
+// "delete p" and "delete[] p": nothing for a null pointer; else the object is ended and its
+// memory given to the global operator delete, with the object's size for the first form.
+Val delete_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    bool is_array = n.op == 1;
+    Expr operand = n.first != 0 ? body_expr(&e->typer, n.first) : Expr{};
+    if (operand.type == 0 || canonical_type(s, operand.type).kind != TypeKind::Pointer) return fail(e, "delete of something that is not a pointer");
+    QualType held = canonical_type(s, operand.type).a & ~kQualMask;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    bool is_class = canonical_type(s, held).kind == TypeKind::Record;
+    if (canonical_type(s, held).kind == TypeKind::Builtin && canonical_type(s, held).builtin == Builtin::Void) return fail(e, "delete of a pointer to void");
+    if (canonical_type(s, held).kind == TypeKind::Array || !sema_size_align(s, held, &size, &align, &why) || size == 0) return fail(e, "delete of this type");
+    if (align > 16) return fail(e, "delete of a type aligned more than the allocator aligns");
+    if (is_class) {
+        const RecordLayout* layout = plain_layout(s, held);
+        if (layout == nullptr) return fail(e, "delete of a class that is not plain");
+        // (Through a virtual destructor the object's own class says what is ended and how much is freed.)
+        if (layout->flags & kLayoutPolymorphic) return fail(e, "delete of an object with virtual functions");
+        if (own_allocation(s, held, is_array ? kNameOperatorDeleteArray : kNameOperatorDelete)) return fail(e, "delete of a class with its own operator delete");
+        if (is_array && needs_destruction(s, held, 0)) return fail(e, "delete of an array of objects with destructors");
+    }
+    Val pointer = rvalue(e, n.first);
+    if (e->why != nullptr) return Val{};
+    ensure_block(e);
+    Str there = temp_name(e);
+    u32 yes = e->labels++;
+    u32 end = e->labels++;
+    putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(there), S(pointer.text));
+    branch_if(e, there, yes, end);
+    begin_block(e, yes);
+    if (is_array) {
+        putf(e->out, "  call void @\"??_V@YAXPEAX@Z\"(ptr %.*s)\n", S(pointer.text));
+        e->m->uses_delete_array = true;
+    } else {
+        if (is_class) destroy_object(e, pointer.text, held, 0);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        putf(e->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %.*s, i64 %llu)\n", S(pointer.text), static_cast<unsigned long long>(size));
+        e->m->uses_delete = true;
+    }
+    branch(e, end);
+    begin_block(e, end);
+    Val v = {};
+    v.type = type_builtin(s, Builtin::Void);
+    v.scalar = Scalar{kVoid, 0, false};
+    return v;
+}
+
 // "f(a, b)", "a.f(b)", "p->f(b)", and "a(b)" where a is an object with operator().
 Val call_expr(Emit* e, u32 node) {
     Sema* s = e->s;
@@ -3855,8 +4015,8 @@ Val expr(Emit* e, u32 node) {
             return v;
         }
         case NodeKind::Lambda: return fail(e, "a lambda");
-        case NodeKind::New:
-        case NodeKind::Delete: return fail(e, "new or delete");
+        case NodeKind::New: return new_expr(e, node);
+        case NodeKind::Delete: return delete_expr(e, node);
         case NodeKind::InitList: return fail(e, "a list of initializers");
         case NodeKind::Throw: return fail(e, "throw");
         default: return fail(e, "an expression not generated yet");
@@ -5375,6 +5535,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     if (m->uses_purecall) put(out, str_lit("declare dso_local void @_purecall()\n\n"));
     for (u32 i = 0; i < m->intrinsics.count; ++i) putf(out, "declare %.*s\n\n", S(m->intrinsics.data[i]));
     if (m->uses_delete) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
+    if (m->uses_new) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)\n\n"));
+    if (m->uses_new_array) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)\n\n"));
+    if (m->uses_delete_array) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX@Z\"(ptr)\n\n"));
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
     for (u32 i = 0; i < m->strings.count; ++i) {
         Str bytes = m->strings.data[i];

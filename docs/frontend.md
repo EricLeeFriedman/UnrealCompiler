@@ -1231,6 +1231,18 @@ asked for; a compare-exchange that does not exchange stores what it found in `*e
 A local array of objects declared with no initializer has each element made in order, as an
 object declared alone would be (up to 64 elements).
 
+`new` and `delete` (`new_expr`, `delete_expr`). `new T`, `new T(args)` and `new T{args}` call
+the global `operator new` with the object's size and make the object there as a variable of
+that type would be made; `new T[n]` calls the array form with n times the size, and
+`new T[n]()` fills it with zeros. `new (p) T(args)` with one placement argument that is a
+pointer is the form that allocates nothing: the object is made at p. `delete p` does nothing
+for a null pointer; else it ends the object (its destructor, or its members' and bases') and
+gives the memory to the sized `operator delete`, as clang does here. `delete[] p` calls the
+array form. Not generated: a class with an operator new or delete of its own, deleting an
+object that has virtual functions (its own class says what is ended and how much is freed),
+arrays of objects with destructors (which keep their length before them), and types aligned
+more than 16.
+
 Vectors: `v[i]` of a vector that is a value is `extractelement`; `-v`, `+v` and `~v` work element by element, and a comparison of two vectors gives a
 vector of signed integers as wide as the elements, all ones where it holds (`long` elements
 for 32 bits, which is the type clang gives it here). Microsoft's `127i8` and `5ui16` are a
@@ -1369,7 +1381,7 @@ with an operand of class or enum type, since semantic analysis does not look for
 overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
-the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes, `new` and `delete`, range-based
+the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes, range-based
 `for`, lambdas, static locals, default arguments, exceptions, and initializers that are not
 constants.
 
@@ -1391,14 +1403,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 40 |
-| Functions generated in them, all computing what clang's do | 498 |
-| Signatures the same as in clang's IR (the other function is one clang inlines and does not write) | 497 |
+| Cases | 41 |
+| Functions generated in them, all computing what clang's do | 507 |
+| Signatures the same as in clang's IR (the other function is one clang inlines and does not write) | 506 |
 
-On the 72 quick-benchmark compiles, 136,033 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 136,104 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 127,306 are generated: 94%. LLVM accepts all 72 modules
+each compile that uses them). 127,363 are generated: 94%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, default arguments and lambdas. No module is complete yet:

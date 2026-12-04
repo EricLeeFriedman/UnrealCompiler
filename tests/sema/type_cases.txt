@@ -898,3 +898,15 @@ void decltype_auto_lambdas(int x) {
     (void)([]() -> auto { return 40; }());
     (void)(x ? L"a" : []() -> decltype(auto) { return L""; }());
 }
+
+==== decltype_in_an_alias_template
+namespace std { template <class T> T&& declval() noexcept; }
+struct SmallInst { int Capacity() const; };
+struct WideInst { long long Capacity() const; };
+template <typename A> using TCapacity = decltype(std::declval<A&>().Capacity());
+template <unsigned Flags, typename A> TCapacity<A> Grow(TCapacity<A> NewMax, A& inst, TCapacity<A>& Max);
+void alias_decltype(SmallInst& s, WideInst& w, int& m, long long& wm) {
+    Grow<1>(7, s, m); Grow<2>(9, w, wm);
+    TCapacity<SmallInst> a = 1; TCapacity<WideInst> b = 2;
+    (void)(a + b);
+}

@@ -2869,7 +2869,24 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     // The function it is written in: its parameters and locals are what the operand names.
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
-    if (fn == 0) return 0;
+    if (fn == 0) {
+        // In no function: an alias template's own type, in an instance of it
+        // ("template <class A> using TSize = decltype(std::declval<A&>().Size());"). The
+        // operand names the template's parameters and what is declared around it.
+        if (env.inst == 0 || env.of == 0) return 0;
+        Typer t = {};
+        t.s = s;
+        t.env = env;
+        t.function = env.of;
+        t.body_inst = env.inst;
+        t.judging = true;
+        ++s->unevaluated;
+        Expr e = type_expr(&t, *kept, 0);
+        --s->unevaluated;
+        if (t.invalid) *invalid = true;
+        if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+        return e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
+    }
     // In the function's own declaration, "auto f(T x) -> decltype(g(x))": apart, since the
     // typer reads the function's type to begin.
     const DeclSyntax* sx = syntax_or_null(s, fn);
@@ -3717,6 +3734,12 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
 }
 
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
+
+u32 body_call_why(Typer* t, u32 node) {
+    if (type_expr(t, node, 0).type == 0) return kWhyArgument;
+    const u64* chosen = t->s->callees.find(node_key(t, node));
+    return chosen != nullptr && (*chosen >> 32) == 0xFFFFFFFFu ? static_cast<u32>(*chosen) : u32{kWhyNone};
+}
 
 u32 body_capture_mode(Sema* s, u32 lambda, u32 name) { return capture_mode(s, lambda, name); }
 

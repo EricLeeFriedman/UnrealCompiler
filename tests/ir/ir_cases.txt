@@ -1761,6 +1761,31 @@ int count() { counter<int> += 2; counter<long long> += 5; ++counter<int>; return
 int ensured(int x) { ENSURE(x > 100); return ENSURE(x > 0) ? 1 : 0; }
 int run() { return first_time(1) + again(10) + other(100) + count() * 1000 + ensured(5) * 1000000; }
 
+==== types_and_checks_worked_out_while_compiling
+namespace std { template <class T> T&& declval() noexcept; }
+struct Inst { int GetInitialCapacity() const { return 0; } int data; };
+struct Wide { long long GetInitialCapacity() const { return 0; } };
+template <typename A> using TSize = decltype(std::declval<A&>().GetInitialCapacity());
+template <unsigned Flags, typename A> int Realloc(unsigned size, TSize<A> NewMax, A& inst, TSize<A>& Max) { Max = NewMax + (TSize<A>)Flags; return (int)sizeof(TSize<A>); }
+TSize<Inst> plain() { return 3; }
+namespace FormatStringSan {
+enum class EStatus { Ok, Bad };
+struct FResult { EStatus Status{}; int ArgPos{}; };
+template <int N> struct TAtArgPos {};
+template <EStatus Err, typename T> constexpr void AssertFormatStatus() { static_assert(Err == EStatus::Ok, "bad format"); }
+constexpr FResult Check(const char* fmt) { return FResult{fmt[0] == '%' ? EStatus::Ok : EStatus::Ok, 2}; }
+}
+#define CHECK_FORMAT(Fmt) do { namespace UCFS = ::FormatStringSan; constexpr UCFS::FResult UCFS_Result = UCFS::Check(Fmt); (UCFS::AssertFormatStatus<UCFS_Result.Status, UCFS::TAtArgPos<UCFS_Result.ArgPos>>()); } while (false);
+int formatted(int x) { CHECK_FORMAT("%d"); constexpr int unused = 5 * 5; constexpr int used = 4; return x + used; }
+int run() {
+    Inst i = {};
+    Wide w = {};
+    int m = 0;
+    long long wm = 0;
+    int r = Realloc<1>(4u, 7, i, m) + Realloc<2>(4u, 9, w, wm) * 10;
+    return r + m * 100 + (int)wm * 1000 + plain() * 10000 + formatted(3) * 100000;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

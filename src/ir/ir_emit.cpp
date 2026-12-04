@@ -213,6 +213,7 @@ struct Emit {
     u32 conditional;       // > 0: generating something that may not be evaluated, where a temporary
                            //   with a destructor cannot be made yet
     u32 initializers;     // how many constexpr variables' initializers deep what is generated is
+    u32 body;              // the function's body, a Compound (or the Body node that holds it)
     u64 fn_start;          // where in `out` the function's text begins, and where its temporaries'
     u64 slots_at;          //   slots go: a lambda's function is written before the one it is in
     u32 captured[64];      // a lambda's function: the variables it captures, whose slot holds the
@@ -3486,7 +3487,34 @@ Val call_expr(Emit* e, u32 node) {
             Val made = builtin_expr(e, node, ident_text(s, word.ident), body_expr(&e->typer, node).type, &handled);
             if (handled) return made;
         }
-        return fail(e, "a call that is not of a function by name");
+        if (p->nodes.data[named].kind == NodeKind::Name && word.kind == Tok::Identifier && p->nodes.data[named].ref != 0 &&
+            p->nodes.data[n.first].next == 0 && str_eq(ident_text(s, word.ident), str_lit("AssertFormatStatus"))) {
+            // Unreal's check of a format string against its arguments, done while compiling:
+            // "AssertFormatStatus<Result.Status, ...>()", whose arguments are what a constexpr
+            // parse of the format string gives. A program that compiles has the status Ok,
+            // and that specialization does nothing: every other one fails a static_assert.
+            // So the call is nothing, whichever it is. (The parse is not run here.)
+            const Decl& checker = p->decls.data[p->nodes.data[named].ref];
+            const Scope& around = p->scopes.data[checker.scope];
+            bool is_checker = checker.kind == DeclKind::FunctionTemplate && around.kind == ScopeKind::Namespace && around.owner != 0 &&
+                              p->decls.data[around.owner].name != 0 && p->decls.data[around.owner].name < kNameSpecial &&
+                              str_eq(ident_text(s, p->decls.data[around.owner].name), str_lit("FormatStringSan"));
+            if (is_checker) {
+                Val nothing = {};
+                nothing.type = type_builtin(s, Builtin::Void);
+                nothing.scalar = Scalar{kVoid, 0, false};
+                return nothing;
+            }
+        }
+        // What semantic analysis says stood in the way of choosing the function.
+        switch (body_call_why(&e->typer, node)) {
+            case kWhyTemplate: return fail(e, "a call of a function template whose arguments are not deduced");
+            case kWhyConversion: return fail(e, "a call decided by a conversion that is not judged");
+            case kWhyAmbiguous: return fail(e, "a call no candidate is the best for by the rules followed");
+            case kWhyNoCandidate: return fail(e, "a call nothing found can take");
+            case kWhyTooMany: return fail(e, "a call with more candidates than are looked at");
+            default: return fail(e, "a call that is not of a function by name");
+        }
     }
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;
@@ -4242,10 +4270,34 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init);
 void put_slot(Emit* e, u32 decl) { putf(e->out, "%%v%u", decl); }
 
 // A variable's declaration: its initializer is stored in its slot.
+// Whether an expression under `node` names the declaration `decl`. (What a declaration's own
+// initializer names counts: the nodes of a DeclStmt's variables are looked into.)
+bool names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
+    if (node == 0 || depth > 400) return node != 0;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name && n.ref == decl) return true;
+    if (n.kind == NodeKind::DeclStmt) {
+        for (u32 other = n.ref; other < n.extra; ++other) {
+            const Decl& d = p->decls.data[other];
+            if (d.kind == DeclKind::Var && d.init != 0 && other != decl && names_declaration(p, d.init, decl, depth + 1)) return true;
+        }
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (names_declaration(p, child, decl, depth + 1)) return true;
+    }
+    return false;
+}
+
 void declare_local(Emit* e, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    if (e->body != 0 && has_specifier(s, decl, Kw::constexpr_) && !names_declaration(p, e->body, decl, 0)) {
+        // A constexpr variable no expression of the function names: it is only read while
+        // compiling (in a template's arguments, a static_assert), its initializer has no
+        // effect, and it is not made.
+        return;
+    }
     if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) {
         fail(e, "a local variable that is static or extern");
         return;
@@ -5629,6 +5681,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 push_clean(e, Str{incoming, static_cast<u64>(incoming_len)}, s->type_lists.data[ft.b + i] & ~kQualMask);
             }
         }
+        e->body = ln.last;
         put_local_slots(e, ln.last, 0);
         // What it captures: each slot is given the address of the variable, which the closure
         // holds or holds a copy at.
@@ -5824,6 +5877,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             if (plain_layout(s, e->this_class) == nullptr) fail(e, "a destructor of a class that is not plain");
         }
         if (p->nodes.data[d.init].op != 0) fail(e, "a function-try-block");
+        e->body = block;
         put_local_slots(e, block, 0);
         if (has_this && e->why == nullptr) put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {

@@ -470,11 +470,11 @@ TEST(sema_traces_what_stops_a_layout) {
     fixture_begin(&f);
     Arena trace = {};
     REQUIRE(arena_init(&trace, {.reserve_size = megabytes(1), .name = "sema test trace"}));
-    CHECK(analyse(&f, "template <class T> struct Box { T value; decltype(1 + 2) second; };\nstruct Uses {\n    int first;\n    Box<int> boxed;\n};\n"));
+    CHECK(analyse(&f, "template <class T> struct Box { T value; decltype(not_declared(1 + 2)) second; };\nstruct Uses {\n    int first;\n    Box<int> boxed;\n};\n"));
     f.sema.options.trace = &trace;
     layouts(&f);
     Str text = Str{reinterpret_cast<const char*>(trace.base), trace.pos};
-    Str want = str_lit("decltype: struct Box<int> member second at main.cpp:1\ndecltype: struct Uses member boxed at main.cpp:4\n");
+    Str want = str_lit("substitution: struct Box<int> member second at main.cpp:1\nsubstitution: struct Uses member boxed at main.cpp:4\n");
     CHECK(str_eq(text, want));
     f.sema.options.trace = nullptr;
     arena_destroy(&trace);

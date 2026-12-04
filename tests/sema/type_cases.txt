@@ -832,7 +832,9 @@ void microsoft_suffixes() {
 }
 
 ==== static_functions_of_a_template_base
-struct GenericMath { static float Loge(float Value); static double Loge(double Value); int field; };
+struct GenericMath {
+    static float Loge(float Value); static double Loge(double Value); int field;
+};
 struct MicrosoftMath : GenericMath { static int Other(int x); };
 template <class Base> struct TSSEMath : public Base { static int More(int x); };
 struct WindowsMath : TSSEMath<MicrosoftMath> {};
@@ -842,4 +844,29 @@ struct UnrealMath : PlatformMath {
     static double Log2(double Value) { return Loge(Value) * 1.5; }
     static int Both(int x) { return More(x) + Other(x); }
     int member(int x) const { return More(x) + Other(x) + (int)Loge(1.0f); }
+    template <class T> static T Twice(T X) { return (T)Loge(X) + (T)More(1) + (T)Other(2); }
 };
+void twice() { UnrealMath::Twice(1.0); UnrealMath::Twice(2.0f); }
+
+==== friends_of_a_class_template
+template <typename T> struct TInterval {
+    T Min; T Max;
+    TInterval() : Min(), Max() {}
+    TInterval(T a, T b) : Min(a), Max(b) {}
+    friend TInterval Intersect(const TInterval& A, const TInterval& B);
+    friend bool Same(const TInterval& A, const TInterval& B);
+};
+struct FFloatInterval : TInterval<float> {
+    typedef TInterval<float> Super;
+    FFloatInterval() : Super() {}
+    FFloatInterval(const Super& Other) : Super(Other) {}
+    friend FFloatInterval Intersect(const FFloatInterval& A, const FFloatInterval& B) { return Intersect(static_cast<const Super&>(A), static_cast<const Super&>(B)); }
+};
+struct FIntInterval : TInterval<int> {
+    typedef TInterval<int> Super;
+    FIntInterval(const Super& Other) : Super(Other) {}
+    friend FIntInterval Intersect(const FIntInterval& A, const FIntInterval& B) { return Intersect(static_cast<const Super&>(A), static_cast<const Super&>(B)); }
+};
+void friends_of_instances(const TInterval<float>& f, const TInterval<int>& i, const FFloatInterval& w) {
+    Intersect(f, f); Intersect(i, i); Intersect(w, w); Same(f, f); Same(i, i);
+}

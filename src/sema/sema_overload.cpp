@@ -513,6 +513,7 @@ struct Set {
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
+    const Entity* friend_classes;  // while the arguments' classes' friends are found: those classes, as `friend_defs` has their definitions
 };
 
 // Whether `decl`, a literal operator or a template of one, is declared with `suffix`:
@@ -808,6 +809,23 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
             for (u32 i = 0; i < friend_def_count && !through_class && cls != 0; ++i) through_class = friend_defs[i] == cls;
             if (!through_class) continue;
+            if (inst == 0 && set->friend_classes != nullptr && (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization))) {
+                // A friend written in a class template is a function of each instance of
+                // the class: of each of the arguments' classes that is one, here.
+                ++set->declared;
+                u32 added[8] = {};
+                u32 added_count = 0;
+                for (u32 i = 0; i < friend_def_count; ++i) {
+                    u32 of = set->friend_classes[i].inst;
+                    if (friend_defs[i] != cls || of == 0) continue;
+                    bool have = false;
+                    for (u32 k = 0; k < added_count; ++k) have = have || added[k] == of;
+                    if (have || added_count == 8) continue;
+                    added[added_count++] = of;
+                    add_candidate(set, x, of, object, args, argc, reversed);
+                }
+                continue;
+            }
         }
         if (d.kind == DeclKind::Function) {
             // Declared before in this scope with the same type?
@@ -992,6 +1010,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     Associated assoc = {};
     for (u32 i = 0; i < argc; ++i) associate_type(s, &assoc, args[i].type, 0);
     if (assoc.unknown) set->overflow = true;
+    set->friend_classes = assoc.classes;
     u32 seen[96] = {};
     u32 seen_count = 0;
     // Unqualified lookup: of what is declared before the call, where that is known.
@@ -1026,6 +1045,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
         if (!done && seen_count < 96) seen[seen_count++] = assoc.scopes[i];
     }
     set->phase = 0;
+    set->friend_classes = nullptr;
 }
 
 // The members named `name` of the class `object` is.

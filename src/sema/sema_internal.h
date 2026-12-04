@@ -267,6 +267,13 @@ void body_begin_variable(Sema* s, Typer* t, u32 variable);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+// Lambdas. How the lambda at Node `lambda` captures the variable named `name`, by its capture
+// list: 0 not at all, 1 by copy, 2 by reference. What calling it returns, worked out with `t`
+// the typer where it is written; 0 if that is not known. Whether `decl` is a variable a
+// capture list declares, "[x = init]".
+u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
+QualType body_closure_result(Typer* t, u32 lambda);
+bool body_is_init_capture(Sema* s, u32 decl);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);

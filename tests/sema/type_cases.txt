@@ -888,3 +888,13 @@ template <int N> struct TOuter : TOuterBase<N, TOuter<N>> {
     };
 };
 void uses_inner() { TOuter<3>::Inner x; x.Get(); x.Has(); x.Self(); x.Raw(); x.Twice(); }
+
+==== lambdas_that_return_decltype_auto
+void decltype_auto_lambdas(int x) {
+    (void)([]() -> decltype(auto) { return L"wide"; }());
+    (void)([]() -> decltype(auto) { return "narrow"; }());
+    (void)([&]() -> decltype(auto) { return x + 1; }());
+    (void)([&]() -> decltype(auto) { return (x); }());
+    (void)([]() -> auto { return 40; }());
+    (void)(x ? L"a" : []() -> decltype(auto) { return L""; }());
+}

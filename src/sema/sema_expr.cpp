@@ -2041,9 +2041,12 @@ bool same_result(Sema* s, const Expr& a, const Expr& b) {
 // turned into a bool. A postfix "++" has a second operand, the int the language gives it.
 // What operator_expr decided for the operator expression being typed: the function it calls,
 // or why that is not known. Kept in Sema::callees, as a call's is.
-void note_operator(Typer* t, u32 fn, u32 inst, u8 why) {
+u64 reversed_key(u64 op_key) { return hash_u64(op_key ^ 0x9E3779B97F4A7C15ull); }
+
+void note_operator(Typer* t, u32 fn, u32 inst, u8 why, bool reversed = false) {
     if (t->op_key == 0) return;
     t->s->callees.put(t->op_key, fn != 0 ? (u64{inst} << 32) | fn : (u64{0xFFFFFFFFu} << 32) | why);
+    if (fn != 0 && reversed) t->s->callees.put(reversed_key(t->op_key), 1);  // (kept beside it, under a key of its own)
 }
 
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
@@ -2091,7 +2094,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         }
         if (other.kind == Overload::Chosen) judge_chosen(t, other.decl);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
-        if (other.kind == Overload::Chosen) note_operator(t, other.decl, other.inst, kWhyNone);
+        if (other.kind == Overload::Chosen) note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
         if (other.kind == Overload::AllReturn) note_operator(t, 0, 0, kWhyAmbiguous);
         if (other.kind != Overload::None) return prvalue(type_builtin(s, Builtin::Bool));
     }
@@ -2107,7 +2110,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             // built-in operator would need one for a class operand.
             if (possible == 0 || r.worst == 1 || (any_class && r.worst < 3)) {
                 want_body(s, r.decl, r.inst);
-                note_operator(t, r.decl, r.inst, kWhyNone);
+                note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
                 return r.value;
             }
             note_operator(t, 0, 0, kWhyConversion);  // the function or the built-in operator: not decided
@@ -3879,6 +3882,11 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {
     *decl = static_cast<u32>(*chosen);
     *inst = static_cast<u32>(*chosen >> 32);
     return true;
+}
+
+bool body_operator_reversed(Typer* t, u32 node) {
+    if (type_expr(t, node, 0).type == 0) return false;
+    return t->s->callees.find(reversed_key(node_key(t, node))) != nullptr;
 }
 
 Str sema_dump_expression_types(Sema* s, Arena* arena) {

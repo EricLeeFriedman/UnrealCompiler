@@ -1385,6 +1385,24 @@ base goes by the name. (Taken for no initializer at all, the base was made with 
 arguments, which no constructor of it takes: Unreal's sparse array iterators.) An object
 whose constructor is not chosen says why, as a call does.
 
+Smaller forms, each generated as the others of its kind:
+
+- "a != b" where only an operator== takes the operands is "!(a == b)", and an operator==
+  chosen with its operands the other way round ("x == a" by a's operator==(x)) is called
+  that way round. Semantic analysis says which (`OverloadResult::reversed`,
+  `body_operator_reversed`).
+- A static member of a class template that is a constant whose value is known where it is
+  named is that value (`TBitArray`'s `NumBitsPerDWORD`).
+- "(T&)x" where T is not a base of x's class is the same bytes taken for a T, as
+  reinterpret_cast is; where T is derived from it, the object x is the base's part of.
+- A constructor that hands over to another by the class's template name and arguments,
+  ": TVector2<T>(a, b)".
+- "delete p" where p's class has a virtual destructor calls the function in the destructor
+  slot of the object's table, which ends the object as its own class and frees it.
+- An object made from a value of a class derived from its own is a copy of that value's
+  base part (`value_into`): "Base b = Derived(x);", and a Derived given where a Base is
+  taken by value.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1553,14 +1571,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 54 |
-| Functions generated in them, all computing what clang's do | 706 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 679 |
+| Cases | 57 |
+| Functions generated in them, all computing what clang's do | 755 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 728 |
 
-On the 72 quick-benchmark compiles, 170,477 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 171,157 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 162,757 are generated: 95%. LLVM accepts all 72 modules
+each compile that uses them). 164,648 are generated: 96%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

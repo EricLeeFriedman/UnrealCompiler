@@ -1194,6 +1194,7 @@ OverloadResult choose(Set* set) {
             out.decl = c.decl;
             out.inst = c.inst;
             out.implicit = c.implicit;
+            out.reversed = c.reversed;
             if (out.value.type == 0) out.kind = Overload::Unknown;
             return out;
         }

@@ -554,7 +554,11 @@ expressions without one says how much is left. What it does:
   A member template called with arguments written, `x.Get<T>(a)`, takes them first, as a
   function template called by its name does. A class's `using Base::f;` makes the base's
   functions of that name candidates beside the class's own (`std::atomic`'s `load` and `store`
-  are declared so); the first base that has the name is taken for the one written.
+  are declared so); the first base that has the name is taken for the one written. That holds
+  for a call on an object, `Ar.IsLoading()`, and for one by the name alone in a member
+  function (`FArchive` takes most of its interface from a private base this way). A
+  `using Base::m;` of something that is not a function is the base's member itself
+  (`through_using`).
   A call by an unqualified name finds only the functions declared before it, as the language
   has it. In a template's instance, the arguments' namespaces are then looked in whole, since
   the instance is made after the template is written: `later(t)` in a template finds a
@@ -797,10 +801,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 254,141 | 89.5% |
-| The same by names | 17,083 | 6.0% |
+| The same type and value category, spelled the same | 254,262 | 89.6% |
+| The same by names | 17,084 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,589 | 4.4% |
+| Not typed by us | 12,467 | 4.4% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -868,9 +872,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,384 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 80,233 | 95.1% |
+| The same function, by its parameters' types | 80,543 | 95.5% |
 | Different | 0 | |
-| Not resolved by us | 4,151 | 4.9% |
+| Not resolved by us | 3,841 | 4.6% |
 
 An overloaded operator is a call too, and is checked the same way: `sema_dump --types` writes
 `$(a;b)` after the word of an operator expression that calls an operator function (its
@@ -1271,8 +1275,17 @@ those the vector headers are written with: `__builtin_ia32_shufps` and `shufpd` 
 bits) are a `shufflevector` whose places are worked out from the immediate,
 `__builtin_shufflevector` one whose places are its arguments (-1 is any element), the square
 roots are `llvm.sqrt`, and the comparisons (`cmpltps` and the rest) are an `fcmp` widened to
-elements of all ones or zero. Rounding, `__builtin_convertvector` and the stores that go
-around the cache are not generated yet.
+elements of all ones or zero. `pshufd` and the blends are shuffles too. `sqrtss` and `sqrtsd`
+take the root of the first element and put it back. `__builtin_convertvector` is the cast
+LLVM has for the two element types (`sitofp`, `fptosi`, `fpext`, `sext`, ...), the
+`__builtin_elementwise_` minimum, maximum and absolute value are `llvm.smin`, `llvm.umax`,
+`llvm.minnum`, `llvm.abs` and their kind, and `__builtin_nontemporal_store` is a store
+without the hint. The rest are the instruction's own intrinsic in LLVM, called with the
+arguments as they are (the table `directs`): rounding, the minimum and maximum, reciprocal
+and its square root, the sign masks, the conversions to integers that round as the processor
+is set to or cut, the shifts by an immediate, `pshufb`, `insertps` and the packs. Those
+instructions need the processor features the compile is for: the engine's compiles pass
+`-msse4.2`, and so do the tools that give the modules to clang.
 
 An operator the program overloads is a call of the function semantic analysis chose for it
 (`operator_call`): the operands are the arguments, and for a member the first is the object it
@@ -1306,16 +1319,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 23 |
-| Functions generated in them, all computing what clang's do | 294 |
-| Signatures the same as in clang's IR | 294 |
+| Cases | 25 |
+| Functions generated in them, all computing what clang's do | 334 |
+| Signatures the same as in clang's IR | 334 |
 
-On the 72 quick-benchmark compiles, 128,295 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 129,356 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 97,415 are generated: 76%. LLVM accepts all 72 modules
-(`clang -c` on each). What stops the rest, most often first: a call or an operator semantic
+each compile that uses them). 103,153 are generated: 80%. LLVM accepts all 72 modules
+(`clang -msse4.2 -c` on each). What stops the rest, most often first: a call or an operator semantic
 analysis did not resolve, a constant it could not
 evaluate, a call through something that is not a function's name. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 6.4 s after parsing.
+that was generated. Writing all 72 modules takes 6.6 s after parsing.

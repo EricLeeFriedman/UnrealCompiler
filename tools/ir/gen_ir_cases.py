@@ -91,7 +91,7 @@ def signatures(text):
 
 
 def clang_signatures(clang, folder):
-    command = [clang, "--target=x86_64-pc-windows-msvc", "-std=c++20", "-w", "-O0", "-S", "-emit-llvm", "-o", "theirs.ll", "main.cpp"]
+    command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", "-O0", "-S", "-emit-llvm", "-o", "theirs.ll", "main.cpp"]
     built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
     if built.returncode != 0:
         sys.exit(f"clang could not write its IR:\n{built.stderr}")
@@ -99,7 +99,7 @@ def clang_signatures(clang, folder):
 
 
 def build_and_run(clang, folder, source, exe, optimize):
-    command = [clang, "--target=x86_64-pc-windows-msvc", "-std=c++20", "-w", "-O2" if optimize else "-O0", source, "driver.cpp", "-o", exe]
+    command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", "-O2" if optimize else "-O0", source, "driver.cpp", "-o", exe]
     built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
     if built.returncode != 0:
         return None, built.stderr

@@ -1163,6 +1163,32 @@ OverloadResult choose(Set* set) {
 
 }  // namespace
 
+// "using Base::x;" in a class, where x is not a function: *decl and *inst become the base's
+// member itself. Functions are left to overload resolution, which follows the declaration
+// (add_scope_candidates). Unchanged if the bases do not have the name.
+void through_using(Sema* s, u32* decl, u32* inst) {
+    const Parser* p = s->p;
+    for (u32 steps = 0; steps < 8; ++steps) {
+        const Decl& d = p->decls.data[*decl];
+        if (d.kind != DeclKind::UsingDecl || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner == 0) return;
+        const BaseSpec* bases = nullptr;
+        u32 count = 0;
+        Why why = Why::None;
+        if (!class_bases(s, p->scopes.data[d.scope].owner, *inst, &bases, &count, &why)) return;
+        u32 found = 0;
+        u32 found_inst = 0;
+        Found in_base = Found::No;
+        for (u32 i = 0; i < count && in_base == Found::No; ++i) {
+            in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &found, &found_inst, &why, 0);
+        }
+        if (in_base != Found::Yes) return;
+        DeclKind kind = p->decls.data[found].kind;
+        if (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate) return;
+        *decl = found;
+        *inst = found_inst;
+    }
+}
+
 const char* overload_why_name(u8 why) {
     switch (why) {
         case kWhyArgument: return "argument";

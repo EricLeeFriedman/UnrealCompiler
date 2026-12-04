@@ -1482,6 +1482,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         Str self = this_pointer(e);
         return field_of(e, self, e->this_class, decl, typed.type, typed.bit_width);
     }
+    if (d.kind == DeclKind::UsingDecl) {
+        // "using Base::m;" in the class: the base's member.
+        u32 named = decl;
+        u32 named_inst = class_instance(s, e->inst);
+        through_using(s, &named, &named_inst);
+        if (named != decl && p->decls.data[named].kind == DeclKind::Field) return declared_expr(e, node, named);
+    }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return fail(e, "a name that is not a variable");
     QualType declared = declared_type(e, decl);
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a variable with no type");
@@ -2375,6 +2382,167 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(v.text), reg_type(mask), S(wide), ty);
         return v;
     }
+    bool ia32 = name.len > 15 && std::memcmp(name.data, "__builtin_ia32_", 15) == 0;
+    Str rest = ia32 ? Str{name.data + 15, name.len - 15} : Str{};
+    if (ia32 && (str_eq(rest, str_lit("sqrtss")) || str_eq(rest, str_lit("sqrtsd"))) && argc == 1 && sc.lane_float) {
+        // The root of the first element; the others as they were.
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        const char* lane = sc.bits == 32 ? "float" : "double";
+        const char* suffix = sc.bits == 32 ? "f32" : "f64";
+        use_intrinsic(e, sc.bits == 32 ? "float @llvm.sqrt.f32(float)" : "double @llvm.sqrt.f64(double)");
+        ensure_block(e);
+        Str first = temp_name(e);
+        Str root = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = extractelement %s %.*s, i64 0\n", S(first), ty, S(a.text));
+        putf(e->out, "  %.*s = call %s @llvm.sqrt.%s(%s %.*s)\n", S(root), lane, suffix, lane, S(first));
+        putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i64 0\n", S(v.text), ty, S(a.text), lane, S(root));
+        return v;
+    }
+    bool pshufd = ia32 && str_eq(rest, str_lit("pshufd"));
+    bool blend = ia32 && (str_eq(rest, str_lit("blendps")) || str_eq(rest, str_lit("blendpd")));
+    if ((pshufd && argc == 2) || (blend && argc == 3)) {
+        Val a = rvalue(e, args[0]);
+        Val b = blend ? rvalue(e, args[1]) : a;
+        u64 imm = 0;
+        if (e->why != nullptr) return Val{};
+        if (!immediate(args[argc - 1], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
+        u32 lanes = sc.lanes;
+        if (a.scalar.kind != kVector || b.scalar.kind != kVector || a.scalar.lanes != lanes || b.scalar.lanes != lanes || lanes > 8 || (pshufd && lanes != 4)) {
+            return fail(e, "a shuffle of these");
+        }
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = shufflevector %s %.*s, %s %.*s, <%u x i32> <", S(v.text), ty, S(a.text), ty, S(b.text), static_cast<unsigned>(lanes));
+        for (u32 i = 0; i < lanes; ++i) {
+            // pshufd: two bits for each place. A blend: one bit, set for the second vector's.
+            u32 place = pshufd ? static_cast<u32>((imm >> (2 * i)) & 3) : ((imm >> i) & 1) != 0 ? lanes + i : i;
+            putf(e->out, "%si32 %u", i != 0 ? ", " : "", static_cast<unsigned>(place));
+        }
+        put(e->out, str_lit(">\n"));
+        return v;
+    }
+    bool smaller = str_eq(name, str_lit("__builtin_elementwise_min"));
+    bool larger = str_eq(name, str_lit("__builtin_elementwise_max"));
+    bool absolute = str_eq(name, str_lit("__builtin_elementwise_abs"));
+    if (((smaller || larger) && argc == 2) || (absolute && argc == 1)) {
+        Val a = rvalue(e, args[0]);
+        Val b = absolute ? Val{} : rvalue(e, args[1]);
+        if (e->why != nullptr) return Val{};
+        const char* op = absolute ? (sc.lane_float ? "fabs" : "abs")
+                                  : sc.lane_float ? (smaller ? "minnum" : "maxnum")
+                                                  : sc.is_signed ? (smaller ? "smin" : "smax") : (smaller ? "umin" : "umax");
+        char suffix[24] = {};
+        std::snprintf(suffix, sizeof(suffix), "v%u%c%u", static_cast<unsigned>(sc.lanes), sc.lane_float ? 'f' : 'i', static_cast<unsigned>(sc.bits));
+        const char* more = absolute ? (sc.lane_float ? "" : ", i1") : ", ";
+        char* declaration = static_cast<char*>(arena_push(e->scratch, 128, 1));
+        std::snprintf(declaration, 128, "%s @llvm.%s.%s(%s%s%s)", ty, op, suffix, ty, more, absolute ? "" : ty);
+        use_intrinsic(e, declaration);
+        ensure_block(e);
+        v.text = temp_name(e);
+        if (absolute) {
+            putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s%s)\n", S(v.text), ty, op, suffix, ty, S(a.text), sc.lane_float ? "" : ", i1 false");
+        } else {
+            putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, %s %.*s)\n", S(v.text), ty, op, suffix, ty, S(a.text), ty, S(b.text));
+        }
+        return v;
+    }
+    if (str_eq(name, str_lit("__builtin_convertvector")) && argc == 2) {
+        // Element by element, as a cast between the elements' types would be.
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        Scalar from = a.scalar;
+        if (from.kind != kVector || sc.kind != kVector || from.lanes != sc.lanes) return fail(e, "a conversion of vectors of different lengths");
+        const char* op = nullptr;
+        if (from.lane_float && sc.lane_float) {
+            op = from.bits < sc.bits ? "fpext" : from.bits > sc.bits ? "fptrunc" : nullptr;
+        } else if (from.lane_float) {
+            op = sc.is_signed ? "fptosi" : "fptoui";
+        } else if (sc.lane_float) {
+            op = from.is_signed ? "sitofp" : "uitofp";
+        } else {
+            op = from.bits < sc.bits ? (from.is_signed ? "sext" : "zext") : from.bits > sc.bits ? "trunc" : nullptr;
+        }
+        if (op == nullptr) return a;
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = %s %s %.*s to %s\n", S(v.text), op, reg_type(from), S(a.text), ty);
+        return v;
+    }
+    if (str_eq(name, str_lit("__builtin_nontemporal_store")) && argc == 2) {
+        // A store that goes around the cache: the hint is left out.
+        Val a = rvalue(e, args[0]);
+        Val to = rvalue(e, args[1]);
+        if (e->why != nullptr) return Val{};
+        if (a.scalar.kind != kVector || to.scalar.kind != kPointer) return fail(e, "a store of this");
+        ensure_block(e);
+        putf(e->out, "  store %s %.*s, ptr %.*s, align 1\n", reg_type(a.scalar), S(a.text), S(to.text));
+        return v;
+    }
+    // The rest are LLVM's intrinsics for the instruction, called with the arguments as they
+    // are; an immediate is an integer of the size the instruction takes.
+    struct Direct {
+        const char* name;
+        const char* intrinsic;
+        u8 immediate_bits;  // of the last argument, if it is an immediate
+    };
+    static const Direct directs[] = {
+        {"roundps", "x86.sse41.round.ps", 32},        {"roundpd", "x86.sse41.round.pd", 32},
+        {"roundps256", "x86.avx.round.ps.256", 32},   {"roundpd256", "x86.avx.round.pd.256", 32},
+        {"minps", "x86.sse.min.ps", 0},               {"maxps", "x86.sse.max.ps", 0},
+        {"minpd", "x86.sse2.min.pd", 0},              {"maxpd", "x86.sse2.max.pd", 0},
+        {"minss", "x86.sse.min.ss", 0},               {"maxss", "x86.sse.max.ss", 0},
+        {"minsd", "x86.sse2.min.sd", 0},              {"maxsd", "x86.sse2.max.sd", 0},
+        {"rsqrtps", "x86.sse.rsqrt.ps", 0},           {"rcpps", "x86.sse.rcp.ps", 0},
+        {"rsqrtss", "x86.sse.rsqrt.ss", 0},           {"rcpss", "x86.sse.rcp.ss", 0},
+        {"movmskps", "x86.sse.movmsk.ps", 0},         {"movmskpd", "x86.sse2.movmsk.pd", 0},
+        {"pmovmskb128", "x86.sse2.pmovmskb.128", 0},
+        {"cvtss2si", "x86.sse.cvtss2si", 0},          {"cvttss2si", "x86.sse.cvttss2si", 0},
+        {"cvtss2si64", "x86.sse.cvtss2si64", 0},      {"cvttss2si64", "x86.sse.cvttss2si64", 0},
+        {"cvtsd2si", "x86.sse2.cvtsd2si", 0},         {"cvttsd2si", "x86.sse2.cvttsd2si", 0},
+        {"cvtsd2si64", "x86.sse2.cvtsd2si64", 0},     {"cvttsd2si64", "x86.sse2.cvttsd2si64", 0},
+        {"cvtps2dq", "x86.sse2.cvtps2dq", 0},         {"cvttps2dq", "x86.sse2.cvttps2dq", 0},
+        {"cvtpd2dq", "x86.sse2.cvtpd2dq", 0},         {"cvttpd2dq", "x86.sse2.cvttpd2dq", 0},
+        {"cvtpd2ps", "x86.sse2.cvtpd2ps", 0},
+        {"pslldi128", "x86.sse2.pslli.d", 32},        {"psrldi128", "x86.sse2.psrli.d", 32},
+        {"psradi128", "x86.sse2.psrai.d", 32},        {"psllwi128", "x86.sse2.pslli.w", 32},
+        {"psrlwi128", "x86.sse2.psrli.w", 32},        {"psrawi128", "x86.sse2.psrai.w", 32},
+        {"psllqi128", "x86.sse2.pslli.q", 32},        {"psrlqi128", "x86.sse2.psrli.q", 32},
+        {"pshufb128", "x86.ssse3.pshuf.b.128", 0},    {"insertps128", "x86.sse41.insertps", 8},
+        {"packsswb128", "x86.sse2.packsswb.128", 0},  {"packuswb128", "x86.sse2.packuswb.128", 0},
+        {"packssdw128", "x86.sse2.packssdw.128", 0},  {"packusdw128", "x86.sse41.packusdw", 0},
+    };
+    for (const Direct& d : directs) {
+        if (!ia32 || !str_eq(rest, str_from_cstr(d.name))) continue;
+        if (argc == 0 || argc > 3) break;
+        Str texts[3] = {};
+        const char* types[3] = {};
+        for (u32 i = 0; i < argc; ++i) {
+            Val arg = rvalue(e, args[i]);
+            if (e->why != nullptr) return Val{};
+            if (i + 1 == argc && d.immediate_bits != 0) {
+                Scalar wide = {kInt, d.immediate_bits, true};
+                texts[i] = to_scalar(e, arg, wide, false);
+                types[i] = d.immediate_bits == 8 ? "i8" : "i32";
+            } else {
+                if (arg.scalar.kind != kVector) return fail(e, "an argument of this type to one of the compiler's own functions");
+                texts[i] = arg.text;
+                types[i] = reg_type(arg.scalar);
+            }
+            if (e->why != nullptr) return Val{};
+        }
+        char* declaration = static_cast<char*>(arena_push(e->scratch, 192, 1));
+        std::snprintf(declaration, 192, "%s @llvm.%s(%s%s%s%s%s)", ty, d.intrinsic, types[0], argc > 1 ? ", " : "", argc > 1 ? types[1] : "", argc > 2 ? ", " : "",
+                      argc > 2 ? types[2] : "");
+        use_intrinsic(e, declaration);
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call %s @llvm.%s(", S(v.text), ty, d.intrinsic);
+        for (u32 i = 0; i < argc; ++i) putf(e->out, "%s%s %.*s", i != 0 ? ", " : "", types[i], S(texts[i]));
+        put(e->out, str_lit(")\n"));
+        return v;
+    }
     *handled = false;
     return Val{};
 }
@@ -2422,7 +2590,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         return v;
     }
-    if (v.scalar.kind == kVector) {
+    if (v.scalar.kind == kVector || (argc != 0 && scalar_of(s, body_expr(&e->typer, args[0]).type).kind == kVector)) {
         bool vector_handled = false;
         Val made = vector_builtin(e, name, type, args, argc, n.first, &vector_handled);
         if (vector_handled) return made;

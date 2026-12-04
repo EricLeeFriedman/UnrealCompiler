@@ -11,7 +11,8 @@
 // initializer of their own, in them or in what they hold) as locals, their fields read and
 // written at the offsets the record layout gives, copied whole by assignment; member
 // functions of classes that are not templates, with "this", and calls of them that are not
-// virtual. An object is so many bytes to LLVM: its fields are addressed by offset.
+// virtual. An object is so many bytes to LLVM: its fields are addressed by offset. An operator
+// the program overloads is a call of the function semantic analysis chose for it.
 //
 // Objects are passed and returned as the Windows x64 convention has it (`param_passing`,
 // `result_passing`): one of 1, 2, 4 or 8 bytes as an integer of that size, any other by the
@@ -634,6 +635,7 @@ Val expr(Emit* e, u32 node);
 Val rvalue(Emit* e, u32 node);
 Val constant_expr(Emit* e, u32 node, QualType type);
 void object_into(Emit* e, u32 node, Str to, QualType type);
+Val operator_call(Emit* e, u32 node);
 
 // The value of "this".
 Str this_pointer(Emit* e) {
@@ -1147,7 +1149,7 @@ Val binary_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "an operator with no type");
-    if (is_overloaded(e, node)) return fail(e, "an overloaded operator");
+    if (is_overloaded(e, node)) return operator_call(e, node);
     Tok op = tok_at(s, n.tok).kind;
     if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical(e, n, op == Tok::AmpAmp, typed.type);
     Val a = rvalue(e, n.first);
@@ -1191,7 +1193,7 @@ Val assign_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
     if (body_expr(&e->typer, node).type == 0) return fail(e, "an assignment with no type");
-    if (is_overloaded(e, node)) return fail(e, "an overloaded assignment");
+    if (is_overloaded(e, node)) return operator_call(e, node);
     Tok op = tok_at(s, n.tok).kind;
     {
         // An object of a plain class is copied whole.
@@ -1266,7 +1268,7 @@ Val unary_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "an operator with no type");
-    if (is_overloaded(e, node)) return fail(e, "an overloaded operator");
+    if (is_overloaded(e, node)) return operator_call(e, node);
     Tok op = tok_at(s, n.tok).kind;
     Val v = {};
     v.type = typed.type;
@@ -1389,16 +1391,17 @@ bool put_signature_type(Emit* e, QualType type, bool is_result) {
     return true;
 }
 
-Val call_expr(Emit* e, u32 node) {
+// A call of function `callee` for the expression at `node`, which is a Call or an overloaded
+// operator. `object_node` is the expression a member function is called on ("a" of "a.f()" or
+// "a + b", the pointer of "p->f()" with `arrow`), 0 for "this"; `arg_nodes` the arguments;
+// `extra_zero` adds the int that tells "x++" from "++x".
+Val emit_call(Emit* e, u32 node, u32 callee, u32 object_node, bool arrow, const u32* arg_nodes, u32 arg_count, bool extra_zero) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    const Node& n = p->nodes.data[node];
+    Str into = e->into;
+    e->into = Str{};
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a call with no type");
-    u32 callee = 0;
-    u32 callee_inst = 0;
-    if (!body_callee(&e->typer, node, &callee, &callee_inst)) return fail(e, "a call that is not of a function by name");
-    if (callee_inst != 0) return fail(e, "a call of a function in a template's instance");
     const Decl& d = p->decls.data[callee];
     if (d.kind != DeclKind::Function) return fail(e, "a call of something that is not a function");
     // A member function that is not static is given the object's address first.
@@ -1412,13 +1415,9 @@ Val call_expr(Emit* e, u32 node) {
         if (!is_static) {
             bool unknown = false;
             if ((function_facts(s, declared, 0, &unknown) & kFactVirtual) || unknown) return fail(e, "a call of a virtual function");
-            u32 called = n.first;
-            while (p->nodes.data[called].kind == NodeKind::Paren && p->nodes.data[called].first != 0) called = p->nodes.data[called].first;
-            const Node& cn = p->nodes.data[called];
             QualType cls = 0;
-            if (cn.kind == NodeKind::Member) {
-                bool arrow = cn.op == static_cast<u16>(Tok::Arrow);
-                Val target = arrow ? rvalue(e, cn.first) : expr(e, cn.first);
+            if (object_node != 0) {
+                Val target = arrow ? rvalue(e, object_node) : expr(e, object_node);
                 if (e->why != nullptr) return Val{};
                 cls = target.type;
                 if (arrow) {
@@ -1429,11 +1428,9 @@ Val call_expr(Emit* e, u32 node) {
                     return fail(e, "a member function called on a temporary");
                 }
                 object = target.text;
-            } else if (cn.kind == NodeKind::Name) {
+            } else {
                 object = this_pointer(e);
                 cls = e->this_class;
-            } else {
-                return fail(e, "a call of a member function through this");
             }
             if (e->why != nullptr) return Val{};
             // The function may be a base's: "this" is then that part of the object.
@@ -1455,15 +1452,14 @@ Val call_expr(Emit* e, u32 node) {
     if (ft.kind != TypeKind::Function) return fail(e, "a call of something that is not a function");
     Str name = mangled(e, callee);
     if (name.len == 0) return fail(e, "a call of a function with no mangled name yet");
-    Str into = e->into;
-    e->into = Str{};
     Passing result = result_passing(s, ft.a, has_object);
     if (result.how == kPassBad) return fail(e, "a call of a function that returns this type");
     // The arguments, each as its parameter's type.
     Val args[kMaxCallArgs] = {};
     Passing passed[kMaxCallArgs] = {};
     u32 argc = 0;
-    for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
+    for (u32 at = 0; at < arg_count; ++at) {
+        u32 arg = arg_nodes[at];
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
         if (argc < ft.c) {
             QualType param = s->type_lists.data[ft.b + argc];
@@ -1516,6 +1512,12 @@ Val call_expr(Emit* e, u32 node) {
             args[argc] = v;
         }
         if (e->why != nullptr) return Val{};
+        ++argc;
+    }
+    if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
+        args[argc].text = str_lit("0");
+        args[argc].scalar = Scalar{kInt, 32, true};
+        passed[argc] = param_passing(s, s->type_lists.data[ft.b + argc]);
         ++argc;
     }
     if (argc < ft.c) return fail(e, "a call that leaves arguments to their defaults");
@@ -1593,6 +1595,69 @@ Val call_expr(Emit* e, u32 node) {
         v.scalar = Scalar{};
     }
     return v;
+}
+
+// "f(a, b)", "a.f(b)", "p->f(b)", and "a(b)" where a is an object with operator().
+Val call_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    Str into = e->into;
+    e->into = Str{};
+    if (body_expr(&e->typer, node).type == 0) return fail(e, "a call with no type");
+    u32 callee = 0;
+    u32 callee_inst = 0;
+    if (!body_callee(&e->typer, node, &callee, &callee_inst)) return fail(e, "a call that is not of a function by name");
+    if (callee_inst != 0) return fail(e, "a call of a function in a template's instance");
+    u32 args[kMaxCallArgs] = {};
+    u32 argc = 0;
+    for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
+        args[argc++] = arg;
+    }
+    u32 called = n.first;
+    while (p->nodes.data[called].kind == NodeKind::Paren && p->nodes.data[called].first != 0) called = p->nodes.data[called].first;
+    const Node& cn = p->nodes.data[called];
+    u32 object = 0;
+    bool arrow = false;
+    if (p->decls.data[callee].name == kNameOperatorCall) {
+        object = called;  // the object that is called
+    } else if (cn.kind == NodeKind::Member) {
+        object = cn.first;
+        arrow = cn.op == static_cast<u16>(Tok::Arrow);
+    } else if (cn.kind != NodeKind::Name) {
+        return fail(e, "a call through an expression");
+    }
+    e->into = into;
+    return emit_call(e, node, callee, object, arrow, args, argc, false);
+}
+
+// An operator the program overloads, at `node`: a call of its function with the operands. A
+// member's first operand is the object it is called on.
+Val operator_call(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    Str into = e->into;
+    e->into = Str{};
+    u32 callee = 0;
+    u32 callee_inst = 0;
+    if (!body_callee(&e->typer, node, &callee, &callee_inst)) return fail(e, "an operator with no function");
+    if (callee_inst != 0) return fail(e, "an operator function in a template's instance");
+    const Decl& d = p->decls.data[callee];
+    // The function must be the operator written: "a != b" may have been decided by an
+    // operator==, with its result turned around, and that is not generated yet.
+    u32 written = n.kind == NodeKind::Subscript ? u32{kNameOperatorSubscript} : kNameOperatorTok + static_cast<u32>(tok_at(s, n.tok).kind);
+    if (d.kind != DeclKind::Function || d.name != written) return fail(e, "an operator decided by another operator's function");
+    u32 operands[2] = {n.first, n.first != n.last ? n.last : 0};
+    bool one = n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix;
+    if (one) operands[1] = 0;
+    if (operands[0] == 0 || (!one && operands[1] == 0)) return fail(e, "an operator without its operands");
+    bool is_member = p->scopes.data[d.scope].kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, 0), Kw::static_);
+    bool postfix = n.kind == NodeKind::Postfix;
+    e->into = into;
+    if (is_member) return emit_call(e, node, callee, operands[0], false, operands + 1, one ? 0 : 1, postfix);
+    return emit_call(e, node, callee, 0, false, operands, one ? 1 : 2, postfix);
 }
 
 // The elements of an array from a list of initializers: zeros, then each initializer in its
@@ -1740,7 +1805,9 @@ void object_into(Emit* e, u32 node, Str to, QualType type) {
         fail(e, "an object made from something that is not one of its class");
         return;
     }
-    if (n.kind == NodeKind::Call && typed.category == kPrvalue) {
+    bool calls = n.kind == NodeKind::Call || ((n.kind == NodeKind::Binary || n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) &&
+                                             is_overloaded(e, node));
+    if (calls && typed.category == kPrvalue) {
         e->into = to;
         Val made = expr(e, node);
         e->into = Str{};
@@ -1774,7 +1841,7 @@ Val subscript_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a subscript with no type");
-    if (is_overloaded(e, node)) return fail(e, "an overloaded subscript");
+    if (is_overloaded(e, node)) return operator_call(e, node);
     Val a = rvalue(e, n.first);
     Val b = rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
@@ -1839,7 +1906,7 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Unary: return unary_expr(e, node);
         case NodeKind::Postfix: {
             if (body_expr(&e->typer, node).type == 0) return fail(e, "an operator with no type");
-            if (is_overloaded(e, node)) return fail(e, "an overloaded operator");
+            if (is_overloaded(e, node)) return operator_call(e, node);
             Val old = {};
             increment(e, n.first, tok_at(s, n.tok).kind == Tok::PlusPlus, &old);
             return old;
@@ -1848,7 +1915,7 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Assign: return assign_expr(e, node);
         case NodeKind::Conditional: return conditional_expr(e, node);
         case NodeKind::Comma: {
-            if (is_overloaded(e, node)) return fail(e, "an overloaded comma");
+            if (is_overloaded(e, node)) return operator_call(e, node);
             expr(e, n.first);
             return expr(e, n.last);
         }
@@ -2737,6 +2804,14 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         }
         if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) continue;
         if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden | kDeclLambda)) || decl_is_dependent(s, decl)) continue;
+        // A friend defined inside a class template is made anew by each of its specializations.
+        bool in_template = false;
+        for (u32 up = d.parent; up != 0 && !in_template; up = p->decls.data[up].parent) {
+            DeclKind kind = p->decls.data[up].kind;
+            in_template = (p->decls.data[up].flags & (kDeclTemplated | kDeclSpecialization)) != 0 || kind == DeclKind::ClassTemplate ||
+                          kind == DeclKind::FunctionTemplate;
+        }
+        if (in_template) continue;
         // One that other object files cannot call waits until something here calls it.
         bool comdat = false;
         if (linkage_of(s, decl, true, &comdat)[0] != 'd') continue;

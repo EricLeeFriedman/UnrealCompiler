@@ -18,7 +18,7 @@ its own, against clang, on the files the benchmark compiles.
 | Semantic analysis: the bodies of template instances | done for the functions calls and operators resolve to | clang's dump of the bodies it instantiated |
 | Semantic analysis: constructors | done for the variables a function declares and the objects `T(a)` and `new T(a)` make | the constructor clang's dump names for each |
 | Semantic analysis: conversions, destructors, closure types, constexpr | next | the same dump, the specializations still missing, mangled names, diagnostics |
-| IR, then LLVM | not started | runtime behaviour, object files |
+| Code generation: LLVM IR | begun: functions of numbers and pointers | running each module against clang's own compile of the same source |
 
 The target dialect is the one Unreal's clang-cl command lines select: C++20 with Microsoft
 extensions and compatibility (`/std:c++20`, `-fms-compatibility-version=19.50`).
@@ -1088,3 +1088,65 @@ deduction, closure types for lambdas, then constexpr evaluation proper and requi
 The checks stay the same: the 14,981 expressions without a type and the 2.6 million specializations clang instantiates from
 function bodies are what it will be measured on, and the records still not laid out say which
 piece each needs. After them, mangled names, diagnostics and finally the object file.
+
+## Code generation (`src/ir`)
+
+`ir_emit_module` writes a translation unit's LLVM module as text: what clang's own front end
+would hand LLVM for the same source, so the compile server can give LLVM the module and skip
+clang's front end. (An IR of our own between the tree and LLVM, for an optimizer of our own,
+is a later step; nothing here needs it yet.)
+
+The module is written as clang writes one at `-O0`: every parameter and local has a stack
+slot (`alloca`, all at the function's start) that is loaded and stored, and LLVM's passes
+make registers of them. Names are the Microsoft mangled names, so a function generated here
+links against one clang compiled. A bool is one bit as a value and a byte in memory.
+
+Each expression is generated from its node and the type semantic analysis gave it
+(`body_expr`), and each call from the function overload resolution chose (`body_callee`). The
+conversions the language applies without their being written have no nodes in our tree, so
+they are worked out from the two types: the usual arithmetic conversions between the
+operands of an operator, an argument to its parameter's type, a returned value to the
+function's, a condition to bool, an array to a pointer to its first element.
+
+It is built up one kind of function at a time, and nothing is guessed: a function that uses
+something not generated yet is left out whole, with a line in the module that says what
+stopped it (`; not generated: <name>: a string literal`).
+
+**Generated so far.** Functions of namespaces that are not templates, with parameters, locals
+and results of integer, bool, enum, floating, pointer and reference type, and local arrays of
+those. The arithmetic, bitwise, shift, comparison, logical, assignment, increment,
+conditional, comma, cast, subscript, indirection and address operators on them, pointer
+arithmetic included. Calls of such functions by name, recursion and functions that take any
+number of arguments included. `if`, `while`, `do`, `for`, `return`, `break`, `continue`.
+Variables of namespaces with those types whose initializer is a constant. A function other
+object files can call is always generated; one they cannot (`static` or `inline`) only when
+something generated calls it, as clang does, which is what keeps the thousands of inline
+functions in the compiler's own headers out of every module.
+
+**Not yet.** Classes (members, member functions, constructors, temporaries), templates'
+instances, overloaded operators, string literals, `switch`, range-based `for`, lambdas,
+static locals, default arguments, exceptions, and initializers that are not constants.
+
+### How it is checked
+
+By running it. `tools/ir/gen_ir_cases.py` takes each case of `tests/ir/ir_cases.txt`, which
+defines `int run()`: clang compiles the case itself with a `main` that prints what `run()`
+returns, and that is the answer. Then `sema_dump --ir` writes the case's module, clang
+compiles the module in place of the case, once at `-O0` and once at `-O2`, and both programs
+must print the same number. A case whose result depends on undefined behaviour shows up as a
+difference between the two, which is how two of the first cases were found to be wrong
+themselves. The module then goes into `tests/ir/ir_cases.inc`, and the unit test, which needs
+no clang, requires the same text.
+
+| | |
+|---|---:|
+| Cases | 8 |
+| Functions generated in them, all computing what clang's do | 49 |
+
+On the 72 quick-benchmark compiles, 90,285 functions of namespaces should be defined (most
+of them the same header functions counted once for each compile that calls them), and 7,425
+are generated: 8%. LLVM accepts all 72 modules (`clang -c` on each). What stops the rest,
+most often first: a mangled name not written yet (operator functions and functions of vector types among them), a parameter
+or result of class type, an overloaded operator, a call of a member function. Member
+functions and the functions of templates' instances, which are most of Unreal's code, are
+not counted yet: they are the next steps. Writing all 72 modules takes 2.4 s after parsing.

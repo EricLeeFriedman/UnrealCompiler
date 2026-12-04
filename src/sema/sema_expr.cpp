@@ -20,26 +20,6 @@ QualType expr_decl_type(Sema* s, u32 decl, u32 inst) { return inst == 0 ? decl_t
 
 namespace {
 
-struct Typer {
-    Sema* s;
-    Env env;            // the function being read
-    u32 function;
-    u32 cls;            // the class the function is a member of: its definition, or 0
-    u32 cls_inst;
-    bool is_const;      // a const member function
-    u32 lambdas[8];     // the Lambda nodes the expression is in the body of, outermost first
-    u32 lambda_count;
-    u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
-    bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
-    bool this_known;    // the class is not a template: "this" has a type that can be written
-    QualType this_type; // in an instance: the class "this" points to; 0 where it is tag_key(cls)
-    u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
-                        // operator_expr decides is kept under it. 0 where nothing is kept
-    bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
-    bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
-};
-UC_ASSERT_PLAIN_DATA(Typer);
-
 Expr unknown() { return Expr{}; }
 
 // What an expression or a call is remembered by: its Node, and the instance its body is typed in.
@@ -2240,6 +2220,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 element.category = object.category == kLvalue ? kLvalue : kXvalue;
                 return element;
             }
+            // "i[p]" is "p[i]".
+            if (oc.kind == TypeKind::Builtin && canonical_type(s, decayed(s, index)).kind == TypeKind::Pointer) {
+                Expr swap = object;
+                object = index;
+                index = swap;
+            }
             const Type pc = canonical_type(s, decayed(s, object));
             if (pc.kind != TypeKind::Pointer || promoted(s, index) == Builtin::None || is_floating(promoted(s, index))) return unknown();
             Expr e = lvalue(canonical(s, pc.a));
@@ -3442,17 +3428,43 @@ static void put_class_instance(Sema* s, u32 fn, u32 inst, Arena* out) {
     put_text(out, str_lit(">"));
 }
 
+// The tables that keep what is known of each expression of a body outside every instance.
+static void expression_tables_begin(Sema* s) {
+    if (s->expr_types.count != 0) return;
+    u32 count = s->p->nodes.count;
+    s->expr_types.init(&s->arena, count);
+    std::memset(static_cast<void*>(s->expr_types.push_n(count)), 0, u64{count} * sizeof(u32));
+    s->expr_info.init(&s->arena, count);
+    std::memset(static_cast<void*>(s->expr_info.push_n(count)), 0, count);
+    s->expr_bits.init(&s->arena, count);
+    std::memset(static_cast<void*>(s->expr_bits.push_n(count)), 0, count);
+}
+
+void body_begin(Sema* s, Typer* t, u32 function, u32 inst) {
+    expression_tables_begin(s);
+    if (inst != 0) {
+        typer_begin_inst(s, t, function, inst);
+    } else {
+        typer_begin_body(s, t, function);
+    }
+}
+
+Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
+
+u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
+
+bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {
+    if (type_expr(t, node, 0).type == 0) return false;
+    const u64* chosen = t->s->callees.find(node_key(t, node));
+    if (chosen == nullptr || (*chosen >> 32) >= 0xFFFFFFF0u) return false;
+    *decl = static_cast<u32>(*chosen);
+    *inst = static_cast<u32>(*chosen >> 32);
+    return true;
+}
+
 Str sema_dump_expression_types(Sema* s, Arena* arena) {
     const Parser* p = s->p;
-    if (s->expr_types.count == 0) {
-        u32 count = p->nodes.count;
-        s->expr_types.init(&s->arena, count);
-        std::memset(static_cast<void*>(s->expr_types.push_n(count)), 0, u64{count} * sizeof(u32));
-        s->expr_info.init(&s->arena, count);
-        std::memset(static_cast<void*>(s->expr_info.push_n(count)), 0, count);
-        s->expr_bits.init(&s->arena, count);
-        std::memset(static_cast<void*>(s->expr_bits.push_n(count)), 0, count);
-    }
+    expression_tables_begin(s);
     // A string literal that initializes an array of characters is not the array the literal
     // would otherwise be: it is a value of the type of the array it fills.
     for (u32 decl = 1; decl < p->decls.count; ++decl) {

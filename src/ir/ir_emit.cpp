@@ -2033,6 +2033,14 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // A static member of a class that is not a template.
             u32 owner = p->scopes.data[d.scope].owner;
             if (e->inst != 0 || owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner)) {
+                // A constant whose value is known where it is named is that value.
+                Value known = {};
+                Why known_why = Why::None;
+                Scalar known_as = scalar_of(s, typed.type);
+                if ((qt_quals(canonical(s, declared)) & kQualConst) && (known_as.kind == kInt || known_as.kind == kBool) &&
+                    eval_node(s, node, e->typer.env, &known, &known_why)) {
+                    return constant(e, typed.type, known.bits);
+                }
                 return fail(e, "a static member of a class template");
             }
         } else if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) {
@@ -3710,15 +3718,28 @@ Val delete_expr(Emit* e, u32 node) {
     u32 align = 0;
     Why why = Why::None;
     bool is_class = canonical_type(s, held).kind == TypeKind::Record;
+    bool by_table = false;
+    u32 table_slot = 0;
     if (canonical_type(s, held).kind == TypeKind::Builtin && canonical_type(s, held).builtin == Builtin::Void) return fail(e, "delete of a pointer to void");
     if (canonical_type(s, held).kind == TypeKind::Array || !sema_size_align(s, held, &size, &align, &why) || size == 0) return fail(e, "delete of this type");
     if (align > 16) return fail(e, "delete of a type aligned more than the allocator aligns");
     if (is_class) {
         const RecordLayout* layout = plain_layout(s, held);
         if (layout == nullptr) return fail(e, "delete of a class that is not plain");
-        // (Through a virtual destructor the object's own class says what is ended and how much is freed.)
-        if (layout->flags & kLayoutPolymorphic) return fail(e, "delete of an object with virtual functions");
-        if (own_allocation(s, held, is_array ? kNameOperatorDeleteArray : kNameOperatorDelete)) return fail(e, "delete of a class with its own operator delete");
+        if (layout->flags & kLayoutPolymorphic) {
+            // Through a virtual destructor the object's own class says what is ended and how
+            // much is freed: the function in its table's destructor slot does both.
+            Array<VSlot> slots = {};
+            slots.init(e->scratch);
+            if (!sema_vtable(s, layout->decl, layout->inst, &slots)) return fail(e, "delete of an object whose table of virtual functions is not known");
+            for (u32 i = 0; i < slots.count && !by_table; ++i) {
+                if (slots.data[i].kind != kSlotDestructor) continue;
+                by_table = true;
+                table_slot = i;
+            }
+            if (by_table && is_array) return fail(e, "delete of an array of objects with virtual destructors");
+        }
+        if (!by_table && own_allocation(s, held, is_array ? kNameOperatorDeleteArray : kNameOperatorDelete)) return fail(e, "delete of a class with its own operator delete");
         if (is_array && needs_destruction(s, held, 0)) return fail(e, "delete of an array of objects with destructors");
     }
     Val pointer = rvalue(e, n.first);
@@ -3733,6 +3754,15 @@ Val delete_expr(Emit* e, u32 node) {
     if (is_array) {
         putf(e->out, "  call void @\"??_V@YAXPEAX@Z\"(ptr %.*s)\n", S(pointer.text));
         e->m->uses_delete_array = true;
+    } else if (by_table) {
+        Str table = temp_name(e);
+        Str place = temp_name(e);
+        Str deleter = temp_name(e);
+        Str ignored = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(table), S(pointer.text));
+        putf(e->out, "  %.*s = getelementptr inbounds ptr, ptr %.*s, i64 %u\n", S(place), S(table), table_slot);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(deleter), S(place));
+        putf(e->out, "  %.*s = call ptr %.*s(ptr %.*s, i32 1)\n", S(ignored), S(deleter), S(pointer.text));
     } else {
         if (is_class) destroy_object(e, pointer.text, held, 0);
         if (e->why != nullptr) return Val{};
@@ -3884,11 +3914,32 @@ Val operator_call(Emit* e, u32 node) {
     // The function must be the operator written: "a != b" may have been decided by an
     // operator==, with its result turned around, and that is not generated yet.
     u32 written = n.kind == NodeKind::Subscript ? u32{kNameOperatorSubscript} : kNameOperatorTok + static_cast<u32>(tok_at(s, n.tok).kind);
-    if (d.kind != DeclKind::Function || d.name != written) return fail(e, "an operator decided by another operator's function");
+    // "a != b" where only an operator== can take the operands is "!(a == b)".
+    bool negated = d.kind == DeclKind::Function && n.kind == NodeKind::Binary && written == kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual) &&
+                   d.name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual);
+    if (d.kind != DeclKind::Function || (d.name != written && !negated)) return fail(e, "an operator decided by another operator's function");
     u32 operands[2] = {n.first, n.first != n.last ? n.last : 0};
     bool one = n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix;
     if (one) operands[1] = 0;
     if (operands[0] == 0 || (!one && operands[1] == 0)) return fail(e, "an operator without its operands");
+    // "a == b" by an operator== that takes b first: the operands change places.
+    if (body_operator_reversed(&e->typer, node)) {
+        if (n.kind != NodeKind::Binary || d.name != kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)) return fail(e, "an operator decided by another operator's function");
+        u32 first = operands[0];
+        operands[0] = operands[1];
+        operands[1] = first;
+    }
+    if (negated) {
+        bool member = home_scope(p, callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, callee_inst), Kw::static_);
+        Val equal = member ? emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, 1, false) : emit_call(e, node, callee, callee_inst, 0, false, operands, 2, false);
+        if (e->why != nullptr) return Val{};
+        if (equal.scalar.kind != kBool) return fail(e, "an operator== that does not give a bool, turned around");
+        ensure_block(e);
+        Val differs = equal;
+        differs.text = temp_name(e);
+        putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(differs.text), S(equal.text));
+        return differs;
+    }
     bool is_member = home_scope(p, callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, callee_inst), Kw::static_);
     bool postfix = n.kind == NodeKind::Postfix;
     e->into = into;
@@ -4272,6 +4323,33 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         list_into(e, node, to, type);
         return;
     }
+    {
+        // A value of a class derived from this one: the object is a copy of its base's part
+        // ("Base b = Derived(x);", and a Derived given where a Base is taken by value).
+        Expr source = body_expr(&e->typer, node);
+        QualType from = source.type != 0 ? canonical(s, source.type) & ~kQualMask : 0;
+        u64 offset = 0;
+        bool down = false;
+        if (from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record &&
+            class_offset(s, from, canonical(s, type) & ~kQualMask, &offset, &down) && !down) {
+            const RecordLayout* whole = plain_layout(s, from);
+            if (whole == nullptr) {
+                fail(e, "an object of a class that is not plain");
+                return;
+            }
+            Str made = {};
+            if (source.category == kPrvalue) {
+                made = temp_slot(e, whole->size, whole->align);
+                push_temp(e, made, from);
+                object_into(e, node, made, from);
+            } else {
+                made = expr(e, node).text;
+            }
+            if (e->why != nullptr) return;
+            copy_object(e, to, offset_address(e, made, offset), type, false, 0);
+            return;
+        }
+    }
     if (n.kind == NodeKind::Construct) {
         // "T{...}" and "T()": the type, then the list or the arguments.
         Expr typed = body_expr(&e->typer, node);
@@ -4359,8 +4437,19 @@ Val cast_expr(Emit* e, u32 node) {
                 const RecordLayout* layout = sema_type_layout(s, from, &why);
                 const RecordLayout* base = sema_type_layout(s, to, &why);
                 u64 offset = 0;
-                if (layout == nullptr || base == nullptr || !base_place(s, layout, base->decl, &offset, 0)) return fail(e, "a cast to a reference to a class that is not a base");
-                v.text = offset_address(e, object.text, offset);
+                bool named = n.kind == NodeKind::NamedCast;
+                bool down = false;
+                if (layout != nullptr && base != nullptr && base_place(s, layout, base->decl, &offset, 0)) {
+                    v.text = offset_address(e, object.text, offset);
+                } else if (class_offset(s, from, to, &offset, &down) && down && !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_)) {
+                    // To a class derived from the object's: the object the base is part of.
+                    ensure_block(e);
+                    v.text = temp_name(e);
+                    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -%llu\n", S(v.text), S(object.text), static_cast<unsigned long long>(offset));
+                } else if (named && kw_at(s, n.tok) != Kw::reinterpret_cast_) {
+                    return fail(e, "a cast to a reference to a class that is not a base");
+                }
+                // (Otherwise "(T&)x" and reinterpret_cast: the same bytes, taken for a T.)
             } else if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_) {
                 return fail(e, "a static_cast to a reference to another type");
             }
@@ -5636,7 +5725,16 @@ void member_initializers(Emit* e, u32 fn) {
         u32 own = layout->name_decl != 0 ? layout->name_decl : layout->decl;
         const PpToken& name = tok_at(s, mi.tok);
         bool by_class = mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Class && tag_key(s, mi.ref) == tag_key(s, own);
-        bool by_name = name.kind == Tok::Identifier && name.ident == p->decls.data[own].name && mi.extra == mi.tok + 1 &&
+        bool whole_name = mi.extra == mi.tok + 1;
+        if (!whole_name && tok_is(s, mi.tok + 1, Tok::Less)) {
+            // "TVector2<T>(args)" in TVector2's own constructor, where no base goes by that name.
+            u32 close = skip_template_args(s, mi.tok + 1);
+            whole_name = close != 0 && close == mi.extra;
+            for (u32 k = 0; k < layout->base_count && whole_name; ++k) {
+                whole_name = name.kind != Tok::Identifier || p->decls.data[s->bases.data[layout->first_base + k].decl].name != name.ident;
+            }
+        }
+        bool by_name = name.kind == Tok::Identifier && name.ident == p->decls.data[own].name && whole_name &&
                        (mi.ref == 0 || p->decls.data[mi.ref].kind != DeclKind::Field);
         if (!by_class && !by_name) continue;
         construct_into(e, e->this_class & ~kQualMask, list_of(child), true, self);

@@ -2013,6 +2013,68 @@ template <class T> struct Wrapped : public Holder<T> { Wrapped(T x) : Holder<T>(
 int run() { Sparse<int, Al> s; s.flags.n = 3; s.data = 4; Sparse<int, Al>::TIterator it(s); Sparse<int, Al>::TIterator second(s, it.bit); Both b(5); Wrapped<long long> w(40);
     return it.bit.cur + it.arr.data + second.bit.cur * 10 + b.held * 100 + b.tag * 1000 + b.b + (int)w.held + w.tag; }
 
+==== small_blockers_one
+struct Key { int v; friend bool operator==(const Key& a, const Key& b) { return a.v == b.v; } };
+struct Id { int v; bool operator==(const Id& o) const { return v == o.v; } bool operator==(int x) const { return v == x; } };
+struct Wide { long long v; bool operator==(const Id& i) const { return v == i.v; } };
+bool differ(const Key& a, const Key& b) { return a != b; }
+bool id_differs(const Id& a, const Id& b) { return a != b; }
+bool swapped(int x, const Id& a) { return x == a; }
+bool swapped_differs(int x, const Id& a) { return x != a; }
+bool other_first(const Id& a, const Wide& w) { return a == w; }
+template <class A> struct Bits { static constexpr int PerWord = 32; static const unsigned Full = 0xffffffffu; enum { Shift = 5 }; int n; unsigned words[4];
+    void clear_slack() { const int used = n % PerWord; if (used != 0) { const int last = n / PerWord; const unsigned mask = Full >> (PerWord - used); words[last] = words[last] & mask; } }
+    int word_of(int bit) const { return bit >> Shift; } };
+struct Link { int next; int prev; };
+union Slot { Link link; char data[16]; };
+struct Elem { int a; long long b; ~Elem() { a = -1; } };
+template <class T> struct Sparse { Slot slots[2]; void destroy(int i) { ((T&)slots[i].data).~T(); } T& at(int i) { return (T&)slots[i].data; } int raw(int i) { return reinterpret_cast<Link&>(at(i)).next; } };
+struct Base { int b; }; struct Mid { int m; }; struct Derived : Mid, Base { int d; };
+int down(Base& b) { return ((Derived&)b).d + static_cast<Derived&>(b).m; }
+template <class T> struct V2 { T x; T y; V2(T a, T b) : x(a), y(b) {} template <class F> explicit V2(const V2<F>& o) : V2<T>((T)o.x, (T)o.y) {} };
+int run() {
+    Key k1 = {1}; Key k2 = {2}; Id i1 = {7}; Id i2 = {7}; Wide w = {7};
+    Bits<int> bits; bits.n = 40; bits.words[1] = 0xffffffffu; bits.clear_slack();
+    Sparse<Elem> sp; sp.at(1).a = 9; sp.at(1).b = 3; int before = sp.raw(1); sp.destroy(1);
+    Derived d; d.b = 4; d.m = 5; d.d = 6;
+    V2<float> f(1.5f, 2.5f); V2<double> dd(f); V2<int> ii(dd);
+    return differ(k1, k2) + differ(k1, k1) * 2 + id_differs(i1, i2) * 4 + swapped(7, i1) * 8 + swapped_differs(8, i1) * 16 + other_first(i1, w) * 32 + (int)bits.words[1] + bits.word_of(70) * 1000 + before * 3 + sp.at(1).a + down(d) * 100 + ii.x + ii.y * 10 + (int)(dd.y * 4);
+}
+
+==== delete_through_the_table
+int ended = 0;
+struct Shape { int id; Shape(int i) : id(i) {} virtual ~Shape() { ended += id; } virtual int area() const { return 0; } };
+struct Box : Shape { int w; long long pad[4]; Box(int i, int x) : Shape(i), w(x) {} ~Box() override { ended += w * 100; } int area() const override { return w * w; } };
+struct Plain { int v; virtual int get() const { return v; } ~Plain() { ended += 7; } };
+struct Counted { int refs; Counted() : refs(1) {} virtual ~Counted() { ended += 10000; } void release() { if (--refs == 0) delete this; } };
+template <class T> struct Deleter { void operator()(T* p) const { delete p; } };
+int run() {
+    Shape* a = new Box(1, 3); Shape* b = new Shape(20); Shape* none = nullptr;
+    int area = a->area();
+    delete a; delete b; delete none;
+    Plain* p = new Plain; p->v = 4; int got = p->get(); delete p;
+    Counted* c = new Counted; c->release();
+    Deleter<Shape> d; d(new Box(2, 5));
+    return ended + area * 3 + got;
+}
+
+==== base_from_derived_value
+struct V2 { float x; float y; V2() : x(0), y(0) {} V2(float a, float b) : x(a), y(b) {} V2& operator+=(const V2& o) { x += o.x; y += o.y; return *this; } };
+inline V2 operator+(const V2& a, const V2& b) { return V2(a.x + b.x, a.y + b.y); }
+struct D2 : public V2 { D2() = default; D2(V2 v) : V2(v) {} explicit D2(float a, float b) : V2(a, b) {}
+    friend V2& operator+=(V2& a, const D2& b) { a = V2(D2(static_cast<const V2&>(a) + static_cast<const V2&>(b))); return a; }
+    friend D2& operator-=(D2& a, const D2& b) { a = D2(D2(V2(a.x - b.x, a.y - b.y))); return a; } };
+struct Pad { int tag; }; struct Both : Pad, V2 { int extra; Both(float a, float b) : V2(a, b) { tag = 1; extra = 2; } };
+float by_value(V2 v) { return v.x * 10 + v.y; }
+V2 slice(const Both& b) { V2 v = b; return v; }
+V2 slice_temp() { V2 v = Both(5, 6); return v; }
+int run() {
+    V2 a(1, 2); D2 d(3.0f, 4.0f); D2 e(10.0f, 20.0f); Both b(7, 8);
+    a += d; e -= d;
+    V2 s = slice(b); V2 t = slice_temp();
+    return (int)(a.x + a.y * 10 + e.x * 100 + e.y * 1000 + by_value(d) + by_value(b) * 3 + s.x + s.y + t.x * 7 + t.y);
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

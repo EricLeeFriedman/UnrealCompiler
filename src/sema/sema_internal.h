@@ -291,6 +291,9 @@ bool body_is_init_capture(Sema* s, u32 decl);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// Whether the operator function body_callee gives for the operator at `node` takes the
+// operands the other way round: "a == b" decided by b's operator==(a).
+bool body_operator_reversed(Typer* t, u32 node);
 // The member the Member expression at `node` ("a.m", "p->m") names, and the instance it is in.
 // False if it is not decided.
 bool body_member(Typer* t, u32 node, u32* decl, u32* inst);
@@ -316,6 +319,7 @@ struct OverloadResult {
                 // some goes through a constructor or a conversion function
     u8 implicit;  // Chosen, by resolve_constructor: kImplicit if it is a constructor the class does not declare
     u8 why;       // not Chosen: kWhy, what stood in the way
+    bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;

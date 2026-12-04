@@ -2004,8 +2004,15 @@ static int models_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* o
 }
 
 bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, Value* out, Why* why) {
-    const Parser* p = s->p;
     if (int known = models_value(s, tmpl, args, count, out, why); known >= 0) return known == 1;
+    u32 pattern = 0;
+    u32 inst = 0;
+    if (!variable_template_instance(s, tmpl, parent, args, count, &pattern, &inst, why)) return false;
+    return decl_value(s, pattern, inst, out, why);
+}
+
+bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32* pattern, u32* inst_out, Why* why) {
+    const Parser* p = s->p;
     const TemplateInfo* ti = info_or_null(s, tmpl);
     if (ti == nullptr) {
         *why = Why::Template;
@@ -2060,7 +2067,9 @@ bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u3
         *why = in.why;
         return false;
     }
-    return decl_value(s, in.pattern, inst, out, why);
+    *pattern = in.pattern;
+    *inst_out = inst;
+    return true;
 }
 
 // ---- members --------------------------------------------------------------------------------

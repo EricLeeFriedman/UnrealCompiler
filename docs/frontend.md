@@ -825,10 +825,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 254,495 | 89.7% |
+| The same type and value category, spelled the same | 254,583 | 89.7% |
 | The same by names | 17,084 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,234 | 4.3% |
+| Not typed by us | 12,146 | 4.3% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -896,9 +896,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,384 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 80,620 | 95.5% |
+| The same function, by its parameters' types | 80,671 | 95.6% |
 | Different | 0 | |
-| Not resolved by us | 3,764 | 4.5% |
+| Not resolved by us | 3,713 | 4.4% |
 
 An overloaded operator is a call too, and is checked the same way: `sema_dump --types` writes
 `$(a;b)` after the word of an operator expression that calls an operator function (its
@@ -1031,7 +1031,7 @@ function, an array that is not pointed to, member pointers, and anything in a fu
 
 `tools/sema/gen_mangle_cases.py` checks `tests/sema/mangle_cases.txt` against the
 `mangledName` of each declaration in clang's JSON syntax tree (`-Xclang -ast-dump=json`): every
-name ours writes must be one of clang's. 11 cases, 269 names. On the C and C++ runtime headers
+name ours writes must be one of clang's. 11 cases, 271 names. On the C and C++ runtime headers
 (`<cmath>`, `<cstring>`, `<atomic>`, `<new>`, `<string>`, `<vector>`, `<memory>`,
 `<functional>`, `<chrono>`) and a function that uses them, 7,853 of the 7,914 names ours
 writes are clang's (a destructor compared as the tool compares it), 386 of them function
@@ -1270,6 +1270,18 @@ there when every conversion function of the class (and its bases) to something t
 class is to one type (`class_scalar_function`). As a condition an `explicit operator bool`
 counts too. A conversion function's own definition returns the type it is named by.
 
+A variable template's specialization, `v<args>`, is a variable of the declared type with
+the arguments (`variable_instance` in semantic analysis, `variable_template_instance`), and
+its mangled name has the arguments as a function template's has. Every object file that
+names it defines it and the program keeps one (`linkonce_odr`, in a comdat). It is defined
+here where its initializer is nothing or zero and its type needs no table of virtual
+functions and no destructor, which is what Unreal's `ensure` needs: each `ensure` keeps a
+`bGEnsureHasExecuted<hash>`, a `std::atomic<uint8>`, where the hash is of the file's name
+and the line. For that hash constant evaluation reads a string literal given to a constexpr
+call (an array among the call's own, `eval_string`), follows a pointer through it (`*p++`),
+and runs a loop whose condition declares a variable. The names come out as clang's: on the
+benchmark's compiles every `bGEnsureHasExecuted` both write for the same line is the same.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1417,7 +1429,7 @@ overloaded comma.
 
 **Not yet.** Classes with several tables of virtual functions or with virtual bases,
 the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes, range-based
-`for`, closures passed to templates, static locals, variable templates, exceptions, and initializers that are not
+`for`, closures passed to templates, static locals, exceptions, and initializers that are not
 constants.
 
 ### How it is checked
@@ -1438,18 +1450,17 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 44 |
-| Functions generated in them, all computing what clang's do | 577 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 550 |
+| Cases | 45 |
+| Functions generated in them, all computing what clang's do | 584 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 557 |
 
-On the 72 quick-benchmark compiles, 144,452 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 149,602 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 134,557 are generated: 93%. LLVM accepts all 72 modules
+each compile that uses them). 139,187 are generated: 93%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
-where only numbers are handled, and Unreal's `ensure`, which names a variable template's
-specialization (1,180 functions). No module is complete yet:
+where only numbers are handled, and static locals. No module is complete yet:
 the one with the fewest functions missing lacks 17, nearly all of them functions of the
 headers every compile includes, so each of those that is generated brings all 72 closer. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one

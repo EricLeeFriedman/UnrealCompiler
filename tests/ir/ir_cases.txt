@@ -1743,6 +1743,24 @@ int run() {
            e.get() + (int)b.as<long long>() + (int)(d.as<float>() * 10);
 }
 
+==== variable_templates
+struct Flag { unsigned char value; Flag() = default; constexpr Flag(bool b) : value(b) {} };
+template <unsigned long long Uid> Flag executed = false;
+template <class T> T counter = 0;
+constexpr unsigned long long hash_of(const char* name, unsigned line) {
+    unsigned r = 5381;
+    while (char c = *name++) { r = ((r << 5) + r) + c; }
+    return ((unsigned long long)r << 32) | (unsigned long long)line;
+}
+bool check(bool always, Flag& done) { if (done.value && !always) return false; done.value = 1; return true; }
+#define ENSURE(x) ((x) || (check(false, ::executed<hash_of(__FILE__, __LINE__)>) && false))
+int first_time(int x) { return check(false, executed<hash_of("a.cpp", 10)>) ? x : 0; }
+int again(int x) { return check(false, executed<hash_of("a.cpp", 10)>) ? x : 0; }
+int other(int x) { return check(false, executed<hash_of("a.cpp", 11)>) ? x : 0; }
+int count() { counter<int> += 2; counter<long long> += 5; ++counter<int>; return counter<int> * 10 + (int)counter<long long>; }
+int ensured(int x) { ENSURE(x > 100); return ENSURE(x > 0) ? 1 : 0; }
+int run() { return first_time(1) + again(10) + other(100) + count() * 1000 + ensured(5) * 1000000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

@@ -716,8 +716,17 @@ bool mangle_variable(Mangler* m, u32 var) {
     bool own_const = c.kind == TypeKind::Pointer ? (qt_quals(q) & kQualConst) != 0 : (qt_quals(q) & kQualConst) != 0;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var)) return false;
     put(m, '?');
-    put_name(m, ident_text(s, d.name));
-    if (!put_scope(m, var, m->inst)) return false;
+    const Inst* in = m->inst != 0 ? &s->insts.data[m->inst] : nullptr;
+    if (in != nullptr && in->tmpl != 0 && p->decls.data[in->tmpl].kind == DeclKind::VarTemplate) {
+        // A variable template's specialization: named with its arguments, as a function
+        // template's is; its scopes are read in the instance around it.
+        u32 around = in->parent;
+        if (!put_template_name(m, d.name, m->inst, true)) return false;
+        if (!put_scope(m, var, around)) return false;
+    } else {
+        put_name(m, ident_text(s, d.name));
+        if (!put_scope(m, var, m->inst)) return false;
+    }
     if (p->scopes.data[d.scope].kind == ScopeKind::Class) {
         u8 access = d.reserved & kDeclAccessMask;
         if (access == 0) {

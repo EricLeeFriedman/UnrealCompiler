@@ -142,6 +142,9 @@ bool function_template_again(Sema* s, u32 a, u32 b);
 // The value of a variable template's specialization.
 struct Value;
 bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, Value* out, Why* why);
+// The specialization of the variable template `tmpl` for the arguments: the variable's
+// declaration it is made from, and its instance.
+bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32* pattern, u32* inst_out, Why* why);
 
 enum class Found : u8 { No, Yes, Unknown };
 // A member `name` of a class, looked for in its definition and then in its bases. With Yes,
@@ -272,6 +275,9 @@ Expr body_expr(Typer* t, u32 node);
 // the typer where it is written; 0 if that is not known. Whether `decl` is a variable a
 // capture list declares, "[x = init]".
 u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
+// The specialization of a variable template the Name at `node` names, "v<args>": the
+// variable's declaration and its instance. False if it is not one, or is not known.
+bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
 // The function the Call (or the operator expression) at `node` means, and the instance it is

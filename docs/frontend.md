@@ -569,7 +569,16 @@ expressions without one says how much is left. What it does:
   (`through_using`). A function called by its name alone that the parser found no declaration
   for is looked for in the class the calling function is a member of, a static member
   function's too: the parser does not look into a base that is a template's instance, which
-  is where `FMath` has `Loge` from (`TUnrealPlatformMathSSE4Base<...>`).
+  is where `FMath` has `Loge` from (`TUnrealPlatformMathSSE4Base<...>`). That holds in a
+  function template's instance too (`FMath::Clamp<double>` calls `Max` and `Min`).
+  A friend function written in a class template is a function of each instance of the class:
+  where argument-dependent lookup finds it through one of the arguments' classes, it is a
+  candidate in that class's instance (`Set::friend_classes`), which is how
+  `Intersect(const TInterval<float>&, const TInterval<float>&)` is found.
+  The compiler's atomic operations, `__atomic_fetch_add(p, v, order)` and its kind,
+  `__atomic_exchange_n`, `__atomic_load_n`, `__atomic_store_n` and
+  `__atomic_compare_exchange_n`, are typed by what the pointer points to
+  (`atomic_builtin_call`).
   A call by an unqualified name finds only the functions declared before it, as the language
   has it. In a template's instance, the arguments' namespaces are then looked in whole, since
   the instance is made after the template is written: `later(t)` in a template finds a
@@ -812,10 +821,10 @@ that clang gives a type that does not depend on a template parameter:
 
 | | Expressions | |
 |---|---:|---:|
-| The same type and value category, spelled the same | 254,406 | 89.6% |
+| The same type and value category, spelled the same | 254,495 | 89.7% |
 | The same by names | 17,084 | 6.0% |
 | Different | 0 | |
-| Not typed by us | 12,323 | 4.3% |
+| Not typed by us | 12,234 | 4.3% |
 
 What stopped the ones not typed, by the innermost operand that has no type:
 
@@ -883,9 +892,9 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 
 | 84,384 calls | | |
 |---|---:|---:|
-| The same function, by its parameters' types | 80,607 | 95.5% |
+| The same function, by its parameters' types | 80,620 | 95.5% |
 | Different | 0 | |
-| Not resolved by us | 3,777 | 4.5% |
+| Not resolved by us | 3,764 | 4.5% |
 
 An overloaded operator is a call too, and is checked the same way: `sema_dump --types` writes
 `$(a;b)` after the word of an operator expression that calls an operator function (its
@@ -1209,6 +1218,12 @@ lvalues, and otherwise is made in a temporary slot by whichever operand is chose
 member declared in its class with no value there is defined elsewhere and used by its
 mangled name; a floating variable of a namespace or a class defined with a literal is that
 number. `__asm__ volatile("nop")`, which the compiler's `__nop` is, is that instruction.
+A base may be named by a typedef of it in a constructor's initializers (`: Super(Other)`),
+and `m(x)` for which no constructor of m's class is called (x is a call that returns one)
+fills m with x. A member of a base that is a template's instance has its type read in that
+instance (`field_place` gives it). The atomic operations are `atomicrmw`, `load atomic`,
+`store atomic` and `cmpxchg`, always in the strictest order, which satisfies any that is
+asked for; a compare-exchange that does not exchange stores what it found in `*expected`.
 
 Vectors: `v[i]` of a vector that is a value is `extractelement`; `-v`, `+v` and `~v` work element by element, and a comparison of two vectors gives a
 vector of signed integers as wide as the elements, all ones where it holds (`long` elements
@@ -1370,21 +1385,21 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 36 |
-| Functions generated in them, all computing what clang's do | 440 |
-| Signatures the same as in clang's IR (the other function is one clang inlines and does not write) | 439 |
+| Cases | 38 |
+| Functions generated in them, all computing what clang's do | 477 |
+| Signatures the same as in clang's IR (the other function is one clang inlines and does not write) | 476 |
 
-On the 72 quick-benchmark compiles, 132,349 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 135,882 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 122,061 are generated: 92%. LLVM accepts all 72 modules
+each compile that uses them). 126,752 are generated: 93%. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, default arguments and lambdas. No module is complete yet:
-the one with the fewest functions missing lacks 39, nearly all of them functions of the
+the one with the fewest functions missing lacks 29, nearly all of them functions of the
 headers every compile includes, so each of those that is generated brings all 72 closer. The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
-that was generated. Writing all 72 modules takes 6.3 s after parsing.
+that was generated. Writing all 72 modules takes 6.5 s after parsing.
 (A function declared `static` after an attribute, as the compiler's own headers declare
 theirs, was counted as one other object files could call; without those the count that
 should be defined fell by about 8,700.)

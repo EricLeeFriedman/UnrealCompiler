@@ -1354,6 +1354,16 @@ struct Image {
     Image(int a, int b) : Image(a + b) { extra += 100; }
 };
 Image::Image(int i) : Image(Name(i)) {}
+struct Id { unsigned value; };
+struct Source {
+    Id id;
+    int number;
+    Id get_id() const { return id; }
+    static Source make(int n) { Source made; made.id.value = (unsigned)n * 3; made.number = n; return made; }
+    Source() : id{0}, number(0) {}
+    Source(int a, int b) : Source(make(a + b)) {}
+};
+struct Minimal { Id index; int number; explicit Minimal(const Source& s) : index(s.get_id()), number(s.number) {} };
 struct Time {
     static const float MaxSub;
     static const int Count;
@@ -1368,8 +1378,84 @@ int run() {
     Image b(2, 4);
     float f[4] = {1, 2, 3, 4};
     FourFloats four = load_four(f);
-    return a.index + a.number * 3 + a.extra + b.index * 7 + b.number + b.extra + (int)(Time::clamp(2.0f) * 100) + (int)(Time::clamp(0.25f) * 1000) + Time::Count +
+    Source source(4, 5);
+    Minimal minimal(source);
+    return (int)minimal.index.value * 1000 + minimal.number * 10000 + a.index + a.number * 3 + a.extra + b.index * 7 + b.number + b.extra + (int)(Time::clamp(2.0f) * 100) + (int)(Time::clamp(0.25f) * 1000) + Time::Count +
            (int)(Time::Half * 10) + (int)(four.val[0] + four.val[3] * 2);
+}
+
+==== atomic_operations
+int add(volatile int* value, int amount) { return __atomic_fetch_add(value, amount, 5) + amount; }
+long long add64(volatile long long* value, long long amount) { return __atomic_fetch_add(value, amount, 5) + amount; }
+short sub(volatile short* value, short amount) { return __atomic_fetch_sub(value, amount, 5); }
+unsigned char bits(volatile unsigned char* value, unsigned char mask) { return __atomic_fetch_and(value, mask, 5) + __atomic_fetch_or(value, 0x80, 5) + __atomic_fetch_xor(value, 1, 5); }
+int exchange(volatile int* value, int next) { return __atomic_exchange_n(value, next, 5); }
+void* exchange_pointer(void* volatile* value, void* next) { return __atomic_exchange_n(value, next, 5); }
+int read(const volatile int* value) { return __atomic_load_n(value, 5); }
+void write(volatile int* value, int next) { __atomic_store_n(value, next, 5); }
+int compare_exchange(volatile int* dest, int exchange, int comparand) {
+    __atomic_compare_exchange_n(dest, &comparand, exchange, false, 5, 5);
+    return comparand;
+}
+bool exchanged(volatile long long* dest, long long exchange, long long comparand) { return __atomic_compare_exchange_n(dest, &comparand, exchange, false, 5, 5); }
+int run() {
+    int a = 10;
+    long long b = 1000;
+    short s = 50;
+    unsigned char c = 0x0F;
+    int x = 3;
+    int target = 9;
+    void* p = &a;
+    void* was = exchange_pointer(&p, &x);
+    int total = add(&a, 5) + (int)add64(&b, 7) + sub(&s, 8) + s + bits(&c, 0x3C) + c + exchange(&x, 77) + x + read(&a);
+    write(&a, 123);
+    total += a + compare_exchange(&target, 20, 9) + target + compare_exchange(&target, 30, 9) * 3 + target * 5;
+    total += (exchanged(&b, 5, 1007) ? 1000 : 0) + (exchanged(&b, 6, 1007) ? 10000 : 0) + (int)b + (was == &a ? 100000 : 0) + (p == &x ? 200000 : 0);
+    return total;
+}
+
+==== friends_of_a_class_template
+template <typename T> struct TInterval {
+    T Min;
+    T Max;
+    TInterval() : Min(), Max() {}
+    TInterval(T a, T b) : Min(a), Max(b) {}
+    bool IsValid() const { return Min <= Max; }
+    friend TInterval Intersect(const TInterval& A, const TInterval& B) {
+        if (A.IsValid() && B.IsValid()) return TInterval(A.Min > B.Min ? A.Min : B.Min, A.Max < B.Max ? A.Max : B.Max);
+        return TInterval();
+    }
+};
+struct FFloatInterval : TInterval<float> {
+    typedef TInterval<float> Super;
+    FFloatInterval() : Super() {}
+    FFloatInterval(const Super& Other) : Super(Other) {}
+    FFloatInterval(float a, float b) : Super(a, b) {}
+    friend FFloatInterval Intersect(const FFloatInterval& A, const FFloatInterval& B) { return Intersect(static_cast<const Super&>(A), static_cast<const Super&>(B)); }
+};
+struct FIntInterval : TInterval<int> {
+    typedef TInterval<int> Super;
+    FIntInterval(const Super& Other) : Super(Other) {}
+    FIntInterval(int a, int b) : Super(a, b) {}
+    friend FIntInterval Intersect(const FIntInterval& A, const FIntInterval& B) { return Intersect(static_cast<const Super&>(A), static_cast<const Super&>(B)); }
+};
+struct Generic {
+    template <class T> static constexpr T Max(const T A, const T B) { return (B < A) ? A : B; }
+    template <class T> static constexpr T Min(const T A, const T B) { return (A < B) ? A : B; }
+};
+template <class Base> struct TSSE : public Base { static int More(int x) { return x + 1; } };
+struct Math : TSSE<Generic> {
+    template <class T> static constexpr T Clamp(const T X, const T MinValue, const T MaxValue) { return Max(Min(X, MaxValue), MinValue); }
+};
+int run() {
+    FFloatInterval a(1.0f, 5.0f);
+    FFloatInterval b(3.0f, 9.0f);
+    FFloatInterval c = Intersect(a, b);
+    FIntInterval i(10, 20);
+    FIntInterval j(15, 40);
+    FIntInterval k = Intersect(i, j);
+    TInterval<int> plain = Intersect(static_cast<const TInterval<int>&>(i), static_cast<const TInterval<int>&>(j));
+    return (int)(c.Min * 10 + c.Max) + k.Min * 100 + k.Max + plain.Min + (int)(Math::Clamp(7.5, 0.0, 2.5) * 1000) + Math::Clamp(-3, 0, 9) + Math::Clamp(50, 0, 9) * 7;
 }
 
 ==== not_generated_yet

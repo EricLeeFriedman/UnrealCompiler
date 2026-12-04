@@ -1443,6 +1443,34 @@ Expr builtin_call(Sema* s, u32 tok) {
 // "__builtin_shufflevector(a, b, i...)" gives as many of a's elements as there are indices.
 QualType node_type(Typer* t, u32 type_node);
 
+// The compiler's own atomic operations on what a pointer points to, a whole number or a
+// pointer: "__atomic_fetch_add(p, v, order)" and its kind and "__atomic_exchange_n" give what
+// was there, "__atomic_load_n" what is there, "__atomic_store_n" nothing, and
+// "__atomic_compare_exchange_n" whether it exchanged.
+Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
+    Sema* s = t->s;
+    const PpToken& name = tok_at(s, tok);
+    if (name.kind != Tok::Identifier || first_arg == 0) return unknown();
+    Str text = ident_text(s, name.ident);
+    if (text.len < 10 || std::memcmp(text.data, "__atomic_", 9) != 0) return unknown();
+    Str rest = Str{text.data + 9, text.len - 9};
+    Expr first = type_expr(t, first_arg, depth + 1);
+    if (first.type == 0) return unknown();
+    const Type pointer = canonical_type(s, first.type);
+    if (pointer.kind != TypeKind::Pointer) return unknown();
+    QualType pointee = canonical(s, pointer.a) & ~kQualMask;
+    const Type pc = canonical_type(s, pointee);
+    bool whole = pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && pc.builtin != Builtin::Bool;
+    if (!whole && pc.kind != TypeKind::Pointer) return unknown();
+    static const char* const gives_value[] = {"fetch_add", "fetch_sub", "fetch_and", "fetch_or", "fetch_xor", "exchange_n", "load_n"};
+    for (const char* known : gives_value) {
+        if (str_eq(rest, str_from_cstr(known))) return prvalue(pointee);
+    }
+    if (str_eq(rest, str_lit("store_n"))) return prvalue(type_builtin(s, Builtin::Void));
+    if (str_eq(rest, str_lit("compare_exchange_n"))) return prvalue(type_builtin(s, Builtin::Bool));
+    return unknown();
+}
+
 Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -1582,7 +1610,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
                 own_operator = in_class == Found::Yes;
             }
         }
-        if (!own_operator && target->ref == 0 && plain && operator_name == 0 && !t->in_template && t->body_inst == 0) {
+        if (!own_operator && target->ref == 0 && plain && operator_name == 0 && !t->in_template) {
             // A name the parser found no declaration for, in a member function of a class:
             // a function the class has from a base that is a template's instance, which the
             // parser does not look into ("Loge" in FMath, whose base is
@@ -1609,6 +1637,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!own_operator && target->ref == 0 && (plain || operator_name != 0)) {
             Expr builtin = operator_name == 0 ? builtin_call(s, target->tok) : unknown();
             if (builtin.type == 0 && operator_name == 0) builtin = vector_builtin_call(t, target->tok, callee.next, depth);
+            if (builtin.type == 0 && operator_name == 0) builtin = atomic_builtin_call(t, target->tok, callee.next, depth);
             if (builtin.type != 0) {
                 s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);  // the compiler's own: no function to name
                 return builtin;

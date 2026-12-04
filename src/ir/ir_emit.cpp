@@ -532,7 +532,7 @@ const RecordLayout* plain_layout(Sema* s, QualType type) {
 
 // Where field `field` is in an object of `layout`'s class, in bytes: among its own fields,
 // those of its unnamed members, and those of its bases.
-bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u32 depth, u32* bit = nullptr) {
+bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u32 depth, u32* bit = nullptr, u32* owner_inst = nullptr) {
     const Parser* p = s->p;
     if (depth > 32) return false;
     for (u32 i = 0; i < layout->field_count; ++i) {
@@ -540,6 +540,9 @@ bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u3
         u64 bits = s->field_offsets.data[layout->first_field + i];
         if (decl == field) {
             *offset = bits / 8;
+            // (`owner_inst`: the instance of the class the field is declared in, a base's
+            // perhaps, which is the one its type is read in.)
+            if (owner_inst != nullptr) *owner_inst = layout->inst;
             // (`bit`: for a bit-field, how far into that byte it begins.)
             if (bit != nullptr) {
                 *bit = static_cast<u32>(bits % 8);
@@ -551,7 +554,7 @@ bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u3
         Why why = Why::None;
         const RecordLayout* inner = layout_of(s, decl, layout->inst, &why);
         u64 within = 0;
-        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1, bit)) {
+        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1, bit, owner_inst)) {
             *offset = bits / 8 + within;
             return bits % 8 == 0;
         }
@@ -561,7 +564,7 @@ bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u3
         Why why = Why::None;
         const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
         u64 within = 0;
-        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1, bit)) {
+        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1, bit, owner_inst)) {
             *offset = base.offset + within;
             return true;
         }
@@ -1330,7 +1333,8 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     const RecordLayout* layout = sema_type_layout(s, cls, &why);
     u64 offset = 0;
     u32 bit = 0;
-    if (layout == nullptr || !field_place(s, layout, field, &offset, 0, bit_width != 0 ? &bit : nullptr)) return fail(e, "a member whose place is not known");
+    u32 owner_inst = 0;
+    if (layout == nullptr || !field_place(s, layout, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) return fail(e, "a member whose place is not known");
     if (bit_width != 0) {
         // A bit-field: some of the bits of the bytes from there. (They never reach past the
         // unit of the declared type the field is in, so 64 bits hold them.)
@@ -1340,7 +1344,7 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
             return fail(e, "a bit-field of this type");
         }
     }
-    QualType declared = decl_type(s, field, layout->inst);
+    QualType declared = decl_type(s, field, owner_inst);
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a member with no type");
     Val v = {};
     v.text = offset_address(e, address, offset);
@@ -2937,6 +2941,86 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Val v = {};
     v.type = type;
     v.scalar = scalar_of(s, type);
+    if (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0) {
+        // An atomic operation on what the first argument points to, always in the strictest
+        // order (the one asked for may be weaker, which this satisfies).
+        Str rest = Str{name.data + 9, name.len - 9};
+        const Type pointer = argc != 0 ? canonical_type(s, body_expr(&e->typer, args[0]).type) : Type{};
+        if (pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
+        QualType held = canonical(s, pointer.a) & ~kQualMask;
+        Scalar sc = scalar_of(s, held);
+        if (sc.kind != kInt && sc.kind != kPointer) return fail(e, "an atomic operation on this");
+        const char* ty = reg_type(sc);
+        u32 align = scalar_align(sc);
+        const char* operation = str_eq(rest, str_lit("fetch_add")) ? "add" : str_eq(rest, str_lit("fetch_sub")) ? "sub" : str_eq(rest, str_lit("fetch_and")) ? "and"
+                                : str_eq(rest, str_lit("fetch_or")) ? "or" : str_eq(rest, str_lit("fetch_xor")) ? "xor" : str_eq(rest, str_lit("exchange_n")) ? "xchg" : nullptr;
+        if (operation != nullptr && argc == 3 && (sc.kind == kInt || operation[1] == 'c')) {
+            Val place = rvalue(e, args[0]);
+            Val operand = convert(e, rvalue(e, args[1]), held, false);
+            Val order = rvalue(e, args[2]);
+            (void)order;
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(v.text), operation, S(place.text), ty, S(operand.text), align);
+            return v;
+        }
+        if (str_eq(rest, str_lit("load_n")) && argc == 2) {
+            Val place = rvalue(e, args[0]);
+            Val order = rvalue(e, args[1]);
+            (void)order;
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = load atomic %s, ptr %.*s seq_cst, align %u\n", S(v.text), ty, S(place.text), align);
+            return v;
+        }
+        if (str_eq(rest, str_lit("store_n")) && argc == 3) {
+            Val place = rvalue(e, args[0]);
+            Val operand = convert(e, rvalue(e, args[1]), held, false);
+            Val order = rvalue(e, args[2]);
+            (void)order;
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            putf(e->out, "  store atomic %s %.*s, ptr %.*s seq_cst, align %u\n", ty, S(operand.text), S(place.text), align);
+            return v;
+        }
+        if (str_eq(rest, str_lit("compare_exchange_n")) && argc == 6) {
+            // (p, expected, desired, weak, order if it exchanges, order if not): exchanges if
+            // *p is *expected; if not, *expected is given what was there.
+            u32 rest_args[3] = {};
+            u32 at = 0;
+            for (u32 arg = p->nodes.data[args[2]].next; arg != 0 && at < 3; arg = p->nodes.data[arg].next) rest_args[at++] = arg;
+            Val place = rvalue(e, args[0]);
+            Val expected = rvalue(e, args[1]);
+            Val desired = convert(e, rvalue(e, args[2]), held, false);
+            for (u32 i = 0; i < at; ++i) {
+                Val ignored = rvalue(e, rest_args[i]);
+                (void)ignored;
+            }
+            if (e->why != nullptr) return Val{};
+            if (expected.scalar.kind != kPointer) return fail(e, "an atomic operation on this");
+            ensure_block(e);
+            Str was = temp_name(e);
+            Str pair = temp_name(e);
+            Str found = temp_name(e);
+            Str done = temp_name(e);
+            putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(was), ty, S(expected.text), align);
+            putf(e->out, "  %.*s = cmpxchg ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), S(place.text), ty, S(was), ty, S(desired.text), align);
+            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n", S(found), ty, S(pair));
+            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 1\n", S(done), ty, S(pair));
+            u32 differs = e->labels++;
+            u32 end = e->labels++;
+            branch_if(e, done, end, differs);
+            begin_block(e, differs);
+            putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(found), S(expected.text), align);
+            branch(e, end);
+            begin_block(e, end);
+            v.text = done;
+            return v;
+        }
+        return fail(e, "an atomic operation not generated yet");
+    }
     if (str_eq(name, str_lit("__builtin_expect")) && argc == 2) {
         // The value is the first argument; the second only says what it will likely be.
         Val value = rvalue(e, args[0]);
@@ -3353,6 +3437,12 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         if (init == 0) {
             fail(e, "an object with no initializer and no constructor");
             return;
+        }
+        // (A constructor's "m(x)" with no constructor called for m: x itself fills it, as
+        // when x is a call that returns an object of m's class.)
+        const Node& written = p->nodes.data[init];
+        if (written.kind == NodeKind::MemInit && written.first != 0 && written.first == written.last && p->nodes.data[written.first].kind != NodeKind::InitList) {
+            init = written.first;
         }
         value_into(e, init, to, type);
         return;
@@ -4628,6 +4718,7 @@ void member_initializers(Emit* e, u32 fn) {
     u32 body = p->decls.data[fn].init;
     Str self = this_pointer(e);
     // The initializer written for declaration `named` (a field, or a base's class), or 0.
+    u32 base_inst = 0;  // for a base: the instance the base is
     auto written = [&](u32 named, bool is_base) -> u32 {
         for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
             const Node& mi = p->nodes.data[child];
@@ -4639,6 +4730,12 @@ void member_initializers(Emit* e, u32 fn) {
             const PpToken& name = tok_at(s, mi.tok);
             bool same_name = name.kind == Tok::Identifier && name.ident == p->decls.data[named].name && mi.extra == mi.tok + 1;
             if (same_name || (mi.ref != 0 && tag_key(s, mi.ref) == tag_key(s, named))) return child;
+            if (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Typedef && mi.extra == mi.tok + 1) {
+                // By a typedef of the base, "Super(args)".
+                QualType meant = decl_type(s, mi.ref, class_instance(s, e->inst));
+                const Type mc = meant != 0 && !is_unresolved(s, meant) ? canonical_type(s, meant) : Type{};
+                if (mc.kind == TypeKind::Record && tag_key(s, mc.a) == tag_key(s, named) && mc.d == base_inst) return child;
+            }
         }
         return 0;
     };
@@ -4666,6 +4763,7 @@ void member_initializers(Emit* e, u32 fn) {
     u32 used = 0;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count && e->why == nullptr; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
+        base_inst = base.inst;
         u32 mi = written(base.decl, true);
         if (mi != 0) ++used;
         Why base_why = Why::None;

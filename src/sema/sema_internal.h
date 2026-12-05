@@ -219,6 +219,9 @@ struct Expr {
     u8 category;
     u8 bit_width;  // a bit-field's width + 1, which decides how it is promoted; 0 if it is none
     bool is_null;  // the literal 0 or nullptr: converts to any pointer
+    bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
+                   // makes an object of whatever class the parameter is, if that class can be made of it
+    u8 list_count; // how many initializers such a list has, 255 for more
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 
@@ -483,6 +486,8 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
 // is written at Node `init`: nothing (0), "(a, b)", "{a, b}", or an expression. `direct` for
 // "T x(a)" and "T(a)", not for "T x = a". Overload::None where no constructor is called: an
 // aggregate's braces, or a value of the class that the object simply is.
+// (sema_expr.cpp: body_constructor with the depth it is asked at.)
+OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
 // lookup: `args` are what the literal passes, a string's first character and its length.

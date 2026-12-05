@@ -217,6 +217,7 @@ struct Emit {
                            //   the one called whatever the object's own class has in its table
     bool is_constructor;   // the function is a constructor: it returns "this"
     bool is_destructor;    // the function is a destructor: a return goes on to destroy the members
+    bool moving;           // an object is being moved member by member: a member's own function that moves is the one called
     u32 epilogue;          // a destructor: the label where that begins
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
     QualType clean_type[128];  //   variables and parameters
@@ -588,11 +589,13 @@ bool needs_destruction(Sema* s, QualType type, u32 depth) {
 // The class's own destructor (`name` kNameDestructor), copy constructor or copy assignment:
 // the function of that name that takes one of its own class, or for the destructor the one
 // declared. 0 if the class has none of its own, or it is "= default" or "= delete".
-u32 own_special(Sema* s, const RecordLayout* layout, u32 name) {
+u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = false) {
     const Parser* p = s->p;
     QualType self = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
     u32 def = layout->decl;
     u32 inst = layout->inst;
+    u32 copy = 0;
+    u32 move = 0;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind != DeclKind::Function || d.name != name) continue;
@@ -601,11 +604,15 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name) {
         if (name == kNameDestructor) return child;
         if (!takes_own_class(s, child, inst, self)) continue;
         // The one that takes a reference that is not to something about to end: the copy.
+        // (`moving`: the one that takes a reference to something about to end, if the class
+        // has one; else the copy does for it.)
         QualType type = decl_type(s, child, inst);
         const Type ft = canonical_type(s, type);
-        if (ft.kind == TypeKind::Function && ft.c == 1 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::LValueRef) return child;
+        TypeKind taken = ft.kind == TypeKind::Function && ft.c == 1 ? canonical_type(s, s->type_lists.data[ft.b]).kind : TypeKind::None;
+        if (taken == TypeKind::LValueRef) copy = child;
+        if (taken == TypeKind::RValueRef) move = child;
     }
-    return 0;
+    return moving && move != 0 ? move : copy;
 }
 
 // The layout of a plain class type, or null.
@@ -1322,7 +1329,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         copy_bytes(e, to, from, plain_layout(s, type), assign);
         return;
     }
-    u32 own = own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor});
+    u32 own = own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
     if (own != 0) {
         special_call(e, own, layout.inst, to, from);
         return;
@@ -2898,7 +2905,40 @@ Val assign_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
     if (body_expr(&e->typer, node).type == 0) return fail(e, "an assignment with no type");
-    if (is_overloaded(e, node)) return operator_call(e, node);
+    {
+        // An operator= declared "= default" is the one the class would have had anyway: the
+        // object is copied as one with none declared is.
+        u32 chosen = 0;
+        u32 chosen_inst = 0;
+        bool by_function = body_callee(&e->typer, node, &chosen, &chosen_inst);
+        const DeclSyntax* cx = by_function ? syntax_or_null(s, member_declaration(s, chosen, chosen_inst)) : nullptr;
+        bool defaulted = cx != nullptr && (cx->extra & kSyntaxDefaulted) != 0;
+        if (by_function && !defaulted) return operator_call(e, node);
+        if (defaulted) {
+            // (One that moves, for a class whose members are moved by functions of their
+            // own, is not generated yet: the members would be copied.)
+            QualType chosen_type = decl_type(s, chosen, chosen_inst);
+            const Type ft = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+            bool moves = ft.kind == TypeKind::Function && ft.c == 1 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::RValueRef;
+            Expr to = body_expr(&e->typer, n.first);
+            Expr given = body_expr(&e->typer, n.last);
+            const RecordLayout* layout = to.type != 0 ? plain_layout(s, to.type) : nullptr;
+            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0 &&
+                canonical(s, given.type & ~kQualMask) == canonical(s, to.type & ~kQualMask)) {
+                // One that moves: base by base and member by member, each by its own
+                // function that moves if it has one.
+                Val from = expr(e, n.last);
+                Val left = expr(e, n.first);
+                if (e->why != nullptr) return Val{};
+                if (!from.is_lvalue || !left.is_lvalue) return fail(e, "an assignment of an object from something that is not one of its class");
+                e->moving = true;
+                copy_bytes(e, left.text, from.text, plain_layout(s, to.type), true);
+                e->moving = false;
+                return left;
+            }
+            if (moves && (layout == nullptr || !bytes_class(s, layout, 0))) return fail(e, "a move assignment that is defaulted, of a class that is not plain bytes");
+        }
+    }
     Tok op = tok_at(s, n.tok).kind;
     {
         // An object of a plain class is copied whole.
@@ -3407,7 +3447,19 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             if (pass.how == kPassBad) return fail(e, "an argument of this type");
             // (A reference to a function is the function's address, which its name's value is.)
             bool to_function = is_reference(s, param) && canonical_type(s, canonical_type(s, param).a).kind == TypeKind::Function;
-            Str converted = is_reference(s, param) && given == nullptr && !to_function ? converted_for_reference(e, arg, canonical_type(s, param).a) : Str{};
+            Str converted = {};
+            if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
+                // "f({a, b})" for a reference to a class: a temporary of the class made from the list.
+                QualType made_type = canonical_type(s, param).a & ~kQualMask;
+                const RecordLayout* made_layout = canonical_type(s, made_type).kind == TypeKind::Record ? plain_layout(s, made_type) : nullptr;
+                if (made_layout == nullptr) return fail(e, "a list of initializers given to a reference to this");
+                converted = temp_slot(e, made_layout->size, made_layout->align);
+                if (e->why != nullptr) return Val{};
+                construct_into(e, made_type, arg, false, converted);
+                push_temp(e, converted, made_type);
+            } else if (is_reference(s, param) && given == nullptr && !to_function) {
+                converted = converted_for_reference(e, arg, canonical_type(s, param).a);
+            }
             if (e->why != nullptr) return Val{};
             if (to_function) {
                 Val function = with_address(e, given != nullptr ? given[at] : expr(e, arg));
@@ -8353,6 +8405,14 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         const Used used = m->used.data[i];
         if (used.defined) continue;
         if (used.is_function) {
+            // (A function declared "= default" has no body to generate: where one is called
+            // by its name all the same, the call is of nothing this module or any other
+            // defines, and is counted as a function not generated.)
+            const DeclSyntax* ux = used.decl != 0 ? syntax_or_null(s, member_declaration(s, used.decl, used.inst)) : nullptr;
+            if (ux != nullptr && (ux->extra & kSyntaxDefaulted)) {
+                ++stats->functions;
+                putf(m->out, "; not generated: %.*s: a function declared \"= default\" that is called by its name%c%c", S(used.name), 10, 10);
+            }
             declare_function(m, used);
             continue;
         }

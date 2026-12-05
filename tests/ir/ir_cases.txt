@@ -2632,6 +2632,50 @@ template <class F, class... A> int A6(F&& f, A&&... a) { return ((F&&)f)((A&&)a.
 int run() { auto l = [](int a) { return a + 1; }; int k = 10; auto m = [&k](int a, int b) { k += a; return k * b; };
     return A1(l) + A2(l) * 10 + A3(l, 4) * 100 + A4(l, 4) * 1000 + A5(m, 1, 2) * 10000 + A6(l, 4) * 1000000 + A4(m, 2, 3) * 10000000; }
 
+==== conversion_functions_called_by_name
+struct Base { int v; explicit operator bool() const { return v != 0; } operator long long() const { return v * 2ll; } };
+struct Ptr : Base { int w; operator const int*() const { return &w; } };
+bool r1(const Ptr& p) { return !p.operator bool(); }
+int r2(const Ptr* p) { return (int)p->operator long long() + *p->operator const int*(); }
+int run() { Ptr a; a.v = 0; a.w = 5; Ptr b; b.v = 3; b.w = 7; return (r1(a) ? 1 : 0) + (r1(b) ? 10 : 0) + r2(&b) * 100; }
+
+==== member_templates_named_after_the_word_template
+typedef wchar_t W;
+template <class T> struct Sr { template <class C = W> static constexpr const C* Get() { return nullptr; } };
+template <> struct Sr<int> { template <class C = W> static constexpr const C* Get() { return L"ab"; } };
+int len(const wchar_t* s) { int n = 0; while (s && s[n]) ++n; return n; }
+struct Str { typedef wchar_t Ch; };
+template <class S, class T> int a1(const T& v) { return len(Sr<T>::template Get<typename S::Ch>()); }
+template <class S, class T> int a2(const T& v) { return len(Sr<T>::template Get<wchar_t>()); }
+template <class S, class T> int a3(const T& v) { return len(Sr<T>::template Get<W>()); }
+template <class S, class T> int a4(const T& v) { return len(Sr<T>::Get()); }
+template <class T> int a5(const T& v) { return len(Sr<T>::template Get<W>()); }
+int run() { return a1<Str, int>(3) + a2<Str, int>(3) * 10 + a3<Str, int>(3) * 100 + a4<Str, int>(3) * 1000 + a5<int>(1) * 10000 + a5(2.5) * 100000; }
+
+==== switch_in_constant_functions
+enum class EProp : unsigned { A, B, C, Num };
+enum class EFlag : unsigned { A = 1, B = 2, C = 4, None = 0 };
+constexpr EFlag to_flag(EProp p) { switch (p) { case EProp::A: return EFlag::A; case EProp::B: return EFlag::B; case EProp::C: return EFlag::C; default: return (EFlag)0; } }
+constexpr int width(int k) { int r = 0; switch (k) { case 1: r = 8; break; case 2: case 3: r = 16; [[fallthrough]]; case 4: r += 1; break; default: r = -1; } return r; }
+template <class T, EProp P> struct Prop { static constexpr EFlag flag = to_flag(P); int mark(int bits) const { return bits | (int)flag; } };
+static_assert(width(1) == 8 && width(2) == 17 && width(4) == 1 && width(9) == -1);
+template <int K> struct Wide { static constexpr int bits = width(K); };
+int more() { return Wide<1>::bits + Wide<2>::bits * 100 + Wide<4>::bits * 10000 + Wide<7>::bits * 100000; }
+int run() { Prop<int, EProp::B> b; Prop<char, EProp::C> c; return b.mark(8) + c.mark(16) * 100 + width(3) * 10000 + more() * 7; }
+
+==== templates_ruled_out_by_the_kind_of_argument
+template <class T> struct V4 { T x, y, z, w; };
+template <class T> struct Pl { T x, y, z, w; };
+template <class T> struct Pt { T x, y; };
+template <class T> T load(const V4<T>* p) { return p->x; }
+template <class T> T load(const Pl<T>* p) { return p->w * 2; }
+inline float load(const float* p) { return *p * 3; }
+template <class T, unsigned N> unsigned hash(T (&a)[N]) { return N * 100; }
+template <class T> unsigned hash(const Pt<T>& p) { return (unsigned)(p.x + p.y); }
+inline unsigned hash(int v) { return (unsigned)v + 1; }
+int run() { V4<float> v = {1, 2, 3, 4}; Pl<double> p = {1, 2, 3, 4}; float f = 5; Pt<int> q = {6, 7}; int a[3] = {1, 2, 3};
+    return (int)load(&v) + (int)load(&p) * 10 + (int)load(&f) * 100 + (int)hash(q) * 10000 + (int)hash(a) * 1000000 + (int)hash(4); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

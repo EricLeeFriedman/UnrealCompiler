@@ -1469,7 +1469,9 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
         while (end > n.extra && !tok_is(s, end - 1, Tok::ColonColon)) --end;  // "A::template f", "A::operator+"
         if (end > n.extra + 1) {
             const PpToken& name = tok_at(s, n.tok);
-            if (end != n.tok || name.kind != Tok::Identifier || name.reserved != 0) return false;
+            // ("A<T>::template f<U>": the name is after the word.)
+            u32 named_at = kw_at(s, end) == Kw::template_ && end + 1 == n.tok ? n.tok : end;
+            if (named_at != n.tok || name.kind != Tok::Identifier || name.reserved != 0) return false;
             QualType type = 0;
             bool is_namespace = false;
             Why why = Why::None;
@@ -1753,6 +1755,47 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     if (n.first == 0) return false;
     // "a.operator==(b)": the operator function by its name.
     u32 ident = operator_name_at(s, n.tok);
+    if (ident == 0 && kw_at(s, n.tok) == Kw::operator_) {
+        // "a.operator bool()": the conversion function to the type written, of the object's
+        // class or of a base.
+        const Parser* p = s->p;
+        u32 end = n.tok + 1;
+        u32 limit = p->toks.count;
+        while (end < limit && !tok_is(s, end, Tok::LParen)) {
+            u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
+            end = after != 0 ? after : end + 1;
+            if (end > n.tok + 64) return false;
+        }
+        QualType target = end < limit ? read_type_id(s, n.tok + 1, end, t->env) : 0;
+        if (target == 0 || is_unresolved(s, target)) return false;
+        Entity cls = {};
+        if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
+        Entity stack[32] = {};
+        u32 count = 0;
+        stack[count++] = cls;
+        for (u32 next = 0; next < count; ++next) {
+            u32 def = 0;
+            u32 env = 0;
+            Why why = Why::None;
+            if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) return false;
+            u32 scope = p->decls.data[def].own_scope;
+            const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+            for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+                const Decl& d = p->decls.data[x];
+                if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+                QualType converts_to = conversion_target(s, x, env);
+                if (converts_to == 0 || is_unresolved(s, converts_to) || canonical(s, converts_to) != canonical(s, target)) continue;
+                *decl = x;
+                *inst = env;
+                return true;
+            }
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+            for (u32 i = 0; i < base_count && count < 32; ++i) stack[count++] = Entity{bases[i].decl, bases[i].inst};
+        }
+        return false;
+    }
     if (ident == 0) {
         if (name.kind != Tok::Identifier || name.reserved != 0) return false;
         // "a.c<T>": for whoever takes the arguments.
@@ -2228,6 +2271,14 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth, &written_less)) return unknown();
         DeclKind kind = p->decls.data[found].kind;
+        if (kind == DeclKind::Function && p->decls.data[found].name == kNameConversion) {
+            // "a.operator T()": that conversion function, which gives a T.
+            QualType converts_to = argc == 0 ? conversion_target(s, found, inst) : 0;
+            if (converts_to == 0 || is_unresolved(s, converts_to)) return unknown();
+            judge_chosen(t, found);
+            note_callee(s, node_key(t, node), found, inst);
+            return of_declared(s, converts_to, false);
+        }
         if (kind == DeclKind::Field || kind == DeclKind::Var) return call_object(t, node_key(t, node), n.first, argc, depth);
         if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate && kind != DeclKind::UsingDecl) return unknown();
         // The object: through "->", what the pointer points to.

@@ -1054,6 +1054,63 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
         }
         case NodeKind::Break: return Flow::Break;
         case NodeKind::Continue: return Flow::Continue;
+        case NodeKind::Switch: {
+            // The statements of the body from the label that matches, or from "default", to a
+            // break. Only labels that are statements of the body itself are looked at.
+            u32 cond = n.first;
+            u32 body = cond != 0 ? p->nodes.data[cond].next : 0;
+            if ((n.reserved & 1) != 0 || body == 0 || p->nodes.data[body].kind != NodeKind::Compound) {
+                fail(e, Why::Call);
+                return Flow::Fail;
+            }
+            Value on = {};
+            if (!eval(e, cond, &on, depth + 1)) return Flow::Fail;
+            u64 wanted = on.is_unsigned || on.width == 64 ? on.bits : static_cast<u64>(value_signed(on));
+            u32 start = 0;
+            for (u32 pass = 0; pass < 2 && start == 0; ++pass) {
+                for (u32 child = p->nodes.data[body].first; child != 0 && start == 0; child = p->nodes.data[child].next) {
+                    for (u32 x = child, steps = 0; x != 0 && steps < 4096; ++steps) {
+                        const Node label = p->nodes.data[x];
+                        if (label.kind == NodeKind::Default) {
+                            if (pass == 1) start = child;
+                            x = label.first;
+                        } else if (label.kind == NodeKind::Case) {
+                            if (label.op != 0 || label.first == 0) {
+                                fail(e, Why::Call);
+                                return Flow::Fail;
+                            }
+                            Value at = {};
+                            if (pass == 0) {
+                                if (!eval(e, label.first, &at, depth + 1)) return Flow::Fail;
+                                u64 value = at.is_unsigned || at.width == 64 ? at.bits : static_cast<u64>(value_signed(at));
+                                if (value == wanted) start = child;
+                            }
+                            x = p->nodes.data[label.first].next;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+            for (u32 child = start; child != 0; child = p->nodes.data[child].next) {
+                u32 x = child;
+                for (u32 steps = 0; x != 0 && steps < 4096; ++steps) {
+                    const Node label = p->nodes.data[x];
+                    if (label.kind == NodeKind::Default) {
+                        x = label.first;
+                    } else if (label.kind == NodeKind::Case && label.first != 0) {
+                        x = p->nodes.data[label.first].next;
+                    } else {
+                        break;
+                    }
+                }
+                if (x == 0) continue;
+                Flow flow = exec(e, x, result, depth + 1);
+                if (flow == Flow::Break) return Flow::Next;
+                if (flow != Flow::Next) return flow;
+            }
+            return Flow::Next;
+        }
         case NodeKind::For:
         case NodeKind::While:
         case NodeKind::Do: {

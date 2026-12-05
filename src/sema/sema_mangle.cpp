@@ -55,6 +55,8 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 // `inst` is the instance they are read in: a class template among the scopes is then the
 // specialization that instance is of, named with its arguments. False for anything inside a
 // function, an unnamed namespace, or a template that `inst` has no arguments for.
+bool put_local_home(Mangler* m, u32 cls, u32 inst);
+
 bool put_scopes(Mangler* m, u32 sc, u32 inst) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -77,6 +79,13 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             continue;
         }
         if (owner.name == 0 || owner.name >= kNameSpecial) return false;
+        if (scope.kind == ScopeKind::Class && (owner.flags & kDeclLocal) && p->scopes.data[owner.scope].kind != ScopeKind::Class) {
+            // A class declared in a function: its name, then the function's, which ends the scopes.
+            put_name(m, ident_text(s, owner.name));
+            if (!put_local_home(m, tag_key(s, scope.owner), inst)) return false;
+            put(m, '@');
+            return true;
+        }
         if (scope.kind == ScopeKind::Class && (owner.flags & (kDeclTemplated | kDeclSpecialization))) {
             // The specialization: the instance, among `inst` and those around it, this class
             // is the pattern of.
@@ -154,6 +163,7 @@ char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualC
 bool put_type(Mangler* m, QualType type, bool is_parameter);
 bool put_function(Mangler* m, const Type& ft, bool special, u32 fn);
 bool mangle_function(Mangler* m, u32 fn);
+bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened, u32* found, u32 depth);
 
 // How many lambdas are written in the tree at `node` before the one at `lambda`, itself
 // counted: *count is that when it is found.
@@ -382,6 +392,54 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0) {
     return true;
 }
 
+// What follows the name of a class declared in a function: "?", a number and "?", and the
+// function's whole name. `cls` is the class, `inst` the instance it is in.
+bool put_local_home(Mangler* m, u32 cls, u32 inst) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[cls];
+    u32 sc = d.scope;
+    while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Function) {
+        if (p->scopes.data[sc].kind != ScopeKind::Block) return false;  // (in a class in the function, or a lambda)
+        sc = p->scopes.data[sc].parent;
+    }
+    u32 function = sc > 1 ? p->scopes.data[sc].owner : 0;
+    if (function == 0 || p->decls.data[function].kind != DeclKind::Function || p->decls.data[function].init == 0 ||
+        p->scopes.data[sc].reserved == kScopeOfLambda) {
+        return false;
+    }
+    const Decl& fd = p->decls.data[function];
+    const DeclSyntax* fx = syntax_or_null(s, function);
+    bool shared = inst != 0 || (fd.flags & kDeclTemplated) != 0 || p->scopes.data[fd.scope].kind == ScopeKind::Class;
+    for (u32 tok = fx != nullptr ? fx->spec_first : 0; fx != nullptr && tok < fx->spec_end && !shared; ++tok) {
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::Less || kind == Tok::LParen) break;
+        Kw k = kw_at(s, tok);
+        shared = k == Kw::inline_ || k == Kw::constexpr_ || k == Kw::forceinline;
+    }
+    u32 number = 0;
+    if (shared) {
+        u32 opened = 0;
+        if (!scope_of_local(p, fd.init, cls, 0, &opened, &number, 0) || number == 0) return false;
+    } else {
+        for (u32 x = 1; x <= cls; ++x) {
+            const Decl& other = p->decls.data[x];
+            if (other.kind != DeclKind::Class || other.name != d.name || !(other.flags & kDeclLocal) || tag_key(s, x) != x) continue;
+            u32 at = other.scope;
+            while (at > 1 && p->scopes.data[at].kind == ScopeKind::Block) at = p->scopes.data[at].parent;
+            if (at == sc) ++number;
+        }
+    }
+    put(m, '?');
+    put_number(m, static_cast<i64>(number) + 1);
+    put(m, '?');
+    u32 outer = m->inst;
+    m->inst = inst;
+    bool ok = mangle_function(m, function);
+    m->inst = outer;
+    return ok;
+}
+
 bool put_type(Mangler* m, QualType type, bool is_parameter) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -479,7 +537,20 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             // "typedef struct { ... } X;", "typedef enum { ... } E;": it goes by the typedef's name.
             bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && c.d == 0;
             u32 own_name = by_typedef ? d.target : d.name;
-            if (own_name == 0 || own_name >= kNameSpecial || (d.flags & kDeclLocal)) return false;
+            if (own_name == 0 || own_name >= kNameSpecial) return false;
+            if (d.flags & kDeclLocal) {
+                // A class declared in a function: its name, "?", a number and "?", and the
+                // function's whole name. The number is that of the scope it is declared in
+                // (as a static local's is) where other object files may define the function
+                // too; else which of the function's classes of that name it is, from 1.
+                if (c.kind != TypeKind::Record || by_typedef) return false;
+                const char* key = sema_class_keyword(s, c.a);
+                put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
+                put_name(m, ident_text(s, own_name));
+                if (!put_local_home(m, c.a, c.d)) return false;
+                put(m, '@');
+                return true;
+            }
             // A class template's specialization is named with its arguments; a class or an
             // enum inside one by its own name, with the specialization among its scopes.
             bool specialization = false;

@@ -3506,6 +3506,35 @@ inline Plain pass(Plain in) { return in; }
 int run2() { int before = moves(); Only got = give(9); Plain a = {Buf(2), 5}; Plain b = pass(static_cast<Plain&&>(a)); return *got.p + b.a.n * 10 + a.a.n * 100 + (moves() - before > 0 ? 1000 : 0); }
 int run() { int a = run1(); return a % 10000000 + (a / 100000000) * 10000000 + run2() * 3; }
 
+==== classes_declared_in_functions_as_template_arguments
+template <class T> struct Stat { int id; Stat() : id((int)sizeof(T)) {} int get() const { return id; } };
+template <class T> int size_of() { return (int)sizeof(T); }
+inline int inl(int k) {
+    struct A { char c[3]; };
+    if (k > 0) { struct B { char c[5]; }; struct A { char c[7]; }; return size_of<B>() + size_of<A>() * 10; }
+    return size_of<A>();
+}
+int ext(int k) {
+    struct A { char c[2]; };
+    { struct A { char c[4]; }; if (k) return size_of<A>(); }
+    { struct C { char c[6]; }; static Stat<C> s; if (k > 5) return s.get(); }
+    return size_of<A>();
+}
+int run() { return inl(0) + inl(1) * 10 + ext(0) * 1000 + ext(1) * 10000 + ext(9) * 100000; }
+
+==== member_functions_of_classes_declared_in_functions
+template <class T> struct Stat { int id; Stat() : id(T::flags() + (T::name()[0] == 's' ? 100 : 0)) {} };
+inline int inl(int k) {
+    struct A { static const char* name() { return "sa"; } static int flags() { return 1; } int twice(int v) const { return v * 2; } };
+    if (k > 0) { struct B { static const char* name() { return "xb"; } static int flags() { return 2; } }; static Stat<B> sb; return sb.id; }
+    static Stat<A> sa; A a; return sa.id + a.twice(k);
+}
+int ext(int k) {
+    struct C { static const char* name() { return "sc"; } static int flags() { return 3; } C() : v(5) {} ~C() {} int v; };
+    static Stat<C> s; C c; return s.id + c.v * 1000 + k;
+}
+int run() { return inl(0) + inl(1) * 10 + ext(0) * 100; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

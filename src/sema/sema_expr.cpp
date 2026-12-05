@@ -2223,7 +2223,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     if (target->kind == NodeKind::Name) {
         // Template arguments written, "f<int>(x)": a function template, with those arguments first.
         if (tok_is(s, target->tok + 1, Tok::Less) && skip_template_args(s, target->tok + 1) != 0) {
-            if (target->ref == 0) return unknown();
+            // (A qualified name the parser found nothing for is looked up in what qualifies
+            // it, which may be known only here: "Super::Super::template f<A>(x)".)
+            if (target->ref == 0 && (target->extra == 0 || target->extra == target->tok)) return unknown();
             written_less = target->tok + 1;
         }
         // "operator==(a, b)" and the like, which the parser looks nothing up for: in a member

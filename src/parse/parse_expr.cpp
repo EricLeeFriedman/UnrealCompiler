@@ -122,16 +122,22 @@ bool parse_template_args(Parser* p) {
         for (;;) {
             // A type if it can be one, else an expression.
             u32 arg_first = p->pos;
+            bool looking = p->tentative != 0;
             Mark mark = look_begin(p);
             bool is_type = parse_type_id(p, DeclCtx::TypeId) && (at(p, Tok::Comma) || at_greater(p) || at(p, Tok::Ellipsis));
-            look_end(p, mark);
+            // (While looking ahead already, the look is all there is to do: it is kept. Looking
+            // twice at each of the arguments inside one another takes time that doubles with
+            // every level.)
+            if (is_type && looking) {
+                look_keep(p, mark);
+            } else {
+                look_end(p, mark);
+            }
             // Parsed again for real: what the argument declares (a function type's
             // parameters) is not declared while looking ahead.
             if (is_type) {
-                if (p->tentative != 0) {
-                    Mark again = look_begin(p);
-                    parse_type_id(p, DeclCtx::TypeId);
-                    look_keep(p, again);
+                if (looking) {
+                    // (kept above)
                 } else if (!parse_type_id(p, DeclCtx::TypeId)) {
                     ok = false;
                     break;

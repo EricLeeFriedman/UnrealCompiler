@@ -112,6 +112,10 @@ def same_by_names(theirs, ours, typedefs):
             return True
         if i < len(theirs) and j < len(ours) and theirs[i] == ours[j]:
             stack.append((i + 1, j + 1))
+        if (0 < i < len(theirs) - 1 and j < len(ours) and theirs[i - 1] in ("<", ",") and theirs[i + 1] in (">", ",") and NAME.match(theirs[i])
+                and (ours[j] in ("true", "false") or ours[j].isdigit())):
+            # A template argument clang kept as the constant's name, "TLogScope<bMaybeHasAux>": we print its value.
+            stack.append((i + 1, j + 1))
         if i < len(theirs):
             # A qualifier clang wrote and we do not have: the typedef's own.
             end = qualifier_end(theirs, i)

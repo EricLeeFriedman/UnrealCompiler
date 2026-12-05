@@ -1539,9 +1539,19 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         }
         // A name: the type, if there is none yet and it names one.
         if (ds->has_type) break;
+        // (Looked at first, to see what follows it. While looking ahead already, the look is
+        // kept where the name is taken: parsing each name twice takes time that doubles with
+        // every level of template arguments inside one another.)
         NameInfo n = {};
-        u32 end = 0;
-        if (!peek_name(p, &n, name_mode, &end)) break;
+        bool kept = p->tentative != 0;
+        Mark name_mark = look_begin(p);
+        bool named = parse_name(p, &n, name_mode);
+        u32 end = p->pos;
+        if (!kept || !named) {
+            look_end(p, name_mark);
+            kept = false;
+        }
+        if (!named) break;
         const PpToken& after = p->toks.data[end];
         bool is_type = false;
         bool guessed = false;
@@ -1549,6 +1559,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         if ((n.flags & kNameIsConstructor) && after.kind == Tok::LParen && !ds->is_typedef &&
             ((n.flags & kNameQualified) ? (ctx == DeclCtx::Class || ctx == DeclCtx::Namespace)
                                         : (ctx == DeclCtx::Class && constructor_follows(p, end)))) {
+            if (kept) look_end(p, name_mark);
             break;
         }
         switch (n.kind) {
@@ -1560,6 +1571,11 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             case NameKind::Concept:
                 if (kw_of(after) == Kw::auto_ || kw_of(after) == Kw::decltype_) {
                     // A constrained placeholder: "Concept auto".
+                    if (kept) {
+                        look_keep(p, name_mark);
+                        kept = false;
+                        continue;
+                    }
                     if (!parse_name(p, &n, name_mode)) ok = false;
                     if (ok) continue;
                 }
@@ -1586,8 +1602,13 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 break;
             default: break;
         }
-        if (!ok || !is_type) break;
-        if (!parse_name(p, &n, name_mode)) {
+        if (!ok || !is_type) {
+            if (kept) look_end(p, name_mark);
+            break;
+        }
+        if (kept) {
+            look_keep(p, name_mark);
+        } else if (!parse_name(p, &n, name_mode)) {
             ok = false;
             break;
         }

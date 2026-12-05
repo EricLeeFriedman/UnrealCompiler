@@ -1078,7 +1078,7 @@ struct Associated {
 void associate_class(Sema* s, Associated* a, Entity cls, u32 depth);
 
 void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
-    if (type == 0 || depth > 16) return;
+    if (type == 0 || depth > 64) return;
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
     switch (c.kind) {
@@ -1117,7 +1117,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth) {
     for (u32 i = 0; i < a->class_count; ++i) {
         if (a->classes[i].decl == cls.decl && a->classes[i].inst == cls.inst) return;
     }
-    if (a->class_count == 64 || depth > 16) {
+    if (a->class_count == 64 || depth > 64) {
         a->unknown = true;
         return;
     }

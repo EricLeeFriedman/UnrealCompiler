@@ -3241,6 +3241,81 @@ struct Det {
 };
 int run() { Det d = {{1, 9}, 40}; Det e = {{2, 9}, 50}; return (int)d.release() + (int)e.release() * 3 + d.pick(true) * 100000 + d.pick(false) * 10 + e.pick2(true) * 5 + e.pick2(false) * 1000000; }
 
+==== template_arguments_written_for_a_last_pack
+struct Base {
+    template <class I, class... P> int cast(P... p) const { return (int)sizeof(I) * 1000 + (int)sizeof...(P) * 100 + first(p...); }
+    static int first() { return 0; } template <class A, class... R> static int first(A a, R...) { return (int)a; }
+};
+template <class... P> struct Multi : Base {
+    using Super = Base;
+    int go(P... p) const { return Super::template cast<long long, P...>(p...); }
+    int go2(P... p) const { return this->template cast<short, P...>(p...); }
+};
+template <class A, class... R> int count(R... r) { return (int)sizeof(A) + (int)sizeof...(R); }
+int run() { Multi<int, char> m; Multi<> none; return m.go(7, 'a') + m.go2(9, 'b') * 3 + none.go() + count<int, char, char>('x', 'y') * 100000 + count<double>() * 1000000; }
+
+==== a_template_member_of_a_base_named_through_typedefs
+template <class Policy> struct Base {
+    template <class I, class... P> int cast(P... p) const { return (int)sizeof(I) * 1000 + (int)sizeof...(P) * 100; }
+    int plain() const { return 5; }
+};
+struct Pol { using Extras = Base<Pol>; };
+template <class Policy> class Reg : public Policy::Extras {
+protected:
+    using Super = typename Policy::Extras;
+};
+template <class Policy = Pol> class Multi : public Reg<Policy> {
+    using Super = Reg<Policy>;
+public:
+    int g1() const { return Super::Super::plain(); }
+    int g2() const { return Super::Super::template cast<long long, int>(1); }
+    int g3() const { return Super::plain(); }
+    int g4() const { typename Super::Super* b = nullptr; return b == nullptr ? 1 : 2; }
+};
+int run() { Multi<> m; return m.g1() + m.g2() + m.g3() + m.g4(); }
+
+==== a_delegate_base_named_through_typedefs
+template <class Policy> struct Base {
+    template <class I, class... P> int cast(P... p) const { return (int)sizeof(I) * 1000 + (int)sizeof...(P) * 100; }
+};
+template <class F, class Policy> struct IInst;
+template <class R, class... P, class Policy> struct IInst<R(P...), Policy> { virtual R exec(P...) const = 0; long long pad; };
+struct Pol { using Extras = Base<Pol>; };
+template <class F, class Policy> class Reg;
+template <class... P, class Policy> class Reg<void(P...), Policy> : public Policy::Extras {
+protected:
+    using Super = typename Policy::Extras;
+    using IType = IInst<void(P...), Policy>;
+};
+template <class F, class Policy = Pol> class Multi { };
+template <class R, class... P, class Policy> class Multi<R(P...), Policy> { };
+template <class... P, class Policy> class Multi<void(P...), Policy> : public Reg<void(P...), Policy> {
+    using Super = Reg<void(P...), Policy>;
+    using IType = typename Super::IType;
+public:
+    int go(P... p) const { return Super::Super::template cast<typename Super::IType, P...>(p...); }
+};
+int run() { Multi<void(int)> m; return m.go(7); }
+
+==== a_member_made_from_a_pack_with_nothing
+template <class... Ts> struct Tup { int n = (int)sizeof...(Ts); Tup() = default; template <class... A> explicit Tup(A&&... a) : n(100 + (int)sizeof...(A)) {} };
+struct Handle { enum Kind { New }; unsigned long long id; Handle() : id(0) {} explicit Handle(Kind) : id(7) {} };
+template <class... V> struct State {
+    template <class... In> explicit State(In&&... vars) : payload(static_cast<In&&>(vars)...), handle(Handle::New) {}
+    Tup<V...> payload; Handle handle;
+};
+int run() { State<> a; State<int, char> b(1, 'c'); return a.payload.n + (int)a.handle.id * 10 + b.payload.n * 100; }
+
+==== an_operator_for_a_deeply_nested_type
+namespace N { struct Ar { int n; }; }
+struct Leaf { int x; };
+template <class T> struct W { T v; };
+inline N::Ar& operator<<(N::Ar& a, Leaf& l) { a.n += l.x; return a; }
+template <class T> N::Ar& operator<<(N::Ar& a, W<T>& w) { a.n += 1; return a << w.v; }
+typedef W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<Leaf>>>>>>>>>>>>>>>>>>>> Deep;
+int use(N::Ar& ar, Deep& deep) { ar << deep; return ar.n; }
+int run() { N::Ar ar = {0}; alignas(8) static char bytes[16]; Deep* deep = (Deep*)bytes; *(int*)bytes = 300; return use(ar, *deep); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

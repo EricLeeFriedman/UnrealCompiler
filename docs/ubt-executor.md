@@ -93,17 +93,36 @@ on 14 job slots the first time and 10.4 s once the files are in the disk cache.
 
 ## Against UBT's own executor
 
-From the non-unity plan, everything the Core DLL needs, 861 actions (855 compiles, 5 links, a copy), builds through
-`ucc-build` and links. `tools/ubt/compare_executors.py` times the two executors on one action
-file, deleting every output before each run and checking they all exist after it:
+`tools/ubt/compare_executors.py` times the two executors on one action file, deleting every
+output before each run and checking they all exist after it.
 
-| Executor | Median of 2 runs | Best |
+The full unity editor build, 3,936 actions, on the Alienware (14 job slots, clang-cl 20.1.8).
+Two pairs of runs, one starting with each executor:
+
+| Executor | Pair 1 (UBT first) | Pair 2 (`ucc-build` first) |
 |---|---|---|
-| UBT (`-Mode=Execute -NoUBA`) | 104.0 s | 103.9 s |
-| `ucc-build run` | 105.7 s | 103.4 s |
+| UBT (`-Mode=Execute -NoUBA`) | 5,772 s | 5,679 s |
+| `ucc-build run` | 4,572 s | 4,545 s |
+| `ucc-build` as a share of UBT | 79% | 80% |
 
-That is parity, as it should be while both start the same commands. The run is about 1,270 CPU
-seconds on 14 job slots, so the compilers are the cost and the executor is not.
+Every action succeeded in all four runs. Both executors start the same commands with the same
+job count, so a fifth less time was not expected. `ucc-build` kept 13.3 of 14 job slots busy on
+average, which leaves little room for a better order to matter. The likely cause is memory:
+UBT's executor (UBA, even with `-NoUBA`) stops starting actions while the machine's memory load
+is above 80%, and this machine had about half of its 64 GB committed before the build began,
+with unity compiles taking 2.7 GB each. Partway through a UBT run it had 8 compilers going, not
+14. This is not confirmed by measurement (UBT's log has no times per action). `ucc-build` has
+no such brake, which is faster here and would be worse on a machine that runs out of memory.
+
+Where that build's time goes (`build_report.py` on pair 2): compiles are 59,500 of 60,300 CPU
+seconds, all 1,931 links together 800. The 1,892 unity translation units average 31 s each and
+the slowest take three minutes; the 12 PCHs cost 440 s in total. The measured critical path is
+266 s. So the build is bounded by compile throughput, not by its shape, and what remains to win
+is in the compiler.
+
+On a smaller cut of the non-unity plan, everything the Core DLL needs (861 actions: 855
+compiles, 5 links, a copy), the two were level: UBT 104.0 s and `ucc-build` 105.7 s, medians of
+2 runs.
 
 UBT's Execute mode cannot replay its own export as written: the export names each action's
 prerequisite actions, but the replay rebuilds the order from prerequisite files, which the

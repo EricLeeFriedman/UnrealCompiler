@@ -774,6 +774,9 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     bool move = source.kind != TypeKind::LValueRef;
                     if (facts & (move ? (kClassNonTrivialMove | kClassNonTrivialCopy) : kClassNonTrivialCopy)) result = Answer::No;
                     if (facts & kClassNonTrivialDtor) result = Answer::No;
+                    // The plain ones (nothing declared, nothing deleted, every member and base
+                    // the same): trivial.
+                    if (!(facts & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor))) result = Answer::Yes;
                 }
             }
             break;

@@ -1261,11 +1261,29 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return -1;
     Deduction d = {};
     deduction_begin(s, &d, tmpl);
-    if (d.count == 0 || d.count >= kMaxParams || written_count > d.count) return -1;
+    if (d.count == 0 || d.count >= kMaxParams) return -1;
     for (u32 i = 0; i < written_count; ++i) {
+        if (i >= d.count) return -1;
+        if (p->decls.data[d.params[i]].flags & kDeclPack) {
+            // Arguments written for a parameter pack: all that are left, where the pack is the
+            // template's last parameter ("f<A, Ts...>(args)"). (For one that is not, how many
+            // of them are the pack's is not followed.)
+            if (i + 1 != d.count) return -1;
+            if (i + 1 == written_count && written[i].kind == ArgKind::Pack) {
+                d.slots[i] = written[i];
+                break;
+            }
+            TArg pack = {};
+            pack.kind = ArgKind::Pack;
+            pack.value = (u64{s->targs.count} << 32) | (written_count - i);
+            for (u32 k = i; k < written_count; ++k) {
+                if (written[k].kind != ArgKind::Type && written[k].kind != ArgKind::Value && written[k].kind != ArgKind::Template) return -1;
+            }
+            for (u32 k = i; k < written_count; ++k) s->targs.push(written[k]);
+            d.slots[i] = pack;
+            break;
+        }
         if (written[i].kind != ArgKind::Type && written[i].kind != ArgKind::Value && written[i].kind != ArgKind::Template) return -1;
-        // Arguments written for a parameter pack: how many of them are the pack's is not followed.
-        if (p->decls.data[d.params[i]].flags & kDeclPack) return -1;
         d.slots[i] = written[i];
     }
     // The function's type with the template's own parameters still in it. For a member of a

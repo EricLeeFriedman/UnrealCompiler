@@ -1814,6 +1814,16 @@ slot, given 0 so that it frees nothing. "x.Base::~Base()" ends the part of x tha
 A conditional that is an lvalue, with an operand that is a constant here ("c ? x : kNone"),
 keeps that operand's value in a temporary.
 
+Template arguments written for a function template's last parameter, a pack, are all that
+are left of those written: "f<A, Ts...>(args)". A qualified name with template arguments
+that the parser found no declaration for is looked up in what qualifies it, which may be
+known only in the instance: "Super::Super::template f<A>(x)".
+
+"m(args...)" in a constructor, where the pack has nothing in this instance, is "m()".
+
+The classes associated with an argument are followed 64 deep through template arguments
+and bases (a tuple of a map of sets is past 16).
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1982,14 +1992,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 138 |
-| Functions generated in them, all computing what clang's do | 1498 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1395 |
+| Cases | 143 |
+| Functions generated in them, all computing what clang's do | 1547 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1444 |
 
-On the 72 quick-benchmark compiles, 224,986 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 229,079 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 224,166 are generated: 99.6%. Three of the 72 compiles
+each compile that uses them). 228,390 are generated: 99.7%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

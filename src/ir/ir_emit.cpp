@@ -4994,6 +4994,14 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             }
         }
     }
+    // "m(args...)" where the pack has nothing here: "m()".
+    bool empty_pack = false;
+    if (init != 0) {
+        const Node& n = p->nodes.data[init];
+        PackUse use = {};
+        empty_pack = (n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) && n.first != 0 && n.first == n.last &&
+                     p->nodes.data[n.first].kind == NodeKind::Pack && body_pack_use(&e->typer, n.first, &use) && use.count == 0;
+    }
     OverloadResult r = body_constructor(&e->typer, type, init, direct);
     if (r.kind == Overload::Unknown && init != 0 && !(plain_layout(s, type)->flags & kLayoutUserCtorDtor)) {
         // A list with lists inside it, which semantic analysis does not decide: for a class
@@ -5006,6 +5014,10 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     if (r.kind == Overload::None) {
         if (init == 0) {
             fail(e, "an object with no initializer and no constructor");
+            return;
+        }
+        if (empty_pack) {
+            default_into(e, type, to, true, 0);
             return;
         }
         // (A constructor's "m(x)" with no constructor called for m: x itself fills it, as
@@ -5041,8 +5053,8 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         u32 first = 0;
         bool is_list = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit;
         if (is_list) {
-            first = n.first;
-            empty_list = n.first == 0;
+            first = empty_pack ? 0 : n.first;
+            empty_list = first == 0;
         } else if (n.kind == NodeKind::Construct && !direct) {
             Expr made = body_expr(&e->typer, init);
             if (made.type != 0 && (canonical(s, made.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {

@@ -13,6 +13,7 @@
 // and nothing is guessed.
 #include "sema/sema_internal.h"
 
+#include <cstdio>
 #include <cstring>
 
 namespace uc {
@@ -152,6 +153,28 @@ char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualC
 
 bool put_type(Mangler* m, QualType type, bool is_parameter);
 bool put_function(Mangler* m, const Type& ft, bool special, u32 fn);
+bool mangle_function(Mangler* m, u32 fn);
+
+// How many lambdas are written in the tree at `node` before the one at `lambda`, itself
+// counted: *count is that when it is found.
+bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth) {
+    if (depth > 256) return false;
+    for (u32 at = node; at != 0; at = p->nodes.data[at].next) {
+        if (p->nodes.data[at].kind == NodeKind::Lambda) ++*count;
+        if (at == lambda) return true;
+        if (p->nodes.data[at].kind == NodeKind::DeclStmt) {
+            // The initializers of the variables a statement declares.
+            const Node& n = p->nodes.data[at];
+            for (u32 decl = n.ref; decl < n.extra; ++decl) {
+                const Decl& d = p->decls.data[decl];
+                if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0 && lambda_ordinal(p, d.init, lambda, count, depth + 1)) return true;
+            }
+        }
+        if (p->nodes.data[at].first != 0 && lambda_ordinal(p, p->nodes.data[at].first, lambda, count, depth + 1)) return true;
+        if (depth == 0) break;  // (the tree at `node`, not what follows it)
+    }
+    return false;
+}
 
 // One template argument: a type as it is, with "$$C" and its qualifiers before one that has
 // them; a value as "$0" and the number. A pack's arguments one after another, "$$V" if it has
@@ -459,6 +482,33 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put_name(m, ident_text(s, own_name));
             }
             return put_scope(m, c.a, around);
+        }
+        case TypeKind::Closure: {
+            // A lambda's class: "<lambda_N>", inside the function its expression is written
+            // in ("?0?" and the function's whole name). N counts the lambdas of that function
+            // in the order they are written, from 1. (clang numbers those of a function that
+            // is not inline through the whole file instead; such a name is this file's alone.)
+            const u64* fn = s->lambda_functions.find(c.a);
+            if (fn == nullptr || *fn == 0) return false;
+            u32 function = static_cast<u32>(*fn & 0xFFFFFFFFu);
+            const Decl& fd = p->decls.data[function];
+            if (fd.kind != DeclKind::Function || fd.init == 0) return false;
+            u32 number = 0;
+            if (!lambda_ordinal(p, fd.init, c.a, &number, 0)) return false;
+            char text[24] = {};
+            int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
+            char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+            std::memcpy(kept, text, static_cast<u64>(len));
+            put(m, 'V');
+            put_name(m, Str{kept, static_cast<u64>(len)});
+            put(m, str_lit("?0?"));
+            u32 outer = m->inst;
+            m->inst = c.d;
+            bool ok = mangle_function(m, function);
+            m->inst = outer;
+            if (!ok) return false;
+            put(m, '@');
+            return true;
         }
         case TypeKind::Vector: {
             // A vector is named as the union or struct the Microsoft headers have for it:

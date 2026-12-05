@@ -438,9 +438,37 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 c.depth = static_cast<u8>(min_of(d, 255));
                 return c;
             }
-            // Pointers to pointers that differ further in, pointers to functions that differ
-            // in noexcept: not judged.
-            if (fpt.kind == tpt.kind && (fpt.kind == TypeKind::Pointer || fpt.kind == TypeKind::Function || fpt.kind == TypeKind::Array)) {
+            if (fpt.kind == TypeKind::Pointer && tpt.kind == TypeKind::Pointer) {
+                // Pointers to pointers that differ further in, "T**" to "const T* const*": a
+                // conversion of qualifiers, if what is pointed to at the end is one type, each
+                // level only gains qualifiers, and every level above one that gains some
+                // (but the first) is const.
+                QualType a = fp;
+                QualType b = tp;
+                bool ok = adds;
+                bool all_const = true;  // of the levels gone through, in the target
+                for (u32 level = 0; level < 16 && ok; ++level) {
+                    u32 qa = qt_quals(a);
+                    u32 qb = qt_quals(b);
+                    if ((qa | qb) != qb) ok = false;
+                    if (qa != qb && !all_const) ok = false;
+                    if (!(qb & kQualConst)) all_const = false;
+                    const Type ta = type_of(s, a);
+                    const Type tb = type_of(s, b);
+                    if (ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer) {
+                        if ((a & ~kQualMask) != (b & ~kQualMask)) return conv_of(ta.kind == tb.kind && (ta.kind == TypeKind::Function || ta.kind == TypeKind::Array) ? Rank::Unknown : Rank::None);
+                        break;
+                    }
+                    a = canonical(s, ta.a);
+                    b = canonical(s, tb.a);
+                }
+                if (!ok) return conv_of(Rank::None);
+                Conv c = conv_of(Rank::Exact);
+                c.qualifies = true;
+                return c;
+            }
+            // Pointers to functions that differ in noexcept, to arrays that differ: not judged.
+            if (fpt.kind == tpt.kind && (fpt.kind == TypeKind::Function || fpt.kind == TypeKind::Array)) {
                 return conv_of(Rank::Unknown);
             }
             return conv_of(Rank::None);
@@ -1782,6 +1810,11 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* f
             if (d.kind == DeclKind::FunctionTemplate) {
                 // A template: what it converts to is deduced from what is wanted. One that is
                 // explicit is no part of an implicit conversion.
+                // Nor is one written to convert to a class ("operator TArray<U, A>&()").
+                QualType pattern = d.target != 0 ? conversion_target(s, d.target, env) : 0;
+                Type written = pattern != 0 ? canonical_type(s, pattern) : Type{};
+                if (written.kind == TypeKind::LValueRef || written.kind == TypeKind::RValueRef) written = canonical_type(s, written.a);
+                if (written.kind == TypeKind::Record) continue;
                 if (d.target == 0 || explicit_too || !has_keyword(s, d.target, Kw::explicit_)) templates = true;
                 continue;
             }

@@ -1580,6 +1580,30 @@ evaluated without the object: `UE_LOG` asks a log category's compile-time verbos
 told. An initializer for a member of an unnamed struct is found by the member's name also
 where the parser found something else of that name outside the class.
 
+"abc"_x, a string literal with a suffix of the program's own, is a call of the literal
+operator semantic analysis chose (`body_literal_operator`), given the characters and how many
+they are. Unreal's `TEXTVIEW` and `ANSITEXTVIEW` are written so. A literal operator is named
+"?__K" and its suffix, as clang names it.
+
+A function's name as a value is its address: "f" and "&f", for a function of a namespace
+where one function goes by the name. A function only this module can define is generated
+when it is named so, as when it is called. "p(args)" and "(*p)(args)" where p is a pointer to
+a function is a call of what the pointer holds, with the pointer's type saying how the
+arguments and the result travel.
+
+A function type as a template argument, "TFunctionRef<FString (double, double)>", is "$$A6"
+and the function in a name. An unnamed enum goes by its typedef's name, "typedef enum { ... }
+E;", as an unnamed struct does.
+
+A base's initializer may name the base by a qualified name, "UE::Math::TVector<T>(args)":
+the last of its names is the class's. A member function written in its class says for itself
+whether it is static, where a static function of the same name is beside it
+("static int Flags(int64)" and "int Flags() const"); one defined outside is static if a static
+one in the class takes as many parameters.
+
+`__is_trivially_constructible(T, const T&)` and `(T, T&&)` are true for a class whose copy and
+move are the plain ones, which is what tells Unreal's containers to copy elements with memcpy.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1748,15 +1772,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 85 |
-| Functions generated in them, all computing what clang's do | 1016 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 973 |
+| Cases | 91 |
+| Functions generated in them, all computing what clang's do | 1070 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1025 |
 
-On the 72 quick-benchmark compiles, 191,063 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 193,351 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 187,126 are generated: 98%. Two of the 72 compiles
-(`EntryPoints.cpp` and `MallocTBB.cpp`) have every one of their functions generated. LLVM accepts all 72 modules
+each compile that uses them). 189,682 are generated: 98%. Three of the 72 compiles
+(`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
+of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value
 where only numbers are handled, and static locals. No module is complete yet:

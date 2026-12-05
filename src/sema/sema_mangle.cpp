@@ -151,6 +151,7 @@ const char* builtin_code(Builtin b) {
 char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualConst) ? 1 : 0) + ((quals & kQualVolatile) ? 2 : 0)); }
 
 bool put_type(Mangler* m, QualType type, bool is_parameter);
+bool put_function(Mangler* m, const Type& ft, bool special, u32 fn);
 
 // One template argument: a type as it is, with "$$C" and its qualifiers before one that has
 // them; a value as "$0" and the number. A pack's arguments one after another, "$$V" if it has
@@ -188,7 +189,13 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 }
                 return put_type(m, element & ~kQualMask, false);
             }
-            if (kind == TypeKind::Function) return false;
+            if (kind == TypeKind::Function) {
+                // A function type, "TFunctionRef<void (int)>": "$$A6" and the function.
+                const Type fc = type_of(s, q);
+                if (fc.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) return false;
+                put(m, str_lit("$$A6"));
+                return put_function(m, fc, false, 0);
+            }
             bool pointer = kind == TypeKind::Pointer || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
             if (!pointer && (qt_quals(q) & (kQualConst | kQualVolatile))) {
                 put(m, str_lit("$$C"));
@@ -415,8 +422,8 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
         case TypeKind::Record:
         case TypeKind::Enum: {
             const Decl& d = p->decls.data[c.a];
-            // "typedef struct { ... } X;": the struct goes by the typedef's name.
-            bool by_typedef = d.name == 0 && c.kind == TypeKind::Record && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && c.d == 0;
+            // "typedef struct { ... } X;", "typedef enum { ... } E;": it goes by the typedef's name.
+            bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && c.d == 0;
             u32 own_name = by_typedef ? d.target : d.name;
             if (own_name == 0 || own_name >= kNameSpecial || (d.flags & kDeclLocal)) return false;
             // A class template's specialization is named with its arguments; a class or an
@@ -641,6 +648,24 @@ bool mangle_function(Mangler* m, u32 fn) {
         if (!put_template_name(m, d.name, m->inst, true)) return false;
     } else if (d.name != 0 && d.name < kNameSpecial) {
         put_name(m, ident_text(s, d.name));
+    } else if (d.name == kNameLiteralOperator) {
+        // operator""_x is "?__K_x@": the suffix is part of the string's token, or the name
+        // after it.
+        if (d.tok == 0 || d.tok + 2 >= p->toks.count || p->toks.data[d.tok + 1].kind != Tok::StringLiteral) return false;
+        Temp temp = temp_begin(&s->scratch);
+        Str spelling = pp_spelling(p->pp, &s->scratch, p->toks.data[d.tok + 1]);
+        Str suffix = {};
+        if (spelling.len > 2) {
+            suffix = Str{spelling.data + 2, spelling.len - 2};
+        } else if (p->toks.data[d.tok + 2].kind == Tok::Identifier) {
+            suffix = ident_text(s, p->toks.data[d.tok + 2].ident);
+        }
+        if (suffix.len != 0) {
+            put(m, str_lit("?__K"));
+            put_name(m, suffix);
+        }
+        temp_end(temp);
+        if (suffix.len == 0) return false;
     } else {
         const char* code = operator_code(d.name);
         if (code == nullptr) return false;

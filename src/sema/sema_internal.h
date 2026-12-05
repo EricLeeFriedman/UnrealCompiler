@@ -283,6 +283,10 @@ struct PackUse {
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// "abc"_x in a body: the literal operator that is called, the instance it is in, and the type
+// the string has without its suffix, an array of characters. False if the node is not such a
+// literal or the operator is not chosen.
+bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array);
 // A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
 // it names, each for the base that element makes: the packs, as body_pack_use gives them.
 // False if the initializer is not followed by "...", or its packs have no arguments here.

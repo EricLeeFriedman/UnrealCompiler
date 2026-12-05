@@ -567,11 +567,12 @@ Expr function_name_type(Typer* t, const Node& n) {
 }
 
 // "abc"_x: what the literal operator _x returns for the string's first character and its length.
-Expr literal_operator_expr(Typer* t, const Node& n) {
+OverloadResult literal_operator(Typer* t, const Node& n, QualType* array_type) {
     Sema* s = t->s;
     u32 suffixed = 0;
     Expr text = string_type(s, n, &suffixed);
-    if (text.type == 0 || suffixed == 0 || t->function == 0) return unknown();
+    if (text.type == 0 || suffixed == 0 || t->function == 0) return OverloadResult{};
+    *array_type = text.type;
     const Type array = type_of(s, text.type);
     Expr args[2] = {};
     args[0] = prvalue(type_pointer(s, array.a));
@@ -582,10 +583,26 @@ Expr literal_operator_expr(Typer* t, const Node& n) {
     while (at != 0 && spelling.data[at - 1] != '"') --at;
     OverloadResult r = resolve_literal_operator(s, t->function, Str{spelling.data + at, spelling.len - at}, args, 2);
     temp_end(temp);
+    return r;
+}
+
+Expr literal_operator_expr(Typer* t, const Node& n) {
+    QualType array = 0;
+    OverloadResult r = literal_operator(t, n, &array);
     return r.kind == Overload::Chosen ? r.value : unknown();
 }
 
 }  // namespace
+
+bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array) {
+    const Node n = t->s->p->nodes.data[node];
+    if (n.kind != NodeKind::String) return false;
+    OverloadResult r = literal_operator(t, n, array);
+    if (r.kind != Overload::Chosen || r.decl == 0) return false;
+    *fn = r.decl;
+    *inst = r.inst;
+    return true;
+}
 
 static u32 first_token(const Parser* p, u32 node, u32 depth);
 
@@ -3051,12 +3068,20 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
     bool is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend)) {
         // A definition outside the class does not repeat "static": the declaration inside says.
-        for (u32 m = p->decls.data[scope.owner].first_child; m != 0 && !is_static; m = p->decls.data[m].next) {
+        // (One written in the class says for itself: "static int f(int)" beside "int f() const".)
+        bool in_class = false;
+        for (u32 m = p->decls.data[scope.owner].first_child; m != 0 && !in_class; m = p->decls.data[m].next) in_class = m == function;
+        u32 own_params = 0;
+        for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) own_params += p->decls.data[c].kind == DeclKind::Param;
+        for (u32 m = p->decls.data[scope.owner].first_child; m != 0 && !is_static && !in_class; m = p->decls.data[m].next) {
             const Decl& md = p->decls.data[m];
             if (md.kind != DeclKind::Function || md.name != d.name || m == function) continue;
             const DeclSyntax* mx = syntax_or_null(s, m);
-            // Any static function of that name: which one is defined here is not matched up.
-            if (mx != nullptr && (mx->extra & kSyntaxStatic)) is_static = true;
+            // A static function of that name that takes as many: which one is defined here is
+            // not matched up further.
+            u32 params = 0;
+            for (u32 c = md.first_child; c != 0; c = p->decls.data[c].next) params += p->decls.data[c].kind == DeclKind::Param;
+            if (mx != nullptr && (mx->extra & kSyntaxStatic) && params == own_params) is_static = true;
         }
         if (!is_static) {
             t->cls = scope.owner;

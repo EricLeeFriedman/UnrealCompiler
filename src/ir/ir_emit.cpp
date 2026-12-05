@@ -144,6 +144,7 @@ struct ClosureCall {
     QualType fn_type;
     Str object;        // the closure's address
     bool with_this;    // the result is passed as a member function's of that kind is
+    bool pointer;      // not a closure: a call through a pointer to function, which `name` is the value of
 };
 
 struct Module {
@@ -1667,10 +1668,11 @@ void push_units(Arena* to, u32 code, u32 unit, bool as_written) {
 // A string literal: its characters, with the zero that ends them, are a constant of the
 // module, and the expression is that array. The elements are of 8, 16 or 32 bits, as the
 // literal's prefix says (semantic analysis gave the array its type by it).
-Val string_literal(Emit* e, u32 node) {
+// (`typed`: the array's type, for a literal with a suffix of the program's own, whose
+// expression is not the array.)
+Val string_chars(Emit* e, u32 node, Expr typed) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
-    Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a string literal with no type");
     const Type array = canonical_type(s, typed.type);
     if (array.kind != TypeKind::Array || scalar_of(s, array.a).kind != kInt) return fail(e, "a string literal that is not an array of characters");
@@ -1681,7 +1683,7 @@ Val string_literal(Emit* e, u32 node) {
         const PpToken& tok = tok_at(s, t);
         bool is_string = tok.kind == Tok::StringLiteral || tok.kind == Tok::WideStringLiteral || tok.kind == Tok::Utf8StringLiteral ||
                          tok.kind == Tok::Utf16StringLiteral || tok.kind == Tok::Utf32StringLiteral;
-        if (!is_string || (tok.flags & kTokHasUdSuffix)) return fail(e, "a string literal of this kind");
+        if (!is_string) return fail(e, "a string literal of this kind");
         Temp temp = temp_begin(&s->scratch);
         Str text = pp_spelling(s->p->pp, &s->scratch, tok);
         // The prefix: u8, u, U or L, then R for a raw one.
@@ -1694,6 +1696,8 @@ Val string_literal(Emit* e, u32 node) {
         bool raw = text.len > prefix && text.data[prefix] == 'R';
         u64 begin = prefix + (raw ? 2 : 1);
         u64 end = text.len != 0 ? text.len - 1 : 0;
+        // (Past a suffix of the program's own, "abc"_x.)
+        while ((tok.flags & kTokHasUdSuffix) && end > begin && text.data[end] != '"') --end;
         bool ok = text.len >= begin + 1 && text.data[begin - 1] == '"' && text.data[end] == '"';
         if (ok && raw) {
             // R"delim( ... )delim"
@@ -1789,6 +1793,32 @@ Val string_literal(Emit* e, u32 node) {
     v.type = typed.type;
     v.is_lvalue = true;
     return v;
+}
+
+Val string_literal(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    bool suffixed = false;
+    for (u32 t = n.tok; t < n.extra; ++t) suffixed = suffixed || (tok_at(s, t).flags & kTokHasUdSuffix) != 0;
+    Expr typed = body_expr(&e->typer, node);
+    if (!suffixed) return string_chars(e, node, typed);
+    // "abc"_x: a call of the literal operator, with the characters and how many they are.
+    u32 fn = 0;
+    u32 inst = 0;
+    Expr chars = {};
+    chars.category = kLvalue;
+    if (typed.type == 0 || !body_literal_operator(&e->typer, node, &fn, &inst, &chars.type)) return fail(e, "a string literal with a suffix whose operator is not chosen");
+    Val array = string_chars(e, node, chars);
+    if (e->why != nullptr) return Val{};
+    const Type at = canonical_type(s, chars.type);
+    Val operands[2] = {};
+    operands[0].text = array.text;
+    operands[0].type = type_pointer(s, at.a);
+    operands[0].scalar = Scalar{kPointer, 64, false};
+    operands[1] = constant(e, type_builtin(s, Builtin::ULongLong), at.b - 1);
+    Str into = e->into;
+    e->into = Str{};
+    return call_given(e, node, fn, inst, typed.type, operands, 2, into);
 }
 
 // Notes that the module uses `name`, and returns its place in Module::used.
@@ -2104,6 +2134,51 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         made.type = var_type;
         made.scalar = var_scalar;
         made.is_lvalue = true;
+        return made;
+    }
+    if (d.kind == DeclKind::Function && !(d.flags & kDeclTemplated)) {
+        // A function's name as a value: its address. Only a function of a namespace, and
+        // only where one function goes by the name there: which of several is meant is for
+        // what the value is given to to say, which is not followed.
+        const Type tc = canonical_type(s, typed.type);
+        QualType fn_type = tc.kind == TypeKind::Function ? canonical(s, typed.type) & ~kQualMask : 0;
+        if (tc.kind == TypeKind::Pointer && canonical_type(s, tc.a).kind == TypeKind::Function) fn_type = canonical(s, tc.a) & ~kQualMask;
+        if (fn_type == 0) return fail(e, "a function's name with no type");
+        if (home_scope(p, decl).kind != ScopeKind::Namespace) return fail(e, "a member function's name as a value");
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        u32 steps = 0;
+        for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+            const Decl& other = p->decls.data[x];
+            if (other.scope != d.scope || x == decl) continue;
+            QualType other_type = other.kind == DeclKind::Function && !(other.flags & kDeclTemplated) ? decl_type(s, x, 0) : 0;
+            if (++steps > 64 || other_type == 0 || canonical(s, other_type) != canonical(s, decl_type(s, decl, 0))) {
+                return fail(e, "a function's name as a value where several go by it");
+            }
+        }
+        Str name = mangled(e, decl, 0);
+        if (name.len == 0) return fail(e, "a function with no mangled name yet, named as a value");
+        note_used(e->m, name, decl, 0, true);
+        {
+            // A function only this module can define is generated if it is used: now it is.
+            u32 definition = definition_of(s, decl, 0);
+            const Decl& dd = p->decls.data[definition];
+            bool comdat = false;
+            bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
+            if (has_body && linkage_of(s, definition, 0, true, &comdat)[0] != 'd') {
+                bool added = false;
+                e->m->is_wanted.find_or_add(u64{definition}, 1, &added);
+                if (added) e->m->wanted.push(Entity{definition, 0});
+            }
+        }
+        char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
+        text[0] = '@';
+        text[1] = '"';
+        std::memcpy(text + 2, name.data, name.len);
+        text[name.len + 2] = '"';
+        Val made = {};
+        made.text = Str{text, name.len + 3};
+        made.type = type_pointer(s, fn_type);
+        made.scalar = Scalar{kPointer, 64, false};
         return made;
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return fail(e, "a name that is not a variable");
@@ -2670,6 +2745,18 @@ Val unary_expr(Emit* e, u32 node) {
         case Tok::Amp: {
             Val object = expr(e, n.first);
             if (e->why != nullptr) return Val{};
+            {
+                // "&f": a function's name is its address already.
+                u32 named = n.first;
+                while (e->s->p->nodes.data[named].kind == NodeKind::Paren && e->s->p->nodes.data[named].first != 0) named = e->s->p->nodes.data[named].first;
+                u32 decl = 0;
+                u32 inst = 0;
+                if (!object.is_lvalue && object.scalar.kind == kPointer && e->s->p->nodes.data[named].kind == NodeKind::Name && body_name(&e->typer, named, &decl, &inst) &&
+                    e->s->p->decls.data[decl].kind == DeclKind::Function) {
+                    v.text = object.text;
+                    return v;
+                }
+            }
             if (!object.is_lvalue || object.bit_width != 0) return fail(e, "the address of this");
             v.text = object.text;
             return v;
@@ -2877,7 +2964,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (closure != nullptr) {
         // A lambda's function is given its closure's address first.
         object = closure->object;
-        has_object = true;
+        has_object = !closure->pointer;
     } else if (home.kind == ScopeKind::Class) {
         u32 declared = member_declaration(s, callee, callee_inst);
         if (d.name == kNameDestructor || (d.name == kNameConstructor && constructed.len == 0)) return fail(e, "a call of a constructor or a destructor");
@@ -3165,6 +3252,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     }
     if (is_virtual) {
         putf(e->out, " %.*s(", S(through));
+    } else if (closure != nullptr && closure->pointer) {
+        putf(e->out, " %.*s(", S(name));
     } else {
         putf(e->out, " @\"%.*s\"(", S(name));
     }
@@ -4039,6 +4128,35 @@ Val call_expr(Emit* e, u32 node) {
     if (!body_callee(&e->typer, node, &callee, &callee_inst)) {
         Expr called = body_expr(&e->typer, n.first);
         if (called.type != 0 && canonical_type(s, called.type).kind == TypeKind::Closure) return closure_call(e, node);
+        {
+            // A call through a pointer to function, "p(args)" or "(*p)(args)": of the function
+            // the pointer holds, with the pointer's type saying how the arguments go.
+            u32 through = n.first;
+            for (;;) {
+                const Node& tn = p->nodes.data[through];
+                bool deref = tn.kind == NodeKind::Unary && static_cast<Tok>(tn.op) == Tok::Star;
+                if ((tn.kind != NodeKind::Paren && !deref) || tn.first == 0) break;
+                through = tn.first;
+            }
+            Expr pointed = body_expr(&e->typer, through);
+            const Type pc = pointed.type != 0 ? canonical_type(s, pointed.type) : Type{};
+            if (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function && !(canonical_type(s, pc.a).flags & kTypeVariadic)) {
+                Val target = rvalue(e, through);
+                if (e->why != nullptr) return Val{};
+                ClosureCall call = {};
+                call.name = target.text;
+                call.fn_type = pc.a;
+                call.pointer = true;
+                u32 args[kMaxCallArgs] = {};
+                u32 argc = 0;
+                for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
+                    if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
+                    args[argc++] = arg;
+                }
+                e->closure = &call;
+                return emit_call(e, node, 0, 0, 0, false, args, argc, false);
+            }
+        }
         {
             // "p->~T()", "x.~T()" and "p->T::~T()": the object is ended where it is.
             u32 member = n.first;
@@ -6246,18 +6364,21 @@ void member_initializers(Emit* e, u32 fn) {
             if (!is_base && mi.ref == named) return child;
             if (!is_base) continue;
             if (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Field) continue;
-            // A base is named by its class, however the name was found: by the class's name.
-            const PpToken& name = tok_at(s, mi.tok);
-            bool same_name = name.kind == Tok::Identifier && name.ident == p->decls.data[named].name && mi.extra == mi.tok + 1;
+            // A base is named by its class, however the name was found: by the class's name,
+            // which is the last of a qualified one's, "UE::Math::TVector<T>(args)".
+            u32 name_tok = mi.tok;
+            while (name_tok + 2 < mi.extra && tok_at(s, name_tok).kind == Tok::Identifier && tok_is(s, name_tok + 1, Tok::ColonColon)) name_tok += 2;
+            const PpToken& name = tok_at(s, name_tok);
+            bool same_name = name.kind == Tok::Identifier && name.ident == p->decls.data[named].name && mi.extra == name_tok + 1;
             if (same_name || (mi.ref != 0 && tag_key(s, mi.ref) == tag_key(s, named))) return child;
-            if (name.kind == Tok::Identifier && name.ident == p->decls.data[named].name && tok_is(s, mi.tok + 1, Tok::Less)) {
+            if (name.kind == Tok::Identifier && name.ident == p->decls.data[named].name && tok_is(s, name_tok + 1, Tok::Less)) {
                 // By a template's name and arguments, "TBase<false>(args)": the base that is
                 // an instance of that template, if only one base goes by the name.
                 u32 so_named = 0;
                 for (u32 k = 0; k + layout->vbase_count < layout->base_count; ++k) {
                     so_named += p->decls.data[s->bases.data[layout->first_base + k].decl].name == name.ident;
                 }
-                u32 close = skip_template_args(s, mi.tok + 1);
+                u32 close = skip_template_args(s, name_tok + 1);
                 if (so_named == 1 && close != 0 && close == mi.extra) return child;
                 // "TBase<Ts>(args)...": one for each of the bases that go by the name, in
                 // their order.

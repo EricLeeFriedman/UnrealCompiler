@@ -253,6 +253,10 @@ struct Typer {
     u32 pack_at;        // inside "pattern...": which element is being typed, + 1; 0 outside one
     u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
                         // operator_expr decides is kept under it. 0 where nothing is kept
+    u32 auto_params[8];    // in the body of a lambda with "auto" parameters, called with arguments of
+    QualType auto_types[8];  // some types: those parameters and what each is declared as for that call
+    u32 auto_count;
+    u64 variant;        // a hash of those types: what is kept for a node is kept apart by it. 0 outside
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
 };
@@ -283,6 +287,14 @@ struct PackUse {
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// A lambda's object of type `closure`, called with arguments of these types: the function its
+// body is for that call, its result and its parameters. For a lambda with "auto" parameters
+// each call with other types is another function. 0 if that is not known.
+QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc);
+// The typer for the body of the lambda `closure` is the class of, called as `function`
+// (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
+// standing for that call's types. False if where it is written is not known.
+bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // "abc"_x in a body: the literal operator that is called, the instance it is in, and the type
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.

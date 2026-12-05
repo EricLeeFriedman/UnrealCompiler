@@ -474,6 +474,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->outside_list.init(&s->arena, 64);
     s->deduction_insts.init(&s->arena);
     s->deductions.init(&s->arena, 1 << 10);
+    s->lambda_functions.init(&s->arena, 1 << 8);
     s->models.init(&s->arena, 1 << 8);
     s->operator_results.init(&s->arena, 1 << 10);
     s->operator_result_words.init(&s->arena);

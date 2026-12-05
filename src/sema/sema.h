@@ -388,6 +388,8 @@ struct Sema {
                                         // question, and whatever asked was left out for it
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
+    HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
+                                         //   << 32 the Lambda whose body it is in, if any
     HashMap<u64, u64> deductions;       // a hash of a function template and a call's argument types to what
                                         //   deduce_call made of them: instance << 2 | its result + 1
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an

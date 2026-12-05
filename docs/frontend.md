@@ -1604,6 +1604,28 @@ one in the class takes as many parameters.
 `__is_trivially_constructible(T, const T&)` and `(T, T&&)` are true for a class whose copy and
 move are the plain ones, which is what tells Unreal's containers to copy elements with memcpy.
 
+A lambda's class is named, where a template is given it: "V<lambda_N>@?0??f@@YAHXZ@", the
+lambda inside the function its expression is written in (`Sema::lambda_functions` keeps
+that), N counting that function's lambdas in the order they are written, from 1. clang numbers
+the lambdas of a function that is not inline through the whole file instead; such a name is
+one object file's own, so the two need not agree. The lambda's function itself stays a
+function of the module with no name others see ("lambda.N"), called by whatever instance was
+given the closure.
+
+A lambda with "auto" parameters is a function for each call's argument types
+(`body_closure_function`): each parameter is deduced as a template's parameter of the same
+form is ("auto", "const auto&", "auto&&", "auto*"), and the body is typed where the lambda is
+written with those parameters bound (`Typer::auto_params`). What is kept for a node of that
+body is kept apart by the call's types (`Typer::variant`). The generator makes each such
+function the first time it is called with those types, which may be from another function:
+`body_closure_begin` gives the typer of where it is written. A lambda written inside one
+with "auto" parameters is not followed.
+
+A static member named in a template's instance: of a class that is not a template, the
+variable it always is; of a class template's instance, its initializer's value there if it is
+a constant, else (declared with no value and defined by no template here) the variable some
+object file defines for that specialization, by its name.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1772,14 +1794,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 91 |
-| Functions generated in them, all computing what clang's do | 1070 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1025 |
+| Cases | 94 |
+| Functions generated in them, all computing what clang's do | 1113 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1049 |
 
-On the 72 quick-benchmark compiles, 193,351 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 202,168 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 189,682 are generated: 98%. Three of the 72 compiles
+each compile that uses them). 199,168 are generated: 98.5%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

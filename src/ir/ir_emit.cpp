@@ -134,6 +134,9 @@ struct LambdaInfo {
     QualType fn_type;    // what it is called as: its result and its parameters
     QualType this_class;
     bool emitted;
+    bool generic;        // it has "auto" parameters: no function of its own, one for each call's
+                         // types, each an entry after this one with those as its fn_type
+    bool remote;         // such a function: generated where it is called, not where it is written
 };
 UC_ASSERT_PLAIN_DATA(LambdaInfo);
 inline constexpr u32 kNoThis = ~0u;
@@ -1543,6 +1546,10 @@ Scalar common_scalar(Scalar a, Scalar b) {
 
 // The declaration's type in the function being generated.
 QualType declared_type(Emit* e, u32 decl) {
+    // (An "auto" parameter of the lambda being generated for one call's types.)
+    for (u32 i = 0; i < e->typer.auto_count; ++i) {
+        if (e->typer.auto_params[i] == decl) return e->typer.auto_types[i];
+    }
     QualType type = expr_decl_type(e->s, decl, e->typer.body_inst);
     if (type == 0 || is_unresolved(e->s, type)) {
         // "auto f = [...] { ... };": the lambda's closure type, which is known where it is written.
@@ -2190,6 +2197,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         return local_value(e, e->pack_first_slot + at - 1, s->type_lists.data[e->pack_type_at + at - 1]);
     }
     QualType declared = declared_type(e, decl);
+    if ((declared == 0 || is_unresolved(s, declared)) && d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class &&
+        p->nodes.data[node].kind == NodeKind::Name) {
+        // A static member of a class template's instance: its type is read in that instance.
+        u32 named = 0;
+        u32 member_inst = 0;
+        if (body_name(&e->typer, node, &named, &member_inst) && named == decl && member_inst != 0) declared = decl_type(s, decl, member_inst);
+    }
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a variable with no type");
     Val v = {};
     v.is_lvalue = true;
@@ -2198,16 +2212,43 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         if (p->scopes.data[d.scope].kind == ScopeKind::Class) {
             // A static member of a class that is not a template.
             u32 owner = p->scopes.data[d.scope].owner;
-            if (e->inst != 0 || owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner)) {
+            if (owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner)) {
                 // A constant whose value is known where it is named is that value.
                 Value known = {};
                 Why known_why = Why::None;
                 Scalar known_as = scalar_of(s, typed.type);
-                if ((qt_quals(canonical(s, declared)) & kQualConst) && (known_as.kind == kInt || known_as.kind == kBool) &&
-                    eval_node(s, node, e->typer.env, &known, &known_why)) {
+                bool is_const = (qt_quals(canonical(s, declared)) & kQualConst) != 0;
+                if (is_const && (known_as.kind == kInt || known_as.kind == kBool) && eval_node(s, node, e->typer.env, &known, &known_why)) {
                     return constant(e, typed.type, known.bits);
                 }
-                return fail(e, "a static member of a class template");
+                // The instance of the class it is a member of, where it is named alone.
+                u32 named = 0;
+                u32 member_inst = 0;
+                bool placed = p->nodes.data[node].kind == NodeKind::Name && body_name(&e->typer, node, &named, &member_inst) && named == decl && member_inst != 0;
+                if (placed && is_const && d.init != 0 && (known_as.kind == kInt || known_as.kind == kBool) &&
+                    eval_node(s, d.init, Env{member_inst, decl}, &known, &known_why)) {
+                    // Its initializer's value, in that instance.
+                    return constant(e, typed.type, known.bits);
+                }
+                // One declared in the class with no value, and defined by no template here:
+                // a specialization of it is defined in some object file, by its name.
+                bool defined_here = d.init != 0;
+                const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+                for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+                    if (x != decl && p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].scope == d.scope) defined_here = true;
+                }
+                Str member_name = placed && !defined_here && !is_reference(s, declared) ? mangled(e, decl, member_inst) : Str{};
+                if (member_name.len == 0) return fail(e, "a static member of a class template");
+                note_used(e->m, member_name, decl, member_inst, false);
+                char* member_text = static_cast<char*>(arena_push(e->scratch, member_name.len + 3, 1));
+                member_text[0] = '@';
+                member_text[1] = '"';
+                std::memcpy(member_text + 2, member_name.data, member_name.len);
+                member_text[member_name.len + 2] = '"';
+                v.text = Str{member_text, member_name.len + 3};
+                v.type = declared;
+                v.scalar = scalar_of(s, declared);
+                return v;
             }
         } else if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) {
             return fail(e, "a static member");
@@ -6631,11 +6672,21 @@ i32 lambda_info(Emit* e, u32 lambda) {
     u32 count = 0;
     for (u32 param = ln.ref, i = 0; param != 0 && i < ln.op; param = p->decls.data[param].next, ++i) {
         QualType type = expr_decl_type(s, param, e->typer.body_inst != 0 ? e->typer.env.inst : 0);
-        if (type == 0 || is_unresolved(s, type) || count == kMaxCallArgs) {
-            fail(e, "a lambda with a parameter whose type is not known");
+        if (count == kMaxCallArgs) {
+            fail(e, "a lambda with this many parameters");
             return -1;
         }
+        if (type == 0 || is_unresolved(s, type)) info.generic = true;
         params[count++] = type;
+    }
+    if (info.generic) {
+        // "auto" parameters: what it is called as is each call's to say.
+        if (e->typer.auto_count != 0) {
+            fail(e, "a lambda with auto parameters inside another");
+            return -1;
+        }
+        info.number = m->lambdas.count;
+        return static_cast<i32>(m->lambdas.push(info));
     }
     QualType result = body_closure_result(&e->typer, lambda);
     if (result == 0 || is_unresolved(s, result)) {
@@ -6763,7 +6814,7 @@ Val lambda_expr(Emit* e, u32 node) {
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(self), S(field));
     }
-    if (!info.emitted) {
+    if (!info.emitted && !info.generic) {
         e->m->lambdas.data[index].emitted = true;
         const char* why = nullptr;
         if (!emit_lambda(e, static_cast<u32>(index), &why)) return fail(e, why != nullptr ? why : "a lambda");
@@ -6788,6 +6839,35 @@ Val closure_call(Emit* e, u32 node) {
     const LambdaInfo* info = nullptr;
     for (u32 i = 0; i < e->m->lambdas.count && info == nullptr; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d) info = &e->m->lambdas.data[i];
+    }
+    if (info != nullptr && info->generic) {
+        // One with "auto" parameters: the function its body is for arguments of these types,
+        // generated the first time it is called with them.
+        Expr given[kMaxCallArgs] = {};
+        u32 given_count = 0;
+        for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
+            if (given_count == kMaxCallArgs) return fail(e, "a call with this many arguments");
+            given[given_count++] = body_expr(&e->typer, arg);
+        }
+        QualType function = body_closure_function(&e->typer, object.type, given, given_count);
+        if (function == 0) return fail(e, "a call of a lambda with auto parameters whose types are not known here");
+        i32 found = -1;
+        for (u32 i = 0; i < e->m->lambdas.count && found < 0; ++i) {
+            const LambdaInfo& other = e->m->lambdas.data[i];
+            if (other.node == c.a && other.inst == c.d && !other.generic && canonical(s, other.fn_type) == canonical(s, function)) found = static_cast<i32>(i);
+        }
+        if (found < 0) {
+            LambdaInfo made = *info;
+            made.generic = false;
+            made.remote = true;
+            made.fn_type = function;
+            made.number = e->m->lambdas.count;
+            made.emitted = true;
+            found = static_cast<i32>(e->m->lambdas.push(made));
+            const char* why = nullptr;
+            if (!emit_lambda(e, static_cast<u32>(found), &why)) return fail(e, why != nullptr ? why : "a lambda");
+        }
+        info = &e->m->lambdas.data[found];
     }
     if (info == nullptr || !info->emitted) return fail(e, "a call of a closure of a lambda written elsewhere");
     char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
@@ -6833,7 +6913,16 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     e->typer = outer->typer;
     e->initializers = outer->initializers;
     const Type ft = canonical_type(s, info.fn_type);
-    if (e->typer.lambda_count == 8) {
+    // (One generated where it is called: typed where it is written, for that call's types.)
+    bool placed = !info.remote || body_closure_begin(s, &e->typer, type_closure(s, info.node, info.inst), info.fn_type);
+    if (info.remote && placed) {
+        e->fn = e->typer.function;
+        e->inst = info.inst;
+        e->initializers = 0;
+    }
+    if (!placed) {
+        fail(e, "a lambda with auto parameters written where that is not followed");
+    } else if (e->typer.lambda_count == 8) {
         fail(e, "lambdas nested this deep");
     } else {
         e->typer.lambdas[e->typer.lambda_count++] = info.node;

@@ -1626,6 +1626,23 @@ variable it always is; of a class template's instance, its initializer's value t
 a constant, else (declared with no value and defined by no template here) the variable some
 object file defines for that specialization, by its name.
 
+`std::is_invocable_v<F, Args...>` and `std::is_invocable_r_v<R, F, Args...>` are answered
+directly (`invocable_value`, as `TModels_V` is): the standard library works them out through
+many templates, and what they ask is whether a call is well-formed. `invocable_with` types
+that call: of a function, a pointer or reference to one, a lambda's object, or an object of a
+class with operator(). `TFunctionRef`'s constructor is constrained on it.
+
+"auto f(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...))", which is Unreal's `Invoke`: in a
+function's own declaration, where its type is not made yet, a parameter pack's element is of
+the type the parameter is declared as with the pack's name standing for the element, and
+how many elements there are is what the template's packs say. `expr_valid` judges
+"pattern..." element by element, and a call of what is not a name ("((F&&)f)(args)").
+
+A static member function's name as a value is its address, in the instance it is a member in
+("&TFunctionRefCaller<F, R, P...>::Call"). A reference to a function is bound to the
+function's address, and a call through one, or through "*p" where p points to a function, is
+a call of that address.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1794,14 +1811,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 94 |
-| Functions generated in them, all computing what clang's do | 1113 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1049 |
+| Cases | 96 |
+| Functions generated in them, all computing what clang's do | 1140 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1062 |
 
-On the 72 quick-benchmark compiles, 202,168 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 202,904 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 199,168 are generated: 98.5%. Three of the 72 compiles
+each compile that uses them). 199,961 are generated: 98.5%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

@@ -2144,37 +2144,44 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         return made;
     }
     if (d.kind == DeclKind::Function && !(d.flags & kDeclTemplated)) {
-        // A function's name as a value: its address. Only a function of a namespace, and
-        // only where one function goes by the name there: which of several is meant is for
-        // what the value is given to to say, which is not followed.
+        // A function's name as a value: its address. Only a function of a namespace or a
+        // static member function, and only where one function goes by the name there: which
+        // of several is meant is for what the value is given to to say, which is not followed.
         const Type tc = canonical_type(s, typed.type);
         QualType fn_type = tc.kind == TypeKind::Function ? canonical(s, typed.type) & ~kQualMask : 0;
         if (tc.kind == TypeKind::Pointer && canonical_type(s, tc.a).kind == TypeKind::Function) fn_type = canonical(s, tc.a) & ~kQualMask;
         if (fn_type == 0) return fail(e, "a function's name with no type");
-        if (home_scope(p, decl).kind != ScopeKind::Namespace) return fail(e, "a member function's name as a value");
+        u32 fn_inst = 0;  // the instance a member is one in
+        if (home_scope(p, decl).kind != ScopeKind::Namespace) {
+            u32 named = 0;
+            bool is_static = home_scope(p, decl).kind == ScopeKind::Class && has_specifier(s, member_declaration(s, decl, 0), Kw::static_);
+            if (!is_static || p->nodes.data[node].kind != NodeKind::Name || !body_name(&e->typer, node, &named, &fn_inst) || named != decl) {
+                return fail(e, "a member function's name as a value");
+            }
+        }
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
         u32 steps = 0;
         for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
             if (other.scope != d.scope || x == decl) continue;
-            QualType other_type = other.kind == DeclKind::Function && !(other.flags & kDeclTemplated) ? decl_type(s, x, 0) : 0;
-            if (++steps > 64 || other_type == 0 || canonical(s, other_type) != canonical(s, decl_type(s, decl, 0))) {
+            QualType other_type = other.kind == DeclKind::Function && !(other.flags & kDeclTemplated) ? decl_type(s, x, fn_inst) : 0;
+            if (++steps > 64 || other_type == 0 || canonical(s, other_type) != canonical(s, decl_type(s, decl, fn_inst))) {
                 return fail(e, "a function's name as a value where several go by it");
             }
         }
-        Str name = mangled(e, decl, 0);
+        Str name = mangled(e, decl, fn_inst);
         if (name.len == 0) return fail(e, "a function with no mangled name yet, named as a value");
-        note_used(e->m, name, decl, 0, true);
+        note_used(e->m, name, decl, fn_inst, true);
         {
             // A function only this module can define is generated if it is used: now it is.
-            u32 definition = definition_of(s, decl, 0);
+            u32 definition = definition_of(s, decl, fn_inst);
             const Decl& dd = p->decls.data[definition];
             bool comdat = false;
             bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
-            if (has_body && linkage_of(s, definition, 0, true, &comdat)[0] != 'd') {
+            if (has_body && linkage_of(s, definition, fn_inst, true, &comdat)[0] != 'd') {
                 bool added = false;
-                e->m->is_wanted.find_or_add(u64{definition}, 1, &added);
-                if (added) e->m->wanted.push(Entity{definition, 0});
+                e->m->is_wanted.find_or_add((u64{fn_inst} << 32) | definition, 1, &added);
+                if (added) e->m->wanted.push(Entity{definition, fn_inst});
             }
         }
         char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
@@ -2778,7 +2785,7 @@ Val unary_expr(Emit* e, u32 node) {
             Val pointer = rvalue(e, n.first);
             if (e->why != nullptr) return Val{};
             if (pointer.scalar.kind != kPointer) return fail(e, "an indirection through this");
-            if (canonical_type(s, typed.type).kind == TypeKind::Function) return fail(e, "an indirection through a pointer to a function");
+            // (Through a pointer to a function: the function, whose address the pointer is.)
             v.text = pointer.text;
             v.is_lvalue = true;
             return v;
@@ -3144,9 +3151,19 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             Passing pass = param_passing(s, param);
             passed[argc] = pass;
             if (pass.how == kPassBad) return fail(e, "an argument of this type");
-            Str converted = is_reference(s, param) && given == nullptr ? converted_for_reference(e, arg, canonical_type(s, param).a) : Str{};
+            // (A reference to a function is the function's address, which its name's value is.)
+            bool to_function = is_reference(s, param) && canonical_type(s, canonical_type(s, param).a).kind == TypeKind::Function;
+            Str converted = is_reference(s, param) && given == nullptr && !to_function ? converted_for_reference(e, arg, canonical_type(s, param).a) : Str{};
             if (e->why != nullptr) return Val{};
-            if (converted.len != 0) {
+            if (to_function) {
+                Val function = with_address(e, given != nullptr ? given[at] : expr(e, arg));
+                if (e->why != nullptr) return Val{};
+                if (!function.is_lvalue && function.scalar.kind != kPointer) return fail(e, "a reference to a function bound to something else");
+                Val referred = {};
+                referred.text = function.text;
+                referred.scalar = Scalar{kPointer, 64, false};
+                args[argc] = referred;
+            } else if (converted.len != 0) {
                 Val referred = {};
                 referred.text = converted;
                 referred.scalar = Scalar{kPointer, 64, false};
@@ -4181,12 +4198,15 @@ Val call_expr(Emit* e, u32 node) {
             }
             Expr pointed = body_expr(&e->typer, through);
             const Type pc = pointed.type != 0 ? canonical_type(s, pointed.type) : Type{};
-            if (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function && !(canonical_type(s, pc.a).flags & kTypeVariadic)) {
-                Val target = rvalue(e, through);
+            // (Or through a reference to a function, whose value is the function's address.)
+            bool by_reference = pc.kind == TypeKind::Function && !(pc.flags & kTypeVariadic);
+            if (by_reference || (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function && !(canonical_type(s, pc.a).flags & kTypeVariadic))) {
+                Val target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
                 if (e->why != nullptr) return Val{};
+                if (by_reference && !target.is_lvalue && target.scalar.kind != kPointer) return fail(e, "a call through something that is not a function");
                 ClosureCall call = {};
                 call.name = target.text;
-                call.fn_type = pc.a;
+                call.fn_type = by_reference ? canonical(s, pointed.type) & ~kQualMask : pc.a;
                 call.pointer = true;
                 u32 args[kMaxCallArgs] = {};
                 u32 argc = 0;

@@ -2609,6 +2609,29 @@ int Ver::base = 40;
 int Ver::count = 0;
 int run() { Prop<long long, 3> p; Prop<char, 1> c; return ver_of(1) + ver_of('c') * 100 + p.mark(1) * 10000 + c.mark(0) * 10000000 + flag_of(p) + flag_of(c) * 3; }
 
+==== callables_invoked_through_templates
+template <class F, class... A> constexpr auto Inv(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <class F, class... A> constexpr auto Inv1(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <class R, class O, class T> constexpr auto Inv1(R O::*pdm, T&& t) -> decltype(t.*pdm) { return t.*pdm; }
+template <class F, class R, class... P> struct Caller { static R Call(void* obj, P&... p) { return Inv(*(F*)obj, static_cast<P&&>(p)...); } };
+static int twice(int a) { return a * 2; }
+int q1() { int k = 3; auto l = [k](int a) { return a + k; }; return Inv(l, 4); }
+int q2() { return Inv(twice, 4); }
+int q3() { int k = 3; auto l = [k](int a, int b) { return a + k + b; }; int x = 5; return Caller<decltype(l), int, int, int>::Call(&l, x, x); }
+int q4() { int k = 3; auto l = [k](int a) { return a + k; }; return Inv1(l, 4); }
+int q5() { int (*f)(int) = twice; int x = 7; return Caller<int (*)(int), int, int>::Call(&f, x); }
+int run() { return q1() + q2() * 10 + q3() * 1000 + q4() * 100000 + q5() * 10000000; }
+
+==== trailing_decltype_of_a_call
+template <class F> auto A1(F&& f) -> decltype(f(4)) { return f(4); }
+template <class F> auto A2(F&& f) -> decltype(((F&&)f)(4)) { return ((F&&)f)(4); }
+template <class F, class A> auto A3(F&& f, A&& a) -> decltype(((F&&)f)((A&&)a)) { return ((F&&)f)((A&&)a); }
+template <class F, class... A> auto A4(F&& f, A&&... a) -> decltype(f(a...)) { return f(a...); }
+template <class F, class... A> auto A5(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <class F, class... A> int A6(F&& f, A&&... a) { return ((F&&)f)((A&&)a...); }
+int run() { auto l = [](int a) { return a + 1; }; int k = 10; auto m = [&k](int a, int b) { k += a; return k * b; };
+    return A1(l) + A2(l) * 10 + A3(l, 4) * 100 + A4(l, 4) * 1000 + A5(m, 1, 2) * 10000 + A6(l, 4) * 1000000 + A4(m, 2, 3) * 10000000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

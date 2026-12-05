@@ -1279,7 +1279,15 @@ bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
         u32 at = 0;
         u32 count = 0;
         u32 types = 0;
-        if (!param_pack_range(s, out->param, t->body_inst, &at, &count, &types)) return false;
+        if (!param_pack_range(s, out->param, t->body_inst, &at, &count, &types)) {
+            // (In the function's own declaration its type is not made yet: the template's
+            // packs say how many, those the pattern names or those the parameter is declared with.)
+            if (!t->judging) return false;
+            if (out->found != 0) return true;
+            const DeclSyntax* sx = syntax_or_null(s, out->param);
+            if (sx == nullptr || sx->spec_first == 0 || sx->spec_first >= p->decls.data[out->param].tok) return false;
+            return find_packs(s, sx->spec_first, p->decls.data[out->param].tok, t->env, out->packs, 8, &out->found, &out->count) && out->found != 0;
+        }
         if (out->found != 0 && count != out->count) return false;
         out->count = count;
     }
@@ -1366,6 +1374,19 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     u32 first = 0;
                     u32 count = 0;
                     u32 types = 0;
+                    if (t->pack_at != 0 && t->judging && !param_pack_range(s, decl, inst, &first, &count, &types)) {
+                        // In the function's own declaration ("-> decltype(f(args...))"), where
+                        // its type is not made yet: the element's type is what the parameter
+                        // is declared as, "A&&", with the pack's name standing for the element.
+                        const DeclSyntax* sx = syntax_or_null(s, decl);
+                        u32 dots = 0;
+                        for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < d.tok && tok < sx->decl_end && dots == 0; ++tok) {
+                            if (tok_is(s, tok, Tok::Ellipsis)) dots = tok;
+                        }
+                        QualType element = dots != 0 && d.name != 0 && dots + 1 == d.tok ? read_type_id(s, sx->spec_first, dots, t->env) : 0;
+                        if (element == 0 || is_unresolved(s, element)) return unknown();
+                        return captured(t, decl, of_declared(s, element, true), 0);
+                    }
                     if (t->pack_at == 0 || !param_pack_range(s, decl, inst, &first, &count, &types) || t->pack_at > count) return unknown();
                     return captured(t, decl, of_declared(s, s->type_lists.data[types + first + t->pack_at - 1], true), 0);
                 }
@@ -3351,11 +3372,27 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (t->invalid) return 0;
             return e.type != 0 ? 1 : -1;
         }
+        case NodeKind::Pack: {
+            // "pattern...": the pattern for each element of its packs.
+            PackUse use = {};
+            if (n.first == 0 || !body_pack_use(t, node, &use)) return -1;
+            int all = 1;
+            for (u32 k = 0; k < use.count && all != 0; ++k) {
+                u32 before = body_pack_begin(t, use, k);
+                int one = expr_valid(t, n.first, depth + 1);
+                body_pack_end(t, use, before);
+                if (one == 0) return 0;
+                if (one < 0) all = -1;
+            }
+            return all;
+        }
         case NodeKind::Call: {
             const Node callee = p->nodes.data[n.first];
-            if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) return -1;
             int all = 1;
             if (callee.kind == NodeKind::Member) all = expr_valid(t, callee.first, depth + 1);
+            // (What is called is some other expression, "((F&&)f)(args)": it too.)
+            if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) all = expr_valid(t, n.first, depth + 1);
+            if (all == 0) return 0;
             for (u32 arg = callee.next; arg != 0 && all != 0; arg = p->nodes.data[arg].next) {
                 int one = expr_valid(t, arg, depth + 1);
                 if (one == 0) return 0;
@@ -4567,6 +4604,56 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name) { return capture_mode(s, la
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst) { return variable_instance(t, t->s->p->nodes.data[node], pattern, inst); }
 
 QualType body_closure_result(Typer* t, u32 lambda) { return closure_result(t, lambda, 0); }
+
+int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, QualType* result) {
+    if (callable == 0 || is_unresolved(s, callable) || argc > kMaxCallArgs) return -1;
+    Expr given[kMaxCallArgs] = {};
+    for (u32 i = 0; i < argc; ++i) {
+        if (args[i] == 0 || is_unresolved(s, args[i])) return -1;
+        given[i] = expr_of_declared(s, args[i], false);
+        if (given[i].type == 0) return -1;
+    }
+    Expr object = expr_of_declared(s, callable, false);
+    if (object.type == 0) return -1;
+    Type c = canonical_type(s, object.type);
+    QualType function = 0;
+    if (c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function) {
+        function = canonical(s, c.a);
+    } else if (c.kind == TypeKind::Function) {
+        function = canonical(s, object.type);
+    } else if (c.kind == TypeKind::Closure) {
+        if (s->p->nodes.data[c.a].op != argc) return 0;
+        Typer t = {};
+        t.s = s;
+        function = body_closure_function(&t, object.type, given, argc);
+        if (function == 0) return -1;
+    } else if (c.kind == TypeKind::Record) {
+        u32 found = 0;
+        u32 inst = 0;
+        Why why = Why::None;
+        Found has = lookup_in_class(s, c.a, c.d, kNameOperatorCall, &found, &inst, &why, 0);
+        if (has == Found::No) return 0;
+        if (has != Found::Yes) return -1;
+        OverloadResult r = resolve_call(s, 0, found, kNameOperatorCall, inst, &object, given, argc, false, nullptr, 0);
+        if (r.kind == Overload::None) return 0;
+        if (r.kind != Overload::Chosen || r.value.type == 0) return -1;
+        *result = r.value.category == kPrvalue ? r.value.type : type_reference(s, r.value.type, r.value.category == kXvalue);
+        return 1;
+    } else if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::Array || c.kind == TypeKind::Pointer) {
+        return 0;
+    } else {
+        return -1;
+    }
+    const Type ft = canonical_type(s, function);
+    if (ft.kind != TypeKind::Function) return -1;
+    if (argc < ft.c || (argc > ft.c && !(ft.flags & kTypeVariadic))) return 0;
+    for (u32 i = 0; i < ft.c; ++i) {
+        int converts = expr_converts(s, given[i], s->type_lists.data[ft.b + i]);
+        if (converts != 1) return converts;
+    }
+    *result = ft.a;
+    return 1;
+}
 
 // The typer where the lambda `closure` is the class of is written.
 static bool closure_site(Sema* s, Typer* there, QualType closure) {

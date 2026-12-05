@@ -36,6 +36,7 @@ static const char kUsage[] =
     "\n"
     "options:\n"
     "  --jobs <n>         actions to run at once (default: one per physical core)\n"
+    "  --memory-limit <p> start nothing new while p% of memory is in use (default 90, 100 = never hold)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
     "  --report <file>    write groups, PCHs and per-action timings as JSON\n"
     "  --history <file>   schedule by the action times in this file, and add this run's to it\n"
@@ -81,6 +82,9 @@ static bool parse_options(Slice<Str> args, Options* options) {
             break;
         } else if (str_eq(arg, str_lit("--jobs")) && has_value) {
             if (!parse_u32(args[++i], &options->run.jobs)) return false;
+        } else if (str_eq(arg, str_lit("--memory-limit")) && has_value) {
+            if (!parse_u32(args[++i], &options->run.memory_limit_percent) || options->run.memory_limit_percent == 0)
+                return false;
         } else if (str_eq(arg, str_lit("--report")) && has_value) {
             options->report_path = args[++i];
         } else if (str_eq(arg, str_lit("--history")) && has_value) {

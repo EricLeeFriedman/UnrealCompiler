@@ -56,7 +56,12 @@ void lock_release(Lock* lock);
 void cond_init(Cond* cond);
 // Releases `lock`, waits to be woken, and takes the lock again. May wake for no reason.
 void cond_wait(Cond* cond, Lock* lock);
+// The same, but gives up waiting after `ms` milliseconds.
+void cond_wait_ms(Cond* cond, Lock* lock, u32 ms);
 void cond_wake_all(Cond* cond);
+
+// How much of physical memory is in use, 0 to 100. 0 where it is not measured.
+u32 memory_load_percent();
 
 // ---------------------------------------------------------------- child processes
 

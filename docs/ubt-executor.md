@@ -34,7 +34,7 @@ lists, runs the actions and exits with 0 if all succeeded, 1 if an action failed
 or load error, or UBT's own exit code if planning failed.
 
 Options: `--jobs <n>` (default one per physical core), `--stop-on-error`, `--report <file>`,
-`--history <file>`, `--quiet`, and for `ubt` `--keep-actions` and `--actions <file>`.
+`--history <file>`, `--memory-limit <percent>`, `--quiet`, and for `ubt` `--keep-actions` and `--actions <file>`.
 
 ## What it works out
 
@@ -111,8 +111,14 @@ average, which leaves little room for a better order to matter. The likely cause
 UBT's executor (UBA, even with `-NoUBA`) stops starting actions while the machine's memory load
 is above 80%, and this machine had about half of its 64 GB committed before the build began,
 with unity compiles taking 2.7 GB each. Partway through a UBT run it had 8 compilers going, not
-14. This is not confirmed by measurement (UBT's log has no times per action). `ucc-build` has
-no such brake, which is faster here and would be worse on a machine that runs out of memory.
+14. This is not confirmed by measurement (UBT's log has no times per action). `ucc-build` ran
+these four builds with no such brake, which is faster here and would be worse on a machine that
+runs out of memory.
+
+It has one now, set later than UBT's: while 90% of physical memory is in use, no further action
+starts unless none is running, and held workers look again four times a second.
+`--memory-limit <percent>` moves the line and 100 removes it. The summary says how often it
+held actions back.
 
 Where that build's time goes (`build_report.py` on pair 2): compiles are 59,500 of 60,300 CPU
 seconds, all 1,931 links together 800. The 1,892 unity translation units average 31 s each and
@@ -158,8 +164,9 @@ output path, so it names the same action in every later export.
 - Everything is spawned; nothing goes to our frontend or the compile server yet.
 - Without `--history`, costs are a fixed one second per action and priority is chain length.
   The history keeps the last time seen, not an average, and never drops old entries.
-- The job count is fixed. There is no throttling on memory, and UBT's action weights are not
-  used (they are all 1 in the export).
+- The job count is fixed apart from the memory brake, which reacts to memory already in use
+  and does not predict what an action will need. UBT's action weights are not used (they are
+  all 1 in the export).
 - ISPC and resource compiles count as compiles in the totals. They form their own groups.
 - Group keys are hashes for one run, not stable names across runs.
 - UBT writes the action file in place of running the build, so steps it does after the actions

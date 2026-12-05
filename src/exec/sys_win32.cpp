@@ -177,7 +177,14 @@ void lock_acquire(Lock* lock) { AcquireSRWLockExclusive(native(lock)); }
 void lock_release(Lock* lock) { ReleaseSRWLockExclusive(native(lock)); }
 void cond_init(Cond* cond) { InitializeConditionVariable(native(cond)); }
 void cond_wait(Cond* cond, Lock* lock) { SleepConditionVariableSRW(native(cond), native(lock), INFINITE, 0); }
+void cond_wait_ms(Cond* cond, Lock* lock, u32 ms) { SleepConditionVariableSRW(native(cond), native(lock), ms, 0); }
 void cond_wake_all(Cond* cond) { WakeAllConditionVariable(native(cond)); }
+
+u32 memory_load_percent() {
+    MEMORYSTATUSEX status = {};
+    status.dwLength = sizeof(status);
+    return GlobalMemoryStatusEx(&status) ? status.dwMemoryLoad : 0;
+}
 
 // ---------------------------------------------------------------- child processes
 

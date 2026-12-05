@@ -7,10 +7,19 @@
 
 namespace uc::exec {
 
+// Unity translation units of the editor take 2 to 3 GB each in clang, so a full set of jobs can
+// ask for more memory than the machine has left. Past this point the next compile would push
+// the others into the page file, which costs far more than waiting for one to finish.
+constexpr u32 kDefaultMemoryLimitPercent = 90;
+
 struct RunOptions {
     u32 jobs;            // actions at once; 0 = default_job_count()
     bool stop_on_error;  // after the first failure start nothing new (running actions finish)
     bool quiet;          // print only failures
+    // The memory brake: while this much of physical memory is in use, in percent, no further
+    // action starts unless none is running. 0 = kDefaultMemoryLimitPercent; 100 = no brake.
+    u32 memory_limit_percent;
+    u32 (*memory_load)();  // reads the percentage; null = memory_load_percent. For tests.
 };
 UC_ASSERT_PLAIN_DATA(RunOptions);
 
@@ -40,6 +49,7 @@ struct RunSummary {
     u32 failed;
     u32 skipped;
     u32 peak_running;
+    u32 memory_holds;  // times the memory brake began holding actions back
     u64 wall_ns;
     u64 cpu_ns;  // of the processes that were run
 };

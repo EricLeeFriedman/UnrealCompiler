@@ -121,6 +121,11 @@ void put_run_summary(Text* text, const RunSummary& summary) {
     put(text, " CPU s, ");
     put_u64(text, summary.jobs);
     put(text, " jobs)\n");
+    if (summary.memory_holds != 0) {
+        put(text, "ucc-build: held actions back ");
+        put_u64(text, summary.memory_holds);
+        put(text, " times because memory was nearly full\n");
+    }
 }
 
 static void put_key(Text* text, const char* name) {
@@ -178,6 +183,9 @@ void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* 
         put(text, ",");
         put_key(text, "peak_running");
         put_u64(text, summary->peak_running);
+        put(text, ",");
+        put_key(text, "memory_holds");
+        put_u64(text, summary->memory_holds);
         put(text, ",");
         put_key(text, "wall_ms");
         put_u64(text, summary->wall_ns / 1000000);

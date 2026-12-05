@@ -160,6 +160,19 @@ one way and translation units built the other still compile and link, because on
 compile takes the argument. Not checked yet: a debugger session on the result, and MSVC's
 `link.exe` (UBT links clang-cl objects with `lld-link`).
 
+## A one-file change, through UBT
+
+`ucc-build ubt` against the real UnrealBuildTool, on the tree the build above left:
+
+- Nothing changed: UBT plans, exports no actions, and `ucc-build` is done in 6.3 s. So UBT
+  accepts what `ucc-build` built as up to date.
+- One source file of Core touched (5 actions: its unity file, the import library, the DLL and
+  two metadata steps): 11.8 s and 12.8 s, of which UBT's planning is 3.8 s and the actions 7.7 to
+  8.8 s. UBT with its own executor: 11.7 s and 11.4 s.
+
+So a small rebuild is level with UBT, and a third of it is UBT working out what to do, which
+`ucc-build` does not touch.
+
 ## Smaller cuts
 
 On a smaller cut of the non-unity plan, everything the Core DLL needs (861 actions: 855

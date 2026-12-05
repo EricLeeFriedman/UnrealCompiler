@@ -3546,6 +3546,28 @@ int run() {
     return (int)a.line + (int)a.column * 7 + direct * 10 + r * 100 + (a.function[0] == 'r' ? 1000000 : 0) + (a.file[0] != 0 ? 2000000 : 0);
 }
 
+==== an_assignment_chosen_among_the_ones_a_class_declares
+struct Obj { int id; }; struct Tex : Obj { int w; };
+struct Ptr {
+    Obj* p = nullptr; int how = 0;
+    Ptr() = default;
+    Ptr(Ptr&&) = default; Ptr(const Ptr&) = default;
+    Ptr& operator=(Ptr&&) = default; Ptr& operator=(const Ptr&) = default;
+    Ptr& operator=(Obj* o) { p = o; how = 1; return *this; }
+    Ptr& operator=(void* o) { p = (Obj*)o; how = 2; return *this; }
+    Ptr& operator=(decltype(nullptr)) { p = nullptr; how = 3; return *this; }
+};
+template <class T> struct TPtr { Ptr raw; template <class U> TPtr& operator=(U&& o) { raw = const_cast<T*>(static_cast<T*>(o)); return *this; } };
+int run() { Tex t; t.id = 7; t.w = 9; TPtr<Tex> a; a = &t; int first = a.raw.how * 10 + a.raw.p->id; Ptr b; b = nullptr; int second = b.how; long long raw = 0; b = (void*)&raw; Ptr c; c = b; return first + second * 100 + b.how * 1000 + c.how * 10000; }
+
+==== a_class_that_frees_its_own_objects
+void operator delete(void* p) noexcept;
+inline int& freed() { static int n = 0; return n; }
+struct Obj { int v; virtual ~Obj() { freed() += 1; } void operator delete(void* p) { freed() += 100; ::operator delete(p); } };
+struct Derived : Obj { int w; ~Derived() override { freed() += 10; } };
+struct Sized { long long a, b; virtual ~Sized() {} void operator delete(void* p, unsigned long long size) { freed() += (int)size * 1000; ::operator delete(p); } };
+int run() { Obj* o = new Derived; delete o; Sized* s = new Sized; delete s; return freed(); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

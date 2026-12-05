@@ -2987,7 +2987,10 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         }
                     } else {
                         OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-                        if (r.kind == Overload::Chosen && r.worst == 1 && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+                        // (A class that declares its copy or move assignment is given no
+                        // other: what it declares is all there is to choose from, and the one
+                        // chosen need not take the value exactly, "ObjectPtr = DerivedPointer".)
+                        if (r.kind == Overload::Chosen && (r.worst == 1 || declares) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                             note = (u64{r.inst} << 32) | r.decl;
                         }
                     }

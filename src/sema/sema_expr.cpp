@@ -2398,13 +2398,6 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
 
 // ---- operators ------------------------------------------------------------------------------
 
-// An operand an overloaded operator could take: a class, or an enum (operators are often
-// declared for enums, and which are is not looked up here).
-bool may_be_overloaded(Sema* s, const Expr& e) {
-    TypeKind kind = canonical_type(s, e.type).kind;
-    return kind == TypeKind::Record || kind == TypeKind::Enum;
-}
-
 // The operand as a value: arrays and functions become pointers, qualifiers go.
 QualType decayed(Sema* s, const Expr& e) {
     const Type c = canonical_type(s, e.type);

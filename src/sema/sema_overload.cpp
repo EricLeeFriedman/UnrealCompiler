@@ -795,6 +795,10 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         c.decl = decl;  // a using-declaration: not followed
         set->list.push(c);
         return;
+    } else if (p->decls.data[decl].flags & kDeclSpecialization) {
+        // "template <> float Abs(float);": not a function to choose, but what the template's
+        // instance for those arguments is (function_definition).
+        return;
     }
     c.decl = fn;
     bool deduced = false;
@@ -1630,6 +1634,9 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
     bool declares_copy = false;
     bool declares_move = false;
     bool takes_list = false;
+    u32 list_constructor = 0;   // the one that takes a list by value, alone or with defaults after it
+    QualType list_element = 0;
+    u32 list_constructors = 0;
     const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
     u32 steps = 0;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
@@ -1655,7 +1662,22 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
         if (by_value.kind == TypeKind::Record && by_value.d != 0) {
             u32 tmpl = s->insts.data[by_value.d].tmpl;
             Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
-            if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) takes_list = true;
+            if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) {
+                takes_list = true;
+                const Inst& list = s->insts.data[by_value.d];
+                const TArg element = list.arg_count == 1 ? s->targs.data[list.first_arg] : TArg{};
+                bool defined = false;
+                for (u32 other = found != nullptr ? *found : 0; other != 0 && !defined; other = p->decls.data[other].prev_named) {
+                    defined = other != x && p->decls.data[other].scope == scope && p->decls.data[other].kind == DeclKind::Function &&
+                              decl_type(s, other, env) != 0 && canonical(s, decl_type(s, other, env)) == canonical(s, type) && other > x;
+                }
+                if (defined) continue;  // (declared again where it is defined: counted there)
+                ++list_constructors;
+                if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed == 1) {
+                    list_constructor = x;
+                    list_element = element.type;
+                }
+            }
         }
     }
     // A using-declaration that inherits a base's constructors: they are candidates too, where
@@ -1688,8 +1710,32 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
     bool same_class_argument = argc == 1 && (canonical(s, args[0].type) & ~kQualMask) == self;
     if (braces) {
         if (takes_list && argc != 0) {
+            // The one constructor from a list, if every argument is something an element is
+            // made from: braces mean it before any other. (With an argument that certainly is
+            // not, the others are looked at as for parentheses; which of several constructors
+            // from lists, or one that is a template, is not followed.)
             out.why = kWhyList;
-            return out;
+            if (list_constructors != 1 || list_constructor == 0 || same_class_argument) return out;
+            bool all = true;
+            bool none = false;
+            for (u32 i = 0; i < argc; ++i) {
+                int fits = expr_converts(s, args[i], list_element);
+                all = all && fits == 1;
+                none = none || fits == 0;
+            }
+            if (all) {
+                out.kind = Overload::Chosen;
+                out.why = kWhyNone;
+                out.worst = 3;
+                out.value = Expr{};
+                out.value.type = self;
+                out.value.category = kPrvalue;
+                out.decl = list_constructor;
+                out.inst = env;
+                out.list_element = list_element;
+                return out;
+            }
+            if (!none) return out;
         }
         if (!any_declared && !same_class_argument) {
             // An aggregate, or "T{}" of a class with no constructor of its own: its members are

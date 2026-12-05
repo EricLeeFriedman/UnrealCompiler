@@ -3568,6 +3568,182 @@ struct Derived : Obj { int w; ~Derived() override { freed() += 10; } };
 struct Sized { long long a, b; virtual ~Sized() {} void operator delete(void* p, unsigned long long size) { freed() += (int)size * 1000; ::operator delete(p); } };
 int run() { Obj* o = new Derived; delete o; Sized* s = new Sized; delete s; return freed(); }
 
+==== an_object_cast_to_bool_by_its_conversion_function
+struct Channel { int on; explicit operator bool() const { return on != 0; } };
+struct Handle { int* p; explicit operator int*() const { return p; } };
+int f1(const Channel& c) { if (bool(c)) return 1; return 0; }
+int f2(bool b, const Channel& c) { if (!b && bool(c)) return 1; const bool on = bool(c); return on ? 2 : 3; }
+int f3(const Handle& h) { typedef int* P; return *P(h); }
+int run() { Channel on = {4}; Channel off = {0}; int v = 7; Handle h = {&v}; return f1(on) + 10 * f1(off) + 100 * f2(false, on) + 1000 * f2(true, on) + 10000 * f2(true, off) + 100000 * f3(h); }
+
+==== a_function_of_a_class_whose_argument_is_an_array_with_no_bound
+template <class T> struct Del { int operator()(T* p) const { return *p; } };
+template <class T> struct Del<T[]> { int operator()(T* p) const { return p[1]; } };
+template <class T, class D = Del<T>> struct UP;
+template <class T, class D> struct UP<T[], D> { T* p; T* Get() const { return p; } int Second() const { return D()(p); } };
+struct Data { UP<char[]> ansi; UP<wchar_t[]> wide; };
+const char* f1(const Data* d) { return d->ansi.Get(); }
+const wchar_t* f2(const Data* d) { return d->wide.Get(); }
+enum E { a, b };
+inline E pick(int i, int j) { static constexpr E t[2][3] = {{a, b, a}, {b, b, a}}; return t[i][j]; }
+inline int pick2(int i, int j) { static int t[2][3] = {{1, 2, 3}, {4, 5, 6}}; return t[i][j]++; }
+inline int pick3(int i, int j, int k) { static const int t[2][2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}}; return t[i][j][k]; }
+int run() { char c[3] = {'a', 'b', 0}; wchar_t w[3] = {L'x', L'y', 0}; Data d = {{c}, {w}}; return f1(&d)[0] + f2(&d)[1] + d.ansi.Second() + pick(1, 1) + pick2(1, 2) + pick2(1, 2) + pick3(1, 0, 1); }
+
+==== a_conditional_of_a_class_and_what_it_is_made_from
+enum EName { NAME_None, NAME_Other };
+struct FName { int index; FName(EName n) : index(n + 40) {} FName(int a, int b) : index(a + b) {} };
+struct Str { const wchar_t* text; int n; Str(const wchar_t* t) : text(t), n(1) {} Str(const Str& o) : text(o.text), n(o.n + 1) {} ~Str() {} };
+template <class T> struct Ref { T* p; };
+template <class T> struct Ptr { T* p; Ptr() : p(nullptr) {} Ptr(decltype(nullptr)) : p(nullptr) {} Ptr(const Ref<T>& r) : p(r.p) {} Ptr(const Ptr& o) : p(o.p) {} ~Ptr() {} };
+struct Prop { FName name; FName GetFName() const { return name; } Str GetName() const { return Str(L"prop"); } Ref<int> AsShared() { return Ref<int>{&name.index}; } Ptr<int> Pin() { return Ptr<int>(Ref<int>{&name.index}); } };
+FName f1(const Prop* p) { return p != nullptr ? p->GetFName() : NAME_None; }
+int f2(const Prop* p) { Str s = p ? p->GetName() : L"NULL"; return s.text[0] + s.n; }
+int f3(const Prop* p, int chop) { Str s = (chop < 0) ? L"" : p->GetName(); return s.text[0] + s.n; }
+Ptr<int> f4(Prop* p) { return p ? p->AsShared() : Ptr<int>(); }
+Ptr<int> f5(Prop* p, bool b) { Ptr<int> q = b ? nullptr : p->Pin(); return q; }
+Ptr<int> f6(Prop* p) { Ptr<int> q = p ? p->Pin() : nullptr; return q; }
+int f7(const Prop* p) { FName n = p ? p->GetFName() : NAME_Other; return n.index; }
+int run() {
+    Prop p = {FName(3, 4)};
+    int r = f1(&p).index + f1(nullptr).index * 3 + f2(&p) + f2(nullptr) + f3(&p, 1) + f3(&p, -1) + f7(&p) + f7(nullptr);
+    r += *f4(&p).p + (f4(nullptr).p == nullptr ? 100 : 0) + (f5(&p, true).p == nullptr ? 1000 : 0) + *f5(&p, false).p + *f6(&p).p + (f6(nullptr).p == nullptr ? 10000 : 0);
+    return r;
+}
+
+==== a_goto_back_to_a_label_and_one_out_of_loops
+inline int& ended() { static int n = 0; return n; }
+struct Obj { int v; Obj(int a) : v(a) {} ~Obj() { ended() += v; } };
+int f1(int n) {
+    int total = 0;
+    for (int i = 0; i < 3; ++i) {
+        int k = n;
+    Loop:
+        total += k;
+        if (k > 0) {
+            Obj o(1);
+            if (k % 2) { --k; goto Loop; }
+            k -= 2;
+            goto Loop;
+        }
+    }
+    return total;
+}
+int f2(int n) {
+    int r = 0;
+    Obj first(100);
+    if (n < 0) goto Done;
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            if (i * j > 6) goto Done;
+            r += i * j;
+        }
+    }
+    r += 1000;
+Done:
+    return r;
+}
+int f3(int n) {
+    int r = 0;
+Again:
+    switch (n) {
+        case 0: break;
+        case 1: r += 1; n = 0; goto Again;
+        default: r += 10; --n; goto Again;
+    }
+    return r;
+}
+int run() { int r = f1(5) + f2(2) + f2(5) * 3 + f2(-1) + f3(4); return r * 1000 + ended(); }
+
+==== a_fold_over_a_pack_with_a_comma_or_an_operator_function
+struct Builder { int n; int sum; Builder& operator<<(int v) { sum = sum * 10 + v; ++n; return *this; } template <class... Ts> Builder& Append(Ts&&... args) { return (*this << ... << (Ts&&)args); } };
+Builder& operator<<(Builder& b, char c) { b.sum += c; ++b.n; return b; }
+struct Parms { int a; int b; template <int I> void MoveOut(int& out) { out = I == 0 ? a : b; } };
+template <int... Is> struct Seq {};
+template <int... Is> void take(Parms& p, Seq<Is...>, int* out) { (p.template MoveOut<Is>(out[Is]), ...); }
+template <class... Ts> int count(Ts... v) { int n = 0; ((n += v), ...); return n; }
+template <class... Ts> int last(Ts... v) { return (v, ...); }
+int run() {
+    Builder b = {};
+    b.Append(1, 2, 'a', 3);
+    b.Append();
+    Parms p = {7, 9};
+    int out[2] = {};
+    take(p, Seq<0, 1>(), out);
+    return b.sum * 100 + b.n + out[0] * 3 + out[1] + count(1, 2, 3) + count() + last(4, 5);
+}
+
+==== an_object_made_from_braces_by_a_constructor_from_a_list
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+inline int& ended() { static int n = 0; return n; }
+struct Item { int v; Item(int a) : v(a) {} Item(const Item& o) : v(o.v + 100) {} ~Item() { ended() += 1; } };
+template <class T> struct Arr {
+    T data[8]; int n;
+    Arr() : n(0) {}
+    Arr(std::initializer_list<T> list) : n(0) { for (const T* at = list.begin(); at != list.end(); ++at) data[n++] = *at; }
+    Arr(int count, T fill) : n(count) { for (int i = 0; i < count; ++i) data[i] = fill; }
+    int sum() const { int r = 0; for (int i = 0; i < n; ++i) r = r * 3 + data[i]; return r; }
+};
+struct Bag { int total; int count; Bag(std::initializer_list<Item> items) : total(0), count((int)items.size()) { for (const Item& i : items) total += i.v; } };
+int take(Arr<int> a) { return a.sum(); }
+template <class... Ts> int all(Ts... v) { Arr<int> a{v...}; return a.sum(); }
+int run() {
+    Arr<int> a = {1, 2, 3};
+    Arr<int> b{4, 5};
+    Arr<long long> c{7, 8};
+    Arr<int> d(2, 9);
+    Item one(1);
+    Bag bag{one, Item(2), 3};
+    int r = a.sum() + b.sum() * 100 + (int)c.sum() * 1000 + d.sum() + take({6, 7, 8}) + all(1, 1, 2) + bag.total * 7 + bag.count;
+    return r * 10 + ended();
+}
+
+==== a_function_of_a_base_that_is_a_templates_instance_with_arguments_written
+struct Generic { template <class T> static constexpr T Abs(const T a) { return a < 0 ? -a : a; } };
+template <> inline float Generic::Abs(const float a) { return a < 0 ? -a * 2 : a * 2; }
+template <class B> struct Sse : B { static int Extra() { return 1; } }; template <class B> struct Sse4 : Sse<B> {}; struct Windows : Sse4<Generic> {}; typedef Windows Platform;
+struct Math : Platform {
+    static bool IsNearlyZero(float v, float tolerance = 0.5f) { return Abs<float>(v) <= tolerance; }
+    static bool IsNearlyZero(double v, double tolerance = 0.5) { return Abs<double>(v) <= tolerance; }
+};
+int run() { return Math::IsNearlyZero(0.2f) + 10 * Math::IsNearlyZero(0.3f) + 100 * Math::IsNearlyZero(0.4) + 1000 * Math::IsNearlyZero(-0.6); }
+
+==== a_call_of_an_object_with_two_functions_of_as_many_arguments
+template <class T = void> struct TLess { template <class A, class B> bool operator()(A&& a, B&& b) const { return a < b; } };
+template <class T, class P> struct Wrap { const P& pred; Wrap(const P& p) : pred(p) {} bool operator()(T& a, T& b) { return pred(a, b); } bool operator()(const T& a, const T& b) const { return pred(a, b); } };
+struct Identity { template <class T> T&& operator()(T&& v) const { return (T&&)v; } };
+template <class F, class... As> auto Invoke(F&& f, As&&... args) -> decltype(((F&&)f)((As&&)args...)) { return ((F&&)f)((As&&)args...); }
+template <class It, class Proj, class Pred> int smallest(It first, int n, Proj proj, Pred pred) {
+    It best = first;
+    for (It at = first + 1; at < first + n; ++at) { if (pred(proj(*at), proj(*best))) best = at; }
+    return *best;
+}
+int f1(int* v, int n) { TLess<> less; return smallest(v, n, Identity(), Wrap<int, TLess<>>(less)); }
+bool f2(int a, int b) { TLess<> less; const Wrap<int, TLess<>> w(less); return Invoke(w, a, b); }
+bool less_fn(const int& a, const int& b) { return a < b; }
+bool f3(int a, int b) { const Wrap<int, bool (*)(const int&, const int&)> w(less_fn); return Invoke(w, a, b); }
+int run() { int v[4] = {5, 3, 9, 4}; return f1(v, 4) * 100 + f2(1, 2) * 10 + f2(2, 1) + f3(4, 6) * 20; }
+
+==== a_function_templates_instance_the_program_specializes_itself
+template <class T> constexpr T Abs(const T a) { return a < 0 ? -a : a; }
+template <> inline float Abs(const float a) { return a * 2; }
+struct G { template <class T> static T F(const T a) { return a; } template <class T> T M(const T a) { return a; } };
+template <> inline float G::F(const float a) { return a * 3; }
+template <> inline int G::M(const int a) { return a * 5; }
+namespace N { struct H { template <class T> static T F(T a); }; template <class T> T H::F(T a) { return a; } template <> inline int H::F(int a) { return a * 7; } }
+int r1() { return (int)(Abs(1.0f) + Abs<float>(1.0f) * 10); }
+int r2() { return (int)(G::F(1.0f) * 100 + G::F<float>(1.0f) * 1000); }
+int r3() { G g; return g.M(1) * 10000; }
+int r4() { return N::H::F(1) * 100000 + N::H::F<int>(1) * 1000000; }
+int run() { return r1() + r2() + r3() + r4(); }
+
+==== a_specialization_of_a_function_template_that_is_not_inline
+template <class T> T Twice(T a) { return a + a; }
+template <> int Twice(int a) { return a * 3; }
+struct G { template <class T> static T F(T a) { return a; } };
+template <> float G::F(float a) { return a * 3; }
+int run() { return Twice(2) + (int)G::F(1.0f) + (int)Twice(1.5); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

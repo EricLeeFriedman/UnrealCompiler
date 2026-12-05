@@ -1896,6 +1896,37 @@ The destructor that "delete" calls for a class with an operator delete of its ow
 base's) frees the object with that: the one that takes the address alone, else the one that
 takes the size too.
 
+A function template's instance that the program specializes itself ("template <> float
+Abs(float a) { ... }") is that function: it is not one of the functions a call chooses among,
+the template is, and where the instance's body is wanted the specialization declared with the
+instance's type is it (function_definition). It has the instance's name, and unless it is
+inline it is this object file's own, generated where it is used. (The template's general body
+was generated for it before, which is not what the program says: FMath::Abs(float) is such a
+function.)
+
+"c ? a : b" with an object of a class on one side and, on the other, something that is not
+of that class: a value of the class, with the class operand's qualifiers, if a constructor
+that is not explicit makes one from the other side and nothing converts the other way (the
+class has no conversion function to a number or a pointer; of two classes, neither is the
+other's base and only one is made from the other). Whichever side is chosen makes the object
+where it is wanted, with no copy between.
+
+An object made from braces by a constructor that takes a std::initializer_list: braces mean
+that constructor where every argument is something an element is made from. The elements are
+made in an array that lasts as long as the expression, and the list is where the array begins
+and where it ends (or how many it has, if the library's class is written so). A class with
+several such constructors, or one that is a template, is not followed.
+
+A fold expression is its pattern once for each element of its packs: with a comma, one after
+another; with an operator that is a function for the operands, a call for each with what is
+made so far on the left ("(*this << ... << args)"). Folds with "&&" and "||", and those that
+make what is so far the right operand, are not generated yet.
+
+goto: a label is a block. A goto back to a label ends what was declared since, as a break
+does, if the statement the label is in is still open; a goto forward is followed where the
+same objects are alive at the label as at the goto. One into a statement, or forward out of
+the scope of an object with a destructor, is not.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2064,14 +2095,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 158 |
-| Functions generated in them, all computing what clang's do | 1680 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1569 |
+| Cases | 168 |
+| Functions generated in them, all computing what clang's do | 1789 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1677 |
 
-On the 72 quick-benchmark compiles, 236,860 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 238,206 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 236,328 are generated: 99.8%. Three of the 72 compiles
+each compile that uses them). 237,766 are generated: 99.8%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

@@ -371,6 +371,10 @@ struct Sema {
     Array<Entity> outside_list;         // those definitions: `decl`, and in `inst` the one before it of the
                                         //   same name, + 1
     bool outside_built;
+    HashMap<u64, u32> special_defs;     // a scope << 32 | a name to the latest explicit specialization of a
+                                        //   function template declared there with that name: its place + 1
+    Array<Entity> special_list;         //   in special_list, as outside_defs. Filled the first time one is
+    bool special_built;                 //   asked for.
     HashMap<u64, u32> body_inst_index;  // instance << 32 | function to its place in body_insts + 1
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the

@@ -222,6 +222,15 @@ struct Emit {
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
     u32 epilogue;          // a destructor: the label where that begins
+    u32 scope_ids[64];     // the statements being generated that end what is declared in them, outermost
+    u32 scope_depth;       //   first: a number each, counted up through the function
+    u32 scope_next;
+    u32 goto_names[16];    // the labels of the function met so far, where they are or in a goto: the
+    u32 goto_labels[16];   //   identifier, the block,
+    u32 goto_clean[16];    //   how many objects are alive there (for one not reached yet: at the gotos),
+    u32 goto_scope[16];    //   the statement it is in (for one not reached yet: scope_next at the last goto),
+    bool goto_placed[16];  //   and whether the label itself has been reached
+    u32 goto_count;
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
     QualType clean_type[128];  //   variables and parameters
     u32 clean_count;
@@ -1233,6 +1242,13 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
 }
 
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
+// Whether the function `definition`, in `inst`, is generated only where it is used: one that
+// other object files may define too. (And a function template's instance the program
+// specializes itself, which is found only from a use of the instance.)
+bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
+    if (linkage_of(s, definition, inst, true, comdat)[0] != 'd') return true;
+    return inst != 0 && (s->p->decls.data[definition].flags & kDeclSpecialization) != 0;
+}
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
 Val load(Emit* e, Val lvalue);
 void store(Emit* e, Val v, Str address);
@@ -1253,7 +1269,7 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     u32 definition = definition_of(s, fn, inst);
     const Decl& dd = p->decls.data[definition];
     bool comdat = false;
-    if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && linkage_of(s, definition, inst, true, &comdat)[0] != 'd') {
+    if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && on_demand(s, definition, inst, &comdat)) {
         bool added = false;
         e->m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
         if (added) e->m->wanted.push(Entity{definition, inst});
@@ -1514,6 +1530,9 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
 void bind_member(Emit* e, QualType field_type, u32 init, Str address);
 void array_into(Emit* e, u32 list, Str to, QualType type);
 Val operator_call(Emit* e, u32 node);
+Val conditional_made(Emit* e, u32 node, Str into);
+void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to);
+Val rvalue_for(Emit* e, u32 node, QualType target);
 
 // The value of "this".
 Str this_pointer(Emit* e) {
@@ -2176,7 +2195,7 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
         const Decl& dd = p->decls.data[definition];
         bool comdat = false;
         bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
-        if (has_body && linkage_of(s, definition, fn_inst, true, &comdat)[0] != 'd') {
+        if (has_body && on_demand(s, definition, fn_inst, &comdat)) {
             bool added = false;
             e->m->is_wanted.find_or_add((u64{fn_inst} << 32) | definition, 1, &added);
             if (added) e->m->wanted.push(Entity{definition, fn_inst});
@@ -3188,7 +3207,69 @@ Val unary_expr(Emit* e, u32 node) {
     }
 }
 
-Val conditional_expr(Emit* e, u32 node) {
+Val conditional_expr(Emit* e, u32 node) { return conditional_made(e, node, Str{}); }
+
+// A fold expression: the pattern once for each element of its packs. With a comma between,
+// one after another; with an operator that is a function for them, a call for each, what is
+// made so far on the left.
+Val fold_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    FoldUse f = {};
+    if (!body_fold_use(&e->typer, node, &f)) return fail(e, "a fold over packs whose elements are not known");
+    Tok op = static_cast<Tok>(s->p->nodes.data[node].op);
+    Val made = {};
+    made.type = type_builtin(s, Builtin::Void);
+    made.scalar = Scalar{kVoid, 0, false};
+    if (op == Tok::Comma) {
+        // (Written first is evaluated first, whichever side the "..." is on.)
+        if (f.first != 0 && f.left) made = expr(e, f.first);
+        for (u32 i = 0; i < f.use.count && e->why == nullptr; ++i) {
+            u32 before = body_pack_begin(&e->typer, f.use, i);
+            Expr typed = body_expr(&e->typer, f.pattern);
+            TypeKind kind = typed.type != 0 ? canonical_type(s, typed.type).kind : TypeKind::Record;
+            if (typed.type == 0) {
+                fail(e, "a fold over something with no type");
+            } else if (kind == TypeKind::Record || kind == TypeKind::Enum) {
+                fail(e, "a fold with a comma over objects");
+            } else {
+                made = expr(e, f.pattern);
+            }
+            body_pack_end(&e->typer, f.use, before);
+        }
+        if (f.first != 0 && !f.left && e->why == nullptr) made = expr(e, f.first);
+        return e->why != nullptr ? Val{} : made;
+    }
+    if (!f.left || op == Tok::AmpAmp || op == Tok::PipePipe) return fail(e, "a fold of this form");
+    if (f.first == 0 && f.use.count == 0) return fail(e, "a fold over no elements");
+    Expr so_far = {};
+    if (f.first != 0) {
+        so_far = body_expr(&e->typer, f.first);
+        made = expr(e, f.first);
+    }
+    for (u32 i = 0; i < f.use.count && e->why == nullptr; ++i) {
+        u32 before = body_pack_begin(&e->typer, f.use, i);
+        Expr typed = body_expr(&e->typer, f.pattern);
+        Val one = expr(e, f.pattern);
+        body_pack_end(&e->typer, f.use, before);
+        if (e->why != nullptr) return Val{};
+        if (f.first == 0 && i == 0) {
+            so_far = typed;
+            made = one;
+            continue;
+        }
+        if (so_far.type == 0 || typed.type == 0) return fail(e, "a fold over something with no type");
+        Expr operands[2] = {so_far, typed};
+        OverloadResult r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false);
+        if (r.kind != Overload::Chosen || r.decl == 0 || r.reversed || r.value.type == 0) return fail(e, "a fold whose operator is not a function chosen for its operands");
+        Val given[2] = {made, one};
+        made = call_given(e, node, r.decl, r.inst, r.value.type, given, 2, Str{});
+        so_far = r.value;
+    }
+    return e->why != nullptr ? Val{} : made;
+}
+
+// (`into`: where the object it makes is wanted, if somewhere; else in a temporary.)
+Val conditional_made(Emit* e, u32 node, Str into) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
@@ -3206,7 +3287,7 @@ Val conditional_expr(Emit* e, u32 node) {
     bool one_of_two_arrays = is_lvalue && canonical_type(s, typed.type).kind == TypeKind::Array;
     if (sc.kind == kNone && layout == nullptr && !one_of_two_arrays) return fail(e, "a conditional of this type");
     Str made = {};
-    if (layout != nullptr && !is_lvalue) made = temp_slot(e, layout->size, layout->align);
+    if (layout != nullptr && !is_lvalue) made = into.len != 0 ? into : temp_slot(e, layout->size, layout->align);
     Str bit = condition(e, first);
     if (e->why != nullptr) return Val{};
     u32 yes = e->labels++;
@@ -3256,7 +3337,7 @@ Val conditional_expr(Emit* e, u32 node) {
         // (Made on either path, so it is there to be destroyed whichever was taken.)
         v.text = made;
         v.is_lvalue = true;
-        push_temp(e, made, typed.type & ~kQualMask);
+        if (into.len == 0) push_temp(e, made, typed.type & ~kQualMask);
         return v;
     }
     v.text = temp_name(e);
@@ -3612,7 +3693,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         const Decl& dd = p->decls.data[definition];
         bool comdat = false;
         bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
-        if (has_body && linkage_of(s, definition, callee_inst, true, &comdat)[0] != 'd') {
+        if (has_body && on_demand(s, definition, callee_inst, &comdat)) {
             bool added = false;
             e->m->is_wanted.find_or_add((u64{callee_inst} << 32) | definition, 1, &added);
             if (added) e->m->wanted.push(Entity{definition, callee_inst});
@@ -3748,7 +3829,7 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     u32 definition = definition_of(s, fn, inst);
     const Decl& dd = p->decls.data[definition];
     bool comdat = false;
-    if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && linkage_of(s, definition, inst, true, &comdat)[0] != 'd') {
+    if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && on_demand(s, definition, inst, &comdat)) {
         bool added = false;
         e->m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
         if (added) e->m->wanted.push(Entity{definition, inst});
@@ -4313,6 +4394,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     };
     static const Bits bits[] = {
         {"__builtin_popcount", 32, "ctpop", 1},     {"__builtin_popcountll", 64, "ctpop", 1},
+        {"__popcnt", 32, "ctpop", 1},               {"__popcnt64", 64, "ctpop", 1},
         {"__builtin_clz", 32, "ctlz", 3},           {"__builtin_clzll", 64, "ctlz", 3},
         {"__builtin_ctz", 32, "cttz", 3},           {"__builtin_ctzll", 64, "cttz", 3},
         {"__builtin_rotateleft32", 32, "fshl", 2},  {"__builtin_rotateleft64", 64, "fshl", 2},
@@ -5239,6 +5321,10 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             args[argc++] = init;
         }
     }
+    if (r.list_element != 0) {
+        list_constructed(e, r, args, argc, to);
+        return;
+    }
     if (r.implicit == kImplicitNone) {
         // A constructor declared "= default" is the one the class would have had anyway.
         const DeclSyntax* sx = syntax_or_null(s, r.decl);
@@ -5320,6 +5406,96 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, to);
 }
 
+// A constructor that takes a std::initializer_list, `r`, called for the object at `to` with
+// what is written in braces: the elements are made in an array that lasts as long as the
+// expression, and the list is where that begins and ends (or how many it has, if the class is
+// written so).
+void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    QualType element = canonical(s, r.list_element) & ~kQualMask;
+    QualType declared = decl_type(s, r.decl, r.inst);
+    const Type ft = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+    QualType list = ft.kind == TypeKind::Function && ft.c != 0 ? canonical(s, s->type_lists.data[ft.b]) & ~kQualMask : 0;
+    const RecordLayout* layout = list != 0 && canonical_type(s, list).kind == TypeKind::Record ? plain_layout(s, list) : nullptr;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (layout == nullptr || layout->size != 16 || layout->field_count != 2 || layout->base_count != 0 || !sema_size_align(s, element, &size, &align, &why) || size == 0) {
+        fail(e, "a list of initializers for a constructor whose list is not of a known form");
+        return;
+    }
+    QualType second = decl_type(s, s->field_decls.data[layout->first_field + 1], layout->inst);
+    bool ends = second != 0 && !is_unresolved(s, second) && canonical_type(s, second).kind == TypeKind::Pointer;
+    // How many elements: a pack written among them is one for each of its own.
+    PackUse uses[4] = {};
+    u32 use_count = 0;
+    u32 total = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (p->nodes.data[nodes[i]].kind != NodeKind::Pack) {
+            ++total;
+            continue;
+        }
+        if (use_count == 4 || !body_pack_use(&e->typer, nodes[i], &uses[use_count])) {
+            fail(e, "an argument that is a pack whose elements are not known");
+            return;
+        }
+        total += uses[use_count++].count;
+    }
+    if (total == 0 || total > 4096) {
+        fail(e, "a list of initializers of this length for a constructor");
+        return;
+    }
+    Str array = temp_slot(e, static_cast<u32>(size * total), align);
+    if (e->why != nullptr) return;
+    Scalar sc = scalar_of(s, element);
+    bool is_class = canonical_type(s, element).kind == TypeKind::Record;
+    if (!is_class && (sc.kind == kNone || sc.kind == kVoid)) {
+        fail(e, "a list of initializers whose elements are of this type");
+        return;
+    }
+    u32 at = 0;
+    u32 use = 0;
+    for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+        bool pack = p->nodes.data[nodes[i]].kind == NodeKind::Pack;
+        u32 node = pack ? p->nodes.data[nodes[i]].first : nodes[i];
+        u32 times = pack ? uses[use].count : 1;
+        for (u32 k = 0; k < times && e->why == nullptr; ++k) {
+            u32 before = pack ? body_pack_begin(&e->typer, uses[use], k) : 0;
+            Str place = at == 0 ? array : offset_address(e, array, size * at);
+            if (is_class) {
+                construct_into(e, element, node, false, place);
+                push_temp(e, place, element);
+            } else {
+                Val value = convert(e, rvalue_for(e, node, element), element, false);
+                store(e, value, place);
+            }
+            if (pack) body_pack_end(&e->typer, uses[use], before);
+            ++at;
+        }
+        if (pack) ++use;
+    }
+    if (e->why != nullptr) return;
+    Str made = temp_slot(e, 16, 8);
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(array), S(made));
+    Str after = offset_address(e, made, 8);
+    if (ends) {
+        Str end = offset_address(e, array, size * total);
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(end), S(after));
+    } else {
+        putf(e->out, "  store i64 %u, ptr %.*s, align 8\n", total, S(after));
+    }
+    Val given = {};
+    given.text = made;
+    given.type = list;
+    given.is_lvalue = true;
+    e->call_given = &given;
+    e->call_given_count = 1;
+    emit_call(e, 0, r.decl, r.inst, 0, false, nullptr, 0, false, to);
+}
+
 // Makes the object of class `type` that the expression at `node` is, at `to`, as a parameter
 // or a result is made from its argument or returned expression.
 void object_into(Emit* e, u32 node, Str to, QualType type) { construct_into(e, type, node, false, to); }
@@ -5342,6 +5518,14 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
     }
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Conditional) {
+        // "c ? a : b" that makes an object of the class: whichever is chosen makes this one.
+        Expr typed = body_expr(&e->typer, node);
+        if (typed.type != 0 && typed.category == kPrvalue && canonical(s, typed.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+            conditional_made(e, node, to);
+            return;
+        }
+    }
     if (n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) {
         // "{}" is zeros, "{x}" with x of the class is x, anything else the fields.
         if (n.first != 0 && n.first == n.last) {
@@ -5674,6 +5858,7 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Binary: return binary_expr(e, node);
         case NodeKind::Assign: return assign_expr(e, node);
         case NodeKind::Conditional: return conditional_expr(e, node);
+        case NodeKind::Fold: return fold_expr(e, node);
         case NodeKind::Comma: {
             if (is_overloaded(e, node)) return operator_call(e, node);
             // (Semantic analysis does not look for an overloaded comma: with an operand that
@@ -5726,7 +5911,14 @@ Val expr(Emit* e, u32 node) {
                     zero.text = scalar.kind == kVector ? str_lit("zeroinitializer") : scalar.kind == kPointer ? str_lit("null") : scalar.kind == kFloat ? str_lit("0.0") : scalar.kind == kBool ? str_lit("false") : str_lit("0");
                     return zero;
                 }
-                Val value = rvalue(e, operand);
+                // (Of an object, its conversion function, an explicit one too: "bool(x)".)
+                Val value = expr(e, operand);
+                if (e->why != nullptr) return Val{};
+                if (value.is_lvalue && value.scalar.kind == kNone && canonical_type(s, value.type).kind == TypeKind::Record) {
+                    value = through_conversion(e, value, true);
+                } else if (value.is_lvalue) {
+                    value = load(e, value);
+                }
                 if (e->why != nullptr) return Val{};
                 return convert(e, value, typed.type, true);
             }
@@ -6179,13 +6371,30 @@ void declaration_statement(Emit* e, const Node& n) {
 
 void statement_inner(Emit* e, u32 node);
 
+// After a function's body: every label a goto names has been met.
+void labels_placed(Emit* e) {
+    for (u32 i = 0; i < e->goto_count && e->why == nullptr; ++i) {
+        if (!e->goto_placed[i]) fail(e, "a goto to a label that is not in the function");
+    }
+}
+
 // A statement: what it declares is destroyed when it is done, and so are the temporaries of
 // an expression or a declaration that is a statement of its own.
 void statement(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     NodeKind kind = e->s->p->nodes.data[node].kind;
     u32 alive = e->clean_count;
+    bool scoped = kind == NodeKind::Compound || kind == NodeKind::If || kind == NodeKind::Switch || kind == NodeKind::While || kind == NodeKind::Do ||
+                  kind == NodeKind::For || kind == NodeKind::RangeFor;
+    if (scoped) {
+        if (e->scope_depth == 64) {
+            fail(e, "statements nested this deep");
+            return;
+        }
+        e->scope_ids[e->scope_depth++] = ++e->scope_next;
+    }
     statement_inner(e, node);
+    if (scoped) --e->scope_depth;
     switch (kind) {
         case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do: case NodeKind::For: case NodeKind::RangeFor:
             if (!e->terminated) destroy_down_to(e, alive);
@@ -6710,7 +6919,64 @@ void statement_inner(Emit* e, u32 node) {
         }
         case NodeKind::Try: fail(e, "try"); return;
         case NodeKind::Label:
-        case NodeKind::Goto: fail(e, "goto"); return;
+        case NodeKind::Goto: {
+            // A goto leaves the statements it is in for one around them, or stays in its own:
+            // what was declared since the label's place ends, as at a break. One that would
+            // enter a statement, or pass a declaration of an object with a destructor going
+            // forward, is not followed.
+            if (n.kind == NodeKind::Goto && n.op != 0) {
+                fail(e, "a goto to a computed place");
+                return;
+            }
+            u32 name = p->toks.data[n.kind == NodeKind::Label ? n.tok : n.extra].ident;
+            u32 at = 0;
+            while (at < e->goto_count && e->goto_names[at] != name) ++at;
+            bool is_new = at == e->goto_count;
+            if (is_new) {
+                if (at == 16) {
+                    fail(e, "a function with this many labels");
+                    return;
+                }
+                e->goto_names[at] = name;
+                e->goto_labels[at] = e->labels++;
+                ++e->goto_count;
+            }
+            u32 scope = e->scope_depth != 0 ? e->scope_ids[e->scope_depth - 1] : 0;
+            if (n.kind == NodeKind::Label) {
+                if (!is_new && (e->goto_placed[at] || e->goto_clean[at] != e->clean_count || scope >= e->goto_scope[at])) {
+                    // (A goto forward was to here: it must have been inside this statement,
+                    // which is so if the statement began before it, and with the same objects alive.)
+                    fail(e, e->goto_placed[at] ? "a label met twice" : "a goto forward past what is declared, or into a statement");
+                    return;
+                }
+                e->goto_placed[at] = true;
+                e->goto_clean[at] = e->clean_count;
+                e->goto_scope[at] = scope;
+                if (!e->terminated) branch(e, e->goto_labels[at]);
+                begin_block(e, e->goto_labels[at]);
+                statement(e, n.last);
+                return;
+            }
+            if (!is_new && e->goto_placed[at]) {
+                // Back to a label: the statement it is in must still be open.
+                bool open = e->goto_scope[at] == 0;
+                for (u32 i = 0; i < e->scope_depth && !open; ++i) open = e->scope_ids[i] == e->goto_scope[at];
+                if (!open || e->goto_clean[at] > e->clean_count) {
+                    fail(e, "a goto into a statement");
+                    return;
+                }
+                if (!e->terminated) destroy_down_to(e, e->goto_clean[at]);
+            } else {
+                if (!is_new && e->goto_clean[at] != e->clean_count) {
+                    fail(e, "gotos to one label from places with different objects alive");
+                    return;
+                }
+                e->goto_clean[at] = e->clean_count;
+                e->goto_scope[at] = e->scope_next;
+            }
+            if (!e->terminated) branch(e, e->goto_labels[at]);
+            return;
+        }
         case NodeKind::CoReturn:
         case NodeKind::Handler:
         case NodeKind::SehTry:
@@ -6931,6 +7197,11 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
+    if (inst != 0 && is_function && (d.flags & kDeclSpecialization) && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_)) {
+        // A function template's instance the program specializes itself is a function like
+        // any other: this object file's, unless it is inline.
+        return "dso_local ";
+    }
     if (inst != 0) {
         // In a template's instance: whichever object files make it, the program keeps one.
         *comdat = true;
@@ -7726,6 +7997,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
         }
         statement(e, ln.last);
+        labels_placed(e);
         if (e->why == nullptr && !e->terminated) leave(e);
         if (e->why == nullptr && e->slot_count != 0) {
             u64 mark = arena_pos(e->scratch);
@@ -7938,6 +8210,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             }
         }
         statement(e, block);
+        labels_placed(e);
         if (e->why == nullptr && !e->terminated) leave(e);
         if (e->is_destructor && e->why == nullptr) {
             // After the body: the members, then the bases, last made first.
@@ -8292,7 +8565,7 @@ static void emit_deleter(Module* m, QualType type) {
         u32 definition = definition_of(s, frees, delete_inst);
         const Decl& dd = p->decls.data[definition];
         bool comdat = false;
-        if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && linkage_of(s, definition, delete_inst, true, &comdat)[0] != 'd') {
+        if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && on_demand(s, definition, delete_inst, &comdat)) {
             bool added = false;
             m->is_wanted.find_or_add((u64{delete_inst} << 32) | definition, 1, &added);
             if (added) m->wanted.push(Entity{definition, delete_inst});
@@ -8386,7 +8659,7 @@ static void emit_table(Module* m, QualType type) {
         const Decl& dd = p->decls.data[definition];
         bool comdat = false;
         bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
-        if (has_body && linkage_of(s, definition, slot.inst, true, &comdat)[0] != 'd') {
+        if (has_body && on_demand(s, definition, slot.inst, &comdat)) {
             bool added = false;
             m->is_wanted.find_or_add((u64{slot.inst} << 32) | definition, 1, &added);
             if (added) m->wanted.push(Entity{definition, slot.inst});
@@ -8560,7 +8833,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
                 const Decl& dd = s->p->decls.data[definition];
                 bool comdat = false;
                 bool has_body = dd.init != 0 && s->p->nodes.data[dd.init].kind == NodeKind::Body;
-                if (has_body && linkage_of(s, definition, used.inst, true, &comdat)[0] != 'd' &&
+                if (has_body && on_demand(s, definition, used.inst, &comdat) &&
                     m->is_wanted.find((u64{used.inst} << 32) | definition) == nullptr) {
                     ++stats->functions;
                     putf(m->out, "; not generated: %.*s: a function that is called and was never asked for%c%c", S(used.name), 10, 10);

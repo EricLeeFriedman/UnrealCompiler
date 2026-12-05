@@ -4072,6 +4072,28 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             if (value.type == 0) return unknown_result;
             // A value of the class itself: the object is that value, no constructor between.
             if (value.category == kPrvalue && (canonical(s, value.type) & ~kQualMask) == self) return none;
+            if (t->returned == init && value.category == kLvalue) {
+                // "return x;" where x is a variable or a parameter of the function, not a
+                // reference and not static: it is about to end, and the object is made from
+                // it as from something that is.
+                u32 named = init;
+                while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+                u32 var = p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;
+                const Decl* vd = var != 0 ? &p->decls.data[var] : nullptr;
+                if (vd != nullptr && (vd->kind == DeclKind::Var || vd->kind == DeclKind::Param) && (vd->flags & kDeclLocal)) {
+                    QualType declared = expr_decl_type(s, var, t->body_inst != 0 ? t->env.inst : 0);
+                    bool plain = declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Record &&
+                                 !(qt_quals(canonical(s, declared)) & kQualVolatile);
+                    const DeclSyntax* vx = syntax_or_null(s, var);
+                    for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && plain; ++tok) {
+                        Tok kind = tok_at(s, tok).kind;
+                        if (kind == Tok::Less || kind == Tok::LParen) break;
+                        Kw k = kw_at(s, tok);
+                        if (k == Kw::static_ || k == Kw::thread_local_ || k == Kw::extern_) plain = false;
+                    }
+                    if (plain) value.category = kXvalue;
+                }
+            }
             args[argc++] = value;
             copy_init = !direct;
             if (copy_init) return through_conversion(s, type, resolve_constructor(s, type, args, argc, true, false));
@@ -5086,6 +5108,12 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         return true;
     }
     return false;
+}
+
+bool body_assignment_moves(Typer* t, u32 node) {
+    if (type_expr(t, node, 0).type == 0) return false;
+    const u64* chosen = t->s->callees.find(node_key(t, node));
+    return chosen != nullptr && (*chosen >> 32) == 0xFFFFFFFAu;
 }
 
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {

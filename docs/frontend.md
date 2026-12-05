@@ -1862,6 +1862,18 @@ operator= declared is copied: base by base and member by member. One that moves 
 each member of a class, that class's own operator= that takes something about to end, if it
 has one. A function declared "= default" that is called by its name is counted as not generated.
 
+An object made or assigned by a move its class does not write (the one it is given, or one
+declared "= default") is moved base by base and member by member: a member that is an object
+by its class's own constructor or operator= that takes something about to end, if it has
+one, else by its copy. (They were copied, which is wrong for a member that only moves: its
+bytes were shared.) "return x;" where x is a variable or a parameter of the function, not a
+reference and not static, makes the object returned from x as from something about to end;
+the copy clang leaves out there altogether is not left out.
+
+A function with a body that only this module can define (inline, a template's instance) is
+asked for wherever it is called; one that is called and was never asked for is reported as
+not generated, so that nothing is missing when the program is linked.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2030,14 +2042,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 152 |
-| Functions generated in them, all computing what clang's do | 1619 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1508 |
+| Cases | 153 |
+| Functions generated in them, all computing what clang's do | 1637 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1526 |
 
-On the 72 quick-benchmark compiles, 234,210 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 234,218 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 233,634 are generated: 99.8%. Three of the 72 compiles
+each compile that uses them). 233,642 are generated: 99.8%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

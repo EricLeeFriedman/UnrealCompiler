@@ -262,6 +262,8 @@ struct Typer {
     u64 variant;        // a hash of those types: what is kept for a node is kept apart by it. 0 outside
     u32 called_member;  // the left operand of the "o.*m" or "p->*m" being called: a member function so
                         //   named is ill-formed anywhere else
+    u32 returned;       // the expression a return statement returns, while the object returned is made:
+                        //   a local variable named there is about to end, and is moved from
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
 };
@@ -408,6 +410,9 @@ bool body_is_init_capture(Sema* s, u32 decl);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// Whether the assignment at `node`, of an object of a class that declares no operator=, moves
+// what is assigned (it is not an lvalue, and the class is given an operator= that moves).
+bool body_assignment_moves(Typer* t, u32 node);
 // The function the name at `node` ("f", "&f", "(f)") means where a value of `target`, a pointer
 // to a function, is wanted and several functions go by the name: the one of that type.
 bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst);

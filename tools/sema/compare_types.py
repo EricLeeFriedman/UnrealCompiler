@@ -140,8 +140,9 @@ def same_by_names(theirs, ours, typedefs):
                     whole = meaning[:split] + ("(",) + theirs[i + 1:at] + (")",) + meaning[split:]
                     if at > i + 1 and ours[j:j + len(whole)] == whole:
                         stack.append((at, j + len(whole)))
-            if theirs[i] == "," and j < len(ours) and ours[j] == ">":
-                # Template arguments clang wrote out that are the parameters' defaults.
+            if (theirs[i] == "," or (i > 0 and theirs[i - 1] == "<" and j > 0 and ours[j - 1] == "<")) and j < len(ours) and ours[j] == ">":
+                # Template arguments clang wrote out that are the parameters' defaults: after
+                # the ones we print, or all of them ("TJsonWriter<>").
                 depth = 0
                 for at in range(i, len(theirs)):
                     depth += (theirs[at] == "<") - (theirs[at] == ">")

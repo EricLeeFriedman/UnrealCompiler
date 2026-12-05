@@ -3316,6 +3316,74 @@ typedef W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<Leaf>>>>>>>>>>>>>>>>>>>> Deep;
 int use(N::Ar& ar, Deep& deep) { ar << deep; return ar.n; }
 int run() { N::Ar ar = {0}; alignas(8) static char bytes[16]; Deep* deep = (Deep*)bytes; *(int*)bytes = 300; return use(ar, *deep); }
 
+==== a_class_made_from_a_value_asked_of_its_constructors
+inline int& live() { static int n = 0; return n; }
+struct Str { int v; Str() : v(0) { ++live(); } Str(const Str& o) : v(o.v) { ++live(); } Str(Str&& o) : v(o.v + 1000) { ++live(); } explicit Str(int x) : v(x) { ++live(); } ~Str() { --live(); } };
+struct NoCopy { NoCopy() = default; NoCopy(const NoCopy&) = delete; };
+template <bool B> struct K { static int v() { return B ? 1 : 2; } };
+template <class A, class B> struct Makes { static constexpr bool Value = __is_constructible(A, B); };
+template <class A, class B> struct Turns { static constexpr bool Value = __is_convertible_to(A, B); };
+template <class... Ts> struct Pair2;
+template <class A, class B> struct Pair2<A, B> {
+    A a; B b;
+    template <class X, class Y, int = sizeof(char[Makes<A, X&&>::Value && Makes<B, Y&&>::Value ? 1 : -1])>
+    Pair2(X&& x, Y&& y) : a(static_cast<X&&>(x)), b(static_cast<Y&&>(y)) {}
+};
+int run() {
+    Str s(5); unsigned long long k = 7;
+    Pair2<unsigned long long, Str> p(k, s);
+    Pair2<unsigned long long, Str> q(k, static_cast<Str&&>(s));
+    return K<Makes<Str, const Str&>::Value>::v() + K<Makes<Str, Str&&>::Value>::v() * 3 + K<Makes<Str, int>::Value>::v() * 9 + K<Turns<Str&&, Str>::Value>::v() * 27 +
+           K<Turns<const Str&, Str>::Value>::v() * 81 + p.b.v * 1000 + q.b.v * 10 + live() * 100000;
+}
+
+==== lambdas_that_hold_copies_of_objects
+inline int& live() { static int n = 0; return n; }
+inline int& copies() { static int n = 0; return n; }
+struct Arr { int* d; int n; Arr(int k) : d(new int[k]), n(k) { ++live(); for (int i = 0; i < k; ++i) d[i] = i + 1; } Arr(const Arr& o) : d(new int[o.n]), n(o.n) { ++live(); ++copies(); for (int i = 0; i < n; ++i) d[i] = o.d[i]; } ~Arr() { delete[] d; --live(); } int sum() const { int s = 0; for (int i = 0; i < n; ++i) s += d[i]; return s; } };
+template <class F> int apply(const F& f, int x) { return f(x); }
+template <class F, class G> int both(const F& f, const G& g) { int one = 1; return f(one) * 10 + g(); }
+struct Data { int base; int total(const Arr& in, int extra) { return both([in, extra, this](auto& scale) { return in.sum() * scale + extra + base; }, [in]() { return in.n; }); } };
+int run() {
+    Arr a(4);
+    int r = apply([a](int x) { return a.sum() * x; }, 3);
+    {
+        auto keep = [a, r](int x) { return a.sum() + r + x; };
+        r += apply(keep, 5) + keep(1);
+        if (live() != 2) return -1;
+    }
+    bool pick = r > 0;
+    r += pick ? apply([a](int x) { return a.n + x; }, 100) : 0;
+    Data d = {1000};
+    r += d.total(a, 7);
+    return r + live() * 100000 + copies() * 1000000;
+}
+
+==== static_locals_in_the_blocks_of_an_inline_function
+inline int counter(int k) {
+    static int a = 0;
+    if (k > 0) { static int b = 10; b += k; a += b; }
+    if (k > 1) return a + 1;
+    for (int i = 0; i < k; ++i) { static int c = 100; c += i; a += c; }
+    for (int i = 0; i < 1; ++i) a += 1;
+    { { static int d = 1000; d += 1; a += d; } }
+    while (k < 0) { static int e = 1; k += e; }
+    do { static int f = 2; a += f++; } while (false);
+    switch (k) { case 0: { static int g = 3; a += g++; break; } default: break; }
+    if (k == 0) a += 1; else { static int h = 4; a += h++; }
+    if (int z = k) { static int w = 7; a += w + z; } else if (k == -5) { static int y = 8; a += y; }
+    int two[2] = {1, 2}; for (int v : two) { static int r = 9; a += r + v; }
+    static int last = 1;
+    return a + last++;
+}
+int run() { return counter(0) + counter(1) + counter(2) + counter(0); }
+
+==== an_object_assigned_a_list
+struct Plane { short first; short count; };
+struct Opt { int v; bool set; };
+struct Holder { Plane planes[3]; Opt o; Plane& plane(int i) { return planes[i]; } void clear() { this->o = {}; } };
+int run() { Holder h = {}; h.o = {7, true}; int next = 5; h.plane(1) = { (short)next, (short)(next * 2) }; h.plane(2) = {}; int r = h.planes[1].first + h.planes[1].count * 10 + h.o.v * 100; h.clear(); return r + h.o.v + (h.o.set ? 5000 : 0); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

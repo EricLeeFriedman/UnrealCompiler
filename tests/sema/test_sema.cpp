@@ -365,9 +365,10 @@ TEST(sema_says_why_a_record_is_not_laid_out) {
     CHECK(analyse(&f, "struct P { int v; };\nconstexpr int count() { P p = {3}; return p.v; }\nstruct Calls { int a[count()]; };\n"));
     CHECK(not_laid_out(&f, "call", "struct Calls"));
 
-    // A type trait that needs overload resolution. The specialization that asks is named with
+    // A type trait that needs more than overload resolution (whether the constructor chosen can
+    // throw). The specialization that asks is named with
     // its arguments, and so is not laid out either.
-    CHECK(analyse(&f, "struct A { A(int); };\ntemplate <class T> struct Asks { char c[__is_constructible(T, int) ? 1 : 2]; };\n"
+    CHECK(analyse(&f, "struct A { A(int); };\ntemplate <class T> struct Asks { char c[__is_nothrow_constructible(T, int) ? 1 : 2]; };\n"
                       "struct Uses { Asks<A> a; };\n"));
     CHECK(not_laid_out(&f, "trait", "struct Uses"));
     CHECK(not_laid_out(&f, "trait", "struct Asks<struct A>"));

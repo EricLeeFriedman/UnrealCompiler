@@ -116,6 +116,7 @@ struct Capture {
     QualType type;   // of the variable, without a reference
     bool by_ref;
     bool is_init;    // "[x = init]": the variable is the capture list's own
+    bool object;     // a copy that is made by a constructor and ended by a destructor
 };
 UC_ASSERT_PLAIN_DATA(Capture);
 
@@ -137,6 +138,8 @@ struct LambdaInfo {
     bool generic;        // it has "auto" parameters: no function of its own, one for each call's
                          // types, each an entry after this one with those as its fn_type
     bool remote;         // such a function: generated where it is called, not where it is written
+    bool has_objects;    // a capture is a copy of an object with a constructor or a destructor: the
+                         // closure is ended where it was made, and is not copied yet
 };
 UC_ASSERT_PLAIN_DATA(LambdaInfo);
 inline constexpr u32 kNoThis = ~0u;
@@ -1100,6 +1103,7 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
     for (u32 i = 0; i < m->lambdas.count; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
         if (info.node != c.a || info.inst != c.d) continue;
+        if (info.has_objects) break;  // (its copy is not made yet)
         pass.size = info.size;
         pass.align = info.align;
         bool small = info.size == 1 || info.size == 2 || info.size == 4 || info.size == 8;
@@ -1188,6 +1192,7 @@ void store_table(Emit* e, Str to, const RecordLayout* layout) {
 // assignment, which leaves the object's table as it is: the object may be of a derived class.
 // A copy that makes an object gives it its class's own table.
 void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth);
+const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type);
 
 void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false) {
     if (e->why != nullptr || layout->size == 0) return;
@@ -1258,7 +1263,17 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
 void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (e->why != nullptr || !needs_destruction(s, type, 0)) return;
+    if (e->why != nullptr) return;
+    if (const LambdaInfo* held = closure_with_objects(e->m, s, type)) {
+        // A closure: the objects it holds copies of, last captured first.
+        const LambdaInfo info = *held;
+        for (u32 i = info.capture_count; i-- > 0 && e->why == nullptr;) {
+            const Capture c = e->m->captures.data[info.first_capture + i];
+            if (c.object) destroy_object(e, offset_address(e, address, c.offset), c.type & ~kQualMask, depth + 1);
+        }
+        return;
+    }
+    if (!needs_destruction(s, type, 0)) return;
     if (canonical_type(s, type).kind != TypeKind::Record || depth > 16) {
         fail(e, "an array of objects with destructors");
         return;
@@ -1382,10 +1397,23 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
 // In Emit::slot_aligns: the slot is a byte that is 0 when the function starts.
 inline constexpr u32 kSlotZeroed = 0x80000000u;
 
+// The lambda whose closure `type` is, if the module has come to it and its closure holds copies
+// of objects that are ended with it; else null.
+const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return nullptr;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Closure) return nullptr;
+    for (u32 i = 0; i < m->lambdas.count; ++i) {
+        const LambdaInfo& info = m->lambdas.data[i];
+        if (info.node == c.a && info.inst == c.d) return info.has_objects ? &info : nullptr;
+    }
+    return nullptr;
+}
+
 // Notes that the variable or parameter of `type` at `address` is alive and is to be destroyed
 // when its block is left.
 void push_clean(Emit* e, Str address, QualType type) {
-    if (e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
+    if (e->why != nullptr || (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr)) return;
     if (e->clean_count == 128) {
         fail(e, "this many objects with destructors alive at once");
         return;
@@ -1396,7 +1424,7 @@ void push_clean(Emit* e, Str address, QualType type) {
 
 // Notes that the temporary of `type` at `address` is to be destroyed when the expression is done.
 void push_temp(Emit* e, Str address, QualType type) {
-    if (e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
+    if (e->why != nullptr || (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr)) return;
     if (e->temp_count == 32) {
         fail(e, "this many temporaries with destructors in one expression");
         return;
@@ -2072,9 +2100,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
     u64 name_at = arena_pos(e->scratch);
     put(e->scratch, str_lit("@\""));
     if (shared) {
-        const Scope& scope = p->scopes.data[d.scope];
-        bool outermost = scope.kind == ScopeKind::Function || (scope.kind == ScopeKind::Block && p->scopes.data[scope.parent].kind == ScopeKind::Function);
-        if (!outermost || !sema_mangle_static_local(s, decl, e->fn, e->inst, e->scratch)) {
+        if (!sema_mangle_static_local(s, decl, e->fn, e->inst, e->scratch)) {
             fail(e, "a static local variable of an inline function with no mangled name yet");
             return Str{};
         }
@@ -2879,6 +2905,19 @@ Val assign_expr(Emit* e, u32 node) {
         Expr to = body_expr(&e->typer, n.first);
         const RecordLayout* layout = op == Tok::Equal && to.type != 0 ? plain_layout(s, to.type) : nullptr;
         if (layout != nullptr) {
+            if (e->s->p->nodes.data[n.last].kind == NodeKind::InitList) {
+                // "x = {a, b}": a temporary of the class made from the list, and that is copied.
+                Str made = temp_slot(e, layout->size, layout->align);
+                if (e->why != nullptr) return Val{};
+                construct_into(e, to.type & ~kQualMask, n.last, true, made);
+                if (e->why != nullptr) return Val{};
+                push_temp(e, made, to.type & ~kQualMask);
+                Val target = expr(e, n.first);
+                if (e->why != nullptr) return Val{};
+                if (!target.is_lvalue) return fail(e, "an assignment to this");
+                copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
+                return target;
+            }
             // (From something else its class can be made from, "Type = Name": a temporary of
             // the class is made from it, and that is copied.)
             Str converted = converted_for_reference(e, n.last, to.type);
@@ -5786,6 +5825,21 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         ensure_block(e);
         e->m->uses_memcpy = true;
         putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u %.*s, i64 %u, i1 false)\n", align, decl, align, S(made.text), size);
+        if (closure_with_objects(e->m, s, type) != nullptr) {
+            // The objects it holds are the variable's now: the temporary is not ended, the
+            // variable is when its block is left.
+            if (p->nodes.data[d.init].kind != NodeKind::Lambda || e->temp_count == 0 || !str_eq(e->temp_at[e->temp_count - 1], made.text) ||
+                e->temp_flag[e->temp_count - 1].len != 0) {
+                fail(e, "a variable made from another closure that holds objects");
+                return;
+            }
+            --e->temp_count;
+            char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+            int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
+            flush_temps(e);
+            push_clean(e, Str{slot_text, static_cast<u64>(slot_len)}, type & ~kQualMask);
+            return;
+        }
         flush_temps(e);
         return;
     }
@@ -7133,11 +7187,20 @@ i32 lambda_info(Emit* e, u32 lambda) {
             if (cc.kind == TypeKind::Closure) {
                 ok = closure_size(e, c->type, &size, &align);
                 if (!ok) return -1;
+                if (closure_with_objects(m, s, c->type) != nullptr) {
+                    fail(e, "a lambda that captures a copy of a closure that holds objects");
+                    return -1;
+                }
             } else if (cc.kind == TypeKind::Record || cc.kind == TypeKind::Array) {
-                // (A copy with a constructor or a destructor of its own is not made yet.)
-                ok = (cc.kind == TypeKind::Array || plain_layout(s, c->type) != nullptr) && bytes_type(s, c->type, 0) && !needs_destruction(s, c->type, 0) &&
-                     sema_size_align(s, c->type, &bytes, &align, &why);
+                bool plain = bytes_type(s, c->type, 0) && !needs_destruction(s, c->type, 0);
+                ok = (cc.kind == TypeKind::Array ? plain : plain_layout(s, c->type) != nullptr) && sema_size_align(s, c->type, &bytes, &align, &why);
                 size = static_cast<u32>(bytes);
+                // (An object that is not plain bytes is copied by its constructor and ended
+                // with the closure. An array of such is not made yet.)
+                if (ok && !plain) {
+                    c->object = true;
+                    info.has_objects = true;
+                }
             } else if (sc.kind != kNone && sc.kind != kVoid) {
                 ok = sema_size_align(s, c->type, &bytes, &align, &why);
                 size = static_cast<u32>(bytes);
@@ -7287,6 +7350,11 @@ Val lambda_expr(Emit* e, u32 node) {
             value.scalar = sc;  // (a copy is of the variable's own type)
             store(e, convert(e, value, c.type, false), field);
         } else {
+            if (c.object) {
+                // An object copied as its class copies it.
+                copy_object(e, field, address, c.type & ~kQualMask, false, 0);
+                continue;
+            }
             // An object, an array or another closure: its bytes.
             u64 bytes = 0;
             Why size_why = Why::None;
@@ -7314,6 +7382,9 @@ Val lambda_expr(Emit* e, u32 node) {
         const char* why = nullptr;
         if (!emit_lambda(e, static_cast<u32>(index), &why)) return fail(e, why != nullptr ? why : "a lambda");
     }
+    // (A closure that holds objects is ended with the expression it is written in, unless a
+    // variable is made of it.)
+    if (info.has_objects) push_temp(e, closure, typed.type);
     Val v = {};
     v.text = closure;
     v.type = typed.type;

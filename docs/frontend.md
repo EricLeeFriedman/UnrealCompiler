@@ -1643,6 +1643,19 @@ A static member function's name as a value is its address, in the instance it is
 function's address, and a call through one, or through "*p" where p points to a function, is
 a call of that address.
 
+"a.operator bool()", a conversion function called by its name: the one of the object's
+class, or of a base, that converts to the type written. "A<T>::template f<U>()": the name
+after the word "template" is looked up in what the qualifier names, as any qualified name is.
+
+A constant function may have a switch: the statements of its body from the label whose value
+is the condition's, or from "default", to a break. `ChaosPropertyToFlag` is written so, and
+a static member of each property's class is its value.
+
+A template is ruled out, not left undecided, where the kind of the argument says its
+parameter cannot be deduced: an array "T (&)[N]" given what is not an array, and a pointer
+to a class template's specialization given a pointer to a number or to a class that neither
+is one of that template nor has one among its bases.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1811,14 +1824,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 96 |
-| Functions generated in them, all computing what clang's do | 1140 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1062 |
+| Cases | 100 |
+| Functions generated in them, all computing what clang's do | 1168 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1090 |
 
-On the 72 quick-benchmark compiles, 202,904 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 204,147 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 199,961 are generated: 98.5%. Three of the 72 compiles
+each compile that uses them). 201,648 are generated: 98.8%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

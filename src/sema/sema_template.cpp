@@ -1346,12 +1346,25 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             TypeKind wanted_kind = type_of(s, wanted).kind;
             TypeKind given_kind = canonical_type(s, args[i].type).kind;
             if (wanted_kind == TypeKind::Record && given_kind != TypeKind::Record) return 0;
+            // (Nor an array's element and bound from what is not an array: "T (&)[N]" given an object.)
+            if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind != TypeKind::Array) return 0;
             // (Nor from an object of a class that neither is a specialization of that
             // template nor has one among its bases: "TTuple<Others...>&&" given a
             // TPairInitializer.)
-            if (wanted_kind == TypeKind::Record && type_of(s, wanted).d != 0 && s->insts.data[type_of(s, wanted).d].tmpl != 0) {
-                u32 tmpl_wanted = s->insts.data[type_of(s, wanted).d].tmpl;
-                const Type given = canonical_type(s, args[i].type);
+            // (The same of what pointers point to: "const TPlane<T>*" given a "const TVector4<float>*",
+            // or a "const float*".)
+            QualType wanted_class = wanted;
+            Type given = canonical_type(s, args[i].type);
+            if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) {
+                wanted_class = canonical(s, type_of(s, wanted).a);
+                given = canonical_type(s, given.a);
+                bool to_specialization = type_of(s, wanted_class).kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
+                                         s->insts.data[type_of(s, wanted_class).d].tmpl != 0;
+                if (to_specialization && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum || given.kind == TypeKind::Pointer)) return 0;
+            }
+            if (type_of(s, wanted_class).kind == TypeKind::Record && given.kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
+                s->insts.data[type_of(s, wanted_class).d].tmpl != 0) {
+                u32 tmpl_wanted = s->insts.data[type_of(s, wanted_class).d].tmpl;
                 Entity stack[32] = {};
                 u32 count = 0;
                 stack[count++] = Entity{given.a, given.d};

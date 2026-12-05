@@ -107,6 +107,8 @@ bool dir_create(Arena* scratch, Str path) {
     return make_dir(scratch, path, &no_parent);
 }
 
+void keep_system_awake() { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); }
+
 bool env_set(Arena* scratch, Str name, Str value) {
     Temp temp = temp_begin(scratch);
     OsStr wide_name = wide(scratch, name);
@@ -300,6 +302,7 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
     DWORD priority = desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0;
 
     PROCESS_INFORMATION process = {};
+    HANDLE accounting = nullptr;
     HANDLE read_end = nullptr;
     u64 started = ucc::os_now_ns();
     if (desc.inherit_stdio) {
@@ -351,6 +354,13 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
             return result;
         }
         if (spawner->job) AssignProcessToJobObject(spawner->job, process.hProcess);
+        // A job of its own, nested in the spawner's, only to add up CPU time: clang-cl and cl
+        // do much of their work in processes they start, which the process's own times miss.
+        accounting = CreateJobObjectW(nullptr, nullptr);
+        if (accounting && !AssignProcessToJobObject(accounting, process.hProcess)) {
+            CloseHandle(accounting);
+            accounting = nullptr;
+        }
         ResumeThread(process.hThread);
     }
     CloseHandle(process.hThread);
@@ -367,12 +377,18 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
     GetExitCodeProcess(process.hProcess, &exit_code);
     result.exit_code = static_cast<i32>(exit_code);
     result.wall_ns = ucc::os_now_ns() - started;
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION totals = {};
     FILETIME created_at = {}, exited_at = {}, kernel = {}, user = {};
-    if (GetProcessTimes(process.hProcess, &created_at, &exited_at, &kernel, &user)) {
+    if (accounting && QueryInformationJobObject(accounting, JobObjectBasicAccountingInformation, &totals,
+                                                sizeof(totals), nullptr)) {
+        // Both count 100 ns ticks.
+        result.cpu_ns = static_cast<u64>(totals.TotalUserTime.QuadPart + totals.TotalKernelTime.QuadPart) * 100;
+    } else if (GetProcessTimes(process.hProcess, &created_at, &exited_at, &kernel, &user)) {
         u64 ticks = ((static_cast<u64>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime) +
                     ((static_cast<u64>(user.dwHighDateTime) << 32) | user.dwLowDateTime);
         result.cpu_ns = ticks * 100;  // FILETIME counts 100 ns
     }
+    if (accounting) CloseHandle(accounting);
     CloseHandle(process.hProcess);
     return result;
 }

@@ -98,6 +98,8 @@ bool dir_create(Arena* scratch, Str path) {
     return make_dir(scratch, path, &no_parent);
 }
 
+void keep_system_awake() {}  // Windows only: the product's builds run there
+
 bool env_set(Arena* scratch, Str name, Str value) {
     Temp temp = temp_begin(scratch);
     heap_allow_begin("setenv copies the variable; startup only");

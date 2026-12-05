@@ -165,6 +165,7 @@ static int build(Arena* arena, const Options& options, Str path) {
             previous = dir;
             dir_create(arena, dir);
         }
+        keep_system_awake();
         Spawner spawner = {};
         if (!spawner_init(&spawner)) {
             errf("ucc-build: could not prepare to start processes\n");

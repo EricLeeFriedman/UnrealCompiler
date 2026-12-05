@@ -38,6 +38,9 @@ struct Runner {
     bool stopping;
     u32 workers_waiting;  // worker threads that have started and wait for `go`
     bool go;              // every worker has started and the heap is sealed
+    bool holding;         // the memory brake is on
+    u32 memory_limit;     // percent; 100 = no brake
+    u32 (*memory_load)();
     RunSummary summary;
 };
 UC_ASSERT_PLAIN_DATA(Worker);
@@ -176,6 +179,17 @@ static void worker_main(void* param) {
         while (r->ready_count == 0 && r->finished != r->total) cond_wait(&r->changed, &r->lock);
         if (r->ready_count == 0) break;  // everything has finished
 
+        // The memory brake. One action always runs, or a machine that is simply full would
+        // never build anything. Nothing wakes a held worker when memory frees up, so it looks
+        // again a few times a second.
+        if (r->running != 0 && r->memory_limit < 100 && r->memory_load() >= r->memory_limit) {
+            if (!r->holding) ++r->summary.memory_holds;
+            r->holding = true;
+            cond_wait_ms(&r->changed, &r->lock, 250);
+            continue;
+        }
+        r->holding = false;
+
         u32 index = ready_pop(r);
         ActionResult* result = &r->results[index];
         result->state = ActionState::Running;
@@ -238,6 +252,8 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     Runner* r = push_struct_zero<Runner>(&graph->arena);
     r->graph = graph;
     r->options = options;
+    r->memory_limit = options.memory_limit_percent ? options.memory_limit_percent : kDefaultMemoryLimitPercent;
+    r->memory_load = options.memory_load ? options.memory_load : memory_load_percent;
     r->run_action = run_action;
     r->context = context;
     r->total = n;

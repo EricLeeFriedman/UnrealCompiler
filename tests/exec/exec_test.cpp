@@ -548,6 +548,32 @@ static void test_run_empty(Arena* arena) {
     graph_destroy(g);
 }
 
+static u32 memory_full() { return 97; }
+
+// With memory reported full, actions run one at a time however many jobs there are, and all
+// of them still run.
+static void test_run_memory_brake(Arena* arena) {
+    Graph* g = load(arena, kBuild);
+    FakeRun fake = {};
+    RunOptions options = {};
+    options.jobs = 4;
+    options.quiet = true;
+    options.memory_load = memory_full;
+    Slice<ActionResult> results = {};
+    RunSummary summary = {};
+    CHECK(run_graph(g, options, fake_run, &fake, &results, &summary));
+    CHECK(fake.count == 7 && fake.peak == 1 && summary.peak_running == 1 && summary.succeeded == 7);
+    graph_destroy(g);
+
+    // A limit of 100 turns the brake off.
+    g = load(arena, kBuild);
+    FakeRun open_fake = {};
+    options.memory_limit_percent = 100;
+    CHECK(run_graph(g, options, fake_run, &open_fake, &results, &summary));
+    CHECK(open_fake.count == 7 && summary.memory_holds == 0);
+    graph_destroy(g);
+}
+
 // ---------------------------------------------------------------- history
 
 static void put_history_line(Text* text, u64 key, u32 ms) {
@@ -647,6 +673,7 @@ int main() {
     test_run_parallel(&arena);
     test_run_failure(&arena);
     test_run_empty(&arena);
+    test_run_memory_brake(&arena);
     test_history(&arena);
     arena_destroy(&arena);
     if (g_failures) {

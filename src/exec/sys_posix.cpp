@@ -136,7 +136,20 @@ void lock_acquire(Lock* lock) { pthread_mutex_lock(native(lock)); }
 void lock_release(Lock* lock) { pthread_mutex_unlock(native(lock)); }
 void cond_init(Cond* cond) { pthread_cond_init(native(cond), nullptr); }
 void cond_wait(Cond* cond, Lock* lock) { pthread_cond_wait(native(cond), native(lock)); }
+void cond_wait_ms(Cond* cond, Lock* lock, u32 ms) {
+    timespec until = {};
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += ms / 1000;
+    until.tv_nsec += static_cast<long>(ms % 1000) * 1000000;
+    if (until.tv_nsec >= 1000000000) {
+        until.tv_nsec -= 1000000000;
+        ++until.tv_sec;
+    }
+    pthread_cond_timedwait(native(cond), native(lock), &until);
+}
 void cond_wake_all(Cond* cond) { pthread_cond_broadcast(native(cond)); }
+
+u32 memory_load_percent() { return 0; }  // not measured here: the brake is for Windows builds
 
 // ---------------------------------------------------------------- child processes
 

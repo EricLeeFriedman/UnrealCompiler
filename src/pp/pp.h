@@ -354,5 +354,7 @@ Str pp_spelling(const Pp* pp, Arena* arena, const PpToken& token);
 // Where `loc` is: the file as __FILE__ would name it and the 1-based line, both after #line.
 // Returns false for scratch locations.
 bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line);
+// How far into its line the place `loc` is, counted from 1. False for a place no file has.
+bool pp_column(Pp* pp, u32 loc, u32* column);
 
 }  // namespace uc

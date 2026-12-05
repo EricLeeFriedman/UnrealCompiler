@@ -2764,6 +2764,61 @@ inline bool Data::sim() const { return down([](auto& s) { return s.get(); }); }
 inline void Data::set(int v) { down([v](auto& s) { s.n = v; }); }
 int run() { Data d = {0, {true, 0}, {true, 0}}; int r = d.sim() ? 1 : 0; d.type = 1; r += d.sim() ? 10 : 0; d.set(7); d.type = 0; d.set(5); return r + d.a.n * 100 + d.b.n * 1000; }
 
+==== objects_assigned_what_their_class_is_made_from
+struct Name { int id; };
+struct Type { Name n; int extra; Type() : n{0}, extra(1) {} Type(Name name) : n(name), extra(7) {} Type(int raw) : n{raw}, extra(9) {} };
+struct Holder { Type t; };
+int run() { Holder h; Name a = {5}; h.t = a; int r = h.t.n.id * 10 + h.t.extra; h.t = 3; r += (h.t.n.id * 10 + h.t.extra) * 100; Type o(Name{4}); h.t = o; return r + h.t.n.id * 10000 + h.t.extra * 100000; }
+
+==== const_names_of_arrays
+typedef unsigned char Hash[4];
+typedef int Row[3];
+template <class T> struct Is { static constexpr int v = 0; };
+template <class T> struct Is<T&> : Is<T> {};
+template <class T, unsigned long long N> struct Is<T[N]> { static constexpr int v = 1; };
+template <class T, unsigned long long N> struct Is<const T[N]> { static constexpr int v = 2; };
+int sum(const Hash& h) { return h[0] + h[1] + h[2] + h[3]; }
+int first(const Row* rows) { return rows[1][2]; }
+struct S { Hash h; int get(const Hash& other) const { return h[0] + other[1]; } };
+int run() { Hash h = {1, 2, 3, 4}; const Hash c = {5, 6, 7, 8}; Row rows[2] = {{1, 2, 3}, {4, 5, 6}}; S s = {{9, 9, 9, 9}};
+    return sum(h) + sum(c) * 100 + first(rows) * 10000 + s.get(c) * 100000 + Is<const Hash&>::v * 10000000 + Is<Hash&>::v * 100000000; }
+
+==== specializations_for_a_template_given_a_pack
+template <class... T> struct Pack {};
+template <class A, class B> struct Two {};
+template <class T> struct Is { enum { v = 0 }; };
+template <class... A> struct Is<Pack<A...>> { enum { v = 1 }; };
+template <class... A> struct Is<Two<A...>> { enum { v = 2 }; };
+template <class T, unsigned long long N> struct Is<T[N]> { enum { v = 3 }; };
+template <class T> struct Wrap { static constexpr int w = Is<T>::v; };
+int run() { return Is<int>::v + Is<Pack<int, char>>::v * 10 + Is<Two<int, long>>::v * 100 + Is<int[4]>::v * 1000 + Wrap<Pack<>>::w * 10000 + Wrap<double>::w * 100000; }
+
+==== operator_templates_told_apart_by_their_arguments
+template <class T, int d> struct Vec { T v[d]; };
+template <class T, class A = int> struct Arr { T* data; int n; };
+struct Ar { int total; };
+template <int d> Ar& operator<<(Ar& a, Vec<double, d>& v) { a.total += 1000 + d; return a; }
+template <int d> Ar& operator<<(Ar& a, Vec<float, d>& v) { a.total += 2000 + d; return a; }
+template <class T, class A> Ar& operator<<(Ar& a, Arr<T*, A>& v) { a.total += 100; return a; }
+template <class T, class A> Ar& operator<<(Ar& a, Arr<Vec<T, 3>, A>& v) { a.total += 10; return a; }
+template <class T, class A> Ar& operator<<(Ar& a, Arr<Arr<T*, A>, A>& v) { a.total += 1; return a; }
+inline Ar& operator<<(Ar& a, int& v) { a.total += 50000; return a; }
+int run() { Ar a = {0}; Vec<float, 3> f; Vec<double, 2> d; Arr<int*> p; Arr<Vec<float, 3>> av; Arr<Arr<char*>> aa; int i = 0;
+    a << f << d << p << av << aa << i; return a.total; }
+
+==== friends_of_classes_inside_a_class_template
+struct Ar { int total; };
+inline Ar& operator<<(Ar& a, int& v) { a.total += v; return a; }
+template <class I> struct Data {
+    struct Vert { I first; int plane;
+        friend Ar& operator<<(Ar& a, Vert& v) { a.total += 100; return a << v.plane; } };
+    struct Edge { I a, b; };
+    friend Ar& operator<<(Ar& a, Edge& e) { a.total += 1000; return a; }
+    Vert v; Edge e;
+};
+template <class T> Ar& all(Ar& a, T& t) { return a << t; }
+int run() { Ar a = {0}; Data<short> d; d.v.plane = 7; a << d.v; a << d.e; all(a, d.v); return a.total; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

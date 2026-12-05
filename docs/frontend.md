@@ -1927,6 +1927,27 @@ does, if the statement the label is in is still open; a goto forward is followed
 same objects are alive at the label as at the goto. One into a statement, or forward out of
 the scope of an object with a destructor, is not.
 
+A template argument that is a function's name ("Release<DeleteThis>()", for "template <auto
+DeleteFn>") is a value whose TArg says so (kArgFunction): the function's declaration, with a
+pointer to its type. In the instance the parameter's name is the function's address, so a call
+through it is a call of the function; passed on to another template it is the same argument.
+Its name is "$1" and the function's whole name. An argument for a parameter declared "auto"
+is written with its type first: "$M", the type, then "0" and the number or "1" and the
+function. (A number written with no type of its own keeps whether it was an int, unsigned, or
+a long long of either kind, in TArg::reserved2, which is what the parameter then is.)
+
+A member function of a class template that the program defines for one instance of the class
+("template <> FShaderType& TShader<A>::GetStaticType() { ... }", or with the class named by a
+typedef of the instance) is that instance's function alone: function_definition gives it for
+that instance, before the template's own definition, and never for another instance (it was
+chosen by its type, which every instance's has). It is this object file's own unless inline.
+
+Whether an object converts to a number or a pointer (std::is_convertible_v<T, U*>) is judged
+as an argument given to a parameter is: by the class's conversion functions. A cast of an
+object to a pointer goes through the conversion function that is not explicit, if there is
+one, before "explicit operator bool". An index that is an object is what its class's one
+conversion function to a number or an enum gives.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2095,14 +2116,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 168 |
-| Functions generated in them, all computing what clang's do | 1789 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1677 |
+| Cases | 173 |
+| Functions generated in them, all computing what clang's do | 1846 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1734 |
 
-On the 72 quick-benchmark compiles, 238,206 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 239,089 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 237,766 are generated: 99.8%. Three of the 72 compiles
+each compile that uses them). 238,695 are generated: 99.8%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

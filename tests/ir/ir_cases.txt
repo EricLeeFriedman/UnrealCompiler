@@ -3744,6 +3744,100 @@ struct G { template <class T> static T F(T a) { return a; } };
 template <> float G::F(float a) { return a * 3; }
 int run() { return Twice(2) + (int)G::F(1.0f) + (int)Twice(1.5); }
 
+==== a_template_argument_that_is_a_function
+template <class I> struct Count {
+    mutable I n;
+    template <auto DeleteFn> I Release() const { if (--n == 0) DeleteFn(const_cast<Count*>(this)); return n; }
+    template <auto DeleteFn> I AddRef() const { ++n; if (n > 100) Release<DeleteFn>(); return n; }
+};
+inline int& deleted() { static int n = 0; return n; }
+class Obj : Count<unsigned> {
+    using Super = Count<unsigned>;
+    static void DeleteThis(const Super* s) { deleted() += 5; }
+public:
+    Obj() { n = 0; }
+    unsigned AddRef() const { return Super::AddRef<DeleteThis>(); }
+    unsigned Release() const { return Super::Release<DeleteThis>(); }
+};
+void gone(const Count<int>* c) { deleted() += 100; }
+int run() { Obj o; o.AddRef(); o.AddRef(); o.Release(); o.Release(); Count<int> c = {1}; c.Release<gone>(); return deleted(); }
+
+==== a_value_for_a_template_parameter_declared_auto
+enum E { a, b };
+void target(int) {}
+struct S { static void st(int) {} };
+template <auto N> int f() { return (int)N; }
+template <void (*Fn)(int)> void g() { Fn(1); }
+template <auto Fn> void h(int v) { Fn(v); }
+template <auto A, auto B> int two() { return 1; }
+int run() { g<target>(); g<&S::st>(); h<target>(2); h<&S::st>(3); return f<3>() + f<b>() + f<'c'>() + f<true>() + f<7u>() + f<-2ll>() + two<1, target>(); }
+
+==== an_object_copied_past_a_constructor_template_for_what_converts_to_a_pointer
+template <bool B, class T = int> struct enable_if {};
+template <class T> struct enable_if<true, T> { typedef T type; };
+struct Object { int v; };
+struct Derived : Object { int w; };
+template <class T> struct ObjPtr { T* p; operator T*() const { return p; } explicit operator bool() const { return p != nullptr; } };
+struct WeakBase { const Object* o; int how; WeakBase() : o(nullptr), how(0) {} WeakBase(const Object* obj) : o(obj), how(1) {} };
+template <class T> struct Weak {
+    WeakBase base;
+    Weak() = default;
+    Weak(const Weak&) = default;
+    Weak(decltype(nullptr)) : base((Object*)nullptr) {}
+    template <class U, typename enable_if<__is_convertible_to(U, T*), int>::type = 0> Weak(U object) : base((const Object*)object) { base.how = 2; }
+    template <class O, typename enable_if<__is_convertible_to(O*, T*), int>::type = 0> Weak(const Weak<O>& other) : base(other.base) { base.how = 3; }
+    explicit operator bool() const = delete;
+    bool IsValid() const { return base.o != nullptr; }
+};
+struct Holder { Weak<Object> weak; Object* raw; ObjPtr<Derived> obj; Weak<Derived> derived; };
+int f1(Holder& h) { Weak<Object> local = h.weak; return local.base.how * 10 + local.IsValid(); }
+int f2(Holder& h) { Weak<Object> local(h.weak); return local.base.how * 10 + local.IsValid(); }
+int f3(Holder& h) { Weak<Object> local = h.raw; return local.base.how * 10 + local.IsValid(); }
+int f4(Holder& h) { Weak<Object> local = h.obj; return local.base.how * 10 + local.IsValid(); }
+int f5(Holder& h) { Weak<Object> local = h.derived; return local.base.how * 10 + local.IsValid(); }
+int f6(const ObjPtr<Derived>& p) { return ((const Object*)p)->v + (int)(bool)p; }
+int run() {
+    Derived d;
+    d.w = 0;
+    d.v = 4;
+    Holder h = {};
+    h.weak = Weak<Object>(&d);
+    h.raw = &d;
+    h.obj.p = &d;
+    h.derived = Weak<Derived>(&d);
+    return f1(h) + 3 * f2(h) + 5 * f3(h) + 7 * f4(h) + 11 * f5(h) + 1000 * f6(h.obj) + 100000 * (__is_convertible_to(Weak<Object>, Object*) + 2 * __is_convertible_to(ObjPtr<Derived>, Object*));
+}
+
+==== a_member_of_a_class_templates_instance_defined_for_that_instance
+struct Meta { const wchar_t* name; int n; };
+template <class P> struct Shader { static Meta& GetStaticType(); static int Twice(int v) { return v * 2; } int Member(int v) const; };
+template <class P> int Shader<P>::Member(int v) const { return v + 1; }
+struct PolicyA {}; struct PolicyB {}; struct PolicyC {};
+typedef Shader<PolicyA> ShaderA;
+template <> Meta& ShaderA::GetStaticType() { static Meta m = {L"A", 1}; return m; }
+typedef Shader<PolicyB> ShaderB;
+template <> Meta& ShaderB::GetStaticType() { static Meta m = {L"B", 2}; return m; }
+template <> Meta& Shader<PolicyC>::GetStaticType() { static Meta m = {L"C", 3}; return m; }
+template <> int Shader<PolicyC>::Twice(int v) { return v * 20; }
+template <> int Shader<PolicyB>::Member(int v) const { return v + 100; }
+int run() {
+    Shader<PolicyA> a; Shader<PolicyB> b;
+    return ShaderA::GetStaticType().n + 10 * ShaderB::GetStaticType().n + 100 * Shader<PolicyC>::GetStaticType().n + ShaderA::GetStaticType().name[0] + Shader<PolicyC>::GetStaticType().name[0]
+        + 1000 * (Shader<PolicyA>::Twice(1) + Shader<PolicyC>::Twice(1)) + 100000 * (a.Member(1) + b.Member(1));
+}
+
+==== an_index_that_is_an_object_with_a_conversion_function
+enum EPlatform : unsigned short { P0, P1, P2, PCount };
+struct StaticPlatform { EPlatform p; constexpr StaticPlatform(EPlatform v) : p(v) {} constexpr operator EPlatform() const { return p; } bool operator==(EPlatform o) const { return p == o; } };
+struct Level { int v; operator int() const { return v; } };
+struct Info { static int Languages[PCount]; static bool Valid[PCount]; static bool IsValid(const StaticPlatform platform) { return Valid[platform]; } static int Language(const StaticPlatform platform) { return Languages[platform]; } };
+int Info::Languages[PCount] = {3, 5, 7};
+bool Info::Valid[PCount] = {true, false, true};
+EPlatform ForLevel[4] = {P2, P1, P0, P1};
+EPlatform f1(Level level) { return level == 9 ? PCount : ForLevel[level]; }
+int f2(const int* values, Level level) { return values[level] + *(values + level); }
+int run() { int v[3] = {10, 20, 30}; return Info::IsValid(P0) + 2 * Info::IsValid(P1) + 10 * Info::Language(P2) + 100 * f1(Level{0}) + 1000 * f1(Level{9}) + f2(v, Level{2}); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

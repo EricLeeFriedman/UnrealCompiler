@@ -438,6 +438,10 @@ bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a 
 // The declaration of member function `fn` inside its class: itself, or for a definition
 // written outside the class, the declaration there. `fn` for what is not a member.
 u32 member_declaration(Sema* s, u32 fn, u32 inst);
+// For a member function defined outside its class, a class template: the instance of the
+// class the definition is written for, if it is for one ("template <> void C<int>::f() {}",
+// or the class named by a typedef of one); 0 for a definition of the template's own member.
+u32 specialized_member_inst(Sema* s, u32 fn);
 // The declaration of function `fn` that has its body, if `fn` itself has none: the one of that
 // name in the same scope whose type, read in `inst`, is `fn`'s. `fn` if there is none here.
 u32 definition_of(Sema* s, u32 fn, u32 inst);

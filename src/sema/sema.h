@@ -122,10 +122,15 @@ enum class ArgKind : u8 {
 };
 
 // One template argument.
+enum : u8 {
+    kArgFunction = 2,  // TArg::reserved of a Value: the address of a function, `value` its declaration
+                       // | the instance it is in << 32, and `type` a pointer to its type
+};
 struct TArg {
     ArgKind kind;
     u8 reserved;
-    u16 reserved2;
+    u16 reserved2;   // a Value with no type, as it was written: 1 an int, 2 unsigned, 3 long long, 4 unsigned
+                     // long long (what a parameter declared "auto" then is); 0 if that is not kept
     QualType type;
     u64 value;
 };

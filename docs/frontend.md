@@ -1697,6 +1697,29 @@ later: the definition is found by its parameters and by "const" after them, sinc
 the two share is what is being worked out. In that working out a member function still has
 its class, so a field named alone in what it returns has a type.
 
+"const Hash h;" where Hash is a name for an array type: the elements are what is const, as
+an array's written out are (`add_quals`). The type was an array that was itself const before,
+which no "const T[N]" specialization matched and whose name was the plain array's.
+
+"A<B<Ts...>>" is one argument of A: the "..." before a ">>" is B's argument's, and the
+argument it is inside is not an expansion. Every `TIsContiguousContainer` asked of anything
+was undecided where a header declares "TIsContiguousContainer<TFoo<Ts...>>".
+
+An object of a plain class assigned something else its class can be made from ("Type = Name;")
+is given a temporary of the class made from it.
+
+Templates ruled out by what their parameters are written as (`certainly_differs`): a
+specialization of the argument's own template whose arguments are written as what the
+argument's certainly are not, "TArray<T*, A>&" given a TArray<FVector>, "TVector<double, d>&"
+given a TVector<float, 3>. A conversion function template gives no "T&" only an lvalue binds
+to unless it is written to return a reference, and none to a number if it is written to
+convert to a class or a pointer: "Ar << Count" with every "FArchive& operator<<(FArchive&,
+int64&)" a candidate is no longer undecided because the right operand has such a function.
+
+A function declared only as a friend, in a class written inside a class template, is a
+function of each instance, found through an argument of that class; and the instance of the
+class template is among the classes such an argument is associated with.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1865,14 +1888,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 106 |
-| Functions generated in them, all computing what clang's do | 1231 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1146 |
+| Cases | 111 |
+| Functions generated in them, all computing what clang's do | 1252 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1167 |
 
-On the 72 quick-benchmark compiles, 209,463 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 212,120 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 207,444 are generated: 99.0%. Three of the 72 compiles
+each compile that uses them). 210,513 are generated: 99.2%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

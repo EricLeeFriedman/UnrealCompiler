@@ -287,6 +287,9 @@ struct PackUse {
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// Whether the parameter type `pattern` certainly cannot be made the type `given`, whatever its
+// template parameters are (see its definition).
+bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth);
 // std::common_type_t<A, B>: the type of "false ? a : b" for values of the two types, decayed.
 // 0 if they have none, or it is not worked out.
 QualType common_type_of(Sema* s, QualType a, QualType b);

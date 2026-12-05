@@ -283,6 +283,15 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
         if (d.kind == DeclKind::FunctionTemplate) {
             // A template: to the class wanted, if its arguments are deduced from that.
             const Type wanted = canonical_type(s, to);
+            if (wanted.kind == TypeKind::LValueRef && d.target != 0) {
+                // (A reference that only an lvalue binds to, "int64&": a function that is not
+                // written to return a reference gives none, whatever is deduced.)
+                u32 referent_quals = qt_quals(canonical(s, wanted.a));
+                bool const_ref = (referent_quals & kQualConst) != 0 && (referent_quals & kQualVolatile) == 0;
+                QualType pattern = conversion_target(s, d.target, env);
+                TypeKind pattern_kind = pattern != 0 ? canonical_type(s, pattern).kind : TypeKind::Unresolved;
+                if (!const_ref && pattern_kind != TypeKind::LValueRef && pattern_kind != TypeKind::Unresolved) continue;
+            }
             u32 made = 0;
             int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
             if (fits < 0) *unknown = true;
@@ -905,7 +914,8 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
             for (u32 i = 0; i < friend_def_count && !through_class && cls != 0; ++i) through_class = friend_defs[i] == cls;
             if (!through_class) continue;
-            if (inst == 0 && set->friend_classes != nullptr && (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization))) {
+            // (A class written inside a class template too: it is one of each instance's.)
+            if (inst == 0 && set->friend_classes != nullptr && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) {
                 // A friend written in a class template is a function of each instance of
                 // the class: of each of the arguments' classes that is one, here.
                 ++set->declared;
@@ -1137,6 +1147,14 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth) {
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst == 0 &&
         !decl_is_dependent(s, p->scopes.data[outer].owner)) {
         associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1);
+    }
+    // (A class written inside a class template, in an instance of it: that instance.)
+    if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
+        const Inst& in = s->insts.data[cls.inst];
+        u32 owner = p->scopes.data[outer].owner;
+        if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (in.pattern == owner || tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, owner))) {
+            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1);
+        }
     }
 }
 

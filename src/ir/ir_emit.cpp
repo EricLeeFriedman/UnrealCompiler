@@ -2693,6 +2693,8 @@ Tok compound_operator(Tok op) {
     }
 }
 
+Str converted_for_reference(Emit* e, u32 arg, QualType to);
+
 Val assign_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -2704,6 +2706,17 @@ Val assign_expr(Emit* e, u32 node) {
         Expr to = body_expr(&e->typer, n.first);
         const RecordLayout* layout = op == Tok::Equal && to.type != 0 ? plain_layout(s, to.type) : nullptr;
         if (layout != nullptr) {
+            // (From something else its class can be made from, "Type = Name": a temporary of
+            // the class is made from it, and that is copied.)
+            Str converted = converted_for_reference(e, n.last, to.type);
+            if (e->why != nullptr) return Val{};
+            if (converted.len != 0) {
+                Val target = expr(e, n.first);
+                if (e->why != nullptr) return Val{};
+                if (!target.is_lvalue) return fail(e, "an assignment to this");
+                copy_bytes(e, target.text, converted, layout, true);
+                return target;
+            }
             Val from = expr(e, n.last);
             Val left = expr(e, n.first);
             if (e->why != nullptr) return Val{};

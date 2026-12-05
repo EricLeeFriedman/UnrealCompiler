@@ -183,6 +183,12 @@ QualType add_quals(Sema* s, QualType t, u32 quals) {
     if (ty.kind == TypeKind::Array) {
         return type_array(s, add_quals(s, ty.a, quals), ty.b, (ty.flags & kTypeIncomplete) != 0) | qt_quals(t);
     }
+    // (A name for an array, "typedef uint8 Hash[20]; const Hash h;": its elements are what
+    // is qualified, as an array's written out are.)
+    if (ty.kind != TypeKind::Unresolved && ty.canonical != 0 && type_of(s, ty.canonical).kind == TypeKind::Array) {
+        const Type ac = type_of(s, ty.canonical);
+        return type_array(s, add_quals(s, ac.a, quals | qt_quals(t)), ac.b, (ac.flags & kTypeIncomplete) != 0);
+    }
     return t | quals;
 }
 

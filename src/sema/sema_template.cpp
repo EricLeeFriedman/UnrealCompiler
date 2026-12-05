@@ -779,8 +779,21 @@ Found match_spec(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32
         return result;
     }
     if (pattern.raw) {
-        *why = Why::Template;
+        // Its arguments are not matched one by one ("TIs<TFoo<Ts...>>"). But one that is a
+        // specialization of some class template is not matched by a type that is no
+        // specialization of that template: then it is another's, whatever the rest.
+        bool other = false;
+        for (u32 i = 0; i < pattern.count && i < count && pattern.count == count && !other; ++i) {
+            const TArg& want = s->targs.data[pattern.first + i];
+            if (want.kind != ArgKind::Type || args[i].kind != ArgKind::Type || want.type == 0 || args[i].type == 0 || is_unresolved(s, args[i].type)) continue;
+            const Type wc = type_of(s, canonical(s, want.type));
+            if (wc.kind != TypeKind::Record || wc.d == 0 || s->insts.data[wc.d].tmpl == 0) continue;
+            const Type gc = canonical_type(s, args[i].type);
+            other = gc.kind != TypeKind::Record || gc.d == 0 || s->insts.data[gc.d].tmpl != s->insts.data[wc.d].tmpl;
+        }
         temp_end(temp);
+        if (other) return Found::No;
+        *why = Why::Template;
         return Found::Unknown;
     }
     bool deduced = deduce_list(d, s->targs.data + pattern.first, pattern.count, args, count);
@@ -1388,6 +1401,15 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 }
                 if (certain && !related) return 0;
             }
+            // (Nor, for an object of that very template, where an argument of the specialization
+            // is written as what the object's certainly is not: "TArray<T*, A>&" given a
+            // TArray<FVector>.)
+            if (type_of(s, wanted_class).kind == TypeKind::Record && given.kind == TypeKind::Record && type_of(s, wanted_class).d != 0 && given.d != 0 &&
+                s->insts.data[type_of(s, wanted_class).d].tmpl != 0 && s->insts.data[given.d].tmpl == s->insts.data[type_of(s, wanted_class).d].tmpl) {
+                QualType given_class = canonical(s, args[i].type) & ~kQualMask;
+                if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) given_class = canonical(s, canonical_type(s, args[i].type).a) & ~kQualMask;
+                if (certainly_differs(s, wanted_class, given_class, 0)) return 0;
+            }
             // (Nor is what a pointer points to deduced from an object or a number: "const C*"
             // given a string view.)
             // (A null pointer is any pointer: "f<int>(nullptr)".)
@@ -1473,7 +1495,16 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     Expr wanted = {};
     wanted.type = canonical(s, to) & ~kQualMask;
     wanted.category = kPrvalue;
-    if (canonical_type(s, wanted.type).kind != TypeKind::Record) return -1;
+    if (canonical_type(s, wanted.type).kind != TypeKind::Record) {
+        // Not a class that is wanted. A function written to convert to a class, or to a
+        // pointer where no pointer is wanted, does not give it, whatever is deduced.
+        Type written = canonical_type(s, pattern);
+        if (written.kind == TypeKind::LValueRef || written.kind == TypeKind::RValueRef) written = canonical_type(s, written.a);
+        TypeKind wanted_kind = canonical_type(s, wanted.type).kind;
+        if (written.kind == TypeKind::Record) return 0;
+        if (written.kind == TypeKind::Pointer && wanted_kind != TypeKind::Pointer && !(wanted_kind == TypeKind::Builtin && canonical_type(s, wanted.type).builtin == Builtin::Bool)) return 0;
+        return -1;
+    }
     if (!deduce_from_argument(&d, pattern, wanted)) return 0;
     for (u32 i = 0; i < d.count; ++i) {
         if (d.slots[i].kind == ArgKind::None) return -1;  // (a default argument: not followed)
@@ -1946,6 +1977,7 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
     u32 t = less + 1;
     while (t < end) {
         u32 first = t;
+        u32 inner_until = 0;  // the tokens before this are inside an argument's own "<...>"
         for (; t < end; ++t) {
             Tok kind = tok_at(s, t).kind;
             if (kind == Tok::Comma) break;
@@ -1953,12 +1985,17 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
                 t = skip_group(s, t, end) - 1;
             } else if (kind == Tok::Less) {
                 u32 after = skip_template_args(s, t);
-                if (after != 0 && after <= end + 1 && after > t) t = after - 1;
+                if (after != 0 && after <= end + 1 && after > t) {
+                    // (Closed by half of a ">>": its last argument's tokens run up to that token.)
+                    if (!tok_is(s, after - 1, Tok::Greater)) inner_until = after;
+                    t = after - 1;
+                }
             }
         }
         u32 stop = min_of(t, end);
         t = stop + 1;
-        bool expansion = stop > first && tok_is(s, stop - 1, Tok::Ellipsis);
+        // ("A<B<Ts...>>": the "..." is B's argument's, not this one's.)
+        bool expansion = stop > first && tok_is(s, stop - 1, Tok::Ellipsis) && stop - 1 >= inner_until;
         if (!expansion) {
             TArg one = {};
             if (!read_one_arg(s, first, stop, env, &one, why)) return false;
@@ -2211,6 +2248,44 @@ static int models_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* o
     out->width = 32;
     out->type = type_builtin(s, Builtin::Bool);
     return 1;
+}
+
+// Whether the parameter type `pattern`, which names template parameters, certainly cannot be
+// made the type `given` whatever those parameters are: where both are written out the same way
+// down to something that differs in kind. "TArray<T*, A>" is not "TArray<FVector, B>";
+// "TVector<double, d>" is not "TVector<float, 3>". Inside a specialization's arguments the
+// types must be the very ones (no base stands for a class there).
+bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
+    if (depth > 6 || pattern == 0 || given == 0 || is_unresolved(s, given)) return false;
+    const Type pc = type_of(s, canonical(s, pattern));
+    const Type gc = canonical_type(s, given);
+    switch (pc.kind) {
+        case TypeKind::Pointer:
+            if (gc.kind != TypeKind::Pointer) return true;
+            return certainly_differs(s, pc.a, gc.a, depth + 1);
+        case TypeKind::Builtin:
+            return gc.kind != TypeKind::Builtin || gc.builtin != pc.builtin;
+        case TypeKind::Enum:
+            return gc.kind != TypeKind::Enum || gc.a != pc.a;
+        case TypeKind::Record: {
+            if (gc.kind != TypeKind::Record) return true;
+            if (pc.d == 0) return gc.d != 0 || gc.a != pc.a;
+            const Inst& pi = s->insts.data[pc.d];
+            if (pi.tmpl == 0) return false;
+            if (gc.d == 0 || s->insts.data[gc.d].tmpl != pi.tmpl) return true;
+            const Inst& gi = s->insts.data[gc.d];
+            if ((pi.flags & kInstRaw) || (gi.flags & kInstRaw) || pi.arg_count != gi.arg_count) return false;
+            for (u32 i = 0; i < pi.arg_count; ++i) {
+                const TArg& pa = s->targs.data[pi.first_arg + i];
+                const TArg& ga = s->targs.data[gi.first_arg + i];
+                if (pa.kind != ArgKind::Type || ga.kind != ArgKind::Type) continue;
+                // (Qualifiers apart: "const T" is deduced from a const type.)
+                if (certainly_differs(s, pa.type, ga.type, depth + 1)) return true;
+            }
+            return false;
+        }
+        default: return false;
+    }
 }
 
 // The standard library's std::is_invocable_v<F, Args...> and std::is_invocable_r_v<R, F,

@@ -275,8 +275,18 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
-        if (++steps > 128 || d.kind != DeclKind::Function) {
+        if (++steps > 128 || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) {
             *unknown = true;
+            continue;
+        }
+        if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) continue;  // the template's own function
+        if (d.kind == DeclKind::FunctionTemplate) {
+            // A template: to the class wanted, if its arguments are deduced from that.
+            const Type wanted = canonical_type(s, to);
+            u32 made = 0;
+            int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
+            if (fits < 0) *unknown = true;
+            if (fits == 1) *any = true;
             continue;
         }
         if (!contextual && has_keyword(s, x, Kw::explicit_)) continue;
@@ -554,7 +564,9 @@ enum : u8 { kViable, kMaybe };
 struct Candidate {
     u32 decl;
     u32 inst;
-    u32 tmpl;          // the function template it is an instance of, if it is outside every class template; else 0
+    u32 tmpl;          // the function template it is an instance of; else 0
+    bool tmpl_of_instance;  // that template is a member of a class template's instance
+    bool inherited;    // found through a using-declaration in a class: a base's function
     QualType result;   // what it returns, 0 if that is not known
     u8 state;
     bool is_template;
@@ -759,7 +771,10 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         }
         if (r == 0) return;
         if (r == 1) {
-            if (inst == 0) c.tmpl = decl;
+            // (A member template of a class template's instance too: two of one class are
+            // ordered by their own parameters, the class's standing for themselves.)
+            c.tmpl = decl;
+            c.tmpl_of_instance = inst != 0;
             inst = made;
             c.inst = made;
             deduced = true;
@@ -866,6 +881,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
     u32 scope = p->decls.data[first].scope;
     u32 from = set->list.count;
     u32 steps = 0;
+    bool any_inherited = false;
     for (u32 x = first; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -957,14 +973,40 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             }
             DeclKind named = follow ? p->decls.data[found].kind : DeclKind::None;
             if (named == DeclKind::Function || named == DeclKind::FunctionTemplate || named == DeclKind::UsingDecl) {
+                u32 before = set->list.count;
                 ++set->using_depth;
                 add_scope_candidates(set, found, found_inst, object, args, argc, reversed, true, nullptr, 0);
                 --set->using_depth;
+                if (p->scopes.data[scope].kind == ScopeKind::Class) {
+                    for (u32 i = before; i < set->list.count; ++i) set->list.data[i].inherited = true;
+                    any_inherited = any_inherited || set->list.count != before;
+                }
                 continue;
             }
         }
         add_candidate(set, x, inst, object, args, argc, reversed);
     }
+    // A base's function brought in by a using-declaration is hidden by a function this class
+    // declares with the same parameters: "using Base::f;" beside "int f(int)".
+    if (!any_inherited) return;
+    u32 kept = from;
+    for (u32 i = from; i < set->list.count; ++i) {
+        const Candidate& c = set->list.data[i];
+        bool hidden = false;
+        QualType type = c.inherited && !c.is_template ? expr_decl_type(s, c.decl, c.inst) : 0;
+        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        for (u32 k = from; k < set->list.count && ft.kind == TypeKind::Function && !hidden; ++k) {
+            const Candidate& own = set->list.data[k];
+            if (own.inherited || own.is_template || own.reversed != c.reversed) continue;
+            QualType other = expr_decl_type(s, own.decl, own.inst);
+            const Type of = other != 0 && !is_unresolved(s, other) ? canonical_type(s, other) : Type{};
+            if (of.kind != TypeKind::Function || of.c != ft.c || of.flags != ft.flags) continue;
+            hidden = true;
+            for (u32 a = 0; a < ft.c && hidden; ++a) hidden = canonical(s, s->type_lists.data[ft.b + a]) == canonical(s, s->type_lists.data[of.b + a]);
+        }
+        if (!hidden) set->list.data[kept++] = c;
+    }
+    set->list.count = kept;
 }
 
 // The scopes of `scope` and of the namespaces its using-directives and inline namespaces
@@ -1185,6 +1227,8 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         if (a.tmpl == b.tmpl && a.reversed != b.reversed) return a.reversed ? 1 : -1;
         if (a.reversed || b.reversed) return 0;
         if (a.has_object != b.has_object) return 0;
+        // (Members of a class template's instance: only two templates of the one class.)
+        if ((a.tmpl_of_instance || b.tmpl_of_instance) && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
         return function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
     }
     if (a.reversed != b.reversed) return a.reversed ? 1 : -1;  // the operator as written, before the rewritten one
@@ -1774,7 +1818,16 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst) {
     u32 chosen = 0;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != scope || d.kind != DeclKind::Function || has_keyword(s, x, Kw::explicit_)) continue;
+        if (d.scope != scope) continue;
+        if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && !has_keyword(s, d.target, Kw::explicit_)) {
+            u32 made = 0;
+            if (chosen == 0 && deduce_conversion(s, x, env, to, &made) == 1) {
+                *inst = made;
+                return d.target;
+            }
+            continue;
+        }
+        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || has_keyword(s, x, Kw::explicit_)) continue;
         QualType target = conversion_target(s, x, env);
         if (target == 0 || is_unresolved(s, target)) return 0;
         Type tc = canonical_type(s, target);

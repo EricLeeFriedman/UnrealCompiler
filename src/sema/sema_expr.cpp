@@ -744,6 +744,41 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
     return canonical_type(s, type).kind == TypeKind::Record ? type : type & ~kQualMask;
 }
 
+}  // namespace
+
+bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth);
+
+QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    const Decl d = p->decls.data[decl];
+    if (sx == nullptr || d.init == 0 || depth > 48 || sx->spec_end <= sx->spec_first) return 0;
+    // The last of the specifiers is the template's name, with nothing after it.
+    u32 name_tok = sx->spec_end - 1;
+    u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
+    if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) return 0;
+    Tok op = Tok::None;
+    if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
+    Expr args[kMaxCallArgs] = {};
+    u32 argc = 0;
+    const Node in = p->nodes.data[d.init];
+    if (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) {
+        for (u32 arg = in.first; arg != 0; arg = p->nodes.data[arg].next) {
+            if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, depth)) return 0;
+        }
+    } else {
+        args[0] = type_expr(t, d.init, depth + 1);
+        if (args[argc++].type == 0) return 0;
+    }
+    bool outside = false;
+    u32 owner = owner_inst(s, named, t->env.inst, &outside);
+    if (outside) return 0;
+    return deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok);
+}
+
+namespace {
+
 // "auto x = init;": the variable's type, deduced from the initializer for the simple forms.
 Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
@@ -1148,6 +1183,33 @@ bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
     return out->param != 0 || out->found != 0;
 }
 
+bool body_initializer_packs(Typer* t, u32 initializer, PackUse* out) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[initializer];
+    *out = {};
+    if (n.kind != NodeKind::MemInit || n.extra <= n.tok) return false;
+    u32 end = skip_group(s, n.extra, p->toks.count);
+    if (end == 0 || !tok_is(s, end, Tok::Ellipsis)) return false;
+    for (u32 tok = n.tok; tok < end; ++tok) {
+        const PpToken& word = tok_at(s, tok);
+        if (word.kind != Tok::Identifier || word.reserved != 0) continue;
+        u32 decl = p->tok_ref.data[tok];
+        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
+        if (out->param != 0 && out->param != decl) return false;
+        out->param = decl;
+    }
+    bool named = find_packs(s, n.tok, end, t->env, out->packs, 8, &out->found, &out->count);
+    if (!named) return false;
+    if (out->param != 0) {
+        u32 at = 0;
+        u32 count = 0;
+        u32 types = 0;
+        if (!param_pack_range(s, out->param, t->body_inst, &at, &count, &types) || count != out->count) return false;
+    }
+    return true;
+}
+
 u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
     u32 before = t->pack_at;
     pack_begin(t->s, use.packs, use.found, t->env, index);
@@ -1183,6 +1245,11 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     // "decltype(auto) x = init;"
                     QualType whole = decltype_auto_variable(t, decl, depth);
                     if (whole != 0) return captured(t, decl, of_declared(s, whole, true), 0);
+                }
+                if (type == 0 || is_unresolved(s, type)) {
+                    // "TGuard guard(mutex);": a class template's name with no arguments.
+                    QualType made = deduced_class_variable(t, decl, depth);
+                    if (made != 0) return captured(t, decl, of_declared(s, made, true), 0);
                 }
                 return captured(t, decl, of_declared(s, type, true), 0);
             }
@@ -1379,6 +1446,13 @@ Expr name_expr(Typer* t, const Node& n, u32 depth) {
         u32 var_inst = 0;
         if (!variable_instance(t, n, &pattern, &var_inst)) return unknown();
         return of_declared(t->s, expr_decl_type(t->s, pattern, var_inst), true);
+    }
+    if (t->s->p->decls.data[decl].kind == DeclKind::Concept) {
+        // "C<int>" as a value: whether the concept holds.
+        Expr e = {};
+        e.type = type_builtin(t->s, Builtin::Bool);
+        e.category = kPrvalue;
+        return e;
     }
     return decl_expr(t, decl, inst, depth);
 }
@@ -3147,7 +3221,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 Type oc = object.type != 0 ? canonical_type(s, object.type) : Type{};
                 bool arrow = callee.op == static_cast<u16>(Tok::Arrow);
                 if (arrow && oc.kind == TypeKind::Pointer) oc = canonical_type(s, oc.a);
-                bool scalar = oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || (oc.kind == TypeKind::Pointer && !arrow);
+                bool scalar = oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::Array || (oc.kind == TypeKind::Pointer && !arrow);
                 if (scalar) return 0;
             }
             return e.type != 0 ? 1 : -1;
@@ -4305,6 +4379,8 @@ QualType body_auto_type(Typer* t, u32 decl) {
     Sema* s = t->s;
     QualType whole = decltype_auto_variable(t, decl, 0);
     if (whole != 0) return whole;
+    QualType made = deduced_class_variable(t, decl, 0);
+    if (made != 0) return made;
     Expr e = auto_variable(t, decl, 0);
     if (e.type == 0 || is_unresolved(s, e.type)) return 0;
     Tok op = Tok::None;

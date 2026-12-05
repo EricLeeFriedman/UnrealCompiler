@@ -2167,8 +2167,63 @@ static int models_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* o
     return 1;
 }
 
+// The standard library's std::is_invocable_v<F, Args...> and std::is_invocable_r_v<R, F,
+// Args...>, which its headers work out through many templates: answered directly, by typing
+// the call. 1 with *out, -1 if `tmpl` is not one of them or the call is not decided here.
+static int invocable_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* out) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[tmpl];
+    if (d.name == 0 || d.name >= kNameSpecial || count == 0) return -1;
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Namespace || scope.owner == 0 || p->scopes.data[scope.parent].parent != 0) return -1;
+    const Decl& ns = p->decls.data[scope.owner];
+    if (ns.name == 0 || ns.name >= kNameSpecial || !str_eq(ident_text(s, ns.name), str_lit("std"))) return -1;
+    Str name = ident_text(s, d.name);
+    bool with_result = str_eq(name, str_lit("is_invocable_r_v"));
+    if (!with_result && !str_eq(name, str_lit("is_invocable_v"))) return -1;
+    // The arguments, a pack's one after another.
+    QualType types[kMaxParams] = {};
+    u32 n = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const TArg* list = &args[i];
+        u32 many = 1;
+        if (args[i].kind == ArgKind::Pack) {
+            list = s->targs.data + pack_first(args[i]);
+            many = pack_count(args[i]);
+        }
+        for (u32 k = 0; k < many; ++k) {
+            if (list[k].kind != ArgKind::Type || n == kMaxParams) return -1;
+            types[n++] = list[k].type;
+        }
+    }
+    u32 first = with_result ? 1 : 0;
+    if (n <= first) return -1;
+    QualType result = 0;
+    int holds = invocable_with(s, types[first], types + first + 1, n - first - 1, &result);
+    if (holds < 0) return -1;
+    if (holds == 1 && with_result && !is_unresolved(s, types[0])) {
+        // What it gives must convert to R, unless R is void.
+        const Type rc = canonical_type(s, types[0]);
+        if (!(rc.kind == TypeKind::Builtin && rc.builtin == Builtin::Void)) {
+            const Type given = canonical_type(s, result);
+            if (given.kind == TypeKind::Builtin && given.builtin == Builtin::Void) {
+                holds = 0;
+            } else {
+                holds = expr_converts(s, expr_of_declared(s, result, false), types[0]);
+                if (holds < 0) return -1;
+            }
+        }
+    }
+    *out = {};
+    out->bits = static_cast<u64>(holds);
+    out->width = 32;
+    out->type = type_builtin(s, Builtin::Bool);
+    return 1;
+}
+
 bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, Value* out, Why* why) {
     if (int known = models_value(s, tmpl, args, count, out, why); known >= 0) return known == 1;
+    if (invocable_value(s, tmpl, args, count, out) == 1) return true;
     u32 pattern = 0;
     u32 inst = 0;
     if (!variable_template_instance(s, tmpl, parent, args, count, &pattern, &inst, why)) return false;

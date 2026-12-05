@@ -2819,6 +2819,31 @@ template <class I> struct Data {
 template <class T> Ar& all(Ar& a, T& t) { return a << t; }
 int run() { Ar a = {0}; Data<short> d; d.v.plane = 7; a << d.v; a << d.e; all(a, d.v); return a.total; }
 
+==== casts_to_a_class
+template <class T> struct V3 { T x, y, z; V3() : x(0), y(0), z(0) {} V3(T a, T b, T c) : x(a), y(b), z(c) {}
+    template <class U> explicit V3(const V3<U>& o) : x((T)o.x), y((T)o.y), z((T)o.z) {} };
+struct F3 : V3<float> { F3(const V3<double>& v) : V3<float>((V3<float>)v) {} F3(const V3<float>& v, int) : V3<float>(static_cast<V3<float>>(v)) {} };
+struct W { int v; explicit W(int a) : v(a * 2) {} };
+W make(int a) { return (W)a; }
+int run() { V3<double> d(1.5, 2.5, 3.5); F3 f(d); V3<float> g(4, 5, 6); F3 h(g, 0); W w = static_cast<W>(7); return (int)(f.x * 2 + f.y * 20 + f.z * 200) + (int)(h.x + h.y + h.z) * 10000 + w.v * 1000000 + make(3).v * 100000000; }
+
+==== calls_through_arrows_and_pointers_to_pointers
+struct Base { int b; bool is(const Base* o) const { return o == this; } template <class T> bool is() const { return false; } };
+struct Cls : Base { int c; };
+template <class T> struct Ptr { T* p; T* operator->() const { return p; } T& operator*() const { return *p; } explicit operator bool() const { return p != nullptr; } bool operator!() const { return p == nullptr; } };
+template <class T> struct Sub { Ptr<Cls> cls;
+    Cls* operator*() const { if (!cls || !cls->is(T::root())) { return nullptr; } return cls.p; }
+    operator Cls*() const { return **this; }
+};
+struct Actor { static Cls* root() { static Cls c; return &c; } };
+int count(const Cls* c, int extra) { return c != nullptr ? 10 + extra : extra; }
+int levels(int* const* const* p) { return ***p; }
+int same(const int* const* p) { return **p + 1; }
+template <class A, class B> constexpr bool conv = __is_convertible_to(A, B);
+int run() { Sub<Actor> s = {{Actor::root()}}; Cls other; Sub<Actor> t = {{&other}}; Ptr<Cls> p = {&other}; int v = 7; int* pv = &v; int** ppv = &pv;
+    return (*s != nullptr ? 1 : 0) + (*t != nullptr ? 100 : 0) + (p->is(&other) ? 1000 : 0) + count(s, 5) * 10000 + levels(&ppv) * 1000000 + same(ppv) * 10000000
+        + (conv<int***, int* const* const*> ? 100000000 : 0) + (conv<int**, const int**> ? 200000000 : 0) + (conv<Cls**, Base**> ? 400000000 : 0); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

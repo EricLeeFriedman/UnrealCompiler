@@ -4651,6 +4651,22 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         fail(e, "an object of a class that is not plain");
         return;
     }
+    for (u32 steps = 0; init != 0 && steps < 8; ++steps) {
+        // "(T)x" and "static_cast<T>(x)" where T is the class: the object is made from x, as
+        // "T(x)" makes it.
+        u32 inner = init;
+        while (p->nodes.data[inner].kind == NodeKind::Paren && p->nodes.data[inner].first != 0) inner = p->nodes.data[inner].first;
+        const Node& cast = p->nodes.data[inner];
+        if (cast.kind != NodeKind::CStyleCast && cast.kind != NodeKind::NamedCast) break;
+        u32 operand = cast.first != 0 ? p->nodes.data[cast.first].next : 0;
+        Expr made = body_expr(&e->typer, inner);
+        if (operand == 0 || p->nodes.data[operand].next != 0 || made.type == 0 || made.category != kPrvalue ||
+            canonical(s, made.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
+            break;
+        }
+        init = operand;
+        direct = true;
+    }
     OverloadResult r = body_constructor(&e->typer, type, init, direct);
     if (r.kind == Overload::Unknown && init != 0 && !(plain_layout(s, type)->flags & kLayoutUserCtorDtor)) {
         // A list with lists inside it, which semantic analysis does not decide: for a class
@@ -4912,6 +4928,19 @@ Val cast_expr(Emit* e, u32 node) {
         nothing.type = typed.type;
         nothing.scalar = Scalar{kVoid, 0, false};
         return nothing;
+    }
+    if (typed.category == kPrvalue && canonical_type(s, typed.type).kind == TypeKind::Record) {
+        // A cast to a class: a temporary of it, made from the operand as "T(x)" makes one.
+        const RecordLayout* layout = plain_layout(s, typed.type);
+        if (layout == nullptr) return fail(e, "a cast to a class that is not plain");
+        Val made = {};
+        made.text = temp_slot(e, layout->size, layout->align);
+        made.type = typed.type & ~kQualMask;
+        made.is_lvalue = true;
+        if (e->why != nullptr) return Val{};
+        push_temp(e, made.text, typed.type & ~kQualMask);
+        construct_into(e, typed.type & ~kQualMask, node, true, made.text);
+        return made;
     }
     if (typed.category != kPrvalue) {
         // A cast to a reference names the same object: "static_cast<T&&>(x)" is x. To a base

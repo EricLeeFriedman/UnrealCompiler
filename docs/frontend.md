@@ -1720,6 +1720,19 @@ A function declared only as a friend, in a class written inside a class template
 function of each instance, found through an argument of that class; and the instance of the
 class template is among the classes such an argument is associated with.
 
+"(T)x" and "static_cast<T>(x)" where T is a class make a temporary T from x, as "T(x)" does;
+where an object of the class is being made from the cast, it is made from x directly.
+
+"p->f(args)" where p is an object with operator->: the object f is called on is what the
+operators lead to, so the function is chosen among overloads by the arguments and that
+object ("ObjectPtr->IsChildOf(Class)").
+
+A pointer converts to a pointer whose pointee differs only in qualifiers further in ("T**" to
+"const T* const*"): each level may gain qualifiers, and every level above one that does, but
+the first, must be const. `__is_convertible_to` of two pointer types is judged as an argument
+given to a parameter is. A conversion function template written to convert to a class takes
+no part where a number or a pointer is wanted of an object.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1888,14 +1901,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 111 |
-| Functions generated in them, all computing what clang's do | 1252 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1167 |
+| Cases | 113 |
+| Functions generated in them, all computing what clang's do | 1270 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1185 |
 
-On the 72 quick-benchmark compiles, 212,120 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 213,752 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 210,513 are generated: 99.2%. Three of the 72 compiles
+each compile that uses them). 212,372 are generated: 99.4%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

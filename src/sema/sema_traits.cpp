@@ -502,6 +502,13 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
     if (tt.kind == TypeKind::Builtin && tt.builtin == Builtin::Void) return answer(ft.kind == TypeKind::Builtin && ft.builtin == Builtin::Void);
     if (ft.kind == TypeKind::Builtin && ft.builtin == Builtin::Void) return Answer::No;
     if (tt.kind == TypeKind::Array || tt.kind == TypeKind::Function) return Answer::No;
+    if (ft.kind == TypeKind::Pointer && tt.kind == TypeKind::Pointer) {
+        // Pointer to pointer, as an argument given to a parameter is judged: qualifiers
+        // gained at any level, a base for a derived class, void.
+        Expr value = expr_of_declared(s, cf, false);
+        int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+        if (judged >= 0) return answer(judged == 1);
+    }
     // What the source is as an expression: std::declval<From>().
     bool from_lvalue = ft.kind == TypeKind::LValueRef;
     QualType source = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef ? canonical(s, ft.a) : cf;

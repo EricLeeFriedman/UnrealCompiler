@@ -2328,7 +2328,15 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         object_or_null = &object;
         Expr written = type_expr(t, target->first, depth + 1);
         if (written.type != 0 && target->op == static_cast<u16>(Tok::Arrow)) {
-            const Type pc = canonical_type(s, written.type);
+            // (Through an object's operator->, and what that returns, down to a pointer.)
+            for (u32 steps = 0; steps < 8 && written.type != 0 && canonical_type(s, written.type).kind == TypeKind::Record; ++steps) {
+                u32 arrow_inst = 0;
+                u32 arrow = body_arrow_function(s, written.type, &arrow_inst);
+                QualType arrow_type = arrow != 0 ? expr_decl_type(s, arrow, arrow_inst) : 0;
+                const Type at = arrow_type != 0 && !is_unresolved(s, arrow_type) ? canonical_type(s, arrow_type) : Type{};
+                written = at.kind == TypeKind::Function ? of_declared(s, at.a, false) : unknown();
+            }
+            const Type pc = written.type != 0 ? canonical_type(s, written.type) : Type{};
             written = pc.kind == TypeKind::Pointer ? lvalue(canonical(s, pc.a)) : unknown();
         }
         object = written;

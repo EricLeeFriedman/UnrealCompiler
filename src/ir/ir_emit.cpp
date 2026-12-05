@@ -2958,6 +2958,20 @@ Val assign_expr(Emit* e, u32 node) {
                 e->moving = false;
                 return left;
             }
+            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0) {
+                // (From something else the class is made from: a temporary of the class, moved from.)
+                Str converted = converted_for_reference(e, n.last, to.type);
+                if (e->why != nullptr) return Val{};
+                if (converted.len != 0) {
+                    Val left = expr(e, n.first);
+                    if (e->why != nullptr) return Val{};
+                    if (!left.is_lvalue) return fail(e, "an assignment to this");
+                    e->moving = true;
+                    copy_bytes(e, left.text, converted, plain_layout(s, to.type), true);
+                    e->moving = false;
+                    return left;
+                }
+            }
             if (moves && (layout == nullptr || !bytes_class(s, layout, 0))) return fail(e, "a move assignment that is defaulted, of a class that is not plain bytes");
         }
     }
@@ -8216,11 +8230,34 @@ static void emit_deleter(Module* m, QualType type) {
     u32 size = found->size;
     u32 cls = found->decl;
     u32 inst = found->inst;
-    // A class that frees its own objects (an operator delete of its own, or a base's) is not
-    // followed yet.
+    // A class that frees its own objects (an operator delete of its own, or a base's): the
+    // one that takes the object's address alone, or else the one that takes its size too.
     u32 own_delete = 0;
     u32 delete_inst = 0;
-    if (lookup_in_class(s, cls, inst, kNameOperatorDelete, &own_delete, &delete_inst, &why, 0) != Found::No) {
+    u32 frees = 0;       // the operator delete called, 0 for the global one
+    bool frees_sized = false;
+    Found has_own = lookup_in_class(s, cls, inst, kNameOperatorDelete, &own_delete, &delete_inst, &why, 0);
+    if (has_own == Found::Yes) {
+        const Parser* p = s->p;
+        u32 scope = p->decls.data[own_delete].scope;
+        const u32* latest = p->names.find((u64{scope} << 32) | kNameOperatorDelete);
+        u32 sized = 0;
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+            QualType dt = decl_type(s, x, delete_inst);
+            const Type ft = dt != 0 && !is_unresolved(s, dt) ? canonical_type(s, dt) : Type{};
+            if (ft.kind != TypeKind::Function || ft.c == 0 || (ft.flags & kTypeVariadic)) continue;
+            if (ft.c == 1) frees = x;
+            Scalar second = ft.c == 2 ? scalar_of(s, s->type_lists.data[ft.b + 1]) : Scalar{};
+            if (ft.c == 2 && second.kind == kInt && second.bits == 64 && !second.is_signed) sized = x;
+        }
+        if (frees == 0 && sized != 0) {
+            frees = sized;
+            frees_sized = true;
+        }
+    }
+    if (has_own != Found::No && frees == 0) {
         // (The table still names it: declared, so that the module is whole.)
         putf(m->out, "; not generated: %.*s: a class with an operator delete of its own\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), S(name));
         return;
@@ -8240,9 +8277,36 @@ static void emit_deleter(Module* m, QualType type) {
         putf(m->out, "; not generated: %.*s: %s\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), e->why, S(name));
         return;
     }
-    m->uses_delete = true;
     put(m->out, str_lit("  %keep = icmp eq i32 %flags, 0\n  br i1 %keep, label %L2, label %L1\nL1:\n"));
-    putf(m->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %%this, i64 %u)\n  br label %%L2\nL2:\n  ret ptr %%this\n}\n\n", size);
+    if (frees != 0) {
+        // The class's own: called by its name, and generated if only this module can define it.
+        const Parser* p = s->p;
+        u64 name_at = arena_pos(m->scratch);
+        if (!sema_mangle(s, frees, delete_inst, m->scratch)) {
+            arena_reset_to(m->out, start);
+            putf(m->out, "; not generated: %.*s: a class with an operator delete of its own, which has no mangled name yet\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), S(name));
+            return;
+        }
+        Str free_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+        note_used(m, free_name, frees, delete_inst, true);
+        u32 definition = definition_of(s, frees, delete_inst);
+        const Decl& dd = p->decls.data[definition];
+        bool comdat = false;
+        if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && linkage_of(s, definition, delete_inst, true, &comdat)[0] != 'd') {
+            bool added = false;
+            m->is_wanted.find_or_add((u64{delete_inst} << 32) | definition, 1, &added);
+            if (added) m->wanted.push(Entity{definition, delete_inst});
+        }
+        if (frees_sized) {
+            putf(m->out, "  call void @\"%.*s\"(ptr %%this, i64 %u)\n", S(free_name), size);
+        } else {
+            putf(m->out, "  call void @\"%.*s\"(ptr %%this)\n", S(free_name));
+        }
+        put(m->out, str_lit("  br label %L2\nL2:\n  ret ptr %this\n}\n\n"));
+    } else {
+        m->uses_delete = true;
+        putf(m->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %%this, i64 %u)\n  br label %%L2\nL2:\n  ret ptr %%this\n}\n\n", size);
+    }
     putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
 }
 

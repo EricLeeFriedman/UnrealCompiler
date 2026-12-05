@@ -1888,6 +1888,14 @@ called begins, and the function the call is in ("std::source_location::current()
 A reference that is a variable of a namespace and that another object file defines
 ("extern T& x;") is a pointer read from that variable. One defined here is not made yet.
 
+A class that declares its copy or its move assignment is given no other, so the operator=
+chosen among those it declares is the one called even where it does not take the value
+exactly ("ObjectPtr = DerivedPointer" by "operator=(UObject*)").
+
+The destructor that "delete" calls for a class with an operator delete of its own (or a
+base's) frees the object with that: the one that takes the address alone, else the one that
+takes the size too.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2056,14 +2064,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 156 |
-| Functions generated in them, all computing what clang's do | 1665 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1554 |
+| Cases | 158 |
+| Functions generated in them, all computing what clang's do | 1680 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1569 |
 
-On the 72 quick-benchmark compiles, 236,792 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 236,860 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 236,233 are generated: 99.8%. Three of the 72 compiles
+each compile that uses them). 236,328 are generated: 99.8%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

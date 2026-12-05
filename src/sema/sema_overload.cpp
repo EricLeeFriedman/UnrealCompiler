@@ -1468,7 +1468,9 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
             ScopeKind where = p->scopes.data[p->decls.data[named].scope].kind;
             named = where == ScopeKind::Block || where == ScopeKind::Function ? p->decls.data[named].target : 0;
         }
-        if (set.declared == 0 && !set.overflow && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
+        bool also = s->lookup_also != 0 && s->lookup_also == named;
+        s->lookup_also = 0;
+        if ((set.declared == 0 || also) && !set.overflow && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
             add_scope_candidates(&set, named, 0, nullptr, args, argc, false, false, nullptr, 0);
         }
     } else {

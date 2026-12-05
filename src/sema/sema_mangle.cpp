@@ -856,7 +856,7 @@ bool mangle_variable(Mangler* m, u32 var) {
         u32 quals = qt_quals(element) | qt_quals(q);
         if (type_of(s, element).kind == TypeKind::Array || type_of(s, element).kind == TypeKind::Function || (quals & kQualVolatile)) return false;
         put(m, (quals & kQualConst) ? str_lit("QB") : str_lit("PA"));
-        if (!put_type(m, element & ~kQualMask, false)) return false;
+        if (!put_type(m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false)) return false;
         put(m, qualifier_code(quals));
         return true;
     }
@@ -893,10 +893,21 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, Arena* out) {
         QualType q = canonical(s, type);
         const Type c = type_of(s, q);
         put(&m, str_lit("@4"));
-        ok = c.kind != TypeKind::Array && c.kind != TypeKind::Function && put_type(&m, q, false);
-        bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
-        if (ok && pointer) put(&m, 'E');
-        if (ok) put(&m, qualifier_code(pointer ? qt_quals(canonical(s, c.a)) : qt_quals(q)));
+        if (c.kind == TypeKind::Array) {
+            // (An array, as a variable of a namespace that is one has it.)
+            QualType element = canonical(s, c.a);
+            u32 quals = qt_quals(element) | qt_quals(q);
+            ok = type_of(s, element).kind != TypeKind::Array && type_of(s, element).kind != TypeKind::Function && !(quals & kQualVolatile);
+            if (ok) put(&m, (quals & kQualConst) ? str_lit("QB") : str_lit("PA"));
+            // (An element that is a const pointer is written as one, "Q".)
+            ok = ok && put_type(&m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false);
+            if (ok) put(&m, qualifier_code(quals));
+        } else {
+            ok = c.kind != TypeKind::Function && put_type(&m, q, false);
+            bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
+            if (ok && pointer) put(&m, 'E');
+            if (ok) put(&m, qualifier_code(pointer ? qt_quals(canonical(s, c.a)) : qt_quals(q)));
+        }
     }
     if (!ok) out->pos = start;
     return ok;

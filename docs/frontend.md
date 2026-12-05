@@ -1676,6 +1676,27 @@ inside a function ("using namespace UE::CoreUObject::Private;" in a function's b
 candidate where the namespaces around the function and the arguments' declare none. A
 using-declaration inside a function is not followed yet.
 
+A static local array of plain elements whose values are not known while compiling is zeros
+that are filled the first time through, behind the guard, as a local array is filled from
+its list: "static constexpr void (*Destructors[])(void*) = { &TDestructorCaller<Ts>::Destruct... };"
+in `TVariant`. Its name is an array's ("QB" and the element), and an element that is a const
+pointer is written as one, in a static local's name and in a namespace's variable's.
+
+"using N::f;" inside a function: the call's name is what the declaration names, and those
+functions are candidates beside what lookup from the function finds (`Sema::lookup_also`).
+
+An array or a pointer may be indexed by an enum: "[]" of those is built in whatever the index
+is. A local constant of a function template is read in the function's instance
+(`owner_inst`), so it can be a template argument there ("TStaticRasterizerState<FM_Solid,
+CM_CW, DepthClipMode, bEnableMSAA>"). `__is_constructible(T, A, B, ...)` for a class and
+several arguments is yes where one of its constructors is chosen for values of those types;
+`TOptional::Emplace` is constrained on it.
+
+A function template that returns "auto" or "decltype(auto)", declared first and defined
+later: the definition is found by its parameters and by "const" after them, since the type
+the two share is what is being worked out. In that working out a member function still has
+its class, so a field named alone in what it returns has a type.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1844,14 +1865,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 101 |
-| Functions generated in them, all computing what clang's do | 1182 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1103 |
+| Cases | 106 |
+| Functions generated in them, all computing what clang's do | 1231 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1146 |
 
-On the 72 quick-benchmark compiles, 207,070 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 209,463 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 204,890 are generated: 98.9%. Three of the 72 compiles
+each compile that uses them). 207,444 are generated: 99.0%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

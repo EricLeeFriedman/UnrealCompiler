@@ -2700,6 +2700,70 @@ int run() { int x = 0; Obj o = {5}; Ptr<Obj> p = {&o}; Ptr<Obj> q = {nullptr}; N
     Der d; d.v = 1; Obj* po = &o; const Der* pd = &d; bool pick = x == 0; const Obj* common = pick ? po : pd;
     return r1(&x) + r3(1) * 100 + cond(p, true) * 1000 + cond(q, true) * 10000 + raw(p)->v * 100000 + (i.same(j) ? 1000000 : 0) + (i.same(k) ? 2000000 : 0) + common->v * 10000000; }
 
+==== static_arrays_made_the_first_time_through
+template <class T> struct Caller { static void destruct(void* p) { *(int*)p += (int)sizeof(T); } };
+template <class... Ts> struct Lookup {
+    static void destruct(unsigned long long index, void* value) {
+        static constexpr void (*table[])(void*) = { &Caller<Ts>::destruct... };
+        table[index](value);
+    }
+};
+static int twice(int a) { return a * 2; }
+static int thrice(int a) { return a * 3; }
+int pick(int which, int a) { static int (*const fns[2])(int) = {twice, thrice}; static const int weights[] = {a, a + 1, 7}; return fns[which](a) + weights[2] + weights[1]; }
+int run() { int n = 0; Lookup<char, double, short>::destruct(1, &n); Lookup<char, double, short>::destruct(2, &n); return n + pick(0, 5) * 100 + pick(1, 9) * 10000; }
+
+==== using_declarations_inside_functions
+namespace A { namespace B { template <class T> T pick(T a, T b) { return a < b ? b : a; } inline int size(const char*) { return 1; } } }
+namespace C { inline int only(long long a) { return (int)a + 1; } template <class T> void swap(T& a, T& b) { T t = a; a = b; b = t; } }
+struct Mine { int v; };
+inline void swap(Mine& a, Mine& b) { int t = a.v; a.v = b.v + 100; b.v = t; }
+inline int size(int) { return 2; }
+int r2(int a) { using A::B::pick; return pick(a, 3); }
+int r4(int a) { using C::only; return only(5) * 10; }
+int r5() { using C::swap; int a = 1, b = 2; swap(a, b); Mine m = {3}, n = {4}; swap(m, n); return a * 10 + b + m.v * 100 + n.v * 100000; }
+int r6() { using A::B::size; return size("x"); }
+int run() { return r2(9) + r4(0) * 10 + r5() + r6() * 1000000; }
+
+==== arrays_indexed_by_enums
+enum Fmt : unsigned char { F0, F1, F2, FMax };
+enum Plain { P0, P1 };
+enum class Sc : int { A, B };
+int infos[FMax] = {1, 4, 16};
+struct Desc { Fmt f; };
+int by(const Desc& d) { return infos[d.f]; }
+int two(Plain p, const int* t) { return t[p] + p[t]; }
+int run() { Desc d = {F2}; int t[2] = {30, 500}; return by(d) + two(P1, t) + infos[(int)Sc::B] * 10000; }
+
+==== local_constants_of_a_function_template
+enum class Clip : unsigned char { A, B };
+template <int F, Clip C = Clip::A, bool M = false> struct St { static int get() { return F + (int)C * 10 + (M ? 100 : 0); } };
+template <bool M> int p1(int f) { constexpr int k = 2; return St<k>::get(); }
+template <bool M> int p2(int f) { constexpr Clip clip = Clip::B; return St<1, clip>::get(); }
+template <bool M> int p3(int f) { return St<1, Clip::B, M>::get(); }
+template <bool M> int p4(int f) { constexpr int k = 2; int a[k] = {1, 2}; return a[1] + (int)sizeof(a); }
+template <bool M> int p5(int f) { const int k = M ? 2 : 3; return St<k>::get(); }
+template <bool M> int pick(int f) { constexpr Clip clip = Clip::B; switch (f) { default: case 1: return St<1, clip, M>::get(); case 2: return St<2, clip, M>::get(); } }
+int plain() { constexpr Clip clip = Clip::B; const int two = 2; return St<two, clip>::get(); }
+int run() { return p1<true>(1) + p2<true>(1) * 10 + p3<true>(1) * 1000 + p4<true>(1) * 100000 + p5<false>(1) * 1000000 + pick<true>(1) * 3 + pick<false>(2) * 7 + plain() * 11; }
+
+==== deduced_returns_of_templates_defined_later
+struct PA { bool sim; int n; bool get() const { return sim; } };
+struct PB { bool sim; int n; bool get() const { return !sim; } };
+struct Data { int type; PA a; PB b;
+    template <class L> decltype(auto) down(const L& l);
+    template <class L> decltype(auto) down(const L& l) const;
+    const PA* as_a() const { return &a; } PA* as_a() { return &a; }
+    const PB* as_b() const { return &b; } PB* as_b() { return &b; }
+    bool sim() const;
+    void set(int v);
+};
+template <class L> inline decltype(auto) Data::down(const L& l) { if (type == 0) { return l(*as_a()); } else { return l(*as_b()); } }
+template <class L> inline decltype(auto) Data::down(const L& l) const { if (type == 0) { return l(*as_a()); } else { return l(*as_b()); } }
+inline bool Data::sim() const { return down([](auto& s) { return s.get(); }); }
+inline void Data::set(int v) { down([v](auto& s) { s.n = v; }); }
+int run() { Data d = {0, {true, 0}, {true, 0}}; int r = d.sim() ? 1 : 0; d.type = 1; r += d.sim() ? 10 : 0; d.set(7); d.type = 0; d.set(5); return r + d.a.n * 100 + d.b.n * 1000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

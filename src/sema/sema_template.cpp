@@ -1652,7 +1652,8 @@ u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside) {
             break;
         }
     }
-    if (cls == 0) return 0;
+    // (What a function template's body declares is read in the function's instance.)
+    if (cls == 0) return (p->decls.data[decl].flags & kDeclLocal) && inst != 0 && decl_is_dependent(s, decl) ? inst : 0;
     // (What a function's body declares is read in the function's own instance, which for a
     // member template is inside the class's: "using N = decltype(n);" names the body's n.)
     if ((p->decls.data[decl].flags & kDeclLocal) && inst != 0) {

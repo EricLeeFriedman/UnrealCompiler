@@ -69,6 +69,38 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     u32 body = p->decls.data[other].init;
     if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
     if (*type == 0) *type = decl_type(s, fn, inst);
+    if (*type != 0 && is_unresolved(s, *type)) {
+        Why w = unresolved_why(s, *type);
+        if (w == Why::Cycle || w == Why::Auto || w == Why::Decltype) {
+            // What it returns is what its body returns, which is what is being asked for:
+            // the two are told to be one by their parameters, and by "const" after them.
+            u32 a = p->decls.data[fn].first_child;
+            u32 b = p->decls.data[other].first_child;
+            for (;;) {
+                while (a != 0 && p->decls.data[a].kind != DeclKind::Param) a = p->decls.data[a].next;
+                while (b != 0 && p->decls.data[b].kind != DeclKind::Param) b = p->decls.data[b].next;
+                if (a == 0 || b == 0) break;
+                QualType ta = decl_type(s, a, inst);
+                QualType tb = decl_type(s, b, inst);
+                if (ta == 0 || tb == 0 || is_unresolved(s, ta) || is_unresolved(s, tb) || canonical(s, ta) != canonical(s, tb)) return false;
+                a = p->decls.data[a].next;
+                b = p->decls.data[b].next;
+            }
+            if (a != 0 || b != 0) return false;
+            bool consts[2] = {false, false};
+            u32 both[2] = {fn, other};
+            for (u32 i = 0; i < 2; ++i) {
+                const DeclSyntax* sx = syntax_or_null(s, both[i]);
+                if (sx == nullptr) return false;
+                for (u32 tok = sx->decl_end, steps = 0; tok > sx->decl_first && steps < 8; ++steps) {
+                    --tok;
+                    if (tok_is(s, tok, Tok::RParen)) break;
+                    if (kw_at(s, tok) == Kw::const_) consts[i] = true;
+                }
+            }
+            return consts[0] == consts[1];
+        }
+    }
     if (*type == 0 || is_unresolved(s, *type)) return false;
     QualType other_type = decl_type(s, other, inst);
     return other_type != 0 && !is_unresolved(s, other_type) && canonical(s, other_type) == canonical(s, *type);
@@ -2143,6 +2175,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     bool with_adl = false;
     Expr by_count = {};    // what the call returns, where the number of arguments alone says
     u32 written_less = 0;  // the "<" of template arguments written after the function's name
+    u32 using_also = 0;    // what a using-declaration inside the function names
     Expr object = {};
     const Expr* object_or_null = nullptr;
     const Node* target = &callee;
@@ -2236,6 +2269,16 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
         }
         if (!own_operator && !resolve_name(t, *target, &found, &inst)) return unknown();
+        // "using N::f;" inside a function: the functions it names, beside whatever else the
+        // call finds.
+        u32 also = 0;
+        for (u32 steps = 0; steps < 4 && p->decls.data[found].kind == DeclKind::UsingDecl && p->decls.data[found].target != 0; ++steps) {
+            ScopeKind where = p->scopes.data[p->decls.data[found].scope].kind;
+            if (where != ScopeKind::Block && where != ScopeKind::Function) break;
+            found = p->decls.data[found].target;
+            also = found;
+        }
+        using_also = also;
         DeclKind kind = p->decls.data[found].kind;
         // "using Base::f;" in a class names the base's functions: overload resolution follows it.
         bool by_using = kind == DeclKind::UsingDecl && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class;
@@ -2342,7 +2385,9 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     } else {
         s->lookup_before = with_adl ? target->tok : 0;
         s->lookup_adl_all = t->body_inst != 0 || t->judging;
+        s->lookup_also = with_adl ? using_also : 0;
         r = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
+        s->lookup_also = 0;
     }
     if (r.kind == Overload::None) t->invalid = true;
     if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
@@ -3129,7 +3174,9 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
                 return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
             }
-            if (index.type == 0 || may_be_overloaded(s, index)) return unknown();
+            // (operator[] is a member: of an array or a pointer, "[]" is built in whatever
+            // the index is, an enum too. An index that is an object is not followed.)
+            if (index.type == 0 || canonical_type(s, index.type).kind == TypeKind::Record) return unknown();
             // "v[i]" of a vector (GNU vector_size): one of its elements.
             if (oc.kind == TypeKind::Vector && promoted(s, index) != Builtin::None && !is_floating(promoted(s, index))) {
                 Expr element = lvalue(canonical(s, oc.a) | qt_quals(canonical(s, object.type)));
@@ -3137,7 +3184,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 return element;
             }
             // "i[p]" is "p[i]".
-            if (oc.kind == TypeKind::Builtin && canonical_type(s, decayed(s, index)).kind == TypeKind::Pointer) {
+            if ((oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum) && canonical_type(s, decayed(s, index)).kind == TypeKind::Pointer) {
                 Expr swap = object;
                 object = index;
                 index = swap;
@@ -3351,11 +3398,22 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
     t->cls_inst = cls_inst;
     QualType type = decl_type(s, function, inst);
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
-    if (ft.kind != TypeKind::Function) {
+    const DeclSyntax* sx = syntax_or_null(s, function);
+    if (ft.kind == TypeKind::Function) {
+        t->is_const = (ft.flags & kTypeConst) != 0;
+    } else if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Cycle && sx != nullptr) {
+        // Its type is being worked out from what this very body returns ("decltype(auto) f(
+        // const L& l) const { return l(m); }"): what stands after its parameters says.
+        t->is_const = false;
+        for (u32 tok = sx->decl_end, steps = 0; tok > sx->decl_first && steps < 8; ++steps) {
+            --tok;
+            if (tok_is(s, tok, Tok::RParen)) break;
+            if (kw_at(s, tok) == Kw::const_) t->is_const = true;
+        }
+    } else {
         t->cls = 0;
         return;
     }
-    t->is_const = (ft.flags & kTypeConst) != 0;
     const Inst* in = cls_inst != 0 ? &s->insts.data[cls_inst] : nullptr;
     if (in == nullptr) {
         t->this_known = !decl_is_dependent(s, t->cls);

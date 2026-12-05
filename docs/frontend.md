@@ -1874,6 +1874,12 @@ A function with a body that only this module can define (inline, a template's in
 asked for wherever it is called; one that is called and was never asked for is reported as
 not generated, so that nothing is missing when the program is linked.
 
+A class declared in a function is named, as a type and as the scope of its members, by its
+name, "?", a number, "?", and the function's whole name ("UA@?1??f@@YAHH@Z@"). Where other
+object files may define the function too, the number is that of the scope the class is
+declared in, as a static local's is; else it is which of the function's classes of that
+name it is (clang counts those in the order it first names them, which may differ).
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2042,14 +2048,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 153 |
-| Functions generated in them, all computing what clang's do | 1637 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1526 |
+| Cases | 155 |
+| Functions generated in them, all computing what clang's do | 1662 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1551 |
 
-On the 72 quick-benchmark compiles, 234,218 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 235,001 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 233,642 are generated: 99.8%. Three of the 72 compiles
+each compile that uses them). 234,426 are generated: 99.8%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

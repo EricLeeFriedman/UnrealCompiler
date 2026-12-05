@@ -568,6 +568,22 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
 // meet the same parameters of the same operators over and over (every operator== there is,
 // for each comparison of a class).
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
+    if (arg.is_list) {
+        // A list in braces: an object of the parameter's class, made by a constructor or
+        // member by member, which whoever typed the call checks once the function is chosen.
+        // To anything else it is not judged.
+        if (to == 0 || is_unresolved(s, to)) return conv_of(Rank::Unknown);
+        const Type tc = canonical_type(s, to);
+        bool is_ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+        QualType target = is_ref ? canonical(s, tc.a) : canonical(s, to);
+        if (tc.kind == TypeKind::LValueRef && !(qt_quals(target) & kQualConst)) return conv_of(Rank::None);
+        // (A number or a pointer is made of one initializer or none, never of several.)
+        if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
+        Conv c = conv_of(Rank::User);
+        c.is_ref = is_ref;
+        c.rref = tc.kind == TypeKind::RValueRef;
+        return c;
+    }
     if (arg.type == 0 || to == 0 || arg.is_null || arg.bit_width != 0 || arg.category > kXvalue) return convert(s, arg, to, true, false, 0);
     HashMap<u64, u64>* cache = &s->conversions[arg.category];
     u64 key = (u64{arg.type} << 32) | to;
@@ -1321,6 +1337,14 @@ OverloadResult choose(Set* set) {
             const Candidate& other = set->list.data[k];
             if (k == i || other.state != kViable) continue;
             if (other.decl == c.decl && other.inst == c.inst && other.reversed == c.reversed && other.implicit == c.implicit) continue;
+            // A function declared twice (found once by its name and once among the arguments'
+            // namespaces, where a later declaration is seen too): one function.
+            if (c.decl != 0 && other.decl != 0 && c.tmpl == 0 && other.tmpl == 0 && c.inst == other.inst && c.reversed == other.reversed &&
+                s->p->decls.data[c.decl].scope == s->p->decls.data[other.decl].scope && s->p->decls.data[c.decl].name == s->p->decls.data[other.decl].name) {
+                QualType mine = decl_type(s, c.decl, c.inst);
+                QualType theirs = decl_type(s, other.decl, other.inst);
+                if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && canonical(s, mine) == canonical(s, theirs)) continue;
+            }
             // A template declared twice: the declaration found first, the later one, stands for both.
             if (k > i && c.tmpl != 0 && other.tmpl != 0 && c.reversed == other.reversed && c.result != 0 && other.result != 0 &&
                 canonical(s, c.result) == canonical(s, other.result) && function_template_again(s, c.tmpl, other.tmpl)) {

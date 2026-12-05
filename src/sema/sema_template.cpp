@@ -1262,6 +1262,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     Deduction d = {};
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams) return -1;
+    // (A list in braces deduces nothing, and what it may be given to is not followed here.)
+    for (u32 i = 0; i < argc; ++i) {
+        if (args[i].is_list) return -1;
+    }
     for (u32 i = 0; i < written_count; ++i) {
         if (i >= d.count) return -1;
         if (p->decls.data[d.params[i]].flags & kDeclPack) {
@@ -1315,6 +1319,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         }
         ++declared;
         if (pd.init == 0) needed = declared;
+    }
+    if (has_pack && ft.c >= declared &&
+        !(ft.c == declared + 1 && type_of(s, canonical(s, s->type_lists.data[ft.b + declared])).kind == TypeKind::PackExpansion)) {
+        // A parameter pack of the class's own pack, "static R f(const D&, Ps... ps)" in an
+        // instance of the class: its parameters are there already, one for each element.
+        if (ft.c != declared) needed = ft.c;
+        declared = ft.c;
+        has_pack = false;
     }
     if (ft.c != declared + (has_pack ? 1u : 0u)) return -1;
     if (argc < needed || (argc > declared && !has_pack && !(ft.flags & kTypeVariadic))) return 0;

@@ -1841,6 +1841,27 @@ what a "for" or a "switch" governs counts only as a block.
 
 "x = {a, b}" where x is an object makes a temporary of its class from the list and copies it.
 
+An argument that is a list in braces, "f(x, {a, b})", has no type: it takes part in choosing
+the function as something any class can be made of (and a number or a pointer only from one
+initializer, which is not judged), and deduces nothing. Once a function is chosen the list
+must make its parameter's class, by a constructor that is chosen or member by member.
+
+A parameter pack that expands the class's own pack, "template <class D> static R f(const D&,
+Ps... ps)", is in an instance of the class so many parameters, and the member template's
+arguments are deduced with them in place.
+
+decltype in a requires-clause before a function template's declaration is typed with the
+template's arguments and without the function, whose type is not made yet; an operand that
+is ill-formed there makes the clause false.
+
+A function found twice for a call, by its declaration and by a later one seen among the
+arguments' namespaces, is one candidate.
+
+An assignment by an operator= declared "= default" copies the object as one with no
+operator= declared is copied: base by base and member by member. One that moves calls, for
+each member of a class, that class's own operator= that takes something about to end, if it
+has one. A function declared "= default" that is called by its name is counted as not generated.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2009,14 +2030,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 147 |
-| Functions generated in them, all computing what clang's do | 1578 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1469 |
+| Cases | 152 |
+| Functions generated in them, all computing what clang's do | 1619 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1508 |
 
-On the 72 quick-benchmark compiles, 233,919 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 234,210 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 233,309 are generated: 99.7%. Three of the 72 compiles
+each compile that uses them). 233,634 are generated: 99.8%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

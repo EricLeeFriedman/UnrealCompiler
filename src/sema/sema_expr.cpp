@@ -2197,8 +2197,19 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         ++argc;
     }
     u32 listed = argc < kMaxCallArgs ? argc : u32{kMaxCallArgs};
+    bool any_list = false;
     auto arg_type = [&](u32 i) -> Expr {
         const Written& w = written_args[i];
+        if (w.use == 0 && p->nodes.data[w.node].kind == NodeKind::InitList && !t->in_template) {
+            // "f({a, b})": the list has no type; the function chosen says what it makes.
+            Expr list = prvalue(type_builtin(s, Builtin::Void));
+            list.is_list = true;
+            u32 items = 0;
+            for (u32 item = p->nodes.data[w.node].first; item != 0; item = p->nodes.data[item].next) ++items;
+            list.list_count = static_cast<u8>(items < 255 ? items : 255);
+            any_list = true;
+            return list;
+        }
         if (w.use == 0) return type_expr(t, w.node, depth + 1);
         u32 before = body_pack_begin(t, uses[w.use - 1], w.element);
         Expr typed = type_expr(t, w.node, depth + 1);
@@ -2436,6 +2447,25 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         s->lookup_also = 0;
     }
     if (r.kind == Overload::None) t->invalid = true;
+    if (r.kind == Overload::Chosen && any_list) {
+        // Each list in braces must make the parameter it is given to: an object of that
+        // class, by a constructor that is chosen or member by member.
+        QualType chosen_type = decl_type(s, r.decl, r.inst);
+        const Type ft = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+        bool made = ft.kind == TypeKind::Function;
+        for (u32 i = 0; i < listed && made; ++i) {
+            if (!args[i].is_list) continue;
+            QualType param = i < ft.c ? canonical(s, s->type_lists.data[ft.b + i]) : 0;
+            Type pc = param != 0 ? type_of(s, param) : Type{};
+            if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) {
+                param = canonical(s, pc.a);
+                pc = type_of(s, param);
+            }
+            OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, written_args[i].node, false, depth + 1) : OverloadResult{};
+            made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
+        }
+        if (!made) return unknown();
+    }
     if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
     if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
@@ -3769,7 +3799,11 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     // The function it is written in: its parameters and locals are what the operand names.
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
-    if (fn == 0) {
+    // (Before a function template's declaration, in its parameters or the requires-clause
+    // after them: the function's own parameters are not named there, and its type is not made yet.)
+    const DeclSyntax* head = fn != 0 ? syntax_or_null(s, fn) : nullptr;
+    bool in_head = head != nullptr && tok < head->spec_first && env.inst != 0;
+    if (fn == 0 || in_head) {
         // In no function: an alias template's own type, in an instance of it
         // ("template <class A> using TSize = decltype(std::declval<A&>().Size());"). The
         // operand names the template's parameters and what is declared around it.

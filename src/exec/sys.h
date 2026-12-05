@@ -21,6 +21,10 @@ bool file_delete(Arena* scratch, Str path);
 // Creates a directory and any parents it lacks. True if it exists afterwards.
 bool dir_create(Arena* scratch, Str path);
 
+// Keeps the machine from idle-sleeping until the calling thread ends. A build left to run on
+// its own otherwise stops when a laptop decides nobody is there.
+void keep_system_awake();
+
 // Sets a variable in this process's environment, which the processes it starts inherit.
 bool env_set(Arena* scratch, Str name, Str value);
 // A directory for short-lived files, without a trailing slash.
@@ -81,7 +85,7 @@ struct SpawnResult {
     i32 exit_code;  // -1 unless the process ran to an exit
     u32 os_error;   // why it could not be started
     u64 wall_ns;
-    u64 cpu_ns;     // user and kernel time of the process itself; 0 if unknown
+    u64 cpu_ns;     // user and kernel time of the process and, on Windows, those it started; 0 if unknown
     Str output;     // in the arena passed to spawn_and_wait
 };
 UC_ASSERT_PLAIN_DATA(SpawnDesc);

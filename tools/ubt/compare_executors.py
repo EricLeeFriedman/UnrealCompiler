@@ -48,6 +48,17 @@ def write_for_ubt(actions_path: Path, out_path: Path):
     out_path.write_text(json.dumps(doc), encoding="utf-8")
 
 
+def stay_awake():
+    """Keeps Windows from idle-sleeping for as long as this script runs. A machine left alone
+    for a long comparison otherwise drops into standby, where the build crawls and the times
+    mean nothing."""
+    if os.name != "nt":
+        return
+    import ctypes
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+
+
 def delete_outputs(files):
     for name in files:
         try:
@@ -79,16 +90,19 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=0, help="ucc-build --jobs (default: its own default)")
     parser.add_argument("--history", action="store_true",
                         help="give ucc-build a history file, so its runs after the first schedule by measured times")
+    parser.add_argument("--ucc-first", action="store_true", help="start with ucc-build instead of UBT")
     parser.add_argument("--logs", type=Path, default=None, help="where to keep each run's output")
     parser.add_argument("ubt_args", nargs="*", help="after --: extra arguments for UBT")
     args = parser.parse_args()
 
+    stay_awake()
     count, files = produced_items(args.actions)
     log_dir = args.logs or Path(tempfile.mkdtemp(prefix="compare-executors-"))
     log_dir.mkdir(parents=True, exist_ok=True)
     print(f"{count} actions, {len(files)} output files; logs in {log_dir}")
 
-    ucc = [str(args.ucc_build), "run", str(args.actions), "--quiet"]
+    # The report of the last ucc-build run stays in the log directory, for build_report.py.
+    ucc = [str(args.ucc_build), "run", str(args.actions), "--quiet", "--report", str(log_dir / "report.json")]
     if args.jobs:
         ucc += ["--jobs", str(args.jobs)]
     if args.history:
@@ -104,7 +118,7 @@ def main() -> int:
     for index in range(1, args.repeats + 1):
         # Alternate who goes first.
         order = [("ubt", ubt), ("ucc-build", ucc)]
-        if index % 2 == 0:
+        if (index % 2 == 0) != args.ucc_first:
             order.reverse()
         for label, command in order:
             seconds = run_once(label, command, files, log_dir, index)

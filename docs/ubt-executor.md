@@ -38,8 +38,24 @@ Options: `--jobs <n>` (default one per physical core), `--stop-on-error`, `--rep
 
 ## What it works out
 
-Measured on the full BlankCppEditor build, clang-cl 20.1.8, non-unity, 25,486 actions
-(23,442 compiles, 1,931 links, 113 others). Loading and analysing the 92 MB file takes 0.3 s.
+The full BlankCppEditor build with clang-cl 20.1.8, planned both ways:
+
+| | Unity (what people build) | Non-unity (`-DisableUnity`) |
+|---|---|---|
+| Actions | 3,936 | 25,486 |
+| Compiles, links, others | 1,892 / 1,931 / 113 | 23,442 / 1,931 / 113 |
+| Translation units | 1,889 | 23,439 |
+| Settings groups | 1,001 | 1,001 |
+| Alone in their group | 892 | 24 |
+| Largest groups | RigLogicLibTest 192, ResonanceAudio 76, Engine 65 | Engine 1,609, UnrealEd 659, Core 645 |
+| PCHs, and translation units using one | 12, 1,767 | 12, 23,089 |
+
+Unity is the default and the case that matters. There UBT has already merged most of a module's
+files into a few large translation units, so a group is small: what is left to share between
+group members is mostly gone, and the gain has to come from each unity file's own compile and
+from the PCH it starts from. The non-unity plan is the stress case for the executor and shows
+the per-file view our own compiler could take instead of unity files. The numbers in the list
+below are from the non-unity plan; loading and analysing its 92 MB file takes 0.3 s.
 
 - **Order and priority.** Each action's priority is the cost of the longest chain of work from
   it to the end of the build. The scheduler always starts the ready action with the highest
@@ -55,7 +71,9 @@ Measured on the full BlankCppEditor build, clang-cl 20.1.8, non-unity, 25,486 ac
   That build has 12, included by 23,089 translation units; one shared PCH serves 15,889.
 
 `--report` writes all of this as JSON, with each action's start time, wall time and CPU time
-after a run.
+after a run. CPU time covers the processes a tool starts as well as the tool (clang-cl does a
+PCH's work in a child). `tools/ubt/build_report.py` turns the file into a summary: time by kind
+of action, each PCH, the costliest groups and the slowest actions.
 
 ## Running
 
@@ -75,7 +93,7 @@ on 14 job slots the first time and 10.4 s once the files are in the disk cache.
 
 ## Against UBT's own executor
 
-Everything the Core DLL needs, 861 actions (855 compiles, 5 links, a copy), builds through
+From the non-unity plan, everything the Core DLL needs, 861 actions (855 compiles, 5 links, a copy), builds through
 `ucc-build` and links. `tools/ubt/compare_executors.py` times the two executors on one action
 file, deleting every output before each run and checking they all exist after it:
 
@@ -93,7 +111,8 @@ export leaves out, so every action starts at once and the links fail. The script
 copy with those files filled in.
 
 `ucc-build` creates the directories outputs go to before it runs, as UBT does, so an action file
-can be run again after the intermediates were cleaned.
+can be run again after the intermediates were cleaned. While it runs it asks Windows not to
+idle-sleep: a laptop left alone otherwise drops into standby in the middle of a long build.
 
 ## Timings between builds
 

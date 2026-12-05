@@ -1990,9 +1990,41 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
     return true;
 }
 
+// The standard library's std::common_type_t<A, B>, which its headers work out through the
+// type of a conditional expression inside several templates: answered directly for two types
+// that are known. 0 if `tmpl` is not that alias, or the two have no common type found here.
+static QualType common_type_alias(Sema* s, u32 tmpl, const TArg* args, u32 count) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[tmpl];
+    if (d.name == 0 || d.name >= kNameSpecial || count == 0) return 0;
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Namespace || scope.owner == 0 || p->scopes.data[scope.parent].parent != 0) return 0;
+    const Decl& ns = p->decls.data[scope.owner];
+    if (ns.name == 0 || ns.name >= kNameSpecial || !str_eq(ident_text(s, ns.name), str_lit("std"))) return 0;
+    if (!str_eq(ident_text(s, d.name), str_lit("common_type_t"))) return 0;
+    QualType types[2] = {};
+    u32 n = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const TArg* list = &args[i];
+        u32 many = 1;
+        if (args[i].kind == ArgKind::Pack) {
+            list = s->targs.data + pack_first(args[i]);
+            many = pack_count(args[i]);
+        }
+        for (u32 k = 0; k < many; ++k) {
+            if (list[k].kind != ArgKind::Type || n == 2) return 0;
+            types[n++] = list[k].type;
+        }
+    }
+    return n == 2 ? common_type_of(s, types[0], types[1]) : 0;
+}
+
 QualType apply_template(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 tok) {
     const Parser* p = s->p;
     DeclKind kind = p->decls.data[tmpl].kind;
+    if (kind == DeclKind::AliasTemplate) {
+        if (QualType common = common_type_alias(s, tmpl, args, count)) return common;
+    }
     if (kind == DeclKind::ClassTemplate && (p->decls.data[tmpl].flags & kDeclHidden)) return builtin_template(s, tmpl, args, count, tok);
     if (kind == DeclKind::TemplateTemplateParam) {
         // A template parameter with no argument: only a name for deduction to match.

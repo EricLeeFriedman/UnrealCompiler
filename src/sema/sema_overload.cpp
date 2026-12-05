@@ -975,7 +975,11 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             if (named == DeclKind::Function || named == DeclKind::FunctionTemplate || named == DeclKind::UsingDecl) {
                 u32 before = set->list.count;
                 ++set->using_depth;
-                add_scope_candidates(set, found, found_inst, object, args, argc, reversed, true, nullptr, 0);
+                // (What a using-declaration in a namespace names is found as it would be
+                // there: a function declared only as a friend, still through its class alone.)
+                bool in_class = p->scopes.data[scope].kind == ScopeKind::Class;
+                add_scope_candidates(set, found, found_inst, object, args, argc, reversed, in_class || friends_too, in_class ? nullptr : friend_defs,
+                                     in_class ? 0 : friend_def_count);
                 --set->using_depth;
                 if (p->scopes.data[scope].kind == ScopeKind::Class) {
                     for (u32 i = before; i < set->list.count; ++i) set->list.data[i].inherited = true;
@@ -1456,6 +1460,17 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         // takes a function declared only as a friend for visible, which it is not, and stops
         // at it. Then the arguments' namespaces.
         add_nonmember_candidates(&set, function, name, args, argc, false);
+        // Nothing declared in the namespaces around the function or the arguments': the
+        // parser found the name some other way, through a using-directive or a
+        // using-declaration inside the function. What it found, then.
+        u32 named = first;
+        if (named != 0 && p->decls.data[named].kind == DeclKind::UsingDecl) {
+            ScopeKind where = p->scopes.data[p->decls.data[named].scope].kind;
+            named = where == ScopeKind::Block || where == ScopeKind::Function ? p->decls.data[named].target : 0;
+        }
+        if (set.declared == 0 && !set.overflow && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
+            add_scope_candidates(&set, named, 0, nullptr, args, argc, false, false, nullptr, 0);
+        }
     } else {
         // A member, or a qualified name: the declarations where lookup found it. A friend
         // declared in a namespace is not found by a qualified name.
@@ -1709,15 +1724,29 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
     return out;
 }
 
-int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out) {
+// The conversion function an object of type `object` (a class, with its qualifiers) is made a
+// number or a pointer by: 1 with the function and the instance it is a member in, 0 if the
+// class and its bases have none to such a type, -1 if that is not decided. Where the
+// functions are to several types, a condition (`explicit_too`) takes the one to bool, which is
+// what a condition wants and so the better of any two; elsewhere what is wanted is not
+// known here, and nothing is chosen. A function that is not const is none of a const
+// object's; one of a derived class hides a base's to the same type.
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* fn, u32* inst) {
     const Parser* p = s->p;
-    const Type c = canonical_type(s, object.type);
+    const Type c = canonical_type(s, object);
     if (c.kind != TypeKind::Record) return -1;
+    bool is_const = (qt_quals(canonical(s, object)) & kQualConst) != 0;
     Entity stack[32] = {};
     u32 count = 0;
     stack[count++] = Entity{c.a, c.d};
-    u32 found_count = 0;
+    u32 chosen = 0;
+    u32 chosen_inst = 0;
+    QualType chosen_type = 0;
+    u32 to_bool = 0;
+    u32 to_bool_inst = 0;
     bool several = false;
+    bool templates = false;
+    QualType bool_type = type_builtin(s, Builtin::Bool);
     for (u32 next = 0; next < count; ++next) {
         u32 def = 0;
         u32 env = 0;
@@ -1729,17 +1758,37 @@ int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr
         for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& d = p->decls.data[x];
             if (d.scope != scope) continue;
-            if (++steps > 64 || d.kind != DeclKind::Function) return -1;
+            if (++steps > 64) return -1;
+            if (d.kind == DeclKind::FunctionTemplate) {
+                // A template: what it converts to is deduced from what is wanted. One that is
+                // explicit is no part of an implicit conversion.
+                if (d.target == 0 || explicit_too || !has_keyword(s, d.target, Kw::explicit_)) templates = true;
+                continue;
+            }
+            if (d.kind != DeclKind::Function) return -1;
+            if (d.flags & kDeclTemplated) continue;  // the template's own function
             if (!explicit_too && has_keyword(s, x, Kw::explicit_)) continue;
+            QualType type = decl_type(s, x, env);
+            if (type == 0 || is_unresolved(s, type)) return -1;
+            const Type ft = canonical_type(s, type);
+            if (ft.kind != TypeKind::Function) return -1;
+            if (is_const && !(ft.flags & kTypeConst)) continue;
             QualType target = conversion_target(s, x, env);
             if (target == 0 || is_unresolved(s, target)) return -1;
             Expr value = expr_of_declared(s, target, false);
             if (value.type == 0) return -1;
-            TypeKind kind = canonical_type(s, value.type).kind;
-            if (kind == TypeKind::Record) continue;  // to another class: no built-in operator takes it
-            if (found_count != 0 && (canonical(s, value.type) & ~kQualMask) != (canonical(s, out->type) & ~kQualMask)) several = true;
-            *out = value;
-            ++found_count;
+            if (canonical_type(s, value.type).kind == TypeKind::Record) continue;  // to another class: no built-in operator takes it
+            QualType plain = canonical(s, value.type) & ~kQualMask;
+            if (plain == bool_type && to_bool == 0) {
+                to_bool = x;
+                to_bool_inst = env;
+            }
+            if (chosen != 0 && plain != chosen_type) several = true;
+            if (chosen == 0) {
+                chosen = x;
+                chosen_inst = env;
+                chosen_type = plain;
+            }
         }
         const BaseSpec* bases = nullptr;
         u32 base_count = 0;
@@ -1749,58 +1798,34 @@ int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr
             stack[count++] = Entity{bases[i].decl, bases[i].inst};
         }
     }
-    if (found_count == 0) return 0;
-    return several ? -1 : 1;
+    if (explicit_too && to_bool != 0) {
+        *fn = to_bool;
+        *inst = to_bool_inst;
+        return 1;
+    }
+    if (chosen == 0) return templates ? -1 : 0;
+    if (several || templates) return -1;
+    *fn = chosen;
+    *inst = chosen_inst;
+    return 1;
 }
 
-// The conversion function class_scalar_conversion's answer is by: the one of the class `cls`
-// (or of a base) to a type that is not a class, where every such function of the class is to
-// one type. 0 if there is none, or they are to several types, or that is not known. *inst is
-// the instance it is a member in.
+int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out) {
+    u32 fn = 0;
+    u32 inst = 0;
+    int found = scalar_conversion(s, object.type, explicit_too, &fn, &inst);
+    if (found != 1) return found;
+    Expr value = expr_of_declared(s, conversion_target(s, fn, inst), false);
+    if (value.type == 0) return -1;
+    *out = value;
+    return 1;
+}
+
+// The conversion function class_scalar_conversion's answer is by, with the instance it is a
+// member in; 0 if there is none, or which is not decided.
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst) {
-    const Parser* p = s->p;
-    const Type c = canonical_type(s, cls);
-    if (c.kind != TypeKind::Record) return 0;
-    Entity stack[32] = {};
-    u32 count = 0;
-    stack[count++] = Entity{c.a, c.d};
-    u32 chosen = 0;
-    QualType chosen_type = 0;
-    for (u32 next = 0; next < count; ++next) {
-        u32 def = 0;
-        u32 env = 0;
-        Why why = Why::None;
-        if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) return 0;
-        u32 scope = p->decls.data[def].own_scope;
-        const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
-        u32 steps = 0;
-        for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
-            const Decl& d = p->decls.data[x];
-            if (d.scope != scope) continue;
-            if (++steps > 64 || d.kind != DeclKind::Function) return 0;
-            if (!explicit_too && has_keyword(s, x, Kw::explicit_)) continue;
-            QualType target = conversion_target(s, x, env);
-            if (target == 0 || is_unresolved(s, target)) return 0;
-            Expr value = expr_of_declared(s, target, false);
-            if (value.type == 0) return 0;
-            if (canonical_type(s, value.type).kind == TypeKind::Record) continue;
-            QualType plain = canonical(s, value.type) & ~kQualMask;
-            if (chosen != 0 && plain != chosen_type) return 0;
-            if (chosen == 0) {
-                chosen = x;
-                chosen_type = plain;
-                *inst = env;
-            }
-        }
-        const BaseSpec* bases = nullptr;
-        u32 base_count = 0;
-        if (!class_bases(s, def, env, &bases, &base_count, &why)) return 0;
-        for (u32 i = 0; i < base_count; ++i) {
-            if (count == 32) return 0;
-            stack[count++] = Entity{bases[i].decl, bases[i].inst};
-        }
-    }
-    return chosen;
+    u32 fn = 0;
+    return scalar_conversion(s, cls, explicit_too, &fn, inst) == 1 ? fn : 0;
 }
 
 // The type a conversion function converts to: what is written after "operator".

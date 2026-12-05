@@ -287,6 +287,9 @@ struct PackUse {
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// std::common_type_t<A, B>: the type of "false ? a : b" for values of the two types, decayed.
+// 0 if they have none, or it is not worked out.
+QualType common_type_of(Sema* s, QualType a, QualType b);
 // Whether an object of type `callable` (std::declval of it) can be called with arguments that
 // are std::declval of each of `args`: 1 with what the call gives in *result (as decltype has
 // it), 0, or -1 if that is not decided. A function, a pointer or reference to one, a lambda's

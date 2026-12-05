@@ -1656,6 +1656,26 @@ parameter cannot be deduced: an array "T (&)[N]" given what is not an array, and
 to a class template's specialization given a pointer to a number or to a class that neither
 is one of that template nor has one among its bases.
 
+An object where a number or a pointer is wanted is made one by a conversion function chosen
+in one place (`scalar_conversion`). Where the class's functions convert to several types, a
+condition takes the one to bool, which is what a condition wants and so the better of any
+two; a function that is not const is none of a const object's; an explicit one, template or
+not, is no part of an implicit conversion. `TObjectPtr` has four ("explicit operator bool",
+"operator T*", "explicit operator T*&" and a template "explicit operator U*"), and
+"if (Ptr)", "Ptr ? a : b" and "return Ptr;" are each decided by these.
+
+`std::common_type_t<A, B>` is answered directly (`common_type_alias`, `common_type_of`): the
+type of "false ? a : b" for values of the two, decayed. The conditional operator has the
+composite pointer type for pointers to different types: the one type with the qualifiers of
+both, void if one points to void, or the base if one's class is the other's base.
+
+What a using-declaration in a namespace names is found as it would be there: "using
+::operator==;" does not make the operator== that classes declare only as friends candidates
+for every comparison in that namespace. A name the parser found through a using-directive
+inside a function ("using namespace UE::CoreUObject::Private;" in a function's body) is a
+candidate where the namespaces around the function and the arguments' declare none. A
+using-declaration inside a function is not followed yet.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1824,14 +1844,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 100 |
-| Functions generated in them, all computing what clang's do | 1168 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1090 |
+| Cases | 101 |
+| Functions generated in them, all computing what clang's do | 1182 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1103 |
 
-On the 72 quick-benchmark compiles, 204,147 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 207,070 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 201,648 are generated: 98.8%. Three of the 72 compiles
+each compile that uses them). 204,890 are generated: 98.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

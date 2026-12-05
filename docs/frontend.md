@@ -1824,6 +1824,23 @@ known only in the instance: "Super::Super::template f<A>(x)".
 The classes associated with an argument are followed 64 deep through template arguments
 and bases (a tuple of a map of sets is past 16).
 
+`__is_constructible(T, A)` of a class T is yes where one of T's constructors is chosen for a
+value of A and T can be ended; `__is_convertible_to(A, T)` likewise with the constructors
+that are not explicit. (That none is chosen is not told from there.)
+
+A lambda that captures a copy of an object that is not plain bytes copies it as its class
+does, and its closure is ended where the full expression it is written in ends, or, where a
+variable is made of it, with the variable: the objects it holds are ended, last captured
+first. Such a closure is not copied yet, so it is not given by value.
+
+A static local variable of a function other object files may define is named with the scope
+it is declared in, numbered as clang's parser numbers them for Microsoft's names: the body
+is 1; each block counts; an "if", a "while", a "for", a "switch" and a handler count; what an
+"if", a "while" or a "do" governs counts, and a block so governed counts again as a block;
+what a "for" or a "switch" governs counts only as a block.
+
+"x = {a, b}" where x is an object makes a temporary of its class from the list and copies it.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1992,14 +2009,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 143 |
-| Functions generated in them, all computing what clang's do | 1547 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1444 |
+| Cases | 147 |
+| Functions generated in them, all computing what clang's do | 1578 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1469 |
 
-On the 72 quick-benchmark compiles, 229,079 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 233,919 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 228,390 are generated: 99.7%. Three of the 72 compiles
+each compile that uses them). 233,309 are generated: 99.7%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

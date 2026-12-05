@@ -903,20 +903,114 @@ bool mangle_variable(Mangler* m, u32 var) {
 
 }  // namespace
 
+namespace {
+
+// Which of the function's scopes that can hold declarations the variable `var` is declared in,
+// counted from 1 as clang's parser numbers them for Microsoft's names: the body, then each
+// block, each "if", "while", "for", "switch" and handler, and each statement an "if", a
+// "while" or a "do" governs (a block so governed counts twice: once for being governed, once
+// as a block). What a "for" or a "switch" governs counts only if it is a block. The
+// statements at `node` are in scope `current`; *opened is how many have been counted. True
+// with *found when the variable's declaration is come to.
+bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened, u32* found, u32 depth) {
+    if (node == 0 || depth > 256) return false;
+    const Node& n = p->nodes.data[node];
+    // A statement governed by an "if", a "while" or a "do": counted, and a block then counts itself.
+    auto governed = [&](u32 child, u32 around) -> bool {
+        if (child == 0) return false;
+        u32 own = ++*opened;
+        return scope_of_local(p, child, var, p->nodes.data[child].kind == NodeKind::Compound ? around : own, opened, found, depth + 1);
+    };
+    switch (n.kind) {
+        case NodeKind::DeclStmt:
+            if (var >= n.ref && var < n.extra) {
+                *found = current;
+                return true;
+            }
+            return false;
+        case NodeKind::Body:
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (p->nodes.data[child].kind != NodeKind::MemInit && scope_of_local(p, child, var, current, opened, found, depth + 1)) return true;
+            }
+            return false;
+        case NodeKind::Compound: {
+            u32 own = ++*opened;
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (scope_of_local(p, child, var, own, opened, found, depth + 1)) return true;
+            }
+            return false;
+        }
+        case NodeKind::If: {
+            u32 own = ++*opened;
+            // "if consteval": its blocks only. Else an initializer if it has one, the condition, then the statements.
+            u32 heads = n.op >= 2 ? 0 : (n.reserved & 1) ? 2 : 1;
+            u32 at = 0;
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next, ++at) {
+                if (at < heads ? scope_of_local(p, child, var, own, opened, found, depth + 1) : governed(child, own)) return true;
+            }
+            return false;
+        }
+        case NodeKind::While: {
+            u32 own = ++*opened;
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (child == n.last ? governed(child, own) : scope_of_local(p, child, var, own, opened, found, depth + 1)) return true;
+            }
+            return false;
+        }
+        case NodeKind::Switch:
+        case NodeKind::For:
+        case NodeKind::RangeFor: {
+            u32 own = ++*opened;
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (scope_of_local(p, child, var, own, opened, found, depth + 1)) return true;
+            }
+            return false;
+        }
+        case NodeKind::Do: return governed(n.first, current);
+        case NodeKind::Handler:
+        case NodeKind::SehExcept: {
+            u32 own = ++*opened;
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (scope_of_local(p, child, var, own, opened, found, depth + 1)) return true;
+            }
+            return false;
+        }
+        case NodeKind::Try:
+        case NodeKind::SehTry:
+        case NodeKind::SehFinally:
+        case NodeKind::Label:
+        case NodeKind::Case:
+        case NodeKind::Default:
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (scope_of_local(p, child, var, current, opened, found, depth + 1)) return true;
+            }
+            return false;
+        default: return false;  // an expression, or a statement with none inside (a lambda's body is another function's)
+    }
+}
+
+}  // namespace
+
 bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, Arena* out) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     if (d.name == 0 || d.name >= kNameSpecial) return false;
+    u32 opened = 0;
+    u32 scope = 0;
+    if (!scope_of_local(p, p->decls.data[fn].init, var, 0, &opened, &scope, 0) || scope == 0) return false;
     Mangler m = {};
     m.s = s;
     m.out = out;
     m.inst = inst;
     u64 start = out->pos;
-    // The variable's name, the block it is in (the function's own: 1), the function's whole
-    // name, then "4" and the variable's type as a variable of a namespace has it.
+    // The variable's name, the scope it is in (the function's own is written 1), the
+    // function's whole name, then "4" and the variable's type as a variable of a namespace
+    // has it.
     put(&m, '?');
     put_name(&m, ident_text(s, d.name));
-    put(&m, str_lit("?1?"));
+    put(&m, '?');
+    put_number(&m, static_cast<i64>(scope) + 1);
+    put(&m, '?');
     bool ok = mangle_function(&m, fn);
     QualType type = ok ? decl_type(s, var, inst) : 0;
     ok = ok && type != 0 && !is_unresolved(s, type);

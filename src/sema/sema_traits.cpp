@@ -548,7 +548,17 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
             if (!is_base_of(s, Entity{tt.a, tt.d}, Entity{pf.a, pf.d}, &derived, why, 0)) return Answer::Unknown;
             if (!derived) return Answer::Unknown;  // a converting constructor or conversion function
         }
-        return Answer::Unknown;  // copy-initialization of a class: its constructors decide
+        if (tt.kind == TypeKind::Record) {
+            // Copy-initialization of a class: yes if a constructor that is not explicit is
+            // chosen for a value of that type. (That none is, is not told from here.)
+            u32 facts = 0;
+            Expr given = expr_of_declared(s, from, false);
+            if (given.type != 0 && class_facts(s, tt.a, tt.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor)) &&
+                resolve_constructor(s, plain_to & ~kQualMask, &given, 1, true, false).kind == Overload::Chosen) {
+                return Answer::Yes;
+            }
+        }
+        return Answer::Unknown;  // (or a conversion function decides)
     }
     if (plain_from == plain_to) return Answer::Yes;
     bool from_arith = pf.kind == TypeKind::Builtin && pf.builtin != Builtin::NullPtr;
@@ -780,6 +790,17 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     u32 facts = 0;
                     if (!class_facts(s, c0.a, c0.d, &facts, why, 0)) break;
                     if (!(facts & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor))) result = Answer::Yes;
+                }
+                if (result == Answer::Unknown && trait == Trait::IsConstructible && !is_ref) {
+                    // From anything else, or by a copy or a move the class declares: yes if a
+                    // constructor is chosen for a value of that type, and the object can be
+                    // ended. (That none is, is not told from here.)
+                    u32 facts = 0;
+                    Expr given = expr_of_declared(s, types[1], false);
+                    if (given.type != 0 && class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor)) &&
+                        resolve_constructor(s, t0 & ~kQualMask, &given, 1, false, false).kind == Overload::Chosen) {
+                        result = Answer::Yes;
+                    }
                 }
                 break;
             }

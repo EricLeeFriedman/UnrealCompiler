@@ -478,6 +478,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->outside_defs.init(&s->arena, 1 << 8);
     s->outside_list.init(&s->arena, 64);
+    s->special_defs.init(&s->arena, 1 << 6);
+    s->special_list.init(&s->arena, 16);
     s->deduction_insts.init(&s->arena);
     s->deductions.init(&s->arena, 1 << 10);
     s->lambda_functions.init(&s->arena, 1 << 8);

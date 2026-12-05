@@ -163,6 +163,7 @@ char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualC
 bool put_type(Mangler* m, QualType type, bool is_parameter);
 bool put_function(Mangler* m, const Type& ft, bool special, u32 fn);
 bool mangle_function(Mangler* m, u32 fn);
+bool put_array_of_arrays(Mangler* m, QualType q);
 bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened, u32* found, u32 depth);
 
 // How many lambdas are written in the tree at `node` before the one at `lambda`, itself
@@ -207,9 +208,10 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 for (;;) {
                     const Type ec = type_of(s, element);
                     if (ec.kind != TypeKind::Array) break;
-                    if (count == 8 || (ec.flags & kTypeIncomplete)) return false;
+                    // (Only the first bound can be left out: "T[]", written as a bound of 0.)
+                    if (count == 8 || ((ec.flags & kTypeIncomplete) && count != 0)) return false;
                     quals |= qt_quals(element);
-                    bounds[count++] = ec.b;
+                    bounds[count++] = (ec.flags & kTypeIncomplete) ? 0 : ec.b;
                     element = canonical(s, ec.a);
                 }
                 quals |= qt_quals(element);
@@ -669,9 +671,12 @@ u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
     QualType type = decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return 0;
     const u32* latest = p->names.find((u64{p->decls.data[fn].scope} << 32) | p->decls.data[fn].name);
-    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+    for (u32 named = latest != nullptr ? *latest : 0; named != 0; named = p->decls.data[named].prev_named) {
+        // (A member template is declared there as the template: its function is the declaration.)
+        const Decl& nd = p->decls.data[named];
+        u32 x = nd.kind == DeclKind::FunctionTemplate && nd.parent == cls && nd.target != 0 ? nd.target : named;
         const Decl& d = p->decls.data[x];
-        if (x == fn || d.kind != DeclKind::Function || d.parent != cls) continue;
+        if (x == fn || d.kind != DeclKind::Function || (d.parent != cls && x == named)) continue;
         QualType other = decl_type(s, x, inst);
         if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
         // Conversion functions differ in what they convert to, which their types do not say.
@@ -756,6 +761,33 @@ const char* operator_code(u32 name) {
         case Tok::Spaceship: return "__M";
         default: return nullptr;
     }
+}
+
+// The type of a variable that is an array of arrays, `q`: "PA" (of const elements, "QA"), "Y",
+// how many bounds follow the first and each of them, the element (after "$$CB" if it is
+// const), and "A".
+bool put_array_of_arrays(Mangler* m, QualType q) {
+    Sema* s = m->s;
+    u64 bounds[8] = {};
+    u32 count = 0;
+    u32 quals = qt_quals(q);
+    QualType element = canonical(s, type_of(s, q).a);
+    for (;;) {
+        const Type ec = type_of(s, element);
+        quals |= qt_quals(element);
+        if (ec.kind != TypeKind::Array) break;
+        if (count == 8 || (ec.flags & kTypeIncomplete)) return false;
+        bounds[count++] = ec.b;
+        element = canonical(s, ec.a);
+    }
+    if (type_of(s, element).kind == TypeKind::Function || (quals & kQualVolatile)) return false;
+    put(m, (quals & kQualConst) ? str_lit("QAY") : str_lit("PAY"));
+    put_number(m, count);
+    for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
+    if (quals & kQualConst) put(m, str_lit("$$CB"));
+    if (!put_type(m, element & ~kQualMask, false)) return false;
+    put(m, 'A');
+    return true;
 }
 
 bool mangle_function(Mangler* m, u32 fn) {
@@ -956,7 +988,8 @@ bool mangle_variable(Mangler* m, u32 var) {
         // not written yet.
         QualType element = canonical(s, c.a);
         u32 quals = qt_quals(element) | qt_quals(q);
-        if (type_of(s, element).kind == TypeKind::Array || type_of(s, element).kind == TypeKind::Function || (quals & kQualVolatile)) return false;
+        if (type_of(s, element).kind == TypeKind::Array) return put_array_of_arrays(m, q);
+        if (type_of(s, element).kind == TypeKind::Function || (quals & kQualVolatile)) return false;
         put(m, (quals & kQualConst) ? str_lit("QB") : str_lit("PA"));
         if (!put_type(m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false)) return false;
         put(m, qualifier_code(quals));
@@ -1093,11 +1126,15 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, Arena* out) {
             // (An array, as a variable of a namespace that is one has it.)
             QualType element = canonical(s, c.a);
             u32 quals = qt_quals(element) | qt_quals(q);
-            ok = type_of(s, element).kind != TypeKind::Array && type_of(s, element).kind != TypeKind::Function && !(quals & kQualVolatile);
-            if (ok) put(&m, (quals & kQualConst) ? str_lit("QB") : str_lit("PA"));
-            // (An element that is a const pointer is written as one, "Q".)
-            ok = ok && put_type(&m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false);
-            if (ok) put(&m, qualifier_code(quals));
+            if (type_of(s, element).kind == TypeKind::Array) {
+                ok = put_array_of_arrays(&m, q);
+            } else {
+                ok = type_of(s, element).kind != TypeKind::Function && !(quals & kQualVolatile);
+                if (ok) put(&m, (quals & kQualConst) ? str_lit("QB") : str_lit("PA"));
+                // (An element that is a const pointer is written as one, "Q".)
+                ok = ok && put_type(&m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false);
+                if (ok) put(&m, qualifier_code(quals));
+            }
         } else {
             ok = c.kind != TypeKind::Function && put_type(&m, q, false);
             bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
@@ -1137,6 +1174,13 @@ u32 member_declaration(Sema* s, u32 fn, u32 inst) {
 
 bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     const Parser* p = s->p;
+    if (p->decls.data[decl].kind == DeclKind::Function && (p->decls.data[decl].flags & kDeclSpecialization) && inst != 0) {
+        // A function template's instance the program specializes itself: named as the
+        // instance, by the template's own function.
+        u32 tmpl = s->insts.data[inst].tmpl;
+        const Decl& td = p->decls.data[tmpl];
+        if (tmpl != 0 && td.kind == DeclKind::FunctionTemplate && td.name == p->decls.data[decl].name && td.target != 0) decl = td.target;
+    }
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) return false;
     if (d.flags & (kDeclSpecialization | kDeclLocal | kDeclHidden | kDeclLambda)) return false;

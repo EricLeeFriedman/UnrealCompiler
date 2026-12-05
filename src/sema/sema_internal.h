@@ -321,6 +321,18 @@ bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* arr
 // it names, each for the base that element makes: the packs, as body_pack_use gives them.
 // False if the initializer is not followed by "...", or its packs have no arguments here.
 bool body_initializer_packs(Typer* t, u32 initializer, PackUse* out);
+// A fold expression, "(pattern op ...)" and "(... op pattern)", or with a first value written
+// on the other side of the "...": the packs its pattern names, the pattern, the first value's
+// node or 0, and whether what is made so far is the left operand ("(... op pattern)" and
+// "(first op ... op pattern)"). False if the packs have no arguments here.
+struct FoldUse {
+    PackUse use;
+    u32 pattern;
+    u32 first;
+    bool left;
+};
+UC_ASSERT_PLAIN_DATA(FoldUse);
+bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out);
 // Returns what body_pack_end is to be given back.
 u32 body_pack_begin(Typer* t, const PackUse& use, u32 index);
 void body_pack_end(Typer* t, const PackUse& use, u32 before);
@@ -448,6 +460,8 @@ struct OverloadResult {
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;
+    QualType list_element;  // Chosen, by resolve_constructor for braces: not 0 if it is the constructor
+                            // that takes a std::initializer_list of this type, which the arguments fill
 };
 UC_ASSERT_PLAIN_DATA(OverloadResult);
 

@@ -2960,6 +2960,156 @@ inline int format(const Domain<>& d, int* out) { *out += 1; return 0; }
 template <class T, class... Ts> int format(const Domain<T, Ts...>& d, int* out) { *out += 10 * (int)sizeof(T); return format(d.tail(), out) + 1; }
 int run() { int n = 0; const None none; Domain<char, short> two; int a = format(none, &n); int b = format(two, &n); return a + b * 1000 + n; }
 
+==== a_member_asked_of_an_enum
+enum class Later : unsigned char;
+enum class Now : unsigned char { A, B };
+enum Old { O1 };
+struct With { static int layout(); };
+struct Without { int x; };
+struct CLayout { template <class T> auto Requires(const T&) -> decltype(T::layout()); };
+namespace P {
+template <class C, class... Ts> char (&ModelsResolve(decltype(&C::template Requires<Ts...>)*))[2];
+template <class C, class... Ts> char (&ModelsResolve(...))[1];
+}
+template <class C, class... A> constexpr bool TModels_V = sizeof(P::ModelsResolve<C, A...>(0)) == 2;
+template <class T> struct Has { static constexpr bool Value = TModels_V<CLayout, T>; };
+template <class T, bool b> struct Base { T v; int extra; };
+template <class T> struct Base<T, true> { T v; };
+template <class T> struct Elem : Base<T, Has<T>::Value> {};
+struct Holder { Elem<Later> a; Elem<Now> b; Elem<With> c; Elem<Old> d; };
+int run() {
+    return (int)sizeof(Holder) + (int)sizeof(Elem<Later>) * 100 + (int)sizeof(Elem<With>) * 1000 + (int)sizeof(Elem<Without>) * 10000 + (TModels_V<CLayout, Old> ? 400000 : 0) + (TModels_V<CLayout, Later> ? 800000 : 0);
+}
+
+==== a_function_declared_again_named_as_a_value
+struct Reg { int n; };
+Reg* make_one(int phase);
+int count(Reg* (*make)(int), int phase) { return make(phase)->n + phase; }
+inline Reg& the_one() { static Reg one; return one; }
+Reg* make_one(int phase) { Reg& one = the_one(); if (phase == 0) one.n += 40 + count(make_one, 1); return &one; }
+int run() { Reg* (*f)(int) = make_one; return f(0)->n + count(&make_one, 2) * 1000; }
+
+==== a_constant_from_a_table_of_rows
+enum Mask { M_NONE = 0, M_R = 1, M_G = 2, M_B = 4, M_A = 8, M_ALL = 15 };
+template <int A, int B = 0, int C = 0> struct State { static int get() { return A + B * 16 + C * 256; } };
+struct Policy {
+    static constexpr Mask mask_of(unsigned char attributes, unsigned char target) {
+        const Mask masks[][3] = {
+            { M_ALL, M_NONE, M_NONE },
+            { M_NONE, Mask(M_R | M_G | M_A), Mask(M_B | M_A) },
+            { M_NONE, M_NONE, Mask(M_G | M_A) },
+        };
+        Mask all = M_NONE;
+        for (int i = 0; i < 3; ++i) {
+            if (attributes & (1 << i)) {
+                all = Mask(all | masks[i][target]);
+            }
+        }
+        return all;
+    }
+    template <unsigned A> static int state() { return State<mask_of(A, 0), mask_of(A, 1), mask_of(A, 2)>::get(); }
+    static int pick(unsigned char a) { switch (a & 7) { case 1: return state<1>(); case 2: return state<2>(); case 3: return state<3>(); case 6: return state<6>(); default: return state<7>(); } }
+};
+constexpr int simple(int n) { const int t[4] = {5, 6, 7, 8}; int s = 0; for (int i = 0; i < n; ++i) s += t[i]; return s; }
+int k1() { return State<simple(3)>::get(); }
+int run() { return Policy::pick(1) + Policy::pick(2) + Policy::pick(3) + Policy::pick(6) + Policy::pick(0) + k1() * 100000; }
+
+==== closures_given_by_value
+struct Item { const void* owner; unsigned num; };
+template <class P> int index_of(const Item* items, int n, P pred) { for (int i = 0; i < n; ++i) if (pred(items[i])) return i; return -1; }
+template <class P> int count_if(const Item* items, int n, P pred) { int c = 0; for (int i = 0; i < n; ++i) c += pred(items[i]) ? 1 : 0; return c + index_of(items, n, pred) * 10; }
+template <class F> int twice(F f, int x) { return f(f(x)); }
+struct Owner {
+    int tag;
+    int find(const Item* items, int n) const { return index_of(items, n, [this](Item it) { return it.owner == this; }); }
+    int many(const Item* items, int n, unsigned least, long long bias) const { return count_if(items, n, [this, least, bias](const Item& it) { return it.owner == this && it.num + bias >= least; }); }
+};
+inline int run_inline() {
+    Owner a = {1}, b = {2};
+    Item items[4] = {{&b, 1}, {&a, 2}, {&a, 5}, {&b, 7}};
+    int k = 3;
+    auto add = [k](int x) { return x + k; };
+    return a.find(items, 4) + b.find(items, 4) * 10 + a.many(items, 4, 4, 1) * 100 + twice(add, 1) * 10000 + twice([](int x) { return x * 3; }, 2) * 100000;
+}
+int run() { return run_inline(); }
+
+==== closures_handed_on_by_value
+struct Comp { int v; };
+struct Actor {
+    Comp* comps[3]; Actor* child;
+    template <class T, bool deep, class F> void each(int cls, F f) const {
+        if (deep) { for (Comp* c : comps) { if (c) f(static_cast<T*>(c)); } if (child) child->each<T, deep>(cls, f); }
+        else { for (Comp* c : comps) { if (c) f(static_cast<T*>(c)); } }
+    }
+    template <class T, class F> void each(int cls, bool deep, F f) const { if (deep) each<T, true>(cls, f); else each<T, false>(cls, f); }
+    template <class F> void all(bool deep, F f) const { each<Comp>(0, deep, f); }
+};
+inline int sum_all(const Actor& a, bool deep) { int total = 0; int* at = &total; a.all(deep, [at](Comp* c) { *at += c->v; }); return total; }
+inline int count_all(const Actor& a) { int n = 0; a.all(true, [&n, &a](const Comp* c) { n += c != nullptr && &a != nullptr; }); return n; }
+int run() { Comp c1 = {1}, c2 = {20}, c3 = {300}; Actor leaf = {{&c3, nullptr, &c1}, nullptr}; Actor root = {{&c1, &c2, nullptr}, &leaf}; return sum_all(root, true) + sum_all(root, false) * 1000 + count_all(root) * 100000; }
+
+==== a_range_for_variable_from_an_object
+struct Comp { int v; };
+template <class T> struct Ptr { T* p; operator T*() const { return p; } T* operator->() const { return p; } };
+struct Set {
+    Ptr<Comp> items[3]; int n;
+    struct It { const Ptr<Comp>* at; const Ptr<Comp>& operator*() const { return *at; } It& operator++() { ++at; return *this; } bool operator!=(const It& o) const { return at != o.at; } };
+    It begin() const { return It{items}; } It end() const { return It{items + n}; }
+};
+struct ByValue { Ptr<Comp> items[2];
+    struct It { const Ptr<Comp>* at; Ptr<Comp> operator*() const { return *at; } It& operator++() { ++at; return *this; } bool operator!=(const It& o) const { return at != o.at; } };
+    It begin() const { return It{items}; } It end() const { return It{items + 2}; } };
+int sum(const Set& s) { int t = 0; for (Comp* c : s) { if (c) t += c->v; } for (const Comp* c : s.items) t += c ? 1000 : 0; return t; }
+int sum2(const ByValue& s) { int t = 0; for (Comp* c : s) t += c->v; return t; }
+int run() { Comp a = {3}, b = {40}; Set s = {{{&a}, {nullptr}, {&b}}, 3}; ByValue v = {{{&b}, {&b}}}; return sum(s) + sum2(v) * 10000; }
+
+==== an_object_made_from_a_temporary_of_its_class
+template <class T> struct Uniq { T* p; T* Get() const { return p; } };
+template <class T> class Ser {
+public:
+    Ser() : Ptr(nullptr) {}
+    template <class R> explicit Ser(const Uniq<R>& u) : Ptr(u.Get()) {}
+    explicit Ser(Uniq<T>&& u) = delete;
+    const T* Get() const { return Ptr; }
+    operator bool() const { return Ptr != nullptr; }
+    template <class R> operator Ser<R>() const { const R* r = Ptr; Ser<R> ret; ret.Set(r); return ret; }
+    void Set(const T* p) { Ptr = p; }
+private:
+    const T* Ptr;
+};
+struct Base { int b; }; struct Derived : Base { int d; };
+template <class T> struct Handle {
+    Ser<T> parts; int index;
+    Handle() : parts(Ser<T>()), index(0) {}
+    template <class P> Handle(Ser<P> in, int i) : parts(in), index(i) {}
+};
+struct Two { int a, b; Two(int x, int y) : a(x), b(y) {} };
+struct Holds { Two t; Holds(int k) : t(Two(k, k + 1)) {} };
+int run() { Two w(Two(7, 8)); Holds hd(1); if (w.a + w.b + hd.t.a + hd.t.b != 18) return -5; Handle<Base> h; Derived d; d.b = 4; d.d = 5; Ser<Derived> sd; sd.Set(&d); Handle<Base> g(sd, 3); return (h.parts ? 100 : 7) + g.parts.Get()->b * 10 + g.index * 1000; }
+
+==== which_overload_takes_a_pointer_asked_by_sizeof
+template <bool B> struct K { static int v() { return B ? 1 : 2; } };
+template <class E, class A = int> struct Arr { E* d; };
+struct Plain { int x; };
+struct Der : Arr<short> {};
+namespace P {
+template <class E, class A> static char (&Resolve(const volatile Arr<E, A>*))[2];
+static char (&Resolve(...))[1];
+template <class T> constexpr bool IsArr_V = sizeof(Resolve((T*)nullptr)) == 2;
+}
+template <class T> struct W { static constexpr bool Value = P::IsArr_V<T>; };
+template <class T> struct W1 { static constexpr bool Value = sizeof(P::Resolve((T*)nullptr)) == 2; };
+int k0() { return K<W<Plain>::Value>::v(); }
+int k1() { return K<W<Arr<int>>::Value>::v(); }
+int k2() { return K<W<Der>::Value>::v(); }
+int k3() { return K<W1<Plain>::Value>::v(); }
+int k4() { return K<W1<Arr<int>>::Value>::v(); }
+int k5() { return K<sizeof(P::Resolve((Plain*)nullptr)) == 2>::v(); }
+int k6() { return K<sizeof(P::Resolve((Arr<int>*)nullptr)) == 2>::v(); }
+int k7() { return (int)sizeof(P::Resolve((Arr<int>*)nullptr)); }
+int k8() { return (int)sizeof(P::Resolve((Plain*)nullptr)); }
+int run() { return k0() + k1() * 3 + k2() * 9 + k3() * 27 + k4() * 81 + k5() * 243 + k6() * 729 + k7() * 2187 + k8() * 6561; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

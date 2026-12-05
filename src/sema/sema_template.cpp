@@ -1007,11 +1007,16 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         if (deduce_type(d, pattern, type_pointer(s, pointee) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
     }
-    if (ppt.kind == TypeKind::Record && fpt.kind == TypeKind::Record) {
+    // (Through a pointer too: "const TArray<T, A>*" from a pointer to a class derived from a TArray.)
+    bool pointers = ppt.kind == TypeKind::Pointer && fpt.kind == TypeKind::Pointer;
+    const Type pct = pointers ? type_of(s, canonical(s, ppt.a)) : ppt;
+    const Type fct = pointers ? type_of(s, canonical(s, fpt.a)) : fpt;
+    if (pct.kind == TypeKind::Record && fct.kind == TypeKind::Record) {
         // A base of the argument's class that is a specialization of the parameter's template.
+        u32 quals = pointers ? (qt_quals(canonical(s, fpt.a)) | qt_quals(canonical(s, ppt.a))) : qt_quals(from);
         Entity stack[64] = {};
         u32 count = 0;
-        stack[count++] = Entity{fpt.a, fpt.d};
+        stack[count++] = Entity{fct.a, fct.d};
         for (u32 next = 0; next < count; ++next) {
             u32 def = 0;
             u32 env = 0;
@@ -1021,8 +1026,9 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
             u32 base_count = 0;
             if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
             for (u32 i = 0; i < base_count; ++i) {
-                if (bases[i].decl == ppt.a) {
-                    if (deduce_type(d, pattern, type_record(s, bases[i].decl, bases[i].inst) | qt_quals(from), 0)) return true;
+                if (bases[i].decl == pct.a) {
+                    QualType base = type_record(s, bases[i].decl, bases[i].inst) | quals;
+                    if (deduce_type(d, pattern, pointers ? type_pointer(s, base) | qt_quals(from) : base, 0)) return true;
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
                 }
                 if (count < 64) stack[count++] = Entity{bases[i].decl, bases[i].inst};

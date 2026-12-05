@@ -1442,14 +1442,17 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
             }
             case DeclKind::Function: {
                 // Only if it is the one function of that name: an overload set has no type.
-                u32 others = 0;
-                for (u32 x = d.prev_named, n = 0; x != 0 && n < 64; x = p->decls.data[x].prev_named, ++n) {
-                    DeclKind k = p->decls.data[x].kind;
-                    if ((k == DeclKind::Function || k == DeclKind::FunctionTemplate) && p->decls.data[x].scope == d.scope) ++others;
-                }
-                if (others != 0) return unknown();
+                // (Declared again with the same type, it is the same function.)
                 QualType type = expr_decl_type(s, decl, inst);
                 if (type == 0 || is_unresolved(s, type)) return unknown();
+                const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+                for (u32 x = latest != nullptr ? *latest : 0, n = 0; x != 0; x = p->decls.data[x].prev_named, ++n) {
+                    DeclKind k = p->decls.data[x].kind;
+                    if (x == decl || p->decls.data[x].scope != d.scope || (k != DeclKind::Function && k != DeclKind::FunctionTemplate)) continue;
+                    if (n >= 64 || k == DeclKind::FunctionTemplate) return unknown();
+                    QualType other = expr_decl_type(s, x, inst);
+                    if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) return unknown();
+                }
                 return lvalue(canonical(s, type));
             }
             case DeclKind::TemplateValueParam: {
@@ -1516,7 +1519,20 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                 if (type == 0 || is_unresolved(s, type)) return false;
                 const Type c = canonical_type(s, type);
                 if (c.kind == TypeKind::Enum) {
-                    if (n.ref == 0) return false;
+                    if (n.ref == 0) {
+                        // "T::x" where T is an enum here: one of its enumerators, or nothing
+                        // at all ("T::StaticGetTypeLayout()" asked of an enum).
+                        u32 definition = tag_definition(s, c.a);
+                        for (u32 child = definition != 0 ? s->p->decls.data[definition].first_child : 0; child != 0; child = s->p->decls.data[child].next) {
+                            const Decl& ed = s->p->decls.data[child];
+                            if (ed.kind != DeclKind::Enumerator || ed.name != name.ident) continue;
+                            *decl = child;
+                            *inst = c.d;
+                            return true;
+                        }
+                        if (c.d == 0) t->invalid = true;
+                        return false;
+                    }
                     const Decl& e = s->p->decls.data[n.ref];
                     if (e.kind != DeclKind::Enumerator || e.parent == 0 || tag_key(s, e.parent) != tag_key(s, c.a)) return false;
                     *decl = n.ref;
@@ -3653,6 +3669,40 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
     }
     --s->unevaluated;
     return out;
+}
+
+QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid) {
+    const Parser* p = s->p;
+    *invalid = false;
+    if (node == 0 || env.of == 0 || s->unevaluated > 8) return 0;
+    u32 fn = env.of;
+    while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
+    Typer t = {};
+    if (fn == 0) {
+        // In no function: a variable template's or a static member's initializer, in an instance.
+        if (env.inst == 0) return 0;
+        t.s = s;
+        t.env = env;
+        t.function = env.of;
+        t.body_inst = env.inst;
+        t.judging = true;
+    } else {
+        // (In the function's own declaration the typer cannot begin: it reads the function's type.)
+        const DeclSyntax* sx = syntax_or_null(s, fn);
+        u32 tok = p->nodes.data[node].tok;
+        if (sx == nullptr || (tok >= sx->spec_first && tok < sx->decl_end)) return 0;
+        if (env.inst != 0) {
+            typer_begin_inst(s, &t, fn, env.inst);
+        } else {
+            typer_begin(s, &t, fn);
+        }
+    }
+    ++s->unevaluated;
+    Expr e = type_expr(&t, node, 0);
+    --s->unevaluated;
+    if (t.invalid) *invalid = true;
+    if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+    return e.type;
 }
 
 QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {

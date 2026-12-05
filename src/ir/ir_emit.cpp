@@ -1080,6 +1080,25 @@ Passing param_passing(Sema* s, QualType type) {
     return pass;
 }
 
+// The same, for a module's function: a lambda's closure given by value is passed as an object
+// of plain bytes its size is, which the module knows once the lambda has been come to.
+Passing param_passing(const Module* m, Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Closure) return param_passing(s, type);
+    const Type c = canonical_type(s, type);
+    Passing pass = {};
+    for (u32 i = 0; i < m->lambdas.count; ++i) {
+        const LambdaInfo& info = m->lambdas.data[i];
+        if (info.node != c.a || info.inst != c.d) continue;
+        pass.size = info.size;
+        pass.align = info.align;
+        bool small = info.size == 1 || info.size == 2 || info.size == 4 || info.size == 8;
+        pass.how = small ? kPassCoerced : kPassAddress;
+        if (small) pass.scalar = Scalar{kInt, static_cast<u8>(info.size * 8), false};
+        break;
+    }
+    return pass;
+}
+
 // `with_this`: the function is a member function that is not static, whose object results
 // always go through the caller's pointer.
 Passing result_passing(Sema* s, QualType type, bool with_this) {
@@ -3197,7 +3216,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if (ft.c == 0 || scalar_of(s, s->type_lists.data[ft.b]).kind != kInt || scalar_of(s, s->type_lists.data[ft.b]).bits != 64) {
             return fail(e, "an operator new whose first parameter is not a size");
         }
-        passed[0] = param_passing(s, s->type_lists.data[ft.b]);
+        passed[0] = param_passing(e->m, s, s->type_lists.data[ft.b]);
         args[0].text = leading;
         args[0].scalar = Scalar{kInt, 64, false};
         argc = 1;
@@ -3232,7 +3251,14 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         u32 pack_before = is_element ? body_pack_begin(&e->typer, uses[all_use[at] - 1], all_element[at] - 1) : 0;
         if (argc < ft.c) {
             QualType param = s->type_lists.data[ft.b + argc];
-            Passing pass = param_passing(s, param);
+            Passing pass = param_passing(e->m, s, param);
+            if (pass.how == kPassBad && !is_unresolved(s, param) && canonical_type(s, param).kind == TypeKind::Closure) {
+                // The closure of a lambda written in this very call, not come to yet.
+                u32 closure_bytes = 0;
+                u32 closure_align = 1;
+                if (!closure_size(e, param, &closure_bytes, &closure_align)) return Val{};
+                pass = param_passing(e->m, s, param);
+            }
             passed[argc] = pass;
             if (pass.how == kPassBad) return fail(e, "an argument of this type");
             // (A reference to a function is the function's address, which its name's value is.)
@@ -3280,7 +3306,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             } else {
                 // An object: a copy of it, which is the callee's own.
                 Str copy = temp_slot(e, pass.size, pass.align);
-                if (given != nullptr) {
+                if (canonical_type(s, param).kind == TypeKind::Closure) {
+                    // A closure: its bytes.
+                    Val from = given != nullptr ? given[at] : expr(e, arg);
+                    if (e->why != nullptr) return Val{};
+                    if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
+                    ensure_block(e);
+                    e->m->uses_memcpy = true;
+                    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(copy), pass.align, S(from.text),
+                         pass.size);
+                } else if (given != nullptr) {
                     if (!given[at].is_lvalue || canonical(s, given[at].type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument of another class");
                     copy_object(e, copy, given[at].text, param & ~kQualMask, false, 0);
                 } else {
@@ -3317,7 +3352,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
         args[argc].text = str_lit("0");
         args[argc].scalar = Scalar{kInt, 32, true};
-        passed[argc] = param_passing(s, s->type_lists.data[ft.b + argc]);
+        passed[argc] = param_passing(e->m, s, s->type_lists.data[ft.b + argc]);
         ++argc;
     }
     if (argc < ft.c) return fail(e, "a call that leaves arguments to their defaults");
@@ -4744,6 +4779,18 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         init = operand;
         direct = true;
     }
+    if (init != 0) {
+        // "m(T(a, b))" and "T x(T(a, b))" where T is the class: the object is the one
+        // "T(a, b)" makes, as after "=".
+        const Node& n = p->nodes.data[init];
+        if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) && n.first != 0 && n.first == n.last && p->nodes.data[n.first].kind == NodeKind::Construct) {
+            Expr made = body_expr(&e->typer, n.first);
+            if (made.type != 0 && made.category == kPrvalue && canonical(s, made.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+                init = n.first;
+                direct = false;
+            }
+        }
+    }
     OverloadResult r = body_constructor(&e->typer, type, init, direct);
     if (r.kind == Overload::Unknown && init != 0 && !(plain_layout(s, type)->flags & kLayoutUserCtorDtor)) {
         // A list with lists inside it, which semantic analysis does not decide: for a class
@@ -5896,7 +5943,10 @@ void range_for_statement(Emit* e, u32 node) {
             copy_object(e, slot, from, held & ~kQualMask, false, 0);
             push_clean(e, slot, held & ~kQualMask);
         } else {
-            Val value = convert(e, element.is_lvalue ? load(e, element) : element, held & ~kQualMask, false);
+            // (An object where the variable is a number or a pointer: what its conversion
+            // function gives, "for (UObject* o : ArrayOfObjectPtrs)".)
+            bool object = element.is_lvalue && element.scalar.kind == kNone && canonical_type(s, element.type).kind == TypeKind::Record;
+            Val value = convert(e, object ? through_conversion(e, element, false) : element.is_lvalue ? load(e, element) : element, held & ~kQualMask, false);
             store(e, value, slot);
         }
         flush_temps(e);
@@ -7124,7 +7174,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         u32 count = 0;
         for (u32 param = ln.ref; param != 0 && count < ln.op && count < ft.c && e->why == nullptr; param = p->decls.data[param].next) {
             params[count] = param;
-            passed[count] = param_passing(s, s->type_lists.data[ft.b + count]);
+            passed[count] = param_passing(e->m, s, s->type_lists.data[ft.b + count]);
             put(e->out, str_lit(", "));
             if (passed[count].how == kPassBad) {
                 fail(e, "a parameter of this type");
@@ -7235,6 +7285,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u64 start = arena_pos(m->out);
+    u32 lambdas_before = m->lambdas.count;
     // (The operands' names stay on `scratch` until the module is done: the module's own list
     // of what is used grows there too, while functions are generated.)
     Emit emit = {};
@@ -7339,7 +7390,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
             if (!first_param) put(e->out, str_lit(", "));
             first_param = false;
-            passed[i] = param_passing(s, s->type_lists.data[ft.b + i]);
+            passed[i] = param_passing(e->m, s, s->type_lists.data[ft.b + i]);
             if (passed[i].how == kPassBad) {
                 fail(e, "a parameter of this type");
             } else if (passed[i].how == kPassScalar) {
@@ -7470,6 +7521,9 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     if (!ok) {
         *why = e->why;
         arena_reset_to(m->out, start);
+        // Its lambdas' functions went with it: a closure of one that reached another function
+        // is not called there.
+        for (u32 i = lambdas_before; i < m->lambdas.count; ++i) m->lambdas.data[i].emitted = false;
     }
     return ok;
 }
@@ -7619,7 +7673,7 @@ void declare_function(Module* m, const Used& used) {
         result.scalar = Scalar{kPointer, 64, false};
     }
     bool callable = result.how != kPassBad;
-    for (u32 i = 0; callable && i < ft.c; ++i) callable = param_passing(s, s->type_lists.data[ft.b + i]).how != kPassBad;
+    for (u32 i = 0; callable && i < ft.c; ++i) callable = param_passing(m, s, s->type_lists.data[ft.b + i]).how != kPassBad;
     if (!callable) {
         // Nothing here calls it, but a table may hold its address: any type does for that.
         if (used.by_address) putf(m->out, "declare dso_local void @\"%.*s\"()\n\n", S(used.name));
@@ -7649,7 +7703,7 @@ void declare_function(Module* m, const Used& used) {
     for (u32 i = 0; i < ft.c; ++i) {
         if (!first) put(m->out, str_lit(", "));
         first = false;
-        Passing pass = param_passing(s, s->type_lists.data[ft.b + i]);
+        Passing pass = param_passing(m, s, s->type_lists.data[ft.b + i]);
         if (pass.how == kPassScalar) {
             put_signature_type(&emit, s->type_lists.data[ft.b + i], false);
         } else {

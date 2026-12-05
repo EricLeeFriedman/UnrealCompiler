@@ -2676,6 +2676,30 @@ inline unsigned hash(int v) { return (unsigned)v + 1; }
 int run() { V4<float> v = {1, 2, 3, 4}; Pl<double> p = {1, 2, 3, 4}; float f = 5; Pt<int> q = {6, 7}; int a[3] = {1, 2, 3};
     return (int)load(&v) + (int)load(&p) * 10 + (int)load(&f) * 100 + (int)hash(q) * 10000 + (int)hash(a) * 1000000 + (int)hash(4); }
 
+==== conversions_in_conditions_and_names_found_in_blocks
+namespace A { namespace B { struct Ref { unsigned v; }; inline Ref find(const void* p) { Ref r = {p ? 7u : 0u}; return r; } inline int twice(int a) { return a * 2; } } }
+namespace C { inline int only(long long a) { return (int)a + 1; } }
+int r1(const void* p) { using namespace A::B; Ref r = find(p); return (int)r.v + twice(4); }
+int r3(int a) { { using namespace C; a = only(a); } return a; }
+struct Obj { int v; };
+struct Der : Obj { int w; };
+struct Handle { const void* p; bool eq(Handle o) const { return p == o.p; } };
+template <class L, class R> requires requires(const L& l, const R& r) { l.eq(r); } constexpr bool operator==(const L& l, const R& r) { return l.eq(r); }
+namespace Other { template <class T> struct Opt { T v; friend bool operator==(const Opt& a, const Opt& b) { return a.v == b.v; } };
+    struct Any { template <class T> Any(const T&) {} friend bool operator==(const Any&, const Any&) { return false; } }; }
+namespace N { using ::operator==; struct In { Handle h; bool same(const In& o) const { return h == o.h; } }; }
+template <class T> struct Ptr { T* p;
+    explicit operator bool() const { return p != nullptr; }
+    operator T*() const { return p; }
+    template <class U> explicit operator U*() const { return (U*)p; }
+    explicit operator T*&() { return p; }
+};
+int cond(const Ptr<Obj>& a, bool b) { if (a) return 1; return (b && a) ? 2 : 3; }
+Obj* raw(const Ptr<Obj>& a) { return a; }
+int run() { int x = 0; Obj o = {5}; Ptr<Obj> p = {&o}; Ptr<Obj> q = {nullptr}; N::In i = {{&x}}; N::In j = {{&x}}; N::In k = {{nullptr}};
+    Der d; d.v = 1; Obj* po = &o; const Der* pd = &d; bool pick = x == 0; const Obj* common = pick ? po : pd;
+    return r1(&x) + r3(1) * 100 + cond(p, true) * 1000 + cond(q, true) * 10000 + raw(p)->v * 100000 + (i.same(j) ? 1000000 : 0) + (i.same(k) ? 2000000 : 0) + common->v * 10000000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

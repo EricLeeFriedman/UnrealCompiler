@@ -2861,6 +2861,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
 }
 
+Expr conditional_of(Sema* s, const Expr& a, const Expr& b);
+
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 yes = s->p->nodes.data[n.first].next;
@@ -2871,6 +2873,11 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     if (throw_yes || throw_no) return unknown();
     Expr a = type_expr(t, yes, depth + 1);
     Expr b = type_expr(t, no, depth + 1);
+    return conditional_of(s, a, b);
+}
+
+// "c ? a : b" for an `a` and a `b` of these types and categories.
+Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
     if (a.type == 0 || b.type == 0) return unknown();
     QualType ta = canonical(s, a.type);
     QualType tb = canonical(s, b.type);
@@ -2918,7 +2925,26 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     bool null_b = b.is_null || (pb.kind == TypeKind::Builtin && pb.builtin == Builtin::NullPtr);
     if (pa.kind == TypeKind::Pointer && null_b) return prvalue(da);
     if (pb.kind == TypeKind::Pointer && null_a) return prvalue(db);
-    return unknown();  // pointers to different types: the composite pointer type
+    if (pa.kind == TypeKind::Pointer && pb.kind == TypeKind::Pointer) {
+        // Pointers to different types: to the one type both point to with the qualifiers of
+        // both, to void if one points to void, or to the base if one's class is the other's base.
+        QualType to_a = canonical(s, pa.a);
+        QualType to_b = canonical(s, pb.a);
+        u32 quals = qt_quals(to_a) | qt_quals(to_b);
+        const Type ca2 = type_of(s, to_a);
+        const Type cb2 = type_of(s, to_b);
+        if ((to_a & ~kQualMask) == (to_b & ~kQualMask)) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
+        if (ca2.kind == TypeKind::Builtin && ca2.builtin == Builtin::Void) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
+        if (cb2.kind == TypeKind::Builtin && cb2.builtin == Builtin::Void) return prvalue(type_pointer(s, (to_b & ~kQualMask) | quals));
+        if (ca2.kind == TypeKind::Record && cb2.kind == TypeKind::Record) {
+            bool derived = false;
+            Why why = Why::None;
+            if (is_base_of(s, Entity{ca2.a, ca2.d}, Entity{cb2.a, cb2.d}, &derived, &why, 0) && derived) return prvalue(type_pointer(s, (to_a & ~kQualMask) | quals));
+            derived = false;
+            if (is_base_of(s, Entity{cb2.a, cb2.d}, Entity{ca2.a, ca2.d}, &derived, &why, 0) && derived) return prvalue(type_pointer(s, (to_b & ~kQualMask) | quals));
+        }
+    }
+    return unknown();
 }
 
 // A type named in the tree.
@@ -4655,6 +4681,24 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name) { return capture_mode(s, la
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst) { return variable_instance(t, t->s->p->nodes.data[node], pattern, inst); }
 
 QualType body_closure_result(Typer* t, u32 lambda) { return closure_result(t, lambda, 0); }
+
+QualType common_type_of(Sema* s, QualType a, QualType b) {
+    if (a == 0 || b == 0 || is_unresolved(s, a) || is_unresolved(s, b)) return 0;
+    Expr values[2] = {expr_of_declared(s, a, false), expr_of_declared(s, b, false)};
+    for (Expr& value : values) {
+        if (value.type == 0) return 0;
+        // Decayed: a value of the type, an array or a function as a pointer.
+        const Type c = canonical_type(s, value.type);
+        QualType plain = canonical(s, value.type) & ~kQualMask;
+        if (c.kind == TypeKind::Array) plain = type_pointer(s, c.a);
+        if (c.kind == TypeKind::Function) plain = type_pointer(s, plain);
+        value = prvalue(plain);
+    }
+    Expr common = conditional_of(s, values[0], values[1]);
+    if (common.type == 0) return 0;
+    const Type c = canonical_type(s, common.type);
+    return c.kind == TypeKind::Record ? canonical(s, common.type) & ~kQualMask : canonical(s, common.type) & ~kQualMask;
+}
 
 int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, QualType* result) {
     if (callable == 0 || is_unresolved(s, callable) || argc > kMaxCallArgs) return -1;

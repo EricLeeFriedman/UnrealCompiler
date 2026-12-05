@@ -761,7 +761,21 @@ bool eval_fold(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 packs[8] = {};
     u32 found = 0;
     u32 count = 0;
-    if (!find_packs(s, n.tok, close, e->env, packs, 8, &found, &count)) return fail(e, Why::Dependent);
+    if (!find_packs(s, n.tok, close, e->env, packs, 8, &found, &count)) {
+        // Packs that are all known and are not of one length: the expansion cannot be written.
+        u32 length = 0;
+        bool known = found != 0 && found <= 8;
+        bool differ = false;
+        for (u32 i = 0; i < found && known; ++i) {
+            TArg arg = {};
+            known = find_binding(s, e->env.inst, packs[i], &arg) && arg.kind == ArgKind::Pack;
+            for (u32 k = 0; known && k < pack_count(arg); ++k) known = s->targs.data[pack_first(arg) + k].kind != ArgKind::Expansion;
+            if (!known) break;
+            if (i != 0 && pack_count(arg) != length) differ = true;
+            length = pack_count(arg);
+        }
+        return fail(e, known && differ ? Why::Substitution : Why::Dependent);
+    }
     if (count == 0) {
         if (op == Tok::AmpAmp) {
             *out = bool_value(s, true);
@@ -1163,10 +1177,25 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     const Parser* p = s->p;
     if (n.first == 0 || e->calls >= 32) return fail(e, Why::Call);
     const Node callee = p->nodes.data[n.first];
-    if (callee.kind != NodeKind::Name) return fail(e, Why::Call);
+    if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) return fail(e, Why::Call);
     u32 found = 0;
     u32 inst = 0;
-    {
+    if (callee.kind == NodeKind::Member) {
+        // "object.f(args)" where the object is a variable of a class: the class's function of
+        // that name. The object itself is not read; a function that reads its members is one
+        // whose body is not evaluated.
+        const PpToken& name = tok_at(s, callee.tok);
+        const Node object = callee.first != 0 ? p->nodes.data[callee.first] : Node{};
+        if (object.kind != NodeKind::Name || callee.op == static_cast<u16>(Tok::Arrow) || name.kind != Tok::Identifier || name.reserved != 0 ||
+            (callee.tok > 0 && tok_is(s, callee.tok - 1, Tok::ColonColon))) {
+            return fail(e, Why::Call);
+        }
+        QualType object_type = expression_type(e, callee.first, depth + 1);
+        Type oc = object_type != 0 && !is_unresolved(s, object_type) ? canonical_type(s, object_type) : Type{};
+        if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
+        Why why = Why::None;
+        if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &inst, &why, 0) != Found::Yes) return fail(e, Why::Call);
+    } else {
         Why saved = e->why;
         if (!resolve_name(e, callee, &found, &inst)) {
             // Which function is meant is not known: that is a call this stage cannot make.
@@ -1759,6 +1788,15 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
 int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[param];
+    if (argument.kind == ArgKind::Pack) {
+        // "template <C... T>": each of the pack's types.
+        int all = 1;
+        for (u32 i = 0; i < pack_count(argument) && all != 0; ++i) {
+            int one = param_constraint_holds(s, param, s->targs.data[pack_first(argument) + i], env);
+            if (one != 1) all = one;
+        }
+        return all;
+    }
     if (argument.kind != ArgKind::Type) return -1;
     // "template <C T>" and "template <C<A> T>": the concept's name is what stands before the
     // parameter's name, or before the arguments written for it.

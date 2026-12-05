@@ -2393,6 +2393,99 @@ template <class T> int k3() { if constexpr (MakesS<T, T>::value) return 1; retur
 template <class T> int k4() { if constexpr (Makes<T>) return 1; return 2; }
 int run() { return k1<M*>() + k2<M*>() * 10 + k3<M*>() * 100 + k4<int>() * 1000; }
 
+==== class_arguments_from_a_constructor
+struct Mutex { int locks; void lock() { ++locks; } void unlock() { locks += 10; } };
+namespace U {
+template <class M> class Guard { public: explicit Guard(M& m) : mutex(m) { mutex.lock(); } ~Guard() { mutex.unlock(); } private: M& mutex; };
+template <class A, class B> struct Pair { A a; B b; Pair(const A& x, const B& y) : a(x), b(y) {} };
+template <class T> struct Box { T v; Box(T x) : v(x) {} Box(const Box& o) : v(o.v) {} };
+}
+int run() { Mutex m = {0}; { U::Guard g(m); m.locks += 100; } U::Pair p(3, 4.5); U::Box b(7); U::Box c = b; U::Box d{9ll};
+    return m.locks + p.a * 1000 + (int)(p.b * 2) * 10000 + b.v * 100000 + c.v * 1000000 + (int)d.v * 10000000 + (int)sizeof(d.v); }
+
+==== member_templates_ordered_in_an_instance
+template <class T> concept Small = sizeof(T) <= 2;
+template <class T> concept Viewable = requires(const T& t) { t.data(); };
+struct Text { const char* p; const char* data() const { return p; } };
+template <class C> struct View {
+    const C* at;
+    template <Small O> int eq(View<O> o, int mode) const { return 1 + mode + (int)sizeof(O); }
+    template <Viewable R> int eq(const R& r, int mode) const { return 100 + mode + (r.data() != nullptr); }
+    template <Small O> int eq(const O* s, int mode) const { return 1000 + mode + *s; }
+    template <class A> int pick(A a) const { return 1; }
+    template <class A> int pick(A* a) const { return 2; }
+    template <class A> int pick(const A* a) const { return 3; }
+};
+int holds() { return (Viewable<Text> ? 1 : 0) + (Viewable<char[2]> ? 2 : 0) + (Small<short> ? 4 : 0) + (Small<int> ? 8 : 0); }
+int run() { View<char> a = {"a"}; View<short> b = {nullptr}; Text t = {"t"}; int n = 5; const int k = 6;
+    return holds() * 100000000 + a.eq(b, 10) + a.eq(t, 20) * 3 + a.eq("A", 30) * 5 + a.pick(n) * 100000 + a.pick(&n) * 1000000 + a.pick(&k) * 10000000; }
+
+==== base_functions_hidden_beside_a_using
+struct G {
+    static int cmp(const char* a, const char* b, unsigned long long n) { return 1; }
+    static int cmp(const wchar_t* a, const char* b, unsigned long long n) { return 2; }
+    static int cmp(const wchar_t* a, const wchar_t* b, unsigned long long n) { return 3; }
+    int get(int a) const { return 4; }
+    int get(long long a) const { return 5; }
+};
+struct M : G {
+    using G::cmp;
+    using G::get;
+    static int cmp(const wchar_t* a, const wchar_t* b, unsigned long long n) { return 30; }
+    static int cmp(const char* a, const char* b, unsigned long long n) { return 10; }
+    int get(int a) const { return 100; }
+};
+int run() { M m; return M::cmp(L"a", L"b", 1) + M::cmp("a", "b", 1) * 100 + M::cmp(L"a", "b", 1) * 10000 + m.get(1) * 100000 + m.get(1ll) * 100000000; }
+
+==== conversion_function_templates
+template <class A, class B> struct Pair { A a; B b; Pair(A x, B y) : a(x), b(y) {} };
+template <class A, class B> using P2 = Pair<A, B>;
+template <class KI, class VI> struct Init {
+    KI k; VI v;
+    Init(KI a, VI b) : k(a), v(b) {}
+    template <class K, class V> operator P2<K, V>() const { return P2<K, V>(static_cast<K>(k), static_cast<V>(v)); }
+};
+struct Elem { Pair<long long, int> value; int next; template <class... I> explicit Elem(I&&... i) : value(static_cast<I&&>(i)...), next(7) {} };
+int r1() { const int a = 3; const short b = 4; Pair<long long, int> p(Init<const int&, const short&>(a, b)); return (int)p.a * 10 + p.b; }
+int r2() { const int a = 3; const short b = 4; Pair<long long, int> p = Init<const int&, const short&>(a, b); return (int)p.a * 10 + p.b; }
+int r3() { const int a = 5; const short b = 6; Elem e(Init<const int&, const short&>(a, b)); return (int)e.value.a * 10 + e.value.b + e.next * 100; }
+int run() { return r1() + r2() * 100 + r3() * 10000; }
+
+==== an_initializer_for_each_base_of_a_pack
+template <class T, int I> struct Elem { T v; template <class A> explicit Elem(int tag, A&& a) : v(static_cast<A&&>(a) + tag * I) {} };
+template <int... I> struct Seq {};
+template <class S, class... T> struct Base;
+template <int... I, class... T> struct Base<Seq<I...>, T...> : Elem<T, I>... {
+    template <class... A> explicit Base(int tag, A&&... a) : Elem<T, I>(tag, static_cast<A&&>(a))... {}
+};
+struct Three : Base<Seq<0, 1, 2>, int, long long, short> { Three(int a, long long b, short c) : Base<Seq<0, 1, 2>, int, long long, short>(100, a, b, c) {} };
+int run() { Three t(1, 2ll, (short)3); const Elem<int, 0>& a = t; const Elem<long long, 1>& b = t; const Elem<short, 2>& c = t; return a.v + (int)b.v * 3 + c.v * 7; }
+
+==== members_of_an_unnamed_struct_named_like_something_else
+enum Axis { X, Y, Z };
+template <class T, int d> class V { public: T m[d]; };
+template <class T> class V<T, 3> { public:
+    V(T a) : X(a), Y(a), Z(a) {}
+    V(T a, T b, T c) : X(a), Y(b), Z(c) {}
+    union { struct { T X; T Y; T Z; }; T XYZ[3]; };
+};
+int run() { V<float, 3> v(1.0f, 2.0f, 3.0f); V<double, 3> w(2.0); return (int)(v.XYZ[0] + v.XYZ[1] * 10 + v.XYZ[2] * 100) + (int)(w.X + w.Y + w.Z) * 1000 + Z * 10000; }
+
+==== constant_member_calls_on_an_object
+namespace EL { enum Type : unsigned char { No, Fatal, Error, Warning, Log, Verbose, All = 7, Mask = 0xf }; }
+struct CatBase { int n; };
+template <EL::Type D, EL::Type C> struct Cat : CatBase {
+    static constexpr EL::Type CompileTimeVerbosity = C;
+    constexpr EL::Type GetCompileTimeVerbosity() const { return CompileTimeVerbosity; }
+};
+static struct CatProbe : Cat<EL::Log, EL::All> { } Probe;
+struct CatLow : Cat<EL::Log, EL::Error> { };
+extern CatLow Low;
+int r1() { if constexpr ((EL::Warning & EL::Mask) <= Probe.GetCompileTimeVerbosity()) { return 1; } return 2; }
+int r2() { if constexpr ((EL::Warning & EL::Mask) <= Low.GetCompileTimeVerbosity()) { return 1; } return 2; }
+int r3() { if constexpr ((EL::Warning & EL::Mask) == EL::Fatal) { return 1; } else if constexpr ((EL::Warning & EL::Mask) <= EL::All) { return 3; } return 2; }
+int run() { return r1() + r2() * 10 + r3() * 100; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

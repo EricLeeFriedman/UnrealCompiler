@@ -1543,6 +1543,43 @@ constructor's arguments is an argument for each element, and where one value is 
 ("m(args...)" for a number) it is the one element. In "A && B", B that is false decides it
 where A is only not worked out, as it does where A is being worked out.
 
+"TGuard guard(mutex);": a variable declared with a class template's name and no arguments has
+them deduced from its initializer (`deduce_class_arguments`). Each constructor of the
+template that is not itself a template is tried, its parameter types against the arguments;
+the class is the one the constructors that fit agree on. An argument that is already the
+template's specialization is a copy of it. Deduction guides and constructor templates are not
+followed.
+
+Member function templates of a class template's instance are ordered like any others where
+two of one class are both viable: `TStringView::Equals` is three templates told apart by
+their concepts and by which is the more specialized. A function a using-declaration brings
+from a base is hidden by one the class declares with the same parameters
+(`FMicrosoftPlatformString::Strncmp` beside `using FGenericPlatformString::Strncmp`).
+
+A conversion function template, "template <class K, class V> operator TPair<K, V>() const",
+converts to the class wanted if its arguments are deduced from that (`deduce_conversion`);
+the generator calls that instance. `TPairInitializer` is made into a `TPair` this way by
+every `TMap::Add`.
+
+A constraint on a pack: "template <C... T>" is the concept asked of each element; a fold over
+packs that are all known and are not of one length is a substitution failure, not something
+undecided. A class template's specialization is not deduced from an object of a class that
+neither is one of that template nor has one among its bases, and what a pointer points to is
+not deduced from an object or a number (a null pointer is any pointer).
+
+"Base<Ts, Is>(args)...": a constructor's initializer that is one for each element of the
+packs it names goes to the bases of that name in their order, each typed and generated with
+the packs standing for that element (`body_initializer_packs`). `TTuple`'s elements are such
+bases. A reference or a pointer to a base finds the base that is that very instance where
+several bases are instances of one template.
+
+"C<int>" as an expression is a bool, the concept's value. "object.f()" in a constant
+expression, where f is a constexpr member function that reads nothing of the object, is
+evaluated without the object: `UE_LOG` asks a log category's compile-time verbosity so, in an
+"if constexpr". "x.f()" where x is an array has no member, which a requires-expression is
+told. An initializer for a member of an unnamed struct is found by the member's name also
+where the parser found something else of that name outside the class.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1711,14 +1748,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 78 |
-| Functions generated in them, all computing what clang's do | 971 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 928 |
+| Cases | 85 |
+| Functions generated in them, all computing what clang's do | 1016 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 973 |
 
-On the 72 quick-benchmark compiles, 188,176 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 191,063 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 184,199 are generated: 98%. Two of the 72 compiles
+each compile that uses them). 187,126 are generated: 98%. Two of the 72 compiles
 (`EntryPoints.cpp` and `MallocTBB.cpp`) have every one of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
 not resolve, a call through something that is not a function's name, a class used as a value

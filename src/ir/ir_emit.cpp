@@ -658,6 +658,26 @@ bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 d
     return false;
 }
 
+// The same for the base that is laid out as `target`: that instance of its template.
+bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth) {
+    if (layout == target) {
+        *offset = 0;
+        return true;
+    }
+    if (depth > 32) return false;
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        u64 within = 0;
+        if (inner != nullptr && base_layout_place(s, inner, target, &within, depth + 1)) {
+            *offset = base.offset + within;
+            return true;
+        }
+    }
+    return false;
+}
+
 // The type of an object in memory, written to `a`: a scalar's, an array's of them, or so many
 // bytes for a plain class. False if it is none of those.
 bool put_object_type(Sema* s, Arena* a, QualType type, u32* align) {
@@ -949,6 +969,7 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
 }
 
 bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 depth);
+bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 Str offset_address(Emit* e, Str address, u64 offset);
 
 // Where, in an object of class `from`, the part that is its base `to` begins; or for a base
@@ -959,6 +980,13 @@ bool class_offset(Sema* s, QualType from, QualType to, u64* offset, bool* down) 
     const RecordLayout* b = sema_type_layout(s, to, &why);
     *down = false;
     if (a == nullptr || b == nullptr) return false;
+    // The base that is that very class first: of two bases that are instances of one
+    // template, "E<int, 0>" and "E<long, 1>", the one meant.
+    if (base_layout_place(s, a, b, offset, 0)) return true;
+    if (base_layout_place(s, b, a, offset, 0)) {
+        *down = true;
+        return true;
+    }
     if (base_place(s, a, b->decl, offset, 0)) return true;
     *down = true;
     return base_place(s, b, a->decl, offset, 0);
@@ -1523,7 +1551,7 @@ QualType declared_type(Emit* e, u32 decl) {
             if (made.type != 0) return made.type & ~kQualMask;
         }
         // "auto x = init;": what the initializer makes it.
-        if (d.kind == DeclKind::Var && type != 0 && (unresolved_why(e->s, type) == Why::Auto || unresolved_why(e->s, type) == Why::Decltype)) {
+        if (d.kind == DeclKind::Var) {
             QualType deduced = body_auto_type(&e->typer, decl);
             if (deduced != 0) return deduced;
         }
@@ -2211,6 +2239,11 @@ Val name_expr(Emit* e, u32 node) {
     u32 decl = 0;
     u32 inst = 0;
     if (!body_name(&e->typer, node, &decl, &inst)) decl = n.ref;
+    if (decl != 0 && e->s->p->decls.data[decl].kind == DeclKind::Concept) {
+        Expr typed = body_expr(&e->typer, node);
+        if (typed.type == 0) return fail(e, "a name with no type");
+        return constant_expr(e, node, typed.type);
+    }
     return declared_expr(e, node, decl);
 }
 
@@ -6121,7 +6154,9 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             const Node& written = p->nodes.data[child];
             if (written.kind != NodeKind::MemInit) continue;
             const PpToken& name = tok_at(s, written.tok);
-            bool by_name = depth != 0 && written.ref == 0 && name.kind == Tok::Identifier && name.ident == fd.name && written.extra == written.tok + 1;
+            // (The parser may have found something else of that name, outside the class.)
+            bool unfound = written.ref == 0 || p->decls.data[written.ref].kind != DeclKind::Field;
+            bool by_name = depth != 0 && unfound && name.kind == Tok::Identifier && name.ident == fd.name && written.extra == written.tok + 1;
             if (written.ref == field || by_name) mi = child;
         }
         u64 bits = s->field_offsets.data[layout->first_field + i];
@@ -6201,7 +6236,10 @@ void member_initializers(Emit* e, u32 fn) {
     Str self = this_pointer(e);
     // The initializer written for declaration `named` (a field, or a base's class), or 0.
     u32 base_inst = 0;  // for a base: the instance the base is
+    PackUse expansion = {};  // of an initializer that is one for each of several bases
+    bool expanded = false;
     auto written = [&](u32 named, bool is_base) -> u32 {
+        expanded = false;
         for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
             const Node& mi = p->nodes.data[child];
             if (mi.kind != NodeKind::MemInit) continue;
@@ -6221,6 +6259,12 @@ void member_initializers(Emit* e, u32 fn) {
                 }
                 u32 close = skip_template_args(s, mi.tok + 1);
                 if (so_named == 1 && close != 0 && close == mi.extra) return child;
+                // "TBase<Ts>(args)...": one for each of the bases that go by the name, in
+                // their order.
+                if (close != 0 && close == mi.extra && body_initializer_packs(&e->typer, child, &expansion) && expansion.count == so_named) {
+                    expanded = true;
+                    return child;
+                }
             }
             if (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Typedef && mi.extra == mi.tok + 1) {
                 // By a typedef of the base, "Super(args)".
@@ -6266,14 +6310,23 @@ void member_initializers(Emit* e, u32 fn) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         base_inst = base.inst;
         u32 mi = written(base.decl, true);
-        if (mi != 0) ++used;
+        // Which of the bases of its name this one is, for an initializer that is one for each.
+        u32 element = 0;
+        for (u32 k = 0; k < i && mi != 0 && expanded; ++k) {
+            element += p->decls.data[s->bases.data[layout->first_base + k].decl].name == p->decls.data[base.decl].name;
+        }
+        if (mi != 0 && element == 0) ++used;
         Why base_why = Why::None;
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
         if (bl == nullptr) {
             fail(e, "a base whose layout is not known");
             return;
         }
+        bool one_of_many = mi != 0 && expanded;
+        PackUse use = expansion;
+        u32 pack_before = one_of_many ? body_pack_begin(&e->typer, use, element) : 0;
         construct_into(e, layout_type(s, bl), list_of(mi), true, offset_address(e, self, base.offset));
+        if (one_of_many) body_pack_end(&e->typer, use, pack_before);
         layout = plain_layout(s, e->this_class);
     }
     store_table(e, self, layout);

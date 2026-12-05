@@ -1073,6 +1073,61 @@ bool is_constrained_param(const Sema* s, u32 param) {
 
 }  // namespace
 
+QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
+    const Parser* p = s->p;
+    u32 cls = p->decls.data[tmpl].target;
+    if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
+    // (The template's definition, if this declaration of it is not the one.)
+    u32 scope = p->decls.data[cls].own_scope;
+    if (scope == 0) return 0;
+    // An argument that is already the template's specialization: a copy of it.
+    if (argc == 1 && args[0].type != 0) {
+        const Type only = canonical_type(s, args[0].type);
+        if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl == tmpl) return canonical(s, args[0].type) & ~kQualMask;
+    }
+    const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
+    QualType result = 0;
+    u32 steps = 0;
+    for (u32 x = constructors != nullptr ? *constructors : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 64 || d.kind != DeclKind::Function) return 0;  // a constructor template: not followed
+        QualType written = decl_type_written(s, x);
+        const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+        if (ft.kind != TypeKind::Function) return 0;
+        // How many arguments it needs: up to the last parameter with no default.
+        u32 declared = 0;
+        u32 needed = 0;
+        bool pack = false;
+        for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+            const Decl& pd = p->decls.data[c];
+            if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].kind != ScopeKind::Function || p->scopes.data[pd.scope].owner != x) continue;
+            if (pd.flags & kDeclPack) pack = true;
+            ++declared;
+            if (pd.init == 0) needed = declared;
+        }
+        if (pack || declared != ft.c) return 0;
+        if (argc < needed || argc > ft.c) continue;
+        Deduction deduction = {};
+        deduction_begin(s, &deduction, tmpl);
+        if (deduction.count == 0 || deduction.count >= kMaxParams) return 0;
+        bool fits = true;
+        for (u32 i = 0; i < argc && fits; ++i) {
+            QualType param = s->type_lists.data[ft.b + i];
+            if (args[i].type == 0) return 0;
+            if (!is_unresolved(s, param)) continue;  // (whether the argument converts is the constructor's to say, once chosen)
+            fits = deduce_from_argument(&deduction, param, args[i]);
+        }
+        for (u32 i = 0; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind != ArgKind::None;
+        if (!fits) continue;
+        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        if (made == 0 || is_unresolved(s, made)) return 0;
+        if (result != 0 && canonical(s, result) != canonical(s, made)) return 0;
+        result = made;
+    }
+    return result;
+}
+
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 
 namespace {
@@ -1288,7 +1343,43 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             QualType wanted = canonical(s, param);
             const Type wt = type_of(s, wanted);
             if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);
-            if (type_of(s, wanted).kind == TypeKind::Record && canonical_type(s, args[i].type).kind != TypeKind::Record) return 0;
+            TypeKind wanted_kind = type_of(s, wanted).kind;
+            TypeKind given_kind = canonical_type(s, args[i].type).kind;
+            if (wanted_kind == TypeKind::Record && given_kind != TypeKind::Record) return 0;
+            // (Nor from an object of a class that neither is a specialization of that
+            // template nor has one among its bases: "TTuple<Others...>&&" given a
+            // TPairInitializer.)
+            if (wanted_kind == TypeKind::Record && type_of(s, wanted).d != 0 && s->insts.data[type_of(s, wanted).d].tmpl != 0) {
+                u32 tmpl_wanted = s->insts.data[type_of(s, wanted).d].tmpl;
+                const Type given = canonical_type(s, args[i].type);
+                Entity stack[32] = {};
+                u32 count = 0;
+                stack[count++] = Entity{given.a, given.d};
+                bool certain = true;
+                bool related = false;
+                for (u32 next = 0; next < count && certain && !related; ++next) {
+                    if (stack[next].inst != 0 && s->insts.data[stack[next].inst].tmpl == tmpl_wanted) related = true;
+                    u32 def = 0;
+                    u32 env = 0;
+                    Why why = Why::None;
+                    const BaseSpec* bases = nullptr;
+                    u32 base_count = 0;
+                    certain = class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why) && class_bases(s, def, env, &bases, &base_count, &why);
+                    for (u32 b = 0; b < base_count && certain; ++b) {
+                        if (count == 32) {
+                            certain = false;
+                            break;
+                        }
+                        stack[count++] = Entity{bases[b].decl, bases[b].inst};
+                    }
+                }
+                if (certain && !related) return 0;
+            }
+            // (Nor is what a pointer points to deduced from an object or a number: "const C*"
+            // given a string view.)
+            // (A null pointer is any pointer: "f<int>(nullptr)".)
+            bool null = args[i].is_null || (given_kind == TypeKind::Builtin && canonical_type(s, args[i].type).builtin == Builtin::NullPtr);
+            if (wanted_kind == TypeKind::Pointer && !null && (given_kind == TypeKind::Record || given_kind == TypeKind::Enum || given_kind == TypeKind::Builtin)) return 0;
         }
         if (written_count == 0) return -1;
     }
@@ -1352,6 +1443,40 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     QualType made = decl_type(s, fn, inst);
     if (made == 0) return -1;
     if (is_unresolved(s, made)) return unresolved_why(s, made) == Why::Substitution ? 0 : -1;
+    *inst_out = inst;
+    return 1;
+}
+
+int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out) {
+    const Parser* p = s->p;
+    u32 fn = p->decls.data[tmpl].target;
+    if (p->decls.data[tmpl].kind != DeclKind::FunctionTemplate || fn == 0) return -1;
+    tmpl = template_key(s, tmpl);
+    QualType pattern = conversion_target(s, fn, parent);
+    if (pattern == 0) return -1;
+    Deduction d = {};
+    deduction_begin(s, &d, tmpl);
+    if (d.count == 0 || d.count >= kMaxParams) return -1;
+    Expr wanted = {};
+    wanted.type = canonical(s, to) & ~kQualMask;
+    wanted.category = kPrvalue;
+    if (canonical_type(s, wanted.type).kind != TypeKind::Record) return -1;
+    if (!deduce_from_argument(&d, pattern, wanted)) return 0;
+    for (u32 i = 0; i < d.count; ++i) {
+        if (d.slots[i].kind == ArgKind::None) return -1;  // (a default argument: not followed)
+    }
+    u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
+    for (u32 i = 0; i < d.count; ++i) {
+        if (!is_constrained_param(s, d.params[i])) continue;
+        int fits = param_constraint_holds(s, d.params[i], d.slots[i], Env{inst, fn});
+        if (fits != 1) return fits;
+    }
+    int holds = clause_holds(s, leading_requires(s, fn), Env{inst, fn});
+    if (holds == 1) holds = clause_holds(s, trailing_requires(s, fn), Env{inst, fn});
+    if (holds != 1) return holds;
+    QualType made = conversion_target(s, fn, inst);
+    if (made == 0 || is_unresolved(s, made)) return -1;
+    if ((canonical(s, made) & ~kQualMask) != wanted.type) return 0;
     *inst_out = inst;
     return 1;
 }

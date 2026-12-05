@@ -283,6 +283,10 @@ struct PackUse {
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
+// it names, each for the base that element makes: the packs, as body_pack_use gives them.
+// False if the initializer is not followed by "...", or its packs have no arguments here.
+bool body_initializer_packs(Typer* t, u32 initializer, PackUse* out);
 // Returns what body_pack_end is to be given back.
 u32 body_pack_begin(Typer* t, const PackUse& use, u32 index);
 void body_pack_end(Typer* t, const PackUse& use, u32 before);
@@ -299,6 +303,16 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env);
 // for an lvalue). void if it returns nothing. 0 if that is not known: no body here, a body in
 // a template with no arguments, or an expression that is not typed.
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype);
+// "Name x(args);" where Name is a class template written with no arguments: the class's
+// arguments, deduced from the constructor's arguments, and the class that makes. Each
+// constructor of the template that is not itself a template is tried: its parameter types
+// against the arguments. The class if the constructors that fit agree on it; 0 otherwise
+// (also for a class with constructor templates only, or with deduction guides of its own,
+// which are not followed). `tok` is where the name is written.
+QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok);
+// The type of variable `decl` declared with a class template's name and no arguments,
+// "TGuard guard(mutex);": see deduce_class_arguments. 0 if it is not declared so.
+QualType deduced_class_variable(Typer* t, u32 decl, u32 depth);
 // Whether the program declares an "operator," anywhere: where it declares none, a comma is the
 // built-in one whatever its operands are.
 bool declares_comma_operator(Sema* s);
@@ -470,6 +484,10 @@ u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // The conversion function of class `from` (its own, not a base's, and not an explicit one) that
 // gives an object of class `to`, with the instance it is in; 0 if there is none.
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst);
+// "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
+// in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
+// instance, 0 if it does not convert to that, -1 if that is not decided.
+int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 

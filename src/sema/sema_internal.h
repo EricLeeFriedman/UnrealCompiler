@@ -496,6 +496,9 @@ int expr_converts(Sema* s, const Expr& value, QualType to);
 // 0 if not. *invalid if it is a function template's trailing return type and the operand is
 // ill-formed with the instance's arguments: a substitution failure.
 QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid);
+// The type of the expression at `node`, which is not evaluated ("sizeof(f((T*)nullptr))"),
+// read in `env`. 0 if it is not known; *invalid if it is ill-formed there.
+QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
 // For a requirement of a requires-expression: whether the expression at `node` is well-formed
 // read in `env` (the concept with its arguments), as far as that is certain: 1, 0 or -1. With
 // 1, *of_expression is what decltype((expression)) is.

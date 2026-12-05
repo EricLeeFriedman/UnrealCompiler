@@ -916,6 +916,45 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
     return true;
 }
 
+// An array of arrays from its braces, "{{a, b}, {c, d}}": each row is an array in the cells,
+// and the array is one of pointers to them, so "t[i][j]" reads through "t[i]". *pointer is
+// the array. `array` is its type.
+static bool array_of_arrays(Eval* e, const Node& in, const Type& array, Value* pointer, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Cells* cells = e->cells;
+    const Type row = canonical_type(s, array.a);
+    enum : u32 { kMaxRows = 64 };
+    Value rows[kMaxRows] = {};
+    u32 row_count = 0;
+    if (depth > 64 || row.kind != TypeKind::Array || is_unresolved(s, row.a) || canonical_type(s, row.a).kind == TypeKind::Array) return false;
+    for (u32 child = in.first; child != 0; child = p->nodes.data[child].next) {
+        const Node c = p->nodes.data[child];
+        if (c.kind != NodeKind::InitList || row_count == kMaxRows || cells->count >= cells->cap) return false;
+        u32 base = cells->count++;
+        u64 length = 0;
+        for (u32 item = c.first; item != 0; item = p->nodes.data[item].next) {
+            Value element = {};
+            bool ok = eval(e, item, &element, depth + 1);
+            if (ok) element = convert_to(s, element, row.a, &ok);
+            if (!ok || element.object != 0 || cells->count >= cells->cap) return false;
+            cells->data[cells->count++] = element;
+            ++length;
+        }
+        cells->data[base] = make_value(length, 64, true);
+        rows[row_count] = make_value(0, 64, true);
+        rows[row_count].object = base + 1;
+        ++row_count;
+    }
+    if (cells->count + row_count + 1 > cells->cap) return false;
+    u32 base = cells->count++;
+    cells->data[base] = make_value(row_count, 64, true);
+    for (u32 i = 0; i < row_count; ++i) cells->data[cells->count++] = rows[i];
+    *pointer = make_value(0, 64, true);
+    pointer->object = base + 1;
+    return true;
+}
+
 Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -991,6 +1030,17 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                     if (in.kind != NodeKind::InitList || cells == nullptr || cells->count >= cells->cap) {
                         fail(e, Why::Call);
                         return Flow::Fail;
+                    }
+                    if (!is_unresolved(s, array.a) && canonical_type(s, array.a).kind == TypeKind::Array) {
+                        Value rows = {};
+                        if (!array_of_arrays(e, in, array, &rows, depth + 1)) {
+                            fail(e, Why::Call);
+                            return Flow::Fail;
+                        }
+                        e->frame->decls[e->frame->count] = decl;
+                        e->frame->values[e->frame->count] = rows;
+                        ++e->frame->count;
+                        continue;
                     }
                     u32 base = cells->count++;
                     u64 length = 0;
@@ -1590,6 +1640,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (child == 0) return fail(e, Why::Constant);
             const Node c = s->p->nodes.data[child];
             QualType type = c.kind == NodeKind::Type ? read_type_id(s, c.tok, c.extra, e->env) : expression_type(e, child, depth + 1);
+            if (type == 0 && c.kind != NodeKind::Type) {
+                // Any other expression: typed as one of a function's body is.
+                bool invalid = false;
+                type = unevaluated_type(s, child, e->env, &invalid);
+                if (invalid) return fail(e, Why::Substitution);
+            }
             if (type == 0) return fail(e, Why::Constant);
             if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
             // sizeof of a reference is the size of what it refers to.

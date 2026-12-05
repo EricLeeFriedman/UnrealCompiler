@@ -1763,6 +1763,29 @@ points to, also written "&f". Given to a parameter, or cast, it is not chosen ye
 Inside a function "N::f" looks for N past a function of that name: a namespace may be named
 as a member function of the class is ("DebugDraw::Shapes()" inside "DebugDraw()").
 
+"T::x" where T is an enum here is one of its enumerators, or ill-formed: an enum has no
+other member, whether or not it is defined yet ("T::StaticGetTypeLayout()" asked of an enum).
+
+A function declared more than once with one type is one function, and its name has that
+type; only functions of different types make its name one with no type of its own.
+
+The evaluator of constants keeps an array of arrays from its braces as an array of pointers
+to its rows, so "t[i][j]" reads through "t[i]". "sizeof(e)" where e is not one of the forms
+it reads itself is typed as an expression of a function's body is ("sizeof(f((T*)nullptr))").
+
+"const A<T, U>*" is deduced from a pointer to a class derived from an A, as "const A<T, U>&"
+is from an object of one.
+
+A lambda's closure given by value is passed as an object of its size is: in a register if
+that is 1, 2, 4 or 8 bytes, else by the address of a copy. The size is the module's to know,
+from where the lambda is written. When a function is given up, its lambdas' functions go with
+it, and a closure of one that reached another function is not called there.
+
+A range-based for's variable that is a number or a pointer, over elements that are objects,
+is what the element's conversion function gives.
+
+"m(T(a, b))" and "T x(T(a, b))" make the object as "T(a, b)" does, in place.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1931,14 +1954,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 123 |
-| Functions generated in them, all computing what clang's do | 1330 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1244 |
+| Cases | 131 |
+| Functions generated in them, all computing what clang's do | 1411 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1319 |
 
-On the 72 quick-benchmark compiles, 216,794 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 221,127 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 215,668 are generated: 99.5%. Three of the 72 compiles
+each compile that uses them). 220,257 are generated: 99.6%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

@@ -1987,7 +1987,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
         // Not a value known while compiling: zeros, and made the first time the declaration is
         // come to (declare_local), behind a guard.
         bool number = sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat || sc.kind == kVector;
-        if (!sema_size_align(s, type, &size, &align, &why) || size == 0 || !(number || (c.kind == TypeKind::Record && plain_layout(s, type) != nullptr))) {
+        // (An array of plain elements too: filled from its list as a local one is.)
+        bool plain_array = c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete) && bytes_type(s, type, 0) && !needs_destruction(s, type, 0);
+        if (!sema_size_align(s, type, &size, &align, &why) || size == 0 || !(number || plain_array || (c.kind == TypeKind::Record && plain_layout(s, type) != nullptr))) {
             fail(e, "a static local variable made the first time through, of this type");
             return Str{};
         }

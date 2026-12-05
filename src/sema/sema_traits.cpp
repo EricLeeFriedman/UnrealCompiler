@@ -752,6 +752,18 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 }
                 break;
             }
+            if (count >= 3 && count <= 9 && c0.kind == TypeKind::Record && !is_ref && trait == Trait::IsConstructible) {
+                // A class from several arguments: yes if one of its constructors is chosen
+                // for values of those types. (That none is, is not told from here.)
+                Expr given[8] = {};
+                bool typed = true;
+                for (u32 i = 1; i < count && typed; ++i) {
+                    given[i - 1] = expr_of_declared(s, types[i], false);
+                    typed = given[i - 1].type != 0;
+                }
+                if (typed && resolve_constructor(s, t0 & ~kQualMask, given, count - 1, false, false).kind == Overload::Chosen) result = Answer::Yes;
+                break;
+            }
             if (count == 2 && c0.kind == TypeKind::Record && trait != Trait::IsTriviallyConstructible) {
                 // From itself, where the copy and the move are the plain ones (nothing
                 // declared, nothing deleted, every member and base the same): yes, and no throw.

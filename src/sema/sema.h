@@ -380,6 +380,8 @@ struct Sema {
     Array<u64> operator_result_words;    // those answers, each in as many words as it takes
     HashMap<u64, u64> models;           // a hash of a concept class and template arguments to what
                                         //   requires_member_models said of them, + 1
+    u32 lookup_also;                    // for the next resolve_call: functions a using-declaration inside the
+                                        //   calling function names, candidates beside what lookup finds
     u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared
                                         //   after it are not found by unqualified lookup. 0: no limit
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in

@@ -1654,7 +1654,22 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 params[i] = s->type_lists.data[ft.b + i];
                 known = known && !is_unresolved(s, params[i]);
             }
+            // (While the body is read the function's type is not made yet, but its parameters'
+            // types are: a parameter pack's are found there.)
+            u32 outer_fn = s->deducing_fn;
+            u32 outer_inst = s->deducing_inst;
+            QualType outer_type = s->deducing_type;
+            // (One body's result may wait on another's without end, each a new instance: not past a depth.)
+            bool deep = s->deducing_depth >= 24;
+            s->deducing_fn = deep ? 0 : decl;
+            s->deducing_inst = deep ? 0 : inst;
+            s->deducing_type = deep ? 0 : result;
+            ++s->deducing_depth;
             QualType deduced = known ? deduced_return(s, decl, inst, as_decltype) : 0;
+            --s->deducing_depth;
+            s->deducing_fn = outer_fn;
+            s->deducing_inst = outer_inst;
+            s->deducing_type = outer_type;
             if (deduced != 0 && !is_unresolved(s, deduced)) result = type_function(s, deduced, params, ft.c, static_cast<u16>(ft.flags & ~kTypeUnresolvedPart));
         }
     }

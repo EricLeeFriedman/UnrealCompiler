@@ -3110,6 +3110,137 @@ int k7() { return (int)sizeof(P::Resolve((Arr<int>*)nullptr)); }
 int k8() { return (int)sizeof(P::Resolve((Plain*)nullptr)); }
 int run() { return k0() + k1() * 3 + k2() * 9 + k3() * 27 + k4() * 81 + k5() * 243 + k6() * 729 + k7() * 2187 + k8() * 6561; }
 
+==== pointers_to_member_functions
+struct Actor { int id; };
+struct State {
+    int seen;
+    void on_spawned(Actor* a) { seen += a->id; }
+    int count(int k) const { return seen * k; }
+    virtual int virt(int k) { return seen + k; }
+};
+typedef void (State::*Spawned)(Actor*);
+int r1(State* s, Actor* a) { Spawned m = &State::on_spawned; (s->*m)(a); return s->seen; }
+int r2(State& s) { int (State::*m)(int) const = &State::count; return (s.*m)(3); }
+int r3(State* s, int (State::*m)(int)) { return (s->*m)(4); }
+int r4(State* s) { return r3(s, &State::virt); }
+bool r5(Spawned m) { return m != nullptr; }
+bool r6(Spawned m) { return m ? true : false; }
+Spawned r7() { return nullptr; }
+int r8() { return sizeof(Spawned); }
+struct Loud : State { int extra; int virt(int k) override { return seen + k + 1000; } virtual int second(int k) { return k * 2 + extra; } };
+template <class C> struct Del {
+    C* object; void (C::*method)(Actor*);
+    template <class U> static Del make(U* o, void (U::*m)(Actor*)) { Del d; d.object = o; d.method = m; return d; }
+    void fire(Actor* a) const { if (method != nullptr) (object->*method)(a); }
+};
+template <class C, class R, class... A> R call(C* c, R (C::*m)(A...) const, A... a) { return (c->*m)(a...); }
+int run() {
+    State s; s.seen = 1; Actor a = {5}; Loud l; l.seen = 2; l.extra = 7;
+    int total = r1(&s, &a) + r2(s) * 10 + r4(&s) * 100 + r4(&l) * 1000;
+    Del<State> d = Del<State>::make(&s, &State::on_spawned); d.fire(&a); d.fire(&a);
+    Del<State> none = {&s, nullptr}; none.fire(&a);
+    int (Loud::*sec)(int) = &Loud::second;
+    int (State::*base)(int) = &State::virt;
+    total += (l.*sec)(3) + (l.*base)(1) + call(&s, &State::count, 2);
+    return total + s.seen + (r5(&State::on_spawned) ? 1 : 0) + (r6(r7()) ? 50000 : 0) + r8();
+}
+
+==== invoke_with_a_member_function
+template <class T> struct Outer {};
+template <class O, class M> struct Outer<M O::*> { using Type = O; };
+template <class T> using Outer_T = typename Outer<T>::Type;
+namespace P {
+template <class O, class T> constexpr auto Deref(T&& t, const volatile O* p) -> decltype((T&&)t) { return (T&&)t; }
+template <class O, class T> constexpr auto Deref(T&& t, ...) -> decltype(*(T&&)t) { return *(T&&)t; }
+}
+template <class F, class... A> constexpr auto Invoke(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <class R, class O, class T> constexpr auto Invoke(R O::*pdm, T&& t) -> decltype(P::Deref<O>((T&&)t, &t).*pdm) { return P::Deref<O>((T&&)t, &t).*pdm; }
+template <class PMF, class T, class... A, class O = Outer_T<PMF>>
+constexpr auto Invoke(PMF pmf, T&& t, A&&... a) -> decltype((P::Deref<O>((T&&)t, &t).*pmf)((A&&)a...)) { return (P::Deref<O>((T&&)t, &t).*pmf)((A&&)a...); }
+struct W { int seen; int on(int v) { seen += v; return seen; } int get() const { return seen * 2; } };
+int r1(W* w) { return Invoke(&W::on, w, 3); }
+int r2(W& w) { return Invoke(&W::on, w, 4); }
+int r3(const W& w) { return Invoke(&W::get, w); }
+int r4(W* w) { int (W::*m)(int) = &W::on; return Invoke(m, w, 5); }
+int r5(W* w) { return Invoke([](int a) { return a + 1; }, 6) + w->seen; }
+int run() { W w = {1}; return r1(&w) + r2(w) * 10 + r3(w) * 100 + r4(&w) * 1000 + r5(&w) * 10000; }
+
+==== deduced_results_of_functions_with_packs
+template <class F, class... A> constexpr auto Invoke(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <class... Ts> struct Tup;
+template <class Seq, class... Ts> struct Base {
+    int v;
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a)               &  { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<               Base& >(*this).v); }
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a) const         &  { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<const          Base& >(*this).v); }
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a)       volatile&  { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<      volatile Base& >(*this).v); }
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a) const volatile&  { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<const volatile Base& >(*this).v); }
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a)               && { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<               Base&&>(*this).v); }
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a) const         && { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<const          Base&&>(*this).v); }
+};
+template <class... Ts> struct Tup : Base<int, Ts...> {};
+inline int add(int a, int b) { return a + b; }
+int q1(const Tup<>& t) { return t.After(add, 3); }
+int q2(Tup<int>& t) { return t.After(add, 4); }
+int q3(Tup<int>& t) { return static_cast<Tup<int>&&>(t).After(add, 5); }
+int run_first() { Tup<> a; a.v = 10; Tup<int> b; b.v = 20; return q1(a) + q2(b) * 100 + q3(b) * 10000; }
+
+struct B4 { int v; template <class F, class... A> int After(F&& f, A&&... a) { return f(static_cast<A&&>(a)..., v); } };
+int q4(B4& t) { return t.After(add, 3); }
+struct B6 { int v; template <class F, class... A> decltype(auto) After(F&& f, A&&... a) { return f(static_cast<A&&>(a)...); } };
+int q6(B6& t) { return t.After(add, 3, 4); }
+template <class F, class... A> decltype(auto) free6(F&& f, A&&... a) { return f(static_cast<A&&>(a)...); }
+int q7() { return free6(add, 3, 4); }
+template <class F, class A> decltype(auto) free8(F&& f, A&& a) { return f(static_cast<A&&>(a), 1); }
+int q8() { return free8(add, 3); }
+template <class F, class... A> auto free9(F&& f, A... a) { return f(a...); }
+int q9() { return free9(add, 3, 4); }
+int run() { B4 b4 = {5}; B6 b6 = {6}; return q4(b4) + q6(b6) * 10 + q7() * 100 + q8() * 1000 + q9() * 10000 + run_first(); }
+
+==== references_and_pointers_to_pointers_to_members
+struct W { int seen; int on(int v) { seen += v; return seen; } };
+typedef int (W::*M)(int);
+int a1(M& m, W* w) { return (w->*m)(1); }
+int a2(M const& m, W* w) { return (w->*m)(2); }
+int a3(M* m, W* w) { return (w->**m)(3); }
+int a4(const M* m, W& w) { return (w.**m)(4); }
+template <class F> int a5(F&& f, W* w) { return (w->*f)(5); }
+int run() { W w = {0}; M m = &W::on; const M c = &W::on; return a1(m, &w) + a2(m, &w) + a3(&m, &w) + a4(&c, w) + a5(m, &w) + a5(c, &w) + a5(&W::on, &w); }
+
+==== constructors_inherited_through_several_bases
+template <class T> struct Storage { T v; Storage() = default; constexpr Storage(const T x) noexcept : v(x) {} };
+template <class T> struct Integral : Storage<T> { using Base = Storage<T>; using Base::Base; T add(T x) { T old = this->v; this->v += x; return old; } };
+template <class T> struct Facade : Integral<T> { using Base = Integral<T>; using Base::Base; };
+template <class T> struct Atom : Facade<T> { using Base = Facade<T>; using Base::Base; constexpr Atom() noexcept = default; Atom(const Atom&) = delete; int extra = 7; };
+struct Det { mutable Atom<unsigned long long> State{0}; Atom<int> small{5}; int load() const { return (int)State.v + small.v; } };
+int run_chain() { Det d; d.State.add(3); Atom<int> a(40); Atom<short> none; none.v = 2; return d.load() + a.v + a.extra * 100 + none.v * 1000 + d.small.extra * 10000; }
+template <class T> struct One : Storage<T> { using Base = Storage<T>; using Base::Base; int extra = 7; virtual int get() { return extra; } };
+int run() { One<int> i(5); return i.v + i.extra * 10 + i.get() * 100 + run_chain() * 1000; }
+
+==== a_virtual_destructor_called_by_name
+inline void* operator new(unsigned long long, unsigned char* at) { return at; }
+inline int& ended() { static int n = 0; return n; }
+struct Inst { virtual ~Inst() { ended() += 1; } virtual int run(int a) = 0; };
+struct Raw final : Inst { int k; Raw(int x) : k(x) {} ~Raw() override { ended() += k; } int run(int a) override { return a + k; } };
+struct Holder {
+    alignas(16) unsigned char bytes[32]; bool bound = false;
+    Inst* get() { return bound ? (Inst*)bytes : nullptr; }
+    void bind(int k) { new (bytes) Raw(k); bound = true; }
+    void unbind() { if (Inst* p = get()) { p->~Inst(); bound = false; } }
+};
+int run() { Holder h; h.bind(10); int r = h.get()->run(5); h.unbind(); h.unbind(); Raw local(100); local.Inst::~Inst(); return r + ended() * 1000; }
+
+==== a_conditional_between_a_variable_and_a_constant
+struct St { unsigned writers; unsigned thread; };
+struct Det {
+    static constexpr unsigned Invalid = 0xFFFFu;
+    static constexpr int Small = 3;
+    St s; int n;
+    unsigned release() { St local = s; unsigned id = local.writers != 1 ? local.thread : Invalid; return id; }
+    int pick(bool b) { const int& r = b ? n : Small; return r; }
+    int pick2(bool b) { return (b ? Small : n) + 1; }
+};
+int run() { Det d = {{1, 9}, 40}; Det e = {{2, 9}, 50}; return (int)d.release() + (int)e.release() * 3 + d.pick(true) * 100000 + d.pick(false) * 10 + e.pick2(true) * 5 + e.pick2(false) * 1000000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

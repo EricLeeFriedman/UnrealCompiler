@@ -399,7 +399,6 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
         case TypeKind::RValueRef: {
             QualType pointee = canonical(s, c.a);
             const Type pc = type_of(s, pointee);
-            if (pc.kind == TypeKind::MemberPointer) return false;
             if (c.kind == TypeKind::Pointer) {
                 // "P" a pointer, "Q" a const one, "R" volatile, "S" both.
                 u32 own = is_parameter ? 0 : qt_quals(q);
@@ -440,7 +439,39 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             }
             put(m, qualifier_code(qt_quals(pointee)));
             // A pointer pointed to says its own qualifiers again, in its letter.
-            return put_type(m, pc.kind == TypeKind::Pointer ? pointee : pointee & ~kQualMask, false);
+            return put_type(m, pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer ? pointee : pointee & ~kQualMask, false);
+        }
+        case TypeKind::MemberPointer: {
+            // A pointer to a member: "P" (its own qualifiers as a pointer's), then for a
+            // function "8", the class, how "this" is qualified and the function; for an
+            // object "E", "Q" (or what qualifies the member), the class and the type.
+            QualType member = canonical(s, c.a);
+            const Type mc = type_of(s, member);
+            const Type cls = canonical_type(s, c.b);
+            if (cls.kind != TypeKind::Record) return false;
+            u32 own = is_parameter ? 0 : qt_quals(q);
+            put(m, static_cast<char>('P' + ((own & kQualConst) ? 1 : 0) + ((own & kQualVolatile) ? 2 : 0)));
+            bool function = mc.kind == TypeKind::Function;
+            if (function) {
+                if (mc.flags & (kTypeRefLValue | kTypeRefRValue)) return false;
+                put(m, '8');
+            } else {
+                put(m, 'E');
+                u32 mq = qt_quals(member);
+                put(m, static_cast<char>('Q' + ((mq & kQualConst) ? 1 : 0) + ((mq & kQualVolatile) ? 2 : 0)));
+            }
+            // (The class as a type is named with a letter for its key first, which is not written here.)
+            u64 at = arena_pos(m->out);
+            if (!put_type(m, canonical(s, c.b) & ~kQualMask, false)) return false;
+            u64 end = arena_pos(m->out);
+            if (end <= at) return false;
+            char* text = reinterpret_cast<char*>(m->out->base) + at;
+            std::memmove(text, text + 1, end - at - 1);
+            arena_reset_to(m->out, end - 1);
+            if (!function) return put_type(m, member & ~kQualMask, false);
+            put(m, 'E');
+            put(m, static_cast<char>('A' + ((mc.flags & kTypeConst) ? 1 : 0) + ((mc.flags & kTypeVolatile) ? 2 : 0)));
+            return put_function(m, mc, false);
         }
         case TypeKind::Record:
         case TypeKind::Enum: {

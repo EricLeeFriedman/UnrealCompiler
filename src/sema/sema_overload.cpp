@@ -1636,18 +1636,29 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
     }
     // A using-declaration that inherits a base's constructors: they are candidates too, where
     // the class has one base, which is then the one meant, and that base inherits none itself.
+    // (A base that inherits its own base's in the same way hands those on too.)
     bool inherits = inherits_constructors(s, def);
-    u32 base_def = 0;
-    u32 base_env = 0;
-    QualType base_self = 0;
+    enum : u32 { kMaxLevels = 8 };
+    u32 base_defs[kMaxLevels] = {};
+    u32 base_envs[kMaxLevels] = {};
+    QualType base_selves[kMaxLevels] = {};
+    u32 levels = 0;
     if (inherits) {
         out.why = kWhyInherited;
-        const BaseSpec* bases = nullptr;
-        u32 base_count = 0;
-        if (!class_bases(s, def, env, &bases, &base_count, &why) || base_count != 1) return out;
-        if (!class_pattern(s, bases[0].decl, bases[0].inst, &base_def, &base_env, &why)) return out;
-        base_self = canonical(s, type_record(s, bases[0].decl, bases[0].inst)) & ~kQualMask;
-        if (inherits_constructors(s, base_def) || p->decls.data[base_def].own_scope == 0) return out;
+        u32 from_def = def;
+        u32 from_env = env;
+        for (;;) {
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            if (levels == kMaxLevels || !class_bases(s, from_def, from_env, &bases, &base_count, &why) || base_count != 1) return out;
+            if (!class_pattern(s, bases[0].decl, bases[0].inst, &base_defs[levels], &base_envs[levels], &why)) return out;
+            base_selves[levels] = canonical(s, type_record(s, bases[0].decl, bases[0].inst)) & ~kQualMask;
+            if (p->decls.data[base_defs[levels]].own_scope == 0) return out;
+            from_def = base_defs[levels];
+            from_env = base_envs[levels];
+            ++levels;
+            if (!inherits_constructors(s, from_def)) break;
+        }
         out.why = kWhyTooMany;
     }
     bool same_class_argument = argc == 1 && (canonical(s, args[0].type) & ~kQualMask) == self;
@@ -1691,7 +1702,10 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
         if (!again) add_candidate(&set, x, env, nullptr, args, argc, false);
     }
     // The base's constructors it inherits: all but the ones that copy or move the base.
-    if (inherits) {
+    for (u32 level = 0; level < levels; ++level) {
+        u32 base_def = base_defs[level];
+        u32 base_env = base_envs[level];
+        QualType base_self = base_selves[level];
         u32 base_scope = p->decls.data[base_def].own_scope;
         const u32* base_found = p->names.find((u64{base_scope} << 32) | kNameConstructor);
         u32 base_steps = 0;

@@ -1786,6 +1786,34 @@ is what the element's conversion function gives.
 
 "m(T(a, b))" and "T x(T(a, b))" make the object as "T(a, b)" does, in place.
 
+A pointer to a member function of a class with one line of bases is the function's address.
+"&C::f" of a virtual f is the address of a small function, "??_9C@@$B" with f's place in the
+table and "AA", that calls whatever the object's table has there; every object file that
+needs it defines it. "(p->*m)(args)" and "(o.*m)(args)" call through the pointer, on the part
+of the object that is the pointer's class. "p->*m" of a member function is typed only where
+it is called, and is ill-formed anywhere else, so a template that asks for it as a value is
+not chosen. Pointers to members of classes with several bases, and to data members, are not
+generated yet. In names such a type is "P8" the class, "E", how "this" is qualified, and the
+function.
+
+A function that takes any number of arguments is defined with them; reading them is not
+generated yet.
+
+The result of "auto f(Ts... a)" is worked out from its body with the types of its parameters
+at hand, though its own type is not made yet: a parameter pack's are found there. One body's
+result may wait on another's 24 deep.
+
+A class inherits its base's constructors through as many bases as say "using Base::Base;".
+The object is made by the constructor in the base it comes from, and each class on the way
+out is finished as a constructor of its own with nothing written would: its table of virtual
+functions, then its members' own initializers.
+
+"p->~T()" of a class with a virtual destructor calls the function in the table's destructor
+slot, given 0 so that it frees nothing. "x.Base::~Base()" ends the part of x that is Base.
+
+A conditional that is an lvalue, with an operand that is a constant here ("c ? x : kNone"),
+keeps that operand's value in a temporary.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1954,14 +1982,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 131 |
-| Functions generated in them, all computing what clang's do | 1411 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1319 |
+| Cases | 138 |
+| Functions generated in them, all computing what clang's do | 1498 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1395 |
 
-On the 72 quick-benchmark compiles, 221,127 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 224,986 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 220,257 are generated: 99.6%. Three of the 72 compiles
+each compile that uses them). 224,166 are generated: 99.6%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

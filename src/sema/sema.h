@@ -385,6 +385,10 @@ struct Sema {
     u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared
                                         //   after it are not found by unqualified lookup. 0: no limit
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
+    u32 deducing_fn;                    // the function whose result is being worked out from its body, its
+    u32 deducing_inst;                  //   instance, and its type with that result not known yet: its
+    QualType deducing_type;             //   parameters' types are there
+    u32 deducing_depth;                 // how many such are being worked out, one inside another
                                         //   whole, as for a call in a template's instance
     u32 models_cut;                     // how many times a concept was asked about inside its own
                                         // question, and whatever asked was left out for it

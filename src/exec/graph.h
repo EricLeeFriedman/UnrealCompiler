@@ -144,6 +144,14 @@ void graph_prioritize(Graph* graph);
 // Call after graph_link.
 void graph_analyze(Graph* graph);
 
+// Gives every clang-cl compile that creates a PCH the argument that makes it write the debug
+// info of the PCH's types once, into the PCH's object file (ucc::kPchDebugInfoArg). The
+// translation units that use the PCH then stop describing those types again, each in full,
+// which is a large part of their compile time; UBT already links the PCH's object file into
+// every module that uses it. Returns how many compiles have the argument. Call after
+// graph_analyze.
+u32 graph_share_pch_debug_info(Graph* graph);
+
 inline Str graph_str(const Graph* graph, StrId id) { return strtab_get(&graph->strings, id); }
 
 }  // namespace uc::exec

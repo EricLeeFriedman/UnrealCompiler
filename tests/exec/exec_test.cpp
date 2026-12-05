@@ -316,6 +316,13 @@ static void test_graph_analysis(Arena* arena) {
     CHECK(same(graph_str(g, g->groups[c[4].group].label), "Zlib"));
     CHECK(g->groups[c[4].group].pch_action == 0);
 
+    // Only the clang-cl compile that creates the PCH gets the debug info argument, and only once.
+    CHECK(graph_share_pch_debug_info(g) == 1);
+    CHECK(same(graph_str(g, g->actions[0].command_args), "@\"../Int/Core/PCH.Core.h.obj.rsp\"  /clang:-fpch-debuginfo"));
+    CHECK(same(graph_str(g, g->actions[1].command_args), "@\"../Int/Core/A.cpp.obj.rsp\" "));
+    CHECK(graph_share_pch_debug_info(g) == 1);
+    CHECK(same(graph_str(g, g->actions[0].command_args), "@\"../Int/Core/PCH.Core.h.obj.rsp\"  /clang:-fpch-debuginfo"));
+
     Text text = {};
     text_init(&text, arena);
     put_analysis_summary(&text, *g);

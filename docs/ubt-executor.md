@@ -7,7 +7,8 @@ shows which translation units are compiled with identical settings, which precom
 each one starts from, and which actions the most other work is waiting on.
 
 Our frontend cannot write object files yet, so today every action still runs as the command UBT
-wrote (clang-cl, cl, the linker). What exists now is the executor itself, the analysis, and the
+wrote (clang-cl, cl, the linker), with one argument added to PCH compiles
+([PCH debug info](#pch-debug-info)). What exists now is the executor itself, the analysis, and the
 place where our compiler plugs in.
 
 ## How it gets the actions
@@ -34,7 +35,7 @@ lists, runs the actions and exits with 0 if all succeeded, 1 if an action failed
 or load error, or UBT's own exit code if planning failed.
 
 Options: `--jobs <n>` (default one per physical core), `--stop-on-error`, `--report <file>`,
-`--history <file>`, `--memory-limit <percent>`, `--quiet`, and for `ubt` `--keep-actions` and `--actions <file>`.
+`--history <file>`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--quiet`, and for `ubt` `--keep-actions` and `--actions <file>`.
 
 ## What it works out
 
@@ -118,13 +119,48 @@ runs out of memory.
 It has one now, set later than UBT's: while 90% of physical memory is in use, no further action
 starts unless none is running, and held workers look again four times a second.
 `--memory-limit <percent>` moves the line and 100 removes it. The summary says how often it
-held actions back.
+held actions back. A fifth run of the same build with the brake at its default and the order
+taken from the earlier runs' times (`--history`) took 4,486 s and the brake never held an action
+back, so on this machine it costs nothing. That is 1% under the runs without the history, which is
+no more than two runs of one setup differ by.
 
 Where that build's time goes (`build_report.py` on pair 2): compiles are 59,500 of 60,300 CPU
 seconds, all 1,931 links together 800. The 1,892 unity translation units average 31 s each and
 the slowest take three minutes; the 12 PCHs cost 440 s in total. The measured critical path is
 266 s. So the build is bounded by compile throughput, not by its shape, and what remains to win
 is in the compiler.
+
+## PCH debug info
+
+The first change `ucc-build` makes to what UBT planned. UBT asks clang-cl for complete debug info
+for every type, so each translation unit describes every type in its PCH again, used or not.
+`ucc-build` adds `/clang:-fpch-debuginfo` to each clang-cl compile that creates a PCH (the 12 it
+found above). clang-cl then writes those descriptions once, into the PCH's object file, which
+UBT already links into every module that uses the PCH. Nothing else in any command changes.
+[compile-server.md](compile-server.md#pch-debug-info) has what this does to object files and
+PDBs; the shim does the same when a build goes through it.
+
+The same full unity build, both runs with the order taken from earlier times:
+
+| | As UBT wrote it | PCH debug info shared |
+|---|---|---|
+| Wall time | 4,486 s | 3,394 s |
+| CPU time, all actions | 59,680 s | 44,977 s |
+| CPU time, 1,892 compiles | 58,951 s | 43,626 s |
+| of which the 12 PCHs | 438 s | 546 s |
+| CPU time, 1,931 links | 721 s | 1,343 s |
+
+A quarter less wall time, and 59% of what UBT's own executor took. The PCHs and the links cost
+more, because the PCH objects are larger, and every other compile costs less. All 3,936 actions
+succeeded, links included. The gain is smaller than on single files (compile-server.md measured
+more than half there) because a unity file has more code of its own per PCH it includes.
+
+It is on by default. `--no-pch-debug-info` runs the PCH compiles as UBT wrote them. A PCH built
+one way and translation units built the other still compile and link, because only the PCH
+compile takes the argument. Not checked yet: a debugger session on the result, and MSVC's
+`link.exe` (UBT links clang-cl objects with `lld-link`).
+
+## Smaller cuts
 
 On a smaller cut of the non-unity plan, everything the Core DLL needs (861 actions: 855
 compiles, 5 links, a copy), the two were level: UBT 104.0 s and `ucc-build` 105.7 s, medians of

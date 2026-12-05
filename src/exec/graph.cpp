@@ -4,6 +4,7 @@
 #include "base/hash_map.h"
 #include "exec/cmdline.h"
 #include "exec/json.h"
+#include "server/args.h"
 
 namespace uc::exec {
 
@@ -455,6 +456,35 @@ void graph_analyze(Graph* graph) {
         if (pch) ++graph->compiles[pch - 1].pch_users;
     }
     temp_end(temp);
+}
+
+u32 graph_share_pch_debug_info(Graph* graph) {
+    const Str extra = str_lit(ucc::kPchDebugInfoArg);
+    u32 changed = 0;
+    for (u32 i = 0; i < graph->actions.count; ++i) {
+        if (!graph->compiles[i].creates_pch) continue;
+        Action* action = &graph->actions[i];
+        Str command = graph_str(graph, action->command_path);
+        if (!path_ends_with(command, str_lit("clang-cl.exe")) && !path_ends_with(command, str_lit("clang-cl"))) continue;
+        // Only where clang-cl is asked to make the PCH the way UBT asks (/Yc).
+        bool creates = false;
+        for (u32 k = action->rsp.first, k_end = k + action->rsp.count; k < k_end; ++k) {
+            Str arg = graph_str(graph, graph->rsp_args[k]);
+            creates |= arg.len > 3 && (arg.data[0] == '/' || arg.data[0] == '-') && arg.data[1] == 'Y' && arg.data[2] == 'c';
+        }
+        if (!creates) continue;
+        ++changed;
+        Str args = graph_str(graph, action->command_args);
+        if (args.len >= extra.len && str_eq(Str{args.data + args.len - extra.len, extra.len}, extra)) continue;
+        Temp temp = temp_begin(&graph->scratch);
+        char* with_extra = push_array<char>(&graph->scratch, args.len + 1 + extra.len);
+        std::memcpy(with_extra, args.data, args.len);
+        with_extra[args.len] = ' ';
+        std::memcpy(with_extra + args.len + 1, extra.data, extra.len);
+        action->command_args = strtab_intern(&graph->strings, Str{with_extra, args.len + 1 + extra.len});
+        temp_end(temp);
+    }
+    return changed;
 }
 
 }  // namespace uc::exec

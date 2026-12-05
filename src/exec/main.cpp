@@ -38,6 +38,7 @@ static const char kUsage[] =
     "  --jobs <n>         actions to run at once (default: one per physical core)\n"
     "  --memory-limit <p> start nothing new while p% of memory is in use (default 90, 100 = never hold)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
+    "  --no-pch-debug-info  run PCH compiles exactly as UBT wrote them\n"
     "  --report <file>    write groups, PCHs and per-action timings as JSON\n"
     "  --history <file>   schedule by the action times in this file, and add this run's to it\n"
     "  --quiet            print only failures and the summary\n"
@@ -51,6 +52,7 @@ struct Options {
     Str history_path;
     RunOptions run;
     bool keep_actions;
+    bool no_pch_debug_info;
     Slice<Str> ubt;  // the UBT executable and its arguments
 };
 
@@ -93,6 +95,8 @@ static bool parse_options(Slice<Str> args, Options* options) {
             options->actions_path = args[++i];
         } else if (str_eq(arg, str_lit("--stop-on-error"))) {
             options->run.stop_on_error = true;
+        } else if (str_eq(arg, str_lit("--no-pch-debug-info"))) {
+            options->no_pch_debug_info = true;
         } else if (str_eq(arg, str_lit("--quiet"))) {
             options->run.quiet = true;
         } else if (str_eq(arg, str_lit("--keep-actions"))) {
@@ -133,6 +137,7 @@ static int build(Arena* arena, const Options& options, Str path) {
         return 2;
     }
     graph_analyze(graph);
+    u32 pch_debug_info = options.no_pch_debug_info ? 0 : graph_share_pch_debug_info(graph);
     // A history file that does not exist yet is the first run with one.
     Str history = {};
     if (options.history_path.len != 0 && file_read(arena, options.history_path, &history))
@@ -144,6 +149,11 @@ static int build(Arena* arena, const Options& options, Str path) {
     if (!options.run.quiet || !run) {
         put_analysis_summary(&text, *graph);
         put_timing_summary(&text, *graph);
+        if (pch_debug_info != 0) {
+            put(&text, "ucc-build: ");
+            put_u64(&text, pch_debug_info);
+            put(&text, " precompiled headers will hold the debug info of their types\n");
+        }
     }
     print(text_str(&text));
     text.chars.clear();

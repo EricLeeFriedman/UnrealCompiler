@@ -118,7 +118,10 @@ runs out of memory.
 It has one now, set later than UBT's: while 90% of physical memory is in use, no further action
 starts unless none is running, and held workers look again four times a second.
 `--memory-limit <percent>` moves the line and 100 removes it. The summary says how often it
-held actions back.
+held actions back. A fifth run of the same build with the brake at its default and the order
+taken from the earlier runs' times (`--history`) took 4,486 s and the brake never held an action
+back, so on this machine it costs nothing. That is 1% under the runs without the history, which is
+no more than two runs of one setup differ by.
 
 Where that build's time goes (`build_report.py` on pair 2): compiles are 59,500 of 60,300 CPU
 seconds, all 1,931 links together 800. The 1,892 unity translation units average 31 s each and

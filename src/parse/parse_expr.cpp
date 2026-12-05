@@ -260,6 +260,26 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
 
         if (!dependent) {
             decl = qualified ? lookup_member(p, ctx, name) : lookup_unqualified(p, name);
+            if (!qualified && decl != 0 && at(p, Tok::ColonColon)) {
+                // Before "::" only a namespace, a type or a template is meant: a function or a
+                // variable of that name nearer by is passed over ("DebugDraw::Shapes()" inside
+                // a member function that is itself named DebugDraw).
+                u32 saved_scope = p->scope;
+                for (u32 steps = 0; steps < 16 && decl != 0; ++steps) {
+                    DeclKind found_kind = p->decls.data[decl].kind;
+                    bool is_value = found_kind == DeclKind::Function || found_kind == DeclKind::FunctionTemplate || found_kind == DeclKind::Var ||
+                                    found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator;
+                    if (!is_value) break;
+                    u32 outer = p->scopes.data[p->decls.data[decl].scope].parent;
+                    if (outer == 0) {
+                        decl = 0;
+                        break;
+                    }
+                    p->scope = outer;
+                    decl = lookup_unqualified(p, name);
+                }
+                p->scope = saved_scope;
+            }
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
             if (decl != 0) {

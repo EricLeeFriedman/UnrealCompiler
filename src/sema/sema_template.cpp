@@ -2274,10 +2274,32 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
             if (pi.tmpl == 0) return false;
             if (gc.d == 0 || s->insts.data[gc.d].tmpl != pi.tmpl) return true;
             const Inst& gi = s->insts.data[gc.d];
+            if ((pi.flags & kInstRaw) && !(gi.flags & kInstRaw)) {
+                // "A<T, Ts...>" as written, given an A with fewer arguments than are written
+                // before the pack ("A<>"): no T it could be.
+                u32 least = 0;
+                for (u32 i = 0; i < pi.arg_count; ++i) least += s->targs.data[pi.first_arg + i].kind != ArgKind::Expansion;
+                u32 has = 0;
+                for (u32 i = 0; i < gi.arg_count; ++i) {
+                    const TArg& ga = s->targs.data[gi.first_arg + i];
+                    has += ga.kind == ArgKind::Pack ? static_cast<u32>(ga.value) : 1u;
+                }
+                if (has < least) return true;
+            }
             if ((pi.flags & kInstRaw) || (gi.flags & kInstRaw) || pi.arg_count != gi.arg_count) return false;
             for (u32 i = 0; i < pi.arg_count; ++i) {
                 const TArg& pa = s->targs.data[pi.first_arg + i];
                 const TArg& ga = s->targs.data[gi.first_arg + i];
+                if (pa.kind == ArgKind::Pack && ga.kind == ArgKind::Pack) {
+                    // A pack's arguments, "T, Ts...", against the ones given: as many as are
+                    // written before "Ts..." at least, or exactly as many if there is none.
+                    u32 written = static_cast<u32>(pa.value);
+                    u32 has = static_cast<u32>(ga.value);
+                    u32 least = 0;
+                    for (u32 k = 0; k < written; ++k) least += s->targs.data[(pa.value >> 32) + k].kind != ArgKind::Expansion;
+                    if (has < least || (least == written && has != written)) return true;
+                    continue;
+                }
                 if (pa.kind != ArgKind::Type || ga.kind != ArgKind::Type) continue;
                 // (Qualifiers apart: "const T" is deduced from a const type.)
                 if (certainly_differs(s, pa.type, ga.type, depth + 1)) return true;

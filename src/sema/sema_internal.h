@@ -129,7 +129,7 @@ u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 
 struct Expr;
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst);
 // The most arguments a call or an initializer may have and still be resolved.
-enum : u32 { kMaxCallArgs = 16 };
+enum : u32 { kMaxCallArgs = 32 };
 // Which of two function templates is the more specialized for a call with `argc` arguments, by
 // whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`
 // is, 0 if neither or both. For templates outside every class template.
@@ -403,6 +403,9 @@ bool body_is_init_capture(Sema* s, u32 decl);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// The function the name at `node` ("f", "&f", "(f)") means where a value of `target`, a pointer
+// to a function, is wanted and several functions go by the name: the one of that type.
+bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst);
 // Whether the operator function body_callee gives for the operator at `node` takes the
 // operands the other way round: "a == b" decided by b's operator==(a).
 bool body_operator_reversed(Typer* t, u32 node);

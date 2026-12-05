@@ -2081,6 +2081,7 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     };
     static const Known known[] = {
         {"shufps", kSame}, {"shufpd", kSame}, {"shufps256", kSame}, {"shufpd256", kSame},
+        {"dpps", kSame}, {"dppd", kSame},
         {"sqrtps", kSame}, {"sqrtpd", kSame}, {"sqrtps256", kSame}, {"sqrtpd256", kSame}, {"sqrtss", kSame}, {"sqrtsd", kSame},
         {"cmpeqps", kSame}, {"cmpltps", kSame}, {"cmpleps", kSame}, {"cmpunordps", kSame},
         {"cmpneqps", kSame}, {"cmpnltps", kSame}, {"cmpnleps", kSame}, {"cmpordps", kSame},
@@ -2840,6 +2841,12 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     const Type ca = canonical_type(s, operands[0].type);
     Tok op = static_cast<Tok>(n.op);
     operands[1] = type_expr(t, right_node, depth + 1);
+    if (op == Tok::Equal && operands[1].type == 0 && ca.kind == TypeKind::Pointer) {
+        // "p = f" where several functions are f: the one of the type p points to.
+        u32 chosen = 0;
+        u32 chosen_inst = 0;
+        if (body_function_for(t, right_node, operands[0].type, &chosen, &chosen_inst)) operands[1] = prvalue(canonical(s, operands[0].type) & ~kQualMask);
+    }
     if (op == Tok::Equal) {
         if (ca.kind == TypeKind::Record) {
             if (t->in_template && operands[1].type == 0) return unknown();
@@ -4905,6 +4912,41 @@ bool body_member(Typer* t, u32 node, u32* decl, u32* inst) {
 }
 
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst) { return resolve_name(t, t->s->p->nodes.data[node], decl, inst); }
+
+bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Type tc = target != 0 && !is_unresolved(s, target) ? canonical_type(s, target) : Type{};
+    if (tc.kind != TypeKind::Pointer || canonical_type(s, tc.a).kind != TypeKind::Function) return false;
+    QualType wanted = canonical(s, tc.a) & ~kQualMask;
+    for (u32 steps = 0; steps < 8; ++steps) {
+        const Node& n = p->nodes.data[node];
+        bool around = (n.kind == NodeKind::Paren || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp)) && n.first != 0;
+        if (!around) break;
+        node = n.first;
+    }
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Name) return false;
+    u32 found = 0;
+    u32 found_inst = 0;
+    if (!resolve_name(t, n, &found, &found_inst)) {
+        found = n.ref;
+        found_inst = 0;
+    }
+    if (found == 0 || p->decls.data[found].kind != DeclKind::Function) return false;
+    const Decl& d = p->decls.data[found];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& other = p->decls.data[x];
+        if (other.scope != d.scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
+        QualType type = expr_decl_type(s, x, found_inst);
+        if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & ~kQualMask) != wanted) continue;
+        *decl = x;
+        *inst = found_inst;
+        return true;
+    }
+    return false;
+}
 
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {
     if (type_expr(t, node, 0).type == 0) return false;

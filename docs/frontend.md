@@ -1733,6 +1733,36 @@ the first, must be const. `__is_convertible_to` of two pointer types is judged a
 given to a parameter is. A conversion function template written to convert to a class takes
 no part where a number or a pointer is wanted of an object.
 
+A temporary with a destructor made where it may not be evaluated (the right of "&&" and
+"||", an arm of "?:") has a byte beside it that is 0 when the function starts and 1 once the
+temporary is made; the end of the full expression destroys it only if the byte says so, and
+puts the byte back. A reference is not bound to such a temporary.
+
+A base's initializer names the base by any name that means its class there: a parameter of
+the class's template ("Deleter()"), or an alias template with its arguments.
+
+A static local reference is a pointer in the module, found the first time through behind the
+guard a static local made at run time has. A constexpr pointer of a class or a namespace
+("static constexpr const TCHAR* Name = TEXT("x");") is what its initializer computes, as a
+constexpr number is.
+
+A call may have 32 arguments. An operator new called with placement arguments takes the
+defaults of the parameters left out, counted past the size it is given first.
+
+A member's own initializer, for an object of a class template's instance made with no
+constructor, is typed in that instance ("Index = kNull", a constant of the instance).
+
+"p = f" and "T (*p)(A) = f" where several functions are f: the one whose type is what p
+points to, also written "&f". Given to a parameter, or cast, it is not chosen yet.
+
+"offsetof(T, m)" for a member named alone is where m would be in a T at address 0.
+
+"A<T, Ts...>" is not deduced from an A with fewer arguments than are written before the pack
+("A<>"), so the overload that takes "A<>" is chosen.
+
+Inside a function "N::f" looks for N past a function of that name: a namespace may be named
+as a member function of the class is ("DebugDraw::Shapes()" inside "DebugDraw()").
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -1901,14 +1931,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 113 |
-| Functions generated in them, all computing what clang's do | 1270 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1185 |
+| Cases | 123 |
+| Functions generated in them, all computing what clang's do | 1330 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1244 |
 
-On the 72 quick-benchmark compiles, 213,752 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 216,794 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 212,372 are generated: 99.4%. Three of the 72 compiles
+each compile that uses them). 215,668 are generated: 99.5%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

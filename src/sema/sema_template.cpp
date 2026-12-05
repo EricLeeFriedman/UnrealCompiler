@@ -1958,12 +1958,23 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             *out = dependent_arg(Why::Syntax);
             return true;
         }
+        {
+            // A parameter that stands for a function here, passed on: that function.
+            const Node& passed = p->nodes.data[*node];
+            TArg given = {};
+            if (passed.kind == NodeKind::Name && passed.ref != 0 && p->decls.data[passed.ref].kind == DeclKind::TemplateValueParam && passed.extra == passed.tok &&
+                find_binding(s, env.inst, passed.ref, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction) {
+                *out = given;
+                return true;
+            }
+        }
         Value v = {};
         Why w = Why::None;
         if (eval_node(s, *node, env, &v, &w)) {
             out->kind = ArgKind::Value;
             out->type = v.type;
             out->value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            if (v.type == 0) out->reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
             return true;
         }
         const Node& n = p->nodes.data[*node];
@@ -1972,6 +1983,48 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             out->kind = ArgKind::ValueParam;
             out->value = n.ref;
             return true;
+        }
+        {
+            // A function's name, "f" or "&f": its address. The one function of that name
+            // where it is declared, not a template's and not a member that needs an object.
+            u32 named = *node;
+            for (u32 steps = 0; steps < 4; ++steps) {
+                const Node& at = p->nodes.data[named];
+                bool around = (at.kind == NodeKind::Paren || (at.kind == NodeKind::Unary && static_cast<Tok>(at.op) == Tok::Amp)) && at.first != 0;
+                if (!around) break;
+                named = at.first;
+            }
+            const Node& fn_node = p->nodes.data[named];
+            u32 fn = fn_node.kind == NodeKind::Name ? fn_node.ref : 0;
+            if (fn != 0 && p->decls.data[fn].kind == DeclKind::Function && !(p->decls.data[fn].flags & (kDeclTemplated | kDeclSpecialization)) &&
+                !decl_is_dependent(s, fn)) {
+                const Decl& fd = p->decls.data[fn];
+                bool alone = true;
+                QualType type = decl_type(s, fn, 0);
+                const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
+                for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && alone; x = p->decls.data[x].prev_named) {
+                    const Decl& other = p->decls.data[x];
+                    if (x == fn || other.scope != fd.scope) continue;
+                    if (++steps > 16 || (other.kind != DeclKind::Function && other.kind != DeclKind::FunctionTemplate)) alone = false;
+                    if (alone && other.kind == DeclKind::FunctionTemplate) alone = false;
+                    // (Declared again, with the same type, is the same function.)
+                    QualType again = alone ? decl_type(s, x, 0) : 0;
+                    if (alone && (again == 0 || type == 0 || is_unresolved(s, again) || is_unresolved(s, type) || canonical(s, again) != canonical(s, type))) alone = false;
+                }
+                bool is_member = p->scopes.data[fd.scope].kind == ScopeKind::Class;
+                bool is_static = false;
+                if (is_member) {
+                    const DeclSyntax* sx = syntax_or_null(s, member_declaration(s, fn, 0));
+                    is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+                }
+                if (alone && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function && (!is_member || is_static)) {
+                    out->kind = ArgKind::Value;
+                    out->reserved = kArgFunction;
+                    out->type = type_pointer(s, canonical(s, type) & ~kQualMask);
+                    out->value = fn;
+                    return true;
+                }
+            }
         }
         *out = dependent_arg(w == Why::None ? Why::Constant : w);
         return true;

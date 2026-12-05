@@ -28,6 +28,7 @@ struct Mangler {
     QualType types[10];  // the parameter types written so far that take more than one character
     u32 type_count;
     u32 inst;            // the instance the declaration being named is a member of, or 0
+    bool auto_value;     // the template argument being written is for a parameter declared "auto"
 };
 
 void put(Mangler* m, char c) { *static_cast<char*>(arena_push(m->out, 1, 1)) = c; }
@@ -242,6 +243,35 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             // (A literal given for a parameter of a function template has no type here: an
             // integer.)
             const Type vt = arg.type != 0 ? canonical_type(s, arg.type) : Type{};
+            if (arg.reserved == kArgFunction) {
+                // A function's address: "$1" and the function's whole name. For a parameter
+                // declared "auto", "$M" and the type it turned out to have come first.
+                if (m->auto_value) {
+                    put(m, str_lit("$M"));
+                    if (!put_type(m, canonical(s, arg.type), false)) return false;
+                    put(m, '1');
+                } else {
+                    put(m, str_lit("$1"));
+                }
+                u32 around = m->inst;
+                m->inst = static_cast<u32>(arg.value >> 32);
+                bool ok = mangle_function(m, static_cast<u32>(arg.value));
+                m->inst = around;
+                return ok;
+            }
+            if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) &&
+                !(vt.kind == TypeKind::Builtin && (vt.builtin == Builtin::NullPtr || vt.builtin == Builtin::Float || vt.builtin == Builtin::Double))) {
+                // A number for a parameter declared "auto": "$M", its type, "0" and the number.
+                put(m, str_lit("$M"));
+                if (arg.type == 0) {
+                    put(m, arg.reserved2 == 2 ? str_lit("I") : arg.reserved2 == 3 ? str_lit("_J") : arg.reserved2 == 4 ? str_lit("_K") : str_lit("H"));
+                } else if (!put_type(m, canonical(s, arg.type) & ~kQualMask, false)) {
+                    return false;
+                }
+                put(m, '0');
+                put_number(m, static_cast<i64>(arg.value));
+                return true;
+            }
             if (vt.kind == TypeKind::Pointer && arg.value == 0) {
                 // A null pointer, as "std::enable_if_t<...>* = nullptr" is given: zero.
                 put(m, str_lit("$0A@"));
@@ -293,7 +323,23 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
     // A function template's arguments are those of its own parameters.
     u32 first = is_function ? in.first_bind : in.first_arg;
     u32 count = is_function ? in.bind_count : in.arg_count;
-    for (u32 i = 0; i < count && ok; ++i) ok = put_template_arg(m, s->targs.data[first + i], 0);
+    // (Its parameters, in order: an argument is written by how its parameter is declared.)
+    u32 param = in.tmpl != 0 ? s->p->decls.data[in.tmpl].first_child : 0;
+    for (u32 i = 0; i < count && ok; ++i) {
+        for (;;) {
+            DeclKind kind = param != 0 ? s->p->decls.data[param].kind : DeclKind::TemplateTypeParam;
+            if (param == 0 || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) break;
+            param = s->p->decls.data[param].next;
+        }
+        m->auto_value = false;
+        if (param != 0 && s->p->decls.data[param].kind == DeclKind::TemplateValueParam) {
+            const DeclSyntax* sx = syntax_or_null(s, param);
+            for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !m->auto_value; ++tok) m->auto_value = kw_at(s, tok) == Kw::auto_;
+        }
+        ok = put_template_arg(m, s->targs.data[first + i], 0);
+        if (param != 0) param = s->p->decls.data[param].next;
+    }
+    m->auto_value = outer.auto_value;
     put(m, '@');
     std::memcpy(static_cast<void*>(m->names), outer.names, sizeof(outer.names));
     std::memcpy(static_cast<void*>(m->types), outer.types, sizeof(outer.types));
@@ -1183,7 +1229,11 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     }
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) return false;
-    if (d.flags & (kDeclSpecialization | kDeclLocal | kDeclHidden | kDeclLambda)) return false;
+    // (A member function defined for one instance of its class template, "template <> void
+    // C<int>::f() {}", is that instance's member like any other.)
+    bool for_instance = d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && inst != 0 && specialized_member_inst(s, decl) == inst;
+    if ((d.flags & kDeclSpecialization) && !for_instance) return false;
+    if (d.flags & (kDeclLocal | kDeclHidden | kDeclLambda)) return false;
     // A member of a class template, or a function template's function, is named in an instance.
     if (inst == 0 && ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl))) return false;
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {

@@ -558,6 +558,13 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
                 return Answer::Yes;
             }
         }
+        if (pf.kind == TypeKind::Record && tt.kind != TypeKind::Record) {
+            // An object to a number or a pointer: by a conversion function of its class, as
+            // an argument given to a parameter of that type is judged.
+            Expr value = expr_of_declared(s, from, false);
+            int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+            if (judged >= 0) return answer(judged == 1);
+        }
         return Answer::Unknown;  // (or a conversion function decides)
     }
     if (plain_from == plain_to) return Answer::Yes;

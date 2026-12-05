@@ -1247,7 +1247,7 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
 // specializes itself, which is found only from a use of the instance.)
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     if (linkage_of(s, definition, inst, true, comdat)[0] != 'd') return true;
-    return inst != 0 && (s->p->decls.data[definition].flags & kDeclSpecialization) != 0;
+    return inst != 0 && ((s->p->decls.data[definition].flags & kDeclSpecialization) != 0 || specialized_member_inst(s, definition) == inst);
 }
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
 Val load(Emit* e, Val lvalue);
@@ -1615,6 +1615,7 @@ Val member_expr(Emit* e, u32 node) {
 }
 
 Val through_conversion(Emit* e, Val object, bool explicit_too);
+Val through_conversion_to(Emit* e, Val object, QualType to);
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
 
 Val rvalue(Emit* e, u32 node) {
@@ -2325,6 +2326,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         return captured;
     }
     const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::TemplateValueParam) {
+        // One that stands for a function here ("template <auto Fn>" given a function's name):
+        // that function's address.
+        TArg given = {};
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction) {
+            const Type pointer = canonical_type(s, given.type);
+            return function_address(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), canonical(s, pointer.a) & ~kQualMask);
+        }
+    }
     if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::TemplateValueParam) return constant_expr(e, node, typed.type);
     if (d.kind == DeclKind::Field) {
         // A member named alone in a member function: this->m.
@@ -3800,6 +3810,18 @@ Val through_conversion(Emit* e, Val object, bool explicit_too) {
     u32 inst = 0;
     u32 fn = class_scalar_function(s, object.type, explicit_too, &inst);
     if (fn == 0) return fail(e, "an object where a number is needed, with no operator or conversion chosen");
+    return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
+}
+
+// The object `object` cast to the type `to`, a number or a pointer: through the conversion
+// function that is not explicit, if its class has one ("operator T*()" beside "explicit operator
+// bool()", for a cast to a pointer); else as a condition takes it.
+Val through_conversion_to(Emit* e, Val object, QualType to) {
+    Sema* s = e->s;
+    if (e->why != nullptr) return Val{};
+    u32 inst = 0;
+    u32 fn = scalar_of(s, to).kind != kBool ? class_scalar_function(s, object.type, false, &inst) : 0;
+    if (fn == 0) return through_conversion(e, object, true);
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }
 
@@ -5729,7 +5751,7 @@ Val cast_expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     if (operand.is_lvalue && operand.scalar.kind == kNone && canonical_type(s, operand.type).kind == TypeKind::Record) {
         // An object cast to a number or a pointer: its conversion function, an explicit one too.
-        operand = through_conversion(e, operand, true);
+        operand = through_conversion_to(e, operand, typed.type);
     } else if (operand.is_lvalue) {
         operand = load(e, operand);
     }
@@ -5915,7 +5937,7 @@ Val expr(Emit* e, u32 node) {
                 Val value = expr(e, operand);
                 if (e->why != nullptr) return Val{};
                 if (value.is_lvalue && value.scalar.kind == kNone && canonical_type(s, value.type).kind == TypeKind::Record) {
-                    value = through_conversion(e, value, true);
+                    value = through_conversion_to(e, value, typed.type);
                 } else if (value.is_lvalue) {
                     value = load(e, value);
                 }
@@ -7197,8 +7219,10 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
-    if (inst != 0 && is_function && (d.flags & kDeclSpecialization) && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_)) {
-        // A function template's instance the program specializes itself is a function like
+    if (inst != 0 && is_function && ((d.flags & kDeclSpecialization) || specialized_member_inst(s, decl) == inst) && !has_specifier(s, decl, Kw::inline_) &&
+        !has_specifier(s, decl, Kw::constexpr_)) {
+        // A function template's instance the program specializes itself, or a member of a
+        // class template's instance that it defines for that instance, is a function like
         // any other: this object file's, unless it is inline.
         return "dso_local ";
     }

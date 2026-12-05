@@ -106,6 +106,26 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     return other_type != 0 && !is_unresolved(s, other_type) && canonical(s, other_type) == canonical(s, *type);
 }
 
+// A member defined outside its class is not among the class's names: they are gathered
+// once, by class and name.
+void outside_definitions(Sema* s) {
+    const Parser* p = s->p;
+    if (s->outside_built) return;
+    s->outside_built = true;
+    for (u32 x = 1; x < p->decls.count; ++x) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate) continue;
+        if (xd.scope == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class || xd.parent == p->scopes.data[xd.scope].owner) continue;
+        if (xd.kind == DeclKind::Function && xd.parent != 0 && p->decls.data[xd.parent].kind == DeclKind::FunctionTemplate) continue;
+        if (xd.flags & (kDeclHidden | kDeclFriend | kDeclLocal)) continue;
+        u32* head = s->outside_defs.find_or_add((u64{xd.scope} << 32) | xd.name, 0);
+        s->outside_list.push(Entity{x, *head});
+        *head = static_cast<u32>(s->outside_list.count);
+    }
+}
+
+u32 member_specialization_inst(Sema* s, u32 function);
+
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
 // class template, a member template or a function template that is declared first and defined
 // later. It is the one of that name in the same scope whose type in `inst` is `fn`'s. `fn`
@@ -143,10 +163,24 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
             if (declared != 0) return declared;
         }
     }
-    if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return fn;
     u32 placed = is_template ? d.parent : fn;
     const Decl& pd = p->decls.data[placed];
     QualType type = 0;
+    bool in_class_template = inst != 0 && !is_template && p->scopes.data[pd.scope].kind == ScopeKind::Class && p->scopes.data[pd.scope].owner != 0 &&
+                             (p->decls.data[p->scopes.data[pd.scope].owner].flags & kDeclTemplated) != 0;
+    if (in_class_template) {
+        // A member of a class template's instance that the program defines for that instance
+        // itself ("template <> void C<int>::f() { ... }"): that definition, before the
+        // template's own.
+        outside_definitions(s);
+        const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            u32 x = s->outside_list.data[at - 1].decl;
+            if (p->decls.data[x].kind != DeclKind::Function || member_specialization_inst(s, x) != inst) continue;
+            if (defines(s, fn, x, inst, &type)) return x;
+        }
+    }
+    if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return fn;
     // A later declaration in the same namespace.
     const u32* latest = p->names.find((u64{pd.scope} << 32) | pd.name);
     u32 steps = 0;
@@ -157,27 +191,15 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         if (defines(s, fn, other, inst, &type)) return other;
     }
     if (p->scopes.data[pd.scope].kind != ScopeKind::Class) return fn;
-    // A member defined outside its class is not among the class's names: they are gathered
-    // once, by class and name.
-    if (!s->outside_built) {
-        s->outside_built = true;
-        for (u32 x = 1; x < p->decls.count; ++x) {
-            const Decl& xd = p->decls.data[x];
-            if (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate) continue;
-            if (xd.scope == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class || xd.parent == p->scopes.data[xd.scope].owner) continue;
-            if (xd.kind == DeclKind::Function && xd.parent != 0 && p->decls.data[xd.parent].kind == DeclKind::FunctionTemplate) continue;
-            if (xd.flags & (kDeclHidden | kDeclFriend | kDeclLocal)) continue;
-            u32* head = s->outside_defs.find_or_add((u64{xd.scope} << 32) | xd.name, 0);
-            s->outside_list.push(Entity{x, *head});
-            *head = static_cast<u32>(s->outside_list.count);
-        }
-    }
+    outside_definitions(s);
     const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
         u32 x = s->outside_list.data[at - 1].decl;
         const Decl& xd = p->decls.data[x];
         if (xd.kind != pd.kind) continue;
         u32 other = is_template ? xd.target : x;
+        // (One written for one instance of the class is that instance's alone: found above.)
+        if (in_class_template && member_specialization_inst(s, x) != 0) continue;
         if (defines(s, fn, other, inst, &type)) return other;
     }
     return fn;
@@ -1529,6 +1551,11 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     // A literal written for a function template's parameter carries no type:
                     // the parameter's own, where that is a type and not another parameter.
                     QualType declared = decl_type(s, decl, t->env.inst);
+                    if (declared != 0 && is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto && arg.reserved2 != 0) {
+                        // (Declared "auto": the type of what was written for it.)
+                        static const Builtin written[4] = {Builtin::Int, Builtin::UInt, Builtin::LongLong, Builtin::ULongLong};
+                        return prvalue(type_builtin(s, written[(arg.reserved2 - 1) & 3]));
+                    }
                     if (declared == 0 || is_unresolved(s, declared)) return unknown();
                     TypeKind kind = canonical_type(s, declared).kind;
                     if (kind != TypeKind::Builtin && kind != TypeKind::Enum) return unknown();
@@ -3417,8 +3444,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
             }
             // (operator[] is a member: of an array or a pointer, "[]" is built in whatever
-            // the index is, an enum too. An index that is an object is not followed.)
-            if (index.type == 0 || canonical_type(s, index.type).kind == TypeKind::Record) return unknown();
+            // the index is, an enum too. An index that is an object is what its class's one
+            // conversion function to a number or an enum gives.)
+            if (index.type != 0 && canonical_type(s, index.type).kind == TypeKind::Record) {
+                Expr converted = {};
+                if (class_scalar_conversion(s, index, false, &converted) != 1) return unknown();
+                index = converted;
+            }
+            if (index.type == 0) return unknown();
             // "v[i]" of a vector (GNU vector_size): one of its elements.
             if (oc.kind == TypeKind::Vector && promoted(s, index) != Builtin::None && !is_floating(promoted(s, index))) {
                 Expr element = lvalue(canonical(s, oc.a) | qt_quals(canonical(s, object.type)));
@@ -5207,6 +5240,7 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) 
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
 
 u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
+u32 specialized_member_inst(Sema* s, u32 fn) { return member_specialization_inst(s, fn); }
 
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct) { return constructor_for(t, type, init, direct, 0); }
 

@@ -219,6 +219,8 @@ struct Emit {
     bool is_destructor;    // the function is a destructor: a return goes on to destroy the members
     bool moving;           // an object is being moved member by member: a member's own function that moves is the one called
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
+    u32 call_site;         // while a call's default arguments are generated: the call's token, which is
+                           //   where "__builtin_LINE()" written in one of them is
     u32 epilogue;          // a destructor: the label where that begins
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
     QualType clean_type[128];  //   variables and parameters
@@ -2461,7 +2463,26 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         } else if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) {
             return fail(e, "a static member");
         }
-        if (is_reference(s, declared)) return fail(e, "a reference that is a variable of a namespace");
+        if (is_reference(s, declared)) {
+            // A reference that some other object file defines ("extern T& x;"): the variable
+            // holds the address of what it refers to. (One defined here is not made yet.)
+            bool defined_here = !variable_is_extern(s, decl);
+            const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+            for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+                const Decl& other = p->decls.data[x];
+                if (other.kind == DeclKind::Var && other.scope == d.scope && (other.init != 0 || !variable_is_extern(s, x))) defined_here = true;
+            }
+            if (defined_here) return fail(e, "a reference that is a variable of a namespace");
+            Str name = mangled(e, decl, 0);
+            if (name.len == 0) return fail(e, "a variable with no mangled name yet");
+            note_used(e->m, name, decl, 0, false);
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = load ptr, ptr @\"%.*s\", align 8%c", S(v.text), S(name), 10);
+            v.type = canonical_type(s, declared).a;
+            v.scalar = scalar_of(s, v.type);
+            return v;
+        }
         // A const variable of a namespace has no name others can use, unless it is declared
         // extern: its value is used.
         // (A static member declared in its class with no value there is defined elsewhere.)
@@ -3432,12 +3453,22 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         }
     }
     Typer around = e->typer;
+    u32 site_before = e->call_site;
     for (u32 at = 0; at < all_count; ++at) {
         u32 arg = all_args[at];
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
         // (A default is an expression of where the function is declared, in the function's
         // instance: typed there, generated here.)
-        if (at == written_count && default_owner != 0) body_begin(s, &e->typer, default_owner, callee_inst);
+        if (at == written_count && default_owner != 0) {
+            body_begin(s, &e->typer, default_owner, callee_inst);
+            if (node != 0 && site_before == 0) {
+                // (Where the call begins: the first token of what is called.)
+                u32 begins = p->nodes.data[node].first != 0 ? p->nodes.data[node].first : node;
+                for (u32 steps = 0; steps < 16 && p->nodes.data[begins].kind == NodeKind::Member && p->nodes.data[begins].first != 0; ++steps) begins = p->nodes.data[begins].first;
+                const Node& bn = p->nodes.data[begins];
+                e->call_site = bn.kind == NodeKind::Name && bn.extra != 0 && bn.extra < bn.tok ? bn.extra : bn.tok;
+            }
+        }
         bool is_element = given == nullptr && all_use[at] != 0;
         u32 pack_before = is_element ? body_pack_begin(&e->typer, uses[all_use[at] - 1], all_element[at] - 1) : 0;
         if (argc < ft.c) {
@@ -3552,6 +3583,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         ++argc;
     }
     e->typer = around;
+    e->call_site = site_before;
     if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
         args[argc].text = str_lit("0");
         args[argc].scalar = Scalar{kInt, 32, true};
@@ -4198,16 +4230,30 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         return v;
     }
     bool wants_file = str_eq(name, str_lit("__builtin_FILE"));
-    if ((wants_file || str_eq(name, str_lit("__builtin_LINE"))) && argc == 0) {
+    bool wants_function = str_eq(name, str_lit("__builtin_FUNCTION")) || str_eq(name, str_lit("__builtin_FUNCSIG"));
+    bool wants_column = str_eq(name, str_lit("__builtin_COLUMN"));
+    if ((wants_file || wants_function || wants_column || str_eq(name, str_lit("__builtin_LINE"))) && argc == 0) {
         // Where the call is written. In what a macro expands to, that is where the macro is
         // used: taken from the nearest token before it that the file itself spells, which is
         // on the line the use starts on or, in a use over several lines, one of its lines.
-        u32 at = p->nodes.data[n.first].tok;
+        // (Written in a default argument, it is where the call that leaves the argument out is.)
+        u32 at = e->call_site != 0 ? e->call_site : p->nodes.data[n.first].tok;
         for (u32 steps = 0; at > 0 && steps < 65536 && !(p->toks.data[at].flags & kPpFileLoc); ++steps) --at;
         Str file = {};
         u32 line = 0;
         if (!pp_presumed(p->pp, p->toks.data[at].loc, &file, &line)) return fail(e, "the place of a call that is not known");
-        if (!wants_file) return constant(e, type, line);
+        if (wants_column) {
+            u32 column = 0;
+            if (!pp_column(p->pp, p->toks.data[at].loc, &column)) return fail(e, "the place of a call that is not known");
+            return constant(e, type, column);
+        }
+        if (wants_function) {
+            // The function the call is in, by its name alone. (clang writes its whole
+            // signature for __builtin_FUNCSIG; that is not composed here.)
+            const Decl& in = p->decls.data[e->fn];
+            file = in.name != 0 && in.name < kNameSpecial ? ident_text(s, in.name) : str_lit("");
+        }
+        if (!wants_file && !wants_function) return constant(e, type, line);
         u64 start = arena_pos(e->scratch);
         char* bytes = static_cast<char*>(arena_push(e->scratch, file.len + 1, 1));
         std::memcpy(bytes, file.data, file.len);
@@ -4706,7 +4752,8 @@ Val call_expr(Emit* e, u32 node) {
             case kWhyAmbiguous: return fail(e, "a call no candidate is the best for by the rules followed");
             case kWhyNoCandidate: return fail(e, "a call nothing found can take");
             case kWhyTooMany: return fail(e, "a call with more candidates than are looked at");
-            default: return fail(e, "a call that is not of a function by name");
+            default:
+                return fail(e, "a call that is not of a function by name");
         }
     }
     {

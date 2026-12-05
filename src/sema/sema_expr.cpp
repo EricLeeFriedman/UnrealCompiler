@@ -1992,7 +1992,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         if (text.len == std::strlen(k.name) && std::memcmp(text.data, k.name, text.len) == 0) return prvalue(type_builtin(s, k.result));
     }
     // Where the call is written: the file's name, and the line.
-    if (str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FUNCTION"))) {
+    if (str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FUNCTION")) || str_eq(text, str_lit("__builtin_FUNCSIG"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst));
     }
     if (str_eq(text, str_lit("__builtin_LINE")) || str_eq(text, str_lit("__builtin_COLUMN"))) return prvalue(type_builtin(s, Builtin::UInt));

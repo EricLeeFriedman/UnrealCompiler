@@ -1643,4 +1643,15 @@ bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line) {
     return true;
 }
 
+bool pp_column(Pp* pp, u32 loc, u32* column) {
+    if (loc >= kPpScratchBase) return false;
+    u32 index = tu_file_at(pp, loc);
+    const PpTuFile& f = pp->tu_files.data[index];
+    PpFile* tables = f.file != 0 ? &pp->session->files.data[f.file] : &pp->predefines;
+    u32 offset = loc - f.loc_base;
+    u32 line = pp_file_line(pp->session, tables, offset);
+    *column = offset - tables->line_starts[line - 1] + 1;
+    return true;
+}
+
 }  // namespace uc

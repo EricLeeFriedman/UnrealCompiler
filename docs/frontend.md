@@ -1880,6 +1880,14 @@ object files may define the function too, the number is that of the scope the cl
 declared in, as a static local's is; else it is which of the function's classes of that
 name it is (clang counts those in the order it first names them, which may differ).
 
+"__builtin_LINE()", "__builtin_COLUMN()", "__builtin_FILE()" and "__builtin_FUNCTION()"
+written in a default argument are of the call that leaves the argument out: where what is
+called begins, and the function the call is in ("std::source_location::current()").
+"__builtin_FUNCSIG()" gives the function's name alone, not its whole signature.
+
+A reference that is a variable of a namespace and that another object file defines
+("extern T& x;") is a pointer read from that variable. One defined here is not made yet.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2048,14 +2056,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 155 |
-| Functions generated in them, all computing what clang's do | 1662 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1551 |
+| Cases | 156 |
+| Functions generated in them, all computing what clang's do | 1665 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1554 |
 
-On the 72 quick-benchmark compiles, 235,001 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 236,792 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 234,426 are generated: 99.8%. Three of the 72 compiles
+each compile that uses them). 236,233 are generated: 99.8%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

@@ -1251,8 +1251,11 @@ bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32*
     u32 fn = p->scopes.data[pd.scope].kind == ScopeKind::Function ? p->scopes.data[pd.scope].owner : 0;
     if (fn == 0 || inst == 0) return false;
     QualType type = expr_decl_type(s, fn, inst);
-    if (type == 0 || is_unresolved(s, type)) return false;
-    const Type ft = canonical_type(s, type);
+    bool deducing = (type == 0 || is_unresolved(s, type)) && s->deducing_type != 0 && s->deducing_inst == inst &&
+                    (s->deducing_fn == fn || function_definition(s, s->deducing_fn, inst) == fn);
+    if (!deducing && (type == 0 || is_unresolved(s, type))) return false;
+    // (The type of a function whose result is being worked out from its body: its parameters are known.)
+    const Type ft = deducing ? type_of(s, s->deducing_type) : canonical_type(s, type);
     if (ft.kind != TypeKind::Function) return false;
     u32 fixed = 0;
     u32 before = 0;
@@ -2146,7 +2149,23 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     return unknown();
 }
 
+static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth);
+
 Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
+    // "(o.*m)(args)": the member function is named here, where it is called.
+    const Parser* p = t->s->p;
+    u32 through = n.first;
+    while (through != 0 && p->nodes.data[through].kind == NodeKind::Paren && p->nodes.data[through].first != 0) through = p->nodes.data[through].first;
+    const Node bn = through != 0 ? p->nodes.data[through] : Node{};
+    bool member = bn.kind == NodeKind::Binary && (static_cast<Tok>(bn.op) == Tok::ArrowStar || static_cast<Tok>(bn.op) == Tok::PeriodStar);
+    u32 outer = t->called_member;
+    t->called_member = member ? bn.first : 0;
+    Expr e = call_expr_inner(t, node, n, depth);
+    t->called_member = outer;
+    return e;
+}
+
+static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (n.first == 0) return unknown();
@@ -2753,6 +2772,31 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     u32 right_node = s->p->nodes.data[n.first].next;
     Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
     if (operands[0].type == 0 || operands[1].type == 0) return unknown();
+    if (op == Tok::ArrowStar || op == Tok::PeriodStar) {
+        // "p->*m" and "o.*m": the member m points to, of the object. A member function so
+        // named can only be called, and is typed as the function it is.
+        const Type mc = canonical_type(s, operands[1].type);
+        Type oc = canonical_type(s, operands[0].type);
+        if (mc.kind != TypeKind::MemberPointer) return unknown();
+        u32 object_quals = qt_quals(canonical(s, operands[0].type));
+        if (op == Tok::ArrowStar) {
+            if (oc.kind != TypeKind::Pointer) return unknown();  // (a class's own operator->* is not followed)
+            object_quals = qt_quals(canonical(s, oc.a));
+            oc = canonical_type(s, oc.a);
+        }
+        if (oc.kind != TypeKind::Record) return unknown();
+        QualType member = canonical(s, mc.a);
+        if (type_of(s, member).kind == TypeKind::Function) {
+            if (t->called_member != n.first) {
+                t->invalid = true;
+                return unknown();
+            }
+            return lvalue(member & ~kQualMask);
+        }
+        Expr e = lvalue(member | (object_quals & (kQualConst | kQualVolatile)));
+        if (op == Tok::PeriodStar && operands[0].category != kLvalue) e.category = kXvalue;
+        return e;
+    }
     // What C++20 rewrites the operator to if no function of its own name takes the operands.
     u32 rewritten = 0;
     if (op == Tok::ExclaimEqual) rewritten = kNameOperatorTok + static_cast<u32>(Tok::EqualEqual);
@@ -3550,7 +3594,17 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             int all = 1;
             if (callee.kind == NodeKind::Member) all = expr_valid(t, callee.first, depth + 1);
             // (What is called is some other expression, "((F&&)f)(args)": it too.)
-            if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) all = expr_valid(t, n.first, depth + 1);
+            if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) {
+                // ("(o.*m)(args)": the member function is named where it is called.)
+                u32 through = n.first;
+                while (p->nodes.data[through].kind == NodeKind::Paren && p->nodes.data[through].first != 0) through = p->nodes.data[through].first;
+                const Node bn = p->nodes.data[through];
+                bool member = bn.kind == NodeKind::Binary && (static_cast<Tok>(bn.op) == Tok::ArrowStar || static_cast<Tok>(bn.op) == Tok::PeriodStar);
+                u32 outer = t->called_member;
+                if (member) t->called_member = bn.first;
+                all = expr_valid(t, n.first, depth + 1);
+                t->called_member = outer;
+            }
             if (all == 0) return 0;
             for (u32 arg = callee.next; arg != 0 && all != 0; arg = p->nodes.data[arg].next) {
                 int one = expr_valid(t, arg, depth + 1);

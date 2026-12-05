@@ -257,6 +257,8 @@ struct Typer {
     QualType auto_types[8];  // some types: those parameters and what each is declared as for that call
     u32 auto_count;
     u64 variant;        // a hash of those types: what is kept for a node is kept apart by it. 0 outside
+    u32 called_member;  // the left operand of the "o.*m" or "p->*m" being called: a member function so
+                        //   named is ill-formed anywhere else
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
 };

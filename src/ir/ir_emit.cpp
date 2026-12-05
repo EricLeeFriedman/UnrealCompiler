@@ -218,6 +218,7 @@ struct Emit {
     bool is_constructor;   // the function is a constructor: it returns "this"
     bool is_destructor;    // the function is a destructor: a return goes on to destroy the members
     bool moving;           // an object is being moved member by member: a member's own function that moves is the one called
+    bool move_value;       // the object value_into is asked to make next is moved from what it is given
     u32 epilogue;          // a destructor: the label where that begins
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
     QualType clean_type[128];  //   variables and parameters
@@ -2966,7 +2967,9 @@ Val assign_expr(Emit* e, u32 node) {
                 Val target = expr(e, n.first);
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
+                e->moving = body_assignment_moves(&e->typer, node);
                 copy_bytes(e, target.text, converted, layout, true);
+                e->moving = false;
                 return target;
             }
             Val from = expr(e, n.last);
@@ -2975,7 +2978,11 @@ Val assign_expr(Emit* e, u32 node) {
             if (!from.is_lvalue || !left.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, left.type & ~kQualMask)) {
                 return fail(e, "an assignment of an object from something that is not one of its class");
             }
+            // (What is not an lvalue is moved, where the class is given an operator= that
+            // moves: each member by its own function that moves, if it has one.)
+            e->moving = body_assignment_moves(&e->typer, node);
             copy_bytes(e, left.text, from.text, layout, true);
+            e->moving = false;
             return left;
         }
     }
@@ -5174,7 +5181,12 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     if (r.implicit == kImplicitNone) {
         // A constructor declared "= default" is the one the class would have had anyway.
         const DeclSyntax* sx = syntax_or_null(s, r.decl);
-        if (sx != nullptr && (sx->extra & kSyntaxDefaulted)) r.implicit = argc == 0 ? kImplicitDefault : kImplicitCopy;
+        if (sx != nullptr && (sx->extra & kSyntaxDefaulted)) {
+            QualType declared = decl_type(s, r.decl, r.inst);
+            const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+            bool moves = dt.kind == TypeKind::Function && dt.c == 1 && canonical_type(s, s->type_lists.data[dt.b]).kind == TypeKind::RValueRef;
+            r.implicit = argc == 0 ? kImplicitDefault : moves ? kImplicitMove : kImplicitCopy;
+        }
     }
     if (r.implicit == kImplicitDefault) {
         // No constructor of the class's own: its members' initializers, after zeros if the
@@ -5188,7 +5200,10 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             fail(e, "a copy from something that is not one expression");
             return;
         }
+        // (A move: each member that is an object by its class's own constructor that moves, if it has one.)
+        e->move_value = r.implicit == kImplicitMove;
         value_into(e, args[0], to, type);
+        e->move_value = false;
         return;
     }
     {
@@ -5254,6 +5269,10 @@ void object_into(Emit* e, u32 node, Str to, QualType type) { construct_into(e, t
 void value_into(Emit* e, u32 node, Str to, QualType type) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    // (Whether this object is moved from what it is given: asked for by whoever calls, and
+    // not passed on to what the expression itself makes.)
+    bool moving = e->move_value;
+    e->move_value = false;
     if (e->why != nullptr) return;
     const RecordLayout* layout = plain_layout(s, type);
     if (layout == nullptr) {
@@ -5367,7 +5386,9 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             fail(e, "an object made from a value that has no address");
             return;
         }
+        e->moving = moving;
         copy_bytes(e, to, part, plain_layout(s, type));
+        e->moving = false;
         return;
     }
     if (typed.type == 0 || canonical(s, typed.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
@@ -5389,7 +5410,9 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         fail(e, "an object made from a value that has no address");
         return;
     }
+    e->moving = moving;
     copy_bytes(e, to, from.text, layout);
+    e->moving = false;
 }
 
 Val cast_expr(Emit* e, u32 node) {
@@ -6549,8 +6572,11 @@ void statement_inner(Emit* e, u32 node) {
             if (canonical_type(s, e->result).kind == TypeKind::Record) {
                 // An object: made where the caller said, or handed back as an integer.
                 Passing pass = result_passing(s, e->result, e->this_class != 0);
+                // (A local variable returned by its name is moved from.)
+                e->typer.returned = n.first;
                 if (pass.how == kPassAddress) {
                     object_into(e, n.first, str_lit("%ret"), e->result & ~kQualMask);
+                    e->typer.returned = 0;
                     if (e->why != nullptr) return;
                     leave(e);
                     ensure_block(e);
@@ -6558,6 +6584,7 @@ void statement_inner(Emit* e, u32 node) {
                 } else if (pass.how == kPassCoerced) {
                     Str slot = temp_slot(e, pass.size, pass.align);
                     object_into(e, n.first, slot, e->result & ~kQualMask);
+                    e->typer.returned = 0;
                     if (e->why != nullptr) return;
                     leave(e);
                     ensure_block(e);
@@ -6565,6 +6592,7 @@ void statement_inner(Emit* e, u32 node) {
                     putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(bits), reg_type(pass.scalar), S(slot), pass.align);
                     putf(e->out, "  ret %s %.*s\n", reg_type(pass.scalar), S(bits));
                 } else {
+                    e->typer.returned = 0;
                     fail(e, "a function that returns this type");
                     return;
                 }
@@ -8412,6 +8440,20 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
             if (ux != nullptr && (ux->extra & kSyntaxDefaulted)) {
                 ++stats->functions;
                 putf(m->out, "; not generated: %.*s: a function declared \"= default\" that is called by its name%c%c", S(used.name), 10, 10);
+            }
+            if (used.decl != 0) {
+                // (And one with a body that only this module can define, inline or a
+                // template's instance: every call of one asks for it to be generated. One
+                // that was never asked for would be missing when the program is linked.)
+                u32 definition = definition_of(s, used.decl, used.inst);
+                const Decl& dd = s->p->decls.data[definition];
+                bool comdat = false;
+                bool has_body = dd.init != 0 && s->p->nodes.data[dd.init].kind == NodeKind::Body;
+                if (has_body && linkage_of(s, definition, used.inst, true, &comdat)[0] != 'd' &&
+                    m->is_wanted.find((u64{used.inst} << 32) | definition) == nullptr) {
+                    ++stats->functions;
+                    putf(m->out, "; not generated: %.*s: a function that is called and was never asked for%c%c", S(used.name), 10, 10);
+                }
             }
             declare_function(m, used);
             continue;

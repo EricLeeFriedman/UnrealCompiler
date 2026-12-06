@@ -1613,6 +1613,10 @@ into "if (Header == nullptr) { AllocateNewBlock: ... }") is taken where nothing 
 the statements the label is in, below the ones both are in, was alive at the label: each
 label keeps the statements it is in and how many objects were alive where each began.
 
+"__builtin_ia32_pmuludq128" and "pmuldq128" (_mm_mul_epu32, _mm_mul_epi32) multiply the low
+32 bits of each 64-bit half, unsigned or signed, as clang writes them: masked or shifted in
+"<2 x i64>", then given back as the first argument's type.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2329,14 +2333,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 228 |
-| Functions generated in them, all computing what clang's do | 2245 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2066 |
+| Cases | 229 |
+| Functions generated in them, all computing what clang's do | 2248 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2069 |
 
 On the 72 quick-benchmark compiles, 249,752 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 249,585 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 249,586 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

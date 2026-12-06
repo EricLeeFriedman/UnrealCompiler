@@ -4441,6 +4441,28 @@ int f() { static thread_local int x = 3; return ++x; }
 inline void* g(void* p) { thread_local void* b = nullptr; void* o = b; b = p; return o; }
 int run() { int a = f(); a += f(); g(&a); return a + (g(nullptr) == &a); }
 
+==== thread_local_local_variables_made_the_first_time_through
+int seed();
+int f() { static thread_local int x = seed(); static thread_local int y = seed() + 1; return ++x + y; }
+inline int g() { thread_local int p = seed(); thread_local int q = seed(); return p++ + q; }
+int seed() { return 3; }
+int run() { return f() + g(); }
+
+==== a_thread_local_object_made_by_its_constructor
+int seed();
+int f() { static thread_local int x = seed(); return ++x; }
+struct P { int a; P() : a(seed()) {} };
+inline int g() { thread_local P p; return p.a++; }
+int seed() { return 3; }
+int run() { int a = f(); a += f(); return a + g() * 10 + g() * 100; }
+
+==== thread_local_objects_with_destructors
+int dead;
+struct Q { int a; Q() : a(1) {} ~Q() { ++dead; } };
+inline int g() { thread_local Q q; return q.a++; }
+int h() { static thread_local Q r; return r.a++; }
+int run() { return g() + h(); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

@@ -2465,8 +2465,19 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
                 return Str{text, name.len + 3};
             }
         }
-        fail(e, "a local variable that is extern, of a variable declared nowhere else");
-        return Str{};
+        // Declared nowhere else: this declaration is that variable's, named as the namespace's.
+        Str name = mangled(e, decl, 0);
+        if (name.len == 0) {
+            fail(e, "a local variable that is extern, of a variable declared nowhere else");
+            return Str{};
+        }
+        note_used(m, name, decl, 0, false);
+        char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
+        text[0] = '@';
+        text[1] = '"';
+        std::memcpy(text + 2, name.data, name.len);
+        text[name.len + 2] = '"';
+        return Str{text, name.len + 3};
     }
     QualType type = declared_type(e, decl);
     if (type == 0 || is_unresolved(s, type)) {
@@ -7826,7 +7837,41 @@ void range_for_statement(Emit* e, u32 node) {
         fail(e, "a local variable with no type");
         return;
     }
-    Val over = expr(e, rf.range);
+    Val over = {};
+    if (s->p->nodes.data[rf.range].kind == NodeKind::InitList) {
+        // "for (x : {a, b})": the elements are made in an array that lasts as long as the loop.
+        QualType element = rf.over.type;
+        u64 size = 0;
+        u32 align = 0;
+        Why el_why = Why::None;
+        if (!sema_size_align(s, element, &size, &align, &el_why) || size == 0 || rf.bound > 4096) {
+            fail(e, "a range-based for over a list of elements whose size is not known");
+            return;
+        }
+        Scalar sc = scalar_of(s, element);
+        bool is_class = canonical_type(s, element).kind == TypeKind::Record;
+        if (!is_class && (sc.kind == kNone || sc.kind == kVoid)) {
+            fail(e, "a range-based for over a list of elements of this type");
+            return;
+        }
+        Str array = temp_slot(e, static_cast<u32>(size * rf.bound), align);
+        u32 at = 0;
+        for (u32 c = s->p->nodes.data[rf.range].first; c != 0 && e->why == nullptr; c = s->p->nodes.data[c].next, ++at) {
+            Str place = at == 0 ? array : offset_address(e, array, size * at);
+            if (is_class) {
+                construct_into(e, element, c, false, place);
+                push_clean(e, place, element);
+            } else {
+                store(e, convert(e, rvalue_for(e, c, element), element, false), place);
+            }
+            flush_temps(e);
+        }
+        over.text = array;
+        over.type = element;
+        over.is_lvalue = true;
+    } else {
+        over = expr(e, rf.range);
+    }
     if (e->why != nullptr) return;
     if (!over.is_lvalue) {
         fail(e, "a range-based for over a value that is not an object");

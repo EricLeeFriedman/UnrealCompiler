@@ -485,7 +485,7 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
     } else {
         for (u32 x = 1; x <= cls; ++x) {
             const Decl& other = p->decls.data[x];
-            if (other.kind != DeclKind::Class || other.name != d.name || !(other.flags & kDeclLocal) || tag_key(s, x) != x) continue;
+            if (other.kind != d.kind || other.name != d.name || !(other.flags & kDeclLocal) || (other.kind == DeclKind::Class && tag_key(s, x) != x)) continue;
             u32 at = other.scope;
             while (at > 1 && p->scopes.data[at].kind == ScopeKind::Block) at = p->scopes.data[at].parent;
             if (at == sc) ++number;
@@ -603,10 +603,15 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 // A class declared in a function: its name, "?", a number and "?", and the
                 // function's whole name. The number is that of the scope it is declared in
                 // (as a static local's is) where other object files may define the function
-                // too; else which of the function's classes of that name it is, from 1.
-                if (c.kind != TypeKind::Record || by_typedef) return false;
-                const char* key = sema_class_keyword(s, c.a);
-                put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
+                // too; else which of the function's classes of that name it is, from 1. An
+                // enum so too, after "W4".
+                if (by_typedef) return false;
+                if (c.kind == TypeKind::Enum) {
+                    put(m, str_lit("W4"));
+                } else {
+                    const char* key = sema_class_keyword(s, c.a);
+                    put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
+                }
                 put_name(m, ident_text(s, own_name));
                 if (!put_local_home(m, c.a, c.d)) return false;
                 put(m, '@');
@@ -1050,7 +1055,13 @@ bool mangle_variable(Mangler* m, u32 var) {
         if (!put_scope(m, var, around)) return false;
     } else {
         put_name(m, ident_text(s, d.name));
-        if (!put_scope(m, var, m->inst)) return false;
+        u32 placed = d.scope;
+        if (d.flags & kDeclLocal) {
+            // (Declared extern in a block: the namespace's around it.)
+            for (u32 steps = 0; placed != 0 && p->scopes.data[placed].kind != ScopeKind::Namespace && steps < 256; ++steps) placed = p->scopes.data[placed].parent;
+            if (placed == 0) return false;
+        }
+        if (!put_scopes(m, placed, m->inst)) return false;
     }
     if (p->scopes.data[d.scope].kind == ScopeKind::Class) {
         u8 access = d.reserved & kDeclAccessMask;
@@ -1278,7 +1289,9 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     if ((d.flags & kDeclSpecialization) && !for_instance) return false;
     // (A function declared in a block is the namespace's: named as that one.)
     bool local_function = d.kind == DeclKind::Function && (d.flags & kDeclLocal) && !(d.flags & (kDeclLambda | kDeclHidden | kDeclTemplated));
-    if ((d.flags & (kDeclLocal | kDeclHidden | kDeclLambda)) && !local_function) return false;
+    // (So is a variable declared extern in a block.)
+    bool local_extern = d.kind == DeclKind::Var && (d.flags & kDeclLocal) && !(d.flags & (kDeclHidden | kDeclLambda)) && variable_is_extern(s, decl);
+    if ((d.flags & (kDeclLocal | kDeclHidden | kDeclLambda)) && !local_function && !local_extern) return false;
     // A member of a class template, or a function template's function, is named in an instance.
     if (inst == 0 && ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl))) return false;
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {

@@ -4941,6 +4941,91 @@ int closure_new() {
 }
 int run() { return list_pick() * 7 + pack_tie() * 3 + closure_new() + logf("x", 1, 2) + logf("y"); }
 
+==== member_pointers_through_alias_templates_and_ranges_of_braced_lists_and_friends
+namespace std {
+template <class E> class initializer_list {
+    const E* b; unsigned long long n;
+public:
+    const E* begin() const { return b; }
+    const E* end() const { return b + n; }
+};
+}
+template <class T> struct Ptr { T* p; T* get() const { return p; } };
+template <class E, Ptr<E> E::*Next, bool C, bool D>
+struct It {
+    E* cur;
+    It() : cur(nullptr) {}
+    It(E* s) : cur(s) {}
+    It& operator++() { cur = (cur->*Next).get(); return *this; }
+    E* operator*() const { return cur; }
+    bool operator!=(const It& o) const { return cur != o.cur; }
+    It begin() { return *this; }
+    It end() { return It{}; }
+};
+template <class E, Ptr<E> E::*Next, bool D> using ItA = It<E, Next, false, D>;
+struct Node {
+    int v;
+private:
+    Ptr<Node> Super;
+public:
+    using Iter = ItA<Node, &Node::Super, true>;
+    Iter chain() { return Iter(this); }
+    void link(Node* n) { Super.p = n; }
+};
+int walk() {
+    Node a = {}, b = {}, c = {};
+    a.v = 1; b.v = 2; c.v = 4;
+    a.link(&b); b.link(&c); c.link(nullptr);
+    int s = 0;
+    for (Node* n : a.chain()) s += n->v;
+    return s;
+}
+struct Bag { int a; int b; Bag(int x) : a(x), b(x * 2) {} Bag(const Bag& o) : a(o.a), b(o.b + 1) {} ~Bag() {} };
+int over_list() {
+    Bag x(1), y(10);
+    int s = 0;
+    for (const Bag& g : {x, y}) s += g.a * 100 + g.b;
+    for (int v : {1, 2, 3}) s += v;
+    return s;
+}
+struct Range {
+    int from; int to;
+    struct Cursor { int at; int operator*() const { return at; } Cursor& operator++() { ++at; return *this; } bool operator!=(const Cursor& o) const { return at != o.at; } };
+    friend Cursor begin(const Range& r) { return Cursor{r.from}; }
+    friend Cursor end(const Range& r) { return Cursor{r.to}; }
+};
+int over_friends() { int s = 0; for (int i : Range{3, 7}) s += i; return s; }
+int run() { return walk() + over_list() * 3 + over_friends(); }
+
+==== extern_locals_enum_operators_explicit_instantiations_and_local_enums
+namespace NS {
+int read_counter() { extern int GCounter; return GCounter + 1; }
+}
+int read_flag() { extern int GFlag; return GFlag * 2; }
+int GFlag = 5;
+namespace NS { int GCounter = 9; }
+struct Span { long long ticks; Span(long long t) : ticks(t) {} };
+inline Span operator*(float f, const Span& s) { return Span((long long)(f * (float)s.ticks)); }
+template <int N> struct Field { enum : unsigned short { Count = N & 0xff, Aux = (N >> 8) & 0xff }; };
+unsigned enum_times() { unsigned a = 3; a += 8ull * Field<0x203>::Aux; auto v = 2 * Field<0x205>::Count; return a + (unsigned)v; }
+template <class T> struct Box { T v; int twice() const { return (int)v * 2; } int thrice() const; };
+template <class T> int Box<T>::thrice() const { return (int)v * 3; }
+extern template struct Box<int>;
+template struct Box<long>;
+int use_box() { Box<int> b = {4}; Box<long> c = {5}; return b.v + (int)sizeof(Box<int>) + c.thrice() + c.twice(); }
+struct Ar { int n; };
+template <class E> Ar& operator<<(Ar& a, E& e) { a.n += (int)e; return a; }
+template <class T> int size_of_it(T t) { return (int)sizeof(t) + (int)t; }
+int versions(Ar& a) {
+    enum class EVersion : unsigned char { Initial = 0, PlusOne, Latest = PlusOne - 1 };
+    EVersion v = EVersion::Latest;
+    a << v;
+    enum Plain { P0 = 3 };
+    return size_of_it(v) + size_of_it(P0) + a.n;
+}
+namespace NS { struct S { int f() { enum class K { A = 2 }; K k = K::A; return size_of_it(k); } }; }
+int run() { Ar a = {1}; NS::S s = {}; return versions(a) + s.f() + NS::read_counter() + read_flag() + (int)enum_times() + use_box(); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

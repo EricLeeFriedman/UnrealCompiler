@@ -3127,6 +3127,10 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             if (possible == 0) t->invalid = true;
             return builtin;
         case Overload::Chosen:
+            // With no class operand, the built-in operator takes each exactly or by a
+            // promotion: better than a function that takes none so ("8 * E" with an operator*
+            // of a float and a class made from E).
+            if (!any_class && possible == 1 && r.far) return builtin;
             judge_chosen(t, r.decl);
             // Against the built-in operator: a function that takes the operands exactly wins,
             // and so does one that needs no constructor or conversion function where the
@@ -5588,6 +5592,32 @@ static bool range_member(Sema* s, const Expr& over, Str word, u32* fn, u32* inst
     return result->type != 0;
 }
 
+// "begin(r)" or "end(r)" of a class with no member of either name: found through the class's
+// namespaces and friends (Unreal's TFieldRange has its begin and end as friends).
+static bool range_free(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
+    const Type c = canonical_type(s, over.type);
+    StrId id = {};
+    if (c.kind != TypeKind::Record || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
+    OverloadResult r = resolve_call(s, function, 0, id.value, 0, nullptr, &over, 1, true, nullptr, 0);
+    if (r.kind != Overload::Chosen || r.value.type == 0) return false;
+    *fn = r.decl;
+    *inst = r.inst;
+    want_body(s, r.decl, r.inst);
+    *result = r.value;
+    return true;
+}
+
+// Whether the class `over` is of has a member named `word`.
+static bool range_has_member(Sema* s, const Expr& over, Str word) {
+    const Type c = canonical_type(s, over.type);
+    StrId id = {};
+    if (c.kind != TypeKind::Record || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    return lookup_in_class(s, c.a, c.d, id.value, &found, &inst, &why, 0) != Found::No;
+}
+
 bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -5609,6 +5639,32 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
         out->variable = var;
     }
     if (out->variable == 0) return false;
+    if (p->nodes.data[out->range].kind == NodeKind::InitList) {
+        // "for (x : {a, b})": over a std::initializer_list<E>, E the first's type with no
+        // const: as over an array of const E, made for the loop, whose elements are those.
+        // (Every element of that type, and none a pack or a designator.)
+        QualType element = 0;
+        u64 listed = 0;
+        for (u32 c = p->nodes.data[out->range].first; c != 0; c = p->nodes.data[c].next, ++listed) {
+            NodeKind ck = p->nodes.data[c].kind;
+            if (ck == NodeKind::Pack || ck == NodeKind::Designator || ck == NodeKind::InitList) return false;
+            Expr el = type_expr(t, c, depth + 1);
+            if (el.type == 0 || is_unresolved(s, el.type)) return false;
+            QualType ty = canonical(s, el.type) & ~kQualMask;
+            if (canonical_type(s, ty).kind == TypeKind::Array || canonical_type(s, ty).kind == TypeKind::Function) return false;
+            if (element != 0 && ty != element) return false;
+            element = ty;
+        }
+        if (element == 0) return false;
+        QualType constant = add_quals(s, element, kQualConst);
+        out->is_array = true;
+        out->bound = listed;
+        out->iterator = type_pointer(s, constant);
+        out->sentinel = out->iterator;
+        out->element = lvalue(constant);
+        out->over = lvalue(element);
+        return true;
+    }
     out->over = type_expr(t, out->range, depth + 1);
     if (out->over.type == 0 || is_unresolved(s, out->over.type)) return false;
     const Type c = canonical_type(s, out->over.type);
@@ -5624,8 +5680,13 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     }
     Expr first = {};
     Expr last = {};
-    if (!range_member(s, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first) ||
-        !range_member(s, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
+    if (!range_has_member(s, out->over, str_lit("begin")) && !range_has_member(s, out->over, str_lit("end"))) {
+        if (!range_free(s, t->function, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first) ||
+            !range_free(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
+            return false;
+        }
+    } else if (!range_member(s, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first) ||
+               !range_member(s, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
         return false;
     }
     out->iterator = canonical(s, first.type) & ~kQualMask;

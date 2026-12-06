@@ -1731,6 +1731,18 @@ function templates are otherwise equal, the one whose parameters do not end in a
 better ("f(T)" over "f(T, Ts...)" for one argument). "new L(l)" and "new (Buf) L(l)" of a
 lambda's type copy the closure into what new gives.
 
+"for (x : {a, b})" goes over an array of the first element's type, made for the loop (as
+std::initializer_list's would be), when every element has that type. A class with neither a
+member begin nor a member end is gone over by the begin and end its namespaces and friends
+have (Unreal's TFieldRange and TDoubleLinkedList). A template parameter that stands for a
+data member, passed on to another template ("using It = Base<E, Next, false>"), is that
+member. "extern int G;" in a function, of a variable declared nowhere else, is the
+namespace's G. With no class operand, the built-in operator is chosen over an operator
+function that takes no operand exactly or by a promotion ("8 * E" against operator*(float,
+const FTimespan&)). An explicit instantiation, "template class X<int>;" or "extern template",
+names X<int> and specializes nothing; clang spells X<int> as one declared extern writes it.
+An enum declared in a function is mangled as a class there is, after "W4".
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2447,14 +2459,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 260 |
-| Functions generated in them, all computing what clang's do | 2458 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2232 |
+| Cases | 262 |
+| Functions generated in them, all computing what clang's do | 2493 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2267 |
 
-On the 72 quick-benchmark compiles, 253,160 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 253,386 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 253,086 are generated: 99.97%. Three of the 72 compiles
+each compile that uses them). 253,328 are generated: 99.98%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

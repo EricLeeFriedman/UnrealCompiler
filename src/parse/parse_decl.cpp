@@ -296,6 +296,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         } else if (has_args || c.is_specialization) {
             cls = declare_unnamed(p, DeclKind::Class, n.name, tok, scope, base_flags | kDeclSpecialization);
             p->decls.data[cls].target = found;
+            if (p->explicit_instantiation != 0 && !c.is_specialization) p->decls.data[cls].reserved |= kClassInstantiation;
             adopt(p, &c.quals, cls);
             adopt(p, &c.own, cls);
             adopt(p, &ds->orphans, cls);

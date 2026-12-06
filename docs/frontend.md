@@ -1608,6 +1608,11 @@ making this thread's, so the bit is tested and set without the runtime's guard f
 with a destructor is ended by a function of its own ("static.end.N") that __tlregdtor makes
 the thread's end call.
 
+A goto back to a label in a statement that has ended (the linear allocators' Malloc jumps back
+into "if (Header == nullptr) { AllocateNewBlock: ... }") is taken where nothing declared in
+the statements the label is in, below the ones both are in, was alive at the label: each
+label keeps the statements it is in and how many objects were alive where each began.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2324,14 +2329,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 227 |
-| Functions generated in them, all computing what clang's do | 2242 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2063 |
+| Cases | 228 |
+| Functions generated in them, all computing what clang's do | 2245 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2066 |
 
 On the 72 quick-benchmark compiles, 249,752 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 249,575 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 249,585 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

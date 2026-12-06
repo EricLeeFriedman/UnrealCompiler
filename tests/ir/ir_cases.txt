@@ -4369,6 +4369,33 @@ template <class T> struct F : B<T> {
 };
 int run() { F<int> f; f.v = 3; int r = (f += 2); return r + f.v * 10 + f.base_get() * 100; }
 
+==== classes_with_several_tables_of_virtual_functions
+int g_dead;
+struct A { virtual ~A() { g_dead += 1; } virtual int fa() { return 1; } int a; };
+struct B { virtual ~B() { g_dead += 10; } virtual int fb() { return 2; } virtual int g() { return 3; } int b; };
+struct C : A, B { int c; int fb() override { return c + 20; } virtual int fc() { return 4; } ~C() { g_dead += 100; } };
+struct D : C { int d; int g() override { return d * 7; } int fa() override { return 9; } };
+int through_b(B* b) { return b->fb() + b->g() * 10; }
+int run() {
+    C* c = new C;
+    c->c = 5;
+    B* b = c;
+    int r = b->fb() + b->g() * 10 + c->fa() * 100 + c->fb() * 1000;
+    delete b;
+    D d;
+    d.c = 1;
+    d.d = 2;
+    r += through_b(&d) * 10000 + d.fa() * 1000000 + d.C::fb() * 10000000;
+    return r + g_dead * 100000000;
+}
+
+==== a_class_with_a_second_base_that_has_a_table
+struct I { virtual int id() const = 0; virtual ~I() {} };
+struct O { virtual ~O() {} int flags; O() : flags(3) {} virtual int kind() const { return 1; } };
+struct U : O, I { int value; U(int v) : value(v) {} int id() const override { return value + flags; } int kind() const override { return 2; } };
+int ask(const I& i) { return i.id(); }
+int run() { U u(4); O* o = &u; I* i = &u; return ask(u) + o->kind() * 10 + i->id() * 100; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

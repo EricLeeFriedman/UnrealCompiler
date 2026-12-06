@@ -466,6 +466,25 @@ bool sema_vtable(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out);
 // The slot of virtual member function `fn` (its declaration in its class, in `inst`) in the
 // table at the start of an object of its class. False if it has none there or it is not known.
 bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index);
+// A table of virtual functions in an object of a class: how far into the object its pointer
+// is, and the class that brought that pointer in (whose name the table's mangled name carries
+// where the object has several tables: "??_7C@@6BB@@@").
+struct VTableAt {
+    u64 offset;
+    u32 named_decl;
+    u32 named_inst;
+};
+UC_ASSERT_PLAIN_DATA(VTableAt);
+// The tables an object of class `class_decl` (in `inst`) has, the one at its start first. False
+// if they are not worked out (a virtual base).
+bool sema_vtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out);
+// The slots of the table whose pointer is `offset` bytes into an object of the class: the one
+// at its start is sema_vtable's; another is a base's, with the class's overriders in place.
+bool sema_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out);
+// Where virtual member function `fn` (its declaration in its class, in `inst`) has its slot:
+// the offset of the table in an object of its class, which is also where its "this" points
+// in that object, and the slot. The table at the object's start if it is there.
+bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index);
 // A line for each class that has one table of virtual functions: the table's mangled name
 // ("??_7S@@6B@"), then a tab and the mangled name of each slot's function ("_purecall" for a
 // pure one, "?" for one with no name yet). For checking against the tables in clang's IR.

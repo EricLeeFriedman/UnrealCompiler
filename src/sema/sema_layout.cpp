@@ -1289,6 +1289,114 @@ bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index) {
     return found;
 }
 
+static bool vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTableAt>* out, u32 depth) {
+    Why why = Why::None;
+    const RecordLayout* found = depth < 64 ? layout_of(s, class_decl, inst, &why) : nullptr;
+    if (found == nullptr) return false;
+    const RecordLayout layout = *found;
+    if (!(layout.flags & kLayoutPolymorphic)) return true;
+    if (layout.vbase_count != 0) return false;
+    // The table at its start: its primary base's (and that one's other tables), or its own.
+    if (layout.primary_base.decl != 0) {
+        if (!vtables_of(s, layout.primary_base.decl, layout.primary_base.inst, at, out, depth + 1)) return false;
+    } else {
+        out->push(VTableAt{at, layout.decl, layout.inst});
+    }
+    // Then each other base's, where that base is.
+    for (u32 i = 0; i < layout.base_count; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        if (base.decl == layout.primary_base.decl && base.inst == layout.primary_base.inst && base.offset == 0) continue;
+        if (!vtables_of(s, base.decl, base.inst, at + base.offset, out, depth + 1)) return false;
+    }
+    return true;
+}
+
+bool sema_vtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out) { return vtables_of(s, class_decl, inst, 0, out, 0); }
+
+static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth) {
+    const Parser* p = s->p;
+    if (offset == 0) return vtable_of(s, class_decl, inst, out, depth);
+    Why why = Why::None;
+    const RecordLayout* found = depth < 64 ? layout_of(s, class_decl, inst, &why) : nullptr;
+    if (found == nullptr || found->vbase_count != 0) return false;
+    const RecordLayout layout = *found;
+    // The base the table is in: the one that has a table that far into it.
+    bool placed = false;
+    for (u32 i = 0; i < layout.base_count && !placed; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        if (base.offset > offset) continue;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || offset - base.offset >= bl->size) continue;
+        u32 before = out->count;
+        if (vtable_at(s, base.decl, base.inst, offset - base.offset, out, depth + 1)) {
+            placed = true;
+        } else {
+            out->count = before;
+        }
+    }
+    if (!placed) return false;
+    // The class's own overriders in place of what they override; its destructor in place of
+    // the base's, whether it declares one or not.
+    u32 def = layout.decl;
+    u32 env = layout.inst;
+    bool unknown = false;
+    for (u32 i = 0; i < out->count; ++i) {
+        if (out->data[i].kind == kSlotDestructor) out->data[i] = VSlot{def, env, kSlotDestructor, {}};
+    }
+    Temp temp = temp_begin(&s->scratch);
+    Array<u32> virtuals = {};
+    virtuals.init(&s->scratch);
+    ordered_virtuals(s, def, env, &virtuals, &unknown);
+    for (u32 i = 0; i < virtuals.count; ++i) {
+        u32 fn = virtuals.data[i];
+        if (p->decls.data[fn].name == kNameDestructor) continue;
+        const DeclSyntax* sx = syntax_or_null(s, fn);
+        bool pure = sx != nullptr && (sx->extra & kSyntaxPure) != 0;
+        VSlot slot = {fn, env, static_cast<u8>(pure ? kSlotPure : kSlotFunction), {}};
+        Array<Entity> overridden = {};
+        overridden.init(&s->scratch);
+        find_overridden(s, def, env, Entity{fn, env}, &overridden, &unknown, 0);
+        for (Entity o : overridden) {
+            for (u32 k = 0; k < out->count; ++k) {
+                if (out->data[k].kind != kSlotDestructor && out->data[k].decl == o.decl && out->data[k].inst == o.inst) out->data[k] = slot;
+            }
+        }
+    }
+    if (out->arena != &s->scratch) temp_end(temp);
+    return !unknown;
+}
+
+bool sema_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out) { return vtable_at(s, class_decl, inst, offset, out, 0); }
+
+bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index) {
+    const Parser* p = s->p;
+    u32 cls = p->decls.data[fn].parent;
+    if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Array<VTableAt> tables = {};
+    tables.init(&s->scratch);
+    bool found = false;
+    if (vtables_of(s, cls, inst, 0, &tables, 0)) {
+        bool destructor = p->decls.data[fn].name == kNameDestructor;
+        for (u32 t = 0; t < tables.count && !found; ++t) {
+            Array<VSlot> slots = {};
+            slots.init(&s->scratch);
+            if (!vtable_at(s, cls, inst, tables.data[t].offset, &slots, 0)) break;
+            for (u32 i = 0; i < slots.count && !found; ++i) {
+                const VSlot& slot = slots.data[i];
+                bool same = destructor ? slot.kind == kSlotDestructor : slot.kind != kSlotDestructor && slot.decl == fn && slot.inst == inst;
+                if (same) {
+                    *offset = tables.data[t].offset;
+                    *index = i;
+                    found = true;
+                }
+            }
+        }
+    }
+    temp_end(temp);
+    return found;
+}
+
 Str sema_dump_vtables(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     u64 start = arena->pos;

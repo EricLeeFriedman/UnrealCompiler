@@ -2274,8 +2274,10 @@ brought in its pointer ("??_7C@@6BB@@@"). An override of a later base's function
 "this" back by that base's place on entry, and a call of it, virtual or not, passes the
 object's address plus that place. The destructor slot of a table not at the object's start
 is a thunk, "??_EC@@W<place>EAAPEAXI@Z", that moves "this" back and calls the class's "??_G".
-A function that would take "this" in two places (an override of functions of two bases)
-needs an adjustor thunk, which is not made: such a class is not generated.
+A function that overrides functions of two bases ("_getUObject" of each of a UObject's
+interfaces) takes "this" where the first is; the later table holds an adjustor thunk, named
+as the function with its access letter replaced by the adjustor's and the adjustment
+("?_get@T@@W7EBA..."), which moves "this" back and calls the function.
 
 **Not yet.** Classes with virtual bases,
 the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes,
@@ -2300,14 +2302,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 218 |
-| Functions generated in them, all computing what clang's do | 2192 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2022 |
+| Cases | 219 |
+| Functions generated in them, all computing what clang's do | 2202 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2032 |
 
-On the 72 quick-benchmark compiles, 249,089 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 249,371 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 248,897 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 249,194 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

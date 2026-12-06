@@ -265,6 +265,9 @@ struct Typer {
     u32 auto_params[8];    // in the body of a lambda with "auto" parameters, called with arguments of
     QualType auto_types[8];  // some types: those parameters and what each is declared as for that call
     u32 auto_count;
+    u32 auto_pack;         // such a lambda's "auto&&... Values": the parameter, where its elements' types
+    u32 auto_pack_types;   //   are in Sema::type_lists for this call, and how many
+    u32 auto_pack_count;
     u64 variant;        // a hash of those types: what is kept for a node is kept apart by it. 0 outside
     u32 called_member;  // the left operand of the "o.*m" or "p->*m" being called: a member function so
                         //   named is ill-formed anywhere else

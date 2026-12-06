@@ -1638,6 +1638,14 @@ elements as constants, each a function of a namespace by its name or "&name" whe
 goes by it (UHT's DependentSingletons). A union's member with an initializer of its own is
 made with it where nothing else is written, and a union given one member holds only that one.
 
+A lambda whose last parameter is a pack of auto ("auto&&... Values") takes the arguments left
+from there, each deduced as one parameter so declared would be: the typer binds the elements'
+types for the call (Typer::auto_pack, in Sema::type_lists), "Values..." expands over them and
+"sizeof...(Values)" counts them. Its function has a parameter for each element, with slots
+as a function template's parameter pack has. (RDG_EVENT_SCOPE's breadcrumb lambdas need more:
+such lambdas nested in one another, std::tuple's deduction guides, a static local of a class
+template made from "decltype(Values)...".)
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2354,9 +2362,9 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 239 |
-| Functions generated in them, all computing what clang's do | 2280 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2093 |
+| Cases | 240 |
+| Functions generated in them, all computing what clang's do | 2288 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2098 |
 
 On the 72 quick-benchmark compiles, 250,315 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated

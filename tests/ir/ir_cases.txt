@@ -4840,6 +4840,68 @@ template <typename T> int f(T x) {
 }
 int run() { return f(5) + f<long long>(7) * 10; }
 
+==== gnu_inline_assembly
+int barrier(int* p) { asm volatile("" : : "rm"(p) : "memory"); return *p; }
+int guard(int v) { __asm__("" : "+r"(v)); return v + 1; }
+int addone(int v) { int r; __asm__("leal 1(%1), %0" : "=r"(r) : "r"(v)); return r; }
+int run() { int x = 4; return barrier(&x) + guard(10) * 10 + addone(41) * 1000; }
+
+==== using_declaration_packs_of_constrained_member_templates
+template <typename T, unsigned Index> struct ParmBase {
+  T Member;
+  template <unsigned CallIndex> requires (Index == CallIndex) void MoveOut(const T& Out) { const_cast<T&>(Out) = Member; }
+};
+template <unsigned... Is> struct Seq {};
+template <typename F, typename S> struct Parms;
+template <typename... Ts, unsigned... Is> struct Parms<void(Ts...), Seq<Is...>> : ParmBase<Ts, Is>... {
+  using ParmBase<Ts, Is>::MoveOut...;
+  template <typename... As> Parms(As&&... as) : ParmBase<Ts, Is>{ as }... {}
+};
+template <unsigned... Is, typename... Ts> void call(Seq<Is...>, Ts&... args) {
+  Parms<void(Ts...), Seq<Is...>> p(args...);
+  static_cast<ParmBase<int, 0>&>(p).Member += 10;
+  (p.template MoveOut<Is>(args), ...);
+}
+struct Two : ParmBase<int, 0>, ParmBase<int, 1> { using ParmBase<int, 0>::MoveOut; using ParmBase<int, 1>::MoveOut; };
+int run() { int a = 1; int b = 2; call(Seq<0, 1>{}, a, b); Two t; static_cast<ParmBase<int, 1>&>(t).Member = 7; int c = 0; t.MoveOut<1>(c); return a * 10 + b + c * 1000; }
+
+==== types_in_generic_lambdas_that_name_their_parameters
+template <typename... Ts> struct Tup;
+template <> struct Tup<> {};
+template <typename T, typename... Ts> struct Tup<T, Ts...> { T a; Tup<Ts...> r; Tup(T x, Ts... xs) : a(x), r(xs...) {} };
+template <typename... Ts> Tup(Ts...) -> Tup<Ts...>;
+template <typename T> struct Traits { using D = T; template <class U> static D Fwd(U&& v) { return v; } };
+template <typename T> struct Traits<T&> : Traits<T> {};
+template <typename T> struct Traits<T&&> : Traits<T> {};
+template <int N, typename... Ds> struct Desc { int n; Desc(int x) : n(x + N + (int)sizeof...(Ds)) {} };
+struct Tag {};
+struct Tag2 {};
+template <typename T> int use(T&& t) { return t.a->n + t.r.a.r.a; }
+int run1(int k) {
+  return use([&](auto&&... Values) {
+    static const Desc<3, typename Traits<decltype(Values)>::D...> D(10);
+    return Tup(&D, Tup<typename Traits<decltype(Values)>::D...>(Traits<decltype(Values)>::Fwd(Values)...), 5);
+  }(Tag(), k));
+}
+int run() { auto l = [](auto x) { decltype(x) y = x; Desc<1, decltype(x)> d(2); return (int)y + d.n; }; auto m = [](auto&&... v) { Desc<1, decltype(v)...> d(2); return d.n; }; return run1(7) + l(3) * 100 + l(2.5) * 1000 + m(3, 1) * 10000; }
+
+==== abbreviated_function_templates_and_deduction_guides_with_conversions
+int twice(auto&& x) { return x * 2; }
+struct S { static int f(auto a) { return a + 1; } };
+template <class T> struct Tr { using R = T&; static R fwd(auto&& a) { return static_cast<R>(a); } };
+int sum(auto... xs) { return (0 + ... + xs); }
+template <class T> int mixed(T a, auto b) { return a * 10 + b; }
+struct allocator_arg_t { explicit allocator_arg_t() = default; };
+template <class... Ts> struct tup;
+template <> struct tup<> { tup() {} };
+template <class T, class... Ts> struct tup<T, Ts...> { T a; tup<Ts...> r; tup(T x, Ts... xs) : a(x), r(xs...) {} };
+template <class... Ts> tup(Ts...) -> tup<Ts...>;
+template <class Al, class... Ts> tup(allocator_arg_t, Al, Ts...) -> tup<Ts...>;
+struct Tag {};
+template <bool B> struct Is { static constexpr int v = B ? 1 : 2; };
+int traits() { return Is<__is_constructible(Tag&&, Tag)>::v + Is<__is_constructible(Tag&, Tag)>::v * 10 + Is<__is_constructible(const Tag&, Tag)>::v * 100; }
+int run() { int k = 3; int& r = Tr<int&>::fwd(k); r = 9; auto t = tup(1, 2, 3); return twice(5) + S::f(1) * 100 + k * 1000 + sum(1, 2, 3) * 10000 + mixed(1, 2) * 100000 + t.r.r.a * 1000000 + traits() * 10000000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

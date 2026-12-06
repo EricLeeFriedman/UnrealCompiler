@@ -1708,6 +1708,22 @@ made from elements of another is made from each by the constructor chosen for it
 ("for (FMemberUnpacked Member : Word.Members)"). A member function of a class declared in a
 function template's body is typed in that function's instance, where its class is laid out.
 
+A GNU asm statement is LLVM's inline assembly with the same text ("%0" written "$0"): an
+output "=r" (one, "+r" also read through a tied input), inputs "r" (what may be a register or
+memory is given in a register), "x" for SSE, and the clobbers. An abbreviated function
+template, "void f(auto x)", has a template type parameter for each "auto", which the parser
+invents after those written and the "auto" token names; "auto... xs" is a pack of them.
+
+"using TBase<Ts, Is>::f...;" in a class makes each base's functions of that name candidates,
+and "using TBase<int, 1>::f;" the named base's (the first base with the name was taken). In a
+lambda with "auto" parameters, a type that names them ("decltype(Values)...", a local's, a
+static local's, one written in an expression) is read with this call's types: they are put
+on Sema::pack_subs as a template's arguments are, the pack as a pack. A deduction guide whose
+arguments do not convert to its parameters does not take them (std::tuple's guide that starts
+with allocator_arg_t), and is_constructible of a reference from one argument is whether it
+binds. Where one class template is a base twice, "B<int, 0>, B<int, 1>", a cast to the second
+and the "this" of its functions are its part of the object (both were the first's).
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2424,14 +2440,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 255 |
-| Functions generated in them, all computing what clang's do | 2406 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2186 |
+| Cases | 259 |
+| Functions generated in them, all computing what clang's do | 2443 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2218 |
 
-On the 72 quick-benchmark compiles, 253,062 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 253,082 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 252,959 are generated: 99.96%. Three of the 72 compiles
+each compile that uses them). 252,993 are generated: 99.96%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

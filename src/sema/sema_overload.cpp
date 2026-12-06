@@ -1023,12 +1023,40 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 const BaseSpec* bases = nullptr;
                 u32 count = 0;
                 Why why = Why::None;
-                if (class_bases(s, p->scopes.data[scope].owner, inst, &bases, &count, &why)) {
+                // The base the declaration names, "using TBase<T, 1>::f;", where its qualifier
+                // can be read here.
+                u32 head = d.tok;
+                for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_; ++back) --head;
+                QualType named_base = 0;
+                bool is_namespace = false;
+                bool pack = tok_is(s, d.tok + 1, Tok::Ellipsis);
+                if (!pack && head < d.tok && tok_is(s, d.tok - 1, Tok::ColonColon) && read_qualifier(s, head, d.tok - 1, Env{inst, x}, &named_base, &is_namespace, &why) &&
+                    named_base != 0 && !is_unresolved(s, named_base) && canonical_type(s, named_base).kind == TypeKind::Record) {
+                    const Type nb = canonical_type(s, named_base);
+                    follow = lookup_in_class(s, nb.a, nb.d, d.name, &found, &found_inst, &why, 0) == Found::Yes;
+                } else if (class_bases(s, p->scopes.data[scope].owner, inst, &bases, &count, &why)) {
                     Found in_base = Found::No;
                     for (u32 i = 0; i < count && in_base == Found::No; ++i) {
                         in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &found, &found_inst, &why, 0);
                     }
                     follow = in_base == Found::Yes;
+                    if (follow && pack) {
+                        // "using TBase<Ts>::f...;": each base's functions of that name.
+                        u32 before = set->list.count;
+                        ++set->using_depth;
+                        for (u32 i = 0; i < count; ++i) {
+                            u32 one = 0;
+                            u32 one_inst = 0;
+                            if (lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &one, &one_inst, &why, 0) != Found::Yes) continue;
+                            DeclKind one_kind = p->decls.data[one].kind;
+                            if (one_kind != DeclKind::Function && one_kind != DeclKind::FunctionTemplate) continue;
+                            add_scope_candidates(set, one, one_inst, object, args, argc, reversed, true, nullptr, 0);
+                        }
+                        --set->using_depth;
+                        for (u32 i = before; i < set->list.count; ++i) set->list.data[i].inherited = true;
+                        any_inherited = any_inherited || set->list.count != before;
+                        continue;
+                    }
                 }
             } else if (d.target != 0 && !decl_is_dependent(s, x)) {
                 found = d.target;

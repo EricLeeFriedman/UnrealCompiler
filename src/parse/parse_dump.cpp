@@ -270,8 +270,13 @@ Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds) {
     // instantiated there, and the comparison has to know where that is.
     u32 decl = p->decls.data[p->global_decl].first_child;
     while (decl != 0) {
-        put_qualified(p, &out, decl);
         const Decl& d = p->decls.data[decl];
+        // (A template parameter the parser invented for "auto" of an abbreviated function
+        // template is not one clang lists.)
+        bool invented = d.kind == DeclKind::TemplateTypeParam && d.name == 0 && kw_of(p->toks.data[d.tok]) == Kw::auto_;
+        u64 line_at = out.len;
+        u64 arena_at = arena_pos(arena);
+        put_qualified(p, &out, decl);
         if (kinds) {
             put(&out, str_lit("\t"));
             put(&out, str_from_cstr(kKindNames[static_cast<u32>(d.kind)]));
@@ -297,6 +302,11 @@ Str parse_dump_declarations(Parser* p, Arena* arena, bool kinds) {
             }
         }
         put(&out, str_lit("\n"));
+        if (invented) {
+            out.len = line_at;
+            arena_reset_to(arena, arena_at);
+            if (line_at == 0) out.data = nullptr;
+        }
         if (d.first_child != 0) {
             decl = d.first_child;
             continue;

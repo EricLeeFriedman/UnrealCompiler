@@ -922,6 +922,28 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         note_template_name(p, name);
         ParentSave saved = parent_begin(p, tmpl);
         adopt(p, &c.own, tmpl);
+        if (abbreviated && p->tentative == 0) {
+            // "void f(auto x)": a template type parameter for each "auto", after those written,
+            // which the "auto" token names.
+            u32 heads_scope = c.is_template ? p->heads.data[c.first + c.count - 1].scope : 0;
+            if (heads_scope == 0) {
+                heads_scope = scope_push(p, ScopeKind::TemplateParams, tmpl);
+                scope_pop(p);
+            }
+            for (u32 param = d->params.first; param != 0; param = p->decls.data[param].next) {
+                const Decl& pd = p->decls.data[param];
+                if (pd.kind == DeclKind::Param) {
+                    const DeclSyntax* px = syntax_of(p, param);
+                    for (u32 t = px->spec_first; t < px->spec_end; ++t) {
+                        if (kw_of(p->toks.data[t]) != Kw::auto_ || p->tok_ref.data[t] != 0) continue;
+                        u32 invented = declare_unnamed(p, DeclKind::TemplateTypeParam, 0, t, heads_scope, (pd.flags & kDeclPack) ? kDeclPack : 0);
+                        p->tok_ref.data[t] = invented;
+                        break;
+                    }
+                }
+                if (param == d->params.last) break;
+            }
+        }
         decl = declare_unnamed(p, kind, name, d->name_tok, scope, flags | kDeclTemplated);
         p->decls.data[tmpl].target = guide_for != 0 ? guide_for : decl;
         parent_end(p, saved);

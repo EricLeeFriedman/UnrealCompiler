@@ -1955,6 +1955,8 @@ QualType declared_type(Emit* e, u32 decl) {
     for (u32 i = 0; i < e->typer.auto_count; ++i) {
         if (e->typer.auto_params[i] == decl) return e->typer.auto_types[i];
     }
+    // (A local declared with them, "decltype(Values)...": for this call's types.)
+    if (QualType bound = body_lambda_local_type(&e->typer, decl); bound != 0) return bound;
     QualType type = expr_decl_type(e->s, decl, e->typer.body_inst);
     if (type == 0 || is_unresolved(e->s, type)) {
         // "auto f = [...] { ... };": the lambda's closure type, which is known where it is written.
@@ -2295,7 +2297,14 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
     if (sx == nullptr) return false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Tok kind = tok_at(s, tok).kind;
-        if (kind == Tok::Less) return false;
+        if (kind == Tok::Less) {
+            // (A specifier may follow the type: "TDesc<N, Ts...> static const D(...)". What is
+            // between the angle brackets is the type's.)
+            u32 after = skip_template_args(s, tok);
+            if (after == 0 || after > sx->spec_end) return false;
+            tok = after - 1;
+            continue;
+        }
         if (kind == Tok::LParen) {
             // What is in parentheses is an attribute's or a decltype's, not a specifier:
             // "__attribute__((...)) static inline void f()".
@@ -4267,7 +4276,12 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             Why why = Why::None;
             const RecordLayout* layout = sema_type_layout(s, cls, &why);
             u64 offset = 0;
-            if (layout == nullptr || !base_place(s, layout, home.owner, &offset, 0)) {
+            // (Of a class template's instance: that instance among the bases, where the same
+            // template may be a base more than once, "ParmBase<int, 0>, ParmBase<int, 1>".)
+            u32 owner_instance = class_instance(s, callee_inst);
+            const RecordLayout* owner_layout = owner_instance != 0 ? sema_type_layout(s, type_record(s, tag_key(s, home.owner), owner_instance), &why) : nullptr;
+            bool placed = layout != nullptr && (owner_layout != nullptr ? base_layout_place(s, layout, owner_layout, &offset, 0) : base_place(s, layout, home.owner, &offset, 0));
+            if (!placed) {
                 return fail(e, "a call of a member function of a base whose place is not known");
             }
             object = offset_address(e, object, offset);
@@ -6957,7 +6971,7 @@ Val cast_expr(Emit* e, u32 node) {
                 u64 offset = 0;
                 bool named = n.kind == NodeKind::NamedCast;
                 bool down = false;
-                if (layout != nullptr && base != nullptr && base_place(s, layout, base->decl, &offset, 0)) {
+                if (layout != nullptr && base != nullptr && (base_layout_place(s, layout, base, &offset, 0) || base_place(s, layout, base->decl, &offset, 0))) {
                     v.text = offset_address(e, object.text, offset);
                 } else if (class_offset(s, from, to, &offset, &down) && down && !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_)) {
                     // To a class derived from the object's: the object the base is part of.
@@ -7676,6 +7690,7 @@ void declaration_statement(Emit* e, const Node& n) {
 }
 
 void statement_inner(Emit* e, u32 node);
+void gnu_asm(Emit* e, u32 node);
 
 // After a function's body: every label a goto names has been met.
 void labels_placed(Emit* e) {
@@ -7968,6 +7983,231 @@ void range_for_statement(Emit* e, u32 node) {
     if (e->why != nullptr) return;
     if (!e->terminated) branch(e, top);
     begin_block(e, done);
+}
+
+// A GNU asm statement, "asm volatile("text" : outputs : inputs : clobbers)": LLVM's inline
+// assembly with the same text ("%0" written "$0"), constraints and clobbers. Outputs and inputs
+// are numbers or pointers; at most one output (with "+", also read: an input tied to it).
+// Appends to a constraint string being built (bounded; a longer one is cut, and LLVM refuses it).
+static u32 cons_add(char* buf, u32 len, const char* fmt, ...) {
+    if (len >= 255) return len;
+    va_list args;
+    va_start(args, fmt);
+    int added = std::vsnprintf(buf + len, 256 - len, fmt, args);
+    va_end(args);
+    return added < 0 ? len : len + static_cast<u32>(added) > 255 ? 255 : len + static_cast<u32>(added);
+}
+
+void gnu_asm(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 end = n.extra != 0 ? n.extra : static_cast<u32>(p->toks.count);
+    u32 tok = n.tok + 1;
+    while (kw_at(s, tok) == Kw::volatile_ || kw_at(s, tok) == Kw::inline_) ++tok;
+    if (!tok_is(s, tok, Tok::LParen)) {
+        fail(e, "assembly in braces");
+        return;
+    }
+    ++tok;
+    // The text: each string literal's characters, run together.
+    u64 text_at = arena_pos(e->scratch);
+    for (; tok < end && tok_at(s, tok).kind == Tok::StringLiteral; ++tok) {
+        Temp temp = temp_begin(&s->scratch);
+        Str spelled = pp_spelling(p->pp, &s->scratch, tok_at(s, tok));
+        for (u64 i = 1; i + 1 < spelled.len; ++i) {
+            char c = spelled.data[i];
+            if (c == '\\' && i + 2 < spelled.len) {
+                char x = spelled.data[++i];
+                c = x == 'n' ? '\n' : x == 't' ? '\t' : x;
+            }
+            *static_cast<char*>(arena_push(e->scratch, 1, 1)) = c;
+        }
+        temp_end(temp);
+    }
+    Str text = Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
+    // The operands: their constraints, in order, outputs first; the expressions are the node's children.
+    enum : u32 { kMaxOperands = 8 };
+    Str constraints[kMaxOperands] = {};
+    bool is_output[kMaxOperands] = {};
+    u32 operand_count = 0;
+    Str clobbers[16] = {};
+    u32 clobber_count = 0;
+    u32 section = 0;
+    while (tok < end && !tok_is(s, tok, Tok::RParen)) {
+        if (tok_is(s, tok, Tok::Colon) || tok_is(s, tok, Tok::ColonColon)) {
+            section += tok_is(s, tok, Tok::ColonColon) ? 2 : 1;
+            ++tok;
+            continue;
+        }
+        if (tok_is(s, tok, Tok::Comma)) {
+            ++tok;
+            continue;
+        }
+        if (tok_is(s, tok, Tok::LSquare)) {
+            fail(e, "assembly with named operands");
+            return;
+        }
+        if (tok_at(s, tok).kind != Tok::StringLiteral || section == 0 || section > 3) {
+            fail(e, "assembly written in a way not followed");
+            return;
+        }
+        Str spelled = pp_spelling(p->pp, e->scratch, tok_at(s, tok));
+        Str inner = spelled.len >= 2 ? Str{spelled.data + 1, spelled.len - 2} : Str{};
+        ++tok;
+        if (section == 3) {
+            if (clobber_count == 16) {
+                fail(e, "assembly with this many clobbers");
+                return;
+            }
+            clobbers[clobber_count++] = inner;
+            continue;
+        }
+        if (operand_count == kMaxOperands || !tok_is(s, tok, Tok::LParen)) {
+            fail(e, "assembly with these operands");
+            return;
+        }
+        // (Past the operand's expression, which the parser kept.)
+        u32 depth = 0;
+        for (; tok < end; ++tok) {
+            if (tok_is(s, tok, Tok::LParen)) ++depth;
+            if (tok_is(s, tok, Tok::RParen) && --depth == 0) {
+                ++tok;
+                break;
+            }
+        }
+        constraints[operand_count] = inner;
+        is_output[operand_count++] = section == 1;
+    }
+    u32 children[kMaxOperands] = {};
+    u32 child_count = 0;
+    for (u32 child = n.first; child != 0 && child_count < kMaxOperands; child = p->nodes.data[child].next) children[child_count++] = child;
+    if (child_count != operand_count) {
+        fail(e, "assembly whose operands are not all read");
+        return;
+    }
+    // Constraints LLVM takes for each: an output "=r" (and "0" for one that is read too), an input
+    // "r" (what may be a register or memory is given in a register here).
+    char cbuf[256] = {};  // plain-data-ok: filled by the appends below
+    u32 clen = 0;
+    bool first = true;
+    Val output = {};
+    Str output_address = {};
+    u32 outputs = 0;
+    Val inputs[kMaxOperands + 1] = {};
+    u32 input_count = 0;
+    for (u32 i = 0; i < operand_count && e->why == nullptr; ++i) {
+        Str c = constraints[i];
+        bool plus = c.len != 0 && c.data[0] == '+';
+        bool equal = c.len != 0 && c.data[0] == '=';
+        Str letters = plus || equal ? Str{c.data + 1, c.len - 1} : c;
+        while (letters.len != 0 && letters.data[0] == '&') letters = Str{letters.data + 1, letters.len - 1};
+        bool reg = true;
+        for (u64 k = 0; k < letters.len; ++k) {
+            char l = letters.data[k];
+            if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'i' && l != 'n') reg = false;
+        }
+        bool sse = letters.len == 1 && letters.data[0] == 'x';
+        if (!reg || letters.len == 0) {
+            fail(e, "assembly with a constraint not followed");
+            return;
+        }
+        const char* code = sse ? "x" : (letters.len == 1 && (letters.data[0] == 'i' || letters.data[0] == 'n')) ? "i" : "r";
+        if (is_output[i]) {
+            if (outputs == 1) {
+                fail(e, "assembly with more than one output");
+                return;
+            }
+            Val place = expr(e, children[i]);
+            if (e->why != nullptr) return;
+            if (!place.is_lvalue || place.scalar.kind == kNone || place.scalar.kind == kVoid) {
+                fail(e, "assembly whose output is not a number or a pointer");
+                return;
+            }
+            output = place;
+            output_address = place.text;
+            ++outputs;
+            clen = cons_add(cbuf, clen, "%s=%s", first ? "" : ",", sse ? "x" : "r");
+            first = false;
+            if (plus) {
+                Val now = load(e, place);
+                inputs[input_count++] = now;
+            }
+            continue;
+        }
+        Val value = rvalue(e, children[i]);
+        if (e->why != nullptr) return;
+        if (value.scalar.kind == kNone || value.scalar.kind == kVoid) {
+            fail(e, "assembly whose input is not a number or a pointer");
+            return;
+        }
+        inputs[input_count++] = value;
+        clen = cons_add(cbuf, clen, "%s%s", first ? "" : ",", code);
+        first = false;
+    }
+    if (e->why != nullptr) return;
+    // The inputs of "+" outputs come after the others, tied to their output by its number.
+    for (u32 i = 0; i < operand_count; ++i) {
+        if (is_output[i] && constraints[i].len != 0 && constraints[i].data[0] == '+') clen = cons_add(cbuf, clen, ",0");
+    }
+    for (u32 i = 0; i < clobber_count; ++i) {
+        Str c = clobbers[i];
+        if (str_eq(c, str_lit("cc"))) continue;  // (the flags, clobbered always)
+        clen = cons_add(cbuf, clen, "%s~{%.*s}", first ? "" : ",", S(c));
+        first = false;
+    }
+    clen = cons_add(cbuf, clen, "%s~{dirflag},~{fpsr},~{flags}", first ? "" : ",");
+    Str cons = Str{cbuf, clen};
+    ensure_block(e);
+    Str result = {};
+    if (outputs == 1) {
+        result = temp_name(e);
+        putf(e->out, "  %.*s = call %s asm sideeffect \"", S(result), reg_type(output.scalar));
+    } else {
+        put(e->out, str_lit("  call void asm sideeffect \""));
+    }
+    for (u64 i = 0; i < text.len; ++i) {
+        char c = text.data[i];
+        if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
+            put(e->out, str_lit("%"));
+            ++i;
+        } else if (c == '%') {
+            put(e->out, str_lit("$"));
+        } else if (c == '$') {
+            put(e->out, str_lit("$$"));
+        } else if (c >= 32 && c < 127 && c != '"' && c != '\\') {
+            *static_cast<char*>(arena_push(e->out, 1, 1)) = c;
+        } else {
+            putf(e->out, "\\%02X", static_cast<unsigned>(static_cast<u8>(c)));
+        }
+    }
+    putf(e->out, "\", \"%.*s\"(", S(cons));
+    // Plain inputs first (in order), then the "+" output's value.
+    bool comma = false;
+    u32 tied_input = ~0u;
+    {
+        u32 at = 0;
+        for (u32 i = 0; i < operand_count; ++i) {
+            if (is_output[i] && constraints[i].len != 0 && constraints[i].data[0] == '+') tied_input = at++;
+            else if (!is_output[i]) ++at;
+        }
+    }
+    for (u32 k = 0; k < input_count; ++k) {
+        if (k == tied_input) continue;
+        putf(e->out, "%s%s %.*s", comma ? ", " : "", reg_type(inputs[k].scalar), S(inputs[k].text));
+        comma = true;
+    }
+    if (tied_input != ~0u && tied_input < input_count) {
+        putf(e->out, "%s%s %.*s", comma ? ", " : "", reg_type(inputs[tied_input].scalar), S(inputs[tied_input].text));
+    }
+    put(e->out, str_lit(")\n"));
+    if (outputs == 1) {
+        Val made = {};
+        made.text = result;
+        made.scalar = output.scalar;
+        made.type = output.type;
+        store(e, made, output_address);
+    }
 }
 
 void statement_inner(Emit* e, u32 node) {
@@ -8338,7 +8578,7 @@ void statement_inner(Emit* e, u32 node) {
                 temp_end(temp);
             }
             if (!is_nop) {
-                fail(e, "assembly");
+                gnu_asm(e, node);
                 return;
             }
             ensure_block(e);

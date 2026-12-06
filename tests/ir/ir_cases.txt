@@ -4902,6 +4902,45 @@ template <bool B> struct Is { static constexpr int v = B ? 1 : 2; };
 int traits() { return Is<__is_constructible(Tag&&, Tag)>::v + Is<__is_constructible(Tag&, Tag)>::v * 10 + Is<__is_constructible(const Tag&, Tag)>::v * 100; }
 int run() { int k = 3; int& r = Tr<int&>::fwd(k); r = 9; auto t = tup(1, 2, 3); return twice(5) + S::f(1) * 100 + k * 1000 + sum(1, 2, 3) * 10000 + mixed(1, 2) * 100000 + t.r.r.a * 1000000 + traits() * 10000000; }
 
+==== initializer_list_arguments_pack_tie_breaks_and_closures_made_by_new
+namespace std {
+template <class E> class initializer_list {
+    const E* b; const E* e;
+public:
+    const E* begin() const { return b; }
+    const E* end() const { return e; }
+    unsigned long long size() const { return (unsigned long long)(e - b); }
+};
+}
+void* operator new(unsigned long long, void* p) noexcept { return p; }
+
+struct Arg { int v; Arg(int x) : v(x) {} };
+struct Pair { int k; int v; };
+struct Ordered { int n; Ordered(std::initializer_list<Arg> l) : n((int)l.size()) {} };
+struct Named { int n; Named(std::initializer_list<Pair> l) : n((int)l.size() * 10) {} };
+int pick(const Ordered& o) { return o.n; }
+int pick(const Named& o) { return o.n + 1000; }
+int list_pick() { return pick({Arg(1), Arg(2), Arg(3)}); }
+
+template <class... Ts> int logf(const char* f, Ts... ts) { return 1 + (int)sizeof...(Ts); }
+inline int logf(const char* f) { return 100; }
+template <class T, class... Ts> int tie(T a, Ts... ts) { return 2; }
+template <class T> int tie(T a) { return 3; }
+int pack_tie() { return tie(5) * 10 + tie(5, 6); }
+
+int closure_new() {
+    alignas(8) char buf[16];
+    int k = 7;
+    auto l = [k](int x) { return x + k; };
+    using L = decltype(l);
+    L* f = new (buf) L(l);
+    L* g = new L(l);
+    int r = (*g)(1);
+    delete g;
+    return (*f)(3) + r;
+}
+int run() { return list_pick() * 7 + pack_tie() * 3 + closure_new() + logf("x", 1, 2) + logf("y"); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

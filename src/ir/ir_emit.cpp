@@ -5380,6 +5380,33 @@ Val new_expr(Emit* e, u32 node) {
             bound = child;
         }
     }
+    if (canonical_type(s, made).kind == TypeKind::Closure && bound == 0 && init != 0) {
+        // A lambda's closure, "new (Storage) TCallable(Forward<F>(F))": the memory, then the
+        // closure made in it as a member of that type would be.
+        u32 bytes = 0;
+        u32 closure_align = 1;
+        if (!closure_size(e, made, &bytes, &closure_align)) return Val{};
+        Val memory = {};
+        memory.type = typed.type;
+        memory.scalar = Scalar{kPointer, 64, false};
+        if (placement != 0) {
+            u32 where = p->nodes.data[placement].first;
+            Expr where_typed = where != 0 ? body_expr(&e->typer, where) : Expr{};
+            TypeKind where_kind = where_typed.type != 0 ? canonical_type(s, where_typed.type).kind : TypeKind::None;
+            if (where == 0 || p->nodes.data[where].next != 0 || (where_kind != TypeKind::Pointer && where_kind != TypeKind::Array)) {
+                return fail(e, "new of a closure with these placement arguments");
+            }
+            memory.text = rvalue(e, where).text;
+        } else {
+            ensure_block(e);
+            memory.text = temp_name(e);
+            putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %u)\n", S(memory.text), bytes);
+            e->m->uses_new = true;
+        }
+        if (e->why != nullptr) return Val{};
+        closure_into(e, init, memory.text, made);
+        return memory;
+    }
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
@@ -9405,6 +9432,17 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         if (const u64* known = e->s->closure_sizes.find((u64{c.d} << 32) | c.a); known != nullptr && (*known & kClosureHasObjects) == 0) {
             *size = static_cast<u32>(*known);
             *align = static_cast<u32>((*known & ~kClosureHasObjects) >> 32);
+            return true;
+        }
+    }
+    if (c.kind == TypeKind::Closure && c.d != e->typer.body_inst) {
+        // (One the module has come to where it is written, holding objects or not: as large
+        // as that found.)
+        for (u32 i = 0; i < e->m->lambdas.count; ++i) {
+            const LambdaInfo& info = e->m->lambdas.data[i];
+            if (info.node != c.a || info.inst != c.d || info.remote) continue;
+            *size = info.size;
+            *align = info.align;
             return true;
         }
     }

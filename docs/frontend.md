@@ -1724,6 +1724,13 @@ with allocator_arg_t), and is_constructible of a reference from one argument is 
 binds. Where one class template is a base twice, "B<int, 0>, B<int, 1>", a cast to the second
 and the "this" of its functions are its part of the object (both were the first's).
 
+A braced list of several class objects does not convert to a class whose only constructor
+that could take them is one of std::initializer_list<E> when the first does not convert to E:
+"FString::Format(Fmt, {A, B})" takes the ordered arguments, not the TMap of pairs. Where two
+function templates are otherwise equal, the one whose parameters do not end in a pack is
+better ("f(T)" over "f(T, Ts...)" for one argument). "new L(l)" and "new (Buf) L(l)" of a
+lambda's type copy the closure into what new gives.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2440,14 +2447,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 259 |
-| Functions generated in them, all computing what clang's do | 2443 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2218 |
+| Cases | 260 |
+| Functions generated in them, all computing what clang's do | 2458 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2232 |
 
-On the 72 quick-benchmark compiles, 253,082 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 253,160 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 252,993 are generated: 99.96%. Three of the 72 compiles
+each compile that uses them). 253,086 are generated: 99.97%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

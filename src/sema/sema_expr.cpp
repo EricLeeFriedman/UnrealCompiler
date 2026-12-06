@@ -2551,7 +2551,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             Expr list = prvalue(type_builtin(s, Builtin::Void));
             list.is_list = true;
             u32 items = 0;
-            for (u32 item = p->nodes.data[w.node].first; item != 0; item = p->nodes.data[item].next) ++items;
+            // (The first initializer's type stands for the list's elements where an
+            // initializer_list constructor is judged: one element that cannot be its element type
+            // is enough to rule it out.)
+            for (u32 item = p->nodes.data[w.node].first; item != 0; item = p->nodes.data[item].next) {
+                if (items++ != 0 || p->nodes.data[item].kind == NodeKind::InitList) continue;
+                Expr one = type_expr(t, item, depth + 1);
+                if (one.type != 0 && !is_unresolved(s, one.type)) list.type = canonical(s, one.type) & ~kQualMask;
+            }
             list.list_count = static_cast<u8>(items < 255 ? items : 255);
             any_list = true;
             return list;

@@ -587,6 +587,63 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         u32 tmpl = rc.d != 0 ? s->insts.data[rc.d].tmpl : 0;
         Str name = tmpl != 0 && s->p->decls.data[tmpl].name != 0 && s->p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, s->p->decls.data[tmpl].name) : Str{};
         bool to_list = name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
+        if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind != TypeKind::Builtin) {
+            // (Several initializers of one class, for a class that is made of them only by a
+            // std::initializer_list<E> constructor: not, where they do not convert to E,
+            // "TMap" given a list of FStringFormatArg.)
+            u32 def = 0;
+            u32 env = 0;
+            Why why = Why::None;
+            if (class_pattern(s, rc.a, rc.d, &def, &env, &why)) {
+                u32 scope = s->p->decls.data[def].own_scope;
+                const u32* found = scope != 0 ? s->p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+                bool other = false;
+                bool list_fits = false;
+                bool list_seen = false;
+                for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = s->p->decls.data[x].prev_named, ++steps) {
+                    const Decl& d = s->p->decls.data[x];
+                    if (d.scope != scope) continue;
+                    if (d.kind != DeclKind::Function) {
+                        // (A constructor template: one that may take that many, not judged here.)
+                        u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : 0;
+                        u32 params = 0;
+                        bool pack = fn == 0;
+                        for (u32 c = fn != 0 ? s->p->decls.data[fn].first_child : 0; c != 0; c = s->p->decls.data[c].next) {
+                            if (s->p->decls.data[c].kind != DeclKind::Param) continue;
+                            ++params;
+                            if (s->p->decls.data[c].flags & kDeclPack) pack = true;
+                        }
+                        if (pack || params >= arg.list_count) other = true;
+                        continue;
+                    }
+                    QualType ct = decl_type(s, x, env);
+                    const Type cf = ct != 0 && !is_unresolved(s, ct) ? canonical_type(s, ct) : Type{};
+                    if (cf.kind != TypeKind::Function || cf.c == 0) continue;
+                    QualType first = canonical(s, s->type_lists.data[cf.b]);
+                    const Type ff = type_of(s, first);
+                    QualType held = ff.kind == TypeKind::LValueRef || ff.kind == TypeKind::RValueRef ? canonical(s, ff.a) : first;
+                    const Type ht = type_of(s, held);
+                    u32 htmpl = ht.kind == TypeKind::Record && ht.d != 0 ? s->insts.data[ht.d].tmpl : 0;
+                    Str hname = htmpl != 0 && s->p->decls.data[htmpl].name != 0 && s->p->decls.data[htmpl].name < kNameSpecial ? ident_text(s, s->p->decls.data[htmpl].name) : Str{};
+                    if (cf.c == 1 && hname.len == 16 && std::memcmp(hname.data, "initializer_list", 16) == 0) {
+                        const Inst& li = s->insts.data[ht.d];
+                        if (li.arg_count != 1 || s->targs.data[li.first_arg].kind != ArgKind::Type) {
+                            other = true;
+                            continue;
+                        }
+                        list_seen = true;
+                        Expr element = expr_of_declared(s, arg.type, false);
+                        int fits = expr_converts(s, element, s->targs.data[li.first_arg].type);
+                        if (fits != 0) list_fits = true;
+                        if (fits < 0) other = true;
+                        continue;
+                    }
+                    // (Another constructor that may take that many: not judged.)
+                    if (cf.c >= arg.list_count) other = true;
+                }
+                if (list_seen && !list_fits && !other) return conv_of(Rank::None);
+            }
+        }
         Conv c = conv_of(to_list ? Rank::Conversion : Rank::User);
         c.is_ref = is_ref;
         c.rref = tc.kind == TypeKind::RValueRef;
@@ -741,6 +798,7 @@ bool type_names_deducible(Sema* s, QualType t, u32 depth) {
 // takes only a class that is such a specialization or is derived from one.
 bool template_param_rejects(Sema* s, QualType param, const Expr& arg) {
     if (!is_unresolved(s, param)) return convert_argument(s, arg, param).rank == Rank::None;
+    if (arg.is_list) return false;  // (a list has no type of its own)
     Type pt = type_of(s, type_of(s, param).canonical);
     if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pt = type_of(s, type_of(s, pt.a).canonical);
     Type at = canonical_type(s, arg.type);
@@ -1315,6 +1373,17 @@ void add_member_candidates(Set* set, u32 name, const Expr* object, const Expr* a
 
 // -1 if candidate `a` is better than `b`, 1 if `b` is, 0 if neither. Both are viable, with as
 // many conversions.
+// Whether function template `tmpl`'s function has a parameter pack among its parameters.
+bool function_ends_in_pack(Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
+    u32 fn = tmpl != 0 ? p->decls.data[tmpl].target : 0;
+    if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return false;
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Param && (p->decls.data[c].flags & kDeclPack)) return true;
+    }
+    return false;
+}
+
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // One function, as written and with its operands swapped ("a == b" by a base's member
     // operator==, where each operand becomes the base once as the object and once as the
@@ -1345,7 +1414,14 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         if (a.has_object != b.has_object) return 0;
         // (Members of a class template's instance: only two templates of the one class.)
         if ((a.tmpl_of_instance || b.tmpl_of_instance) && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
-        return function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
+        int order = function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
+        if (order != 0) return order;
+        // (Of two that take the call alike, one whose parameters end in a pack, given nothing for
+        // it, is the less specialized: "Logf(const F&)" before "Logf(const F&, Types...)".)
+        bool a_pack = function_ends_in_pack(s, a.tmpl);
+        bool b_pack = function_ends_in_pack(s, b.tmpl);
+        if (a_pack != b_pack) return a_pack ? 1 : -1;
+        return 0;
     }
     if (a.reversed != b.reversed) return a.reversed ? 1 : -1;  // the operator as written, before the rewritten one
     return 0;

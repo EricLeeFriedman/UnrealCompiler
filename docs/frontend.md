@@ -1599,6 +1599,10 @@ instance, so TModels_V answers for such a concept.
 (semantic analysis notes which for the node); "delete p" of one with its own operator delete,
 not through a table, calls the class's "??_G" deleter, which ends the object and calls it.
 
+A thread_local local variable whose first value is a constant is a static local variable
+defined "thread_local global", named as clang names it, and each use reaches it through
+"llvm.threadlocal.address" for the thread. One made the first time through is not generated.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2315,14 +2319,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 223 |
-| Functions generated in them, all computing what clang's do | 2223 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2046 |
+| Cases | 224 |
+| Functions generated in them, all computing what clang's do | 2226 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2049 |
 
-On the 72 quick-benchmark compiles, 249,715 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 249,742 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 249,535 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 249,560 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

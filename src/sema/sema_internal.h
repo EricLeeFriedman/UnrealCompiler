@@ -203,6 +203,9 @@ UC_ASSERT_PLAIN_DATA(Value);
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// A template argument that is the address of a function template's instance, "&f<A>", or a
+// constant holding one: *out a Value with kArgFunction. False if the node is neither.
+bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);
 // The value as a number of the given integer type's width and sign.
 Value value_convert(const Sema* s, Value v, QualType to);
 // The value of an enumerator or constant variable in an instance.
@@ -345,6 +348,9 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out);
 // A requires-expression written in the body `t` types ("if constexpr (requires { m.f(); })"):
 // whether every requirement holds there, as far as that is certain: 1, 0, or -1.
 int body_requires(Typer* t, u32 node);
+// A requires-expression in the body of function env.of (in instance env.inst), as that body's
+// typer judges it: 1 it holds, 0 it does not, -1 not decided.
+int function_requires(Sema* s, u32 node, Env env);
 // The built-in binary operator `op` on operands of these types: what it gives, or no type.
 Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands);
 // Returns what body_pack_end is to be given back.
@@ -370,6 +376,9 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype);
 // (also for a class with constructor templates only, or with deduction guides of its own,
 // which are not followed). `tok` is where the name is written.
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok);
+// Whether deducing the class template's arguments from these certainly fails: no deduction guide
+// written for it, and no constructor, deduces them all.
+bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc);
 // The type of variable `decl` declared with a class template's name and no arguments,
 // "TGuard guard(mutex);": see deduce_class_arguments. 0 if it is not declared so.
 QualType deduced_class_variable(Typer* t, u32 decl, u32 depth);

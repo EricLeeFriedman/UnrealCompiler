@@ -1823,20 +1823,48 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         const Parser* p = s->p;
         const Decl& d = p->decls.data[decl];
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
-            if (x == decl || p->decls.data[x].scope != d.scope) continue;
-            // (Declared again, with its definition, is one template.)
-            if (p->decls.data[x].kind != DeclKind::FunctionTemplate || ++steps > 4) return unknown();
+        // The templates of that name: one declared again, with its definition, is one template;
+        // several, "requires (A) f" and "requires (B) f", are each tried with the arguments.
+        enum : u32 { kCap = 4 };
+        u32 tmpls[kCap] = {};
+        u32 tmpl_count = 0;
+        for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].scope != d.scope) continue;
+            if (p->decls.data[x].kind != DeclKind::FunctionTemplate) return unknown();
+            u32 key = template_key(s, x);
+            bool seen = false;
+            for (u32 i = 0; i < tmpl_count; ++i) seen = seen || tmpls[i] == key;
+            if (seen) continue;
+            if (tmpl_count == kCap) return unknown();
+            tmpls[tmpl_count++] = key;
         }
+        if (tmpl_count == 0) tmpls[tmpl_count++] = decl;
         Temp temp = temp_begin(&s->scratch);
         Array<TArg> written = {};
         written.init(&s->scratch, 8);
         Why why = Why::None;
+        bool read = read_template_args(s, n.tok + 1, t->env, &written, &why);
         u32 made = 0;
-        int r = read_template_args(s, n.tok + 1, t->env, &written, &why) ? deduce_call(s, decl, inst, written.data, written.count, nullptr, kDeduceAddress, &made) : -1;
+        u32 fn = 0;
+        u32 taking = 0;
+        bool none = read;
+        for (u32 i = 0; read && i < tmpl_count; ++i) {
+            u32 one = 0;
+            int r = deduce_call(s, tmpls[i], inst, written.data, written.count, nullptr, kDeduceAddress, &one);
+            if (r != 0) none = false;
+            if (r != 1) continue;
+            ++taking;
+            made = one;
+            fn = p->decls.data[tmpls[i]].target;
+        }
         temp_end(temp);
-        u32 fn = d.target;
-        if (r != 1 || fn == 0) return unknown();
+        if (none && t->judging) {
+            // (No template of that name takes the arguments, its constraints not holding: the
+            // expression is ill-formed, which a requires-expression asks.)
+            t->invalid = true;
+            return unknown();
+        }
+        if (taking != 1 || fn == 0) return unknown();
         QualType type = expr_decl_type(s, fn, made);
         if (type == 0 || is_unresolved(s, type)) return unknown();
         note_callee(s, node_key(t, node), fn, made);
@@ -3506,6 +3534,26 @@ QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
     return deduce_class_arguments(s, key, owner, args, argc, tn.tok);
 }
 
+// Whether "TStringView(x)" certainly deduces nothing: no guide and no constructor of the class
+// template takes the arguments.
+bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node tn = p->nodes.data[type_node];
+    u32 key = 0;
+    u32 owner = 0;
+    if (tn.kind != NodeKind::Type || !read_class_template_name(s, tn.tok, tn.extra, t->env, &key, &owner)) return false;
+    Expr args[kMaxCallArgs] = {};
+    u32 argc = 0;
+    for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+        if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) return false;
+        args[argc] = type_expr(t, arg, 1);
+        if (args[argc].type == 0 || is_unresolved(s, args[argc].type)) return false;
+        ++argc;
+    }
+    return class_deduction_fails(s, key, owner, args, argc);
+}
+
 Expr cast_expr(Typer* t, const Node& n) {
     Sema* s = t->s;
     QualType type = node_type(t, n.first);
@@ -3720,6 +3768,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     }
                 }
                 u64 inside = t->lambda_count != 0 ? u64{t->lambdas[t->lambda_count - 1]} : 0;
+                // (In no function: a variable of a namespace's initializer, the variable itself;
+                // not one declared static, whose name another file may have too.)
+                const Decl& site = p->decls.data[t->function];
+                const DeclSyntax* site_sx = site.kind == DeclKind::Var ? syntax_or_null(s, t->function) : nullptr;
+                if (function == 0 && inside == 0 && site_sx != nullptr && !(site_sx->extra & kSyntaxStatic) && !(site.flags & (kDeclLocal | kDeclTemplated)) &&
+                    p->scopes.data[site.scope].kind == ScopeKind::Namespace && t->body_inst == 0) {
+                    function = t->function;
+                }
                 if (function != 0) s->lambda_functions.put(node, function | (inside << 32));
             }
             return prvalue(type_closure(s, node, t->body_inst));
@@ -4196,7 +4252,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             Expr from = type_expr(t, operand, 0);
             Expr to = type_expr(t, node, 0);
             if (from.type == 0 || to.type == 0) return -1;
-            return (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask) ? 1 : -1;
+            if ((canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) return 1;
+            // A static_cast (or a cast written in parentheses) to a type the value converts to
+            // implicitly, "static_cast<Base*>(derived)": well-formed.
+            bool is_static = n.kind == NodeKind::CStyleCast || kw_at(s, n.tok) == Kw::static_cast_;
+            QualType target = node_type(t, n.first);
+            if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record && expr_converts(s, from, target) == 1) return 1;
+            return -1;
         }
         case NodeKind::Construct: {
             // "int32(0)": a number made from one number, which any number converts to.
@@ -4206,6 +4268,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (inner <= 0) return inner;
             Expr from = type_expr(t, operand, 0);
             Expr to = type_expr(t, node, 0);
+            if (from.type != 0 && to.type == 0 && node_type(t, n.first) == 0 && deduced_class_fails(t, n.first, operand)) return 0;
             if (from.type == 0 || to.type == 0) return -1;
             // (A class template's instance its arguments deduce, "TStringView(Range)": one of its
             // guides took the argument.)
@@ -4361,6 +4424,17 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         QualType type = decl_type(s, first, 0);
         return type != 0 && !is_unresolved(s, type) ? type : 0;
     }
+    {
+        // "decltype(V)" of a template value parameter, in an instance: the type of its value,
+        // read from the binding at once (an element of a pack, "decltype(Funcs)...", is each
+        // its own, which the typer's tables would not tell apart).
+        const Node& n = p->nodes.data[*kept];
+        TArg arg = {};
+        if (env.inst != 0 && n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam && (n.extra == 0 || n.extra == n.tok) &&
+            find_binding(s, env.inst, n.ref, &arg) && arg.kind == ArgKind::Value && arg.type != 0 && !is_unresolved(s, arg.type)) {
+            return canonical(s, arg.type) & ~kQualMask;
+        }
+    }
     if (fn == 0 || in_head) {
         // In no function: an alias template's own type, in an instance of it
         // ("template <class A> using TSize = decltype(std::declval<A&>().Size());"). The
@@ -4501,6 +4575,24 @@ int body_requires(Typer* t, u32 node) {
         if (holds < 0) all = -1;
     }
     return all;
+}
+
+int function_requires(Sema* s, u32 node, Env env) {
+    const Parser* p = s->p;
+    u32 fn = env.of;
+    if (node == 0 || fn == 0 || p->decls.data[fn].kind != DeclKind::Function || s->unevaluated > 8) return -1;
+    if (env.inst == 0 && decl_is_dependent(s, fn)) return -1;
+    // (Not in the function's own declaration, which the typer reads to begin.)
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    u32 tok = p->nodes.data[node].tok;
+    if (sx == nullptr || (tok >= sx->spec_first && tok < sx->decl_end)) return -1;
+    Typer t = {};
+    if (env.inst != 0) {
+        typer_begin_inst(s, &t, fn, env.inst);
+    } else {
+        typer_begin(s, &t, fn);
+    }
+    return body_requires(&t, node);
 }
 
 int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32 count) {

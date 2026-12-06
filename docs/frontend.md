@@ -1646,6 +1646,32 @@ as a function template's parameter pack has. (RDG_EVENT_SCOPE's breadcrumb lambd
 such lambdas nested in one another, std::tuple's deduction guides, a static local of a class
 template made from "decltype(Values)...".)
 
+A requires-expression in a constexpr function's body is judged as that body's typer judges it
+when the function is run for a call, its own parameters in scope ("if constexpr (requires(F*&
+p) { p = &Name<T>; })", how UScriptStruct's fake tables learn which functions a struct has).
+"&f<A>" is ill-formed where no template of that name takes the arguments, its constraints not
+holding. A requires-clause written "requires requires(T x) { ... }" is found past its braces
+(it was taken for none, so a constrained overload was chosen where it should not have been).
+A static_cast to a type the value converts to implicitly is well-formed.
+
+A template argument may be the address of a function template's instance, "&f<A>", or a
+constant holding one ("Ptr<T, Flag>::Value"); "decltype(V)" of a value parameter is the type
+of its own value, each element of "decltype(Funcs)..." its own. A constexpr static member of a
+class template that is a pointer is computed from its initializer in its instance. A variable
+template's specialization that is an object not zero is made when the program starts by a
+function its comdat keeps, defined with the function that first names it; one that cannot be
+made fails that function.
+
+std::is_convertible to a class is judged as an argument given to a parameter of the class is:
+its converting constructors and the source's conversion functions, "no" where none takes it.
+"TStringView(x)" is ill-formed where no deduction guide and no constructor deduces all of the
+class template's parameters (MakeStringView of an FName), which a trailing decltype asks.
+
+A lambda in the initializer of a variable of a namespace (not one declared static) is named
+"<lambda_N>", N counted in that initializer, then the variable's name and where it is. A
+closure holding objects with constructors or destructors is passed by value as such a class
+is: by the address of the caller's copy, which the callee ends.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2362,14 +2388,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 240 |
-| Functions generated in them, all computing what clang's do | 2288 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2098 |
+| Cases | 243 |
+| Functions generated in them, all computing what clang's do | 2317 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2116 |
 
-On the 72 quick-benchmark compiles, 250,315 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 251,686 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 250,154 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 251,562 are generated: 99.95%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

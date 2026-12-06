@@ -4598,6 +4598,70 @@ int r2() { int a = 3; return [&](Tag&& t, auto&&... vs) -> auto { return Desc{(i
 int r3() { return [](auto&&... vs) { return add3(vs...); }(1, 2, 3); }
 int run() { return r1() + r2() * 10 + r3() * 100; }
 
+==== requires_expressions_judged_in_constexpr_calls_and_tables_of_function_addresses
+enum class F : unsigned { None = 0, A = 1, B = 2, C = 4 };
+constexpr F operator|(F a, F b) { return (F)((unsigned)a | (unsigned)b); }
+constexpr F& operator|=(F& a, F b) { return a = a | b; }
+template <typename E> constexpr E LowestSet(E e) { return (E)((unsigned)e & (0u - (unsigned)e)); }
+template <typename E> constexpr E RemoveLowest(E e) { return (E)((unsigned)e & ((unsigned)e - 1u)); }
+template <typename T> struct Tr { enum { WithA = 1, WithB = 0, WithC = 1 }; };
+template <typename T> requires (!!Tr<T>::WithA) int FA(int x) { return x + 1; }
+template <typename T> requires (!!Tr<T>::WithB) int FB(int x) { return x + 2; }
+template <typename T> requires (!!Tr<T>::WithC) int FC(int x, int y) { return x * y; }
+template <typename T> using Id = T;
+template <typename T, F Flag> struct Ptr;
+template <typename T> struct Ptr<T, F::A> { inline static constexpr int (*Value)(int) = &FA<T>; };
+template <typename T> struct Ptr<T, F::B> { inline static constexpr int (*Value)(int) = &FB<T>; };
+template <typename T> struct Ptr<T, F::C> { inline static constexpr int (*Value)(int, int) = &FC<T>; };
+template <typename T> constexpr F flags() {
+  F r = F::None;
+  if constexpr (requires(Id<int(int)>*& p) { p = &FA<T>; }) { r |= F::A; }
+  if constexpr (requires(Id<int(int)>*& p) { p = &FB<T>; }) { r |= F::B; }
+  if constexpr (requires(Id<int(int, int)>*& p) { p = &FC<T>; }) { r |= F::C; }
+  return r;
+}
+struct S {};
+struct Head { F Flags; int Count; };
+template <typename... Ts> struct Tup;
+template <> struct Tup<> {};
+template <typename T, typename... Ts> struct Tup<T, Ts...> { T First; Tup<Ts...> Rest; Tup(T t, Ts... ts) : First(t), Rest(ts...) {} };
+template <typename... Ts> Tup<Ts...> make_tup(Ts... ts) { return Tup<Ts...>(ts...); }
+template <auto... Funcs> struct Table : Head { Tup<decltype(Funcs)...> Functions; };
+template <typename T, auto... Funcs> inline const Table<Funcs...> Instance = { { flags<T>(), (int)sizeof...(Funcs) }, make_tup(Funcs...) };
+template <typename T, F Flags, auto... Funcs>
+struct Impl : Impl<T, RemoveLowest(Flags), Funcs..., Ptr<T, LowestSet(Flags)>::Value> {};
+template <typename T, auto... Funcs>
+struct Impl<T, F::None, Funcs...> { inline static constexpr const Head* Value = &Instance<T, Funcs...>; };
+template <typename T> using ForType = Impl<T, flags<T>()>;
+template <F X> struct V { static constexpr int v = (int)X; };
+int run() {
+  const Table<&FA<S>, &FC<S>>* t = (const Table<&FA<S>, &FC<S>>*)ForType<S>::Value;
+  return V<flags<S>()>::v + t->Count * 10 + t->Functions.First(4) * 100 + t->Functions.Rest.First(2, 3) * 1000;
+}
+
+==== conversions_to_classes_and_deductions_that_fail
+template <typename C> struct View { const C* p; int n; View(const C* s) : p(s), n(0) { while (s[n]) ++n; }
+  template <typename R> requires requires(const R& r) { r.data(); } View(const R& r) : p(r.data()), n(r.size()) {} };
+template <typename R> View(const R&) -> View<typename R::ElementType>;
+struct Str { using ElementType = wchar_t; const wchar_t* d; const wchar_t* data() const { return d; } int size() const { return 2; } };
+struct Name { int i; };
+template <typename T> constexpr int viewable() { if constexpr (requires(const T& x) { View(x); }) return 1; else return 2; }
+template <bool B> struct Is { static constexpr int v = B ? 1 : 2; };
+int run() {
+  return Is<__is_convertible_to(Str&, View<char>)>::v + Is<__is_convertible_to(Str&, View<wchar_t>)>::v * 10 + Is<__is_convertible_to(const wchar_t (&)[2], View<char>)>::v * 100 +
+         viewable<Name>() * 1000 + viewable<Str>() * 10000;
+}
+
+==== lambdas_in_a_variable_s_initializer_and_closures_holding_objects_passed_by_value
+struct Cmd { int (*f)(int); int v; Cmd(int (*ff)(int), int vv) : f(ff), v(vv) {} };
+template <typename F> int call(F f) { return f(2); }
+namespace UE { int Dump = call([](int x) { return x + 1; }); int Two = call([](int x) { return x * 5; }) + call([](int y) { return y - 1; }); }
+struct Id { int a; Id(const Id& o) : a(o.a + 1) {} Id(int x) : a(x) {} ~Id() { ++ended; } int get() const { return a; } static int ended; };
+int Id::ended = 0;
+template <typename P> int find(P pred) { return pred(4) ? 1 : 2; }
+int use(const Id& info) { return find([info](int n) { return n == info.get(); }); }
+int run() { Id i(3); int r = use(i); return UE::Dump + UE::Two * 10 + r * 100 + Id::ended * 1000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

@@ -701,10 +701,45 @@ struct SpecPattern {
 u32 leading_requires(const Sema* s, u32 decl);
 int clause_holds(Sema* s, u32 tok, Env env);
 
+// Steps back over a requires-expression's braces, "requires(T x) { x.f(); }", from its "}" at
+// *tok to its "{": what is inside is no end of the declaration.
+static bool skip_braces_back(const Sema* s, u32* tok) {
+    u32 depth = 0;
+    for (u32 steps = 0; *tok > 0 && steps < 4096; ++steps, --*tok) {
+        Tok k = tok_at(s, *tok).kind;
+        if (k == Tok::RBrace) ++depth;
+        if (k == Tok::LBrace && --depth == 0) return true;
+    }
+    return false;
+}
+
+// Whether the "}" at `tok` ends a requires-expression's braces: its "{" follows "requires" or
+// the parameters of one, "requires(T x)".
+static bool within_requires(const Sema* s, u32 tok) {
+    u32 at = tok;
+    if (!skip_braces_back(s, &at) || at == 0) return false;
+    u32 before = at - 1;
+    if (tok_is(s, before, Tok::RParen)) {
+        u32 depth = 0;
+        for (u32 steps = 0; before > 0 && steps < 4096; ++steps, --before) {
+            Tok k = tok_at(s, before).kind;
+            if (k == Tok::RParen) ++depth;
+            if (k == Tok::LParen && --depth == 0) break;
+        }
+        if (before == 0) return false;
+        --before;
+    }
+    return kw_at(s, before) == Kw::requires_;
+}
+
 bool has_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
         --tok;
+        if (tok_at(s, tok).kind == Tok::RBrace && within_requires(s, tok)) {
+            if (!skip_braces_back(s, &tok)) return false;
+            continue;
+        }
         const PpToken& t = tok_at(s, tok);
         if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::RBrace) return false;
         Kw k = kw_of(t);
@@ -1055,10 +1090,15 @@ u32 leading_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
         --tok;
+        if (tok_at(s, tok).kind == Tok::RBrace && within_requires(s, tok)) {
+            if (!skip_braces_back(s, &tok)) return 0;
+            continue;
+        }
         const PpToken& t = tok_at(s, tok);
         if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::RBrace) return 0;
         Kw k = kw_of(t);
-        if (k == Kw::requires_) return tok;
+        // ("requires requires(T x) { ... }": the clause is at the first.)
+        if (k == Kw::requires_) return tok > 0 && kw_at(s, tok - 1) == Kw::requires_ ? tok - 1 : tok;
         if (k == Kw::template_) return 0;
     }
     return 0;
@@ -1172,6 +1212,79 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         result = made;
     }
     return result;
+}
+
+bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc) {
+    const Parser* p = s->p;
+    u32 cls = p->decls.data[tmpl].target;
+    if (parent != 0 || argc == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return false;
+    for (u32 i = 0; i < argc; ++i) {
+        if (args[i].type == 0 || is_unresolved(s, args[i].type)) return false;
+    }
+    // (An argument that is a specialization of it is copied.)
+    if (argc == 1) {
+        const Type only = canonical_type(s, args[0].type);
+        if (only.kind == TypeKind::Record && only.d != 0) return false;
+    }
+    // Every parameter of the class template must be deduced: none has a default or is a pack.
+    Deduction probe = {};
+    deduction_begin(s, &probe, tmpl);
+    if (probe.count == 0 || probe.count >= kMaxParams) return false;
+    for (u32 i = 0; i < probe.count; ++i) {
+        const Decl& pd = p->decls.data[probe.params[i]];
+        if (pd.init != 0 || (pd.flags & kDeclPack)) return false;
+    }
+    // No guide written for it takes the arguments.
+    const Decl& td = p->decls.data[tmpl];
+    const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
+    for (u32 g = latest != nullptr ? *latest : 0, count = 0; g != 0; g = p->decls.data[g].prev_named) {
+        const Decl& gd = p->decls.data[g];
+        if (gd.kind != DeclKind::FunctionTemplate || gd.target != td.name || gd.scope != td.scope) continue;
+        if (++count > 64) return false;
+        u32 inst = 0;
+        if (deduce_call(s, g, 0, nullptr, 0, args, argc, &inst) != 0) return false;
+    }
+    // Nor does any constructor deduce all of them (an aggregate, with none, is not judged).
+    // (The class's definition: the template may be declared before it.)
+    u32 scope = 0;
+    const u32* named = p->names.find((u64{td.scope} << 32) | td.name);
+    for (u32 x = named != nullptr ? *named : 0, count = 0; x != 0 && scope == 0 && count < 64; x = p->decls.data[x].prev_named, ++count) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::ClassTemplate || xd.scope != td.scope || xd.target == 0) continue;
+        scope = p->decls.data[xd.target].own_scope;
+    }
+    const u32* constructors = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+    if (constructors == nullptr || *constructors == 0) return false;
+    u32 steps = 0;
+    for (u32 x = *constructors; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 64) return false;
+        u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : d.kind == DeclKind::Function && !(d.flags & kDeclTemplated) ? x : 0;
+        if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) continue;  // (a template's own function: its template is looked at)
+        if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return false;
+        QualType written = decl_type_written(s, fn);
+        const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+        if (ft.kind != TypeKind::Function) return false;
+        u32 declared = 0;
+        u32 needed = 0;
+        for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+            const Decl& pd = p->decls.data[c];
+            if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].kind != ScopeKind::Function || p->scopes.data[pd.scope].owner != fn) continue;
+            if (pd.flags & kDeclPack) return false;
+            ++declared;
+            if (pd.init == 0) needed = declared;
+        }
+        if (declared != ft.c) return false;
+        if (argc < needed || argc > ft.c) continue;
+        Deduction deduction = {};
+        deduction_begin(s, &deduction, tmpl);
+        for (u32 i = 0; i < argc; ++i) deduce_from_argument(&deduction, s->type_lists.data[ft.b + i], args[i]);
+        bool all = true;
+        for (u32 i = 0; i < deduction.count && all; ++i) all = deduction.slots[i].kind != ArgKind::None;
+        if (all) return false;
+    }
+    return true;
 }
 
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
@@ -2211,6 +2324,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                     return true;
                 }
             }
+            if (function_address_arg(s, *node, env, out, 0)) return true;
         }
         *out = dependent_arg(w == Why::None ? Why::Constant : w);
         return true;

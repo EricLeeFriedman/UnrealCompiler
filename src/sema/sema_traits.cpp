@@ -546,7 +546,13 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
         if (pf.kind == TypeKind::Record && tt.kind == TypeKind::Record) {
             bool derived = false;
             if (!is_base_of(s, Entity{tt.a, tt.d}, Entity{pf.a, pf.d}, &derived, why, 0)) return Answer::Unknown;
-            if (!derived) return Answer::Unknown;  // a converting constructor or conversion function
+            if (!derived) {
+                // A converting constructor of the target or a conversion function of the source,
+                // as an argument given to a parameter of that class is judged.
+                Expr value = expr_of_declared(s, from, false);
+                int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+                return judged < 0 ? Answer::Unknown : answer(judged == 1);
+            }
         }
         if (tt.kind == TypeKind::Record) {
             // Copy-initialization of a class: yes if a constructor that is not explicit is
@@ -557,6 +563,9 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
                 resolve_constructor(s, plain_to & ~kQualMask, &given, 1, true, false).kind == Overload::Chosen) {
                 return Answer::Yes;
             }
+            // (That none takes it, as an argument given to a parameter of the class is judged.)
+            int judged = given.type != 0 ? expr_converts(s, given, ct) : -1;
+            if (judged == 0) return Answer::No;
         }
         if (pf.kind == TypeKind::Record && tt.kind != TypeKind::Record) {
             // An object to a number or a pointer: by a conversion function of its class, as

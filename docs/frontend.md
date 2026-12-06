@@ -1544,11 +1544,22 @@ constructor's arguments is an argument for each element, and where one value is 
 where A is only not worked out, as it does where A is being worked out.
 
 "TGuard guard(mutex);": a variable declared with a class template's name and no arguments has
-them deduced from its initializer (`deduce_class_arguments`). Each constructor of the
-template that is not itself a template is tried, its parameter types against the arguments;
-the class is the one the constructors that fit agree on. An argument that is already the
-template's specialization is a copy of it. Deduction guides and constructor templates are not
-followed.
+them deduced from its initializer (`deduce_class_arguments`), and so does an expression that
+makes an object of it, "TStringView(Range)" (as in MakeStringView's "-> decltype(TStringView(R))").
+An argument that is already the template's specialization is a copy of it. Else the deduction
+guides written for the template ("TStringView(R&&) -> TStringView<TElementType_T<R>>") are
+tried as function templates: the class is what those that take the arguments agree on. Else
+each constructor of the template that is not itself a template is tried, its parameter types
+against the arguments; the class is the one the constructors that fit agree on. Which of two
+guides is the better is not followed, nor are constructor templates.
+
+Written template arguments for a parameter pack followed only by packs go to the first pack,
+and the call deduces the rest ("template <class... Es, class... Ts> MakeTupleImpl(Ts&&...)"
+called as "MakeTupleImpl<Ts...>(args...)").
+
+A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
+member or a parameter alone is its declared type. Its operand holds for a number made from a
+number ("int32(0)") and for a class whose arguments its guides deduce.
 
 Member function templates of a class template's instance are ordered like any others where
 two of one class are both viable: `TStringView::Equals` is three templates told apart by
@@ -2251,14 +2262,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 208 |
-| Functions generated in them, all computing what clang's do | 2113 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1950 |
+| Cases | 210 |
+| Functions generated in them, all computing what clang's do | 2134 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1969 |
 
-On the 72 quick-benchmark compiles, 248,378 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 248,452 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 248,120 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 248,198 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

@@ -4259,6 +4259,50 @@ int run() {
     return p.go() * 10 + q.go() + Tr<decltype(n)>::mut * 100;
 }
 
+==== written_arguments_for_a_pack_followed_by_a_deduced_pack
+template <class... Ts> struct Tup { int n; template <class... As> Tup(As&&...) : n(sizeof...(As)) {} };
+template <class... Es, class... Ts> Tup<Es...> impl(Ts&&... args) { return Tup<Es...>(static_cast<Ts&&>(args)...); }
+template <class... Ts> Tup<Ts...> make(Ts&&... args) { return impl<Ts...>(static_cast<Ts&&>(args)...); }
+template <class... Es, class... Ts> int counts(Ts&&...) { return sizeof...(Es) * 10 + sizeof...(Ts); }
+int run() { int a = 1; return make(a, true).n + counts<int, bool, char>(a, true) * 100; }
+
+==== deduced_class_template_arguments_and_trailing_decltypes
+template <class T> struct Rm { using type = T; };
+template <class T> struct Rm<const T&> { using type = T; };
+template <class T> struct Rm<T&> { using type = T; };
+template <class R> struct Elem { using type = typename Rm<R>::type::ElementType; };
+template <class C> struct View {
+    using ElementType = C;
+    const C* d; int n;
+    View(const C* p, int k) : d(p), n(k) {}
+    template <class R> View(const R& r) : d(r.GetData()), n(r.Len()) {}
+    const C* GetData() const { return d; } int Len() const { return n; }
+};
+template <class R> View(R&& r) -> View<typename Elem<R>::type>;
+struct Text { using ElementType = char; const char* p; int n; const char* GetData() const { return p; } int Len() const { return n; } };
+template <class T> auto MakeV(const T& t) -> decltype(View(t)) { return View(t); }
+template <class C> struct Builder {
+    int total;
+    template <class O> Builder& Append(const O* s, const int len) { total += len + (s[0] == 'a'); return *this; }
+    template <class R> auto Append(R&& r) -> decltype(Append(MakeV(static_cast<R&&>(r)).GetData(), int(0))) {
+        const View v = MakeV(static_cast<R&&>(r));
+        return Append(v.GetData(), v.Len());
+    }
+};
+int f(int x) { return x * 3; }
+struct S { int v; auto get() const -> decltype(v) { return v; } auto twice() -> decltype(f(0)) { return v * 2; } };
+auto plain(int r) -> decltype(f(0)) { return f(r); }
+int run() {
+    Text t = {"abc", 3};
+    View<char> v = {"xy", 2};
+    Builder<char> b = {0};
+    b.Append(t).Append(v);
+    auto w = View(t);
+    decltype(View(v)) u = v;
+    S s = {4};
+    return b.total + w.n * 10 + u.n * 100 + MakeV(t).Len() * 1000 + plain(2) * 10000 + s.get() * 100000 + s.twice() * 1000000;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

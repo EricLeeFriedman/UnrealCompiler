@@ -61,6 +61,10 @@ u32 tag_definition(Sema* s, u32 decl);
 bool decl_is_dependent(const Sema* s, u32 decl);
 // The type written as a type-id in tokens [first, end): decl-specifiers and an abstract declarator.
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
+// Whether the tokens [first, end) are exactly the name of a class template, with no arguments
+// ("TStringView" in "TStringView(Range)", whose arguments are deduced): its key, and the instance
+// it is a member of.
+bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u32* owner);
 // The type a name at *pos stands for, with its qualifiers and template arguments.
 QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env);
 // What is written before the last "::" of a qualified name, in tokens [first, end): a namespace

@@ -4067,6 +4067,23 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     // after them: the function's own parameters are not named there, and its type is not made yet.)
     const DeclSyntax* head = fn != 0 ? syntax_or_null(s, fn) : nullptr;
     bool in_head = head != nullptr && tok < head->spec_first && env.inst != 0;
+    if (fn == 0 && env.inst == 0) {
+        // In no function and no template: "decltype(x) x;" defining a variable of a namespace
+        // declared before, an unparenthesized name of a variable is that variable's type.
+        const Node& n = p->nodes.data[*kept];
+        u32 named = n.kind == NodeKind::Name ? n.ref : 0;
+        if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
+        // (Its first declaration: the one being declared may be the name's latest.)
+        const Decl& d = p->decls.data[named];
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        u32 first = named;
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            if (p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].scope == d.scope && x != env.of && x < first) first = x;
+        }
+        if (first == env.of) return 0;
+        QualType type = decl_type(s, first, 0);
+        return type != 0 && !is_unresolved(s, type) ? type : 0;
+    }
     if (fn == 0 || in_head) {
         // In no function: an alias template's own type, in an instance of it
         // ("template <class A> using TSize = decltype(std::declval<A&>().Size());"). The

@@ -914,6 +914,10 @@ Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args,
     for (u32 pass = 0; pass < 2 && n == 0; ++pass) {
         for (u32 spec = ti->first_spec; spec != 0; spec = s->link.data[spec]) {
             if (p->decls.data[spec].kind != kind || has_own_params(s, spec) != (pass == 1)) continue;
+            // (An explicit instantiation, "template class X<int>;", is X<int> as it would be
+            // made anyway: what it names, not what it is made from. clang spells X<int> as it
+            // writes it, which is why it is on the list.)
+            if (kind == DeclKind::Class && (p->decls.data[spec].reserved & kClassInstantiation)) continue;
             // A specialization declared inside a class template belongs to that template's instances.
             bool outside = false;
             u32 owner = owner_inst(s, spec, parent, &outside);
@@ -2168,6 +2172,19 @@ u32 explicit_specialization_of(Sema* s, u32 inst) {
     const TemplateInfo* ti = (in.flags & (kInstDependent | kInstRaw)) ? nullptr : info_or_null(s, in.tmpl);
     for (u32 spec = ti != nullptr ? ti->first_spec : 0; spec != 0; spec = s->link.data[spec]) {
         if (s->p->decls.data[spec].kind != DeclKind::Class || !is_explicit_specialization(s, spec)) continue;
+        if (s->p->decls.data[spec].reserved & kClassInstantiation) {
+            // An explicit instantiation's spelling is clang's where it makes the instance: one
+            // declared extern, before the instance is used, as Unreal writes them in headers. A
+            // definition, "template class X<int>;", comes after (fbxsdk's), and is not taken.
+            bool declared_extern = false;
+            for (u32 t = s->p->decls.data[spec].tok, steps = 0; t > 1 && steps < 4; ++steps) {
+                --t;
+                if (kw_at(s, t) != Kw::template_) continue;
+                declared_extern = kw_at(s, t - 1) == Kw::extern_;
+                break;
+            }
+            if (!declared_extern) continue;
+        }
         if (specialization_inst(s, spec) != inst) continue;
         // The definition's spelling, if it has one.
         if (result == 0 || (s->p->decls.data[spec].flags & kDeclDefinition)) result = spec;
@@ -2275,11 +2292,11 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             return true;
         }
         {
-            // A parameter that stands for a function here, passed on: that function.
+            // A parameter that stands for a function or a data member here, passed on: that.
             const Node& passed = p->nodes.data[*node];
             TArg given = {};
             if (passed.kind == NodeKind::Name && passed.ref != 0 && p->decls.data[passed.ref].kind == DeclKind::TemplateValueParam && passed.extra == passed.tok &&
-                find_binding(s, env.inst, passed.ref, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction) {
+                find_binding(s, env.inst, passed.ref, &given) && given.kind == ArgKind::Value && (given.reserved == kArgFunction || given.reserved == kArgMember)) {
                 *out = given;
                 return true;
             }

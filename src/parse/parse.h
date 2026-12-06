@@ -356,6 +356,9 @@ inline constexpr u8 kDeclCLinkage = 1 << 6;
 // Decl::reserved of a Class: an unnamed struct or union that is a member object of the class
 // it is written in ("union { int a; float b; };").
 inline constexpr u8 kClassAnonymousMember = 1;
+// ... an explicit instantiation, "template class X<int>;" or "extern template class X<int>;":
+// it names X<int>, made as it would be anyway, and specializes nothing.
+inline constexpr u8 kClassInstantiation = 1 << 7;
 
 // In Parser::closers, for a template argument list: its ">" was split off a ">>" or ">=", so the
 // token before the one it names is the last of the arguments, not the closer.

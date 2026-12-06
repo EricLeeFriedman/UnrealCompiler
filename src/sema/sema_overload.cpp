@@ -1510,9 +1510,11 @@ OverloadResult choose(Set* set) {
             out.kind = Overload::Chosen;
             out.why = kWhyNone;
             out.worst = 1;
+            out.far = c.conv_count != 0;
             for (u32 i = 0; i < c.conv_count; ++i) {
                 u8 level = c.conv[i].rank == Rank::Exact ? 1 : c.conv[i].rank == Rank::User || c.conv[i].rank == Rank::Ellipsis ? 3 : 2;
                 out.worst = max_of(out.worst, level);
+                if (c.conv[i].rank == Rank::Exact || c.conv[i].rank == Rank::Promotion) out.far = false;
             }
             out.value = expr_of_declared(s, c.result, false);
             out.decl = c.decl;

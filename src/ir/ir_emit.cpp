@@ -2020,6 +2020,23 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
 
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
 
+// Whether `decl` is a static member of a class template declared "static inline" in the class
+// with an initializer that is zero (0 or nullptr), of a number or a pointer: `inst` is the
+// instance of the class it is named in.
+bool inline_zero_member(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || !has_specifier(s, decl, Kw::inline_)) return false;
+    QualType type = decl_type(s, decl, inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    Scalar sc = scalar_of(s, type);
+    if (sc.kind != kInt && sc.kind != kPointer && sc.kind != kBool) return false;
+    if (p->nodes.data[d.init].kind == NodeKind::Nullptr) return true;
+    Value value = {};
+    Why why = Why::None;
+    return eval_node(s, d.init, Env{inst, decl}, &value, &why) && value.bits == 0;
+}
+
 // Whether `decl` is declared "__declspec(dllimport)": what it names is in another module's DLL.
 bool is_imported(Sema* s, u32 decl) {
     const DeclSyntax* sx = syntax_or_null(s, decl);
@@ -2476,6 +2493,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
                     if (x != decl && p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].scope == d.scope) defined_here = true;
                 }
+                // (Or one declared "static inline" in the class with a value of zero, a number or a
+                // pointer: each object file that uses it defines it, zero, and the program keeps one.)
+                if (placed && d.init != 0 && inline_zero_member(s, decl, member_inst)) defined_here = false;
                 Str member_name = placed && !defined_here && !is_reference(s, declared) ? mangled(e, decl, member_inst) : Str{};
                 if (member_name.len == 0) return fail(e, "a static member of a class template");
                 note_used(e->m, member_name, decl, member_inst, false);
@@ -7344,9 +7364,10 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             const Node& written = p->nodes.data[child];
             if (written.kind != NodeKind::MemInit) continue;
             const PpToken& name = tok_at(s, written.tok);
-            // (The parser may have found something else of that name, outside the class.)
+            // (The parser may have found something else of that name: a parameter named as the
+            // member is, "Data(Data)", or something outside the class.)
             bool unfound = written.ref == 0 || p->decls.data[written.ref].kind != DeclKind::Field;
-            bool by_name = depth != 0 && unfound && name.kind == Tok::Identifier && name.ident == fd.name && written.extra == written.tok + 1;
+            bool by_name = unfound && name.kind == Tok::Identifier && name.ident == fd.name && written.extra == written.tok + 1;
             if (written.ref == field || by_name) mi = child;
         }
         u64 bits = s->field_offsets.data[layout->first_field + i];
@@ -8925,7 +8946,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
             declare_function(m, used);
             continue;
         }
-        if (used.inst != 0 && s->insts.data[used.inst].tmpl != 0 && s->p->decls.data[s->insts.data[used.inst].tmpl].kind == DeclKind::VarTemplate) {
+        bool var_template = used.inst != 0 && s->insts.data[used.inst].tmpl != 0 && s->p->decls.data[s->insts.data[used.inst].tmpl].kind == DeclKind::VarTemplate;
+        if (var_template || (used.decl != 0 && used.inst != 0 && inline_zero_member(s, used.decl, used.inst))) {
             // A variable template's specialization: defined here, zero, and one kept by the program.
             putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global ", S(used.name), S(used.name));
             u64 at = arena_pos(out);

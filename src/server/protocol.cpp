@@ -91,7 +91,7 @@ Status decode_request(const RequestHeader& h, Bytes payload, Request* out) {
 }
 
 Bytes encode_response(Arena* arena, Status status, i32 exit_code, u32 os_error, Bytes text, u64 server_ns,
-                      u64 child_ns) {
+                      u64 child_ns, u64 child_cpu_ns) {
     if (text.size > kMaxResponseSize - sizeof(ResponseHeader)) text.size = kMaxResponseSize - sizeof(ResponseHeader);
     u64 total = sizeof(ResponseHeader) + text.size;
     u8* buf = static_cast<u8*>(arena_push(arena, total, 8));
@@ -105,6 +105,7 @@ Bytes encode_response(Arena* arena, Status status, i32 exit_code, u32 os_error, 
     h.text_size = static_cast<u32>(text.size);
     h.server_ns = server_ns;
     h.child_ns = child_ns;
+    h.child_cpu_ns = child_cpu_ns;
     memcpy(buf, &h, sizeof(h));
     append(buf + sizeof(h), text);
     return {buf, total};

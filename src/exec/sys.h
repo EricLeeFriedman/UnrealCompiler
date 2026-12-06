@@ -117,7 +117,7 @@ struct CompileServer {
 UC_ASSERT_PLAIN_DATA(CompileServer);
 
 // Runs the command in `desc` through the server and waits, capturing its output as
-// spawn_and_wait does. CPU time is not known (0). When the server cannot take it, `*ran` is
+// spawn_and_wait does, with the CPU time the server measured. When the server cannot take it, `*ran` is
 // false and the result is empty: start the command directly instead. Windows only; elsewhere
 // `*ran` is always false.
 SpawnResult compile_server_run(CompileServer* server, Arena* arena, const SpawnDesc& desc, bool* ran);

@@ -64,9 +64,10 @@ UC_ASSERT_PLAIN_DATA(Stats);
 UC_ASSERT_PLAIN_DATA(Worker);
 UC_ASSERT_PLAIN_DATA(Server);
 
-static void respond(Worker* w, Status status, i32 exit_code, u32 os_error, Bytes text, u64 request_ns, u64 child_ns) {
+static void respond(Worker* w, Status status, i32 exit_code, u32 os_error, Bytes text, u64 request_ns, u64 child_ns,
+                    u64 child_cpu_ns) {
     u64 server_ns = os_now_ns() - request_ns;
-    Bytes response = encode_response(&w->arena, status, exit_code, os_error, text, server_ns, child_ns);
+    Bytes response = encode_response(&w->arena, status, exit_code, os_error, text, server_ns, child_ns, child_cpu_ns);
     os_write(&w->io, response);
 }
 
@@ -123,7 +124,7 @@ static void handle_compile(Worker* w, const Request& request, u64 request_ns) {
     }
     if (!child.spawned) {
         atomic_add(&st->failed_to_start, 1);
-        respond(w, Status::SpawnFailed, -1, child.os_error, {}, request_ns, 0);
+        respond(w, Status::SpawnFailed, -1, child.os_error, {}, request_ns, 0, 0);
         return;
     }
     u64 total_ns = os_now_ns() - request_ns;
@@ -131,7 +132,7 @@ static void handle_compile(Worker* w, const Request& request, u64 request_ns) {
     atomic_add(&st->child_ns, child.child_ns);
     atomic_add(&st->child_cpu_ns, child.child_cpu_ns);
     atomic_add(&st->overhead_ns, total_ns > child.child_ns ? total_ns - child.child_ns : 0);
-    respond(w, Status::Ok, child.exit_code, 0, {}, request_ns, child.child_ns);
+    respond(w, Status::Ok, child.exit_code, 0, {}, request_ns, child.child_ns, child.child_cpu_ns);
 }
 
 static void handle_connection(Worker* w) {
@@ -149,7 +150,7 @@ static void handle_connection(Worker* w) {
     }
     if (status != Status::Ok) {
         atomic_add(&w->server->stats.bad_requests, 1);
-        respond(w, status, -1, 0, {}, request_ns, 0);
+        respond(w, status, -1, 0, {}, request_ns, 0, 0);
         return;
     }
 
@@ -158,13 +159,13 @@ static void handle_connection(Worker* w) {
             handle_compile(w, request, request_ns);
             break;
         case RequestKind::Ping:
-            respond(w, Status::Ok, 0, 0, {}, request_ns, 0);
+            respond(w, Status::Ok, 0, 0, {}, request_ns, 0, 0);
             break;
         case RequestKind::Stats:
-            respond(w, Status::Ok, 0, 0, stats_text(w), request_ns, 0);
+            respond(w, Status::Ok, 0, 0, stats_text(w), request_ns, 0, 0);
             break;
         case RequestKind::Shutdown:
-            respond(w, Status::Ok, 0, 0, {}, request_ns, 0);
+            respond(w, Status::Ok, 0, 0, {}, request_ns, 0, 0);
             os_endpoint_shutdown(&w->server->endpoint);
             break;
     }

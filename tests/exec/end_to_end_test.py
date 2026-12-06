@@ -394,7 +394,8 @@ class EndToEnd(unittest.TestCase):
         link = b.add(["write", self.root / "link.txt", "L"], status="link")
         b.actions[link]["Type"] = "Link"
         try:
-            result = ucc_build("run", b.write(), "--server", UCC_SERVER, env=env)
+            report = self.root / "report.json"
+            result = ucc_build("run", b.write(), "--server", UCC_SERVER, "--report", report, env=env)
             out = result.stdout.replace("\r\n", "\n")
             self.assertEqual(result.returncode, 1, out + result.stderr)
             self.assertIn("5 succeeded, 1 failed, 0 skipped", out)
@@ -413,6 +414,9 @@ class EndToEnd(unittest.TestCase):
                 stats = subprocess.run([str(UCC_SERVER), "--endpoint", endpoint, "--stats"], capture_output=True,
                                        text=True, timeout=60)
                 self.assertIn("compiles=5", stats.stdout.split(), stats.stdout + stats.stderr)
+                # The server sends back the CPU time each compiler used.
+                cpu = {a["status"]: a["cpu_ms"] for a in json.loads(report.read_text(encoding="utf-8"))["action_list"]}
+                self.assertGreater(cpu["a"], 0)
             else:
                 self.assertIn("the compile server ran 0 actions; 5 ran here because it could not take them", out)
         finally:

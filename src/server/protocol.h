@@ -14,7 +14,7 @@
 namespace uc::ucc {
 
 constexpr u32 kMagic = 0x31434355;  // "UCC1"
-constexpr u16 kProtocolVersion = 1;
+constexpr u16 kProtocolVersion = 2;  // 2: ResponseHeader::child_cpu_ns
 constexpr u32 kMaxRequestSize = 8u << 20;   // command line + environment; far above Windows limits
 constexpr u32 kMaxResponseSize = 1u << 20;
 
@@ -70,8 +70,9 @@ struct ResponseHeader {
     u32 text_size;   // bytes of text for the shim to print on stderr
     u64 server_ns;   // request fully read -> response about to be written
     u64 child_ns;    // process creation -> exit, within server_ns
+    u64 child_cpu_ns;  // user + kernel time of the compiler process; 0 if unknown
 };
-static_assert(sizeof(ResponseHeader) == 40);
+static_assert(sizeof(ResponseHeader) == 48);
 UC_ASSERT_PLAIN_DATA(ResponseHeader);
 
 // `kind` and `char_size` have no usable zero value: set both.
@@ -108,7 +109,7 @@ Status validate_request_header(const RequestHeader& header, u32 native_char_size
 Status decode_request(const RequestHeader& header, Bytes payload, Request* out);
 
 Bytes encode_response(Arena* arena, Status status, i32 exit_code, u32 os_error, Bytes text,
-                      u64 server_ns, u64 child_ns);
+                      u64 server_ns, u64 child_ns, u64 child_cpu_ns);
 
 // True if the header is a response this build understands (any status, including BadVersion).
 bool validate_response_header(const ResponseHeader& header);

@@ -3893,6 +3893,27 @@ int f1(Actor* a, int (Actor::*fn)()) { return (a->*fn)(); }
 int f2(Derived& d, int (Actor::*fn)()) { return (d.*fn)(); }
 int run() { Derived d; d.b = 1; d.v = 5; d.w = 9; return f1(&d, &Actor::Get) * 100 + f2(d, &Actor::Twice); }
 
+==== a_template_that_takes_a_less_qualified_reference_is_not_a_candidate
+template <class T, class A = int> struct Arr { T data[4]; int n; };
+template <class T> struct View { const T* p; int n; View(const T* d, int c) : p(d), n(c) {} template <class A> View(const Arr<T, A>& a) : p(a.data), n(a.n) {} };
+template <class T> struct Set {
+    int total;
+    void Append(View<T> v) { for (int i = 0; i < v.n; ++i) total += v.p[i]; }
+    template <class A> void Append(Arr<T, A>&& a) { total += 1000; for (int i = 0; i < a.n; ++i) total += a.data[i]; }
+};
+int f1(Set<int>& s, const Arr<int>& a) { s.Append(a); return s.total; }
+int f2(Set<int>& s, Arr<int>& a) { s.Append(static_cast<Arr<int>&&>(a)); return s.total; }
+int run() { Set<int> s = {0}; Arr<int> a = {{1, 2, 3, 0}, 3}; return f1(s, a) * 10000 + f2(s, a); }
+
+==== a_list_in_braces_given_to_a_constructor_in_parentheses
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } }; }
+struct Point { int x, y; Point(int a, int b) : x(a), y(b) {} };
+struct Desc { int d; Point size; int n; Desc(int dim, Point s, int count) : d(dim), size(s), n(count) {} };
+template <class T> struct Arr { T data[8]; int n; Arr() : n(0) {} Arr(std::initializer_list<T> l) : n(0) { for (const T* p = l.begin(); p != l.end(); ++p) data[n++] = *p; } Arr(const Arr& o) : n(o.n) { for (int i = 0; i < n; ++i) data[i] = o.data[i]; } };
+Desc f1(int x, int y) { return Desc(3, {x, y}, 7); }
+int f2() { Arr<int> a({1, 2, 3}); return a.n * 10 + a.data[2]; }
+int run() { Desc d = f1(4, 5); return d.d + d.size.x * 10 + d.size.y * 100 + d.n * 1000 + f2() * 10000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

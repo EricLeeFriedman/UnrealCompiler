@@ -1958,6 +1958,16 @@ A call through a pointer to a member function finds the part of the object the f
 given by the classes' layouts, so a class named by a declaration before its definition is the
 same class.
 
+A function template whose parameter is a reference to a less qualified type than the
+argument's ("TArray<T, A>&&" given a const TArray) is not a candidate: deduction fails there,
+where it would succeed but for the qualifiers.
+
+A list in braces among a constructor's arguments in parentheses ("FRDGTextureDesc(D, {X, Y},
+N)", "T x(a, {b, c})") has no type: the constructor is chosen with it taking any class, and it
+must then make the parameter it is given to. A std::initializer_list is made from a list with
+no constructor, so it is the better conversion; "T({a, b})" by the constructor that takes one
+is made as "T{a, b}" is.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2126,14 +2136,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 176 |
-| Functions generated in them, all computing what clang's do | 1884 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1772 |
+| Cases | 178 |
+| Functions generated in them, all computing what clang's do | 1898 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1786 |
 
-On the 72 quick-benchmark compiles, 239,248 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 239,471 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 238,877 are generated: 99.8%. Three of the 72 compiles
+each compile that uses them). 239,117 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

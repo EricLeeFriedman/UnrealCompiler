@@ -392,15 +392,22 @@ def pair_instances(ours, theirs, typedefs):
         short, type_name, specialization, own = (row[0].split(" ") + ["?", "?", "?"])[:4]
         my_tokens = tokens_of(type_name)
         candidates = by_shape.get((short, row[1]), [])
+        matches = []
         for k, (their_tokens, their_specialization, their_own, their_row) in enumerate(candidates):
             if their_tokens != my_tokens and not same_by_names(their_tokens, my_tokens, typedefs):
                 continue
             if not same_specialization(specialization, their_specialization, typedefs) or not same_specialization(own, their_own, typedefs):
                 continue
-            mine.append(row)
-            clangs.append((row[0],) + their_row[1:])
-            del candidates[k]
-            break
+            matches.append(k)
+        # (Members of different classes that are not templates, with one name, type and
+        # arguments, "Name<const wchar_t*, uint16>" of each of several Fields structs, cannot be
+        # told apart here: none of them is paired.)
+        if len(matches) != 1 and not (matches and all(candidates[k][3] == candidates[matches[0]][3] for k in matches)):
+            continue
+        k = matches[0]
+        mine.append(row)
+        clangs.append((row[0],) + candidates[k][3][1:])
+        del candidates[k]
     return mine, clangs
 
 

@@ -4025,6 +4025,34 @@ int run() {
     return s.data[1]->v + s.n * 10 + c.n * 100 + p.n * 1000 + i.n * 10000;
 }
 
+==== a_template_whose_deduction_conflicts_takes_no_call
+template <class T> struct V { T x, y; V() = default; V(T a, T b) : x(a), y(b) {} };
+template <class T, int N> struct CV;
+template <> struct CV<double, 3> : V<double> { CV() = default; CV(const V<float>& v) : V<double>(v.x, v.y) {} CV(const V<double>& v) : V<double>(v) {} };
+template <> struct CV<float, 3> : V<float> { CV() = default; CV(const V<float>& v) : V<float>(v) {} CV(const V<double>& v) : V<float>((float)v.x, (float)v.y) {} };
+template <class T, class U> V<T> operator*(U s, const V<T>& v) { return V<T>(v.x * s, v.y * s); }
+template <class T> CV<T, 3> operator*(T s, const CV<T, 3>& v) { CV<T, 3> r; r.x = v.x * s * 100; r.y = v.y * s * 100; return r; }
+CV<double, 3> f1(float m, const CV<double, 3>& p) { return m * p; }
+CV<float, 3> f2(float m, const CV<double, 3>& p) { const CV<float, 3> d = m * p; return d; }
+CV<float, 3> f3(float m, const CV<float, 3>& p) { return m * p; }
+int run() { CV<double, 3> p(V<double>(1, 2)); CV<float, 3> q(V<float>(3, 4)); return (int)f1(2, p).y + (int)f2(3, p).x * 10 + (int)f3(2, q).x * 100; }
+
+==== designated_initializers
+struct Handle { int id; };
+struct Params { Handle root; Handle parent; int flags = 7; bool on = true; };
+struct Context { int object; int remote = 2; int owner; int side; };
+int f1(Handle h) { const Params p{.root = h}; return p.root.id + p.parent.id * 10 + p.flags * 100 + p.on * 1000; }
+int f2(Handle a, Handle b) { Params p = {.root = a, .parent = b, .on = false}; return p.root.id + p.parent.id * 10 + p.flags * 100 + p.on * 1000; }
+int f3() { Context c{.object = 1, .owner = 3, .side = 4}; return c.object + c.remote * 10 + c.owner * 100 + c.side * 1000; }
+int run() { return f1(Handle{5}) + f2(Handle{1}, Handle{2}) * 3 + f3() * 7; }
+
+==== a_restrict_reference_and_launder
+struct F { int a; };
+int f1(F* p) { const auto& __restrict r = *p; return r.a; }
+int f2(F* p) { const auto& r = *__builtin_launder(p); return r.a; }
+int f3(F* p) { int* __restrict q = &p->a; return *q; }
+int run() { F x = {7}; return f1(&x) + f2(&x) * 10 + f3(&x) * 100; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

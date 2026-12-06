@@ -795,6 +795,11 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 }
                 break;
             }
+            if (count == 2 && is_ref) {
+                // A reference from one argument: it binds as it would be given the argument.
+                result = converts(s, types[1], types[0], why);
+                break;
+            }
             if (count == 2 && element.kind != TypeKind::Record && c0.kind != TypeKind::Array) {
                 // A scalar or a reference from one argument: an implicit conversion, or for a
                 // scalar an explicit one between arithmetic types, which the first covers.

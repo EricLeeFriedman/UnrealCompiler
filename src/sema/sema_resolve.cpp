@@ -910,10 +910,23 @@ QualType read_specifiers(Reader* r) {
                     continue;
                 }
                 case Kw::auto_:
-                case Kw::auto_type:
+                case Kw::auto_type: {
                     if (named != 0 || base != Builtin::None) goto done;
+                    // A parameter of an abbreviated function template, "void f(auto x)": the
+                    // template parameter the parser invented for it.
+                    u32 invented = s->p->tok_ref.data[t];
+                    if (invented != 0 && s->p->decls.data[invented].kind == DeclKind::TemplateTypeParam) {
+                        TArg arg = {};
+                        if (find_binding(s, r->env.inst, invented, &arg)) {
+                            named = arg.kind == ArgKind::Type ? arg.type : type_unresolved(s, Why::Dependent, t);
+                        } else {
+                            named = type_param(s, invented);
+                        }
+                        break;
+                    }
                     named = type_unresolved(s, Why::Auto, t);
                     break;
+                }
                 case Kw::underlying_type: {
                     if (named != 0 || base != Builtin::None) goto done;
                     if (!(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
@@ -1708,5 +1721,7 @@ QualType decl_type_written(Sema* s, u32 decl) {
 }
 
 QualType sema_decl_type(Sema* s, u32 decl) { return decl_type(s, decl, 0); }
+
+QualType decl_type_fresh(Sema* s, u32 decl, u32 inst) { return read_decl_type(s, decl, inst, true); }
 
 }  // namespace uc

@@ -1125,6 +1125,9 @@ bool is_constrained_param(const Sema* s, u32 param) {
     const Decl& d = s->p->decls.data[param];
     if (d.kind != DeclKind::TemplateTypeParam) return false;
     u32 tok = d.tok;
+    // (Invented for "auto" of an abbreviated function template: constrained where a concept is
+    // written before it, "C auto x".) Not followed for that form.
+    if (d.name == 0 && kw_at(s, tok) == Kw::auto_) return false;
     // (A pack's declaration is at the token after its name: back to the name first.)
     for (u32 steps = 0; d.name != 0 && steps < 2 && tok > 0 && !(tok_at(s, tok).kind == Tok::Identifier && tok_at(s, tok).ident == d.name); ++steps) --tok;
     if (d.name != 0 && tok > 0) --tok;
@@ -1165,6 +1168,11 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
             QualType type = fn != 0 ? decl_type(s, fn, inst) : 0;
             const Type ft = type != 0 && !is_unresolved(s, type) ? type_of(s, type_of(s, type).canonical) : Type{};
             if (ft.kind != TypeKind::Function || canonical_type(s, ft.a).kind != TypeKind::Record) return 0;
+            // (A guide whose arguments do not convert to its parameters does not take them:
+            // "tuple(allocator_arg_t, Alloc, Types...)" given an int first.)
+            bool converts = true;
+            for (u32 i = 0; i < argc && i < ft.c && converts; ++i) converts = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
+            if (!converts) continue;
             QualType made = canonical(s, ft.a) & ~kQualMask;
             if (guided != 0 && made != guided) return 0;
             guided = made;
@@ -2203,14 +2211,20 @@ bool find_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* fo
     bool ok = true;
     for (u32 t = first; t < end; ++t) {
         const PpToken& tok = tok_at(s, t);
-        if (tok.kind != Tok::Identifier || tok.reserved != 0) continue;
+        // (Or "auto" of an abbreviated function template's pack, "auto... xs": its invented parameter.)
+        if ((tok.kind != Tok::Identifier || tok.reserved != 0) && kw_at(s, t) != Kw::auto_) continue;
         u32 decl = p->tok_ref.data[t];
         if (decl == 0) continue;
         const Decl& d = p->decls.data[decl];
-        if (!is_template_param(d.kind) || !(d.flags & kDeclPack)) continue;
+        // (Or a lambda's "auto&&... Values", bound for this reading as a pack.)
+        bool bound_pack = false;
+        if (d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
+            for (u32 i = 0; i < s->pack_subs.count; ++i) bound_pack = bound_pack || (s->pack_subs.data[i].param == decl && s->pack_subs.data[i].arg.kind == ArgKind::Pack);
+        }
+        if ((!is_template_param(d.kind) && !bound_pack) || !(d.flags & kDeclPack)) continue;
         bool seen = false;
         for (u32 i = 0; i < *found; ++i) seen = seen || out[i] == decl;
-        for (u32 i = 0; i < s->pack_subs.count; ++i) seen = seen || s->pack_subs.data[i].param == decl;
+        for (u32 i = 0; i < s->pack_subs.count; ++i) seen = seen || (s->pack_subs.data[i].param == decl && s->pack_subs.data[i].arg.kind != ArgKind::Pack);
         if (seen) continue;
         TArg arg = {};
         if (!find_binding(s, env.inst, decl, &arg) || arg.kind != ArgKind::Pack) {

@@ -1541,13 +1541,54 @@ bool body_initializer_packs(Typer* t, u32 initializer, PackUse* out) {
 u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
     u32 before = t->pack_at;
     pack_begin(t->s, use.packs, use.found, t->env, index);
+    if (use.param != 0 && use.param == t->auto_pack) {
+        // (A lambda's "auto&&... Values": the element's type, for what names it in the pattern,
+        // "decltype(Values)".)
+        PackSub sub = {};
+        sub.param = t->auto_pack;
+        sub.arg.kind = ArgKind::Type;
+        sub.arg.type = index < t->auto_pack_count ? t->s->type_lists.data[t->auto_pack_types + index] : 0;
+        t->s->pack_subs.push(sub);
+    }
     t->pack_at = index + 1;
     return before;
 }
 
 void body_pack_end(Typer* t, const PackUse& use, u32 before) {
-    pack_end(t->s, use.found);
+    pack_end(t->s, use.found + (use.param != 0 && use.param == t->auto_pack ? 1u : 0u));
     t->pack_at = before;
+}
+
+// For a lambda with "auto" parameters bound to one call's types: they are pushed on
+// Sema::pack_subs (each as a type, the pack as a pack), for what reads a type that names them.
+// How many were pushed, for pack_end.
+u32 bind_auto_subs(Typer* t) {
+    Sema* s = t->s;
+    u32 pushed = 0;
+    for (u32 i = 0; i < t->auto_count; ++i) {
+        PackSub sub = {};
+        sub.param = t->auto_params[i];
+        sub.arg.kind = ArgKind::Type;
+        sub.arg.type = t->auto_types[i];
+        s->pack_subs.push(sub);
+        ++pushed;
+    }
+    if (t->auto_pack != 0) {
+        u32 first = s->targs.count;
+        for (u32 i = 0; i < t->auto_pack_count; ++i) {
+            TArg element = {};
+            element.kind = ArgKind::Type;
+            element.type = s->type_lists.data[t->auto_pack_types + i];
+            s->targs.push(element);
+        }
+        PackSub sub = {};
+        sub.param = t->auto_pack;
+        sub.arg.kind = ArgKind::Pack;
+        sub.arg.value = (u64{first} << 32) | t->auto_pack_count;
+        s->pack_subs.push(sub);
+        ++pushed;
+    }
+    return pushed;
 }
 
 namespace {
@@ -1561,6 +1602,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
             case DeclKind::Var: {
                 if (t->lambda_count != 0 && is_init_capture(s, decl)) return init_capture(t, decl, depth);
                 QualType type = expr_decl_type(s, decl, inst);
+                // (In a lambda with "auto" parameters, one declared with them: for this call's types.)
+                if (QualType bound = body_lambda_local_type(t, decl); bound != 0) return captured(t, decl, of_declared(s, bound, true), depth);
                 if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto) {
                     // Its initializer is an expression of where it is declared: inside only
                     // those of the lambdas that start before it.
@@ -3512,7 +3555,10 @@ QualType node_type(Typer* t, u32 type_node) {
     if (type_node == 0) return 0;
     const Node tn = s->p->nodes.data[type_node];
     if (tn.kind != NodeKind::Type) return 0;
+    // (In a lambda with "auto" parameters, a type may name them: read with this call's types.)
+    u32 pushed = t->auto_count != 0 || t->auto_pack != 0 ? bind_auto_subs(t) : 0;
     QualType type = read_type_id(s, tn.tok, tn.extra, t->env);
+    if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
     if (type == 0 || is_unresolved(s, type)) return 0;
     return type;
 }
@@ -4436,6 +4482,16 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         // its own, which the typer's tables would not tell apart).
         const Node& n = p->nodes.data[*kept];
         TArg arg = {};
+        if (n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Param && (n.extra == 0 || n.extra == n.tok)) {
+            // A lambda's "auto" parameter (or an element of its pack) bound for this reading: its
+            // declared type.
+            for (u32 i = s->pack_subs.count; i-- > 0;) {
+                const PackSub& sub = s->pack_subs.data[i];
+                if (sub.param != n.ref) continue;
+                if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0 && !is_unresolved(s, sub.arg.type)) return sub.arg.type;
+                break;
+            }
+        }
         if (env.inst != 0 && n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam && (n.extra == 0 || n.extra == n.tok) &&
             find_binding(s, env.inst, n.ref, &arg) && arg.kind == ArgKind::Value && arg.type != 0 && !is_unresolved(s, arg.type)) {
             return canonical(s, arg.type) & ~kQualMask;
@@ -5909,6 +5965,29 @@ Str body_function_name(Typer* t, u32 node, Arena* arena) {
     }
     std::memcpy(arena_push(arena, name.len, 1), name.data, name.len);
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
+QualType body_lambda_local_type(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if ((t->auto_count == 0 && t->auto_pack == 0) || t->lambda_count == 0) return 0;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || !(d.flags & kDeclLocal) || d.tok < p->nodes.data[t->lambdas[t->lambda_count - 1]].tok) return 0;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr || sx->spec_first == 0) return 0;
+    // Only one whose declaration names the parameters.
+    bool names = false;
+    for (u32 tok = sx->spec_first; tok < sx->decl_end && !names; ++tok) {
+        u32 ref = p->tok_ref.data[tok];
+        if (ref == 0) continue;
+        if (ref == t->auto_pack) names = true;
+        for (u32 i = 0; i < t->auto_count && !names; ++i) names = t->auto_params[i] == ref;
+    }
+    if (!names) return 0;
+    u32 pushed = bind_auto_subs(t);
+    QualType type = decl_type_fresh(s, decl, t->body_inst != 0 ? t->env.inst : 0);
+    s->pack_subs.truncate(s->pack_subs.count - pushed);
+    return type != 0 && !is_unresolved(s, type) ? type : 0;
 }
 
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }

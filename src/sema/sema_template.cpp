@@ -1096,14 +1096,41 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
-    // (The template's definition, if this declaration of it is not the one.)
-    u32 scope = p->decls.data[cls].own_scope;
-    if (scope == 0) return 0;
     // An argument that is already the template's specialization: a copy of it.
     if (argc == 1 && args[0].type != 0) {
         const Type only = canonical_type(s, args[0].type);
-        if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl == tmpl) return canonical(s, args[0].type) & ~kQualMask;
+        if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl != 0 && template_key(s, s->insts.data[only.d].tmpl) == template_key(s, tmpl)) return canonical(s, args[0].type) & ~kQualMask;
     }
+    // The deduction guides written for it, in its scope ("TStringView(R&&) -> TStringView<...>"):
+    // each a function template whose result is the class it makes. (Two that take the
+    // arguments: which is better is not followed, unless they make the same class.)
+    if (parent == 0) {
+        const Decl& td = p->decls.data[tmpl];
+        QualType guided = 0;
+        const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
+        for (u32 g = latest != nullptr ? *latest : 0, count = 0; g != 0 && count < 64; g = p->decls.data[g].prev_named, ++count) {
+            const Decl& gd = p->decls.data[g];
+            if (gd.kind != DeclKind::FunctionTemplate || gd.target != td.name || gd.scope != td.scope) continue;
+            u32 inst = 0;
+            int deduced = deduce_call(s, g, 0, nullptr, 0, args, argc, &inst);
+            if (deduced < 0) return 0;
+            if (deduced == 0) continue;
+            u32 fn = 0;
+            for (u32 c = gd.first_child; c != 0 && fn == 0; c = p->decls.data[c].next) {
+                if (p->decls.data[c].kind == DeclKind::Function) fn = c;
+            }
+            QualType type = fn != 0 ? decl_type(s, fn, inst) : 0;
+            const Type ft = type != 0 && !is_unresolved(s, type) ? type_of(s, type_of(s, type).canonical) : Type{};
+            if (ft.kind != TypeKind::Function || canonical_type(s, ft.a).kind != TypeKind::Record) return 0;
+            QualType made = canonical(s, ft.a) & ~kQualMask;
+            if (guided != 0 && made != guided) return 0;
+            guided = made;
+        }
+        if (guided != 0) return guided;
+    }
+    // (The template's definition, if this declaration of it is not the one.)
+    u32 scope = p->decls.data[cls].own_scope;
+    if (scope == 0) return 0;
     const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
     QualType result = 0;
     u32 steps = 0;
@@ -1346,6 +1373,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     bool address = argc == kDeduceAddress;
     if (address) argc = 0;
     u32 fn = p->decls.data[tmpl].target;
+    if (p->decls.data[tmpl].name == kNameDeductionGuide) {
+        // A deduction guide: its target names the class, and its function is its child.
+        fn = 0;
+        for (u32 c = p->decls.data[tmpl].first_child; c != 0 && fn == 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind == DeclKind::Function) fn = c;
+        }
+    }
     if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return -1;
     Deduction d = {};
     deduction_begin(s, &d, tmpl);
@@ -1358,9 +1392,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (i >= d.count) return -1;
         if (p->decls.data[d.params[i]].flags & kDeclPack) {
             // Arguments written for a parameter pack: all that are left, where the pack is the
-            // template's last parameter ("f<A, Ts...>(args)"). (For one that is not, how many
-            // of them are the pack's is not followed.)
-            if (i + 1 != d.count) return -1;
+            // template's last parameter ("f<A, Ts...>(args)"), or where only packs follow it, which
+            // the call deduces ("template <class... Es, class... Ts> f(Ts&&...)", MakeTupleImpl).
+            // (For one followed by others, how many of them are the pack's is not followed.)
+            for (u32 k = i + 1; k < d.count; ++k) {
+                if (!(p->decls.data[d.params[k]].flags & kDeclPack)) return -1;
+            }
             if (i + 1 == written_count && written[i].kind == ArgKind::Pack) {
                 d.slots[i] = written[i];
                 break;

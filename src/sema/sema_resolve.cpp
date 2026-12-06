@@ -1447,6 +1447,18 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env) {
     return type;
 }
 
+bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u32* owner) {
+    Reader r = {s, first, end, 0, env, false};
+    if (r.pos < end && kw_at(s, r.pos) == Kw::typename_) ++r.pos;
+    bool single_param = false;
+    Named n = read_name(&r, &single_param);
+    if (r.pos != end || n.kind != NamedKind::Template || n.decl == 0) return false;
+    if (s->p->decls.data[n.decl].kind != DeclKind::ClassTemplate) return false;
+    *key = n.decl;
+    *owner = n.inst;
+    return true;
+}
+
 QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env) {
     Reader r = {s, *pos, end, 0, env, false};
     if (r.pos < end && kw_at(s, r.pos) == Kw::typename_) ++r.pos;

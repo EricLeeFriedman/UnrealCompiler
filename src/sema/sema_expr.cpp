@@ -3304,9 +3304,30 @@ QualType node_type(Typer* t, u32 type_node) {
     return type;
 }
 
+// "TStringView(Range)": a class template named without arguments, which the arguments deduce
+// (see deduce_class_arguments). 0 if not known.
+QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node tn = p->nodes.data[type_node];
+    u32 key = 0;
+    u32 owner = 0;
+    if (tn.kind != NodeKind::Type || !read_class_template_name(s, tn.tok, tn.extra, t->env, &key, &owner)) return 0;
+    Expr args[kMaxCallArgs] = {};
+    u32 argc = 0;
+    for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+        if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) return 0;
+        args[argc] = type_expr(t, arg, depth + 1);
+        if (args[argc].type == 0) return 0;
+        ++argc;
+    }
+    return deduce_class_arguments(s, key, owner, args, argc, tn.tok);
+}
+
 Expr cast_expr(Typer* t, const Node& n) {
     Sema* s = t->s;
     QualType type = node_type(t, n.first);
+    if (type == 0) type = deduced_class(t, n.first, s->p->nodes.data[n.first].next, 0);
     if (type == 0) return unknown();
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::LValueRef) return lvalue(canonical(s, c.a));
@@ -3983,6 +4004,23 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (from.type == 0 || to.type == 0) return -1;
             return (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask) ? 1 : -1;
         }
+        case NodeKind::Construct: {
+            // "int32(0)": a number made from one number, which any number converts to.
+            u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (operand == 0 || p->nodes.data[operand].next != 0 || p->nodes.data[operand].kind == NodeKind::InitList) return -1;
+            int inner = expr_valid(t, operand, depth + 1);
+            if (inner <= 0) return inner;
+            Expr from = type_expr(t, operand, 0);
+            Expr to = type_expr(t, node, 0);
+            if (from.type == 0 || to.type == 0) return -1;
+            // (A class template's instance its arguments deduce, "TStringView(Range)": one of its
+            // guides took the argument.)
+            if (node_type(t, n.first) == 0) return 1;
+            const Type fc = canonical_type(s, from.type);
+            const Type tc = canonical_type(s, to.type);
+            bool numbers = fc.kind == TypeKind::Builtin && tc.kind == TypeKind::Builtin && fc.builtin > Builtin::Void && fc.builtin < Builtin::NullPtr && tc.builtin > Builtin::Void && tc.builtin < Builtin::NullPtr;
+            return numbers || (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask) ? 1 : -1;
+        }
         default: return -1;
     }
 }
@@ -3996,7 +4034,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
 // is the function's type.
 static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand, bool* invalid) {
     const Parser* p = s->p;
-    if (env.inst == 0) return 0;  // the template itself: the operand depends on its parameters
+    // (The template itself: the operand depends on its parameters. A function in no template
+    // is typed as it is.)
+    if (env.inst == 0 && decl_is_dependent(s, fn)) return 0;
     Typer t = {};
     t.s = s;
     t.env = Env{env.inst, fn};
@@ -4038,6 +4078,14 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
             // A name alone is its declared type; anything else a reference by its category.
             bool name_alone = n.kind == NodeKind::Name || n.kind == NodeKind::Member;
             if (!name_alone) out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
+            u32 named = 0;
+            u32 named_inst = 0;
+            if (n.kind == NodeKind::Name && resolve_name(&t, n, &named, &named_inst)) {
+                // ("-> decltype(Member)": the member's declared type.)
+                DeclKind kind = p->decls.data[named].kind;
+                QualType declared = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field ? expr_decl_type(s, named, named_inst) : 0;
+                if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+            }
         }
     }
     --s->unevaluated;

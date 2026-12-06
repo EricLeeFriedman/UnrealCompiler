@@ -435,6 +435,7 @@ bool is_reference(Sema* s, QualType type) {
 
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
+bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth);
 
 // Whether objects of this type are plain bytes: a scalar, or an array or a plain class of them.
 bool plain_type(Sema* s, QualType type, u32 depth) {
@@ -497,14 +498,16 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
                 u32 index = 0;
                 // (The slot's function is its own class's: where it takes "this" is in an
                 // object of that class, which is the base this table is from or a class
-                // derived from it, at the same place.)
+                // derived from it, at the same place; or, for an override of functions of two
+                // bases, before it, which a thunk adjusts.)
                 const Parser* pp = s->p;
                 u32 owner = pp->decls.data[slot.decl].parent;
-                u64 owner_at = 0;
                 Why owner_why = Why::None;
                 const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &owner_why) : nullptr;
-                ok = ol != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) && base_layout_place(s, layout, ol, &owner_at, 0) &&
-                     owner_at + place == tables.data[t].offset;
+                u64 owner_at = 0;
+                ok = ol != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) && place <= tables.data[t].offset &&
+                     (base_layout_at(s, layout, ol, tables.data[t].offset - place, 0) ||
+                      (base_layout_place(s, layout, ol, &owner_at, 0) && owner_at + place < tables.data[t].offset));
             }
         }
         temp_end(temp);
@@ -735,6 +738,21 @@ bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 d
 }
 
 // The same for the base that is laid out as `target`: that instance of its template.
+// Whether an object of `layout`'s class has a part of `target`'s class (itself or a base)
+// `offset` bytes in.
+bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth) {
+    if (layout == target && offset == 0) return true;
+    if (depth > 32) return false;
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        if (base.offset > offset) continue;
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner != nullptr && base_layout_at(s, inner, target, offset - base.offset, depth + 1)) return true;
+    }
+    return false;
+}
+
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth) {
     if (layout == target) {
         *offset = 0;
@@ -9512,6 +9530,97 @@ static Str emit_deleter_thunk(Module* m, QualType type, u64 offset) {
     return name;
 }
 
+// A virtual function's adjustor thunk, for a table `adjust` bytes past where the function
+// takes "this" (an override of functions of two bases, "_getUObject" of each interface): it
+// moves "this" back and calls the function. Named as the function is, with its access letter
+// replaced by the adjustor's and the adjustment ("U" -> "W8"). Its name, on the scratch arena;
+// empty if the function is not one a thunk is made for.
+static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, u64 adjust) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    u64 at = arena_pos(m->scratch);
+    if (!sema_mangle(s, fn, inst, m->scratch)) return Str{};
+    Str target = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+    u32 owner = p->decls.data[member_declaration(s, fn, inst)].parent;
+    u64 cls_at = arena_pos(m->scratch);
+    if (owner == 0 || !sema_mangle_class(s, type_record(s, tag_key(s, owner), class_instance(s, inst)), m->scratch)) return Str{};
+    Str cls = Str{reinterpret_cast<const char*>(m->scratch->base) + cls_at, arena_pos(m->scratch) - cls_at};
+    // The access letter: just past the class's name in the function's.
+    u64 access_at = 0;
+    for (u64 i = 1; i + cls.len < target.len && access_at == 0; ++i) {
+        if (std::memcmp(target.data + i, cls.data, cls.len) == 0) access_at = i + cls.len;
+    }
+    if (access_at == 0) return Str{};
+    char access = target.data[access_at];
+    const char* adjustor = access == 'U' ? "W" : access == 'M' ? "O" : access == 'E' ? "G" : nullptr;
+    if (adjustor == nullptr) return Str{};
+    QualType type = decl_type(s, fn, inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic)) return Str{};
+    Passing result = result_passing(s, ft.a, true);
+    if (result.how == kPassBad) return Str{};
+    u64 name_at = arena_pos(m->scratch);
+    put(m->scratch, Str{target.data, access_at});
+    put(m->scratch, str_from_cstr(adjustor));
+    put_ms_number(m->scratch, adjust);
+    put(m->scratch, Str{target.data + access_at + 1, target.len - access_at - 1});
+    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+    u64 key = (u64{fn} << 32) ^ (u64{inst} << 16) ^ adjust;
+    for (u32 i = 0; i < m->thunks.count; ++i) {
+        if (m->thunks.data[i] == key) return name;
+    }
+    // The parameters' types, as the function takes them.
+    Emit emit = {};
+    emit.s = s;
+    emit.out = m->scratch;
+    u64 params_at = arena_pos(m->scratch);
+    for (u32 i = 0; i < ft.c; ++i) {
+        Passing pass = param_passing(m, s, s->type_lists.data[ft.b + i]);
+        if (pass.how == kPassBad) return Str{};
+        put(m->scratch, str_lit(", "));
+        if (pass.how == kPassScalar) {
+            if (!put_signature_type(&emit, s->type_lists.data[ft.b + i], false)) return Str{};
+        } else {
+            put(m->scratch, str_from_cstr(pass.how == kPassAddress ? "ptr" : reg_type(pass.scalar)));
+        }
+        putf(m->scratch, " %%a%u", i);
+    }
+    Str params = Str{reinterpret_cast<const char*>(m->scratch->base) + params_at, arena_pos(m->scratch) - params_at};
+    u64 result_at = arena_pos(m->scratch);
+    if (result.how == kPassScalar) {
+        if (!put_signature_type(&emit, ft.a, true)) return Str{};
+    } else {
+        put(m->scratch, str_from_cstr(result.how == kPassCoerced ? reg_type(result.scalar) : "void"));
+    }
+    Str returned = Str{reinterpret_cast<const char*>(m->scratch->base) + result_at, arena_pos(m->scratch) - result_at};
+    m->thunks.push(key);
+    note_used(m, target, fn, inst, true);
+    bool sret = result.how == kPassAddress;
+    putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%s%.*s) comdat {\nL0:\n", S(returned), S(name), sret ? ", ptr %ret" : "", S(params));
+    putf(m->out, "  %%t0 = getelementptr i8, ptr %%this, i64 -%llu\n", static_cast<unsigned long long>(adjust));
+    bool value = !str_eq(returned, str_lit("void"));
+    putf(m->out, "  %stail call %.*s @\"%.*s\"(ptr %%t0%s", value ? "%t1 = " : "", S(returned), S(target), sret ? ", ptr %ret" : "");
+    // (The arguments as the parameters were written, names and all.)
+    put(m->out, params);
+    put(m->out, str_lit(")\n"));
+    if (value) {
+        putf(m->out, "  ret %.*s %%t1\n}\n\n", S(returned));
+    } else {
+        put(m->out, str_lit("  ret void\n}\n\n"));
+    }
+    putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+    // The function itself, if this module defines it.
+    u32 definition = definition_of(s, fn, inst);
+    const Decl& dd = p->decls.data[definition];
+    bool comdat = false;
+    if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && on_demand(s, definition, inst, &comdat)) {
+        bool added = false;
+        m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+        if (added) m->wanted.push(Entity{definition, inst});
+    }
+    return name;
+}
+
 // The tables of virtual functions of class `type`: for each, a constant that holds its
 // functions' addresses in slot order, one for the program. Each function is asked for.
 static void emit_table(Module* m, QualType type) {
@@ -9563,6 +9672,24 @@ static void emit_table(Module* m, QualType type) {
                 for (u32 k = 0; k < m->deleters.count; ++k) listed = listed || m->deleters.data[k] == of;
                 if (!listed) m->deleters.push(of);
                 continue;
+            }
+            if (slot.kind == kSlotFunction && offset != 0) {
+                // (A function that takes "this" elsewhere in the object: through a thunk.)
+                u64 place = 0;
+                u32 index = 0;
+                u32 owner = p->decls.data[slot.decl].parent;
+                Why owner_why = Why::None;
+                const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &owner_why) : nullptr;
+                // (The class's layout as Sema keeps it: the places compare layouts by address.)
+                const RecordLayout* self = ol != nullptr ? sema_type_layout(s, type, &owner_why) : nullptr;
+                if (self != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) && place <= offset &&
+                    !base_layout_at(s, self, ol, offset - place, 0)) {
+                    u64 owner_at = 0;
+                    if (base_layout_place(s, self, ol, &owner_at, 0) && owner_at + place < offset) {
+                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, offset - owner_at - place));
+                        continue;
+                    }
+                }
             }
             u64 at = arena_pos(m->scratch);
             if (slot.kind != kSlotFunction || !sema_mangle(s, slot.decl, slot.inst, m->scratch)) {

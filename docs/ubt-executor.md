@@ -11,11 +11,49 @@ wrote (clang-cl, cl, the linker), with one argument added to PCH compiles
 ([PCH debug info](#pch-debug-info)). What exists now is the executor itself, the analysis, and the
 place where our compiler plugs in.
 
+## Inside UBT
+
+The usual way. Once installed, every UBT build (Build.bat, an IDE's build command, UAT) hands
+its actions to `ucc-build`, with nothing else to change:
+
+```powershell
+cmake --build build --config Release
+powershell -ExecutionPolicy Bypass -File tools\engine\install-ucc-executor.ps1
+```
+
+UBT picks its executor from a fixed list (UBA, XGE, SNDBS, FASTBuild), and plugins cannot add
+one, so the script changes the engine checkout. It copies our executor,
+`tools/engine/ubt/UccBuildExecutor.cs`, to
+`Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/`, a folder UBT's project
+compiles with its own sources. It adds one line to the start of `ExecutorFactory.GetExecutor`
+and `PrecreateExecutor` that returns our executor when `ucc-build.exe` is installed, copies
+`ucc-build.exe` and `ucc-server.exe` to `Engine/Binaries/Win64/UnrealCompiler/`, and rebuilds
+UBT. No engine source goes into this repository. Run it again after rebuilding `ucc-build`;
+`-Uninstall` takes it all out.
+
+The executor writes the actions in the format of `-WriteOutdatedActions` (below) and runs
+`ucc-build run` on them, with each build's times kept in
+`Engine/Intermediate/UccBuild/history.txt`. `ucc-build`'s output goes through UBT's log parser,
+so errors are reported as with UBT's own executors, and UBT checks the outputs afterwards as
+usual. A one-file change through the engine's own Build.bat:
+
+```
+Using ucc-build executor to run 5 action(s)
+ucc-build: 5 succeeded, 0 failed, 0 skipped in 8.246 s (8.609 CPU s, 5 jobs)
+Total time in ucc-build executor: 8.50 seconds
+```
+
+Environment variables: `UCC_BUILD_DISABLE=1` gives a build UBT's own executor again (the
+benchmark and `compare_executors.py` set it for UBT's runs), `UCC_BUILD_ARGS` adds `ucc-build`
+options such as `--server <path>\ucc-server.exe` or `--jobs 20`, and `UCC_BUILD_EXE` uses another
+`ucc-build.exe`.
+
 ## How it gets the actions
 
-No engine change is needed. UBT 5.8 has `-WriteOutdatedActions=<file>`: it plans the build as
-usual, deletes outputs that are out of date, writes every outdated action to a JSON file and
-runs nothing. `ucc-build` reads that file.
+UBT 5.8 has `-WriteOutdatedActions=<file>`: it plans the build as usual, deletes outputs that
+are out of date, writes every outdated action to a JSON file and runs nothing. `ucc-build`
+reads that file. This needs no engine change, and the executor inside UBT hands its actions
+over the same way.
 
 ```
 ucc-build ubt [options] -- <UnrealBuildTool> <its arguments>   plan with UBT, then run
@@ -166,6 +204,11 @@ succeeded, and afterwards UBT planned nothing to do, so it takes what `ucc-build
 own. A first `ucc-build` run of that plan took 4,870 s on 76,200 CPU s; MSVC keeps more than one
 core busy per compile (15.7 cores busy on 14 job slots), which leaves an executor less to gain.
 The PCH debug info change below does not apply: cl has no equivalent argument.
+
+More jobs than cores: the clang build (PCH debug info shared, order from earlier times) on 20
+job slots, one per logical processor of the 14-core machine, took 3,167 s against 3,394 s on 14,
+7% less. The memory brake held actions back once. One run, so the default stays at one job per
+physical core, as UBT's; pass `--jobs` (or `UCC_BUILD_ARGS=--jobs 20`) to use more.
 
 ## PCH debug info
 

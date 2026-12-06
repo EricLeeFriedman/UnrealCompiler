@@ -245,11 +245,13 @@ class Runner:
             return 0, 0.0
         self.say(f"  $ {shown}")
         start = time.perf_counter()
+        # UBT keeps its own executor even where the ucc-build executor is installed
+        # (tools/engine/install-ucc-executor.ps1), so toolchains are compared on equal terms.
         with open(log_path, "w", encoding="utf-8", errors="replace") as log:
             proc = subprocess.Popen(cmd, cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                     errors="replace", bufsize=1,
-                                    env={**os.environ, **env} if env else None)
+                                    env={**os.environ, "UCC_BUILD_DISABLE": "1", **(env or {})})
             assert proc.stdout is not None
             for line in proc.stdout:
                 log.write(line)

@@ -43,9 +43,10 @@ Subclass the Windows toolchain so actions carry PCH relationships, module and in
 letting the server build snapshots before the TUs that need them. This is also what lets MSVC
 `cl.exe` actions go through the server.
 
-## 3. Custom executor, first stage done
+## 3. Custom executor, in use
 
-`ucc-build` takes the whole action list of a build from UBT's `-WriteOutdatedActions` export,
+`tools/engine/install-ucc-executor.ps1` adds an executor to UBT that hands every build's actions
+to `ucc-build`, which takes the whole action list of a build from UBT's `-WriteOutdatedActions` export,
 works out groups of translation units with identical settings, PCH use and priorities, and runs
 the actions itself. With `--server` it sends every compile to the compile server, which still
 runs the command UBT wrote; handing groups to our frontend there is what comes once it writes

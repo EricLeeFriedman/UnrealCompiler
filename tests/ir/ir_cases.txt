@@ -4063,6 +4063,56 @@ template <class T, int Cap> struct Iter { T* Data; int PageIndex; int PageOffset
 struct Plain { int Value; int Other; Plain(int Value) : Value(Value), Other(Value * 2) {} };
 int run() { int arr[4] = {1, 2, 3, 4}; Iter<int, 3> it(arr, 7); Plain p(5); return *it.Data + it.PageIndex * 10 + it.PageOffset * 100 + p.Value * 1000 + p.Other * 10000; }
 
+==== a_base_operator_function_called_by_its_qualified_name
+template <class T, int N> struct Arr { T data[N]; T& operator[](int i) { return data[i]; } const T& operator[](int i) const { return data[i]; } };
+enum class EPipe { A = 1, B = 2 };
+inline int PipeIndex(EPipe p) { return p == EPipe::A ? 0 : 1; }
+template <class T> struct PipeArr : Arr<T, 2> {
+    using Base = Arr<T, 2>;
+    T& operator[](EPipe p) { return Base::operator[](PipeIndex(p)); }
+    const T& operator[](EPipe p) const { return Base::operator[](PipeIndex(p)); }
+};
+struct Plain : Arr<int, 3> { int& At(int i) { return Arr<int, 3>::operator[](i); } };
+int run() { PipeArr<int> a; a.data[0] = 4; a.data[1] = 5; const PipeArr<int>& c = a; Plain p; p.data[2] = 9; return a[EPipe::A] + c[EPipe::B] * 10 + p.At(2) * 100; }
+
+==== infinity_and_nan_builtins
+inline double big() { return __builtin_huge_val(); }
+inline float bigf() { return __builtin_huge_valf(); }
+inline double qnan() { return __builtin_nan("0"); }
+inline float qnanf() { return __builtin_nanf(""); }
+int run() { double n = qnan(); float m = qnanf(); return (big() > 1e300) + (bigf() > 1e30f) * 10 + (n != n) * 100 + (m != m) * 1000; }
+
+==== a_reference_of_a_namespace_bound_to_an_object_defined_here
+struct Node { int uid; Node* next; int Initialize(int v) { if (uid == 0) uid = v; return uid; } };
+static Node EventImpl;
+Node& Event = EventImpl;
+int f1() { return Event.Initialize(5); }
+int run() { return f1() + Event.uid * 10; }
+
+==== objects_of_a_namespace_that_start_as_zero
+struct Node { int uid; Node* next; };
+static Node N;
+Node G;
+int g() { return N.uid + G.uid; }
+int g2() { return g() + 1; }
+int run() { G.uid = 3; return g2(); }
+
+==== objects_of_a_namespace_made_when_the_program_starts
+inline int& log() { static int n = 0; return n; }
+struct Category { int verbosity; const char* name; Category(const char* n, int v) : verbosity(v), name(n) { log() += v; } };
+struct Owned { int* p; Owned() : p(new int(7)) { log() += 100; } ~Owned() { delete p; } };
+int compute() { return 40 + log(); }
+Category LogThing("Thing", 3);
+static Owned Holder;
+int Number = compute();
+Category Another("Other", 5);
+int run() { return LogThing.verbosity + Another.verbosity * 10 + *Holder.p * 100 + Number * 1000 + log() * 100000; }
+
+==== a_designator_of_a_member_of_an_unnamed_union
+struct Desc { union { struct { unsigned TagOffset : 16; unsigned Pad : 14; unsigned UV : 2; }; unsigned Opaque; }; };
+static Desc Invalid = {.Opaque = 0xFFFFFFFFu};
+int run() { Desc d = {.Opaque = 0x12345u}; return (int)(Invalid.Opaque >> 28) + (int)d.TagOffset * 10; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

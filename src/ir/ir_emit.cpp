@@ -183,6 +183,9 @@ struct Module {
     Array<Str> static_guards;      //   and, for one made the first time through, its guard's name; else empty
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
+    Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
+                                   //   starts and could not be: what names them is not generated
+    u32 global_inits;              // how many "global.init.<n>" functions there are, each run when the program starts
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_atexit;
 };
@@ -2037,6 +2040,68 @@ bool inline_zero_member(Sema* s, u32 decl, u32 inst) {
     return eval_node(s, d.init, Env{inst, decl}, &value, &why) && value.bits == 0;
 }
 
+// Whether an object of class `type` in static storage needs nothing done to make it or end it:
+// its bytes are zero, which is what it starts as. Its class and its members' and bases'
+// classes declare no constructor, give no member an initializer, have no table of virtual
+// functions, and nothing is done to end it.
+bool zero_object(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 16) return false;
+    QualType q = canonical(s, type) & ~kQualMask;
+    Type c = canonical_type(s, q);
+    while (c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete)) {
+        q = canonical(s, c.a) & ~kQualMask;
+        c = canonical_type(s, q);
+    }
+    if (c.kind != TypeKind::Record) {
+        Scalar sc = scalar_of(s, q);
+        return sc.kind != kNone && sc.kind != kVoid && !is_reference(s, q);
+    }
+    const RecordLayout* layout = plain_layout(s, q);
+    if (layout == nullptr || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0 || needs_destruction(s, q, 0)) return false;
+    u32 scope = p->decls.data[layout->decl].own_scope;
+    if (scope == 0 || p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        const Decl& fd = p->decls.data[field];
+        if (fd.kind == DeclKind::Class) return false;  // (an unnamed struct or union: not looked into)
+        if (fd.init != 0) return false;
+        QualType ft = decl_type(s, field, layout->inst);
+        if (ft == 0 || is_unresolved(s, ft) || !zero_object(s, ft, depth + 1)) return false;
+    }
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr || !zero_object(s, layout_type(s, bl), depth + 1)) return false;
+    }
+    return true;
+}
+
+// For a reference of a namespace defined here as another variable of a namespace, "T& r = x;"
+// with x an object of plain bytes that starts as zero: x. 0 for any other.
+u32 reference_target(Sema* s, u32 ref) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[ref];
+    u32 definition = d.init != 0 ? ref : 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64 && definition == 0; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].scope == d.scope && p->decls.data[x].init != 0) definition = x;
+    }
+    if (definition == 0) return 0;
+    u32 init = p->decls.data[definition].init;
+    while (p->nodes.data[init].kind == NodeKind::Paren && p->nodes.data[init].first != 0) init = p->nodes.data[init].first;
+    const Node& n = p->nodes.data[init];
+    u32 target = n.kind == NodeKind::Name ? n.ref : 0;
+    if (target == 0) return 0;
+    const Decl& td = p->decls.data[target];
+    if (td.kind != DeclKind::Var || (td.flags & (kDeclLocal | kDeclTemplated)) || p->scopes.data[td.scope].kind != ScopeKind::Namespace) return 0;
+    if (has_specifier(s, target, Kw::extern_) || td.init != 0) return 0;
+    QualType type = decl_type(s, target, 0);
+    if (type == 0 || is_unresolved(s, type) || !zero_object(s, type, 0) || canonical_type(s, type).kind != TypeKind::Record) return 0;
+    return target;
+}
+
 // Whether `decl` is declared "__declspec(dllimport)": what it names is in another module's DLL.
 bool is_imported(Sema* s, u32 decl) {
     const DeclSyntax* sx = syntax_or_null(s, decl);
@@ -2521,7 +2586,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 const Decl& other = p->decls.data[x];
                 if (other.kind == DeclKind::Var && other.scope == d.scope && (other.init != 0 || !variable_is_extern(s, x))) defined_here = true;
             }
-            if (defined_here) return fail(e, "a reference that is a variable of a namespace");
+            // (One defined here as a variable of plain bytes is defined with the module, by its
+            // address: read as one defined elsewhere is.)
+            if (defined_here && reference_target(s, decl) == 0) return fail(e, "a reference that is a variable of a namespace");
             Str name = mangled(e, decl, 0);
             if (name.len == 0) return fail(e, "a variable with no mangled name yet");
             note_used(e->m, name, decl, 0, false);
@@ -2569,6 +2636,20 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             --e->initializers;
             e->typer = around;
             return made;
+        }
+        if (p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+            // One defined here whose value is computed when the program starts is made by the
+            // module's "global.init" functions; one that could not be, or an inline object
+            // that does not start as zero, is not generated yet.
+            bool defined_here = !variable_is_extern(s, decl);
+            const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+            for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+                const Decl& other = p->decls.data[x];
+                if (other.kind == DeclKind::Var && other.scope == d.scope && (other.init != 0 || !variable_is_extern(s, x))) defined_here = true;
+            }
+            bool failed = canonical_type(s, declared).kind == TypeKind::Record && has_specifier(s, decl, Kw::inline_) && !(d.init == 0 && zero_object(s, declared, 0));
+            for (u32 i = 0; i < e->m->failed_globals.count && !failed; ++i) failed = e->m->failed_globals.data[i] == decl;
+            if (defined_here && failed) return fail(e, "an object of a namespace that is not made when the program starts");
         }
         Str name = mangled(e, decl, 0);
         if (name.len == 0) return fail(e, "a variable with no mangled name yet");
@@ -4209,6 +4290,23 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Val v = {};
     v.type = type;
     v.scalar = scalar_of(s, type);
+    {
+        // Infinity, and the quiet NaN "__builtin_nan(\"0\")" and "(\"\")" give: constants.
+        bool is_inf = str_eq(name, str_lit("__builtin_huge_val")) || str_eq(name, str_lit("__builtin_huge_valf")) || str_eq(name, str_lit("__builtin_inf")) ||
+                      str_eq(name, str_lit("__builtin_inff"));
+        bool is_nan = str_eq(name, str_lit("__builtin_nan")) || str_eq(name, str_lit("__builtin_nanf"));
+        if ((is_inf && argc == 0) || (is_nan && argc == 1)) {
+            if (is_nan) {
+                // (Only an empty string or "0": other payloads are not followed.)
+                const Node& text = p->nodes.data[args[0]];
+                Str spelled = text.kind == NodeKind::String ? pp_spelling(p->pp, e->scratch, p->toks.data[text.tok]) : Str{};
+                if (!str_eq(spelled, str_lit("\"0\"")) && !str_eq(spelled, str_lit("\"\""))) return fail(e, "a NaN with this payload");
+            }
+            if (v.scalar.kind != kFloat) return fail(e, "an infinity or NaN of this type");
+            v.text = is_inf ? str_lit("0x7FF0000000000000") : str_lit("0x7FF8000000000000");
+            return v;
+        }
+    }
     if (str_eq(name, str_lit("__builtin_launder")) && argc == 1) {
         Val pointer = rvalue(e, args[0]);
         if (e->why != nullptr) return Val{};
@@ -5096,10 +5194,37 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
                 fail(e, "a list of initializers of this form");
                 return;
             }
+            bool inner_done = false;
             while (index < layout->field_count && e->why == nullptr && p->decls.data[s->field_decls.data[layout->first_field + index]].name != word.ident) {
+                // (".m" of a member of an unnamed union in the class, "union { struct {...}; uint32 Opaque; }":
+                // a number written where that member is.)
+                u32 here = s->field_decls.data[layout->first_field + index];
+                if (p->decls.data[here].kind == DeclKind::Class && p->decls.data[here].name == 0) {
+                    Why inner_why = Why::None;
+                    const RecordLayout* inner = layout_of(s, here, layout->inst, &inner_why);
+                    for (u32 k = 0; inner != nullptr && k < inner->field_count && !inner_done; ++k) {
+                        u32 member = s->field_decls.data[inner->first_field + k];
+                        if (p->decls.data[member].kind != DeclKind::Field || p->decls.data[member].name != word.ident) continue;
+                        QualType member_type = decl_type(s, member, inner->inst);
+                        Scalar sc = member_type != 0 && !is_unresolved(s, member_type) ? scalar_of(s, member_type) : Scalar{};
+                        bool bits_field = false;
+                        field_bit_width(s, member, inner->inst, &bits_field);
+                        u64 outer_bits = s->field_offsets.data[layout->first_field + index];
+                        u64 inner_bits = s->field_offsets.data[inner->first_field + k];
+                        if (sc.kind == kNone || sc.kind == kVoid || bits_field || outer_bits % 8 != 0 || inner_bits % 8 != 0 || p->nodes.data[dn.last].kind == NodeKind::InitList) {
+                            fail(e, "a list of initializers for a member of this kind");
+                            return;
+                        }
+                        Val value = convert(e, rvalue(e, dn.last), member_type & ~kQualMask, false);
+                        store(e, value, offset_address(e, to, (outer_bits + inner_bits) / 8));
+                        inner_done = true;
+                    }
+                    if (inner_done) break;
+                }
                 default_member(e, layout, index, to);
                 ++index;
             }
+            if (inner_done) continue;
             item = dn.last;
         }
         if (index >= layout->field_count) {
@@ -8441,6 +8566,8 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
 }
 
 // A variable of a namespace: its definition if it has a constant initializer or none.
+void emit_global_made(Module* m, u32 var, QualType type);
+
 void emit_variable(Module* m, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -8453,6 +8580,41 @@ void emit_variable(Module* m, u32 var) {
         return;
     }
     Scalar sc = scalar_of(s, type);
+    bool object = canonical_type(s, type).kind == TypeKind::Record && d.init == 0 && !has_specifier(s, var, Kw::extern_) &&
+                  !has_specifier(s, var, Kw::inline_) && zero_object(s, type, 0);
+    u32 target = is_reference(s, type) && d.init != 0 ? reference_target(s, var) : 0;
+    if (object || target != 0) {
+        // An object of plain bytes that starts as zero; a reference to one, which holds its address.
+        u64 at = arena_pos(m->scratch);
+        if (!sema_mangle(s, var, 0, m->scratch)) return;
+        Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+        u32 index = note_used(m, name, var, 0, false);
+        if (m->used.data[index].defined) return;
+        Str to = {};
+        if (target != 0) {
+            u64 to_at = arena_pos(m->scratch);
+            if (!sema_mangle(s, target, 0, m->scratch)) return;
+            to = Str{reinterpret_cast<const char*>(m->scratch->base) + to_at, arena_pos(m->scratch) - to_at};
+            note_used(m, to, target, 0, false);
+        }
+        index = note_used(m, name, var, 0, false);
+        m->used.data[index].defined = true;
+        bool comdat = false;
+        const char* linkage = linkage_of(s, var, 0, false, &comdat);
+        if (target != 0) {
+            putf(m->out, "@\"%.*s\" = %sconstant ptr @\"%.*s\", align 8\n\n", S(name), linkage, S(to));
+            return;
+        }
+        const RecordLayout* layout = plain_layout(s, type);
+        putf(m->out, "@\"%.*s\" = %sglobal [%u x i8] zeroinitializer, align %u\n\n", S(name), linkage, layout->size, layout->align);
+        return;
+    }
+    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && !has_specifier(s, var, Kw::extern_) && !has_specifier(s, var, Kw::inline_) &&
+                         p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    if (made_at_start) {
+        emit_global_made(m, var, type);
+        return;
+    }
     if (sc.kind == kNone || sc.kind == kVoid || is_reference(s, type)) return;
     u64 mark = arena_pos(m->scratch);
     if (!sema_mangle(s, var, 0, m->scratch)) return;
@@ -8484,7 +8646,12 @@ void emit_variable(Module* m, u32 var) {
         } else if (is_literal && float_text(s, m->scratch, p->nodes.data[literal].tok, sc.bits, negative, &floating)) {
             // (Written below.)
         } else if (sc.kind == kFloat || !eval_node(s, d.init, Env{0, var}, &value, &why)) {
-            putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+            // A value that is not a constant: computed when the program starts.
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace && !has_specifier(s, var, Kw::inline_)) {
+                emit_global_made(m, var, type);
+            } else {
+                putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+            }
             return;
         }
         bits = sc.bits == 64 || sc.kind == kPointer ? value.bits : value.bits & ((1ull << sc.bits) - 1);
@@ -8504,6 +8671,101 @@ void emit_variable(Module* m, u32 var) {
         putf(m->out, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits));
     }
     putf(m->out, ", align %u\n\n", scalar_align(sc));
+    m->used.data[index].defined = true;
+}
+
+// A variable of a namespace whose value is computed when the program starts (an object made by
+// a constructor, a number from a call): defined as zero bytes, and a function "global.init.<n>"
+// that llvm.global_ctors runs computes it, and has it ended when the program ends if it must
+// be. One that cannot be computed is noted in Module::failed_globals, and is not defined.
+void emit_global_made(Module* m, u32 var, QualType type) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[var];
+    if (d.init == 0 && zero_object(s, type, 0)) return;  // (defined above, as zero)
+    u64 at = arena_pos(m->scratch);
+    if (!sema_mangle(s, var, 0, m->scratch)) {
+        m->failed_globals.push(var);
+        return;
+    }
+    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+    u32 index = note_used(m, name, var, 0, false);
+    if (m->used.data[index].defined) return;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    QualType held = canonical(s, type) & ~kQualMask;
+    bool object = canonical_type(s, held).kind == TypeKind::Record;
+    if (!sema_size_align(s, held, &size, &align, &why) || size == 0 || (object && plain_layout(s, held) == nullptr)) {
+        m->failed_globals.push(var);
+        return;
+    }
+    u64 start = arena_pos(m->out);
+    Emit emit = {};
+    Emit* e = &emit;
+    e->m = m;
+    e->s = s;
+    e->out = m->out;
+    e->scratch = m->scratch;
+    e->fn = var;
+    e->fn_start = start;
+    e->labels = 1;
+    pack_end(s, s->pack_subs.count);
+    body_begin(s, &e->typer, var, 0);
+    putf(m->out, "define internal void @\"global.init.%u\"() {\nL0:\n", m->global_inits);
+    e->slots_at = arena_pos(m->out);
+    char* text = static_cast<char*>(arena_push(m->scratch, name.len + 3, 1));
+    text[0] = '@';
+    text[1] = '"';
+    std::memcpy(text + 2, name.data, name.len);
+    text[name.len + 2] = '"';
+    Str place = Str{text, name.len + 3};
+    u32 init = d.init;
+    if (object) {
+        NodeKind kind = init != 0 ? p->nodes.data[init].kind : NodeKind::None;
+        bool direct = kind == NodeKind::ParenInit || kind == NodeKind::InitList;
+        construct_into(e, held, init, direct, place);
+    } else if (init != 0) {
+        Val value = convert(e, rvalue(e, init), held, false);
+        store(e, value, place);
+    } else {
+        fail(e, "a variable with no initializer");
+    }
+    flush_temps(e);
+    if (e->why == nullptr && needs_destruction(s, held, 0)) {
+        ensure_block(e);
+        Str registered = temp_name(e);
+        putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
+        m->static_end_names.push(place);
+        m->static_end_types.push(held);
+        m->uses_atexit = true;
+    }
+    if (e->why == nullptr && e->slot_count != 0) {
+        u64 mark = arena_pos(e->scratch);
+        for (u32 i = 0; i < e->slot_count; ++i) {
+            putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
+            if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
+        }
+        u64 len = arena_pos(e->scratch) - mark;
+        u64 tail = arena_pos(e->out) - e->slots_at;
+        arena_push(e->out, len, 1);
+        std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
+        std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
+    }
+    if (e->why != nullptr) {
+        const char* reason = e->why;
+        arena_reset_to(m->out, start);
+        putf(m->out, "; not generated: the initializer of %.*s: %s\n\n", S(name), reason);
+        m->failed_globals.push(var);
+        return;
+    }
+    ensure_block(e);
+    put(m->out, str_lit("  ret void\n}\n\n"));
+    ++m->global_inits;
+    bool comdat = false;
+    const char* linkage = linkage_of(s, var, 0, false, &comdat);
+    putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), align);
+    index = note_used(m, name, var, 0, false);
     m->used.data[index].defined = true;
 }
 
@@ -8828,18 +9090,24 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->static_end_types.init(scratch, 16);
     m->captures.init(scratch, 32);
     m->deleters.init(scratch, 64);
+    m->failed_globals.init(scratch, 16);
     *stats = IrStats{};
     put(out, str_lit("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"));
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
+    // The variables first: each one whose value is computed when the program starts is then
+    // known, made or not, before a function names it.
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        ScopeKind where = p->scopes.data[d.scope].kind;
+        if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
+        // A variable of a namespace, or a static member's definition outside its class.
+        if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) emit_variable(m, decl);
+    }
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         const Decl& d = p->decls.data[decl];
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (where != ScopeKind::Namespace && where != ScopeKind::Class) continue;
-        if (d.kind == DeclKind::Var) {
-            // A variable of a namespace, or a static member's definition outside its class.
-            if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) emit_variable(m, decl);
-            continue;
-        }
+        if (d.kind == DeclKind::Var) continue;
         if (where == ScopeKind::Class) {
             // A member of a class that is a template, or inside one or a function, is not one function.
             u32 owner = p->scopes.data[d.scope].owner;
@@ -8880,6 +9148,12 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     if (m->uses_guards) {
         put(out, str_lit("@_Init_thread_epoch = external thread_local global i32, align 4\n\ndeclare dso_local void @_Init_thread_header(ptr)\n\n"
                          "declare dso_local void @_Init_thread_footer(ptr)\n\n"));
+    }
+    if (m->global_inits != 0) {
+        // What runs when the program starts, in the order the variables are declared.
+        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", m->global_inits);
+        for (u32 i = 0; i < m->global_inits; ++i) putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.%u\", ptr null }", i != 0 ? ", " : "", i);
+        put(out, str_lit("]\n\n"));
     }
     if (m->uses_atexit) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));
     for (u32 i = 0; i < m->intrinsics.count; ++i) putf(out, "declare %.*s\n\n", S(m->intrinsics.data[i]));

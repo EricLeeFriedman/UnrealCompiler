@@ -1706,7 +1706,7 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     return ok;
 }
 
-Expr name_expr(Typer* t, const Node& n, u32 depth) {
+Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 decl = 0;
     u32 inst = 0;
     if (!resolve_name(t, n, &decl, &inst)) return unknown();
@@ -1716,6 +1716,32 @@ Expr name_expr(Typer* t, const Node& n, u32 depth) {
         u32 var_inst = 0;
         if (!variable_instance(t, n, &pattern, &var_inst)) return unknown();
         return of_declared(t->s, expr_decl_type(t->s, pattern, var_inst), true);
+    }
+    if (t->s->p->decls.data[decl].kind == DeclKind::FunctionTemplate && tok_is(t->s, n.tok + 1, Tok::Less) && skip_template_args(t->s, n.tok + 1) != 0) {
+        // "f<A>" as a value: the function of the template's instance for those arguments, where
+        // the template is the only declaration of that name there.
+        Sema* s = t->s;
+        const Parser* p = s->p;
+        const Decl& d = p->decls.data[decl];
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (x == decl || p->decls.data[x].scope != d.scope) continue;
+            // (Declared again, with its definition, is one template.)
+            if (p->decls.data[x].kind != DeclKind::FunctionTemplate || ++steps > 4) return unknown();
+        }
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> written = {};
+        written.init(&s->scratch, 8);
+        Why why = Why::None;
+        u32 made = 0;
+        int r = read_template_args(s, n.tok + 1, t->env, &written, &why) ? deduce_call(s, decl, inst, written.data, written.count, nullptr, kDeduceAddress, &made) : -1;
+        temp_end(temp);
+        u32 fn = d.target;
+        if (r != 1 || fn == 0) return unknown();
+        QualType type = expr_decl_type(s, fn, made);
+        if (type == 0 || is_unresolved(s, type)) return unknown();
+        note_callee(s, node_key(t, node), fn, made);
+        return lvalue(canonical(s, type));
     }
     if (t->s->p->decls.data[decl].kind == DeclKind::Concept) {
         // "C<int>" as a value: whether the concept holds.
@@ -3307,7 +3333,17 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             typed = args[argc++].type != 0;
         }
         TypeKind only = typed && argc == 2 ? canonical_type(s, args[1].type).kind : TypeKind::None;
-        if (typed && only != TypeKind::Pointer && only != TypeKind::Array) {
+        // (An operator new of the class's own, or a base's, before any other: every UObject
+        // class has one that takes "EC_InternalUseOnlyConstructor, Outer, Name, Flags".)
+        const Type made = canonical_type(s, type);
+        u32 own = 0;
+        u32 own_inst = 0;
+        Why why = Why::None;
+        Found in_class = typed && made.kind == TypeKind::Record ? lookup_in_class(s, made.a, made.d, kNameOperatorNew, &own, &own_inst, &why, 0) : Found::No;
+        if (in_class == Found::Yes) {
+            OverloadResult r = resolve_call(s, t->function, own, kNameOperatorNew, own_inst, nullptr, args, argc, false, nullptr, 0);
+            if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+        } else if (typed && in_class == Found::No && only != TypeKind::Pointer && only != TypeKind::Array) {
             OverloadResult r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
         }
@@ -3399,7 +3435,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         default: break;
     }
     switch (n.kind) {
-        case NodeKind::Name: return name_expr(t, n, depth);
+        case NodeKind::Name: return name_expr(t, node, n, depth);
         case NodeKind::Member: return member_expr(t, n, depth);
         case NodeKind::Call: return call_expr(t, node, n, depth);
         case NodeKind::Lambda: {

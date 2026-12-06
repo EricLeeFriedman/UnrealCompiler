@@ -1115,8 +1115,9 @@ bool parse_lambda(Parser* p) {
             bump(p);
             eat(p, Tok::Ellipsis);
             if (at(p, Tok::Equal) || at(p, Tok::LBrace) || at(p, Tok::LParen)) {
-                // An init-capture declares a variable.
-                u32 var = declare(p, DeclKind::Var, name, name_tok, p->scope, 0);
+                // An init-capture declares a variable, which its own initializer does not see:
+                // "[x = x + 1]" reads the x around the lambda. It is named once that is read.
+                u32 var = declare_unnamed(p, DeclKind::Var, name, name_tok, p->scope, 0);
                 u32 saved_parent = p->parent;
                 ChildList* saved_orphans = p->orphans;
                 if (var != 0) {
@@ -1137,6 +1138,11 @@ bool parse_lambda(Parser* p) {
                 if (ok && var != 0) p->decls.data[var].init = p->node;
                 p->parent = saved_parent;
                 p->orphans = saved_orphans;
+                if (var != 0 && name != 0 && p->scope != 0) {
+                    u32* slot = p->names.find_or_add((u64{p->scope} << 32) | name, 0);
+                    p->decls.data[var].prev_named = *slot;
+                    *slot = var;
+                }
             }
         } else {
             ok = fail(p, "expected a lambda capture");

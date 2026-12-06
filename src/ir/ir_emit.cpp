@@ -2621,6 +2621,18 @@ Val name_expr(Emit* e, u32 node) {
     u32 decl = 0;
     u32 inst = 0;
     if (!body_name(&e->typer, node, &decl, &inst)) decl = n.ref;
+    if (decl != 0 && e->s->p->decls.data[decl].kind == DeclKind::FunctionTemplate) {
+        // "f<A>" as a value: the function semantic analysis chose for it, by its address.
+        u32 fn = 0;
+        u32 fn_inst = 0;
+        if (!body_callee(&e->typer, node, &fn, &fn_inst)) return fail(e, "a function template's name as a value, with no function chosen");
+        QualType type = decl_type(e->s, fn, fn_inst);
+        if (type == 0 || is_unresolved(e->s, type)) return fail(e, "a function template's name as a value, with no type");
+        if (home_scope(e->s->p, fn).kind == ScopeKind::Class && !has_specifier(e->s, member_declaration(e->s, fn, fn_inst), Kw::static_)) {
+            return fail(e, "a member function's name as a value");
+        }
+        return function_address(e, fn, fn_inst, canonical(e->s, type) & ~kQualMask);
+    }
     if (decl != 0 && e->s->p->decls.data[decl].kind == DeclKind::Concept) {
         Expr typed = body_expr(&e->typer, node);
         if (typed.type == 0) return fail(e, "a name with no type");
@@ -3146,7 +3158,7 @@ Val unary_expr(Emit* e, u32 node) {
                 u32 decl = 0;
                 u32 inst = 0;
                 if (!object.is_lvalue && object.scalar.kind == kPointer && e->s->p->nodes.data[named].kind == NodeKind::Name && body_name(&e->typer, named, &decl, &inst) &&
-                    e->s->p->decls.data[decl].kind == DeclKind::Function) {
+                    (e->s->p->decls.data[decl].kind == DeclKind::Function || e->s->p->decls.data[decl].kind == DeclKind::FunctionTemplate)) {
                     v.text = object.text;
                     return v;
                 }
@@ -7534,6 +7546,12 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return;
         bool is_init = d.kind == DeclKind::Var && d.tok > ln.tok && d.tok < body_tok && body_is_init_capture(s, decl);
         if (!is_init) {
+            if (d.tok >= body_tok && d.kind == DeclKind::Var && d.init != 0 && body_is_init_capture(s, decl)) {
+                // A capture with an initializer of a lambda inside this one: the initializer is
+                // read in this lambda's body, and what it names from further out is captured.
+                find_captures(e, lambda, d.init, first, depth + 1);
+                return;
+            }
             if (d.tok >= ln.tok) return;  // declared inside the lambda
             if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return;
             if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_)) return;

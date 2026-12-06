@@ -3914,6 +3914,53 @@ Desc f1(int x, int y) { return Desc(3, {x, y}, 7); }
 int f2() { Arr<int> a({1, 2, 3}); return a.n * 10 + a.data[2]; }
 int run() { Desc d = f1(4, 5); return d.d + d.size.x * 10 + d.size.y * 100 + d.n * 1000 + f2() * 10000; }
 
+==== a_function_templates_name_with_its_arguments_as_a_value
+struct Init { int v; };
+template <class T> void InternalConstructor(const Init& x) { T::Made += x.v; }
+template <class T> int SizeOf() { return sizeof(T); }
+struct A { static int Made; int a, b; };
+int A::Made = 0;
+typedef void (*Ctor)(const Init&);
+int call(Ctor c, int v) { Init i = {v}; c(i); return A::Made; }
+int f1() { return call((Ctor)InternalConstructor<A>, 3); }
+int f2() { Ctor c = InternalConstructor<A>; return call(c, 4); }
+int f3() { return call(&InternalConstructor<A>, 5); }
+int run() { return f1() + f2() * 10 + f3() * 100 + SizeOf<A>() * 1000; }
+
+==== new_with_placement_arguments_by_the_classs_own_operator_new
+enum EInternal { EC_Internal };
+inline int& made() { static int n = 0; return n; }
+inline char* pool() { static char p[64]; return p; }
+struct Name { int i; Name(int v) : i(v) {} };
+struct Object {
+    int flags; int v;
+    static void* operator new(unsigned long long size, EInternal, Object* outer = nullptr, Name name = Name(0), int set_flags = 0) { made() += (int)size + name.i * 100 + set_flags * 1000 + (outer ? 10000 : 0); return pool(); }
+    static void operator delete(void*) {}
+    Object(int x) : flags(1), v(x) {}
+};
+struct Derived : Object { int w; Derived(int x) : Object(x), w(x * 2) {} };
+Object* f1() { return new (EC_Internal, nullptr, Name(3), 2) Object(5); }
+Derived* f2(Object* o) { return new (EC_Internal, o) Derived(6); }
+int run() { Object* a = f1(); int r = a->v; Derived* b = f2(a); return made() + r * 100000 + b->w * 1000000; }
+
+==== a_lambda_capture_initialized_from_what_it_is_named_after
+template <class T> T&& Move(T& v) { return static_cast<T&&>(v); }
+struct Fn { int v; Fn(int x) : v(x) {} Fn(Fn&& o) : v(o.v) { o.v = 0; } int operator()() const { return v; } };
+template <class F> int call(F&& f) { return f(); }
+int f1(Fn&& Function) { return call([Function = Move(Function)]() { return Function() * 2; }); }
+int f2(int x) { return call([x = x + 1]() { return x; }); }
+template <class Tag> int f3(Fn&& Function) { return call([Function = Move(Function)]() { return Function() * 3; }); }
+int f4(int x);
+int run() { return f1(Fn(5)) + f2(4) * 100 + f3<int>(Fn(7)) * 1000 + f4(8) * 10000; }
+int f4(int x) { auto l = [x = x + 1]() { return x; }; return l(); }
+
+==== a_capture_of_a_lambda_inside_a_lambda_initialized_from_a_capture
+struct Tex { int v; int Get() const { return v * 2; } };
+template <class F> int call(F&& f) { return f(); }
+int f1(Tex* Texture) { return call([Texture]() { return call([Texture = Texture->Get()]() { return Texture + 1; }); }); }
+int f2(int a) { return call([&a]() { return call([b = a + 1]() { return b * 3; }); }); }
+int run() { Tex t = {5}; return f1(&t) + f2(4) * 100; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

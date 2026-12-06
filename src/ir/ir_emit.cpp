@@ -1741,6 +1741,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to);
 void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
 void bind_member(Emit* e, QualType field_type, u32 init, Str address);
 void closure_into(Emit* e, u32 init, Str address, QualType type);
+void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
 void array_into(Emit* e, u32 list, Str to, QualType type);
 Val operator_call(Emit* e, u32 node);
 void prepare_lambdas(Emit* e, u32 node, u32 depth);
@@ -5631,7 +5632,7 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         fail(e, "a list of initializers for a class that is not plain");
         return;
     }
-    if (layout->base_count != 0) {
+    if (layout->vbase_count != 0 || (layout->flags & kLayoutPolymorphic)) {
         fail(e, "a list of initializers for a class with bases");
         return;
     }
@@ -5642,8 +5643,36 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         return;
     }
     copy_bytes(e, to, Str{}, layout);
+    // An aggregate's bases first, each from one initializer: a list in braces, or an object
+    // ("{ { base's members }, members }", as UHT's FFunctionParams are written). Each base the
+    // list leaves out is made as with nothing.
+    u32 first_item = p->nodes.data[list].first;
+    for (u32 b = 0; b < layout->base_count && e->why == nullptr; ++b) {
+        const BasePlace base = s->bases.data[layout->first_base + b];
+        Why base_why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        if (bl == nullptr) {
+            fail(e, "a list of initializers for a class whose base is not laid out");
+            return;
+        }
+        QualType base_type = layout_type(s, bl);
+        Str at = offset_address(e, to, base.offset);
+        if (first_item == 0) {
+            default_into(e, base_type, at, true, 0);
+            continue;
+        }
+        Expr written = p->nodes.data[first_item].kind == NodeKind::InitList ? Expr{} : body_expr(&e->typer, first_item);
+        bool is_list = p->nodes.data[first_item].kind == NodeKind::InitList;
+        bool of_class = written.type != 0 && canonical_type(s, written.type).kind == TypeKind::Record;
+        if (!is_list && !of_class) {
+            fail(e, "a list of initializers that leaves out the braces around a base");
+            return;
+        }
+        object_into(e, first_item, at, base_type);
+        first_item = p->nodes.data[first_item].next;
+    }
     u32 index = 0;
-    for (u32 written = p->nodes.data[list].first; written != 0 && e->why == nullptr; written = p->nodes.data[written].next, ++index) {
+    for (u32 written = first_item; written != 0 && e->why == nullptr; written = p->nodes.data[written].next, ++index) {
         u32 item = written;
         if (p->nodes.data[written].kind == NodeKind::Designator) {
             // ".m = value": the members before m that the list leaves out have their own
@@ -5737,7 +5766,9 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         store_member(e, value, address, layout, field, bits);
     }
     // The members the list does not reach have their own initializers, if any.
-    for (; index < layout->field_count && e->why == nullptr; ++index) default_member(e, layout, index, to);
+    // (Not a union's: the one member written is the one it holds.)
+    bool given = p->nodes.data[list].first != 0;
+    for (; index < layout->field_count && e->why == nullptr && !((layout->flags & kLayoutUnion) && given); ++index) default_member(e, layout, index, to);
 }
 
 // A member that is a lambda's closure, at `address`, a copy of the closure `init` names
@@ -5835,8 +5866,10 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     }
     TypeKind kind = canonical_type(s, field_type).kind;
     if (fd.init == 0 && kind != TypeKind::Record) return;
-    if (layout->flags & kLayoutUnion) {
-        if (fd.init != 0) fail(e, "a union's member with an initializer");
+    // (A union's members: only one with an initializer of its own is made, and as a number
+    // or a pointer.)
+    if ((layout->flags & kLayoutUnion) && (fd.init == 0 || kind == TypeKind::Record || kind == TypeKind::Array)) {
+        if (fd.init != 0) fail(e, "a union's member of this kind with an initializer");
         return;
     }
     Str address = offset_address(e, to, bits / 8);
@@ -9299,6 +9332,40 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
     }
     if (node == 0) return Str{};
     const Node& n = p->nodes.data[node];
+    {
+        // (A function, "&F" or "F", for an array of pointers to functions: its address.)
+        u32 fn_node = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp ? n.first : node;
+        const Node& fn_named = p->nodes.data[fn_node];
+        u32 fn = fn_named.kind == NodeKind::Name ? fn_named.ref : 0;
+        const Type pc = canonical_type(s, pointer);
+        if (fn != 0 && p->decls.data[fn].kind == DeclKind::Function && pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function &&
+            p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Namespace && !(p->decls.data[fn].flags & kDeclTemplated)) {
+            // (Only one of that name: which of several the type picks is not followed here.)
+            const u32* latest = p->names.find((u64{p->decls.data[fn].scope} << 32) | p->decls.data[fn].name);
+            QualType fn_type = decl_type(s, fn, 0);
+            bool one = true;
+            for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64 && one; x = p->decls.data[x].prev_named, ++steps) {
+                if (p->decls.data[x].scope != p->decls.data[fn].scope || x == fn) continue;
+                QualType other = p->decls.data[x].kind == DeclKind::Function ? decl_type(s, x, 0) : 0;
+                if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (other != 0 && fn_type != 0 && canonical(s, other) != canonical(s, fn_type))) one = false;
+            }
+            if (!one || fn_type == 0 || is_unresolved(s, fn_type)) return Str{};
+            u64 at = arena_pos(m->scratch);
+            if (!sema_mangle(s, fn, 0, m->scratch)) return Str{};
+            Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+            u32 index = note_used(m, name, fn, 0, true);
+            m->used.data[index].by_address = true;
+            u32 definition = definition_of(s, fn, 0);
+            const Decl& dd = p->decls.data[definition];
+            bool comdat = false;
+            if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && on_demand(s, definition, 0, &comdat)) {
+                bool added = false;
+                m->is_wanted.find_or_add(u64{definition}, 1, &added);
+                if (added) m->wanted.push(Entity{definition, 0});
+            }
+            return name;
+        }
+    }
     if (n.kind != NodeKind::Unary || static_cast<Tok>(n.op) != Tok::Amp || n.first == 0) return Str{};
     const Node& named = p->nodes.data[n.first];
     u32 target = named.kind == NodeKind::Name ? named.ref : 0;

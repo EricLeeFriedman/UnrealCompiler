@@ -13,13 +13,16 @@ Works on Windows and Linux. Run through ctest, or directly:
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 UCC_BUILD = None
+UCC_SERVER = None
 
 # The one tool every action runs. argv: mode, then mode-specific arguments.
 TOOL = r'''
@@ -111,9 +114,9 @@ class Build:
         return path
 
 
-def ucc_build(*args, cwd=None):
+def ucc_build(*args, cwd=None, env=None):
     return subprocess.run([str(UCC_BUILD)] + [str(a) for a in args], cwd=cwd, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, text=True, timeout=100)
+                          stderr=subprocess.PIPE, text=True, timeout=100, env=env)
 
 
 class EndToEnd(unittest.TestCase):
@@ -370,13 +373,60 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(failed.returncode, 6)
         self.assertFalse((self.root / "built.txt").exists())
 
+    def test_compile_server(self):
+        if UCC_SERVER is None:
+            self.skipTest("no --ucc-server given")
+        windows = sys.platform == "win32"
+        endpoint = (rf"\\.\pipe\ucc-build-test-{os.getpid()}-{uuid.uuid4().hex[:8]}" if windows
+                    else str(self.root / "ucc.sock"))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+        env["UCC_ENDPOINT"] = endpoint
+        work = self.root / "work dir"
+        work.mkdir()
+        b = Build(self.root)
+        b.env = {"UCC_E2E_VAR": 'from "UBT"'}
+        b.add(["write", self.root / "a.txt", "A"], status="a")
+        b.add(["env", self.root / "env.txt", "UCC_E2E_VAR"], cwd=work, status="env")
+        odd = ["two words", 'quo"te', "back\\slash\\", "caf\u00e9"]
+        b.add(["args", self.root / "args.txt"] + odd, status="args")
+        b.add(["join", self.root / "all.txt", self.root / "a.txt"], after=[0], status="join")
+        b.add(["fail", "3", self.root / "bad.obj"], status="bad")
+        link = b.add(["write", self.root / "link.txt", "L"], status="link")
+        b.actions[link]["Type"] = "Link"
+        try:
+            result = ucc_build("run", b.write(), "--server", UCC_SERVER, env=env)
+            out = result.stdout.replace("\r\n", "\n")
+            self.assertEqual(result.returncode, 1, out + result.stderr)
+            self.assertIn("5 succeeded, 1 failed, 0 skipped", out)
+            self.assertEqual((self.root / "all.txt").read_text(), "A")
+            self.assertTrue((self.root / "link.txt").exists())
+            value, cwd = (self.root / "env.txt").read_text().split("\n")
+            self.assertEqual(value, 'from "UBT"')
+            self.assertEqual(Path(cwd).resolve(), work.resolve())
+            self.assertEqual((self.root / "args.txt").read_text(encoding="utf-8").split("\n"), odd)
+            # Output still arrives with its action, a failure's included.
+            self.assertIn("] Test a\nwrote a.txt\n", out)
+            self.assertIn("to stdout\nerror: it failed\nucc-build: bad failed with exit code 3\n", out)
+            if windows:
+                # Every compile went through the server; the link did not.
+                self.assertIn("ucc-build: the compile server ran 5 actions\n", out)
+                stats = subprocess.run([str(UCC_SERVER), "--endpoint", endpoint, "--stats"], capture_output=True,
+                                       text=True, timeout=60)
+                self.assertIn("compiles=5", stats.stdout.split(), stats.stdout + stats.stderr)
+            else:
+                self.assertIn("the compile server ran 0 actions; 5 ran here because it could not take them", out)
+        finally:
+            subprocess.run([str(UCC_SERVER), "--endpoint", endpoint, "--stop"], capture_output=True, timeout=60)
+
 
 def main() -> int:
-    global UCC_BUILD
+    global UCC_BUILD, UCC_SERVER
     parser = argparse.ArgumentParser()
     parser.add_argument("--ucc-build", required=True)
+    parser.add_argument("--ucc-server")
     args, rest = parser.parse_known_args()
     UCC_BUILD = Path(args.ucc_build).resolve()
+    UCC_SERVER = Path(args.ucc_server).resolve() if args.ucc_server else None
     return 0 if unittest.main(argv=[sys.argv[0]] + rest, exit=False).result.wasSuccessful() else 1
 
 

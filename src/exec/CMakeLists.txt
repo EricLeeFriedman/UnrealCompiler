@@ -36,6 +36,7 @@ set_tests_properties(exec.unit PROPERTIES TIMEOUT 120)
 # Runs ucc-build on action files whose tools are small Python scripts.
 if(Python3_FOUND)
   add_test(NAME exec.end_to_end
-    COMMAND ${Python3_EXECUTABLE} ${UC_EXEC_TESTS}/end_to_end_test.py --ucc-build $<TARGET_FILE:ucc-build>)
+    COMMAND ${Python3_EXECUTABLE} ${UC_EXEC_TESTS}/end_to_end_test.py --ucc-build $<TARGET_FILE:ucc-build>
+      --ucc-server $<TARGET_FILE:ucc-server>)
   set_tests_properties(exec.end_to_end PROPERTIES TIMEOUT 120)
 endif()

@@ -60,8 +60,16 @@ UC_ASSERT_PLAIN_DATA(RunSummary);
 // action's command; tests substitute their own.
 using RunActionFn = SpawnResult (*)(void* context, Arena* arena, const Graph& graph, u32 action);
 
-// The default RunActionFn. `context` is a Spawner*.
-SpawnResult run_action_spawn(void* context, Arena* arena, const Graph& graph, u32 action);
+// What the default RunActionFn needs.
+struct ActionRunner {
+    Spawner spawner;
+    CompileServer* server;  // for Route::Server; null: start every action here
+};
+UC_ASSERT_PLAIN_DATA(ActionRunner);
+
+// The default RunActionFn. `context` is an ActionRunner*. An action with Route::Server goes to
+// the compile server, and is started here if the server cannot take it.
+SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 action);
 
 // Runs every action of a linked graph. `results` gets one entry per action, allocated in the
 // graph's arena. Returns true if every action succeeded. The heap is sealed while actions run.

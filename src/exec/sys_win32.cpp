@@ -13,6 +13,7 @@
 #include "exec/cmdline.h"
 #include "exec/sys.h"
 #include "server/os.h"
+#include "server/protocol.h"
 
 namespace uc::exec {
 
@@ -397,6 +398,160 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
     }
     if (accounting) CloseHandle(accounting);
     CloseHandle(process.hProcess);
+    return result;
+}
+
+// ---------------------------------------------------------------- the compile server
+
+// How long to wait when every server worker is busy: it is real work, as in the shim.
+static const u32 kServerBusyTimeoutMs = 10 * 60 * 1000;
+// How long a server that was just started gets to open its pipe.
+static const u32 kServerStartTimeoutMs = 10 * 1000;
+
+// One request on its way to the server. A thread of its own sends it and waits for the answer,
+// while the worker reads the compiler's output from the pipe.
+struct ServerCall {
+    ucc::ClientConn conn;
+    ucc::Bytes request;
+    HANDLE output_write;  // our end of the output pipe, duplicated by the server for the compiler
+    bool replied;
+    ucc::ResponseHeader header;  // plain-data-ok: a member, and ServerCall is created all-zero
+};
+
+static DWORD WINAPI server_call_thread(LPVOID context) {
+    ServerCall* call = static_cast<ServerCall*>(context);
+    ucc::ResponseHeader header;  // plain-data-ok: read only after os_client_read has filled all of it
+    if (ucc::os_client_write(&call->conn, call->request, false) &&
+        ucc::os_client_read(&call->conn, &header, sizeof(header)) && ucc::validate_response_header(header)) {
+        // Any text is the server's own message, for a request it could not carry out; the
+        // command is run again directly then, and says for itself what is wrong.
+        u8 sink[512];
+        u64 left = header.total_size - sizeof(header);
+        bool ok = true;
+        while (left != 0 && ok) {
+            u64 n = left < sizeof(sink) ? left : sizeof(sink);
+            ok = ucc::os_client_read(&call->conn, sink, n);
+            left -= n;
+        }
+        if (ok) {
+            call->header = header;
+            call->replied = true;
+        }
+    }
+    ucc::os_client_close(&call->conn);
+    CloseHandle(call->output_write);  // the server is done with it: the output can end
+    return 0;
+}
+
+static ucc::Connect connect_to_server(CompileServer* server, Arena* arena, ucc::ClientConn* conn) {
+    if (atomic_load(&server->unavailable)) return ucc::Connect::Failed;
+    ucc::Connect connected = ucc::os_connect(server->endpoint, kServerBusyTimeoutMs, conn);
+    if (connected == ucc::Connect::NoServer && server->server_exe.len != 0) {
+        if (atomic_exchange(&server->start_attempted, 1u) == 0)
+            ucc::os_start_server(arena, server->server_exe, server->endpoint);
+        u64 deadline = ucc::os_now_ns() + u64{kServerStartTimeoutMs} * 1000000;
+        do {
+            Sleep(5);
+            connected = ucc::os_connect(server->endpoint, kServerBusyTimeoutMs, conn);
+        } while (connected == ucc::Connect::NoServer && ucc::os_now_ns() < deadline);
+    }
+    if (connected != ucc::Connect::Ok) atomic_store(&server->unavailable, 1u);
+    return connected;
+}
+
+SpawnResult compile_server_run(CompileServer* server, Arena* arena, const SpawnDesc& desc, bool* ran) {
+    SpawnResult result = {};
+    result.exit_code = -1;
+    *ran = false;
+    u64 mark = arena_pos(arena);
+    char* kept = static_cast<char*>(arena_push(arena, 0, 1));  // where the output ends up
+
+    ucc::ClientConn conn = {};
+    if (connect_to_server(server, arena, &conn) != ucc::Connect::Ok) {
+        arena_reset_to(arena, mark);
+        return result;
+    }
+    HANDLE read_end = nullptr;
+    HANDLE write_end = nullptr;
+    if (!make_output_pipe(&read_end, &write_end)) {
+        ucc::os_client_close(&conn);
+        arena_reset_to(arena, mark);
+        return result;
+    }
+
+    // The server puts the program in quotes and appends the arguments as given, so they start
+    // with a space, as the tail of a command line does.
+    OsStr program = wide(arena, desc.command_path);
+    OsStr arguments = wide(arena, desc.arguments);
+    wchar_t* tail = push_array<wchar_t>(arena, u64{arguments.len} + 2);
+    tail[0] = L' ';
+    std::memcpy(tail + 1, arguments.ptr, (u64{arguments.len} + 1) * sizeof(wchar_t));
+    OsStr cwd = {};
+    if (desc.working_dir.len != 0) {
+        cwd = wide(arena, desc.working_dir);
+    } else {
+        DWORD capacity = GetCurrentDirectoryW(0, nullptr);
+        wchar_t* here = push_array<wchar_t>(arena, u64{capacity} + 1);
+        DWORD len = GetCurrentDirectoryW(capacity, here);
+        if (len >= capacity) len = 0;
+        here[len] = 0;
+        cwd = OsStr{here, len};
+    }
+    // This process's environment, which holds what UBT set for its tools.
+    ucc::Bytes env = {};
+    wchar_t* block = GetEnvironmentStringsW();
+    if (block) {
+        u64 chars = 0;
+        while (block[chars] || block[chars + 1]) ++chars;
+        chars += 2;
+        wchar_t* copy = push_array<wchar_t>(arena, chars);
+        std::memcpy(copy, block, chars * sizeof(wchar_t));
+        FreeEnvironmentStringsW(block);
+        env = {reinterpret_cast<const u8*>(copy), chars * sizeof(wchar_t)};
+    }
+
+    ucc::RequestFields fields = {};
+    fields.kind = ucc::RequestKind::Compile;
+    fields.char_size = ucc::kOsCharSize;
+    fields.compiler = program.bytes_with_nul();
+    fields.cwd = cwd.bytes_with_nul();
+    fields.args = {reinterpret_cast<const u8*>(tail), (u64{arguments.len} + 2) * sizeof(wchar_t)};
+    fields.env = env;
+    fields.stdout_handle = reinterpret_cast<u64>(write_end);
+    fields.stderr_handle = reinterpret_cast<u64>(write_end);
+    fields.client_pid = GetCurrentProcessId();
+    fields.priority_class = desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS;
+
+    ServerCall call = {};
+    call.conn = conn;
+    call.request = ucc::encode_request(arena, fields);
+    call.output_write = write_end;
+    u64 started = ucc::os_now_ns();
+    HANDLE thread = CreateThread(nullptr, 64 * 1024, server_call_thread, &call, 0, nullptr);
+    if (!thread) {
+        ucc::os_client_close(&call.conn);
+        CloseHandle(write_end);
+        CloseHandle(read_end);
+        arena_reset_to(arena, mark);
+        return result;
+    }
+    // The request stays where it is until the thread is done with it; the output follows it.
+    Str output = read_output(arena, read_end, thread);
+    CloseHandle(read_end);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    if (!call.replied || call.header.status != static_cast<u16>(ucc::Status::Ok)) {
+        arena_reset_to(arena, mark);
+        return result;
+    }
+    std::memmove(kept, output.data, output.len);
+    arena_reset_to(arena, mark + output.len);
+    result.started = true;
+    result.exit_code = call.header.exit_code;
+    result.wall_ns = ucc::os_now_ns() - started;
+    result.output = Str{kept, output.len};
+    atomic_add(&server->routed, 1u);
+    *ran = true;
     return result;
 }
 

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "base/arena.h"
+#include "server/os.h"
 
 namespace uc::exec {
 
@@ -100,5 +101,25 @@ UC_ASSERT_PLAIN_DATA(SpawnResult);
 // its own arena. Captured output is complete once the process itself has exited: a process it
 // left running that still holds the pipe does not keep the call waiting.
 SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc);
+
+// ---------------------------------------------------------------- the compile server
+
+// The compile server (docs/compile-server.md) as ucc-build uses it: actions with Route::Server
+// are sent to it instead of being started here. All-zero is "no server".
+struct CompileServer {
+    ucc::OsStr endpoint;    // the pipe; the same one the driver shim uses
+    ucc::OsStr server_exe;  // started when nothing listens on `endpoint`; empty: never start one
+    u32 start_attempted;    // atomic: only one worker starts it
+    u32 unavailable;        // atomic: it could not be reached, so stop trying
+    u32 routed;             // atomic: actions the server ran
+    u32 fallbacks;          // atomic: actions run here because the server could not take them
+};
+UC_ASSERT_PLAIN_DATA(CompileServer);
+
+// Runs the command in `desc` through the server and waits, capturing its output as
+// spawn_and_wait does. CPU time is not known (0). When the server cannot take it, `*ran` is
+// false and the result is empty: start the command directly instead. Windows only; elsewhere
+// `*ran` is always false.
+SpawnResult compile_server_run(CompileServer* server, Arena* arena, const SpawnDesc& desc, bool* ran);
 
 }  // namespace uc::exec

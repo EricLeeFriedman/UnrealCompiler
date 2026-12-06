@@ -162,6 +162,13 @@ static u64 timeval_ns(const timeval& t) {
     return static_cast<u64>(t.tv_sec) * 1000000000ull + static_cast<u64>(t.tv_usec) * 1000ull;
 }
 
+// The POSIX server takes a client's own stdout and stderr only, not a pipe of ours, so actions
+// are run directly here.
+SpawnResult compile_server_run(CompileServer*, Arena*, const SpawnDesc&, bool* ran) {
+    *ran = false;
+    return SpawnResult{};
+}
+
 SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc) {
     SpawnResult result = {};
     result.exit_code = -1;

@@ -1398,10 +1398,13 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
         if (i < info.capture_count && !c.object) continue;
         u32 until = i < info.capture_count ? c.offset : info.size;
         if (until > at) {
+            // (Each address made before the next, as they are written: the order of a call's
+            // arguments is not.)
+            Str a = offset_address(e, to, at);
+            Str b = offset_address(e, from, at);
             ensure_block(e);
             e->m->uses_memcpy = true;
-            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %u, i1 false)\n", S(offset_address(e, to, at)),
-                 S(offset_address(e, from, at)), until - at);
+            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %u, i1 false)\n", S(a), S(b), until - at);
         }
         if (i == info.capture_count) break;
         u64 bytes = 0;
@@ -1411,7 +1414,9 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
             fail(e, "a closure that holds a copy of an object whose size is not known");
             return;
         }
-        copy_object(e, offset_address(e, to, c.offset), offset_address(e, from, c.offset), c.type & ~kQualMask, false, 1);
+        Str a = offset_address(e, to, c.offset);
+        Str b = offset_address(e, from, c.offset);
+        copy_object(e, a, b, c.type & ~kQualMask, false, 1);
         at = c.offset + static_cast<u32>(bytes);
     }
 }
@@ -1448,7 +1453,9 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             return;
         }
         QualType base_type = layout_type(s, bl);
-        copy_object(e, offset_address(e, to, base.offset), offset_address(e, from, base.offset), base_type, assign, depth + 1);
+        Str a = offset_address(e, to, base.offset);
+        Str b = offset_address(e, from, base.offset);
+        copy_object(e, a, b, base_type, assign, depth + 1);
     }
     if (!assign) store_table(e, to, plain_layout(s, type));
     for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {

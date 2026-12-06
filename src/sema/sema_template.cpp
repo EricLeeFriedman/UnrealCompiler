@@ -1259,6 +1259,48 @@ int function_template_order(Sema* s, u32 a, u32 b, u32 argc) {
 // `written` ones, or something whose parameters are not told here.
 bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth);
 
+// Whether the type `t` names a parameter of the template being deduced that nothing has been
+// deduced for yet, or something whose parameters are not told here.
+bool names_undeduced(Deduction* d, QualType t, u32 depth);
+
+bool arg_names_undeduced(Deduction* d, TArg arg, u32 depth) {
+    Sema* s = d->s;
+    if (depth > 16) return true;
+    if (arg.kind == ArgKind::Pack) {
+        for (u32 i = 0; i < pack_count(arg); ++i) {
+            if (arg_names_undeduced(d, s->targs.data[pack_first(arg) + i], depth + 1)) return true;
+        }
+        return false;
+    }
+    if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template) return false;
+    if (arg.kind != ArgKind::Type) return true;
+    return is_unresolved(s, arg.type) && names_undeduced(d, arg.type, depth + 1);
+}
+
+bool names_undeduced(Deduction* d, QualType t, u32 depth) {
+    Sema* s = d->s;
+    if (t == 0 || depth > 16) return true;
+    const Type c = type_of(s, type_of(s, t).canonical);
+    switch (c.kind) {
+        case TypeKind::Param: {
+            int slot = slot_of(d, c.a);
+            return slot < 0 || d->slots[slot].kind != ArgKind::Type;
+        }
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
+            return names_undeduced(d, c.a, depth + 1);
+        case TypeKind::Record: {
+            if (c.d == 0) return false;
+            const Inst& in = s->insts.data[c.d];
+            for (u32 i = 0; i < in.arg_count; ++i) {
+                if (arg_names_undeduced(d, s->targs.data[in.first_arg + i], depth + 1)) return true;
+            }
+            return false;
+        }
+        case TypeKind::Builtin: case TypeKind::Enum: return false;
+        default: return true;
+    }
+}
+
 bool arg_names_beyond_written(Deduction* d, TArg arg, u32 written, u32 depth) {
     Sema* s = d->s;
     if (depth > 16) return true;
@@ -1437,6 +1479,23 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (A parameter the written arguments settle: "f<T>(x)" for "const TBox<T>&" takes
         // whatever converts to that.)
         if (written_count != 0 && !names_beyond_written(&d, param, written_count, 0)) continue;
+        // (Every parameter it names deduced already, from the arguments before it, as types:
+        // "operator*(T, const TVector<T, 3>&)" given a float and a TVector<double, 3>. The
+        // argument does not match what they make, by a rule that is followed: no call.)
+        if (written_count == 0 && !names_undeduced(&d, param, 0)) {
+            QualType wanted = canonical(s, param);
+            const Type wt = type_of(s, wanted);
+            if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);
+            const Type given = canonical_type(s, args[i].type);
+            // (Only between two specializations of one class template: a conversion to a
+            // class may take the argument once the type is known, but not to a template's
+            // specialization from that template's other one.)
+            const Type want = type_of(s, wanted);
+            if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
+                s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0) {
+                return 0;
+            }
+        }
         {
             // A reference to a less qualified type than the argument's, "TArray<T, A>&&" given a
             // const TArray: deduction fails, if it would succeed but for the qualifiers.

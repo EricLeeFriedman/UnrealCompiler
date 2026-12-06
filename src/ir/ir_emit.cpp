@@ -4189,6 +4189,11 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Val v = {};
     v.type = type;
     v.scalar = scalar_of(s, type);
+    if (str_eq(name, str_lit("__builtin_launder")) && argc == 1) {
+        Val pointer = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        return convert(e, pointer, type, false);
+    }
     if (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0) {
         // An atomic operation on what the first argument points to, always in the strictest
         // order (the one asked for may be weaker, which this satisfies).
@@ -5060,8 +5065,24 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
     }
     copy_bytes(e, to, Str{}, layout);
     u32 index = 0;
-    for (u32 item = p->nodes.data[list].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
-        if (index >= layout->field_count || p->nodes.data[item].kind == NodeKind::Designator) {
+    for (u32 written = p->nodes.data[list].first; written != 0 && e->why == nullptr; written = p->nodes.data[written].next, ++index) {
+        u32 item = written;
+        if (p->nodes.data[written].kind == NodeKind::Designator) {
+            // ".m = value": the members before m that the list leaves out have their own
+            // initializers; the value is m's. (They are written in the members' order.)
+            const Node& dn = p->nodes.data[written];
+            const PpToken& word = tok_at(s, dn.tok);
+            if (word.kind != Tok::Identifier || dn.last == 0 || (layout->flags & kLayoutUnion)) {
+                fail(e, "a list of initializers of this form");
+                return;
+            }
+            while (index < layout->field_count && e->why == nullptr && p->decls.data[s->field_decls.data[layout->first_field + index]].name != word.ident) {
+                default_member(e, layout, index, to);
+                ++index;
+            }
+            item = dn.last;
+        }
+        if (index >= layout->field_count) {
             fail(e, "a list of initializers of this form");
             return;
         }

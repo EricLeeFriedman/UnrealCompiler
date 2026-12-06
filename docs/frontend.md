@@ -2000,6 +2000,15 @@ whose bases include only specializations of TArray whose arguments certainly dif
 ("TArray<Comp*, A>&" given a TInlineComponentArray<Scene*>): that template does not take the
 call, which leaves the one that does to be chosen.
 
+A function template whose parameter names only template parameters already deduced, as types,
+from the arguments before it, and is a specialization of the class template the argument is
+another specialization of ("operator*(T, const TVector<T, 3>&)" given a float and a
+TVector<double, 3>), does not take the call.
+
+Designated initializers, "{.a = x, .c = y}": the members are filled in order, each that the
+list leaves out by its own initializer. A local declared "auto& __restrict x" is deduced as
+"auto& x" is; "__builtin_launder(p)" is p.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2168,14 +2177,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 186 |
-| Functions generated in them, all computing what clang's do | 1970 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1846 |
+| Cases | 189 |
+| Functions generated in them, all computing what clang's do | 1989 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1865 |
 
-On the 72 quick-benchmark compiles, 240,478 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 241,049 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 240,128 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 240,707 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

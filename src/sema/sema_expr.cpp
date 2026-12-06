@@ -755,7 +755,12 @@ bool simple_declarator(Sema* s, u32 decl, Tok* op) {
     u32 name = s->p->decls.data[decl].tok;
     *op = Tok::None;
     if (sx->decl_first == name) return sx->decl_end == name + 1;
-    if (sx->decl_first + 1 == name && sx->decl_end == name + 1) {
+    if (sx->decl_first < name && sx->decl_end == name + 1) {
+        // ("auto& __restrict x": the words between that change nothing of the type.)
+        for (u32 tok = sx->decl_first + 1; tok < name; ++tok) {
+            Kw k = kw_at(s, tok);
+            if (k != Kw::restrict_ && k != Kw::unaligned) return false;
+        }
         Tok k = tok_at(s, sx->decl_first).kind;
         if (k == Tok::Amp || k == Tok::AmpAmp || k == Tok::Star) {
             *op = k;
@@ -2162,6 +2167,12 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         Expr operand = type_expr(t, first_arg, depth + 1);
         if (operand.type == 0 || operand.category != kLvalue || s->p->nodes.data[first_arg].next != 0) return unknown();
         return prvalue(type_pointer(s, operand.type));
+    }
+    if (str_eq(text, str_lit("__builtin_launder"))) {
+        // std::launder: the pointer it is given.
+        Expr operand = type_expr(t, first_arg, depth + 1);
+        if (operand.type == 0 || s->p->nodes.data[first_arg].next != 0 || canonical_type(s, operand.type).kind != TypeKind::Pointer) return unknown();
+        return prvalue(canonical(s, operand.type) & ~kQualMask);
     }
     if (text.len < 10 || std::memcmp(text.data, "__atomic_", 9) != 0) return unknown();
     Str rest = Str{text.data + 9, text.len - 9};

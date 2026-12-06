@@ -436,6 +436,8 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 if (d <= 0 || !adds) return conv_of(Rank::None);
                 Conv c = conv_of(Rank::Conversion);
                 c.depth = static_cast<u8>(min_of(d, 255));
+                // (To a base that is more qualified as well: worse than to the base as it is.)
+                c.qualifies = fq != tq;
                 return c;
             }
             if (fpt.kind == TypeKind::Pointer && tpt.kind == TypeKind::Pointer) {

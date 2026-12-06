@@ -1491,6 +1491,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // class may take the argument once the type is known, but not to a template's
             // specialization from that template's other one.)
             const Type want = type_of(s, wanted);
+            // (Or the parameter is the template's parameter itself, "const T", deduced as another
+            // type from an argument before: "Clamp(int, int, EnumValue)".)
+            if (want.kind == TypeKind::Param && args[i].type != 0 && !args[i].is_null) return 0;
             if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
                 s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0) {
                 return 0;

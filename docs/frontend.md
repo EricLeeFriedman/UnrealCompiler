@@ -2054,6 +2054,20 @@ whose parameter "T" was deduced from an argument before as another type than thi
 declared before ("extern TDelegate<...> D;" then "decltype(D) D;"), is the type of the
 variable's first declaration.
 
+A class with a member that is a lambda's closure ("TRDGLambdaPass<P, decltype(Lambda)>") is
+laid out once the generator has laid out the closure: semantic analysis cannot know the
+closure's size (Why::Closure), and the generator gives it each closure's size as it lays one
+out (Sema::closure_sizes), laying out the lambdas of the function it generates first where a
+local variable's class needs one. A closure passed to another function is as large as it was
+found to be there. Such a member is made from a closure by braces or a member initializer:
+its bytes, or, for one that holds copies of objects, each copied (or moved, from one about to
+end) by its constructor, and ended with the class's object. The lambda written in the
+initializer itself is the member's, and not ended as a temporary.
+
+"&T::operator()" of a lambda's closure is a pointer to its call operator, a member function
+that is const unless the lambda is mutable: the traits RDG uses to read what a pass's lambda
+takes ("TLambdaTraits<decltype(&T::operator())>") match it.
+
 A lambda that captures the enclosing function's parameter pack ("[&Args...]", "[vs...]")
 captures each element as a variable of its own (Capture::element). In the lambda's function the
 pack's slots are as the enclosing function's are, each holding the address of the element or
@@ -2237,14 +2251,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 205 |
-| Functions generated in them, all computing what clang's do | 2086 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1936 |
+| Cases | 208 |
+| Functions generated in them, all computing what clang's do | 2113 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1950 |
 
-On the 72 quick-benchmark compiles, 247,366 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 248,378 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 247,076 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 248,120 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

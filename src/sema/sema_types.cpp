@@ -361,6 +361,17 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
             *align = layout->align;
             return true;
         }
+        case TypeKind::Closure: {
+            // As the generator lays it out, once it has.
+            const u64* known = s->closure_sizes.find((u64{ty.d} << 32) | ty.a);
+            if (known == nullptr) {
+                *why = Why::Closure;
+                return false;
+            }
+            *size = *known & 0xFFFFFFFFu;
+            *align = static_cast<u32>((*known & ~kClosureHasObjects) >> 32);
+            return true;
+        }
         case TypeKind::Enum: {
             u32 decl = ty.a;
             u32 inst = ty.d;
@@ -474,6 +485,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->range_vars.init(&s->arena, 1 << 8);
     s->inst_exprs.init(&s->arena, 1 << 10);
     s->closure_results.init(&s->arena, 1 << 8);
+    s->closure_sizes.init(&s->arena, 1 << 6);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->outside_defs.init(&s->arena, 1 << 8);
@@ -516,6 +528,7 @@ const char* why_name(Why why) {
         case Why::Trait: return "trait";
         case Why::Call: return "call";
         case Why::Constraint: return "constraint";
+        case Why::Closure: return "closure";
         default: return "?";
     }
 }

@@ -1586,6 +1586,11 @@ object's class), and a virtual one is called directly.
 A plain class assigned from an object of a class derived from it copies that object's part of
 the class ("Location = Item.Location", a Chaos::TVector into its base FVector).
 
+A decltype anywhere in a trailing return type is typed as one right after the arrow is
+("-> TFuture<decltype(Forward<C>(Callable)())>", AsyncPool). A lambda that returns
+"const auto&", "auto&", "auto&&" or "auto*" returns what its body does, as a variable declared
+so would be.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2302,14 +2307,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 219 |
-| Functions generated in them, all computing what clang's do | 2202 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2032 |
+| Cases | 221 |
+| Functions generated in them, all computing what clang's do | 2213 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2037 |
 
-On the 72 quick-benchmark compiles, 249,371 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 249,470 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 249,194 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 249,295 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

@@ -1131,6 +1131,8 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
     if (!ok) {
         info->why = reason == Why::None ? Why::Syntax : reason;
         *why = info->why;
+        // (A closure the generator has not laid out yet: asked again, it may be known.)
+        if (reason == Why::Closure) info->state = static_cast<u16>(info->state & ~kInfoLayoutDone);
         return nullptr;
     }
     info->layout = s->layouts.push(layout) + 1;

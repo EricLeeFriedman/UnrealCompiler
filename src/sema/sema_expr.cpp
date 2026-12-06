@@ -2917,6 +2917,27 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         const Node operand = p->nodes.data[n.first];
         u32 decl = 0;
         u32 inst = 0;
+        if (operand.kind == NodeKind::Name && operand.ref == 0 && operand.extra != 0 && operand.tok >= operand.extra + 2 && tok_is(s, operand.tok - 1, Tok::ColonColon) &&
+            operator_name_at(s, operand.tok) == kNameOperatorCall) {
+            // "&T::operator()" of a lambda's closure ("decltype(&T::operator())" in traits of
+            // what a lambda takes): a pointer to its call operator, const unless it is mutable.
+            QualType qualifier = 0;
+            bool is_namespace = false;
+            Why why = Why::None;
+            if (read_qualifier(s, operand.extra, operand.tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
+                !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Closure) {
+                const Type qc = canonical_type(s, qualifier);
+                Expr none[kMaxCallArgs] = {};
+                QualType function = body_closure_function(t, qualifier, none, p->nodes.data[qc.a].op);
+                const Type ft = canonical_type(s, function);
+                if (function == 0 || ft.kind != TypeKind::Function) return unknown();
+                const QualType* params = &s->type_lists.data[ft.b];
+                QualType copied[kMaxCallArgs] = {};
+                for (u32 i = 0; i < ft.c && i < kMaxCallArgs; ++i) copied[i] = params[i];
+                QualType member = type_function(s, ft.a, copied, ft.c, static_cast<u16>(ft.flags | (lambda_is_mutable(s, qc.a) ? 0 : kTypeConst)));
+                return prvalue(type_member_pointer(s, member, canonical(s, qualifier) & ~kQualMask));
+            }
+        }
         if (operand.kind == NodeKind::Name && operand.extra != 0 && operand.extra != operand.tok && resolve_name(t, operand, &decl, &inst)) {
             const Decl& d = p->decls.data[decl];
             const DeclSyntax* sx = syntax_or_null(s, decl);
@@ -3823,9 +3844,11 @@ struct Annotation {
 // cast to the operand's own type ("(T&&)x"). The typer is judging, and its `invalid` is clear.
 // Whether the class `oc` certainly has no member named by the identifier at `tok`.
 bool no_such_member(Sema* s, const Type& oc, u32 tok) {
-    if (oc.kind != TypeKind::Record) return false;
     const PpToken& name = tok_at(s, tok);
     if (name.kind != Tok::Identifier || name.reserved != 0) return false;
+    // (A lambda's closure has no member a name names: its only one is its operator().)
+    if (oc.kind == TypeKind::Closure) return true;
+    if (oc.kind != TypeKind::Record) return false;
     u32 found = 0;
     u32 inst = 0;
     Why why = Why::None;

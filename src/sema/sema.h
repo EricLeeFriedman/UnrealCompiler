@@ -71,6 +71,9 @@ enum : u16 {
 };
 
 // Why a type, a value or a layout is not known.
+// In Sema::closure_sizes: the closure holds a copy of an object with a constructor or a destructor.
+inline constexpr u64 kClosureHasObjects = u64{1} << 63;
+
 enum class Why : u16 {
     None,
     Template,         // names a template in a way this stage does not follow
@@ -90,6 +93,8 @@ enum class Why : u16 {
     Trait,            // a type trait this stage does not compute
     Call,             // a constant expression that calls a function
     Constraint,       // a requires-clause
+    Closure,          // a lambda's closure whose captures are not known yet: the generator works them
+                      // out (Sema::closure_sizes), and what needed them may be asked again
     Count,
 };
 
@@ -366,6 +371,8 @@ struct Sema {
                                   //   was resolved to: instance << 32 | declaration
     HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
+    HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
+                                        //   as the generator lays the closure out (| kClosureHasObjects)
     HashMap<u64, QualType> closure_results;  // a Lambda node | instance << 32 to what calling it returns;
                                              //   0 while that is worked out or if it is not known
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body

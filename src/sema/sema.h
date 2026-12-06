@@ -130,6 +130,8 @@ enum class ArgKind : u8 {
 enum : u8 {
     kArgFunction = 2,  // TArg::reserved of a Value: the address of a function, `value` its declaration
                        // | the instance it is in << 32, and `type` a pointer to its type
+    kArgMember = 3,    // ... a pointer to a data member, "&C::m": `value` the member's offset in a C, and
+                       // `type` the pointer's type
 };
 struct TArg {
     ArgKind kind;

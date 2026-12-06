@@ -351,7 +351,11 @@ Scalar scalar_of(Sema* s, QualType type) {
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
-            if (canonical_type(s, c.a).kind != TypeKind::Function || !sema_size_align(s, type, &size, &align, &why) || size != 8) return none;
+            if (!sema_size_align(s, type, &size, &align, &why)) return none;
+            // (A pointer to a data member of a class with no virtual base is the member's offset,
+            // a 32-bit number; null is -1.)
+            if (canonical_type(s, c.a).kind != TypeKind::Function) return size == 4 ? Scalar{kInt, 32, true} : none;
+            if (size != 8) return none;
             return Scalar{kPointer, 64, false};
         }
         case TypeKind::Vector: {
@@ -1104,6 +1108,24 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
     made.type = to;
     made.scalar = scalar_of(s, to);
     if (made.scalar.kind == kVoid) return made;
+    if (e->why == nullptr && v.type != 0 && canonical_type(s, to).kind == TypeKind::MemberPointer && made.scalar.kind == kInt) {
+        const Type from = canonical_type(s, v.type);
+        if (from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr) {
+            // A null pointer to a data member is -1: 0 is the offset of a first member.
+            made.text = str_lit("-1");
+            return made;
+        }
+        if (from.kind == TypeKind::MemberPointer) {
+            // (One of a base as one of a derived class: the offset grows by where the base is.)
+            u64 offset = 0;
+            bool down = false;
+            QualType from_class = canonical(s, from.b) & ~kQualMask;
+            QualType to_class = canonical(s, canonical_type(s, to).b) & ~kQualMask;
+            if (from_class != to_class && (!class_offset(s, to_class, from_class, &offset, &down) || down || offset != 0)) {
+                return fail(e, "a pointer to a data member of a base at another place");
+            }
+        }
+    }
     if (e->why == nullptr && v.type != 0 && canonical_type(s, v.type).kind == TypeKind::Pointer && canonical_type(s, to).kind == TypeKind::Pointer) {
         // A pointer to an object as a pointer to its base points at the base's part of it
         // (and back, for a cast that says so); a null pointer stays null.
@@ -2698,7 +2720,39 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     const Parser* p = s->p;
     Module* m = e->m;
     const Type mc = canonical_type(s, type);
-    if (canonical_type(s, mc.a).kind != TypeKind::Function) return fail(e, "a pointer to a member that is not a function");
+    if (canonical_type(s, mc.a).kind != TypeKind::Function) {
+        // "&C::m" of a data member: its offset in a C, as a 32-bit number.
+        if (scalar_of(s, type).kind != kInt) return fail(e, "a pointer to a data member of a class with a virtual base");
+        u32 field_node = p->nodes.data[node].first;
+        while (field_node != 0 && p->nodes.data[field_node].kind == NodeKind::Paren) field_node = p->nodes.data[field_node].first;
+        u32 field = 0;
+        u32 field_inst = 0;
+        if (field_node == 0 || p->nodes.data[field_node].kind != NodeKind::Name || !body_name(&e->typer, field_node, &field, &field_inst) ||
+            p->decls.data[field].kind != DeclKind::Field) {
+            return fail(e, "a pointer to a data member that is not named");
+        }
+        // The member's place in its own class, and that class's in the one the pointer names.
+        Why why = Why::None;
+        QualType owner = type_record(s, tag_key(s, p->scopes.data[p->decls.data[field].scope].owner), class_instance(s, field_inst));
+        const RecordLayout* layout = sema_type_layout(s, owner, &why);
+        if (layout == nullptr) return fail(e, "a pointer to a data member of a class not laid out");
+        i64 field_offset = -1;
+        for (u32 i = 0; i < layout->field_count; ++i) {
+            if (s->field_decls.data[layout->first_field + i] == field) field_offset = static_cast<i64>(s->field_offsets.data[layout->first_field + i] / 8);
+        }
+        u64 base_offset = 0;
+        bool down = false;
+        if (field_offset < 0 || !class_offset(s, canonical(s, mc.b) & ~kQualMask, canonical(s, owner) & ~kQualMask, &base_offset, &down) || down) {
+            return fail(e, "a pointer to a data member whose place is not known");
+        }
+        char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
+        int len = std::snprintf(text, 24, "%lld", static_cast<long long>(field_offset + static_cast<i64>(base_offset)));
+        Val made = {};
+        made.text = Str{text, static_cast<u64>(len)};
+        made.type = type;
+        made.scalar = Scalar{kInt, 32, true};
+        return made;
+    }
     if (scalar_of(s, type).kind != kPointer) return fail(e, "a pointer to a member function of a class with more than one base");
     u32 named = p->nodes.data[node].first;
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
@@ -2792,6 +2846,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction) {
             const Type pointer = canonical_type(s, given.type);
             return function_address(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), canonical(s, pointer.a) & ~kQualMask);
+        }
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgMember) {
+            // A pointer to a data member: the member's offset.
+            char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
+            int len = std::snprintf(text, 24, "%lld", static_cast<long long>(given.value));
+            Val offset = {};
+            offset.text = Str{text, static_cast<u64>(len)};
+            offset.type = given.type;
+            offset.scalar = Scalar{kInt, 32, true};
+            return offset;
         }
     }
     if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::TemplateValueParam) return constant_expr(e, node, typed.type);
@@ -3431,9 +3495,54 @@ Val binary_expr(Emit* e, u32 node) {
     }
     Tok op = tok_at(s, n.tok).kind;
     if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical(e, n, op == Tok::AmpAmp, typed.type);
+    if ((op == Tok::ArrowStar || op == Tok::PeriodStar) && typed.type != 0) {
+        // "o.*m" and "p->*m" of a pointer to a data member: the member at the offset it holds,
+        // in the part of the object that is of the class it names.
+        Expr held = body_expr(&e->typer, n.last);
+        const Type mc = held.type != 0 ? canonical_type(s, held.type) : Type{};
+        if (mc.kind != TypeKind::MemberPointer || canonical_type(s, mc.a).kind == TypeKind::Function || scalar_of(s, held.type).kind != kInt) {
+            return fail(e, "a pointer to a member of this kind");
+        }
+        Val object = op == Tok::ArrowStar ? rvalue(e, n.first) : expr(e, n.first);
+        if (e->why != nullptr) return Val{};
+        QualType object_class = object.type;
+        if (op == Tok::ArrowStar) {
+            if (canonical_type(s, object.type).kind != TypeKind::Pointer) return fail(e, "->* on something that is not a pointer");
+            object_class = canonical_type(s, object.type).a;
+        } else if (!object.is_lvalue) {
+            return fail(e, ".* on a temporary");
+        }
+        u64 base_offset = 0;
+        bool down = false;
+        if (!class_offset(s, canonical(s, object_class) & ~kQualMask, canonical(s, mc.b) & ~kQualMask, &base_offset, &down) || down) {
+            return fail(e, "a pointer to a member of a base whose place is not known");
+        }
+        Str base = offset_address(e, object.text, base_offset);
+        Val offset = rvalue(e, n.last);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Str wide = temp_name(e);
+        Str place = temp_name(e);
+        putf(e->out, "  %.*s = sext i32 %.*s to i64\n", S(wide), S(offset.text));
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(place), S(base), S(wide));
+        Val member = {};
+        member.text = place;
+        member.type = typed.type;
+        member.scalar = scalar_of(s, typed.type);
+        member.is_lvalue = true;
+        return member;
+    }
     Val a = rvalue(e, n.first);
     Val b = rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
+    if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && a.type != 0 && b.type != 0) {
+        // A pointer to a data member compared with null: with -1.
+        bool a_member = canonical_type(s, a.type).kind == TypeKind::MemberPointer && a.scalar.kind == kInt;
+        bool b_member = canonical_type(s, b.type).kind == TypeKind::MemberPointer && b.scalar.kind == kInt;
+        if (a_member && !b_member) b = convert(e, b, a.type & ~kQualMask, false);
+        if (b_member && !a_member) a = convert(e, a, b.type & ~kQualMask, false);
+        if (e->why != nullptr) return Val{};
+    }
     switch (op) {
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
             return comparison(e, op, a, b, typed.type);
@@ -5300,9 +5409,7 @@ Val new_expr(Emit* e, u32 node) {
             return fail(e, "new with these placement arguments");
         }
     } else {
-        if (align > 16 && (bound != 0 || own_allocation(s, made, bound != 0 ? kNameOperatorNewArray : kNameOperatorNew))) {
-            return fail(e, "new of a type aligned more than the allocator aligns");
-        }
+        if (align > 16 && bound != 0) return fail(e, "new of an array of a type aligned more than the allocator aligns");
         u32 allocator = 0;
         u32 allocator_inst = 0;
         if (own_allocation(s, made, bound != 0 ? kNameOperatorNewArray : kNameOperatorNew)) {
@@ -5310,9 +5417,38 @@ Val new_expr(Emit* e, u32 node) {
             if (bound != 0 || !body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
                 return fail(e, "new of a class with its own operator new");
             }
+            Val alignment = {};
+            if (align > 16) {
+                // A type aligned more than the allocator aligns: the class's form told the alignment,
+                // "operator new(size_t, std::align_val_t)", where it declares one.
+                const Decl& ad = p->decls.data[allocator];
+                const u32* latest = p->names.find((u64{ad.scope} << 32) | ad.name);
+                u32 aligned = 0;
+                for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 32 && aligned == 0; x = p->decls.data[x].prev_named, ++steps) {
+                    if (p->decls.data[x].scope != ad.scope || p->decls.data[x].kind != DeclKind::Function) continue;
+                    QualType xt = decl_type(s, x, allocator_inst);
+                    const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
+                    if (xf.kind == TypeKind::Function && xf.c == 2 && canonical_type(s, s->type_lists.data[xf.b + 1]).kind == TypeKind::Enum) {
+                        aligned = x;
+                        alignment.type = s->type_lists.data[xf.b + 1];
+                    }
+                }
+                if (aligned != 0) {
+                    allocator = aligned;
+                    char* align_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+                    int align_len = std::snprintf(align_text, 16, "%u", align);
+                    alignment.text = Str{align_text, static_cast<u64>(align_len)};
+                    alignment.scalar = scalar_of(s, alignment.type);
+                }
+            }
             char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
             int len = std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(size));
             e->leading = Str{text, static_cast<u64>(len)};
+            if (alignment.text.len != 0) {
+                e->call_given = &alignment;
+                e->call_given_count = 1;
+                e->call_type = canonical_type(s, decl_type(s, allocator, allocator_inst)).a;
+            }
             Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, nullptr, 0, false);
             if (e->why != nullptr) return Val{};
             if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
@@ -5336,16 +5472,18 @@ Val new_expr(Emit* e, u32 node) {
                 putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
             }
             return v;
-        }
-        ensure_block(e);
-        v.text = temp_name(e);
-        if (align > 16) {
-            // "operator new(size_t, std::align_val_t)": a type aligned more than the allocator aligns.
-            putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %llu, i64 %u)\n", S(v.text), static_cast<unsigned long long>(size), align);
-            e->m->uses_new_aligned = true;
         } else {
-            putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %llu)\n", S(v.text), static_cast<unsigned long long>(size));
-            e->m->uses_new = true;
+            // The global operator new. (Not after a class's own: its memory is the object's.)
+            ensure_block(e);
+            v.text = temp_name(e);
+            if (align > 16) {
+                // "operator new(size_t, std::align_val_t)": a type aligned more than the allocator aligns.
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %llu, i64 %u)\n", S(v.text), static_cast<unsigned long long>(size), align);
+                e->m->uses_new_aligned = true;
+            } else {
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %llu)\n", S(v.text), static_cast<unsigned long long>(size));
+                e->m->uses_new = true;
+            }
         }
     }
     if (is_class) {
@@ -7771,10 +7909,34 @@ void range_for_statement(Emit* e, u32 node) {
                 fail(e, "a range-based for's variable of a class, from this");
                 return;
             }
-            Str from = reference_to(e, element, held);
-            if (e->why != nullptr) return;
-            copy_object(e, slot, from, held & ~kQualMask, false, 0);
-            push_clean(e, slot, held & ~kQualMask);
+            u64 base_offset = 0;
+            bool down = false;
+            QualType from_class = canonical(s, element.type) & ~kQualMask;
+            QualType to_class = canonical(s, held) & ~kQualMask;
+            if (from_class != to_class && !(canonical_type(s, from_class).kind == TypeKind::Record && class_offset(s, from_class, to_class, &base_offset, &down) && !down)) {
+                // An element of another kind: the variable made from it by the constructor
+                // chosen for it, "for (FMemberUnpacked m : Word.Members)".
+                Expr given = {};
+                given.type = rf.element.type;
+                given.category = kLvalue;
+                OverloadResult r = resolve_constructor(s, to_class, &given, 1, true, false);
+                if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != 0) {
+                    fail(e, "a range-based for's variable of a class made from another");
+                    return;
+                }
+                e->call_given = &element;
+                e->call_given_count = 1;
+                Val made = emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, slot);
+                (void)made;
+                if (e->why != nullptr) return;
+                flush_temps(e);
+                push_clean(e, slot, to_class);
+            } else {
+                Str from = reference_to(e, element, held);
+                if (e->why != nullptr) return;
+                copy_object(e, slot, from, held & ~kQualMask, false, 0);
+                push_clean(e, slot, held & ~kQualMask);
+            }
         } else {
             // (An object where the variable is a number or a pointer: what its conversion
             // function gives, "for (UObject* o : ArrayOfObjectPtrs)".)

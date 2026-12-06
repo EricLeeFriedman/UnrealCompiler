@@ -1694,6 +1694,20 @@ where it was named, which gave UHT's ClassParams the address of a temporary for
 StaticCppClassTypeInfo.) __is_abstract is answered through the bases' pure functions: a table
 of the class with a slot left pure.
 
+A pointer to a data member of a class with no virtual base is the member's offset, a 32-bit
+number (null is -1, as Microsoft's ABI has it): "&C::m" is that number, "o.*m" and "p->*m"
+the member at it in the part of the object of the class it names, "m == nullptr" compares
+with -1. As a template argument it is written "$0" and the offset, as clang writes it
+("TObjectPtrLinkedListIteratorBase<UStruct, &UStruct::SuperStruct, true>"); a function's
+address is taken for a parameter that is a pointer to a function, not only for "auto".
+
+"new T" of a class with its own operator new uses the memory that one returns (it called the
+global operator new as well, and made the object there); for a type aligned more than 16, the
+class's form told the alignment where it declares one. A range-based for's variable of a class
+made from elements of another is made from each by the constructor chosen for it
+("for (FMemberUnpacked Member : Word.Members)"). A member function of a class declared in a
+function template's body is typed in that function's instance, where its class is laid out.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2410,14 +2424,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 250 |
-| Functions generated in them, all computing what clang's do | 2381 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2161 |
+| Cases | 255 |
+| Functions generated in them, all computing what clang's do | 2406 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2186 |
 
-On the 72 quick-benchmark compiles, 252,394 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 253,062 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 252,290 are generated: 99.96%. Three of the 72 compiles
+each compile that uses them). 252,959 are generated: 99.96%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

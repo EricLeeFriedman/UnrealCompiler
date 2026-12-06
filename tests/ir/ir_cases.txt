@@ -4770,6 +4770,76 @@ int run() {
   return Statics::P.count + (Statics::P.info == get() ? 10 : 0) + Statics::P.info->n * 100 + (Statics::P.meta[1].k[0] == 'I' ? 1000 : 0) + TheChannel.on * 10000;
 }
 
+==== range_for_variables_made_by_a_converting_constructor
+struct Packed { unsigned short Type : 5; unsigned short Off : 11; };
+struct Unpacked { int Type; int Off; Unpacked(Packed p) : Type(p.Type), Off(p.Off) {} };
+struct Word { Packed Members[4]; };
+int run() {
+  Word w{};
+  for (int i = 0; i < 4; ++i) { w.Members[i].Type = i + 1; w.Members[i].Off = 10 * i; }
+  int sum = 0;
+  for (Unpacked m : w.Members) sum += m.Type * 100 + m.Off;
+  return sum;
+}
+
+==== new_of_a_class_with_its_own_operator_new
+namespace std { enum class align_val_t : unsigned long long {}; }
+void* operator new(unsigned long long, std::align_val_t);
+void operator delete(void*, unsigned long long, std::align_val_t) noexcept;
+int calls = 0;
+alignas(64) char pool[256];
+template <typename T> struct Linear {
+  static void* operator new(unsigned long long size) { calls += 1; return pool; }
+  static void* operator new(unsigned long long size, std::align_val_t a) { calls += 10; return pool + 64; }
+  static void operator delete(void*) {}
+};
+struct alignas(64) Data : Linear<Data> { int v; Data(int x) : v(x) {} };
+struct Small : Linear<Small> { int w; Small(int x) : w(x) {} };
+int run() {
+  Data* d = new Data(5);
+  Small* s = new Small(7);
+  int r = d->v + s->w * 10 + calls * 100 + ((char*)d == pool + 64 ? 10000 : 0) + ((char*)s == pool ? 100000 : 0);
+  return r;
+}
+
+==== pointers_to_data_members
+struct M { int a; int off; int c; };
+template <typename T, typename P> auto get(T& t, P p) -> decltype(t.*p) { return t.*p; }
+int f(M& m, int M::*p) { return m.*p; }
+int g(M* m, int M::*p) { return m->*p; }
+int run() { M m{1, 2, 3}; int M::*p = &M::off; int M::*q = nullptr; return f(m, p) + g(&m, &M::c) * 10 + get(m, &M::a) * 100 + (q == nullptr ? 1000 : 0) + (int)sizeof(p) * 10000; }
+
+==== pointers_to_data_members_as_template_arguments
+struct Node { int v; Node* next; };
+template <typename T, T* T::*Next> struct ListIt {
+  ListIt() = default;
+  ListIt(T* s) : cur(s) {}
+  ListIt& operator++() { cur = cur->*Next; return *this; }
+  T* operator*() const { return cur; }
+  bool operator==(const ListIt& o) const { return cur == o.cur; }
+  ListIt begin() { return *this; }
+  ListIt end() { return ListIt{}; }
+  T* cur = nullptr;
+};
+int run_list() {
+  Node c{3, nullptr}, b{2, &c}, a{1, &b};
+  int sum = 0;
+  for (Node* n : ListIt<Node, &Node::next>(&a)) sum = sum * 10 + n->v;
+  return sum;
+}
+template <typename T> struct Ptr { T* p; };
+struct PNode { int v; Ptr<PNode> next; };
+template <typename E, Ptr<E> E::*Next> struct Walk { static int sum(E* e) { int t = 0; for (; e; e = (e->*Next).p) t += e->v; return t; } };
+int run() { PNode c{30, {nullptr}}, b{20, {&c}}, a{10, {&b}}; return run_list() + Walk<PNode, &PNode::next>::sum(&a) * 1000; }
+
+==== members_of_classes_declared_in_function_templates
+template <typename T> int f(T x) {
+  struct Local { T a; int b; int sum() const { return (int)a + b; } };
+  Local l{x, 2};
+  return l.sum();
+}
+int run() { return f(5) + f<long long>(7) * 10; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

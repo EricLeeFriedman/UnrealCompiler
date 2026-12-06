@@ -4028,6 +4028,9 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
         t->cls = 0;
         return;
     }
+    // (A class declared in a function template's body: its instance is the function's.)
+    bool local_class = cls_inst == 0 && inst != 0 && (p->decls.data[t->cls].flags & kDeclLocal) && !(s->insts.data[inst].flags & (kInstDependent | kInstRaw));
+    if (local_class) cls_inst = inst;
     t->cls_inst = cls_inst;
     QualType type = decl_type(s, function, inst);
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};

@@ -186,6 +186,7 @@ struct Module {
     Array<Str> static_names;       //   each with the name it has in the module ("@" and all)
     Array<Str> static_definitions; //   and its definition's text
     Array<Str> static_guards;      //   and, for one made the first time through, its guard's name; else empty
+    Array<u32> static_bits;        //   and for a thread_local one, its bit in that guard; else 0
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
@@ -195,6 +196,7 @@ struct Module {
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_atexit;
+    bool uses_tlregdtor;           // __tlregdtor, which ends a thread's thread_local objects with it
 };
 
 struct Emit {
@@ -261,6 +263,8 @@ struct Emit {
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
     const ClosureCall* closure;  // set for one call: it is of a closure, not of a declared function
     u32 guards;                  // how many static locals of the function are made the first time through
+    Str thread_guard;            // the thread_local word whose bits say which thread_local locals of
+    u32 thread_bits;             //   the function this thread has made, and how many bits are taken
     u32 pack_param;              // the function's parameter pack, if it has one: its declaration,
     u32 pack_first_slot;         //   the number its first element's slot goes by ("%v<n>": past every declaration's),
     u32 pack_count;              //   how many parameters it is in this instance,
@@ -2301,7 +2305,7 @@ Str thread_address(Emit* e, Str name) {
     return made;
 }
 
-Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
+Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
     Module* m = e->m;
@@ -2312,6 +2316,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
     for (u32 i = 0; i < m->static_keys.count; ++i) {
         if (m->static_keys.data[i] != key) continue;
         if (guard != nullptr) *guard = m->static_guards.data[i];
+        if (bit != nullptr) *bit = m->static_bits.data[i];
         return per_thread ? thread_address(e, m->static_names.data[i]) : m->static_names.data[i];
     }
     if (has_specifier(s, decl, Kw::extern_)) {
@@ -2372,8 +2377,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
         ok = false;
     }
     bool guarded = false;
-    if (!ok && per_thread) {
-        fail(e, "a thread_local local variable made the first time through");
+    if (!ok && per_thread && e->thread_bits >= 32) {
+        fail(e, "a thread_local local variable made the first time through, of this type");
         return Str{};
     }
     if (!ok) {
@@ -2409,7 +2414,32 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
     put(e->scratch, str_lit("\""));
     Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
     Str guard_name = {};
-    if (guarded) {
+    u32 guard_bit = 0;
+    bool new_thread_guard = false;
+    if (guarded && per_thread) {
+        // A thread_local one: a bit of the function's thread_local word, one for each such
+        // variable in the order they are made ("??__J?1??g@@YAHXZ@51", shared with the
+        // function's, or the module's own).
+        if (e->thread_guard.len == 0) {
+            u64 last = name.len;
+            for (u64 i = 0; i + 1 < name.len; ++i) {
+                if (name.data[i] == '@' && name.data[i + 1] == '4') last = i;
+            }
+            u64 first = 3;  // past '@', '"' and '?'
+            while (first < name.len && name.data[first] != '@') ++first;
+            u64 guard_at = arena_pos(e->scratch);
+            if (shared && first + 1 < last && last < name.len) {
+                putf(e->scratch, "@\"??__J%.*s@51\"", static_cast<int>(last - first - 1), name.data + first + 1);
+            } else {
+                putf(e->scratch, "@\"static.%u.%u.thread\"", decl, e->inst);
+            }
+            e->thread_guard = Str{reinterpret_cast<const char*>(e->scratch->base) + guard_at, arena_pos(e->scratch) - guard_at};
+            new_thread_guard = true;
+        }
+        guard_name = e->thread_guard;
+        guard_bit = 1u << e->thread_bits;
+        ++e->thread_bits;
+    } else if (guarded) {
         // The guard: 0 until the variable is made. Shared with the variable, where that is:
         // named after it ("?$TSS<n>@", what the variable is in, "@4HA"), and kept with it.
         u64 last = name.len;
@@ -2436,7 +2466,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
         putf(e->scratch, "[%llu x i8] zeroinitializer", static_cast<unsigned long long>(size));
     }
     putf(e->scratch, "%s, align %u\n\n", shared ? ", comdat" : "", align);
-    if (guarded) {
+    if (new_thread_guard) {
+        putf(e->scratch, "%.*s = %s thread_local global i32 0%s, align 4\n\n", S(guard_name), shared ? "linkonce_odr" : "internal", shared ? ", comdat" : "");
+        if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(guard_name.len - 1), guard_name.data + 1);
+    } else if (guarded && !per_thread) {
         putf(e->scratch, "%.*s = %s global i32 0", S(guard_name), shared ? "linkonce_odr dso_local" : "internal");
         if (shared) putf(e->scratch, ", comdat($%.*s)", static_cast<int>(name.len - 1), name.data + 1);
         put(e->scratch, str_lit(", align 4\n\n"));
@@ -2448,7 +2481,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
     m->static_names.push(name);
     m->static_definitions.push(text);
     m->static_guards.push(guard_name);
+    m->static_bits.push(guard_bit);
     if (guard != nullptr) *guard = guard_name;
+    if (bit != nullptr) *bit = guard_bit;
     return per_thread ? thread_address(e, name) : name;
 }
 
@@ -6671,9 +6706,51 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         // _Init_thread_header waits for another thread that is making it and says (-1) if
         // this one must, and _Init_thread_footer marks it made.
         Str guard = {};
-        Str name = static_local(e, decl, &guard);
+        u32 bit = 0;
+        Str name = static_local(e, decl, &guard, &bit);
         if (e->why != nullptr || guard.len == 0) return;
         Module* m = e->m;
+        if (bit != 0) {
+            // A thread_local one: this thread's bit for it, set when it is made; no other
+            // thread can be making this thread's.
+            Str word_at = thread_address(e, guard);
+            Str word = temp_name(e);
+            Str taken = temp_name(e);
+            Str unmade = temp_name(e);
+            u32 make = e->labels++;
+            u32 done = e->labels++;
+            putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(word), S(word_at));
+            putf(e->out, "  %.*s = and i32 %.*s, %u\n", S(taken), S(word), bit);
+            putf(e->out, "  %.*s = icmp eq i32 %.*s, 0\n", S(unmade), S(taken));
+            branch_if(e, unmade, make, done);
+            begin_block(e, make);
+            Str marked = temp_name(e);
+            putf(e->out, "  %.*s = or i32 %.*s, %u\n", S(marked), S(word), bit);
+            putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(marked), S(word_at));
+            putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
+            u32 alive = e->clean_count;
+            declare_local(e, decl, true);
+            if (e->why != nullptr) return;
+            e->clean_count = alive;  // it is ended when the thread is, not with the block
+            ensure_block(e);
+            QualType made = declared_type(e, decl);
+            if (needs_destruction(s, made, 0)) {
+                // (Ended by a function of its own, which the thread's end calls.)
+                u64 key = (u64{e->inst} << 32) | decl;
+                Str global = {};
+                for (u32 i = 0; i < m->static_keys.count; ++i) {
+                    if (m->static_keys.data[i] == key) global = m->static_names.data[i];
+                }
+                Str registered = temp_name(e);
+                putf(e->out, "  %.*s = call i32 @__tlregdtor(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
+                m->static_end_names.push(global);
+                m->static_end_types.push(made & ~kQualMask);
+                m->uses_tlregdtor = true;
+            }
+            branch(e, done);
+            begin_block(e, done);
+            return;
+        }
         use_intrinsic(e, "nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)");
         ensure_block(e);
         Str state = temp_name(e);
@@ -9832,6 +9909,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->static_names.init(scratch, 16);
     m->static_definitions.init(scratch, 16);
     m->static_guards.init(scratch, 16);
+    m->static_bits.init(scratch, 16);
     m->static_end_names.init(scratch, 16);
     m->static_end_types.init(scratch, 16);
     m->captures.init(scratch, 32);
@@ -9913,6 +9991,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         put(out, str_lit("]\n\n"));
     }
     if (m->uses_atexit) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));
+    if (m->uses_tlregdtor) put(out, str_lit("declare dso_local i32 @__tlregdtor(ptr)\n\n"));
     for (u32 i = 0; i < m->intrinsics.count; ++i) putf(out, "declare %.*s\n\n", S(m->intrinsics.data[i]));
     if (m->uses_delete) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
     if (m->uses_new) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)\n\n"));

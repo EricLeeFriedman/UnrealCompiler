@@ -4894,8 +4894,21 @@ Val new_expr(Emit* e, u32 node) {
         }
     } else {
         if (align > 16) return fail(e, "new of a type aligned more than the allocator aligns");
-        if (own_allocation(s, made, bound != 0 ? kNameOperatorNewArray : kNameOperatorNew)) return fail(e, "new of a class with its own operator new");
-        if (bound != 0) {
+        u32 allocator = 0;
+        u32 allocator_inst = 0;
+        if (own_allocation(s, made, bound != 0 ? kNameOperatorNewArray : kNameOperatorNew)) {
+            // The class's own "operator new(size_t)": given the size, the memory is what it returns.
+            if (bound != 0 || !body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class) {
+                return fail(e, "new of a class with its own operator new");
+            }
+            char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
+            int len = std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(size));
+            e->leading = Str{text, static_cast<u64>(len)};
+            Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, nullptr, 0, false);
+            if (e->why != nullptr) return Val{};
+            if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
+            v.text = memory.text;
+        } else if (bound != 0) {
             // (An array of objects with destructors keeps its length before it, for delete[].)
             if (is_class && (needs_destruction(s, made, 0) || !bytes_type(s, made, 0))) return fail(e, "new of an array of objects that are not plain bytes");
             Val count = rvalue(e, bound);
@@ -4938,6 +4951,31 @@ Val new_expr(Emit* e, u32 node) {
     return v;
 }
 
+// The mangled name of the destructor "delete" calls for class `type`: "??_G", the class, and
+// how a virtual member function with the destructor's access that takes an unsigned int and
+// returns a pointer is written. On the module's scratch arena; empty if the class has no name.
+Str deleter_name(Module* m, QualType type) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, type, &why);
+    if (layout == nullptr) return Str{};
+    u32 declared = 0;
+    for (u32 c = p->decls.data[layout->decl].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Function && p->decls.data[c].name == kNameDestructor) declared = c;
+    }
+    u8 access = declared != 0 ? p->decls.data[declared].reserved & kDeclAccessMask : kDeclPublic;
+    u64 start = arena_pos(m->scratch);
+    put(m->scratch, str_lit("??_G"));
+    if (!sema_mangle_class(s, type, m->scratch)) {
+        arena_reset_to(m->scratch, start);
+        return Str{};
+    }
+    put(m->scratch, access == kDeclPrivate ? str_lit("E") : access == kDeclProtected ? str_lit("M") : str_lit("U"));
+    put(m->scratch, str_lit("EAAPEAXI@Z"));
+    return Str{reinterpret_cast<const char*>(m->scratch->base) + start, arena_pos(m->scratch) - start};
+}
+
 // "delete p" and "delete[] p": nothing for a null pointer; else the object is ended and its
 // memory given to the global operator delete, with the object's size for the first form.
 Val delete_expr(Emit* e, u32 node) {
@@ -4973,7 +5011,33 @@ Val delete_expr(Emit* e, u32 node) {
             }
             if (by_table && is_array) return fail(e, "delete of an array of objects with virtual destructors");
         }
-        if (!by_table && own_allocation(s, held, is_array ? kNameOperatorDeleteArray : kNameOperatorDelete)) return fail(e, "delete of a class with its own operator delete");
+        if (!by_table && own_allocation(s, held, is_array ? kNameOperatorDeleteArray : kNameOperatorDelete)) {
+            // The class's own operator delete: through the destructor "delete" calls, which
+            // ends the object and calls it (the module defines that one for the class).
+            if (is_array) return fail(e, "delete of an array of a class with its own operator delete");
+            Str deleter = deleter_name(e->m, held);
+            if (deleter.len == 0) return fail(e, "delete of a class with its own operator delete");
+            bool listed = false;
+            for (u32 k = 0; k < e->m->deleters.count; ++k) listed = listed || e->m->deleters.data[k] == held;
+            if (!listed) e->m->deleters.push(held);
+            Val pointer = rvalue(e, n.first);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str there = temp_name(e);
+            u32 yes = e->labels++;
+            u32 end = e->labels++;
+            putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(there), S(pointer.text));
+            branch_if(e, there, yes, end);
+            begin_block(e, yes);
+            Str ignored = temp_name(e);
+            putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s, i32 1)\n", S(ignored), S(deleter), S(pointer.text));
+            branch(e, end);
+            begin_block(e, end);
+            Val v = {};
+            v.type = type_builtin(s, Builtin::Void);
+            v.scalar = Scalar{kVoid, 0, false};
+            return v;
+        }
         if (is_array && needs_destruction(s, held, 0)) return fail(e, "delete of an array of objects with destructors");
     }
     Val pointer = rvalue(e, n.first);
@@ -9349,30 +9413,6 @@ void declare_function(Module* m, const Used& used) {
 
 }  // namespace
 
-// The mangled name of the destructor "delete" calls for class `type`: "??_G", the class, and
-// how a virtual member function with the destructor's access that takes an unsigned int and
-// returns a pointer is written. On the module's scratch arena; empty if the class has no name.
-static Str deleter_name(Module* m, QualType type) {
-    Sema* s = m->s;
-    const Parser* p = s->p;
-    Why why = Why::None;
-    const RecordLayout* layout = sema_type_layout(s, type, &why);
-    if (layout == nullptr) return Str{};
-    u32 declared = 0;
-    for (u32 c = p->decls.data[layout->decl].first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].kind == DeclKind::Function && p->decls.data[c].name == kNameDestructor) declared = c;
-    }
-    u8 access = declared != 0 ? p->decls.data[declared].reserved & kDeclAccessMask : kDeclPublic;
-    u64 start = arena_pos(m->scratch);
-    put(m->scratch, str_lit("??_G"));
-    if (!sema_mangle_class(s, type, m->scratch)) {
-        arena_reset_to(m->scratch, start);
-        return Str{};
-    }
-    put(m->scratch, access == kDeclPrivate ? str_lit("E") : access == kDeclProtected ? str_lit("M") : str_lit("U"));
-    put(m->scratch, str_lit("EAAPEAXI@Z"));
-    return Str{reinterpret_cast<const char*>(m->scratch->base) + start, arena_pos(m->scratch) - start};
-}
 
 // The destructor "delete" calls for class `type`: it destroys the object and then, if its
 // second argument is not 0, frees it; it returns the object's address.

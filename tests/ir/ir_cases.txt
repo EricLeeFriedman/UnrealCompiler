@@ -4662,6 +4662,114 @@ template <typename P> int find(P pred) { return pred(4) ? 1 : 2; }
 int use(const Id& info) { return find([info](int n) { return n == info.get(); }); }
 int run() { Id i(3); int r = use(i); return UE::Dump + UE::Two * 10 + r * 100 + Id::ended * 1000; }
 
+==== lambdas_that_capture_nothing_as_pointers_to_functions
+struct Big { int a, b, c, d; };
+int apply(int (*f)(int), int v) { return f(v); }
+bool (*pick(bool neg))(int) { if (neg) return [](int x) { return x < 0; }; return [](int x) { return x > 0; }; }
+int run() {
+  const auto f = static_cast<int(*)(int)>([](int x) { return x + 1; });
+  int (*g)(int) = [](int x) { return x - 1; };
+  auto h = +[](int x, int y) { return x * y; };
+  Big (*mk)(int) = [](int x) { return Big{x, x + 1, x + 2, x + 3}; };
+  Big b = mk(5);
+  return f(4) + g(10) * 10 + h(3, 4) * 100 + apply([](int x) { return x * 2; }, 21) * 1000 + (pick(true)(-3) ? 1 : 0) * 100000 + b.d * 1000000;
+}
+
+==== arrays_of_objects_with_destructors
+int ended = 0;
+struct Obj { int v; Obj() : v(1) {} Obj(int x) : v(x) {} ~Obj() { ended = ended * 10 + v; } };
+struct Holder { Obj items[3]; int n; ~Holder() { ended += 1000 * n; } };
+struct Many { Obj items[6]; };
+struct Lots { Obj items[12]; int sum() const { int t = 0; for (int i = 0; i < 12; ++i) t += items[i].v; return t; } };
+int lots() { int before = ended; int r; { Lots l; r = l.sum(); } int count = 0; for (int x = ended; x != 0 && x != before; x /= 10) ++count; return r; }
+int run() {
+  { Obj a[3] = { Obj(1), Obj(2), Obj(3) }; }
+  int first = ended; ended = 0;
+  { Holder h; h.items[1].v = 5; h.n = 2; }
+  int second = ended; ended = 0;
+  { Many m; for (int i = 0; i < 6; ++i) m.items[i].v = i + 1; }
+  int third = ended; ended = 0;
+  { Obj b[2]; b[0].v = 7; }
+  int fourth = ended * 7; ended = 0;
+  return first + second * 10 + third % 100000 * 1000 + fourth + lots() * 100000000;
+}
+
+==== new_and_delete_of_types_aligned_more_than_sixteen
+struct alignas(64) Wide { int a; int pad[3]; Wide(int x) : a(x) {} };
+struct alignas(32) VWide { virtual ~VWide() {} int b; };
+struct VD : VWide { int c; };
+int run() {
+  Wide* w = new Wide(5);
+  int aligned = ((unsigned long long)w % 64) == 0 ? 1 : 0;
+  int r = w->a + aligned * 10;
+  delete w;
+  VWide* v = new VD();
+  v->b = 3;
+  r += v->b * 100 + (((unsigned long long)v % 32) == 0 ? 1000 : 0);
+  delete v;
+  return r;
+}
+
+==== function_names_as_strings
+int len(const char* s) { int n = 0; while (s[n]) ++n; return n; }
+int wlen(const wchar_t* s) { int n = 0; while (s[n]) ++n; return n; }
+namespace NS { struct Cls { int name() { return len(__func__) + len(__FUNCTION__) * 100; } ~Cls() {} }; }
+int free_fn() { return len(__func__) + len(__FUNCTION__) * 100; }
+int run0() { NS::Cls c; return c.name() + free_fn() * 10000; }
+int in_lambda() { return [] { return len(__func__); }(); }
+int run() { return run0() + in_lambda(); }
+
+==== abstract_classes_through_bases
+struct A { virtual int f() = 0; virtual int g() { return 1; } virtual ~A() {} };
+struct B : A { int g() override { return 2; } };
+struct C : B { int f() override { return 3; } };
+struct D2 { virtual int h() = 0; };
+struct E : C, D2 { int h() override { return 4; } };
+struct F : C, D2 {};
+template <bool X> struct V { static constexpr int v = X ? 1 : 0; };
+int run() { return V<__is_abstract(A)>::v + V<__is_abstract(B)>::v * 10 + V<__is_abstract(C)>::v * 100 + V<__is_abstract(E)>::v * 1000 + V<__is_abstract(F)>::v * 10000; }
+
+==== range_for_and_functions_declared_in_a_block
+struct It { const int* p; const int& operator*() const { return *p; } It& operator++() { ++p; return *this; } bool operator!=(const It& o) const { return p != o.p; } };
+struct Range { const int* b; const int* e; It begin() const { return It{b}; } It end() const { return It{e}; } };
+struct Holder { int v[4]; Range all() const { return Range{v, v + 4}; } };
+struct Job { int a; ~Job() {} };
+struct Arr { Job j[3]; Job* begin() { return j; } Job* end() { return j + 3; } };
+int run_range() {
+  Holder h{{1, 2, 3, 4}};
+  int sum = 0;
+  for (int x : h.all()) sum += x;
+  Arr a{};
+  int i = 0;
+  for (Job& j : a) j.a = ++i;
+  for (const Job& j : a) sum += j.a * 10;
+  return sum;
+}
+namespace N { int helper(int x) { return x * 7; } int user(int y) { int helper(int); return helper(y) + 1; } }
+int ext(int x) { return x + 100; }
+int caller() { int ext(int); return ext(5); }
+int run() { return N::user(3) + caller() * 100 + run_range() * 10000; }
+
+==== constexpr_static_objects_by_address_and_global_references
+template <typename T> struct Traits { enum { IsAbstract = false }; };
+struct Info { bool abs; int n; };
+struct Pair { const char* k; const char* v; };
+struct Params { const Info* info; const Pair* meta; int count; };
+struct Obj {};
+struct Statics {
+  static constexpr Info TypeInfo = { Traits<Obj>::IsAbstract, 7 };
+  static constexpr Pair Meta[] = { { "Comment", "x" }, { "IncludePath", "Misc/TextBuffer.h" } };
+  static const Params P;
+};
+const Params Statics::P = { &Statics::TypeInfo, Statics::Meta, 2 };
+const Info* get() { return &Statics::TypeInfo; }
+struct Channel { int on; Channel() : on(5) {} };
+static Channel ChannelObject;
+Channel& TheChannel = ChannelObject;
+int run() {
+  return Statics::P.count + (Statics::P.info == get() ? 10 : 0) + Statics::P.info->n * 100 + (Statics::P.meta[1].k[0] == 'I' ? 1000 : 0) + TheChannel.on * 10000;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

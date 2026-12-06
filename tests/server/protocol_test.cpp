@@ -165,11 +165,12 @@ static void test_non_compile_requests(Arena* arena) {
 }
 
 static void test_response(Arena* arena) {
-    Bytes wire = encode_response(arena, Status::Ok, 3, 0, raw("hello"), 1000, 900);
+    Bytes wire = encode_response(arena, Status::Ok, 3, 0, raw("hello"), 1000, 900, 800);
     ResponseHeader header = {};
     memcpy(&header, wire.data, sizeof(header));
     CHECK(validate_response_header(header));
-    CHECK(header.exit_code == 3 && header.text_size == 5 && header.server_ns == 1000 && header.child_ns == 900);
+    CHECK(header.exit_code == 3 && header.text_size == 5 && header.server_ns == 1000 && header.child_ns == 900 &&
+          header.child_cpu_ns == 800);
     CHECK(same({wire.data + sizeof(header), header.text_size}, "hello"));
 
     ResponseHeader h = header;
@@ -187,7 +188,7 @@ static void test_response(Arena* arena) {
     h.status = static_cast<u16>(Status::BadVersion);  // a newer server can still say "wrong version"
     CHECK(validate_response_header(h));
 
-    wire = encode_response(arena, Status::SpawnFailed, -1, 2, {}, 5, 0);
+    wire = encode_response(arena, Status::SpawnFailed, -1, 2, {}, 5, 0, 0);
     memcpy(&header, wire.data, sizeof(header));
     CHECK(validate_response_header(header) && header.status == static_cast<u16>(Status::SpawnFailed));
     CHECK(header.exit_code == -1 && header.os_error == 2 && header.total_size == sizeof(header));

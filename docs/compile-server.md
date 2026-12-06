@@ -23,7 +23,7 @@ as UBT wrote it (plus the one flag described under [PCH debug info](#pch-debug-i
 directory, its environment block, its priority class and the handle values of its stdout and stderr. Then it waits and exits with the
 compiler's exit code. Settings come from `ucc.cfg` beside the executable.
 
-**The server** (`src/server/server_main.cpp`) owns a named pipe, `\\.\pipe\ucc-v1-<user>`. A fixed
+**The server** (`src/server/server_main.cpp`) owns a named pipe, `\\.\pipe\ucc-v2-<user>`. A fixed
 set of worker threads each own one pipe instance and one arena. For a compile, a worker:
 
 1. reads the request into its arena,

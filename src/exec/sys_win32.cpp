@@ -549,6 +549,7 @@ SpawnResult compile_server_run(CompileServer* server, Arena* arena, const SpawnD
     result.started = true;
     result.exit_code = call.header.exit_code;
     result.wall_ns = ucc::os_now_ns() - started;
+    result.cpu_ns = call.header.child_cpu_ns;
     result.output = Str{kept, output.len};
     atomic_add(&server->routed, 1u);
     *ran = true;

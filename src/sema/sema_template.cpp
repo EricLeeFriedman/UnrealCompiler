@@ -1299,6 +1299,10 @@ bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth) {
 
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
+    // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
+    // and its parameters take nothing.)
+    bool address = argc == kDeduceAddress;
+    if (address) argc = 0;
     u32 fn = p->decls.data[tmpl].target;
     if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return -1;
     Deduction d = {};
@@ -1371,7 +1375,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         has_pack = false;
     }
     if (ft.c != declared + (has_pack ? 1u : 0u)) return -1;
-    if (argc < needed || (argc > declared && !has_pack && !(ft.flags & kTypeVariadic))) return 0;
+    if ((argc < needed && !address) || (argc > declared && !has_pack && !(ft.flags & kTypeVariadic))) return 0;
     if (has_pack) {
         // Each argument from the pack's place on against the pack's pattern, adjusted as a
         // single parameter's would be; the pattern's packs get one element for each.

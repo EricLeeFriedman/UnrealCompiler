@@ -128,6 +128,8 @@ u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 
 // not decided here.
 struct Expr;
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst);
+// For deduce_call's `argc`: the function's address is taken with its arguments written, "&f<A>".
+enum : u32 { kDeduceAddress = 0xFFFFFFFFu };
 // The most arguments a call or an initializer may have and still be resolved.
 enum : u32 { kMaxCallArgs = 32 };
 // Which of two function templates is the more specialized for a call with `argc` arguments, by

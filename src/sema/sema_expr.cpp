@@ -2099,6 +2099,9 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_rotateleft64", Builtin::ULongLong}, {"__builtin_rotateright64", Builtin::ULongLong},
         {"__builtin_popcount", Builtin::Int},     {"__builtin_popcountll", Builtin::Int},
         {"__popcnt", Builtin::UInt},              {"__popcnt64", Builtin::ULongLong},
+        {"__builtin_huge_val", Builtin::Double},  {"__builtin_huge_valf", Builtin::Float},
+        {"__builtin_inf", Builtin::Double},       {"__builtin_inff", Builtin::Float},
+        {"__builtin_nan", Builtin::Double},       {"__builtin_nanf", Builtin::Float},
         {"__builtin_clz", Builtin::Int},          {"__builtin_clzll", Builtin::Int},
         {"__builtin_ctz", Builtin::Int},          {"__builtin_ctzll", Builtin::Int},
         {"__builtin_is_constant_evaluated", Builtin::Bool},
@@ -2379,6 +2382,18 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (target->ref == 0 && global) {
             u32 name = operator_name_at(s, target->tok);
             if (name >= kNameOperatorNew && name <= kNameOperatorDeleteArray) operator_name = name;
+        }
+        if (target->ref == 0 && !plain && !global && target->tok >= 2 && tok_is(s, target->tok - 1, Tok::ColonColon)) {
+            // "Base::operator[](i)": the operator function of the class the qualifier names.
+            u32 named = operator_name_at(s, target->tok);
+            QualType qualifier = 0;
+            bool is_namespace = false;
+            Why why = Why::None;
+            if (named != 0 && read_qualifier(s, target->extra, target->tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
+                !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Record) {
+                const Type qc = canonical_type(s, qualifier);
+                if (lookup_in_class(s, qc.a, qc.d, named, &found, &inst, &why, 0) == Found::Yes) own_operator = true;
+            }
         }
         if (target->ref == 0 && plain) {
             operator_name = operator_name_at(s, target->tok);

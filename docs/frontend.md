@@ -1672,6 +1672,28 @@ A lambda in the initializer of a variable of a namespace (not one declared stati
 closure holding objects with constructors or destructors is passed by value as such a class
 is: by the address of the caller's copy, which the callee ends.
 
+A lambda written "[]" converts to a pointer to a function ("+lambda", "static_cast<F*>(lambda)",
+"F* p = lambda", passed or returned where a pointer is wanted): "lambda.N.invoke", a function
+of the lambda's own type that calls the lambda's function with no closure, as clang's __invoke
+does. A constexpr number of the enclosing function named in such a lambda is its value, not a
+capture.
+
+An array of objects with destructors, a local or a member, is ended element by element, last
+first (in a loop past four); a member array of objects with constructors is made element by
+element by a class's implicit constructor (it was left unmade). "new" and "delete" of a type
+aligned more than 16 call the forms told the alignment ("std::align_val_t"). "__func__",
+"__FUNCTION__" and "L__FUNCTION__" are strings of the function's name ("operator()" in a
+lambda). A reference of a namespace bound to an object of the module made when the program
+starts holds its address. A function declared in a block is the namespace's, called and
+named as that one.
+
+A constexpr object or array that is a static member or a variable of a namespace is the
+variable itself when it is named: made when the program starts (a static member's inline,
+kept once by its comdat), so its address is the variable's. (It was computed into a temporary
+where it was named, which gave UHT's ClassParams the address of a temporary for
+StaticCppClassTypeInfo.) __is_abstract is answered through the bases' pure functions: a table
+of the class with a slot left pure.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2388,14 +2410,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 243 |
-| Functions generated in them, all computing what clang's do | 2317 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2116 |
+| Cases | 250 |
+| Functions generated in them, all computing what clang's do | 2381 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2161 |
 
-On the 72 quick-benchmark compiles, 251,686 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 252,394 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 251,562 are generated: 99.95%. Three of the 72 compiles
+each compile that uses them). 252,290 are generated: 99.96%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

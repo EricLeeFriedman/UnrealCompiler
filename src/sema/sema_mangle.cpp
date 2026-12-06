@@ -885,6 +885,17 @@ bool mangle_function(Mangler* m, u32 fn) {
             placed_scope = p->scopes.data[placed_scope].parent;
         }
     }
+    if (tmpl == 0 && (d.flags & kDeclLocal)) {
+        // A function declared in a block is a member of the namespace around it (outside the
+        // class too, in a member function's body).
+        u32 steps = 0;
+        while (placed_scope != 0 && steps++ < 256 &&
+               (p->scopes.data[placed_scope].kind == ScopeKind::Block || p->scopes.data[placed_scope].kind == ScopeKind::Function ||
+                p->scopes.data[placed_scope].kind == ScopeKind::Class)) {
+            placed_scope = p->scopes.data[placed_scope].parent;
+        }
+        if (placed_scope == 0 || p->scopes.data[placed_scope].kind != ScopeKind::Namespace) return false;
+    }
     const Scope& scope = p->scopes.data[placed_scope];
     bool is_member = scope.kind == ScopeKind::Class;
     put(m, '?');
@@ -1252,7 +1263,9 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     // C<int>::f() {}", is that instance's member like any other.)
     bool for_instance = d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && inst != 0 && specialized_member_inst(s, decl) == inst;
     if ((d.flags & kDeclSpecialization) && !for_instance) return false;
-    if (d.flags & (kDeclLocal | kDeclHidden | kDeclLambda)) return false;
+    // (A function declared in a block is the namespace's: named as that one.)
+    bool local_function = d.kind == DeclKind::Function && (d.flags & kDeclLocal) && !(d.flags & (kDeclLambda | kDeclHidden | kDeclTemplated));
+    if ((d.flags & (kDeclLocal | kDeclHidden | kDeclLambda)) && !local_function) return false;
     // A member of a class template, or a function template's function, is named in an instance.
     if (inst == 0 && ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl))) return false;
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {

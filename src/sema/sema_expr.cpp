@@ -621,8 +621,10 @@ Expr function_name_type(Typer* t, const Node& n) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (n.extra != n.tok + 1 || kw_at(s, n.tok) != Kw::func_name) return unknown();
-    if (t->function == 0 || t->lambda_count != 0 || t->in_template || t->body_inst != 0) return unknown();
     Str spelled = ident_text(s, tok_at(s, n.tok).ident);
+    // (In a lambda, "__func__" is "operator()", the function it is in.)
+    if (t->function != 0 && t->lambda_count != 0 && str_eq(spelled, str_lit("__func__"))) return lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, 11, false));
+    if (t->function == 0 || t->lambda_count != 0 || t->in_template || t->body_inst != 0) return unknown();
     bool wide = str_eq(spelled, str_lit("L__FUNCTION__"));
     bool qualified = str_eq(spelled, str_lit("__FUNCTION__"));
     if (!wide && !qualified && !str_eq(spelled, str_lit("__func__"))) return unknown();
@@ -650,6 +652,7 @@ Expr function_name_type(Typer* t, const Node& n) {
     Builtin element = wide ? Builtin::WChar : Builtin::Char;
     return lvalue(type_array(s, type_builtin(s, element) | kQualConst, length + 1, false));
 }
+
 
 // "abc"_x: what the literal operator _x returns for the string's first character and its length.
 OverloadResult literal_operator(Typer* t, const Node& n, QualType* array_type) {
@@ -5864,6 +5867,45 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) 
         bind_auto_params(t, c.a, bound, variant, ft.c);
     }
     return true;
+}
+
+Str body_function_name(Typer* t, u32 node, Arena* arena) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (function_name_type(t, n).type == 0) return Str{};
+    Str spelled = ident_text(s, tok_at(s, n.tok).ident);
+    if (t->lambda_count != 0) {
+        u64 at = arena->pos;
+        std::memcpy(arena_push(arena, 10, 1), "operator()", 10);
+        return Str{reinterpret_cast<const char*>(arena->base) + at, 10};
+    }
+    bool qualified = str_eq(spelled, str_lit("__FUNCTION__"));
+    const Decl& fn = p->decls.data[t->function];
+    u32 owner = t->cls != 0 ? t->cls : fn.parent;
+    // The scopes, outermost first, then the name.
+    u32 chain[32] = {};
+    u32 count = 0;
+    for (u32 parent = owner; qualified && parent != 0 && count < 32; parent = p->decls.data[parent].parent) {
+        const Decl& d = p->decls.data[parent];
+        if (d.kind == DeclKind::Namespace && d.parent == 0 && d.name == 0) break;
+        chain[count++] = d.name;
+    }
+    u64 start = arena->pos;
+    for (u32 i = count; i-- > 0;) {
+        Str part = ident_text(s, chain[i]);
+        std::memcpy(arena_push(arena, part.len + 2, 1), part.data, part.len);
+        std::memcpy(reinterpret_cast<char*>(arena->base) + arena->pos - 2, "::", 2);
+    }
+    Str name = {};
+    if (fn.name != 0 && fn.name < kNameSpecial) {
+        name = ident_text(s, fn.name);
+    } else {
+        if (fn.name == kNameDestructor) *static_cast<char*>(arena_push(arena, 1, 1)) = '~';
+        name = ident_text(s, p->decls.data[owner].name);
+    }
+    std::memcpy(arena_push(arena, name.len, 1), name.data, name.len);
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }

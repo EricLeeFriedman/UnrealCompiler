@@ -456,7 +456,31 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
         case Trait::IsFinal: return answer((facts & kClassFinal) != 0);
         case Trait::IsAbstract:
             if (facts & kClassPure) return Answer::Yes;
-            if (facts & kClassPureInBase) return Answer::Unknown;  // overridden or not: not followed
+            if (facts & kClassPureInBase) {
+                // Whether each pure function of a base is overridden: a table of the class with a
+                // slot left pure says it is not.
+                const RecordLayout* layout = layout_of(s, c.a, c.d, &layout_why);
+                if (layout == nullptr) return Answer::Unknown;
+                u32 cls = layout->decl;
+                u32 cls_inst = layout->inst;
+                Temp temp = temp_begin(&s->scratch);
+                Array<VTableAt> tables = {};
+                tables.init(&s->scratch);
+                Answer found = sema_vtables(s, cls, cls_inst, &tables) ? Answer::No : Answer::Unknown;
+                for (u32 t = 0; t < tables.count && found == Answer::No; ++t) {
+                    Array<VSlot> slots = {};
+                    slots.init(&s->scratch);
+                    if (!sema_vtable_at(s, cls, cls_inst, tables.data[t].offset, &slots)) {
+                        found = Answer::Unknown;
+                        break;
+                    }
+                    for (u32 i = 0; i < slots.count; ++i) {
+                        if (slots.data[i].kind == kSlotPure) found = Answer::Yes;
+                    }
+                }
+                temp_end(temp);
+                return found;
+            }
             return unknown ? Answer::Unknown : Answer::No;
         case Trait::HasVirtualDestructor: return unknown ? Answer::Unknown : answer((facts & kClassVirtualDtor) != 0);
         case Trait::IsTriviallyDestructible:

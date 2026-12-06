@@ -4704,10 +4704,13 @@ Val call_expr(Emit* e, u32 node) {
                         return fail(e, ".* on a temporary");
                     }
                     // (The member may be a base's: the function is given that part of the object.)
-                    Why why = Why::None;
-                    const RecordLayout* layout = sema_type_layout(s, object_class, &why);
+                    // (Found by its layout: the class the member pointer names may be written by
+                    // a declaration that is not its definition.)
                     u64 offset = 0;
-                    if (layout == nullptr || !base_place(s, layout, canonical_type(s, mc.b).a, &offset, 0)) return fail(e, "a call through a pointer to a member of a base whose place is not known");
+                    bool down = false;
+                    if (!class_offset(s, canonical(s, object_class) & ~kQualMask, canonical(s, mc.b) & ~kQualMask, &offset, &down) || down) {
+                        return fail(e, "a call through a pointer to a member of a base whose place is not known");
+                    }
                     Val function = rvalue(e, right);
                     if (e->why != nullptr) return Val{};
                     ClosureCall call = {};

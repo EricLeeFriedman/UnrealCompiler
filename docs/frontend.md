@@ -2009,6 +2009,14 @@ Designated initializers, "{.a = x, .c = y}": the members are filled in order, ea
 list leaves out by its own initializer. A local declared "auto& __restrict x" is deduced as
 "auto& x" is; "__builtin_launder(p)" is p.
 
+A static member of a class template declared "static inline" in the class with a value of zero,
+a number or a pointer ("static inline SubsystemType* Instance = nullptr;"), is defined by each
+object file that uses it, zero, as one the program keeps (inline_zero_member). One with any
+other value is not generated yet.
+
+A constructor's member initializer whose name the parser found as something else, a parameter
+named as the member is ("Data(Data)"), is matched to the member by its name.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2177,14 +2185,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 189 |
-| Functions generated in them, all computing what clang's do | 1989 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1865 |
+| Cases | 191 |
+| Functions generated in them, all computing what clang's do | 1994 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1870 |
 
-On the 72 quick-benchmark compiles, 241,049 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 241,218 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 240,707 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 240,893 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

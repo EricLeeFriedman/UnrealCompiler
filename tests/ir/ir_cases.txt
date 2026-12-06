@@ -4053,6 +4053,16 @@ int f2(F* p) { const auto& r = *__builtin_launder(p); return r.a; }
 int f3(F* p) { int* __restrict q = &p->a; return *q; }
 int run() { F x = {7}; return f1(&x) + f2(&x) * 10 + f3(&x) * 100; }
 
+==== a_static_inline_member_of_a_class_template
+template <class T> struct Sub { static inline T* Instance = nullptr; static inline int Count = 0; void Activate() { Instance = static_cast<T*>(this); ++Count; } };
+struct Queue : Sub<Queue> { int v; };
+int run() { Queue q; q.v = 4; q.Activate(); q.Activate(); return Sub<Queue>::Instance->v + Queue::Count * 10; }
+
+==== a_member_initializer_named_as_a_parameter_is
+template <class T, int Cap> struct Iter { T* Data; int PageIndex; int PageOffset; Iter(T* Data, int Offset) : Data(Data), PageIndex(Offset / Cap), PageOffset(Offset % Cap) {} };
+struct Plain { int Value; int Other; Plain(int Value) : Value(Value), Other(Value * 2) {} };
+int run() { int arr[4] = {1, 2, 3, 4}; Iter<int, 3> it(arr, 7); Plain p(5); return *it.Data + it.PageIndex * 10 + it.PageOffset * 100 + p.Value * 1000 + p.Other * 10000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

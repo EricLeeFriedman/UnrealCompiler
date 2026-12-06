@@ -1571,6 +1571,17 @@ by them: the variadic Concatenate of UE's transforms loses to the two-argument o
 a member function, whose overloads by "this" are not judged without their results, nor for
 one whose type as written is not a function's.)
 
+An array whose bound its initializer gives counts "T(x)" as one element and "T(xs)..." as one
+for each element of the template parameter packs the pattern names, a function parameter
+pack's through its type ("const FStringView Paths[] = { FStringView(InPaths)... }").
+
+"this->_Base::f(x)": a member named with a qualifier after "->" or "." is the one the class the
+qualifier names has (a single name the parser does not look up there is a type of the
+object's class), and a virtual one is called directly.
+
+A plain class assigned from an object of a class derived from it copies that object's part of
+the class ("Location = Item.Location", a Chaos::TVector into its base FVector).
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2276,14 +2287,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 213 |
-| Functions generated in them, all computing what clang's do | 2149 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1979 |
+| Cases | 216 |
+| Functions generated in them, all computing what clang's do | 2161 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1991 |
 
-On the 72 quick-benchmark compiles, 248,596 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 248,693 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 248,359 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 248,474 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

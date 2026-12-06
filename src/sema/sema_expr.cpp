@@ -715,7 +715,11 @@ QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type) {
         TypeKind kind = element.kind;
         if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer) {
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-                if (p->nodes.data[child].kind != NodeKind::InitList) return type;
+                // ("T(x)" is one element too, and "T(xs)..." one for each.)
+                u32 clause = child;
+                if (p->nodes.data[clause].kind == NodeKind::Pack && p->nodes.data[clause].first != 0) clause = p->nodes.data[clause].first;
+                NodeKind k = p->nodes.data[clause].kind;
+                if (k != NodeKind::InitList && k != NodeKind::Construct) return type;
             }
         }
         for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
@@ -727,7 +731,19 @@ QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type) {
                 u32 found = 0;
                 u32 count = 0;
                 u32 first = first_token(p, p->nodes.data[child].first, 0);
-                if (inst == 0 || first >= p->nodes.data[child].tok || !find_packs(s, first, p->nodes.data[child].tok, Env{inst, decl}, packs, 8, &found, &count)) return type;
+                if (inst == 0 || first >= p->nodes.data[child].tok) return type;
+                if (!find_packs(s, first, p->nodes.data[child].tok, Env{inst, decl}, packs, 8, &found, &count)) {
+                    // (A function parameter pack, "V(vs)..." of "Ts... vs": as many as the
+                    // template parameter packs its type names.)
+                    bool known = false;
+                    for (u32 tok = first; tok < p->nodes.data[child].tok && !known; ++tok) {
+                        u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+                        if (named == 0 || p->decls.data[named].kind != DeclKind::Param || !(p->decls.data[named].flags & kDeclPack)) continue;
+                        const DeclSyntax* px = syntax_or_null(s, named);
+                        known = px != nullptr && px->spec_first != 0 && find_packs(s, px->spec_first, px->spec_end, Env{inst, decl}, packs, 8, &found, &count);
+                    }
+                    if (!known) return type;
+                }
                 bound += count;
                 continue;
             }
@@ -1977,10 +1993,39 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         }
         ident = name.ident;
     }
-    // "a.B::c": not followed.
-    if (n.tok > 0 && tok_is(s, n.tok - 1, Tok::ColonColon)) return false;
     Entity cls = {};
-    if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
+    if (n.tok > 0 && tok_is(s, n.tok - 1, Tok::ColonColon)) {
+        // "this->_Base::fetch_add(x)": the member as the class the qualifier names has it (a
+        // base of the object's class). Only a qualifier of names, "A::B::".
+        u32 start = n.tok - 1;
+        while (start >= 2 && tok_is(s, start, Tok::ColonColon) && tok_at(s, start - 1).kind == Tok::Identifier) start -= 2;
+        ++start;
+        if (start >= n.tok - 1 || !(tok_is(s, start - 1, Tok::Arrow) || tok_is(s, start - 1, Tok::Period))) return false;
+        if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
+        QualType qualifier = 0;
+        bool is_namespace = false;
+        Why qualifier_why = Why::None;
+        if (start + 1 == n.tok - 1) {
+            // One name, which the parser does not look up after "->": a type the object's class
+            // has ("_Base", a typedef of its base).
+            u32 named = 0;
+            u32 named_inst = 0;
+            Why named_why = Why::None;
+            if (lookup_in_class(s, cls.decl, cls.inst, tok_at(s, start).ident, &named, &named_inst, &named_why, 0) == Found::Yes) {
+                DeclKind named_kind = s->p->decls.data[named].kind;
+                if (named_kind == DeclKind::Typedef || named_kind == DeclKind::Class) {
+                    qualifier = named_kind == DeclKind::Typedef ? decl_type(s, named, named_inst) : type_record(s, tag_key(s, named), named_inst);
+                }
+            }
+        }
+        if (qualifier == 0 && !read_qualifier(s, start, n.tok - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) return false;
+        if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
+        const Type qc = canonical_type(s, qualifier);
+        if (qc.kind != TypeKind::Record) return false;
+        cls = Entity{qc.a, qc.d};
+    } else if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) {
+        return false;
+    }
     Why why = Why::None;
     Found found = lookup_in_class(s, cls.decl, cls.inst, ident, decl, inst, &why, 0);
     if (found == Found::No) t->invalid = true;

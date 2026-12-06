@@ -4342,6 +4342,33 @@ int r1(const V2<float>& v, const V2<float>& w) { V2<float> p = v; return (int)Co
 int r2(const V2<float>& v, const V2<float>& w) { return (int)Concat(V2<float>(v), w).x; }
 int run() { V2<float> a = {1}; V2<float> b = {2}; return r1(a, b) + r2(b, b) * 10 + (int)Concat(a, b, b).x * 100; }
 
+==== an_array_sized_by_a_function_parameter_packs_expansion
+struct V { int n; V(int k) : n(k) {} };
+template <class... Ts> int sum(Ts... vs) { const V arr[] = { V(vs)... }; int s = 0; for (int i = 0; i < (int)(sizeof(arr) / sizeof(arr[0])); ++i) s += arr[i].n; return s; }
+int r0() { const int a[] = { 1, 2, 3 }; return a[2]; }
+int run() { return sum(1, 2, 3) + r0() * 100; }
+
+==== assignment_from_an_object_of_a_derived_class
+template <class T> struct Vec { T x, y; };
+struct Pad { int p; };
+template <class T, int d> struct CV;
+template <class T> struct CV<T, 3> : Vec<T> { };
+struct M { int a[4]; };
+struct OM : Pad, M { OM(int k) { p = 9; for (int i = 0; i < 4; ++i) a[i] = k + i; } };
+struct Ev { Vec<double> Location; M Proj; };
+int run() { CV<double, 3> c; c.x = 1; c.y = 2; Ev e = {}; e.Location = c; e.Proj = OM(5); return (int)(e.Location.x + e.Location.y * 10) + e.Proj.a[3] * 100; }
+
+==== a_member_named_through_a_base_typedef_after_the_arrow
+template <class T> struct B { T v; T fetch_add(T x) { T o = v; v += x; return o; } virtual T get() { return v; } };
+template <class T> struct F : B<T> {
+    using _Base = B<T>;
+    T fetch_add(T x) { return x; }
+    T get() override { return 100; }
+    T operator+=(const T x) { return static_cast<T>(this->_Base::fetch_add(x) + x); }
+    T base_get() { return this->_Base::get() + get(); }
+};
+int run() { F<int> f; f.v = 3; int r = (f += 2); return r + f.v * 10 + f.base_get() * 100; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

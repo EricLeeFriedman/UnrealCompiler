@@ -3258,6 +3258,15 @@ Val assign_expr(Emit* e, u32 node) {
             Val from = expr(e, n.last);
             Val left = expr(e, n.first);
             if (e->why != nullptr) return Val{};
+            u64 base_at = 0;
+            bool down = false;
+            if (from.is_lvalue && left.is_lvalue && canonical(s, from.type & ~kQualMask) != canonical(s, left.type & ~kQualMask) &&
+                canonical_type(s, from.type).kind == TypeKind::Record && class_offset(s, from.type & ~kQualMask, left.type & ~kQualMask, &base_at, &down) && !down) {
+                // From an object of a class derived from it ("Location = Item.Location", a
+                // Chaos::TVector into its base FVector): that object's part of the class.
+                from.text = offset_address(e, from.text, base_at);
+                from.type = left.type & ~kQualMask;
+            }
             if (!from.is_lvalue || !left.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, left.type & ~kQualMask)) {
                 return fail(e, "an assignment of an object from something that is not one of its class");
             }
@@ -5190,6 +5199,8 @@ Val call_expr(Emit* e, u32 node) {
     } else if (cn.kind == NodeKind::Member) {
         object = cn.first;
         arrow = cn.op == static_cast<u16>(Tok::Arrow);
+        // ("p->Base::f()": that class's function itself, not the object's override.)
+        if (cn.tok > 0 && tok_is(s, cn.tok - 1, Tok::ColonColon)) e->direct = true;
     } else if (cn.kind != NodeKind::Name) {
         return fail(e, "a call through an expression");
     } else if (cn.tok > 0 && tok_is(s, cn.tok - 1, Tok::ColonColon)) {

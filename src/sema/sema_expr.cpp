@@ -1277,7 +1277,32 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
     bool arrow_auto = arrow != 0 && kw_at(s, arrow + 1) == Kw::auto_ && arrow + 2 == body_tok;
     bool decltype_auto = arrow != 0 && kw_at(s, arrow + 1) == Kw::decltype_ && tok_is(s, arrow + 2, Tok::LParen) && kw_at(s, arrow + 3) == Kw::auto_ &&
                          tok_is(s, arrow + 4, Tok::RParen) && arrow + 5 == body_tok;
-    if (!generic && arrow != 0 && body_tok != 0 && !arrow_auto && !decltype_auto) {
+    // "-> const auto&", "-> auto&", "-> auto&&", "-> auto*": what the body returns, as a
+    // variable declared so would be.
+    u32 auto_quals = 0;
+    Tok auto_op = Tok::None;
+    bool auto_form = false;
+    if (arrow != 0 && body_tok != 0 && !arrow_auto && !decltype_auto) {
+        u32 k = arrow + 1;
+        if (k < body_tok && kw_at(s, k) == Kw::const_) {
+            auto_quals |= kQualConst;
+            ++k;
+        }
+        if (k < body_tok && kw_at(s, k) == Kw::auto_) {
+            ++k;
+            if (k < body_tok && kw_at(s, k) == Kw::const_) {
+                auto_quals |= kQualConst;
+                ++k;
+            }
+            Tok op = k < body_tok ? tok_at(s, k).kind : Tok::None;
+            if (op == Tok::Amp || op == Tok::AmpAmp || op == Tok::Star) {
+                auto_op = op;
+                ++k;
+            }
+            auto_form = k == body_tok;
+        }
+    }
+    if (!generic && arrow != 0 && body_tok != 0 && !arrow_auto && !decltype_auto && !auto_form) {
         QualType written = read_type_id(s, arrow + 1, body_tok, t->env);
         if (written != 0 && !is_unresolved(s, written)) result = written;
     } else if (!generic && body_tok != 0 && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
@@ -1292,7 +1317,20 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
             if (bound != nullptr) bind_auto_params(&inner, lambda, bound, variant);
             Expr e = type_expr(&inner, value, depth + 1);
             NodeKind returned = p->nodes.data[value].kind;
-            if (e.type != 0 && decltype_auto) {
+            if (e.type != 0 && auto_form) {
+                QualType base = canonical(s, e.type);
+                const Type bc = canonical_type(s, base);
+                if (auto_op == Tok::Star) {
+                    result = bc.kind == TypeKind::Pointer ? type_pointer(s, add_quals(s, canonical(s, bc.a), auto_quals)) : 0;
+                } else if (auto_op == Tok::Amp || (auto_op == Tok::AmpAmp && e.category == kLvalue)) {
+                    // (An lvalue: "auto&&" is "auto&". A const object makes "auto" const.)
+                    result = auto_op == Tok::Amp && e.category != kLvalue && !(auto_quals & kQualConst) ? 0 : type_reference(s, add_quals(s, base, auto_quals), false);
+                } else if (auto_op == Tok::AmpAmp) {
+                    result = type_reference(s, base & ~kQualMask, true);
+                } else {
+                    result = (base & ~kQualMask) | auto_quals;
+                }
+            } else if (e.type != 0 && decltype_auto) {
                 // (A name or a member not in parentheses is its declared type, which is not
                 // worked out here.)
                 if (returned != NodeKind::Name && returned != NodeKind::Member) {
@@ -4281,7 +4319,21 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return 0;
     if (tok >= sx->spec_first && tok < sx->decl_end) {
-        bool trailing = tok > 0 && tok_is(s, tok - 1, Tok::Arrow) && env.of == fn;
+        // (Anywhere in the trailing return type: "-> TFuture<decltype(Callable())>".)
+        bool trailing = false;
+        i32 parens = 0;
+        for (u32 back = tok; back > sx->spec_first && env.of == fn; --back) {
+            Tok k = tok_at(s, back - 1).kind;
+            if (k == Tok::RParen || k == Tok::RSquare) ++parens;
+            if (k == Tok::LParen || k == Tok::LSquare) {
+                if (parens == 0) break;  // inside the parameters, or something else's parentheses
+                --parens;
+            }
+            if (k == Tok::Arrow && parens == 0) {
+                trailing = true;
+                break;
+            }
+        }
         return trailing ? trailing_decltype(s, tok, fn, env, *kept, invalid) : 0;
     }
     Typer t = {};

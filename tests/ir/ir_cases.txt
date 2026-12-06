@@ -4589,6 +4589,15 @@ Obj* MakeA(int phase) { static Obj a = {1}; return phase ? &a : nullptr; }
 Obj* (*const Singletons[])(int) = { MakeA, &MakeB };
 int run() { return Singletons[0](1)->id + Singletons[1](1)->id * 10 + (Singletons[1](0) == nullptr) * 100; }
 
+==== lambdas_with_a_parameter_pack_of_auto
+struct Tag {};
+struct Desc { int n; };
+int add3(int a, int b, int c) { return a + b + c; }
+int r1() { return [&](Tag&& t, auto&&... vs) -> auto { return Desc{(int)sizeof...(vs)}; }(Tag()).n; }
+int r2() { int a = 3; return [&](Tag&& t, auto&&... vs) -> auto { return Desc{(int)sizeof...(vs) + a}; }(Tag(), 1, 2).n; }
+int r3() { return [](auto&&... vs) { return add3(vs...); }(1, 2, 3); }
+int run() { return r1() + r2() * 10 + r3() * 100; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

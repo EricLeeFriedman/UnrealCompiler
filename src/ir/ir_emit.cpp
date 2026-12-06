@@ -6593,6 +6593,10 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::SizeofPack: {
             Expr counted = body_expr(&e->typer, node);
             if (counted.type == 0) return fail(e, "a constant with no type");
+            // ("sizeof...(Values)" of a lambda's own parameter pack: how many this call has.)
+            for (u32 tok = n.tok; e->pack_param != 0 && tok < n.tok + 6 && tok < p->toks.count; ++tok) {
+                if (tok_at(s, tok).kind == Tok::Identifier && p->tok_ref.data[tok] == e->pack_param) return constant(e, counted.type, e->pack_count);
+            }
             return constant_expr(e, node, counted.type);
         }
         case NodeKind::Sizeof: {
@@ -8924,19 +8928,36 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         u32 params[kMaxCallArgs] = {};
         Passing passed[kMaxCallArgs] = {};
         u32 count = 0;
-        for (u32 param = ln.ref; param != 0 && count < ln.op && count < ft.c && e->why == nullptr; param = p->decls.data[param].next) {
-            params[count] = param;
-            passed[count] = param_passing(e->m, s, s->type_lists.data[ft.b + count]);
-            put(e->out, str_lit(", "));
-            if (passed[count].how == kPassBad) {
-                fail(e, "a parameter of this type");
-            } else if (passed[count].how == kPassScalar) {
-                put_signature_type(e, s->type_lists.data[ft.b + count], false);
-            } else {
-                put(e->out, str_from_cstr(passed[count].how == kPassAddress ? "ptr" : reg_type(passed[count].scalar)));
+        for (u32 param = ln.ref; param != 0 && count < ln.op && count <= ft.c && e->why == nullptr; param = p->decls.data[param].next) {
+            // ("auto&&... Values": the parameters left, one for each element, with slots of
+            // their own as a function's parameter pack has.)
+            bool is_pack = (p->decls.data[param].flags & kDeclPack) != 0;
+            u32 elements = is_pack ? ft.c - count : 1;
+            if (is_pack) {
+                if (e->pack_param != 0 || e->pack_captured) {
+                    fail(e, "a lambda with a parameter pack inside a function with one");
+                    break;
+                }
+                e->pack_param = param;
+                e->pack_first_slot = p->decls.count + 1;
+                e->pack_count = elements;
+                e->pack_type_at = ft.b + count;
             }
-            putf(e->out, " %%a%u", count);
-            ++count;
+            for (u32 k = 0; k < elements && e->why == nullptr; ++k) {
+                params[count] = is_pack ? e->pack_first_slot + k : param;
+                passed[count] = param_passing(e->m, s, s->type_lists.data[ft.b + count]);
+                put(e->out, str_lit(", "));
+                if (passed[count].how == kPassBad) {
+                    fail(e, "a parameter of this type");
+                } else if (passed[count].how == kPassScalar) {
+                    put_signature_type(e, s->type_lists.data[ft.b + count], false);
+                } else {
+                    put(e->out, str_from_cstr(passed[count].how == kPassAddress ? "ptr" : reg_type(passed[count].scalar)));
+                }
+                putf(e->out, " %%a%u", count);
+                ++count;
+            }
+            if (is_pack) break;
         }
         if (e->why == nullptr && count != ft.c) fail(e, "a function whose parameters are not all declared");
         put(e->out, str_lit(") {\nL0:\n"));

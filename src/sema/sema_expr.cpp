@@ -1152,11 +1152,29 @@ u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
 
 // In the body of the lambda at `lambda`, called with parameters of the types `bound`: its
 // "auto" parameters are of those types.
-void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 variant) {
+// The lambda's parameter pack ("auto&&... Values"), its last parameter; 0 if it has none.
+u32 lambda_pack_param(Sema* s, u32 lambda) {
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[lambda];
+    u32 last = 0;
+    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) last = param;
+    return last != 0 && (p->decls.data[last].flags & kDeclPack) ? last : 0;
+}
+
+void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 variant, u32 bound_count) {
     Sema* s = inner->s;
     const Parser* p = s->p;
     const Node n = p->nodes.data[lambda];
+    if (bound_count == 0) bound_count = n.op;
     for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+        if (p->decls.data[param].flags & kDeclPack) {
+            // "auto&&... Values": the arguments from here on, one element each.
+            inner->auto_pack = param;
+            inner->auto_pack_types = s->type_lists.count;
+            inner->auto_pack_count = bound_count > i ? bound_count - i : 0;
+            for (u32 k = i; k < bound_count; ++k) s->type_lists.push(bound[k]);
+            break;
+        }
         QualType type = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
         if (type != 0 && !is_unresolved(s, type)) continue;
         if (inner->auto_count == 8) break;
@@ -1186,7 +1204,16 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
     }
     Tok op = Tok::None;
     if (!is_auto) return 0;
-    if (s->p->decls.data[param].name == 0) {
+    if (s->p->decls.data[param].flags & kDeclPack) {
+        // "auto&&... Values": the declarator up to the name, the "..." aside.
+        u32 end = s->p->decls.data[param].name != 0 ? s->p->decls.data[param].tok : sx->decl_end;
+        for (u32 tok = sx->decl_first; tok < end && tok < sx->decl_end; ++tok) {
+            Tok k = tok_at(s, tok).kind;
+            if (k == Tok::Ellipsis) continue;
+            if (op != Tok::None || (k != Tok::Amp && k != Tok::AmpAmp && k != Tok::Star)) return 0;
+            op = k;
+        }
+    } else if (s->p->decls.data[param].name == 0) {
         // (No name: the declarator is all there is.)
         if (sx->decl_end == sx->decl_first) {
             op = Tok::None;
@@ -1229,15 +1256,17 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
 // out where the lambda is written, with `t` the typer there, and kept. 0 if it is not known.
 // `bound`: for a lambda with "auto" parameters, the types its parameters have in one call
 // (n.op of them): the result for that call, with `t` the typer where the lambda is written.
-QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound = nullptr) {
+QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound = nullptr, u32 bound_count = 0) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Node n = p->nodes.data[lambda];
     u64 key = node_key(t, lambda);
     u64 variant = 0;
+    if (bound_count == 0) bound_count = n.op;
     if (bound != nullptr) {
         variant = 0x9E3779B97F4A7C15ull;
-        for (u32 i = 0; i < n.op; ++i) variant = hash_u64(variant ^ canonical(s, bound[i]));
+        for (u32 i = 0; i < bound_count; ++i) variant = hash_u64(variant ^ canonical(s, bound[i]));
+        variant = hash_u64(variant ^ bound_count);
         if (variant == 0) variant = 1;
         key = hash_u64(key) ^ variant ^ 0xA24BAED4963EE407ull;
     }
@@ -1314,7 +1343,7 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
             // The returned expression is one of the lambda's body.
             Typer inner = *t;
             inner.lambdas[inner.lambda_count++] = lambda;
-            if (bound != nullptr) bind_auto_params(&inner, lambda, bound, variant);
+            if (bound != nullptr) bind_auto_params(&inner, lambda, bound, variant, bound_count);
             Expr e = type_expr(&inner, value, depth + 1);
             NodeKind returned = p->nodes.data[value].kind;
             if (e.type != 0 && auto_form) {
@@ -1454,6 +1483,12 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out) {
     }
     bool named = find_packs(s, first, end, t->env, out->packs, 8, &out->found, &out->count);
     if (!named && out->found != 0) return false;  // a pack with no argument here
+    if (out->param != 0 && out->param == t->auto_pack) {
+        // (A lambda's "auto&&... Values", bound for this call.)
+        if (out->found != 0 && t->auto_pack_count != out->count) return false;
+        out->count = t->auto_pack_count;
+        return true;
+    }
     if (out->param != 0) {
         u32 at = 0;
         u32 count = 0;
@@ -1546,6 +1581,11 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
             case DeclKind::Param: {
                 for (u32 i = 0; i < t->auto_count; ++i) {
                     if (t->auto_params[i] == decl) return captured(t, decl, of_declared(s, t->auto_types[i], true), 0);
+                }
+                if ((d.flags & kDeclPack) && decl == t->auto_pack) {
+                    // A lambda's "auto&&... Values" inside "pattern...": the element's type.
+                    if (t->pack_at == 0 || t->pack_at > t->auto_pack_count) return unknown();
+                    return captured(t, decl, of_declared(s, s->type_lists.data[t->auto_pack_types + t->pack_at - 1], true), 0);
                 }
                 if (d.flags & kDeclPack) {
                     // A function parameter pack, named inside "pattern...": the parameter that
@@ -2120,7 +2160,7 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth) {
         // A lambda's object: what its body returns, if it takes that many arguments. The
         // result was worked out where the lambda is written.
         const QualType* result = s->closure_results.find((u64{c.d} << 32) | c.a);
-        if (s->p->nodes.data[c.a].op != argc) return unknown();
+        if (lambda_pack_param(s, c.a) == 0 ? s->p->nodes.data[c.a].op != argc : argc + 1 < s->p->nodes.data[c.a].op) return unknown();
         if (result == nullptr || *result == 0) {
             // One with "auto" parameters, perhaps: what it returns for arguments of these types.
             const Parser* p = s->p;
@@ -5603,7 +5643,7 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
     } else if (c.kind == TypeKind::Function) {
         function = canonical(s, object.type);
     } else if (c.kind == TypeKind::Closure) {
-        if (s->p->nodes.data[c.a].op != argc) return 0;
+        if (lambda_pack_param(s, c.a) == 0 ? s->p->nodes.data[c.a].op != argc : argc + 1 < s->p->nodes.data[c.a].op) return 0;
         Typer t = {};
         t.s = s;
         function = body_closure_function(&t, object.type, given, argc);
@@ -5667,7 +5707,8 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     const Type c = canonical_type(s, closure);
     if (c.kind != TypeKind::Closure || argc > kMaxCallArgs) return 0;
     const Node n = p->nodes.data[c.a];
-    if (n.op != argc) return 0;
+    u32 pack = lambda_pack_param(s, c.a);
+    if (pack == 0 ? n.op != argc : argc + 1 < n.op) return 0;
     Typer there = {};
     if (!closure_site(s, &there, closure)) return 0;
     // (A lambda inside one with "auto" parameters is not followed: which call of that one
@@ -5683,6 +5724,15 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     bool generic = false;
     u32 count = 0;
     for (u32 param = n.ref; param != 0 && count < n.op; param = p->decls.data[param].next, ++count) {
+        if (param == pack) {
+            // "auto&&... Values": one parameter for each argument left, as declared.
+            generic = true;
+            for (; count < argc; ++count) {
+                params[count] = auto_param_type(s, param, args[count]);
+                if (params[count] == 0) return 0;
+            }
+            break;
+        }
         QualType type = expr_decl_type(s, param, there.body_inst != 0 ? there.env.inst : 0);
         if (type == 0 || is_unresolved(s, type)) {
             generic = true;
@@ -5691,8 +5741,8 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         }
         params[count] = type;
     }
-    if (count != n.op) return 0;
-    QualType result = closure_result(&there, c.a, 0, generic ? params : nullptr);
+    if (count != argc) return 0;
+    QualType result = closure_result(&there, c.a, 0, generic ? params : nullptr, count);
     if (result == 0) return 0;
     return type_function(s, result, params, count, 0);
 }
@@ -5703,8 +5753,9 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) 
     const Type ft = canonical_type(s, function);
     if (!closure_site(s, t, closure) || ft.kind != TypeKind::Function || t->lambda_count == 8) return false;
     const Node n = p->nodes.data[c.a];
-    if (ft.c != n.op) return false;
-    bool generic = false;
+    u32 pack = lambda_pack_param(s, c.a);
+    if (pack == 0 ? ft.c != n.op : ft.c + 1 < n.op) return false;
+    bool generic = pack != 0;
     for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
         QualType type = expr_decl_type(s, param, t->body_inst != 0 ? t->env.inst : 0);
         if (type == 0 || is_unresolved(s, type)) generic = true;
@@ -5712,9 +5763,13 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) 
     if (generic) {
         // (The same hash closure_result keeps this call's result under.)
         u64 variant = 0x9E3779B97F4A7C15ull;
-        for (u32 i = 0; i < n.op; ++i) variant = hash_u64(variant ^ canonical(s, s->type_lists.data[ft.b + i]));
+        for (u32 i = 0; i < ft.c; ++i) variant = hash_u64(variant ^ canonical(s, s->type_lists.data[ft.b + i]));
+        variant = hash_u64(variant ^ ft.c);
         if (variant == 0) variant = 1;
-        bind_auto_params(t, c.a, s->type_lists.data + ft.b, variant);
+        // (A copy of the types: binding may push to the list they are in.)
+        QualType bound[kMaxCallArgs] = {};
+        for (u32 i = 0; i < ft.c && i < kMaxCallArgs; ++i) bound[i] = s->type_lists.data[ft.b + i];
+        bind_auto_params(t, c.a, bound, variant, ft.c);
     }
     return true;
 }

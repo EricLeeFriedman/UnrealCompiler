@@ -1948,6 +1948,16 @@ object to a pointer goes through the conversion function that is not explicit, i
 one, before "explicit operator bool". An index that is an object is what its class's one
 conversion function to a number or an enum gives.
 
+A call that writes template arguments, "f<T>(x)", takes any argument that converts to a
+parameter the written arguments settle ("const TSubclassOf<T>&" given a UClass*): nothing is
+deduced from it, and the conversion is checked once the function's type is made. A pack whose
+elements are all written, one for each argument left ("Broadcast<I, Ps...>(params...)"), is
+what is written.
+
+A call through a pointer to a member function finds the part of the object the function is
+given by the classes' layouts, so a class named by a declaration before its definition is the
+same class.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2116,14 +2126,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 173 |
-| Functions generated in them, all computing what clang's do | 1846 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1734 |
+| Cases | 176 |
+| Functions generated in them, all computing what clang's do | 1884 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1772 |
 
-On the 72 quick-benchmark compiles, 239,089 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 239,248 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 238,695 are generated: 99.8%. Three of the 72 compiles
+each compile that uses them). 238,877 are generated: 99.8%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

@@ -807,7 +807,9 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         // the template's arguments are.
         QualType written_type = decl_type_written(s, fn);
         const Type wt = written_type != 0 ? type_of(s, type_of(s, written_type).canonical) : Type{};
-        for (u32 i = 0; wt.kind == TypeKind::Function && i < argc && i < wt.c; ++i) {
+        // (Not with template arguments written, "f<T>(x)": a parameter they settle takes
+        // whatever converts to it.)
+        for (u32 i = 0; wt.kind == TypeKind::Function && i < argc && i < wt.c && set->written_count == 0; ++i) {
             if (template_param_rejects(s, s->type_lists.data[wt.b + i], args[i])) return;
         }
         // With its arguments deduced from the call, a template is a function like any other.

@@ -3838,6 +3838,61 @@ EPlatform f1(Level level) { return level == 9 ? PCount : ForLevel[level]; }
 int f2(const int* values, Level level) { return values[level] + *(values + level); }
 int run() { int v[3] = {10, 20, 30}; return Info::IsValid(P0) + 2 * Info::IsValid(P1) + 10 * Info::Language(P2) + 100 * f1(Level{0}) + 1000 * f1(Level{9}) + f2(v, Level{2}); }
 
+==== a_call_with_every_template_argument_written_and_a_pack_of_them
+struct Str { const char* p; Str(const char* s) : p(s) {} Str(const Str& o) : p(o.p) {} ~Str() {} };
+struct Activity { int id; };
+struct Base {
+    int total;
+    template <class Iface, class... Ps> void Broadcast(Ps... params) const { const_cast<Base*>(this)->total += Sum(params...); }
+    static int One(const Str& s) { return s.p[0]; }
+    static int One(const Activity& a) { return a.id; }
+    static int One(int v) { return v; }
+    static int One(double v) { return (int)v; }
+    static int One(bool& b) { b = true; return 1; }
+    static int One(unsigned v) { return (int)v * 2; }
+    template <class... Ts> static int Sum(Ts&... v) { int r = 0; ((r += One(v)), ...); return r; }
+};
+template <class Policy> struct Mid : Base { typedef int Iface; };
+template <class Sig, class Policy> struct Multi;
+template <class... Ps, class Policy> struct Multi<void(Ps...), Policy> : Mid<Policy> {
+    typedef Mid<Policy> Super;
+    void Broadcast(Ps... params) const { Super::Base::template Broadcast<typename Super::Iface, Ps...>(params...); }
+};
+struct Pol {};
+int run() {
+    Multi<void(const Str&), Pol> a; a.total = 0;
+    Multi<void(const Activity&), Pol> b; b.total = 0;
+    Multi<void(unsigned, double, const Activity&), Pol> c; c.total = 0;
+    Multi<void(const Str&, int, bool&), Pol> d; d.total = 0;
+    Str s("x"); Activity act = {5}; bool flag = false;
+    a.Broadcast(s); b.Broadcast(act); c.Broadcast(2u, 3.0, act); d.Broadcast(s, 4, flag);
+    return a.total + b.total * 1000 + c.total * 10000 + d.total + (flag ? 500000 : 0);
+}
+
+==== a_parameter_that_written_template_arguments_settle
+struct UClass { int id; };
+struct USub { static UClass* StaticClass() { static UClass c = {7}; return &c; } int v; };
+struct UGameSub : USub { static UClass* StaticClass() { static UClass c = {9}; return &c; } };
+template <class T> struct TSubclassOf { UClass* cls; TSubclassOf() = default; TSubclassOf(UClass* from) : cls(from) {} template <class O> TSubclassOf(const TSubclassOf<O>& o) : cls(o.cls) {} UClass* operator*() const { return cls; } operator UClass*() const { return cls; } };
+struct CollectionBase { USub* GetSubsystemInternal(UClass* c) const { static USub s = {}; s.v = c->id; return &s; } };
+template <class TBase> struct Collection : CollectionBase {
+    template <class TSub> TSub* GetSubsystem(const TSubclassOf<TSub>& c) const { return static_cast<TSub*>(GetSubsystemInternal(c)); }
+};
+struct Instance {
+    Collection<USub> subs;
+    template <class TSub> TSub* GetSubsystem() const { return subs.GetSubsystem<TSub>(TSub::StaticClass()); }
+};
+int run() { Instance i; return i.GetSubsystem<UGameSub>()->v * 10 + i.GetSubsystem<USub>()->v; }
+
+==== a_member_pointer_call_where_the_class_is_declared_before_its_definition
+struct Actor;
+struct Base { int b; };
+struct Actor : Base { int v; int Get() { return v + b; } int Twice() { return v * 2; } };
+struct Derived : Actor { int w; };
+int f1(Actor* a, int (Actor::*fn)()) { return (a->*fn)(); }
+int f2(Derived& d, int (Actor::*fn)()) { return (d.*fn)(); }
+int run() { Derived d; d.b = 1; d.v = 5; d.w = 9; return f1(&d, &Actor::Get) * 100 + f2(d, &Actor::Twice); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

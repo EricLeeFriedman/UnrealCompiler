@@ -1255,6 +1255,48 @@ int function_template_order(Sema* s, u32 a, u32 b, u32 argc) {
     return order == 2 ? 0 : order;
 }
 
+// Whether the type `t` names a parameter of the template being deduced other than its first
+// `written` ones, or something whose parameters are not told here.
+bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth);
+
+bool arg_names_beyond_written(Deduction* d, TArg arg, u32 written, u32 depth) {
+    Sema* s = d->s;
+    if (depth > 16) return true;
+    if (arg.kind == ArgKind::Pack) {
+        for (u32 i = 0; i < pack_count(arg); ++i) {
+            if (arg_names_beyond_written(d, s->targs.data[pack_first(arg) + i], written, depth + 1)) return true;
+        }
+        return false;
+    }
+    if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template) return false;
+    if (arg.kind != ArgKind::Type) return true;
+    return is_unresolved(s, arg.type) && names_beyond_written(d, arg.type, written, depth + 1);
+}
+
+bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth) {
+    Sema* s = d->s;
+    if (t == 0 || depth > 16) return true;
+    const Type c = type_of(s, type_of(s, t).canonical);
+    switch (c.kind) {
+        case TypeKind::Param: {
+            int slot = slot_of(d, c.a);
+            return slot < 0 || static_cast<u32>(slot) >= written;
+        }
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
+            return names_beyond_written(d, c.a, written, depth + 1);
+        case TypeKind::Record: {
+            if (c.d == 0) return false;
+            const Inst& in = s->insts.data[c.d];
+            for (u32 i = 0; i < in.arg_count; ++i) {
+                if (arg_names_beyond_written(d, s->targs.data[in.first_arg + i], written, depth + 1)) return true;
+            }
+            return false;
+        }
+        case TypeKind::Builtin: case TypeKind::Enum: return false;
+        default: return true;
+    }
+}
+
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     u32 fn = p->decls.data[tmpl].target;
@@ -1348,10 +1390,16 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             pattern &= ~kQualMask;
         }
         u32 rest = argc > declared ? argc - declared : 0;
+        // (A pack whose elements are all written, one for each argument left, "f<A, Ts...>(xs...)":
+        // they are what is written, and each argument is converted to its parameter.)
+        const Type named = type_of(s, pattern);
+        int pack_slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
+        bool as_written = written_count != 0 && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack &&
+                          pack_count(d.slots[pack_slot]) == rest;
         Temp temp = temp_begin(&s->scratch);
         TArg* list = push_array_zero<TArg>(&s->scratch, rest + 1);
         bool typed = true;
-        for (u32 k = 0; k < rest; ++k) {
+        for (u32 k = 0; k < rest && !as_written; ++k) {
             const Expr& arg = args[declared + k];
             if (arg.type == 0) {
                 typed = false;
@@ -1370,7 +1418,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             list[k] = type_arg(from);
         }
-        bool matched = typed && deduce_expansion(&d, type_arg(pattern), list, rest);
+        bool matched = as_written || (typed && deduce_expansion(&d, type_arg(pattern), list, rest));
         temp_end(temp);
         if (!matched) return -1;
     }
@@ -1382,6 +1430,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.
         if (!names_deducible(s, param, 0)) continue;
+        // (A parameter the written arguments settle: "f<T>(x)" for "const TBox<T>&" takes
+        // whatever converts to that.)
+        if (written_count != 0 && !names_beyond_written(&d, param, written_count, 0)) continue;
         // Not matched. A parameter whose template arguments are all written takes no part in
         // deduction: the argument is converted to it, which is checked once the function's type
         // is made. Otherwise the match may fail by a rule not followed here, so the template

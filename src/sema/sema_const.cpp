@@ -1358,6 +1358,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         bool pack = false;
         for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
             if (p->decls.data[c].kind != DeclKind::Param) continue;
+            // (A requires-expression's parameters in the body are not the function's.)
+            if (p->scopes.data[p->decls.data[c].scope].reserved == kScopeOfRequires) continue;
             ++params;
             if (p->decls.data[c].flags & kDeclPack) pack = true;
         }
@@ -1726,6 +1728,16 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             // unless another is known not to hold.
             bool undecided = false;
             Why undecided_why = Why::Constraint;
+            if (e->frame != nullptr) {
+                // In a constexpr function's body, run for a call: as its typer judges it, with
+                // the requires-expression's parameters and the function's names in scope.
+                int holds = function_requires(s, node, e->env);
+                if (holds >= 0) {
+                    *out = make_value(holds, 32, false);
+                    out->type = type_builtin(s, Builtin::Bool);
+                    return true;
+                }
+            }
             for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
                 const Node r = s->p->nodes.data[child];
                 if (r.kind != NodeKind::Requirement) return fail(e, Why::Constraint);
@@ -1952,6 +1964,65 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     if (eval(&e, node, out, 0)) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
+    return false;
+}
+
+bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 8) return false;
+    for (u32 steps = 0; steps < 4; ++steps) {
+        const Node& at = p->nodes.data[node];
+        bool around = (at.kind == NodeKind::Paren || (at.kind == NodeKind::Unary && static_cast<Tok>(at.op) == Tok::Amp)) && at.first != 0;
+        if (!around) break;
+        node = at.first;
+    }
+    const Node n = p->nodes.data[node];
+    if (n.kind != NodeKind::Name) return false;
+    Eval e = {s, env, Why::None, nullptr, 0};
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!resolve_name(&e, n, &decl, &inst) || decl == 0) return false;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::FunctionTemplate && tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) {
+        // "f<A>": the function of the instance the arguments make, where the template is the
+        // only one of that name (declared again, it is the same template).
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        u32 key = template_key(s, decl);
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].scope != d.scope) continue;
+            if (p->decls.data[x].kind != DeclKind::FunctionTemplate || template_key(s, x) != key || ++steps > 8) return false;
+        }
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> written = {};
+        written.init(&s->scratch, 8);
+        Why why = Why::None;
+        u32 made = 0;
+        bool ok = read_template_args(s, n.tok + 1, env, &written, &why);
+        for (u32 i = 0; ok && i < written.count; ++i) ok = !arg_is_dependent(s, written.data[i]);
+        ok = ok && deduce_call(s, decl, inst, written.data, written.count, nullptr, kDeduceAddress, &made) == 1;
+        temp_end(temp);
+        u32 fn = d.target;
+        if (!ok || fn == 0 || made == 0) return false;
+        QualType type = decl_type(s, fn, made);
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
+        if (p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class) return false;  // (a member: not followed)
+        *out = {};
+        out->kind = ArgKind::Value;
+        out->reserved = kArgFunction;
+        out->type = type_pointer(s, canonical(s, type) & ~kQualMask);
+        out->value = (u64{made} << 32) | fn;
+        return true;
+    }
+    if (d.kind == DeclKind::Var && d.init != 0) {
+        // A constant that is a function's address, "inline static constexpr F* Value = &f<T>;":
+        // what its initializer names, in its own instance.
+        QualType type = decl_type(s, decl, inst);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        const Type pt = canonical_type(s, type);
+        if (pt.kind != TypeKind::Pointer || canonical_type(s, pt.a).kind != TypeKind::Function) return false;
+        if (p->nodes.data[d.init].kind == NodeKind::InitList) return false;
+        return function_address_arg(s, d.init, Env{inst, decl}, out, depth + 1);
+    }
     return false;
 }
 

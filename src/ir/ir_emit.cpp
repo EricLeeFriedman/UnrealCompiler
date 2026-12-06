@@ -1211,10 +1211,11 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
     u32 chosen = exact != 0 ? exact : nodes == 1 ? by_node : 0;
     for (u32 i = chosen != 0 ? chosen - 1 : m->lambdas.count; i < m->lambdas.count; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
-        if (info.has_objects) break;  // (its copy is not made yet)
         pass.size = info.size;
         pass.align = info.align;
-        bool small = info.size == 1 || info.size == 2 || info.size == 4 || info.size == 8;
+        // (One that holds objects with constructors or destructors is passed as such a class
+        // is: by the address of the caller's copy, which the callee ends.)
+        bool small = !info.has_objects && (info.size == 1 || info.size == 2 || info.size == 4 || info.size == 8);
         pass.how = small ? kPassCoerced : kPassAddress;
         if (small) pass.scalar = Scalar{kInt, static_cast<u8>(info.size * 8), false};
         break;
@@ -2574,6 +2575,38 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
     return made;
 }
 
+void emit_global_made(Module* m, u32 var, QualType type, u32 inst);
+
+// A variable template's specialization that is an object made when the program starts, by a
+// function its comdat keeps ("??__E" and its name): defined now, its text kept with the static
+// definitions, as the function that names it is being generated. False if it cannot be made.
+bool made_at_start(Emit* e, u32 pattern, u32 var_inst, QualType type) {
+    Module* m = e->m;
+    Sema* s = e->s;
+    for (u32 i = 0; i < m->failed_globals.count; ++i) {
+        if (m->failed_globals.data[i] == pattern) return false;
+    }
+    Str name = mangled(e, pattern, var_inst);
+    if (name.len == 0) return false;
+    u32 index = note_used(m, name, pattern, var_inst, false);
+    if (m->used.data[index].defined) return true;
+    // (Inside a pack's expansion the generator's substitutions would be lost: not made there.)
+    if (s->pack_subs.count != 0) return false;
+    u64 at = arena_pos(m->out);
+    u32 failed = m->failed_globals.count;
+    emit_global_made(m, pattern, type, var_inst);
+    if (m->failed_globals.count != failed) {
+        arena_reset_to(m->out, at);
+        return false;
+    }
+    u64 len = arena_pos(m->out) - at;
+    char* text = static_cast<char*>(arena_push(m->scratch, len, 1));
+    std::memcpy(text, m->out->base + at, len);
+    arena_reset_to(m->out, at);
+    m->static_definitions.push(Str{text, len});
+    return true;
+}
+
 // The value of the expression at `node` where one of `target` is wanted: as rvalue, but the
 // name of several functions, which has no type of its own, is the one of them `target` points
 // to ("int (*p)(int) = f;").
@@ -2742,7 +2775,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Why why = Why::None;
             NodeKind init_kind = p->nodes.data[init].kind;
             bool zero = init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0);
-            if (!zero) return fail(e, "a variable template's specialization with an initializer that is not zero");
+            if (!zero && !object) return fail(e, "a variable template's specialization with an initializer that is not zero");
+            if (!zero && !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
         }
         Str name = mangled(e, pattern, var_inst);
         if (name.len == 0) return fail(e, "a variable with no mangled name yet");
@@ -2841,6 +2875,19 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // (Or one declared "static inline" in the class with a value of zero, a number or a
                 // pointer: each object file that uses it defines it, zero, and the program keeps one.)
                 if (placed && d.init != 0 && inline_zero_member(s, decl, member_inst)) defined_here = false;
+                NodeKind member_init = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
+                if (placed && is_const && known_as.kind == kPointer && d.init != 0 && member_init != NodeKind::InitList && member_init != NodeKind::ParenInit &&
+                    has_specifier(s, decl, Kw::constexpr_) && !inline_zero_member(s, decl, member_inst) && e->initializers < 4) {
+                    // A constexpr pointer whose value is an address, "inline static constexpr
+                    // const T* Value = &V<T>;": what its initializer computes, in that instance.
+                    Typer around = e->typer;
+                    body_begin(s, &e->typer, decl, member_inst);
+                    ++e->initializers;
+                    Val made = convert(e, rvalue(e, d.init), declared & ~kQualMask, false);
+                    --e->initializers;
+                    e->typer = around;
+                    return made;
+                }
                 Str member_name = placed && !defined_here && !is_reference(s, declared) ? mangled(e, decl, member_inst) : Str{};
                 if (member_name.len == 0) return fail(e, "a static member of a class template");
                 note_used(e->m, member_name, decl, member_inst, false);
@@ -4083,7 +4130,14 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             } else {
                 // An object: a copy of it, which is the callee's own.
                 Str copy = temp_slot(e, pass.size, pass.align);
-                if (canonical_type(s, param).kind == TypeKind::Closure) {
+                if (given == nullptr && closure_with_objects(e->m, s, param) != nullptr) {
+                    // A closure that holds objects: the lambda written here made in the copy, or
+                    // another closure copied into it.
+                    closure_into(e, arg, copy, param & ~kQualMask);
+                } else if (given != nullptr && closure_with_objects(e->m, s, param) != nullptr) {
+                    if (!given[at].is_lvalue || canonical(s, given[at].type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
+                    copy_closure(e, copy, given[at].text, param & ~kQualMask);
+                } else if (canonical_type(s, param).kind == TypeKind::Closure) {
                     // A closure: its bytes.
                     Val from = given != nullptr ? given[at] : expr(e, arg);
                     if (e->why != nullptr) return Val{};
@@ -9476,7 +9530,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
 }
 
 // A variable of a namespace: its definition if it has a constant initializer or none.
-void emit_global_made(Module* m, u32 var, QualType type);
+void emit_global_made(Module* m, u32 var, QualType type, u32 inst = 0);
 
 void emit_variable(Module* m, u32 var) {
     Sema* s = m->s;
@@ -9597,19 +9651,21 @@ void emit_variable(Module* m, u32 var) {
 // a constructor, a number from a call): defined as zero bytes, and a function "global.init.<n>"
 // that llvm.global_ctors runs computes it, and has it ended when the program ends if it must
 // be. One that cannot be computed is noted in Module::failed_globals, and is not defined.
-void emit_global_made(Module* m, u32 var, QualType type) {
+void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
-    bool is_inline = has_specifier(s, var, Kw::inline_);
+    // (A variable template's specialization, `inst`, is each object file's that uses it, as an
+    // inline variable is.)
+    bool is_inline = inst != 0 || has_specifier(s, var, Kw::inline_);
     if (d.init == 0 && zero_object(s, type, 0) && !is_inline) return;  // (defined above, as zero)
     u64 at = arena_pos(m->scratch);
-    if (!sema_mangle(s, var, 0, m->scratch)) {
+    if (!sema_mangle(s, var, inst, m->scratch)) {
         m->failed_globals.push(var);
         return;
     }
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
-    u32 index = note_used(m, name, var, 0, false);
+    u32 index = note_used(m, name, var, inst, false);
     if (m->used.data[index].defined) return;
     u64 size = 0;
     u32 align = 0;
@@ -9628,10 +9684,11 @@ void emit_global_made(Module* m, u32 var, QualType type) {
     e->out = m->out;
     e->scratch = m->scratch;
     e->fn = var;
+    e->inst = inst;
     e->fn_start = start;
     e->labels = 1;
     pack_end(s, s->pack_subs.count);
-    body_begin(s, &e->typer, var, 0);
+    body_begin(s, &e->typer, var, inst);
     // An inline variable is each object file's that uses it, kept once in the program by its
     // comdat, which keeps the function that makes it too ("??__E" and the variable's name).
     Str init_name = {};
@@ -9648,7 +9705,7 @@ void emit_global_made(Module* m, u32 var, QualType type) {
     if (zero_inline) {
         putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name),
              static_cast<unsigned long long>(size), align);
-        index = note_used(m, name, var, 0, false);
+        index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
         return;
     }
@@ -9709,7 +9766,7 @@ void emit_global_made(Module* m, u32 var, QualType type) {
     if (is_inline) {
         putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n",
              S(init_name), S(name), S(name), static_cast<unsigned long long>(size), align);
-        index = note_used(m, name, var, 0, false);
+        index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
         return;
     }

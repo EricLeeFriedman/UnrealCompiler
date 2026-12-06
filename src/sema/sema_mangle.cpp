@@ -642,6 +642,20 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             if (fn == nullptr || *fn == 0) return false;
             u32 function = static_cast<u32>(*fn & 0xFFFFFFFFu);
             const Decl& fd = p->decls.data[function];
+            if (fd.kind == DeclKind::Var && fd.init != 0 && (*fn >> 32) == 0) {
+                // In a variable of a namespace's initializer: "<lambda_N>" counted in that
+                // initializer, then the variable's name and where it is.
+                u32 number = 0;
+                if (!lambda_ordinal(p, fd.init, c.a, &number, 0) || fd.name == 0 || fd.name >= kNameSpecial) return false;
+                char text[24] = {};
+                int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
+                char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+                std::memcpy(kept, text, static_cast<u64>(len));
+                put(m, 'V');
+                put_name(m, Str{kept, static_cast<u64>(len)});
+                put_name(m, ident_text(s, fd.name));
+                return put_scope(m, function, 0);
+            }
             if (fd.kind != DeclKind::Function || fd.init == 0) return false;
             u32 number = 0;
             if (!lambda_ordinal(p, fd.init, c.a, &number, 0)) return false;

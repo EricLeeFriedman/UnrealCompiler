@@ -2281,6 +2281,7 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     return unknown();
 }
 
+bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates);
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth);
 
 Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -2392,7 +2393,26 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             if (named != 0 && read_qualifier(s, target->extra, target->tok - 1, t->env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
                 !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Record) {
                 const Type qc = canonical_type(s, qualifier);
-                if (lookup_in_class(s, qc.a, qc.d, named, &found, &inst, &why, 0) == Found::Yes) own_operator = true;
+                Found has = lookup_in_class(s, qc.a, qc.d, named, &found, &inst, &why, 0);
+                if (has == Found::Yes) own_operator = true;
+                bool declares = false;
+                bool can_move = false;
+                bool templates = false;
+                QualType self = canonical(s, qualifier) & ~kQualMask;
+                if (has == Found::No && !t->in_template && named == kNameOperatorTok + static_cast<u32>(Tok::Equal) && callee.next != 0 && p->nodes.data[callee.next].next == 0 &&
+                    assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates) {
+                    // "FVector::operator=(InVec)": the copy assignment the class is given, of an
+                    // lvalue of it (or of a class derived from it); the object assigned to is "*this".
+                    Expr from = type_expr(t, callee.next, depth + 1);
+                    if (from.type == 0) return unknown();
+                    const Type fc = from.type != 0 ? canonical_type(s, from.type) : Type{};
+                    bool derived = (canonical(s, from.type) & ~kQualMask) == self;
+                    Why base_why = Why::None;
+                    if (!derived && fc.kind == TypeKind::Record && !is_base_of(s, Entity{qc.a, qc.d}, Entity{fc.a, fc.d}, &derived, &base_why, 0)) derived = false;
+                    if (from.category != kLvalue || !derived) return unknown();
+                    s->callees.put(node_key(t, node), (u64{0xFFFFFFFBu} << 32) | qt_index(self));
+                    return lvalue(self);
+                }
             }
         }
         if (target->ref == 0 && plain) {
@@ -2962,6 +2982,29 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     }
     Expr e = type_expr(t, n.first, depth + 1);
     if (e.type == 0) return unknown();
+    if (op == Tok::Plus && canonical_type(s, e.type).kind == TypeKind::Closure) {
+        // "+lambda": a lambda that captures nothing converts to a pointer to its function
+        // (UE's TFuncPtrTypeIfPossible asks); one that captures, or may, does not.
+        const Type c = canonical_type(s, e.type);
+        const Parser* p = s->p;
+        u32 open = p->nodes.data[c.a].tok;
+        if (!tok_is(s, open + 1, Tok::RSquare)) {
+            if (t->judging) t->invalid = true;
+            return unknown();
+        }
+        // (One with "auto" parameters converts to a pointer to whichever function the pointer's
+        // type picks: not followed.)
+        const Node ln = p->nodes.data[c.a];
+        u32 count = 0;
+        for (u32 param = ln.ref; param != 0 && count < ln.op; param = p->decls.data[param].next, ++count) {
+            QualType declared = expr_decl_type(s, param, c.d);
+            if (declared == 0 || is_unresolved(s, declared)) return unknown();
+        }
+        Expr none[kMaxCallArgs] = {};
+        QualType function = body_closure_function(t, e.type, none, ln.op);
+        if (function == 0) return unknown();
+        return prvalue(type_pointer(s, function));
+    }
     return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), &e, 1, 0);
 }
 
@@ -4783,6 +4826,20 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
     }
     if ((*chosen >> 32) == 0xFFFFFFFEu) return str_lit(" Call@*");
+    if ((*chosen >> 32) == 0xFFFFFFFBu) {
+        // "Base::operator=(x)" of the copy assignment the class is given: it takes a const
+        // reference to the class.
+        u64 from = scratch->pos;
+        std::memcpy(arena_push(scratch, 7, 1), " Call@(", 7);
+        u64 at = scratch->pos;
+        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 3} | u32{kQualConst}, scratch);
+        *static_cast<char*>(arena_push(scratch, 1, 1)) = ')';
+        char* text = reinterpret_cast<char*>(scratch->base);
+        for (u64 i = at; i < scratch->pos; ++i) {
+            if (text[i] == ' ') text[i] = '~';
+        }
+        return Str{text + from, scratch->pos - from};
+    }
     if ((*chosen >> 32) == 0xFFFFFFFDu) {
         // A lambda's object called: its parameters' types.
         const Type closure = s->types.data[static_cast<u32>(*chosen)];
@@ -5570,6 +5627,14 @@ bool body_assignment_moves(Typer* t, u32 node) {
     if (type_expr(t, node, 0).type == 0) return false;
     const u64* chosen = t->s->callees.find(node_key(t, node));
     return chosen != nullptr && (*chosen >> 32) == 0xFFFFFFFAu;
+}
+
+bool body_implicit_assignment(Typer* t, u32 node, QualType* cls) {
+    if (t->s->p->nodes.data[node].kind != NodeKind::Call || type_expr(t, node, 0).type == 0) return false;
+    const u64* chosen = t->s->callees.find(node_key(t, node));
+    if (chosen == nullptr || (*chosen >> 32) != 0xFFFFFFFBu) return false;
+    *cls = QualType{static_cast<u32>(*chosen) << 3};
+    return true;
 }
 
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {

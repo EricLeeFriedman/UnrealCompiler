@@ -4932,6 +4932,26 @@ Val call_expr(Emit* e, u32 node) {
     Str into = e->into;
     e->into = Str{};
     if (body_expr(&e->typer, node).type == 0) return fail(e, "a call with no type");
+    if (QualType assigned = 0; body_implicit_assignment(&e->typer, node, &assigned)) {
+        // "Base::operator=(x)" of the assignment the class is given: *this's part of that class
+        // copied from x's (x of that class, or of one derived from it).
+        u64 offset = 0;
+        u64 from_offset = 0;
+        bool down = false;
+        if (e->this_class == 0 || !class_offset(s, e->this_class, assigned, &offset, &down) || down) return fail(e, "an assignment by name of a class that is not this one's base");
+        Str self = this_pointer(e);
+        Str to = offset_address(e, self, offset);
+        Val from = expr(e, p->nodes.data[n.first].next);
+        if (e->why != nullptr) return Val{};
+        if (!from.is_lvalue || !class_offset(s, from.type & ~kQualMask, assigned, &from_offset, &down) || down) return fail(e, "an assignment by name from something else");
+        Str source = offset_address(e, from.text, from_offset);
+        copy_object(e, to, source, assigned, true, 0);
+        Val v = {};
+        v.text = to;
+        v.type = assigned;
+        v.is_lvalue = true;
+        return v;
+    }
     u32 callee = 0;
     u32 callee_inst = 0;
     if (!body_callee(&e->typer, node, &callee, &callee_inst)) {

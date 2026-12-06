@@ -867,7 +867,12 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     }
     QualType type = c.is_template && !deduced ? decl_type_written(s, fn) : expr_decl_type(s, fn, inst);
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
-    if (ft.kind != TypeKind::Function || ((!c.is_template || deduced) && is_unresolved(s, type))) {
+    // (A deduced instance whose result is not known, but whose parameters are: "decltype(auto)
+    // f(...)" whose body is not typed, which another candidate may still beat; it is chosen
+    // with no result.)
+    bool params_known = ft.kind == TypeKind::Function && deduced && is_unresolved(s, ft.a);
+    for (u32 i = 0; params_known && i < ft.c; ++i) params_known = !is_unresolved(s, s->type_lists.data[ft.b + i]);
+    if (ft.kind != TypeKind::Function || ((!c.is_template || deduced) && is_unresolved(s, type) && !params_known)) {
         set->list.push(c);
         return;
     }

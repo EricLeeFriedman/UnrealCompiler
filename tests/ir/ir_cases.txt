@@ -4303,6 +4303,45 @@ int run() {
     return b.total + w.n * 10 + u.n * 100 + MakeV(t).Len() * 1000 + plain(2) * 10000 + s.get() * 100000 + s.twice() * 1000000;
 }
 
+==== a_bases_copy_assignment_called_by_name
+template <class T> struct V { T x, y; V() = default; V(T a, T b) : x(a), y(b) {} };
+using VD = V<double>;
+struct Q : VD { int extra; Q(const VD& v) : extra(5) { VD::operator=(v); } };
+struct P { int a; };
+struct R : P { R(const P& p) { P::operator=(p); } };
+int run() { VD v(1, 2); Q q(v); P p = {3}; R r(p); return (int)(q.x + q.y) + r.a * 10 + q.extra * 100; }
+
+==== a_lambda_that_captures_nothing_as_a_function_pointer_by_plus
+template <class T> T&& declval();
+template <typename F> auto Resolve(F&&, int) -> decltype(+declval<F>());
+template <typename F> auto Resolve(F&&, ...) -> F&&;
+template <typename F> using Ptr_T = decltype(Resolve(declval<F&&>(), 0));
+template <class A, class B> struct Same { static constexpr bool v = false; };
+template <class A> struct Same<A, A> { static constexpr bool v = true; };
+template <class F> struct Holder {
+    F f;
+    template <class G> Holder(G&& g) : f(static_cast<Ptr_T<G>>(g)) {}
+    int call(int x) { return f(x); }
+};
+int run() {
+    int k = 3;
+    auto capturing = [k](int x) { return x + k; };
+    auto plain = [](int x) { return x * 2; };
+    Holder<decltype(capturing)> h(capturing);
+    return Same<Ptr_T<decltype(capturing)>, decltype(capturing)&&>::v + Same<Ptr_T<decltype(plain)>, int (*)(int)>::v * 10 + h.call(1) * 1000;
+}
+
+==== a_variadic_overload_whose_result_its_body_says_ordered_against_the_others
+template <class T> struct V2 { T x; V2 operator+(const V2& o) const { return V2{x + o.x}; } };
+template <class A, class B> struct Rules {};
+template <class A> struct Rules<A, A> { typedef A ResultType; };
+template <class T> V2<T> Concat(const V2<T>& a, const V2<T>& b) { return a + b; }
+template <class A, class B> typename Rules<A, B>::ResultType Concat(const A& a, const B& b) { return a; }
+template <class T1, class T2, class... Rest> decltype(auto) Concat(const T1& a, const T2& b, Rest&&... rest) { return Concat(Concat(a, b), static_cast<Rest&&>(rest)...); }
+int r1(const V2<float>& v, const V2<float>& w) { V2<float> p = v; return (int)Concat(p, w).x; }
+int r2(const V2<float>& v, const V2<float>& w) { return (int)Concat(V2<float>(v), w).x; }
+int run() { V2<float> a = {1}; V2<float> b = {2}; return r1(a, b) + r2(b, b) * 10 + (int)Concat(a, b, b).x * 100; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

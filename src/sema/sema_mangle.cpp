@@ -243,6 +243,19 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             // (A literal given for a parameter of a function template has no type here: an
             // integer.)
             const Type vt = arg.type != 0 ? canonical_type(s, arg.type) : Type{};
+            if (arg.reserved == kArgMember) {
+                // A pointer to a data member of a class with no virtual base: "$0" and its offset
+                // (for a parameter declared "auto", "$M", the type, then "0" and the offset).
+                if (m->auto_value) {
+                    put(m, str_lit("$M"));
+                    if (!put_type(m, canonical(s, arg.type), false)) return false;
+                    put(m, '0');
+                } else {
+                    put(m, str_lit("$0"));
+                }
+                put_number(m, static_cast<i64>(arg.value));
+                return true;
+            }
             if (arg.reserved == kArgFunction) {
                 // A function's address: "$1" and the function's whole name. For a parameter
                 // declared "auto", "$M" and the type it turned out to have come first.

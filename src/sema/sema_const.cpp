@@ -1970,10 +1970,12 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 8) return false;
+    bool address_of = false;
     for (u32 steps = 0; steps < 4; ++steps) {
         const Node& at = p->nodes.data[node];
         bool around = (at.kind == NodeKind::Paren || (at.kind == NodeKind::Unary && static_cast<Tok>(at.op) == Tok::Amp)) && at.first != 0;
         if (!around) break;
+        if (at.kind == NodeKind::Unary) address_of = true;
         node = at.first;
     }
     const Node n = p->nodes.data[node];
@@ -1981,8 +1983,54 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
     Eval e = {s, env, Why::None, nullptr, 0};
     u32 decl = 0;
     u32 inst = 0;
-    if (!resolve_name(&e, n, &decl, &inst) || decl == 0) return false;
+    if (!resolve_name(&e, n, &decl, &inst) || decl == 0) {
+        // (A member of a class that is no template, named in that class's own body before it
+        // is complete, "&UStruct::SuperStruct": the one the parser found.)
+        u32 found = n.ref;
+        if (found == 0 && n.extra != 0 && n.extra < n.tok && tok_is(s, n.tok - 1, Tok::ColonColon)) {
+            // (Looked up in the class the qualifier names, in its own scope.)
+            QualType qualifier = 0;
+            bool is_namespace = false;
+            Why why = Why::None;
+            const PpToken& name = tok_at(s, n.tok);
+            if (read_qualifier(s, n.extra, n.tok - 1, env, &qualifier, &is_namespace, &why) && qualifier != 0 && !is_unresolved(s, qualifier) &&
+                canonical_type(s, qualifier).kind == TypeKind::Record && name.kind == Tok::Identifier) {
+                u32 def = tag_definition(s, canonical_type(s, qualifier).a);
+                u32 scope = def != 0 ? p->decls.data[def].own_scope : 0;
+                const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | name.ident) : nullptr;
+                if (named != nullptr) found = *named;
+            }
+        }
+        if (found == 0 || p->decls.data[found].kind != DeclKind::Field || decl_is_dependent(s, found)) return false;
+        decl = found;
+        inst = 0;
+    }
     const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Field && address_of && n.extra != 0 && n.extra != n.tok) {
+        // "&C::m" of a data member: its offset in its class, and a pointer to a member of that
+        // class. (Of a class with no virtual base: its pointer is that number.)
+        u32 owner = p->scopes.data[d.scope].owner;
+        if (owner == 0) return false;
+        bool outside = false;
+        u32 owner_instance = owner_inst(s, decl, inst, &outside);
+        if (outside) return false;
+        QualType cls = type_record(s, tag_key(s, owner), owner_instance);
+        Why why = Why::None;
+        const RecordLayout* layout = sema_type_layout(s, cls, &why);
+        if (layout == nullptr || layout->vbase_count != 0) return false;
+        i64 offset = -1;
+        for (u32 i = 0; i < layout->field_count; ++i) {
+            if (s->field_decls.data[layout->first_field + i] == decl) offset = static_cast<i64>(s->field_offsets.data[layout->first_field + i] / 8);
+        }
+        QualType field_type = decl_type(s, decl, owner_instance);
+        if (offset < 0 || field_type == 0 || is_unresolved(s, field_type)) return false;
+        *out = {};
+        out->kind = ArgKind::Value;
+        out->reserved = kArgMember;
+        out->type = type_member_pointer(s, canonical(s, field_type), canonical(s, cls) & ~kQualMask);
+        out->value = static_cast<u64>(offset);
+        return true;
+    }
     if (d.kind == DeclKind::FunctionTemplate && tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) {
         // "f<A>": the function of the instance the arguments make, where the template is the
         // only one of that name (declared again, it is the same template).

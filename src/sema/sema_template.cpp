@@ -182,6 +182,9 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     if (param_type == 0 || is_unresolved(s, param_type)) return true;  // auto, or not known: as the expression has it
     const Type& ct = canonical_type(s, param_type);
     u64 bits = in.value;
+    // A function's address for a parameter that is a pointer to a function, a data member's for
+    // one that is a pointer to a member: as given.
+    if ((in.reserved == kArgFunction && ct.kind == TypeKind::Pointer) || (in.reserved == kArgMember && ct.kind == TypeKind::MemberPointer)) return true;
     if (ct.kind == TypeKind::Builtin) {
         if (ct.builtin == Builtin::Bool) {
             bits = bits != 0 ? 1 : 0;

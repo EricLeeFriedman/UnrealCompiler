@@ -4495,6 +4495,78 @@ int run() {
     return (int)(u[0] + (u[1] & 0xffff) + s[0] * 10 + s[1] * 1000);
 }
 
+==== arrays_of_addresses_of_variables_as_constants
+struct Base { int kind; };
+struct PA { int kind; int x; };
+struct PB { int kind; double y; };
+struct Statics { static const PA NewProp_A; static const PB NewProp_B; static const Base* const PropPointers[]; };
+const PA Statics::NewProp_A = { 1, 5 };
+const PB Statics::NewProp_B = { 2, 7.5 };
+const Base* const Statics::PropPointers[] = { (const Base*)&Statics::NewProp_A, (const Base*)&Statics::NewProp_B };
+int g1 = 3, g2 = 4;
+int* table[] = { &g1, &g2, nullptr };
+int run() { return Statics::PropPointers[0]->kind + Statics::PropPointers[1]->kind * 10 + *table[1] * 100 + (table[2] == nullptr) * 1000; }
+
+==== a_reference_bound_through_a_conversion_function_that_returns_one
+struct Name { int id; };
+template <class T> struct Ref { T* p; operator T&() const { return *p; } };
+int take(const Name& n) { return n.id; }
+int run() { Name a = {7}; Ref<const Name> r = {&a}; const Name& b = r; return take(r) + b.id * 10; }
+
+==== a_concept_whose_requires_ends_in_a_pack
+namespace Priv {
+template <typename Concept, typename... Ts> static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+template <typename Concept, typename... Ts> static char (&ModelsResolve(...))[1];
+}
+template <typename Concept, typename... Args> constexpr bool TModels_V = sizeof(Priv::ModelsResolve<Concept, Args...>(0)) == 2;
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using Type = T; };
+struct CFast { template <typename T, typename...> auto Requires(T* f) -> decltype(f->GetFast()); };
+struct Params { int v; };
+template <class T> typename EnableIf<TModels_V<CFast, T>, const Params>::Type Fixup(const Params& p) { return Params{p.v + 100}; }
+template <class T> typename EnableIf<!TModels_V<CFast, T>, const Params>::Type Fixup(const Params& p) { return p; }
+struct WithFast { int GetFast() { return 1; } };
+struct Plain { };
+int run() { Params p = {3}; return Fixup<WithFast>(p).v + Fixup<Plain>(p).v * 1000; }
+
+==== copies_of_unions_and_of_arrays_of_objects
+int g_copies;
+struct C { int v; C(int k = 0) : v(k) {} C(const C& o) : v(o.v + 1) { ++g_copies; } };
+struct Holder { C items[3]; int tag; };
+struct WithUnion { int kind; union { int i; float f; }; };
+int run() {
+    Holder a; a.items[0] = C(1); a.items[1] = C(2); a.items[2] = C(3); a.tag = 9;
+    Holder b = a;
+    WithUnion u; u.kind = 1; u.i = 42; WithUnion w = u;
+    return b.items[0].v + b.items[2].v * 10 + g_copies * 100 + b.tag * 1000 + w.i * 10000;
+}
+
+==== designated_initializers_of_a_union_member
+union U { const char* a; const wchar_t* w; unsigned long long n; };
+struct L {
+    U either; int kind;
+    template <int N> L(const wchar_t (&lit)[N]) : either{.w = lit}, kind(N) {}
+    template <int N> L(const char (&lit)[N]) : either{.a = lit}, kind(-N) {}
+};
+int run() { L x(L"abc"); L y("hello"); U u{.w = L"zz"}; return x.kind + (x.either.w[1] == L'b') * 10 + y.kind * 100 + (u.w[0] == L'z') * 10000; }
+
+==== extern_declarations_inside_functions
+int GCounter = 5;
+namespace N { int GInner = 7; int f() { extern int GInner; return GInner * 2; } }
+int run() { extern int GCounter; GCounter += 1; return GCounter + N::f() * 10; }
+
+==== a_call_through_a_pointer_to_a_function_pointer
+int g;
+void bump(void* p) { g += *(int*)((char*)p + 8); }
+int run() {
+    struct { void (*fn)(void*); int v; } block = { &bump, 5 };
+    void* thunk = &block;
+    (*(void(**)(void*))thunk)(thunk);
+    void (*f)(void*) = bump;
+    (*f)(thunk);
+    return g;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

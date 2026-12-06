@@ -1617,6 +1617,20 @@ label keeps the statements it is in and how many objects were alive where each b
 32 bits of each 64-bit half, unsigned or signed, as clang writes them: masked or shifted in
 "<2 x i64>", then given back as the first argument's type.
 
+An array of pointers of a namespace or a static member is given its elements as constants
+where each is a variable's address, through casts that keep it ("(const FPropertyParamsBase*)
+&NewProp_X" in UHT's PropPointers tables). A static member's definition outside its class
+whose class needs making is made when the program starts, as a namespace variable is.
+
+A concept whose Requires ends in a pack ("template <typename T, typename...>") is given the
+pack empty. "_mm_prefetch" is LLVM's prefetch. A reference bound to an object of another class
+whose conversion function returns a reference to one of its class ("TRetainedRef<const
+FName>") is what the conversion returns; an object made from one is a copy of that. A union
+with no copy of its own is copied as bytes, and an array of objects with copies of their own
+element by element. A union's ".m = value" makes that member. "extern T x;" in a function is
+the variable of that name of the namespace around it. "(*(void(**)(void*))p)(p)" calls the
+function pointer "*" reaches, where "*" of a pointer to a function is dropped.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2333,14 +2347,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 229 |
-| Functions generated in them, all computing what clang's do | 2248 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2069 |
+| Cases | 236 |
+| Functions generated in them, all computing what clang's do | 2271 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2086 |
 
-On the 72 quick-benchmark compiles, 249,752 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 250,120 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 249,586 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 249,955 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

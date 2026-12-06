@@ -2192,7 +2192,7 @@ Expr builtin_call(Sema* s, u32 tok) {
     static const Known known[] = {
         {"__debugbreak", Builtin::Void},          {"__builtin_trap", Builtin::Void},
         {"__builtin_unreachable", Builtin::Void}, {"__builtin_expect", Builtin::Long},
-        {"__builtin_assume", Builtin::Void},
+        {"__builtin_assume", Builtin::Void},      {"_mm_prefetch", Builtin::Void},
         {"__builtin_rotateleft32", Builtin::UInt}, {"__builtin_rotateright32", Builtin::UInt},
         {"__builtin_rotateleft64", Builtin::ULongLong}, {"__builtin_rotateright64", Builtin::ULongLong},
         {"__builtin_popcount", Builtin::Int},     {"__builtin_popcountll", Builtin::Int},
@@ -4493,7 +4493,18 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
     // As many arguments as the template has parameters, none of them a pack.
     u32 params[32];  // plain-data-ok: template_params fills `n`
     u32 n = template_params(s, tmpl, params, 32);
-    if (n != count) return -1;
+    // (A last parameter that is a pack, "template <typename T, typename...>", is given none.)
+    TArg with_pack[33] = {};
+    if (n == count + 1 && n <= 32 && p->decls.data[params[n - 1]].kind == DeclKind::TemplateTypeParam && (p->decls.data[params[n - 1]].flags & kDeclPack)) {
+        for (u32 i = 0; i < count; ++i) with_pack[i] = args[i];
+        with_pack[count].kind = ArgKind::Pack;
+        with_pack[count].value = u64{s->targs.count} << 32;
+        args = with_pack;
+        count = n;
+        --n;  // (the pack is checked no further)
+    } else if (n != count) {
+        return -1;
+    }
     for (u32 i = 0; i < n; ++i) {
         if (p->decls.data[params[i]].kind != DeclKind::TemplateTypeParam || (p->decls.data[params[i]].flags & kDeclPack)) return -1;
     }

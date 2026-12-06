@@ -35,7 +35,7 @@ lists, runs the actions and exits with 0 if all succeeded, 1 if an action failed
 or load error, or UBT's own exit code if planning failed.
 
 Options: `--jobs <n>` (default one per physical core), `--stop-on-error`, `--report <file>`,
-`--history <file>`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--quiet`, and for `ubt` `--keep-actions` and `--actions <file>`.
+`--history <file>`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--server <exe>`, `--quiet`, and for `ubt` `--keep-actions` and `--actions <file>`.
 
 ## What it works out
 
@@ -79,9 +79,10 @@ of action, each PCH, the costliest groups and the slowest actions.
 ## Running
 
 One worker thread per job slot takes the highest-priority ready action and runs it. Each action
-has a `Route`. `Spawn` starts the command UBT wrote. `Frontend` is the hook for our compiler:
-once it can write object files, the analysis marks the compiles it accepts and the executor
-hands those over, a group at a time, instead of starting a process for each.
+has a `Route`. `Spawn` starts the command UBT wrote. `Server` sends it to the compile server
+([below](#through-the-compile-server)). `Frontend` is the hook for our compiler: once it can
+write object files, the analysis marks the compiles it accepts and the executor hands those
+over, a group at a time, instead of starting a process for each.
 
 A spawned action's output is captured and printed with its progress line, so lines from two
 actions never mix. On failure, its outputs are deleted when UBT asked for that, and everything
@@ -91,6 +92,29 @@ that depends on it is skipped while unrelated work carries on (or stops, with
 
 A cut of the real build, the Core PCH and 48 Core translation units, runs through it in 16.7 s
 on 14 job slots the first time and 10.4 s once the files are in the disk cache.
+
+## Through the compile server
+
+With `--server <ucc-server.exe>` every compile goes to the compile server
+([compile-server.md](compile-server.md)) instead of being started by `ucc-build`; links and
+other actions are still started here. The server is the process that stays up between builds,
+and the place our frontend will run: it will keep parsed headers and template instances there,
+which a process started per file cannot. Today it runs the same command UBT wrote, so the
+outputs are the same.
+
+`ucc-build` uses the pipe the driver shim uses (`UCC_ENDPOINT`, or the per-user default), so
+builds through either share one server, and starts the given server when none is running. The
+compiler writes into a pipe of `ucc-build`'s, whose handle the server duplicates, so output is
+captured and printed exactly as for a spawned action. When the server cannot be reached or
+cannot run a compile, that compile is started directly and the summary counts it:
+
+```
+ucc-build: the compile server ran 1892 actions
+```
+
+The report has no CPU time for compiles the server ran (the server does not measure it), so
+`build_report.py` shows only their wall time. On Linux the server cannot take another process's
+pipe as output, so every compile is started directly there.
 
 ## Against UBT's own executor
 
@@ -217,7 +241,7 @@ output path, so it names the same action in every later export.
 
 ## Limits
 
-- Everything is spawned; nothing goes to our frontend or the compile server yet.
+- Nothing goes to our frontend yet. Through the compile server, compiles run the same command.
 - Without `--history`, costs are a fixed one second per action and priority is chain length.
   The history keeps the last time seen, not an average, and never drops old entries.
 - The job count is fixed apart from the memory brake, which reacts to memory already in use

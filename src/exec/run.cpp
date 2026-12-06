@@ -1,5 +1,6 @@
 #include "exec/run.h"
 
+#include "base/atomic.h"
 #include "base/heap_guard.h"
 #include "exec/text.h"
 #include "server/os.h"
@@ -88,16 +89,23 @@ static u32 ready_pop(Runner* r) {
 
 // ---------------------------------------------------------------- running one action
 
-SpawnResult run_action_spawn(void* context, Arena* arena, const Graph& graph, u32 index) {
+SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 index) {
+    ActionRunner* runner = static_cast<ActionRunner*>(context);
     const Action& action = graph.actions[index];
     // Route::Frontend is where a compile will go to our own compiler. Nothing chooses it yet, so
-    // every action is the command UBT wrote, run as UBT would run it.
+    // every action is the command UBT wrote, run as UBT would run it, here or in the server.
     SpawnDesc desc = {};
     desc.command_path = graph_str(&graph, action.command_path);
     desc.arguments = graph_str(&graph, action.command_args);
     desc.working_dir = graph_str(&graph, action.working_dir);
     desc.below_normal_priority = true;  // as UBT's executors do, so a build leaves the machine usable
-    return spawn_and_wait(static_cast<Spawner*>(context), arena, desc);
+    if (action.route == Route::Server && runner->server) {
+        bool ran = false;
+        SpawnResult result = compile_server_run(runner->server, arena, desc, &ran);
+        if (ran) return result;
+        atomic_add(&runner->server->fallbacks, 1u);
+    }
+    return spawn_and_wait(&runner->spawner, arena, desc);
 }
 
 static void skip(Runner* r, u32 action) {

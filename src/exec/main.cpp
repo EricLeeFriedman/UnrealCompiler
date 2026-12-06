@@ -39,6 +39,7 @@ static const char kUsage[] =
     "  --memory-limit <p> start nothing new while p% of memory is in use (default 90, 100 = never hold)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
     "  --no-pch-debug-info  run PCH compiles exactly as UBT wrote them\n"
+    "  --server <exe>     send compiles to the compile server, starting this one if none runs\n"
     "  --report <file>    write groups, PCHs and per-action timings as JSON\n"
     "  --history <file>   schedule by the action times in this file, and add this run's to it\n"
     "  --quiet            print only failures and the summary\n"
@@ -50,6 +51,7 @@ struct Options {
     Str actions_path;
     Str report_path;
     Str history_path;
+    Str server_exe;
     RunOptions run;
     bool keep_actions;
     bool no_pch_debug_info;
@@ -89,6 +91,8 @@ static bool parse_options(Slice<Str> args, Options* options) {
                 return false;
         } else if (str_eq(arg, str_lit("--report")) && has_value) {
             options->report_path = args[++i];
+        } else if (str_eq(arg, str_lit("--server")) && has_value) {
+            options->server_exe = args[++i];
         } else if (str_eq(arg, str_lit("--history")) && has_value) {
             options->history_path = args[++i];
         } else if (str_eq(arg, str_lit("--actions")) && has_value && is_ubt) {
@@ -138,6 +142,7 @@ static int build(Arena* arena, const Options& options, Str path) {
     }
     graph_analyze(graph);
     u32 pch_debug_info = options.no_pch_debug_info ? 0 : graph_share_pch_debug_info(graph);
+    if (options.server_exe.len != 0) graph_route_to_server(graph);
     // A history file that does not exist yet is the first run with one.
     Str history = {};
     if (options.history_path.len != 0 && file_read(arena, options.history_path, &history))
@@ -180,13 +185,32 @@ static int build(Arena* arena, const Options& options, Str path) {
             dir_create(arena, dir);
         }
         keep_system_awake();
-        Spawner spawner = {};
-        if (!spawner_init(&spawner)) {
+        ActionRunner runner = {};
+        if (!spawner_init(&runner.spawner)) {
             errf("ucc-build: could not prepare to start processes\n");
             return 2;
         }
-        ok = run_graph(graph, options.run, run_action_spawn, &spawner, &results, &summary);
+        CompileServer server = {};
+        if (options.server_exe.len != 0) {
+            // The shim's pipe, so builds through ucc-build and through the shim share one server.
+            server.endpoint = ucc::os_getenv(arena, "UCC_ENDPOINT");
+            if (server.endpoint.empty()) server.endpoint = ucc::os_default_endpoint(arena);
+            server.server_exe = ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(options.server_exe.data), options.server_exe.len});
+            runner.server = &server;
+        }
+        ok = run_graph(graph, options.run, run_action, &runner, &results, &summary);
         put_run_summary(&text, summary);
+        if (runner.server) {
+            put(&text, "ucc-build: the compile server ran ");
+            put_u64(&text, server.routed);
+            put(&text, " actions");
+            if (server.fallbacks != 0) {
+                put(&text, "; ");
+                put_u64(&text, server.fallbacks);
+                put(&text, " ran here because it could not take them");
+            }
+            put_char(&text, '\n');
+        }
         print(text_str(&text));
         text.chars.clear();
         if (options.history_path.len != 0) {

@@ -29,11 +29,12 @@ enum class ActionKind : u8 {
     Link,
 };
 
-// How an action is carried out. Every action is Spawn today. Frontend is the hook for our own
-// compiler: once it can write object files, graph_analyze marks the compiles it accepts and the
-// executor hands those to it instead of starting the command UBT wrote.
+// How an action is carried out. Spawn unless graph_route_to_server chose Server. Frontend is
+// the hook for our own compiler: once it can write object files, the compiles it accepts are
+// marked and handed to it instead of starting the command UBT wrote.
 enum class Route : u8 {
     Spawn,     // start `command_path` with `command_args`: clang-cl, cl, the linker, anything else
+    Server,    // the compile server runs the same command, in a process that stays up between builds
     Frontend,  // compile in our own frontend (not implemented)
 };
 
@@ -151,6 +152,11 @@ void graph_analyze(Graph* graph);
 // every module that uses it. Returns how many compiles have the argument. Call after
 // graph_analyze.
 u32 graph_share_pch_debug_info(Graph* graph);
+
+// Sends every compile through the compile server (docs/compile-server.md). The server runs the
+// command UBT wrote, so the outputs are the same; it is the warm process our own compiler will
+// live in. Returns how many actions now go to the server.
+u32 graph_route_to_server(Graph* graph);
 
 inline Str graph_str(const Graph* graph, StrId id) { return strtab_get(&graph->strings, id); }
 

@@ -458,6 +458,16 @@ void graph_analyze(Graph* graph) {
     temp_end(temp);
 }
 
+u32 graph_route_to_server(Graph* graph) {
+    u32 routed = 0;
+    for (u32 i = 0; i < graph->actions.count; ++i) {
+        if (graph->actions[i].kind != ActionKind::Compile) continue;
+        graph->actions[i].route = Route::Server;
+        ++routed;
+    }
+    return routed;
+}
+
 u32 graph_share_pch_debug_info(Graph* graph) {
     const Str extra = str_lit(ucc::kPchDebugInfoArg);
     u32 changed = 0;

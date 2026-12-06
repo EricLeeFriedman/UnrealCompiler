@@ -2030,10 +2030,16 @@ fate is known when a function names it:
   "static.end.<n>", given to atexit, as a static local's is. One whose initializer cannot be
   generated is not defined, and a function that names it is not generated. (They were named
   as variables some other object file defines, which would not link.)
-- An inline variable that is not zero bytes is not generated yet: each object file that uses
-  it would make it, guarded so that the program makes it once.
+- An inline variable is each object file's that uses it, "linkonce_odr" in a comdat of its
+  own, which the program keeps once. One made when the program starts is made by a function of
+  its own ("??__E" and the variable's name, in a comdat too), which llvm.global_ctors runs with
+  the variable as its key, so that it runs once, with the variable that is kept.
+- A const object of a namespace (not constexpr, not extern) is the object file's own,
+  "internal", with its name; it is read where the module keeps it. A number of one written in
+  parentheses or braces, "inline const float X(90.0f)", is read as one after "=".
 
-".m = x" of a member of an unnamed union in the class writes x where that member is.
+".m = x" of a member of an unnamed union in the class writes x where that member is. An array
+member given empty parentheses in a constructor, "Pad()", is zeros.
 
 "Base::operator[](i)" calls the operator function of the class the qualifier names.
 "__builtin_huge_val", "__builtin_inf" and "__builtin_nan" ("" or "0") are constants.
@@ -2206,14 +2212,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 197 |
-| Functions generated in them, all computing what clang's do | 2026 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1896 |
+| Cases | 199 |
+| Functions generated in them, all computing what clang's do | 2042 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1901 |
 
-On the 72 quick-benchmark compiles, 246,181 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 247,019 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 245,862 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 246,707 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

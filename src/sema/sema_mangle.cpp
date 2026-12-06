@@ -996,7 +996,12 @@ bool mangle_variable(Mangler* m, u32 var) {
     // for anyone else, and is not written here.
     // (Unless it is declared extern, here or before: "extern const int n;".)
     bool own_const = c.kind == TypeKind::Pointer ? (qt_quals(q) & kQualConst) != 0 : (qt_quals(q) & kQualConst) != 0;
-    if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var)) return false;
+    // (An inline one is the program's, and an object of a class has a name, its own, that the
+    // module defines it by.)
+    bool inline_var = false;
+    const DeclSyntax* vx = syntax_or_null(s, var);
+    for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && !inline_var; ++tok) inline_var = kw_at(s, tok) == Kw::inline_;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var) && !inline_var && c.kind != TypeKind::Record) return false;
     put(m, '?');
     const Inst* in = m->inst != 0 ? &s->insts.data[m->inst] : nullptr;
     if (in != nullptr && in->tmpl != 0 && p->decls.data[in->tmpl].kind == DeclKind::VarTemplate) {

@@ -4153,6 +4153,13 @@ struct M {
 int f(int v) { return (int)M::Clamp(v, 0, E::MaxValue); }
 int run() { return f(7) + f(1) * 10 + f(-4) * 100; }
 
+==== a_variable_defined_with_the_decltype_of_its_declaration
+template <class F> struct Delegate { F* fn; int Execute(int a) const { return fn(a); } };
+inline int twice(int a) { return a * 2; }
+namespace N { extern Delegate<int(int)> D; }
+namespace N { decltype(D) D = {&twice}; }
+int run() { return N::D.Execute(21); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

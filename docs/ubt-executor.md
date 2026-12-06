@@ -112,6 +112,12 @@ cannot run a compile, that compile is started directly and the summary counts it
 ucc-build: the compile server ran 1892 actions
 ```
 
+The full unity editor build this way (clang-cl, 14 jobs, PCH debug info shared, order from
+earlier times): 3,436 s against 3,394 s with every compile started by `ucc-build`, which is
+within the spread between runs. All 1,892 compiles went through the server and none fell back;
+the server's own overhead averaged 0.23 ms per compile. All 3,936 actions succeeded, and UBT
+then planned nothing to do.
+
 The report has no CPU time for compiles the server ran (the server does not measure it), so
 `build_report.py` shows only their wall time. On Linux the server cannot take another process's
 pipe as output, so every compile is started directly there.

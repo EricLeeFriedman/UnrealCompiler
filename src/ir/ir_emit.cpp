@@ -2290,19 +2290,32 @@ bool is_imported(Sema* s, u32 decl) {
 // gives it, so that the program keeps one; that is known for one in the function's outermost
 // block. Only a variable whose first value is known while compiling: a number or a pointer
 // with a constant initializer or none, or an object of plain bytes with none.
+void use_intrinsic(Emit* e, const char* declaration);
+
+// A thread_local variable's address for this thread: LLVM's intrinsic gives it, each time.
+Str thread_address(Emit* e, Str name) {
+    use_intrinsic(e, "nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)");
+    ensure_block(e);
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = call ptr @llvm.threadlocal.address.p0(ptr %.*s)\n", S(made), S(name));
+    return made;
+}
+
 Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
     Module* m = e->m;
     const Decl& d = p->decls.data[decl];
     u64 key = (u64{e->inst} << 32) | decl;
+    // (A thread_local one is one object for each thread, whose first value is a constant.)
+    bool per_thread = has_specifier(s, decl, Kw::thread_local_);
     for (u32 i = 0; i < m->static_keys.count; ++i) {
         if (m->static_keys.data[i] != key) continue;
         if (guard != nullptr) *guard = m->static_guards.data[i];
-        return m->static_names.data[i];
+        return per_thread ? thread_address(e, m->static_names.data[i]) : m->static_names.data[i];
     }
-    if (has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) {
-        fail(e, "a local variable that is thread_local or extern");
+    if (has_specifier(s, decl, Kw::extern_)) {
+        fail(e, "a local variable that is extern");
         return Str{};
     }
     QualType type = declared_type(e, decl);
@@ -2359,6 +2372,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
         ok = false;
     }
     bool guarded = false;
+    if (!ok && per_thread) {
+        fail(e, "a thread_local local variable made the first time through");
+        return Str{};
+    }
     if (!ok) {
         // Not a value known while compiling: zeros, and made the first time the declaration is
         // come to (declare_local), behind a guard.
@@ -2412,7 +2429,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
     }
     u64 text_at = arena_pos(e->scratch);
     if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
-    putf(e->scratch, "%.*s = %s global ", S(name), shared ? "linkonce_odr dso_local" : "internal");
+    putf(e->scratch, "%.*s = %s %sglobal ", S(name), shared ? "linkonce_odr dso_local" : "internal", per_thread ? "thread_local " : "");
     if (sc.kind != kNone && sc.kind != kVoid) {
         putf(e->scratch, "%s %s", mem_type(sc), value);
     } else {
@@ -2432,7 +2449,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr) {
     m->static_definitions.push(text);
     m->static_guards.push(guard_name);
     if (guard != nullptr) *guard = guard_name;
-    return name;
+    return per_thread ? thread_address(e, name) : name;
 }
 
 // The address of function `decl` of instance `fn_inst`, whose type is `fn_type`, as a value.

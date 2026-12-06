@@ -4567,6 +4567,28 @@ int run() {
     return g;
 }
 
+==== aggregates_with_bases_from_braced_lists
+struct BaseP { const char* name; int flags; short a, b; };
+struct FnP : BaseP { };
+struct SparseP : BaseP { const char* owner; int extra; };
+int g;
+const FnP Fn = { { "Get", 7, 1, 2 }, };
+const SparseP Sp = { { "Sp", 3, 0, 0 }, "Own", 9 };
+int run() { FnP local = { { "L", 11, 5, 6 } }; return Fn.flags + Fn.b * 10 + (Fn.name[0] == 'G') * 100 + Sp.extra * 1000 + (Sp.owner[0] == 'O') * 10000 + local.a * 100000; }
+
+==== a_union_member_with_an_initializer_of_its_own
+union LN { const char* a; const wchar_t* w; mutable unsigned long long packed = 0; };
+struct Lazy { LN either; int n; template <int N> Lazy(const char (&lit)[N]) : either{.a = lit}, n(N) {} Lazy() : n(0) {} };
+int run() { Lazy x("abcd"); Lazy y; return x.n + (x.either.a[2] == 'c') * 10 + (y.either.packed == 0) * 100; }
+
+==== arrays_of_function_addresses_as_constants
+struct Obj { int id; };
+Obj* MakeA(int phase);
+Obj* MakeB(int phase) { static Obj b = {2}; return phase ? &b : nullptr; }
+Obj* MakeA(int phase) { static Obj a = {1}; return phase ? &a : nullptr; }
+Obj* (*const Singletons[])(int) = { MakeA, &MakeB };
+int run() { return Singletons[0](1)->id + Singletons[1](1)->id * 10 + (Singletons[1](0) == nullptr) * 100; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

@@ -235,13 +235,18 @@ struct Emit {
                            //   where "__builtin_LINE()" written in one of them is
     u32 epilogue;          // a destructor: the label where that begins
     u32 scope_ids[64];     // the statements being generated that end what is declared in them, outermost
-    u32 scope_depth;       //   first: a number each, counted up through the function
+    u32 scope_clean[64];   //   first: a number each, counted up through the function, and how many
+                           //   objects were alive where each began
+    u32 scope_depth;
     u32 scope_next;
     u32 goto_names[16];    // the labels of the function met so far, where they are or in a goto: the
     u32 goto_labels[16];   //   identifier, the block,
     u32 goto_clean[16];    //   how many objects are alive there (for one not reached yet: at the gotos),
     u32 goto_scope[16];    //   the statement it is in (for one not reached yet: scope_next at the last goto),
     bool goto_placed[16];  //   and whether the label itself has been reached
+    u32 goto_chain[16][16];        // for a label reached: the statements it is in, outermost first,
+    u32 goto_chain_clean[16][16];  //   with the objects alive where each began, and how many
+    u32 goto_depth[16];
     u32 goto_count;
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
     QualType clean_type[128];  //   variables and parameters
@@ -7053,6 +7058,7 @@ void statement(Emit* e, u32 node) {
             fail(e, "statements nested this deep");
             return;
         }
+        e->scope_clean[e->scope_depth] = e->clean_count;
         e->scope_ids[e->scope_depth++] = ++e->scope_next;
     }
     statement_inner(e, node);
@@ -7614,6 +7620,11 @@ void statement_inner(Emit* e, u32 node) {
                 e->goto_placed[at] = true;
                 e->goto_clean[at] = e->clean_count;
                 e->goto_scope[at] = scope;
+                e->goto_depth[at] = e->scope_depth < 16 ? e->scope_depth : 16;
+                for (u32 i = 0; i < e->goto_depth[at]; ++i) {
+                    e->goto_chain[at][i] = e->scope_ids[i];
+                    e->goto_chain_clean[at][i] = e->scope_clean[i];
+                }
                 if (!e->terminated) branch(e, e->goto_labels[at]);
                 begin_block(e, e->goto_labels[at]);
                 statement(e, n.last);
@@ -7623,6 +7634,13 @@ void statement_inner(Emit* e, u32 node) {
                 // Back to a label: the statement it is in must still be open.
                 bool open = e->goto_scope[at] == 0;
                 for (u32 i = 0; i < e->scope_depth && !open; ++i) open = e->scope_ids[i] == e->goto_scope[at];
+                if (!open && e->scope_depth < 16 && e->goto_depth[at] < 16) {
+                    // (Or back into a statement that has ended, where nothing declared in it
+                    // was alive at the label: the statements both are in, and below them none.)
+                    u32 common = 0;
+                    while (common < e->goto_depth[at] && common < e->scope_depth && e->goto_chain[at][common] == e->scope_ids[common]) ++common;
+                    open = common < e->goto_depth[at] && e->goto_chain_clean[at][common] == e->goto_clean[at];
+                }
                 if (!open || e->goto_clean[at] > e->clean_count) {
                     fail(e, "a goto into a statement");
                     return;

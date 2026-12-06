@@ -4463,6 +4463,25 @@ inline int g() { thread_local Q q; return q.a++; }
 int h() { static thread_local Q r; return r.a++; }
 int run() { return g() + h(); }
 
+==== a_goto_back_into_a_statement_that_has_ended
+struct K { int* n; K(int* p) : n(p) {} ~K() { ++*n; } };
+int run() {
+    int ends = 0;
+    int tries = 0;
+    int* h = nullptr;
+    int store = 0;
+    if (h == nullptr) {
+    again:
+        h = &store;
+        ++tries;
+    }
+    {
+        K k(&ends);
+        if (tries < 3) goto again;
+    }
+    return tries + ends * 10;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

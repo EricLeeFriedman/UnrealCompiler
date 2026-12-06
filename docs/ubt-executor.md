@@ -130,6 +130,13 @@ the slowest take three minutes; the 12 PCHs cost 440 s in total. The measured cr
 266 s. So the build is bounded by compile throughput, not by its shape, and what remains to win
 is in the compiler.
 
+The same build with MSVC (UBT's default toolchain, cl 14.50; 3,725 actions: 1,794 compiles,
+1,929 links), one run each: UBT 5,478 s, `ucc-build` 4,854 s, 89% of UBT's time. All actions
+succeeded, and afterwards UBT planned nothing to do, so it takes what `ucc-build` built as its
+own. A first `ucc-build` run of that plan took 4,870 s on 76,200 CPU s; MSVC keeps more than one
+core busy per compile (15.7 cores busy on 14 job slots), which leaves an executor less to gain.
+The PCH debug info change below does not apply: cl has no equivalent argument.
+
 ## PCH debug info
 
 The first change `ucc-build` makes to what UBT planned. UBT asks clang-cl for complete debug info

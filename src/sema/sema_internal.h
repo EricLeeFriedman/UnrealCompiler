@@ -338,6 +338,8 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out);
 // A requires-expression written in the body `t` types ("if constexpr (requires { m.f(); })"):
 // whether every requirement holds there, as far as that is certain: 1, 0, or -1.
 int body_requires(Typer* t, u32 node);
+// The built-in binary operator `op` on operands of these types: what it gives, or no type.
+Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands);
 // Returns what body_pack_end is to be given back.
 u32 body_pack_begin(Typer* t, const PackUse& use, u32 index);
 void body_pack_end(Typer* t, const PackUse& use, u32 before);

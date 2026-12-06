@@ -5446,6 +5446,7 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) 
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
 
 u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
+Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands) { return builtin_binary(s, op, operands[0], operands[1]); }
 u32 specialized_member_inst(Sema* s, u32 fn) { return member_specialization_inst(s, fn); }
 
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct) { return constructor_for(t, type, init, direct, 0); }

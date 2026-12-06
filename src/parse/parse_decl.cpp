@@ -527,6 +527,12 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     u32 outer_scope = p->scope;
     u32 enum_scope = scope_push(p, ScopeKind::Enum, e);
     p->decls.data[e].own_scope = enum_scope;
+    // "enum class A::E : T { ... }" for an "enum class E : T;" declared in A: what is looked up
+    // in that declaration's scope is in this one. (A definition written with a qualifier goes
+    // by no name of its own.)
+    if (qualified && found != 0 && found != e && p->decls.data[found].kind == DeclKind::Enum && p->decls.data[found].own_scope == 0) {
+        p->decls.data[found].own_scope = enum_scope;
+    }
     p->parent = e;
     p->orphans = nullptr;
     u32 saved_greater = nest_begin(p);

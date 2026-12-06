@@ -3987,6 +3987,44 @@ Object* f1() { return new (EC_Internal, nullptr, Name(3), 2) Object(5); }
 Derived* f2(Object* o) { return new (EC_Internal, o) Derived(6); }
 int run() { Object* a = f1(); int r = a->v; Derived* b = f2(a); return made() + r * 100000 + b->w * 1000000; }
 
+==== an_enum_declared_in_a_class_and_defined_outside_it
+template <class E> constexpr bool Any(E f, E c) { return ((unsigned char)f & (unsigned char)c) != 0; }
+class Owner {
+    enum class EF : unsigned char;
+    static constexpr EF Get(unsigned long long r) { return EF(r >> 60); }
+public:
+    unsigned long long refs;
+    bool q1() const;
+    bool q2() const;
+};
+enum class Owner::EF : unsigned char { A = 1, B = 2 };
+inline bool Owner::q1() const { return Any(Get(refs), EF::B); }
+inline bool Owner::q2() const { EF f = Get(refs); return f == EF::A; }
+int run() { Owner o = {2ull << 60}; Owner p = {1ull << 60}; return o.q1() * 10 + p.q2() + o.q2() * 100; }
+
+==== a_template_not_deduced_from_a_base_whose_arguments_differ
+struct Comp { int v; };
+struct Scene : Comp {};
+template <class T> struct Ptr { T* p; };
+struct DefAlloc {}; template <int N> struct Inline {};
+template <class T, class A = DefAlloc> struct Arr { T data[4]; int n; void Reset() { n = 0; } void Add(T x) { data[n++] = x; } };
+template <class T, int N = 8> struct InlineArr : Arr<T, Inline<N>> {};
+struct Actor {
+    Comp* comps[2];
+    template <class C, class A> void Get(Arr<C, A>& out) const { out.Reset(); out.n = 100; }
+    template <class T, class A> void Get(Arr<T*, A>& out) const { out.Reset(); for (Comp* c : comps) out.Add(static_cast<T*>(c)); }
+    template <class T, class A> void Get(Arr<Ptr<T>, A>& out) const { out.Reset(); out.n = 200; }
+    template <class A> void Get(Arr<Comp*, A>& out) const { out.Reset(); out.n = 300; }
+};
+int run() {
+    Scene a, b; a.v = 1; b.v = 2; Actor act = {{&a, &b}};
+    InlineArr<Scene*> s; act.Get(s);
+    Arr<Comp*> c; act.Get(c);
+    Arr<Ptr<Scene>> p; act.Get(p);
+    Arr<int> i; act.Get(i);
+    return s.data[1]->v + s.n * 10 + c.n * 100 + p.n * 1000 + i.n * 10000;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

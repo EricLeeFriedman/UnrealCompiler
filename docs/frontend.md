@@ -1991,6 +1991,15 @@ requires-expression is otherwise judged by, which has no class, keeps what it fi
 A class's operator new and operator delete are static members whether or not they are
 declared so: overload resolution gives them no object.
 
+"enum class A::E : T { ... }" defining an enum declared in A, "enum class E : T;": the parser
+gives the declaration the definition's scope, so the enumerators are found through either, and
+both are one type.
+
+A function template's parameter "TArray<T*, A>&" is not deduced from an object of a class
+whose bases include only specializations of TArray whose arguments certainly differ from it
+("TArray<Comp*, A>&" given a TInlineComponentArray<Scene*>): that template does not take the
+call, which leaves the one that does to be chosen.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2159,14 +2168,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 184 |
-| Functions generated in them, all computing what clang's do | 1955 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1831 |
+| Cases | 186 |
+| Functions generated in them, all computing what clang's do | 1970 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1846 |
 
-On the 72 quick-benchmark compiles, 240,322 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 240,478 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 239,957 are generated: 99.8%. Three of the 72 compiles
+each compile that uses them). 240,128 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

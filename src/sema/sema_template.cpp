@@ -1488,7 +1488,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 bool certain = true;
                 bool related = false;
                 for (u32 next = 0; next < count && certain && !related; ++next) {
-                    if (stack[next].inst != 0 && s->insts.data[stack[next].inst].tmpl == tmpl_wanted) related = true;
+                    // (A specialization of that template whose arguments certainly differ from the
+                    // parameter's, "Arr<Comp*, A>" for a base Arr<Scene*, Inline<8>>, is no match.)
+                    if (stack[next].inst != 0 && s->insts.data[stack[next].inst].tmpl == tmpl_wanted &&
+                        !certainly_differs(s, wanted_class & ~kQualMask, canonical(s, type_record(s, stack[next].decl, stack[next].inst)) & ~kQualMask, 0)) {
+                        related = true;
+                    }
                     u32 def = 0;
                     u32 env = 0;
                     Why why = Why::None;

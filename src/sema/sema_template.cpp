@@ -1685,7 +1685,21 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     if (holds != 1) return holds;
     QualType made = decl_type(s, fn, inst);
     if (made == 0) return -1;
-    if (is_unresolved(s, made)) return unresolved_why(s, made) == Why::Substitution ? 0 : -1;
+    if (is_unresolved(s, made)) {
+        // (A result the body says, "decltype(auto)", which is not worked out, where the
+        // parameters are: the instance takes the call, and is chosen or not by them.)
+        const Type mt = type_of(s, type_of(s, made).canonical);
+        // (Not for a member function: which of its overloads by "this" takes the object is not
+        // judged without their results.)
+        bool params_known = mt.kind == TypeKind::Function && mt.a != 0 && is_unresolved(s, mt.a) && unresolved_why(s, mt.a) != Why::Substitution &&
+                            p->scopes.data[p->decls.data[fn].scope].kind != ScopeKind::Class;
+        // (Nor where its type as written is not a function's, "-> decltype(...)": it would not
+        // be ordered against the others.)
+        QualType as_written = params_known ? decl_type_written(s, fn) : 0;
+        if (as_written == 0 || type_of(s, type_of(s, as_written).canonical).kind != TypeKind::Function) params_known = false;
+        for (u32 i = 0; params_known && i < mt.c; ++i) params_known = !is_unresolved(s, s->type_lists.data[mt.b + i]);
+        if (!params_known) return unresolved_why(s, made) == Why::Substitution ? 0 : -1;
+    }
     *inst_out = inst;
     return 1;
 }

@@ -436,6 +436,9 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 // Whether the assignment at `node`, of an object of a class that declares no operator=, moves
 // what is assigned (it is not an lvalue, and the class is given an operator= that moves).
 bool body_assignment_moves(Typer* t, u32 node);
+// Whether the Call at `node` is "Base::operator=(x)" of the copy assignment class `*cls` is
+// given (it declares none): *this's part of that class copied from x.
+bool body_implicit_assignment(Typer* t, u32 node, QualType* cls);
 // The function the name at `node` ("f", "&f", "(f)") means where a value of `target`, a pointer
 // to a function, is wanted and several functions go by the name: the one of that type.
 bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst);

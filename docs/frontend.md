@@ -1557,6 +1557,20 @@ Written template arguments for a parameter pack followed only by packs go to the
 and the call deduces the rest ("template <class... Es, class... Ts> MakeTupleImpl(Ts&&...)"
 called as "MakeTupleImpl<Ts...>(args...)").
 
+"+lambda" of a lambda that captures nothing is a pointer to its function; of one that captures,
+or may, it is no expression, so a template asking for it ("decltype(+std::declval<F>())" in
+UE's TFuncPtrTypeIfPossible) does not take the call, and TFunction's constructor from a
+lambda is chosen.
+
+"Base::operator=(x)" of a base that declares no assignment is the copy assignment it is given:
+*this's part of that class copied from x (FVector_NetQuantize's constructor).
+
+A function template's instance whose result its body says ("decltype(auto)"), where the body
+is not typed, takes the call with its parameters, and is ordered against the other candidates
+by them: the variadic Concatenate of UE's transforms loses to the two-argument ones. (Not for
+a member function, whose overloads by "this" are not judged without their results, nor for
+one whose type as written is not a function's.)
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2262,14 +2276,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 210 |
-| Functions generated in them, all computing what clang's do | 2134 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1969 |
+| Cases | 213 |
+| Functions generated in them, all computing what clang's do | 2149 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1979 |
 
-On the 72 quick-benchmark compiles, 248,452 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 248,596 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 248,198 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 248,359 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

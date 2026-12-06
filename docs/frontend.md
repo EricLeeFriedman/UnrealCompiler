@@ -2054,6 +2054,21 @@ whose parameter "T" was deduced from an argument before as another type than thi
 declared before ("extern TDelegate<...> D;" then "decltype(D) D;"), is the type of the
 variable's first declaration.
 
+A lambda that captures the enclosing function's parameter pack ("[&Args...]", "[vs...]")
+captures each element as a variable of its own (Capture::element). In the lambda's function the
+pack's slots are as the enclosing function's are, each holding the address of the element or
+of the closure's copy, and "pattern..." in its body goes through them as there.
+
+A lambda's closure holds "this" only if the lambda captures it: written in its captures, or by
+a default capture where its body names "this" or a member that is not static (as the typer
+finds the name, for one the parser does not). A closure that is small enough is then passed
+in a register as clang passes it. (The closure of a lambda written in a constructor's member
+initializer is found by its lambda where the instance its type names differs from the one its
+body is typed in.)
+
+A fold over numbers with a built-in operator ("(0 + ... + vs)") applies it, in the type the
+two operands promote to, element by element.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2222,14 +2237,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 202 |
-| Functions generated in them, all computing what clang's do | 2060 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1918 |
+| Cases | 205 |
+| Functions generated in them, all computing what clang's do | 2086 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1936 |
 
-On the 72 quick-benchmark compiles, 247,356 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 247,366 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 247,056 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 247,076 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

@@ -4160,6 +4160,38 @@ namespace N { extern Delegate<int(int)> D; }
 namespace N { decltype(D) D = {&twice}; }
 int run() { return N::D.Execute(21); }
 
+==== lambdas_that_capture_a_parameter_pack_and_folds_over_numbers
+template <class T, int N> struct Arr {
+    T e[N];
+    Arr() = default;
+    template <class... As> explicit Arr(int, As&&... args) : Arr(0, 0, [&args...](int i) { return T(args... ) + i; }) {}
+    template <class G> Arr(int, int, G g) { for (int i = 0; i < N; ++i) e[i] = g(i); }
+};
+int run2();
+int run() { int seven = 7; Arr<int, 3> a(0, seven); return a.e[0] + a.e[2] * 10 + run2() * 100; }
+template <class... Ts> int sum_by_copy(Ts... vs) { auto l = [vs...]() { return (0 + ... + vs); }; return l(); }
+template <class... Ts> int bump(Ts&... vs) { auto l = [&vs...]() { ((vs += 1), ...); }; l(); return (0 + ... + vs); }
+int run2() { int a = 1, b = 2; return sum_by_copy(3, 4, 5) + bump(a, b) * 100 + a * 1000; }
+
+==== a_lambda_in_a_member_initializer_and_lambdas_that_hold_this_or_not
+template <class T, int N> struct Arr {
+    T e[N];
+    template <class A> explicit Arr(int, A&& arg) : Arr(0, 0, [&arg](int i) { return T(arg) + i; }) {}
+    template <class G> Arr(int, int, G g) { for (int i = 0; i < N; ++i) e[i] = g(i); }
+};
+int run() { int seven = 7; Arr<int, 3> a(0, seven); return a.e[0] + a.e[2] * 10; }
+
+==== lambdas_in_member_functions_that_capture_this_or_not
+template <class F> int call(F f) { return f(); }
+struct S {
+    int v;
+    int a() { return call([this] { return v; }); }
+    int b() { return call([=] { return v * 2; }); }
+    int c() { int k = 3; return call([k] { return k; }); }
+    int d() { return call([&] { return this->v + 1; }); }
+};
+int run() { S s = {5}; return s.a() + s.b() * 10 + s.c() * 100 + s.d() * 1000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

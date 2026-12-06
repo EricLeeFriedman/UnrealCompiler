@@ -117,6 +117,7 @@ struct Capture {
     bool by_ref;
     bool is_init;    // "[x = init]": the variable is the capture list's own
     bool object;     // a copy that is made by a constructor and ended by a destructor
+    u32 element;     // of the enclosing function's parameter pack ("[&Args...]"): which element, + 1; else 0
 };
 UC_ASSERT_PLAIN_DATA(Capture);
 
@@ -138,6 +139,9 @@ struct LambdaInfo {
     bool generic;        // it has "auto" parameters: no function of its own, one for each call's
                          // types, each an entry after this one with those as its fn_type
     bool remote;         // such a function: generated where it is called, not where it is written
+    u32 pack_param;      // it captures the elements of the enclosing function's parameter pack: that
+    u32 pack_count;      //   pack, how many elements it has,
+    u32 pack_type_at;    //   and where their types are in Sema::type_lists
     bool has_objects;    // a capture is a copy of an object with a constructor or a destructor: the
                          // closure is ended where it was made, and is not copied yet
 };
@@ -260,6 +264,8 @@ struct Emit {
     u32 pack_first_slot;         //   the number its first element's slot goes by ("%v<n>": past every declaration's),
     u32 pack_count;              //   how many parameters it is in this instance,
     u32 pack_type_at;            //   and where their types are in Sema::type_lists
+    bool pack_captured;          // a lambda's function: the pack is the enclosing function's, whose elements
+                                 //   it captures; each slot holds the address of the element or its copy
     QualType call_type;          // set for one call that no expression stands for: what the call gives,
     const Val* call_given;       //   and its operands, worked out already: the object first if the function
     u32 call_given_count;        //   is a member that takes one, then the arguments
@@ -1124,9 +1130,22 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Closure) return param_passing(s, type);
     const Type c = canonical_type(s, type);
     Passing pass = {};
+    // (The lambda's info is by the instance its body is typed in, which for one written in a
+    // constructor's member initializer may not be the one its closure type names: then the
+    // only info of that lambda.)
+    u32 exact = 0;
+    u32 by_node = 0;
+    u32 nodes = 0;
     for (u32 i = 0; i < m->lambdas.count; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
-        if (info.node != c.a || info.inst != c.d) continue;
+        if (info.node != c.a || info.remote) continue;
+        if (info.inst == c.d) exact = i + 1;
+        by_node = i + 1;
+        ++nodes;
+    }
+    u32 chosen = exact != 0 ? exact : nodes == 1 ? by_node : 0;
+    for (u32 i = chosen != 0 ? chosen - 1 : m->lambdas.count; i < m->lambdas.count; ++i) {
+        const LambdaInfo& info = m->lambdas.data[i];
         if (info.has_objects) break;  // (its copy is not made yet)
         pass.size = info.size;
         pass.align = info.align;
@@ -2517,7 +2536,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // generated is.
         u32 at = e->typer.pack_at;
         if (decl != e->pack_param || at == 0 || at > e->pack_count) return fail(e, "a parameter pack named where its elements are not gone through");
-        return local_value(e, e->pack_first_slot + at - 1, s->type_lists.data[e->pack_type_at + at - 1]);
+        QualType element = s->type_lists.data[e->pack_type_at + at - 1];
+        if (e->pack_captured && is_reference(s, element)) element = canonical_type(s, element).a;
+        return local_value(e, e->pack_first_slot + at - 1, element);
     }
     QualType declared = declared_type(e, decl);
     if ((declared == 0 || is_unresolved(s, declared)) && d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class &&
@@ -3393,6 +3414,29 @@ Val fold_expr(Emit* e, u32 node) {
             continue;
         }
         if (so_far.type == 0 || typed.type == 0) return fail(e, "a fold over something with no type");
+        TypeKind kinds[2] = {canonical_type(s, so_far.type).kind, canonical_type(s, typed.type).kind};
+        bool arith = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Amp || op == Tok::Pipe ||
+                     op == Tok::Caret;
+        if (arith && kinds[0] == TypeKind::Builtin && kinds[1] == TypeKind::Builtin) {
+            // Numbers: the built-in operator, in the type of the two promoted, as "a op b" is.
+            Expr operands[2] = {so_far, typed};
+            Expr result = expr_operator_builtin(s, op, operands);
+            Scalar sc = result.type != 0 ? scalar_of(s, result.type) : Scalar{};
+            if (sc.kind != kInt && sc.kind != kFloat) return fail(e, "a fold of numbers of this type");
+            Val a = made.is_lvalue ? load(e, made) : made;
+            Val b = one.is_lvalue ? load(e, one) : one;
+            Str x = to_scalar(e, a, sc, false);
+            Str y = to_scalar(e, b, sc, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Val v = {};
+            v.type = result.type;
+            v.scalar = sc;
+            v.text = arithmetic(e, op, sc, x, y);
+            made = v;
+            so_far = result;
+            continue;
+        }
         Expr operands[2] = {so_far, typed};
         OverloadResult r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false);
         if (r.kind != Overload::Chosen || r.decl == 0 || r.reversed || r.value.type == 0) return fail(e, "a fold whose operator is not a function chosen for its operands");
@@ -7752,6 +7796,33 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
             if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return;
             if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_)) return;
         }
+        if (!is_init && d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
+            // The enclosing function's parameter pack, "[&Args...]": each element, as a
+            // variable of its own.
+            if (decl != e->pack_param) {
+                fail(e, "a lambda that captures a parameter pack whose elements are not known");
+                return;
+            }
+            for (u32 i = first; i < e->m->captures.count; ++i) {
+                if (e->m->captures.data[i].decl == decl) return;
+            }
+            bool by_ref = body_capture_mode(s, lambda, d.name) == 2;
+            for (u32 k = 0; k < e->pack_count; ++k) {
+                QualType type = s->type_lists.data[e->pack_type_at + k];
+                if (type == 0 || is_unresolved(s, type)) {
+                    fail(e, "a lambda that captures a variable with no type");
+                    return;
+                }
+                if (is_reference(s, type)) type = canonical_type(s, type).a;
+                Capture c = {};
+                c.decl = decl;
+                c.element = k + 1;
+                c.type = type;
+                c.by_ref = by_ref;
+                e->m->captures.push(c);
+            }
+            return;
+        }
         for (u32 i = first; i < e->m->captures.count; ++i) {
             if (e->m->captures.data[i].decl == decl) return;
         }
@@ -7804,6 +7875,61 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         }
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) find_captures(e, lambda, child, first, depth + 1);
+}
+
+// Whether the tree at `node` names "this", or a member of the class that is not static by its
+// name ("m" is "this->m", "Base::f()" is "this->Base::f()").
+bool names_this(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 400) return node != 0;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::This) return true;
+    // (A name the parser found nothing for, "SuperType::GetPathName" of a base that is a
+    // template's parameter: as the function's typer finds it.)
+    u32 named = n.ref;
+    u32 named_inst = 0;
+    if (n.kind == NodeKind::Name && named == 0 && !body_name(&e->typer, node, &named, &named_inst)) named = 0;
+    if (n.kind == NodeKind::Name && named != 0) {
+        const Decl& d = p->decls.data[named];
+        bool member = p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend);
+        if (member && d.kind == DeclKind::Field) return true;
+        if (member && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate)) {
+            u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : named;
+            if (fn != 0 && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
+        }
+    }
+    if (n.kind == NodeKind::DeclStmt) {
+        for (u32 decl = n.ref; decl < n.extra; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.kind == DeclKind::Var && d.init != 0 && names_this(e, d.init, depth + 1)) return true;
+        }
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (names_this(e, child, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether the lambda at `lambda` captures "this": written in its captures ("this", "*this"),
+// or by its default capture where its body names it.
+bool lambda_uses_this(Emit* e, u32 lambda) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& ln = p->nodes.data[lambda];
+    bool defaulted = false;
+    u32 depth = 0;
+    for (u32 tok = ln.tok + 1, steps = 0; steps < 512; ++tok, ++steps) {
+        Tok kind = tok_at(s, tok).kind;
+        if (depth == 0 && kind == Tok::RSquare) break;
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
+        if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --depth;
+        if (depth == 0 && kw_at(s, tok) == Kw::this_) return true;
+        bool first = tok == ln.tok + 1 || tok_is(s, tok - 1, Tok::Comma);
+        if (depth == 0 && first && (kind == Tok::Equal || kind == Tok::Amp) && (tok_is(s, tok + 1, Tok::Comma) || tok_is(s, tok + 1, Tok::RSquare))) defaulted = true;
+    }
+    // (And, with a default capture, a lambda inside it that names it: its body is looked in too.)
+    return defaulted && names_this(e, ln.last, 0);
 }
 
 // The lambda at `lambda` as the function being generated has it: what it captures and how its
@@ -7881,7 +8007,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
         if (align > info.align) info.align = align;
     }
     info.this_offset = kNoThis;
-    if (e->this_class != 0) {
+    if (e->this_class != 0 && lambda_uses_this(e, lambda)) {
         info.size = (info.size + 7) / 8 * 8;
         info.this_offset = info.size;
         info.size += 8;
@@ -7890,6 +8016,12 @@ i32 lambda_info(Emit* e, u32 lambda) {
     }
     info.size = (info.size + info.align - 1) / info.align * info.align;
     if (info.size == 0) info.size = 1;
+    for (u32 i = 0; i < info.capture_count; ++i) {
+        if (m->captures.data[info.first_capture + i].element == 0) continue;
+        info.pack_param = e->pack_param;
+        info.pack_count = e->pack_count;
+        info.pack_type_at = e->pack_type_at;
+    }
     // What it is called as.
     QualType params[kMaxCallArgs] = {};
     u32 count = 0;
@@ -8000,7 +8132,9 @@ Val lambda_expr(Emit* e, u32 node) {
             }
             continue;
         }
-        Str address = local_address(e, c.decl);
+        QualType element_type = c.element != 0 ? s->type_lists.data[e->pack_type_at + c.element - 1] : 0;
+        if (element_type != 0 && e->pack_captured && is_reference(s, element_type)) element_type = canonical_type(s, element_type).a;
+        Str address = c.element != 0 ? local_value(e, e->pack_first_slot + c.element - 1, element_type).text : local_address(e, c.decl);
         if (e->why != nullptr) return Val{};
         ensure_block(e);
         if (c.by_ref) {
@@ -8197,9 +8331,29 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 fail(e, "a lambda that captures this many variables");
                 break;
             }
-            u32 decl = m->captures.data[info.first_capture + i].decl;
+            const Capture& c = m->captures.data[info.first_capture + i];
+            if (c.element != 0) {
+                // (An element of the enclosing function's parameter pack: its slot is as that
+                // function's is, and holds the address of the closure's copy or of the element.)
+                if (e->indirect_count == kMaxCallArgs) {
+                    fail(e, "a lambda that captures this many variables");
+                    break;
+                }
+                u32 slot = p->decls.count + c.element;
+                e->indirect[e->indirect_count++] = slot;
+                putf(e->out, "  %%v%u = alloca ptr, align 8\n", slot);
+                continue;
+            }
+            u32 decl = c.decl;
             e->captured[e->captured_count++] = decl;
             putf(e->out, "  %%v%u = alloca ptr, align 8\n", decl);
+        }
+        if (info.pack_param != 0) {
+            e->pack_param = info.pack_param;
+            e->pack_first_slot = p->decls.count + 1;
+            e->pack_count = info.pack_count;
+            e->pack_type_at = info.pack_type_at;
+            e->pack_captured = true;
         }
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
             put(e->out, str_lit("  "));
@@ -8222,11 +8376,12 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         // holds or holds a copy at.
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
             const Capture c = m->captures.data[info.first_capture + i];
+            u32 slot = c.element != 0 ? p->decls.count + c.element : c.decl;
             putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %%closure, i64 %u\n", i, c.offset);
             if (c.by_ref) {
-                putf(e->out, "  %%r%u = load ptr, ptr %%c%u, align 8\n  store ptr %%r%u, ptr %%v%u, align 8\n", i, i, i, c.decl);
+                putf(e->out, "  %%r%u = load ptr, ptr %%c%u, align 8\n  store ptr %%r%u, ptr %%v%u, align 8\n", i, i, i, slot);
             } else {
-                putf(e->out, "  store ptr %%c%u, ptr %%v%u, align 8\n", i, c.decl);
+                putf(e->out, "  store ptr %%c%u, ptr %%v%u, align 8\n", i, slot);
             }
         }
         if (e->this_class != 0 && e->why == nullptr) {

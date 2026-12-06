@@ -7077,7 +7077,12 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
     if (count < at + 2 || p->nodes.data[kids[at]].kind == NodeKind::DeclStmt) return false;
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, kids[at], e->typer.env, &value, &why)) return false;
+    if (!eval_node(s, kids[at], e->typer.env, &value, &why)) {
+        // "requires { m.f(); }" naming what the body has: judged as the body types it.
+        int holds = body_requires(&e->typer, kids[at]);
+        if (holds < 0) return false;
+        value.bits = static_cast<u64>(holds);
+    }
     bool has_else = (n.reserved & 2) != 0 && count == at + 3;
     *taken = value.bits != 0 ? kids[at + 1] : has_else ? kids[at + 2] : 0;
     return true;

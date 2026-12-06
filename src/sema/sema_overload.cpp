@@ -677,6 +677,9 @@ bool has_literal_suffix(Sema* s, u32 decl, Str suffix) {
 }
 
 bool is_static_member(Sema* s, u32 fn) {
+    // (A class's allocation and deallocation functions are static whether or not they say so.)
+    u32 name = s->p->decls.data[fn].name;
+    if (name == kNameOperatorNew || name == kNameOperatorNewArray || name == kNameOperatorDelete || name == kNameOperatorDeleteArray) return true;
     const DeclSyntax* sx = syntax_or_null(s, fn);
     return sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
 }

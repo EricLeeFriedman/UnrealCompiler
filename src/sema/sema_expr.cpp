@@ -3795,6 +3795,17 @@ struct Annotation {
 // expression whose every rule is followed are judged: names, literals, calls of functions by
 // name, overloaded and built-in operators, assignment to something that is not a class, and a
 // cast to the operand's own type ("(T&&)x"). The typer is judging, and its `invalid` is clear.
+// Whether the class `oc` certainly has no member named by the identifier at `tok`.
+bool no_such_member(Sema* s, const Type& oc, u32 tok) {
+    if (oc.kind != TypeKind::Record) return false;
+    const PpToken& name = tok_at(s, tok);
+    if (name.kind != Tok::Identifier || name.reserved != 0) return false;
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    return lookup_in_class(s, oc.a, oc.d, name.ident, &found, &inst, &why, 0) == Found::No;
+}
+
 int expr_valid(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -3866,8 +3877,23 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (arrow && oc.kind == TypeKind::Pointer) oc = canonical_type(s, oc.a);
                 bool scalar = oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::Array || (oc.kind == TypeKind::Pointer && !arrow);
                 if (scalar) return 0;
+                if (no_such_member(s, oc, callee.tok)) return 0;
             }
             return e.type != 0 ? 1 : -1;
+        }
+        case NodeKind::Member: {
+            // "x.m" and "p->m": the object first; then a member of that name, which a class
+            // certainly lacks if neither it nor a base declares one.
+            if (n.first == 0) return -1;
+            int object_ok = expr_valid(t, n.first, depth + 1);
+            if (object_ok <= 0) return object_ok;
+            Expr e = type_expr(t, node, 0);
+            if (t->invalid) return 0;
+            if (e.type != 0) return 1;
+            Expr object = type_expr(t, n.first, 0);
+            Type oc = object.type != 0 ? canonical_type(s, object.type) : Type{};
+            if (n.op == static_cast<u16>(Tok::Arrow) && oc.kind == TypeKind::Pointer) oc = canonical_type(s, oc.a);
+            return no_such_member(s, oc, n.tok) ? 0 : -1;
         }
         case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign: {
             int all = 1;
@@ -4098,6 +4124,9 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
     t.function = env.of;
     t.body_inst = env.inst;
     t.judging = true;
+    // (What it finds is kept apart from what the function's own body types for the same nodes:
+    // this typer has no class, no "this", for a requires-expression written in a body.)
+    t.variant = 0x5245515549524553ull;
     ++s->unevaluated;
     int holds = expr_valid(&t, node, 0);
     if (holds == 1) {
@@ -4110,6 +4139,34 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
     }
     --s->unevaluated;
     return holds;
+}
+
+int body_requires(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Requires || s->unevaluated > 8) return -1;
+    int all = 1;
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
+        const Node r = p->nodes.data[child];
+        if (r.kind != NodeKind::Requirement) return -1;
+        int holds = -1;
+        if (r.op == 1) {
+            // "typename T::X;"
+            QualType type = read_type_id(s, r.tok, r.extra, t->env);
+            holds = type == 0 ? -1 : !is_unresolved(s, type) ? 1 : unresolved_why(s, type) == Why::Substitution ? 0 : -1;
+        } else if (r.op == 0 && r.first != 0) {
+            // An expression: whether it is well-formed in the body.
+            Typer judge = *t;
+            judge.judging = true;
+            judge.invalid = false;
+            ++s->unevaluated;
+            holds = expr_valid(&judge, r.first, 0);
+            --s->unevaluated;
+        }
+        if (holds == 0) return 0;
+        if (holds < 0) all = -1;
+    }
+    return all;
 }
 
 int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32 count) {

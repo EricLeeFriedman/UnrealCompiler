@@ -4113,6 +4113,21 @@ struct Desc { union { struct { unsigned TagOffset : 16; unsigned Pad : 14; unsig
 static Desc Invalid = {.Opaque = 0xFFFFFFFFu};
 int run() { Desc d = {.Opaque = 0x12345u}; return (int)(Invalid.Opaque >> 28) + (int)d.TagOffset * 10; }
 
+==== inline_variables_made_when_the_program_starts
+struct Name { int i; Name(int v) : i(v * 2) {} };
+const Name NAME_A(3);
+inline Name NAME_B(4);
+inline int counter = 0;
+inline int computed = NAME_A.i + 1;
+int run() { ++counter; return NAME_A.i + NAME_B.i * 100 + computed * 10 + counter * 1000; }
+
+==== an_array_member_given_empty_parentheses_and_inline_numbers_in_parentheses
+struct Vec { double x, y; constexpr Vec(double a, int) : x(a), y(a) {} };
+struct Box { Vec Min, Max; unsigned char IsValid; unsigned char Pad[7]; constexpr explicit Box(int) : Min(0, 0), Max(0, 0), IsValid(0), Pad() {} };
+inline const float FOV(90.0f);
+inline const int Count{4};
+int run() { Box b(0); return (int)FOV + Count * 1000 + b.IsValid + b.Pad[3] * 10 + (int)b.Max.y; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

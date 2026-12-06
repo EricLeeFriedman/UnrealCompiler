@@ -185,7 +185,9 @@ struct Module {
     Array<QualType> static_end_types;  //   and its type
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
-    u32 global_inits;              // how many "global.init.<n>" functions there are, each run when the program starts
+    u32 global_inits;              // how many functions there are that llvm.global_ctors runs when the program starts:
+    Array<Str> global_init_names;  //   each one's name ("global.init.<n>", or for an inline variable "??__E" and its name),
+    Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_atexit;
 };
@@ -2603,7 +2605,17 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // extern: its value is used.
         // (A static member declared in its class with no value there is defined elsewhere.)
         bool elsewhere = p->scopes.data[d.scope].kind == ScopeKind::Class && d.init == 0;
-        if ((qt_quals(canonical(s, declared)) & kQualConst) && !variable_is_extern(s, decl) && !elsewhere) {
+        // (One that is not constexpr and whose value is not known here, a const object made
+        // when the program starts, an inline one, is read where the module keeps it.)
+        bool kept = !has_specifier(s, decl, Kw::constexpr_) && p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
+                    (has_specifier(s, decl, Kw::inline_) || canonical_type(s, declared).kind == TypeKind::Record);
+        if (kept) {
+            Value value = {};
+            Why why = Why::None;
+            Scalar sc = scalar_of(s, declared);
+            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+        }
+        if ((qt_quals(canonical(s, declared)) & kQualConst) && !variable_is_extern(s, decl) && !elsewhere && !kept) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
@@ -2647,7 +2659,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 const Decl& other = p->decls.data[x];
                 if (other.kind == DeclKind::Var && other.scope == d.scope && (other.init != 0 || !variable_is_extern(s, x))) defined_here = true;
             }
-            bool failed = canonical_type(s, declared).kind == TypeKind::Record && has_specifier(s, decl, Kw::inline_) && !(d.init == 0 && zero_object(s, declared, 0));
+            bool failed = false;
             for (u32 i = 0; i < e->m->failed_globals.count && !failed; ++i) failed = e->m->failed_globals.data[i] == decl;
             if (defined_here && failed) return fail(e, "an object of a namespace that is not made when the program starts");
         }
@@ -7439,6 +7451,16 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
         return "dso_local ";
     }
     if (has_specifier(s, decl, Kw::static_)) return "internal ";
+    if (!is_function) {
+        // A variable: an inline one is each object file's, kept once by the program; a const one
+        // that is not declared extern is this object file's own.
+        if (has_specifier(s, decl, Kw::inline_)) {
+            *comdat = true;
+            return "linkonce_odr dso_local ";
+        }
+        QualType type = decl_type(s, decl, 0);
+        if (type != 0 && !is_unresolved(s, type) && (qt_quals(canonical(s, type)) & kQualConst) && !variable_is_extern(s, decl)) return "internal ";
+    }
     if (is_function && (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;
         return "linkonce_odr dso_local ";
@@ -7520,7 +7542,9 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         }
         const Node& in = p->nodes.data[init];
         if (kind == TypeKind::Array) {
-            if (in.kind != NodeKind::InitList) {
+            // ("Pad()": nothing in the parentheses, zeros.)
+            bool empty = (in.kind == NodeKind::MemInit || in.kind == NodeKind::ParenInit) && in.first == 0;
+            if (in.kind != NodeKind::InitList && !empty) {
                 fail(e, "an array member with an initializer that is not a list");
                 return;
             }
@@ -8609,7 +8633,7 @@ void emit_variable(Module* m, u32 var) {
         putf(m->out, "@\"%.*s\" = %sglobal [%u x i8] zeroinitializer, align %u\n\n", S(name), linkage, layout->size, layout->align);
         return;
     }
-    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && !has_specifier(s, var, Kw::extern_) && !has_specifier(s, var, Kw::inline_) &&
+    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && !has_specifier(s, var, Kw::extern_) &&
                          p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     if (made_at_start) {
         emit_global_made(m, var, type);
@@ -8631,6 +8655,12 @@ void emit_variable(Module* m, u32 var) {
         Why why = Why::None;
         // (A floating variable from a literal, "= -0.5f": that number.)
         u32 literal = d.init;
+        // ("= x", "(x)" and "{x}" alike.)
+        if ((p->nodes.data[literal].kind == NodeKind::ParenInit || p->nodes.data[literal].kind == NodeKind::InitList) && p->nodes.data[literal].first != 0 &&
+            p->nodes.data[literal].first == p->nodes.data[literal].last) {
+            literal = p->nodes.data[literal].first;
+        }
+        u32 value_node = literal;
         bool negative = false;
         for (u32 steps = 0; steps < 8 && sc.kind == kFloat; ++steps) {
             const Node& in = p->nodes.data[literal];
@@ -8645,9 +8675,9 @@ void emit_variable(Module* m, u32 var) {
             // (A null pointer: nothing to evaluate.)
         } else if (is_literal && float_text(s, m->scratch, p->nodes.data[literal].tok, sc.bits, negative, &floating)) {
             // (Written below.)
-        } else if (sc.kind == kFloat || !eval_node(s, d.init, Env{0, var}, &value, &why)) {
+        } else if (sc.kind == kFloat || !eval_node(s, value_node, Env{0, var}, &value, &why)) {
             // A value that is not a constant: computed when the program starts.
-            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace && !has_specifier(s, var, Kw::inline_)) {
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
                 emit_global_made(m, var, type);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
@@ -8662,6 +8692,7 @@ void emit_variable(Module* m, u32 var) {
     }
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
+    if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
     putf(m->out, "@\"%.*s\" = %sglobal %s ", S(name), linkage, mem_type(sc));
     if (sc.kind == kPointer) {
         put(m->out, str_lit("null"));
@@ -8670,7 +8701,7 @@ void emit_variable(Module* m, u32 var) {
     } else {
         putf(m->out, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits));
     }
-    putf(m->out, ", align %u\n\n", scalar_align(sc));
+    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", scalar_align(sc));
     m->used.data[index].defined = true;
 }
 
@@ -8682,7 +8713,8 @@ void emit_global_made(Module* m, u32 var, QualType type) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
-    if (d.init == 0 && zero_object(s, type, 0)) return;  // (defined above, as zero)
+    bool is_inline = has_specifier(s, var, Kw::inline_);
+    if (d.init == 0 && zero_object(s, type, 0) && !is_inline) return;  // (defined above, as zero)
     u64 at = arena_pos(m->scratch);
     if (!sema_mangle(s, var, 0, m->scratch)) {
         m->failed_globals.push(var);
@@ -8712,7 +8744,27 @@ void emit_global_made(Module* m, u32 var, QualType type) {
     e->labels = 1;
     pack_end(s, s->pack_subs.count);
     body_begin(s, &e->typer, var, 0);
-    putf(m->out, "define internal void @\"global.init.%u\"() {\nL0:\n", m->global_inits);
+    // An inline variable is each object file's that uses it, kept once in the program by its
+    // comdat, which keeps the function that makes it too ("??__E" and the variable's name).
+    Str init_name = {};
+    if (is_inline) {
+        u64 name_at = arena_pos(m->scratch);
+        putf(m->scratch, "??__E%.*s@@YAXXZ", static_cast<int>(name.len - 1), name.data + 1);
+        init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+    } else {
+        u64 name_at = arena_pos(m->scratch);
+        putf(m->scratch, "global.init.%u", m->global_inits);
+        init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+    }
+    bool zero_inline = is_inline && d.init == 0 && zero_object(s, type, 0);
+    if (zero_inline) {
+        putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name),
+             static_cast<unsigned long long>(size), align);
+        index = note_used(m, name, var, 0, false);
+        m->used.data[index].defined = true;
+        return;
+    }
+    putf(m->out, "define %s void @\"%.*s\"() %s{\nL0:\n", is_inline ? "linkonce_odr dso_local" : "internal", S(init_name), is_inline ? "comdat " : "");
     e->slots_at = arena_pos(m->out);
     char* text = static_cast<char*>(arena_push(m->scratch, name.len + 3, 1));
     text[0] = '@';
@@ -8726,6 +8778,8 @@ void emit_global_made(Module* m, u32 var, QualType type) {
         bool direct = kind == NodeKind::ParenInit || kind == NodeKind::InitList;
         construct_into(e, held, init, direct, place);
     } else if (init != 0) {
+        const Node& in = p->nodes.data[init];
+        if ((in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last) init = in.first;
         Val value = convert(e, rvalue(e, init), held, false);
         store(e, value, place);
     } else {
@@ -8762,6 +8816,15 @@ void emit_global_made(Module* m, u32 var, QualType type) {
     ensure_block(e);
     put(m->out, str_lit("  ret void\n}\n\n"));
     ++m->global_inits;
+    m->global_init_names.push(init_name);
+    m->global_init_keys.push(is_inline ? name : Str{});
+    if (is_inline) {
+        putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n",
+             S(init_name), S(name), S(name), static_cast<unsigned long long>(size), align);
+        index = note_used(m, name, var, 0, false);
+        m->used.data[index].defined = true;
+        return;
+    }
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
     putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), align);
@@ -9091,6 +9154,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->captures.init(scratch, 32);
     m->deleters.init(scratch, 64);
     m->failed_globals.init(scratch, 16);
+    m->global_init_names.init(scratch, 16);
+    m->global_init_keys.init(scratch, 16);
     *stats = IrStats{};
     put(out, str_lit("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"));
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
@@ -9152,7 +9217,15 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     if (m->global_inits != 0) {
         // What runs when the program starts, in the order the variables are declared.
         putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", m->global_inits);
-        for (u32 i = 0; i < m->global_inits; ++i) putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.%u\", ptr null }", i != 0 ? ", " : "", i);
+        for (u32 i = 0; i < m->global_inits; ++i) {
+            Str key = m->global_init_keys.data[i];
+            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ", i != 0 ? ", " : "", S(m->global_init_names.data[i]));
+            if (key.len != 0) {
+                putf(out, "ptr @\"%.*s\" }", S(key));
+            } else {
+                put(out, str_lit("ptr null }"));
+            }
+        }
         put(out, str_lit("]\n\n"));
     }
     if (m->uses_atexit) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));

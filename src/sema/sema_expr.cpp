@@ -4194,6 +4194,18 @@ OverloadResult through_conversion(Sema* s, QualType type, OverloadResult r) {
     return none;
 }
 
+// Whether the Construct node `node`, "T(a, b)", has a list in braces among several arguments
+// or one argument that is a list given to a constructor in parentheses, "T({a, b})".
+static bool construct_has_list(const Parser* p, u32 node) {
+    const Node& n = p->nodes.data[node];
+    u32 inner = n.first != 0 ? p->nodes.data[n.first].next : 0;
+    if (inner == 0 || p->toks.data[n.tok].kind != Tok::LParen) return false;  // (not "T{a, b}")
+    for (u32 arg = inner; arg != 0; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind == NodeKind::InitList) return true;
+    }
+    return false;
+}
+
 // The constructor that initializes an object of class type `type` from what is written at Node
 // `init`: nothing (0), "(a, b)", "{a, b}", or an expression after "=". `direct` for "T x(a)"
 // and "T(a)", not for "T x = a". Overload::None where no constructor is called: an aggregate's
@@ -4219,6 +4231,10 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // (A constructor's "m(a, b)": the arguments are the initializer's children.)
             braces = n.kind == NodeKind::InitList;
             first_arg = n.first;
+        } else if (n.kind == NodeKind::Construct && !direct && construct_has_list(p, init)) {
+            // "T(a, {b, c})": the arguments are the Construct's own children after the type,
+            // a list among them; made as "T x(a, {b, c})" is.
+            first_arg = p->nodes.data[n.first].next;
         } else if (n.kind == NodeKind::Construct && !direct) {
             // "T x = T(a, b);": the object is what the inner expression makes.
             Expr made = type_expr(t, init, depth + 1);
@@ -4274,10 +4290,64 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             copy_init = !direct;
             if (copy_init) return through_conversion(s, type, resolve_constructor(s, type, args, argc, true, false));
         }
+        u32 list_nodes[kMaxCallArgs] = {};  // for each argument that is a list in braces, its node
+        bool any_list = false;
         for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
             NodeKind kind = p->nodes.data[arg].kind;
             if (kind == NodeKind::Designator) return none;
-            if (kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, depth)) return unknown_result;
+            if (kind == NodeKind::InitList) {
+                // "T(a, {b, c})": the list has no type; the constructor chosen says what it makes.
+                // (Not inside braces, "T{{a}}", whose rules are others.)
+                if (t->in_template || n.kind == NodeKind::InitList || argc >= kMaxCallArgs) return unknown_result;
+                Expr list = prvalue(type_builtin(s, Builtin::Void));
+                list.is_list = true;
+                u32 items = 0;
+                for (u32 item = p->nodes.data[arg].first; item != 0; item = p->nodes.data[item].next) ++items;
+                list.list_count = static_cast<u8>(items < 255 ? items : 255);
+                list_nodes[argc] = arg;
+                args[argc++] = list;
+                any_list = true;
+                continue;
+            }
+            if (!typed_arguments(t, arg, args, &argc, depth)) return unknown_result;
+        }
+        if (any_list) {
+            OverloadResult r = resolve_constructor(s, type, args, argc, copy_init, braces);
+            if (r.kind != Overload::Chosen) return r.kind == Overload::None ? unknown_result : r;
+            // Each list must make the parameter it is given to: an object of that class, by a
+            // constructor that is chosen or member by member.
+            QualType chosen_type = r.implicit == kImplicitNone ? decl_type(s, r.decl, r.inst) : 0;
+            const Type ft = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+            if (ft.kind != TypeKind::Function || r.list_element != 0) return unknown_result;
+            for (u32 i = 0; i < argc; ++i) {
+                if (!args[i].is_list) continue;
+                QualType param = i < ft.c ? canonical(s, s->type_lists.data[ft.b + i]) : 0;
+                Type pc = param != 0 ? type_of(s, param) : Type{};
+                if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) {
+                    param = canonical(s, pc.a);
+                    pc = type_of(s, param);
+                }
+                if (argc == 1 && pc.kind == TypeKind::Record && pc.d != 0) {
+                    // "T({a, b})" by the constructor that takes a std::initializer_list: as "T{a, b}"
+                    // makes it, if every element is something an element is made from.
+                    const Inst& in = s->insts.data[pc.d];
+                    u32 tmpl = in.tmpl;
+                    Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
+                    if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) {
+                        const TArg element = in.arg_count == 1 ? s->targs.data[in.first_arg] : TArg{};
+                        if (element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return unknown_result;
+                        for (u32 item = p->nodes.data[list_nodes[0]].first; item != 0; item = p->nodes.data[item].next) {
+                            Expr one = p->nodes.data[item].kind == NodeKind::InitList ? Expr{} : type_expr(t, item, depth + 1);
+                            if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
+                        }
+                        r.list_element = element.type;
+                        return r;
+                    }
+                }
+                OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, list_nodes[i], false, depth + 1) : OverloadResult{};
+                if (pc.kind != TypeKind::Record || (how.kind != Overload::Chosen && how.kind != Overload::None)) return unknown_result;
+            }
+            return r;
         }
         // "T x(f())" and "T x{f()}" with a value of the class: the object is that value.
         if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit) && argc == 1 && args[0].category == kPrvalue &&

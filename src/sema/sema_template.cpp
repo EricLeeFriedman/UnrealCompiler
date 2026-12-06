@@ -1433,6 +1433,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (A parameter the written arguments settle: "f<T>(x)" for "const TBox<T>&" takes
         // whatever converts to that.)
         if (written_count != 0 && !names_beyond_written(&d, param, written_count, 0)) continue;
+        {
+            // A reference to a less qualified type than the argument's, "TArray<T, A>&&" given a
+            // const TArray: deduction fails, if it would succeed but for the qualifiers.
+            const Type rt = canonical_type(s, param);
+            QualType referred = rt.kind == TypeKind::LValueRef || rt.kind == TypeKind::RValueRef ? canonical(s, rt.a) : 0;
+            u32 extra = referred != 0 ? qt_quals(canonical(s, args[i].type)) & ~qt_quals(referred) & (kQualConst | kQualVolatile) : 0;
+            bool forwarding = rt.kind == TypeKind::RValueRef && type_of(s, referred).kind == TypeKind::Param;
+            if (extra != 0 && !forwarding) {
+                Expr plain = args[i];
+                plain.type = canonical(s, args[i].type) & ~extra;
+                if (deduce_from_argument(&d, param, plain)) return 0;
+            }
+        }
         // Not matched. A parameter whose template arguments are all written takes no part in
         // deduction: the argument is converted to it, which is checked once the function's type
         // is made. Otherwise the match may fail by a rule not followed here, so the template

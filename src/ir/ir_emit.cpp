@@ -5347,6 +5347,18 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         }
     }
     if (r.list_element != 0) {
+        // ("T({a, b})": the list's elements, as "T{a, b}" gives them.)
+        if (argc == 1 && p->nodes.data[args[0]].kind == NodeKind::InitList) {
+            u32 list = args[0];
+            argc = 0;
+            for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
+                if (argc == kMaxCallArgs) {
+                    fail(e, "a list of initializers of this length for a constructor");
+                    return;
+                }
+                args[argc++] = item;
+            }
+        }
         list_constructed(e, r, args, argc, to);
         return;
     }

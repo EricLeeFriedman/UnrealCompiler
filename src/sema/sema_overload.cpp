@@ -579,7 +579,13 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         if (tc.kind == TypeKind::LValueRef && !(qt_quals(target) & kQualConst)) return conv_of(Rank::None);
         // (A number or a pointer is made of one initializer or none, never of several.)
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
-        Conv c = conv_of(Rank::User);
+        // A std::initializer_list is made from the list with no constructor: better than a
+        // class made from it by one. (Its elements are checked once the function is chosen.)
+        const Type rc = type_of(s, target);
+        u32 tmpl = rc.d != 0 ? s->insts.data[rc.d].tmpl : 0;
+        Str name = tmpl != 0 && s->p->decls.data[tmpl].name != 0 && s->p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, s->p->decls.data[tmpl].name) : Str{};
+        bool to_list = name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
+        Conv c = conv_of(to_list ? Rank::Conversion : Rank::User);
         c.is_ref = is_ref;
         c.rref = tc.kind == TypeKind::RValueRef;
         return c;

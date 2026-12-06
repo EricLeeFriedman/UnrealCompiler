@@ -1982,6 +1982,15 @@ A lambda's capture with an initializer is not named until its initializer is rea
 inside another lambda is read in the outer lambda's body: what it names is captured by the
 outer lambda.
 
+"if constexpr (requires { m.f(); })" in a function body is judged as the body types it
+(body_requires): each requirement that is an expression is well-formed or certainly not (a
+member a class and its bases do not declare), with the body's "this" and names. The typer a
+requires-expression is otherwise judged by, which has no class, keeps what it finds apart
+(Typer::variant), so it does not stand for the body's own typing of the same nodes.
+
+A class's operator new and operator delete are static members whether or not they are
+declared so: overload resolution gives them no object.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2150,14 +2159,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 182 |
-| Functions generated in them, all computing what clang's do | 1942 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1818 |
+| Cases | 184 |
+| Functions generated in them, all computing what clang's do | 1955 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1831 |
 
-On the 72 quick-benchmark compiles, 240,272 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 240,322 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 239,890 are generated: 99.8%. Three of the 72 compiles
+each compile that uses them). 239,957 are generated: 99.8%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

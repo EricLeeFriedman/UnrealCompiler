@@ -2348,6 +2348,7 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         {"cvtss2si64", kLongLong}, {"cvttss2si64", kLongLong}, {"cvtsd2si64", kLongLong}, {"cvttsd2si64", kLongLong},
         {"cvtps2dq", kInts4}, {"cvttps2dq", kInts4}, {"cvtpd2dq", kInts4}, {"cvttpd2dq", kInts4}, {"cvtpd2ps", kFloats4},
         {"packsswb128", kChars16}, {"packuswb128", kChars16}, {"packssdw128", kShorts8}, {"packusdw128", kShorts8},
+        {"pmuludq128", kSame}, {"pmuldq128", kSame},
     };
     Gives gives = kSame;
     bool is_known = str_eq(text, str_lit("__builtin_elementwise_min")) || str_eq(text, str_lit("__builtin_elementwise_max")) ||

@@ -4480,6 +4480,36 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         putf(e->out, "  store %s %.*s, ptr %.*s, align 1\n", reg_type(a.scalar), S(a.text), S(to.text));
         return v;
     }
+    if (ia32 && (str_eq(rest, str_lit("pmuludq128")) || str_eq(rest, str_lit("pmuldq128"))) && argc == 2) {
+        // The low 32 bits of each 64-bit half, multiplied to 64 bits (as unsigned, or signed for
+        // pmuldq): as clang writes it, in the halves, and given back as the first argument's type.
+        bool is_signed = str_eq(rest, str_lit("pmuldq128"));
+        Val a = rvalue(e, args[0]);
+        Val b = rvalue(e, args[1]);
+        if (e->why != nullptr) return Val{};
+        if (a.scalar.kind != kVector || b.scalar.kind != kVector) return fail(e, "an argument of this type to one of the compiler's own functions");
+        ensure_block(e);
+        Str halves[2] = {};
+        for (u32 i = 0; i < 2; ++i) {
+            const Val& arg = i == 0 ? a : b;
+            Str wide = temp_name(e);
+            halves[i] = temp_name(e);
+            putf(e->out, "  %.*s = bitcast %s %.*s to <2 x i64>\n", S(wide), reg_type(arg.scalar), S(arg.text));
+            if (is_signed) {
+                Str up = temp_name(e);
+                putf(e->out, "  %.*s = shl <2 x i64> %.*s, <i64 32, i64 32>\n", S(up), S(wide));
+                putf(e->out, "  %.*s = ashr <2 x i64> %.*s, <i64 32, i64 32>\n", S(halves[i]), S(up));
+            } else {
+                putf(e->out, "  %.*s = and <2 x i64> %.*s, <i64 4294967295, i64 4294967295>\n", S(halves[i]), S(wide));
+            }
+        }
+        Str product = temp_name(e);
+        putf(e->out, "  %.*s = mul <2 x i64> %.*s, %.*s\n", S(product), S(halves[0]), S(halves[1]));
+        v.scalar = a.scalar;
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = bitcast <2 x i64> %.*s to %s\n", S(v.text), S(product), reg_type(a.scalar));
+        return v;
+    }
     // The rest are LLVM's intrinsics for the instruction, called with the arguments as they
     // are; an immediate is an integer of the size the instruction takes.
     struct Direct {

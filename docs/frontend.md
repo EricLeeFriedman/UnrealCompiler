@@ -1062,9 +1062,14 @@ declared in. A destructor has one slot, for the destructor that `delete` calls (
 class that declares no destructor still has its own there. A pure function's slot calls
 `_purecall`.
 
-Only the table at the object's start is worked out: a class with several bases that have
-tables has others, and a function that overrides only a later base's is in those. Virtual
-bases are not followed.
+A class with several bases that have tables has a table for each (`sema_vtables`): the one at
+its start, which its primary base's chain brought in (or its own, with no polymorphic base),
+then each other base's at that base's place, recursively. `sema_vtable_at` gives the slots of
+the one at an offset: a base's table with the class's overriders in place, and its own
+destructor in the destructor's slot. A virtual function takes "this" where the first table
+that has its slot is (`sema_vtable_place`): an override of only a later base's function is
+given a pointer to that base, as Microsoft's ABI has it, and moves it back to the object's
+start itself. Virtual bases are not followed.
 
 `sema_dump --vtables` writes each such table: its mangled name (`??_7S@@6B@`) and each slot's
 function's mangled name. clang's IR has the tables it emits in the same form, so they are
@@ -1073,13 +1078,12 @@ compared slot for slot: `tools/sema/gen_vtable_cases.py` for `tests/sema/vtable_
 
 | 72 compiles | |
 |---|---:|
-| Tables both have, every slot the same function | 335 |
+| Tables both have, every slot the same function | 339 |
 | Different | 0 |
-| Ours only: clang did not emit the table in that compile | 60,991 |
-| clang's only: classes with more than one table, which ours does not write | 529 |
+| Ours only: clang did not emit the table in that compile | 61,171 |
+| clang's only: classes with more than one table, which the dump does not write (checked by the IR cases) | 525 |
 
-56 of the 335 have a slot whose function ours has no mangled name for yet; the other slots
-are compared. The comparison found two things in the names, not the slots: the destructor
+Every slot of the 339 has a function ours has a mangled name for. The comparison found two things in the names, not the slots: the destructor
 slot of a class template's specialization was named without its arguments, and `__restrict`
 on a pointer or a reference parameter was not written (`PEIB`, `AEIB`).
 
@@ -2264,7 +2268,16 @@ operator decided by another operator's function (`a != b` through `operator==`),
 with an operand of class or enum type, since semantic analysis does not look for an
 overloaded comma.
 
-**Not yet.** Classes with several tables of virtual functions or with virtual bases,
+Classes with several tables of virtual functions: a constructor stores each table's address at
+its place. Each table is named "??_7C@@6B" and, where there are several, the class that
+brought in its pointer ("??_7C@@6BB@@@"). An override of a later base's function moves
+"this" back by that base's place on entry, and a call of it, virtual or not, passes the
+object's address plus that place. The destructor slot of a table not at the object's start
+is a thunk, "??_EC@@W<place>EAAPEAXI@Z", that moves "this" back and calls the class's "??_G".
+A function that would take "this" in two places (an override of functions of two bases)
+needs an adjustor thunk, which is not made: such a class is not generated.
+
+**Not yet.** Classes with virtual bases,
 the rest of the compiler's own functions, `dllexport` and `dllimport` on functions and classes,
 closures passed to templates, functions defined to take any number of arguments, exceptions,
 and initializers that are not constants.
@@ -2287,14 +2300,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 216 |
-| Functions generated in them, all computing what clang's do | 2161 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1991 |
+| Cases | 218 |
+| Functions generated in them, all computing what clang's do | 2192 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2022 |
 
-On the 72 quick-benchmark compiles, 248,693 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 249,089 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 248,474 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 248,897 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

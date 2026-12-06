@@ -2013,8 +2013,23 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             Why named_why = Why::None;
             if (lookup_in_class(s, cls.decl, cls.inst, tok_at(s, start).ident, &named, &named_inst, &named_why, 0) == Found::Yes) {
                 DeclKind named_kind = s->p->decls.data[named].kind;
-                if (named_kind == DeclKind::Typedef || named_kind == DeclKind::Class) {
-                    qualifier = named_kind == DeclKind::Typedef ? decl_type(s, named, named_inst) : type_record(s, tag_key(s, named), named_inst);
+                // (A class by its name is a base, found below: what lookup finds may be the
+                // name the class has inside itself.)
+                if (named_kind == DeclKind::Typedef) qualifier = decl_type(s, named, named_inst);
+            }
+            // (Or a base of it by its name, "d.C::f()".)
+            Entity stack[32] = {};
+            u32 count = 0;
+            stack[count++] = cls;
+            for (u32 next = 0; next < count && qualifier == 0; ++next) {
+                u32 def = 0;
+                u32 env = 0;
+                const BaseSpec* bases = nullptr;
+                u32 base_count = 0;
+                if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &named_why) || !class_bases(s, def, env, &bases, &base_count, &named_why)) break;
+                for (u32 b = 0; b < base_count && qualifier == 0; ++b) {
+                    if (s->p->decls.data[bases[b].decl].name == tok_at(s, start).ident) qualifier = type_record(s, tag_key(s, bases[b].decl), bases[b].inst);
+                    if (count < 32) stack[count++] = Entity{bases[b].decl, bases[b].inst};
                 }
             }
         }

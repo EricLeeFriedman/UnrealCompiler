@@ -171,6 +171,7 @@ struct Module {
     Array<u8> string_units;        // for each of them, how many bytes a character is: 1, 2 or 4
     Array<QualType> tables;        // the classes whose table of virtual functions the module defines
     Array<QualType> deleters;      // the classes whose destructor for "delete" the module defines
+    Array<u64> thunks;             // the deleting destructors with "this" adjusted the module defines: class << 32 | offset
     bool uses_delete;
     bool uses_new;                 // "operator new(size_t)", and the three below: the array form, and the two that free
     bool uses_new_array;
@@ -433,6 +434,7 @@ bool is_reference(Sema* s, QualType type) {
 }
 
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
+bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 
 // Whether objects of this type are plain bytes: a scalar, or an array or a plain class of them.
 bool plain_type(Sema* s, QualType type, u32 depth) {
@@ -477,25 +479,34 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
     if (layout->flags & kLayoutVbptr) return false;
     if (layout->vbase_count != 0 || depth > 32) return false;
     if (layout->flags & kLayoutPolymorphic) {
-        // One table, at the object's start.
-        Entity primary = {};
-        if (layout->primary_base.decl != 0) {
-            Why why = Why::None;
-            const RecordLayout* pl = layout_of(s, layout->primary_base.decl, layout->primary_base.inst, &why);
-            if (pl == nullptr) return false;
-            primary = Entity{pl->decl, pl->inst};
-        }
-        for (u32 i = 0; i < layout->base_count; ++i) {
-            const BasePlace base = s->bases.data[layout->first_base + i];
-            Why why = Why::None;
-            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-            if (bl == nullptr) return false;
-            if ((bl->flags & kLayoutPolymorphic) && !(base.offset == 0 && bl->decl == primary.decl && bl->inst == primary.inst)) return false;
-        }
+        // Its tables known; and each function in a table that is not at the object's start
+        // taking "this" where that table is (one that takes it elsewhere, an override of
+        // functions of two bases, would be called through a thunk, which is not made).
         Temp temp = temp_begin(&s->scratch);
-        Array<VSlot> slots = {};
-        slots.init(&s->scratch);
-        bool ok = sema_vtable(s, layout->decl, layout->inst, &slots) && slots.count != 0;
+        Array<VTableAt> tables = {};
+        tables.init(&s->scratch);
+        bool ok = sema_vtables(s, layout->decl, layout->inst, &tables) && tables.count != 0;
+        for (u32 t = 0; t < tables.count && ok; ++t) {
+            Array<VSlot> slots = {};
+            slots.init(&s->scratch);
+            ok = sema_vtable_at(s, layout->decl, layout->inst, tables.data[t].offset, &slots) && slots.count != 0;
+            for (u32 i = 0; i < slots.count && ok && tables.data[t].offset != 0; ++i) {
+                const VSlot slot = slots.data[i];
+                if (slot.kind != kSlotFunction) continue;
+                u64 place = 0;
+                u32 index = 0;
+                // (The slot's function is its own class's: where it takes "this" is in an
+                // object of that class, which is the base this table is from or a class
+                // derived from it, at the same place.)
+                const Parser* pp = s->p;
+                u32 owner = pp->decls.data[slot.decl].parent;
+                u64 owner_at = 0;
+                Why owner_why = Why::None;
+                const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &owner_why) : nullptr;
+                ok = ol != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) && base_layout_place(s, layout, ol, &owner_at, 0) &&
+                     owner_at + place == tables.data[t].offset;
+            }
+        }
         temp_end(temp);
         if (!ok) return false;
     }
@@ -1227,23 +1238,70 @@ QualType layout_type(Sema* s, const RecordLayout* layout) {
     return type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
 }
 
-// Stores, in the object of `layout`'s class at `to`, the pointer to the class's table of
-// virtual functions, if it has one; the module then defines the table.
+// The mangled name of table `table` of the tables of class `type` (sema_vtables'): "??_7", the
+// class, "6B", and where the class has several, the class that brought in the table's pointer;
+// then "@". On `out`; empty if a class has no name.
+Str table_name(Sema* s, QualType type, const VTableAt* tables, u32 count, u32 table, Arena* out) {
+    u64 start = arena_pos(out);
+    put(out, str_lit("??_7"));
+    if (!sema_mangle_class(s, type, out)) {
+        arena_reset_to(out, start);
+        return Str{};
+    }
+    put(out, str_lit("6B"));
+    if (count > 1) {
+        QualType named = type_record(s, tag_key(s, tables[table].named_decl), tables[table].named_inst);
+        if (!sema_mangle_class(s, named, out)) {
+            arena_reset_to(out, start);
+            return Str{};
+        }
+    }
+    put(out, str_lit("@"));
+    return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};
+}
+
+// Stores, in the object of `layout`'s class at `to`, the pointers to the class's tables of
+// virtual functions, if it has any; the module then defines the tables.
 void store_table(Emit* e, Str to, const RecordLayout* layout) {
     Sema* s = e->s;
     if (e->why != nullptr || !(layout->flags & kLayoutPolymorphic)) return;
     QualType type = layout_type(s, layout);
-    u64 start = arena_pos(e->scratch);
-    if (!sema_mangle_class(s, type, e->scratch)) {
-        fail(e, "a class whose table of virtual functions has no name yet");
+    Array<VTableAt> tables = {};
+    tables.init(e->scratch);
+    if (!sema_vtables(s, layout->decl, layout->inst, &tables)) {
+        fail(e, "a class whose tables of virtual functions are not known");
         return;
     }
-    Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
     bool listed = false;
     for (u32 i = 0; i < e->m->tables.count; ++i) listed = listed || e->m->tables.data[i] == type;
     if (!listed) e->m->tables.push(type);
-    ensure_block(e);
-    putf(e->out, "  store ptr @\"??_7%.*s6B@\", ptr %.*s, align 8\n", S(name), S(to));
+    for (u32 t = 0; t < tables.count && e->why == nullptr; ++t) {
+        Str name = table_name(s, type, tables.data, tables.count, t, e->scratch);
+        if (name.len == 0) {
+            fail(e, "a class whose table of virtual functions has no name yet");
+            return;
+        }
+        Str at = offset_address(e, to, tables.data[t].offset);
+        ensure_block(e);
+        putf(e->out, "  store ptr @\"%.*s\", ptr %.*s, align 8\n", S(name), S(at));
+    }
+}
+
+u32 class_instance(Sema* s, u32 inst);
+
+// How far into an object of its class the "this" of member function `fn` (in `inst`) points:
+// for a virtual function whose slot is in the table of a base that is not at the object's start
+// (an override of that base's function), that table's place, which is where calls through it
+// leave "this"; else 0.
+u64 this_shift(Sema* s, u32 fn, u32 inst) {
+    u32 declared = member_declaration(s, fn, inst);
+    bool unknown = false;
+    if ((function_facts(s, declared, class_instance(s, inst), &unknown) & kFactVirtual) == 0 || unknown) return 0;
+    if (s->p->decls.data[declared].name == kNameDestructor) return 0;
+    u64 offset = 0;
+    u32 index = 0;
+    if (!sema_vtable_place(s, declared, class_instance(s, inst), &offset, &index)) return 0;
+    return offset;
 }
 
 // Copies an object of a plain class, or fills one with zeros (`from` empty). `assign` for an
@@ -3694,7 +3752,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             bool unknown = false;
             is_virtual = !direct && (function_facts(s, declared, class_instance(s, callee_inst), &unknown) & kFactVirtual) != 0;
             if (unknown) return fail(e, "a call of a function that may be virtual");
-            if (is_virtual && !sema_vtable_slot(s, declared, class_instance(s, callee_inst), &slot)) {
+            u64 table_at = 0;
+            if (is_virtual && !sema_vtable_place(s, declared, class_instance(s, callee_inst), &table_at, &slot)) {
                 return fail(e, "a call of a virtual function whose slot is not known");
             }
             QualType cls = 0;
@@ -3728,6 +3787,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 return fail(e, "a call of a member function of a base whose place is not known");
             }
             object = offset_address(e, object, offset);
+            // (And of that part, where the function takes "this": the table its slot is in.)
+            object = offset_address(e, object, is_virtual ? table_at : this_shift(s, callee, callee_inst));
             has_object = true;
         }
     } else if (home.kind != ScopeKind::Namespace) {
@@ -8800,7 +8861,17 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (p->nodes.data[d.init].op != 0) fail(e, "a function-try-block");
         e->body = block;
         put_local_slots(e, block, 0);
-        if (has_this && e->why == nullptr) put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));
+        if (has_this && e->why == nullptr) {
+            // (An override of a function of a base that is not at the object's start is given
+            // "this" where that base's table is: moved back to the object's start.)
+            u64 shift = this_shift(s, fn, inst);
+            if (shift != 0) {
+                putf(e->out, "  %%this.start = getelementptr inbounds i8, ptr %%this, i64 -%llu\n  store ptr %%this.start, ptr %%this.addr, align 8\n",
+                     static_cast<unsigned long long>(shift));
+            } else {
+                put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));
+            }
+        }
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
             if (passed[i].how == kPassScalar) {
                 Val arg = {};
@@ -9396,8 +9467,53 @@ static void emit_static_end(Module* m, u32 index) {
     put(m->out, str_lit("  ret void\n}\n\n"));
 }
 
-// The table of virtual functions of class `type`: a constant that holds its functions'
-// addresses in slot order, one for the program. Each function is asked for.
+// The number a Microsoft name writes: 1 to 10 as one digit less, else the hexadecimal digits
+// as the letters A to P, and "@".
+static void put_ms_number(Arena* out, u64 n) {
+    if (n >= 1 && n <= 10) {
+        putf(out, "%c", static_cast<char>('0' + (n - 1)));
+        return;
+    }
+    char digits[17] = {};
+    u32 count = 0;
+    for (; n != 0; n >>= 4) digits[count++] = static_cast<char>('A' + (n & 15));
+    for (u32 i = count; i-- > 0;) putf(out, "%c", digits[i]);
+    put(out, str_lit("@"));
+}
+
+// The destructor "delete" calls through the table of a base that is `offset` bytes into an
+// object of class `type`: "??_E" with the adjustment in its name, which moves "this" back to
+// the object's start and calls the class's own. Its name, on the scratch arena.
+static Str emit_deleter_thunk(Module* m, QualType type, u64 offset) {
+    Str target = deleter_name(m, type);
+    if (target.len == 0) return Str{};
+    // "??_GC@@UEAAPEAXI@Z" -> "??_EC@@W<offset>EAAPEAXI@Z": the access letter becomes the
+    // adjustor's ("G" private, "O" protected, "W" public).
+    u64 tail = target.len - 11;  // where the access letter is
+    char access = target.data[tail];
+    u64 start = arena_pos(m->scratch);
+    put(m->scratch, str_lit("??_E"));
+    put(m->scratch, Str{target.data + 4, tail - 4});
+    put(m->scratch, access == 'E' ? str_lit("G") : access == 'M' ? str_lit("O") : str_lit("W"));
+    put_ms_number(m->scratch, offset);
+    put(m->scratch, Str{target.data + tail + 1, target.len - tail - 1});
+    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + start, arena_pos(m->scratch) - start};
+    u64 key = (u64{type} << 32) | offset;
+    for (u32 i = 0; i < m->thunks.count; ++i) {
+        if (m->thunks.data[i] == key) return name;
+    }
+    m->thunks.push(key);
+    bool listed = false;
+    for (u32 k = 0; k < m->deleters.count; ++k) listed = listed || m->deleters.data[k] == type;
+    if (!listed) m->deleters.push(type);
+    putf(m->out, "define linkonce_odr dso_local ptr @\"%.*s\"(ptr %%this, i32 %%flags) comdat {\nL0:\n", S(name));
+    putf(m->out, "  %%t0 = getelementptr i8, ptr %%this, i64 -%llu\n", static_cast<unsigned long long>(offset));
+    putf(m->out, "  %%t1 = tail call ptr @\"%.*s\"(ptr %%t0, i32 %%flags)\n  ret ptr %%t1\n}\n\n$\"%.*s\" = comdat any\n\n", S(target), S(name));
+    return name;
+}
+
+// The tables of virtual functions of class `type`: for each, a constant that holds its
+// functions' addresses in slot order, one for the program. Each function is asked for.
 static void emit_table(Module* m, QualType type) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -9405,60 +9521,79 @@ static void emit_table(Module* m, QualType type) {
     const RecordLayout* found = sema_type_layout(s, type, &why);
     if (found == nullptr) return;
     const RecordLayout layout = *found;
-    Array<VSlot> slots = {};
-    slots.init(m->scratch);
-    bool known = sema_vtable(s, layout.decl, layout.inst, &slots);
-    u64 mark = arena_pos(m->scratch);  // (after the slots, which are on the same arena)
-    if (!known || !sema_mangle_class(s, type, m->scratch)) {
+    Array<VTableAt> tables = {};
+    tables.init(m->scratch);
+    if (!sema_vtables(s, layout.decl, layout.inst, &tables)) {
         put(m->out, str_lit("; not generated: a table of virtual functions\n\n"));
         return;
     }
-    Str cls = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
-    putf(m->out, "@\"??_7%.*s6B@\" = linkonce_odr dso_local unnamed_addr constant [%u x ptr] [", S(cls), slots.count);
-    for (u32 i = 0; i < slots.count; ++i) {
-        const VSlot slot = slots.data[i];
-        if (i != 0) put(m->out, str_lit(", "));
-        if (slot.kind == kSlotPure) {
-            m->uses_purecall = true;
-            put(m->out, str_lit("ptr @_purecall"));
+    for (u32 t = 0; t < tables.count; ++t) {
+        u64 offset = tables.data[t].offset;
+        Array<VSlot> slots = {};
+        slots.init(m->scratch);
+        bool known = sema_vtable_at(s, layout.decl, layout.inst, offset, &slots);
+        Str table = known ? table_name(s, type, tables.data, tables.count, t, m->scratch) : Str{};
+        if (table.len == 0) {
+            put(m->out, str_lit("; not generated: a table of virtual functions\n\n"));
             continue;
         }
-        u64 at = arena_pos(m->scratch);
-        if (slot.kind == kSlotDestructor) {
-            // The destructor "delete" calls, of the class the slot is for: defined below.
-            Why slot_why = Why::None;
-            const RecordLayout* sl = layout_of(s, slot.decl, slot.inst, &slot_why);
-            QualType of = sl != nullptr ? layout_type(s, sl) : 0;
-            Str deleter = of != 0 ? deleter_name(m, of) : Str{};
-            if (deleter.len == 0) {
-                put(m->out, str_lit("ptr null"));
+        // (The thunks a table names are written before it.)
+        Array<Str> entries = {};
+        entries.init(m->scratch);
+        for (u32 i = 0; i < slots.count; ++i) {
+            const VSlot slot = slots.data[i];
+            if (slot.kind == kSlotPure) {
+                m->uses_purecall = true;
+                entries.push(str_lit("_purecall"));
                 continue;
             }
-            putf(m->out, "ptr @\"%.*s\"", S(deleter));
-            bool listed = false;
-            for (u32 k = 0; k < m->deleters.count; ++k) listed = listed || m->deleters.data[k] == of;
-            if (!listed) m->deleters.push(of);
-            continue;
+            if (slot.kind == kSlotDestructor) {
+                // The destructor "delete" calls, of the class the slot is for: defined below.
+                Why slot_why = Why::None;
+                const RecordLayout* sl = layout_of(s, slot.decl, slot.inst, &slot_why);
+                QualType of = sl != nullptr ? layout_type(s, sl) : 0;
+                if (of != 0 && offset != 0) {
+                    entries.push(emit_deleter_thunk(m, of, offset));
+                    continue;
+                }
+                Str deleter = of != 0 ? deleter_name(m, of) : Str{};
+                entries.push(deleter);
+                if (deleter.len == 0) continue;
+                bool listed = false;
+                for (u32 k = 0; k < m->deleters.count; ++k) listed = listed || m->deleters.data[k] == of;
+                if (!listed) m->deleters.push(of);
+                continue;
+            }
+            u64 at = arena_pos(m->scratch);
+            if (slot.kind != kSlotFunction || !sema_mangle(s, slot.decl, slot.inst, m->scratch)) {
+                entries.push(Str{});
+                continue;
+            }
+            Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+            entries.push(name);
+            u32 index = note_used(m, name, slot.decl, slot.inst, true);
+            m->used.data[index].by_address = true;
+            u32 definition = definition_of(s, slot.decl, slot.inst);
+            const Decl& dd = p->decls.data[definition];
+            bool comdat = false;
+            bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
+            if (has_body && on_demand(s, definition, slot.inst, &comdat)) {
+                bool added = false;
+                m->is_wanted.find_or_add((u64{slot.inst} << 32) | definition, 1, &added);
+                if (added) m->wanted.push(Entity{definition, slot.inst});
+            }
         }
-        if (slot.kind != kSlotFunction || !sema_mangle(s, slot.decl, slot.inst, m->scratch)) {
-            put(m->out, str_lit("ptr null"));
-            continue;
+        putf(m->out, "@\"%.*s\" = linkonce_odr dso_local unnamed_addr constant [%u x ptr] [", S(table), entries.count);
+        for (u32 i = 0; i < entries.count; ++i) {
+            if (i != 0) put(m->out, str_lit(", "));
+            if (entries.data[i].len == 0) {
+                put(m->out, str_lit("ptr null"));
+            } else {
+                putf(m->out, "ptr @\"%.*s\"", S(entries.data[i]));
+            }
         }
-        Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
-        putf(m->out, "ptr @\"%.*s\"", S(name));
-        u32 index = note_used(m, name, slot.decl, slot.inst, true);
-        m->used.data[index].by_address = true;
-        u32 definition = definition_of(s, slot.decl, slot.inst);
-        const Decl& dd = p->decls.data[definition];
-        bool comdat = false;
-        bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
-        if (has_body && on_demand(s, definition, slot.inst, &comdat)) {
-            bool added = false;
-            m->is_wanted.find_or_add((u64{slot.inst} << 32) | definition, 1, &added);
-            if (added) m->wanted.push(Entity{definition, slot.inst});
-        }
+        putf(m->out, "], comdat, align 8\n\n$\"%.*s\" = comdat any\n\n", S(table));
     }
-    putf(m->out, "], comdat, align 8\n\n$\"??_7%.*s6B@\" = comdat any\n\n", S(cls));
 }
 
 // Generates function `decl`, or writes the line that says why not.
@@ -9517,6 +9652,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->static_end_types.init(scratch, 16);
     m->captures.init(scratch, 32);
     m->deleters.init(scratch, 64);
+    m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
     m->global_init_names.init(scratch, 16);
     m->global_init_keys.init(scratch, 16);

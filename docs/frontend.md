@@ -2044,6 +2044,12 @@ member given empty parentheses in a constructor, "Pad()", is zeros.
 "Base::operator[](i)" calls the operator function of the class the qualifier names.
 "__builtin_huge_val", "__builtin_inf" and "__builtin_nan" ("" or "0") are constants.
 
+A pointer to a class converted to a pointer to its base that is more qualified too ("const
+FField*") is a worse conversion than one to the base as it is: of "CastField<T>(FField*)" and
+"CastField<T>(const FField*)", the first is chosen for an FProperty*. And a function template
+whose parameter "T" was deduced from an argument before as another type than this argument's
+("Clamp(int, int, EnumValue)") does not take the call.
+
 A default argument is an expression of where the function is declared: it is typed there, in
 the function's instance if it is a template's (`body_begin` on the declaration that writes
 it), and generated in the caller.
@@ -2212,14 +2218,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 199 |
-| Functions generated in them, all computing what clang's do | 2042 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1901 |
+| Cases | 201 |
+| Functions generated in them, all computing what clang's do | 2056 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 1915 |
 
-On the 72 quick-benchmark compiles, 247,019 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 247,256 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 246,707 are generated: 99.9%. Three of the 72 compiles
+each compile that uses them). 246,953 are generated: 99.9%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

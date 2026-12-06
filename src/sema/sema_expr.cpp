@@ -3556,6 +3556,18 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             OverloadResult r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
         }
+    } else if (placement == 0 && !array) {
+        // "new T" of a class with an operator new of its own (or a base's): that one, given
+        // the size alone.
+        const Type made = canonical_type(s, type);
+        u32 own = 0;
+        u32 own_inst = 0;
+        Why why = Why::None;
+        if (made.kind == TypeKind::Record && lookup_in_class(s, made.a, made.d, kNameOperatorNew, &own, &own_inst, &why, 0) == Found::Yes) {
+            Expr size = prvalue(type_builtin(s, Builtin::ULongLong));
+            OverloadResult r = resolve_call(s, t->function, own, kNameOperatorNew, own_inst, nullptr, &size, 1, false, nullptr, 0);
+            if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+        }
     }
     return prvalue(type_pointer(s, canonical(s, type)));
 }
@@ -4168,6 +4180,14 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
 
 }  // namespace
 
+// Whether class `inner` is declared inside class `outer`, at any depth.
+static bool encloses(const Parser* p, u32 outer, u32 inner) {
+    for (u32 at = p->decls.data[inner].parent, steps = 0; at != 0 && steps < 32; at = p->decls.data[at].parent, ++steps) {
+        if (at == outer) return true;
+    }
+    return false;
+}
+
 // "auto f(T x) -> decltype(g(x))", the return type of a function template's instance: what the
 // operand's type is with the instance's arguments, where the function's parameters are the
 // names it can use. If the operand is ill-formed with them, *invalid: the template does not
@@ -4205,6 +4225,10 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
         } else if (in->pattern == t.cls && in->tmpl != 0 && p->decls.data[in->tmpl].kind == DeclKind::ClassTemplate) {
             t.this_known = true;
             t.this_type = type_record(s, p->decls.data[in->tmpl].target, cls_inst);
+        } else if (in->pattern != t.cls && p->decls.data[t.cls].kind == DeclKind::Class && encloses(p, in->pattern, t.cls)) {
+            // (A class inside a class template's instance, "G<T>::CProv": in that instance.)
+            t.this_known = true;
+            t.this_type = type_record(s, tag_key(s, t.cls), cls_inst);
         }
         if (!t.this_known) return 0;
     }

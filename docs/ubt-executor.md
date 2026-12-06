@@ -238,8 +238,50 @@ more than half there) because a unity file has more code of its own per PCH it i
 
 It is on by default. `--no-pch-debug-info` runs the PCH compiles as UBT wrote them. A PCH built
 one way and translation units built the other still compile and link, because only the PCH
-compile takes the argument. Not checked yet: a debugger session on the result, and MSVC's
-`link.exe` (UBT links clang-cl objects with `lld-link`).
+compile takes the argument. The next section checks the result in a debugger. Not checked yet:
+MSVC's `link.exe` (UBT links clang-cl objects with `lld-link`).
+
+## Same output as UBT's executor
+
+Three full clang unity builds of the editor from clean, run inside UBT (the installed executor),
+with every output copied after each one (7,361 files each time):
+
+1. UBT's own executor (`UCC_BUILD_DISABLE=1`): 5,358 s.
+2. `ucc-build --no-pch-debug-info`, so every command exactly as UBT wrote it.
+3. `ucc-build` with its defaults, so with PCH debug info: 3,478 s.
+
+(Build 2's wall time is not usable: the machine went offline in the middle.)
+
+**Builds 1 and 2 are the same, byte for byte.** That covers 2,022 of 2,024 objects, all 965
+libraries, 1,001 of 1,002 DLLs, 965 of 966 PDBs, all 12 PCHs and both executables. These are
+the only differences:
+
+- the `.modules`, `.version` and `.target` files, which differ only in their BuildId GUID;
+- `Module.BuildSettings.cpp.obj`, plus its DLL and PDB, because `BuildSettings.cpp` uses
+  `__DATE__` and `__TIME__`;
+- `dte80a.obj`, two bytes, which are the timestamp in its COFF header.
+
+So running the actions in a different order and on a different scheduler changes nothing in
+what gets built.
+
+**Build 3 has the same code, and different debug info.** Its PCHs, most objects and the PDBs
+differ in bytes, as expected once the debug info moves into the PCH objects. Every DLL's PDB
+signature changes with it. The code is the same:
+
+- **Code sections.** The `.text` section is identical in 1,000 of the 1,002 DLLs. In the other
+  two (AdpcmAudioDecoder and Persona), one object each puts a few functions in a different
+  order: the implicit members and vtable of a `dllexport` class. The instructions are the same,
+  and so are the DLL's size and exports.
+- **Objects.** A random sample of 150 of the 1,781 objects that differ was checked. All 150 are
+  identical outside their `.debug$` sections. Checking every object takes over an hour, so only
+  a sample was checked.
+- **Debugger.** lldb on both builds was used for type lookups and breakpoints, in Core, Engine,
+  Slate and UMGEditor. UMGEditor is a plugin that uses Engine's shared PCH, so its types come
+  from the PCH object. Types tested: FString, FName, AActor, UWorld, UWidgetBlueprint and SWidget.
+  Both builds give the same answers: the same types with the same sizes and members, and every
+  breakpoint (by name, and by file and line) binds to the same function, line and address. The
+  only difference is that build 3 holds fewer duplicate copies of a type, for example 3 entries
+  for AActor in Engine where build 1 has 5.
 
 ## A one-file change, through UBT
 

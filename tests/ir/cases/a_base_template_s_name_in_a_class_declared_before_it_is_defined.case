@@ -1,0 +1,4 @@
+template <class T> struct TColl { int n = 2; int Add(int f) { return n += f; } };
+struct Coll;
+struct Coll : TColl<long> { int Add(long f) { return TColl::Add(int(f)) + TColl::n; } };
+int run() { Coll c; return c.Add(1); }

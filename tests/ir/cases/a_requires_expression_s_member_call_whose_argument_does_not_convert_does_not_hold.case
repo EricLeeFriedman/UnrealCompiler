@@ -1,0 +1,14 @@
+template <class L, class R> concept CWith = requires(L& l, R& r) { { l.Eq(r) }; };
+template <class L, class R> requires CWith<L, R> || CWith<R, L>
+constexpr bool operator==(const L& l, const R& r) { if constexpr (CWith<L, R>) return l.Eq(r); else return r.Eq(l); }
+struct S { int n; bool Eq(const S& o) const { return n == o.n; } };
+struct SV { int n; SV(const S& s) : n(s.n) {} SV(int x) : n(x) {} bool Eq(SV o) const { return n == o.n; } };
+struct T { int n; };
+template <class K> bool Matches(const S& a, K b) { return a == b; }
+int run() {
+  int r = Matches(S{3}, SV(3)) + (S{1} == S{1}) * 2;
+  if constexpr (CWith<S, T>) r += 4;
+  if constexpr (CWith<SV, S>) r += 8;
+  if constexpr (CWith<S, SV>) r += 16;
+  return r;
+}

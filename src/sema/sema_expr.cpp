@@ -3053,7 +3053,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     if (by_count_ok) {
         bool certain = false;
         u32 fn = pick_function(s, found, inst, argc, object_quals, &certain);
-        if (fn != 0 && certain) {
+        // (Not where it is judged whether the call is well-formed: the one function the
+        // count picks must also take the arguments, "requires(S s, T t) { s.Eq(t); }".)
+        if (fn != 0 && certain && !t->judging) {
             judge_chosen(t, fn);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
@@ -4801,6 +4803,19 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 const Type ta = canonical_type(s, ca.a);
                 const Type tb = canonical_type(s, cb.a);
                 if (number(ta) && number(tb) && ta.builtin != tb.builtin) return 0;
+            }
+            if ((ca.kind == TypeKind::Record) != (cb.kind == TypeKind::Record)) {
+                // A class and a pointer or a number: none in common where the class has no
+                // conversion function to one and no constructor of it takes the other.
+                bool first = ca.kind == TypeKind::Record;
+                const Expr& object = first ? a : b;
+                const Expr& other = first ? b : a;
+                const Type co = first ? cb : ca;
+                if (co.kind != TypeKind::Pointer && !number(co)) return -1;
+                Expr converted = {};
+                if (class_scalar_conversion(s, object, false, &converted) != 0) return -1;
+                OverloadResult r = resolve_constructor(s, canonical(s, object.type) & ~kQualMask, &other, 1, true, false);
+                if (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) return 0;
             }
             return -1;
         }

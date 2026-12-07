@@ -3445,9 +3445,10 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             bool is_static = d.kind == DeclKind::Function && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
             bool member = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class;
             if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function)) {
-                // Not for a class in a template's instance, nor a member of an anonymous struct:
-                // the class the pointer is into is then not simply where the member is written.
-                if (inst != 0 || p->decls.data[d.parent].name == 0 || is_explicit_specialization(s, d.parent)) return unknown();
+                // Not for a member of an anonymous struct: the class the pointer is into is then
+                // not simply where the member is written. (In a template's instance, the class
+                // is that instance's: "&STableRow::GetBorder" in STableRow<T>.)
+                if (p->decls.data[d.parent].name == 0 || is_explicit_specialization(s, d.parent)) return unknown();
                 Expr member_type = decl_expr(t, decl, inst, depth);
                 if (d.kind == DeclKind::Field) {
                     QualType declared = expr_decl_type(s, decl, inst);
@@ -3456,8 +3457,22 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return unknown();
                     member_type = lvalue(canonical(s, declared));
                 }
-                if (member_type.type == 0) return unknown();
-                return prvalue(type_member_pointer(s, member_type.type, type_record(s, tag_key(s, d.parent), 0)));
+                if (member_type.type == 0 || is_unresolved(s, member_type.type)) return unknown();
+                // (The class written in a class template's own body, "&STableRow::GetBorder", is
+                // the instance being typed: the one "this" points to.)
+                u32 class_inst = inst;
+                u32 class_key = tag_key(s, d.parent);
+                if (class_inst == 0 && (p->decls.data[d.parent].flags & kDeclTemplated)) {
+                    if (t->cls_inst == 0 || t->cls != d.parent) return unknown();
+                    class_inst = t->cls_inst;
+                }
+                // (That instance's class is named as "this" names it: by the template's first
+                // declaration, which a declaration before the definition may be.)
+                if (class_inst != 0 && class_inst == t->cls_inst && t->cls == d.parent) class_key = tag_key(s, t->cls);
+                if (class_inst != 0 && class_inst == t->cls_inst && t->this_type != 0) {
+                    return prvalue(type_member_pointer(s, member_type.type, canonical(s, t->this_type) & ~kQualMask));
+                }
+                return prvalue(type_member_pointer(s, member_type.type, type_record(s, class_key, class_inst)));
             }
         }
     }

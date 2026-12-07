@@ -6390,6 +6390,32 @@ struct Store {
 template <class T, class> int Store::Get(T v) const { return base + int(v); }
 int run() { Store s{1}; return s.Get(5) + s.Get(short(2)); }
 
+==== member_pointers_written_in_a_class_templates_own_body
+template <bool Const, typename Class, typename FuncType> struct TMemFunPtrType;
+template <typename Class, typename RetType, typename... ArgTypes> struct TMemFunPtrType<true, Class, RetType(ArgTypes...)> { typedef RetType (Class::* Type)(ArgTypes...) const; };
+template <typename FuncType> class TDelegate;
+template <typename R, typename... P> class TDelegate<R(P...)> {
+public:
+  template <typename UserClass, typename... VarTypes> using TConstMethodPtr = typename TMemFunPtrType<true, UserClass, R(P..., VarTypes...)>::Type;
+  void* obj; int set;
+  template <typename UserClass> static TDelegate CreateSP(UserClass* o, TConstMethodPtr<UserClass>) { TDelegate d; d.obj = o; d.set = 1; return d; }
+};
+template <typename T> struct TAttribute {
+  typedef TDelegate<T()> FGetter;
+  T Value; bool bIsSet; FGetter Getter;
+  TAttribute() : Value(), bIsSet(false), Getter() {}
+  template <class SourceType> TAttribute(SourceType* InUserObject, typename FGetter::template TConstMethodPtr<SourceType> InMethodPtr) : Value(), bIsSet(true), Getter(FGetter::CreateSP(InUserObject, InMethodPtr)) {}
+};
+struct FBrush { int b; };
+template <typename ItemType> struct STableRow;
+template <typename ItemType> struct STableRow {
+  int k;
+  const FBrush* GetBorder() const { return nullptr; }
+  void SetBorderImage(TAttribute<const FBrush*> a) { k = a.bIsSet; }
+  void Construct() { SetBorderImage(TAttribute<const FBrush*>(this, &STableRow::GetBorder)); }
+};
+int run() { STableRow<int> r; r.Construct(); return r.k; }
+
 ==== objects_made_by_constexpr_constructors_are_constant_data
 struct FNullOpt { explicit constexpr FNullOpt(int) {} };
 constexpr FNullOpt NullOpt{0};

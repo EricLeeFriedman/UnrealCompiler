@@ -290,9 +290,9 @@ struct Emit {
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
     QualType clean_type[128];  //   variables and parameters
     u32 clean_count;
-    Str temp_at[32];       // the temporaries of the expression being generated that have destructors to run
-    QualType temp_type[32];
-    Str temp_flag[32];     // for one made where it may not be evaluated ("a && f(T())"): a byte that is
+    Str temp_at[256];       // the temporaries of the expression being generated that have destructors to run
+    QualType temp_type[256];
+    Str temp_flag[256];     // for one made where it may not be evaluated ("a && f(T())"): a byte that is
                            //   1 while it is made; empty for the others
     u32 temp_count;
     u32 loop_clean[64];    // by loop or switch: how many of clean_at were alive when it began (a break leaves those)
@@ -1945,7 +1945,7 @@ void push_clean(Emit* e, Str address, QualType type) {
 // Notes that the temporary of `type` at `address` is to be destroyed when the expression is done.
 void push_temp(Emit* e, Str address, QualType type) {
     if (e->why != nullptr || (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr)) return;
-    if (e->temp_count == 32) {
+    if (e->temp_count == 256) {
         fail(e, "this many temporaries with destructors in one expression");
         return;
     }

@@ -2883,7 +2883,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     }
     u64 text_at = arena_pos(e->scratch);
     if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
-    putf(e->scratch, "%.*s = %s %sglobal ", S(name), shared ? "linkonce_odr dso_local" : "internal", per_thread ? "thread_local " : "");
+    // (One in an exported function is exported with it, as MSVC does: the program has one.)
+    bool exported = shared && std::strstr(function_linkage, "dllexport") != nullptr;
+    putf(e->scratch, "%.*s = %s %sglobal ", S(name), exported ? "weak_odr dso_local dllexport" : shared ? "linkonce_odr dso_local" : "internal", per_thread ? "thread_local " : "");
     if (sc.kind != kNone && sc.kind != kVoid) {
         putf(e->scratch, "%s %s", mem_type(sc), value);
     } else {
@@ -13091,7 +13093,10 @@ static void emit_table(Module* m, QualType type) {
                 if (added) m->wanted.push(Entity{definition, slot.inst});
             }
         }
-        putf(m->out, "@\"%.*s\" = linkonce_odr dso_local unnamed_addr constant [%u x ptr] [", S(table), entries.count);
+        // (An exported class's tables are exported with it, and those of an instance it derives
+        // from, as its members are.)
+        bool exported = layout.inst == 0 ? sema_declspec(s, layout.decl, str_lit("dllexport")) : sema_exported_base(s, layout.inst);
+        putf(m->out, "@\"%.*s\" = %s unnamed_addr constant [%u x ptr] [", S(table), exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local", entries.count);
         for (u32 i = 0; i < entries.count; ++i) {
             if (i != 0) put(m->out, str_lit(", "));
             if (entries.data[i].len == 0) {

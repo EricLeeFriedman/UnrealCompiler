@@ -194,11 +194,11 @@ as clang-cl does in a /Yc PCH's object: `--pch-out FILE` also writes `FILE.ll`, 
 the prefix alone with only those (functions declared `dllexport` or members of a `dllexport`
 class, their exported special members, and the members of the template instances such a class
 derives from), and each module made with `--pch` declares them instead of defining them
-(`IrOptions::prefix_decls`, `pch_object`). That object has to be linked with the modules. Its
-exported functions are the same as clang-cl's PCH objects' for Core, Engine and UnrealEd. For
-CoreUObject, clang-cl exports 3 more: two virtual tables and a static local of an exported
-class's function. We define them, but don't export them, with or without a PCH. On all 72
-compiles, every symbol a module defined without the PCH is defined by it or by its PCH's
+(`IrOptions::prefix_decls`, `pch_object`). That object has to be linked with the modules. What
+it exports is the same as what clang-cl's PCH objects export for all four (Core, CoreUObject,
+Engine and UnrealEd), counting the virtual tables of exported classes and of the instances they
+derive from, and the static locals of exported functions, which are exported as MSVC does. On
+all 72 compiles, every symbol a module defined without the PCH is defined by it or by its PCH's
 object, and it needs nothing new from elsewhere.
 
 `--pch-obj` does the same for debug information, which was most of the time left. The PCH's

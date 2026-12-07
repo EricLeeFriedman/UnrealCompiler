@@ -6662,6 +6662,15 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
             bool moves = dt.kind == TypeKind::Function && dt.c == 1 && canonical_type(s, s->type_lists.data[dt.b]).kind == TypeKind::RValueRef;
             r.implicit = argc == 0 ? kImplicitDefault : moves ? kImplicitMove : kImplicitCopy;
+            if (r.implicit == kImplicitDefault) {
+                // Its members' initializers are read as the constructor's own would be: in the
+                // class's instance ("T def = T();" of a class template).
+                Typer around = e->typer;
+                body_begin(s, &e->typer, r.decl, r.inst);
+                default_into(e, type, to, empty_list, 0);
+                e->typer = around;
+                return;
+            }
         }
     }
     if (r.implicit == kImplicitDefault) {

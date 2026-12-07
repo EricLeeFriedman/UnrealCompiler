@@ -5167,6 +5167,22 @@ N g1() { return (N(View{"a", 3})); }
 N g2() { return (N(((void)0, View{"a", 4}))); }
 int run() { N a = (N(View{"b", 6})); return inherited() + g1().v * 7 + g2().v * 11 + a.v * 13; }
 
+==== defaulted_constructors_in_instances_and_constructor_templates_taking_nothing
+template <class I> struct IntV { I a; };
+struct Vec { float x, y, z; Vec() = default; explicit Vec(float f) : x(f), y(f), z(f) {} template <class I> explicit Vec(IntV<I> v) : x(v.a), y(0), z(0) {} };
+template <class T> class Cont { public: Cont() = default; explicit Cont(const T& d) : def(d) {} T def = T(); int num = 0; };
+float use_cont() { Cont<Vec> c; return c.def.x + (float)c.num; }
+template <class T> struct Obj {
+    T* p;
+    template <class... A> explicit Obj(A&&... a) : p(new T(static_cast<A&&>(a)...)) {}
+    Obj(Obj&& o) : p(o.p) { o.p = nullptr; }
+    ~Obj() { delete p; }
+};
+struct Info { int a; int b; };
+template <class T> struct Holder { T v; Holder() requires (__is_constructible(T)) = default; };
+int holder() { Holder<Obj<Info>> h; return h.v.p != nullptr ? 5 : 6; }
+int run() { return (int)use_cont() + holder() * 10 + (__is_constructible(Obj<Info>) ? 100 : 200); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

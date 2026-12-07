@@ -493,9 +493,30 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             }
             return conv_of(Rank::None);
         }
-        case TypeKind::MemberPointer:
-            if (f.kind == TypeKind::MemberPointer) return conv_of(Rank::Unknown);
-            return conv_of(from_null ? Rank::Conversion : Rank::None);
+        case TypeKind::MemberPointer: {
+            if (f.kind != TypeKind::MemberPointer) return conv_of(from_null ? Rank::Conversion : Rank::None);
+            // To a member of the same type, perhaps more qualified (of a data member), of the
+            // same class or one derived from it. (A member function's const, its reference
+            // qualifier and its parameters are its type's: "int (W::*)() const" is not an
+            // "int (W::*)()".)
+            QualType fm = canonical(s, f.a);
+            QualType tm = canonical(s, t.a);
+            if (is_unresolved(s, fm) || is_unresolved(s, tm) || is_unresolved(s, f.b) || is_unresolved(s, t.b)) return conv_of(Rank::Unknown);
+            if ((fm & ~kQualMask) != (tm & ~kQualMask) || (qt_quals(fm) | qt_quals(tm)) != qt_quals(tm)) return conv_of(Rank::None);
+            const Type fc = canonical_type(s, f.b);
+            const Type tc = canonical_type(s, t.b);
+            if (fc.kind != TypeKind::Record || tc.kind != TypeKind::Record) return conv_of(Rank::Unknown);
+            Conv c = conv_of(Rank::Exact);
+            if (fc.a != tc.a || fc.d != tc.d) {
+                int d = base_distance(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, 0);
+                if (d == -2) return conv_of(Rank::Unknown);
+                if (d <= 0) return conv_of(Rank::None);
+                c = conv_of(Rank::Conversion);
+                c.depth = static_cast<u8>(min_of(d, 255));
+            }
+            c.qualifies = qt_quals(fm) != qt_quals(tm);
+            return c;
+        }
         case TypeKind::Array:
         case TypeKind::Function: return conv_of(Rank::None);
         default: return conv_of(Rank::Unknown);
@@ -949,7 +970,11 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         // (Not with template arguments written, "f<T>(x)": a parameter they settle takes
         // whatever converts to it.)
         for (u32 i = 0; wt.kind == TypeKind::Function && i < argc && i < wt.c && set->written_count == 0; ++i) {
-            if (template_param_rejects(s, s->type_lists.data[wt.b + i], args[i])) return;
+            // (A member template of a class template's instance: its written parameters name the
+            // class's parameters too, which are not deduced but given, "const TSharedPtr<U, M>&"
+            // in a constructor template of TInst<U, M>, given a TSharedRef<U> to convert.)
+            QualType written_param = s->type_lists.data[wt.b + i];
+            if (!(inst != 0 && is_unresolved(s, written_param)) && template_param_rejects(s, written_param, args[i])) return;
             if (args[i].is_list && list_not_deduced(s, decl, wt, i)) return;
             if (!args[i].is_list && null_not_deduced(s, s->type_lists.data[wt.b + i], args[i])) return;
         }

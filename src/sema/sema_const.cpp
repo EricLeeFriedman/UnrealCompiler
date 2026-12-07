@@ -635,7 +635,8 @@ int requirement_holds(Eval* e, const Node& r) {
     const Type c = canonical_type(s, qualifier);
     if (c.kind != TypeKind::Record) {
         // "int::x" names nothing. "E::x" names an enumerator, if the enum has one of that name:
-        // if it has none the requirement fails; if it has one, what follows is not judged.
+        // if it has none the requirement fails; if it has one, what follows is not judged. (An
+        // enum only declared, "enum class E : u8;", has none.)
         if (c.kind == TypeKind::Enum) {
             bool defined = false;
             bool has = false;
@@ -649,7 +650,7 @@ int requirement_holds(Eval* e, const Node& r) {
                     if (p->decls.data[child].kind == DeclKind::Enumerator && p->decls.data[child].name == name.ident) has = true;
                 }
             }
-            if (defined && !has) return 0;
+            if (!has) return 0;
             fail(e, Why::Constraint);
             return -1;
         }

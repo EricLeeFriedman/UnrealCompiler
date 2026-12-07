@@ -9615,13 +9615,13 @@ void member_initializers(Emit* e, u32 fn) {
                     so_named += p->decls.data[s->bases.data[layout->first_base + k].decl].name == name.ident;
                 }
                 u32 close = skip_template_args(s, name_tok + 1);
-                if (so_named == 1 && close != 0 && close == mi.extra) return child;
                 // "TBase<Ts>(args)...": one for each of the bases that go by the name, in
-                // their order.
+                // their order (one base too, whose arguments are then the packs' one element).
                 if (close != 0 && close == mi.extra && body_initializer_packs(&e->typer, child, &expansion) && expansion.count == so_named) {
                     expanded = true;
                     return child;
                 }
+                if (so_named == 1 && close != 0 && close == mi.extra) return child;
             }
             if (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Typedef && mi.extra == mi.tok + 1) {
                 // By a typedef of the base, "Super(args)".

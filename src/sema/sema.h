@@ -481,6 +481,10 @@ QualType sema_decl_type(Sema* s, u32 decl);
 const RecordLayout* sema_layout(Sema* s, u32 class_decl, Why* why);
 // The same for a record type, which may be a template's specialization.
 const RecordLayout* sema_type_layout(Sema* s, QualType record, Why* why);
+// Where field `field` is in an object of `layout`'s class, in bytes: among its own fields,
+// those of its unnamed members, and those of its bases. `bit`, if given, is how far into that
+// byte a bit-field begins; `owner_inst` the instance of the class the field is declared in.
+bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u32 depth, u32* bit = nullptr, u32* owner_inst = nullptr);
 // The layout of class type `record` if it has been laid out already; null if not, without
 // laying it out (debug information describes in full only the classes the program needed
 // complete, as clang does).

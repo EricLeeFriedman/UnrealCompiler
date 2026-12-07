@@ -1169,6 +1169,48 @@ const RecordLayout* sema_type_layout(Sema* s, QualType record, Why* why) {
     return layout_of(s, c.a, c.d, why);
 }
 
+// Where field `field` is in an object of `layout`'s class, in bytes: among its own fields,
+// those of its unnamed members, and those of its bases.
+bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u32 depth, u32* bit, u32* owner_inst) {
+    const Parser* p = s->p;
+    if (depth > 32) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 decl = s->field_decls.data[layout->first_field + i];
+        u64 bits = s->field_offsets.data[layout->first_field + i];
+        if (decl == field) {
+            *offset = bits / 8;
+            // (`owner_inst`: the instance of the class the field is declared in, a base's
+            // perhaps, which is the one its type is read in.)
+            if (owner_inst != nullptr) *owner_inst = layout->inst;
+            // (`bit`: for a bit-field, how far into that byte it begins.)
+            if (bit != nullptr) {
+                *bit = static_cast<u32>(bits % 8);
+                return true;
+            }
+            return bits % 8 == 0;
+        }
+        if (p->decls.data[decl].kind != DeclKind::Class) continue;
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, decl, layout->inst, &why);
+        u64 within = 0;
+        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1, bit, owner_inst)) {
+            *offset = bits / 8 + within;
+            return bits % 8 == 0;
+        }
+    }
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        u64 within = 0;
+        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1, bit, owner_inst)) {
+            *offset = base.offset + within;
+            return true;
+        }
+    }
+    return false;
+}
+
 const RecordLayout* sema_layout_if_done(Sema* s, QualType record) {
     const Type c = canonical_type(s, record);
     if (c.kind != TypeKind::Record) return nullptr;

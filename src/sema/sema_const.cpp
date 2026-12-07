@@ -2314,6 +2314,27 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             return fail(e, Why::Constant);
         }
         case NodeKind::Call: return eval_call(e, n, out, depth);
+        case NodeKind::Builtin: {
+            // "offsetof(T, m)": how far into a T its member m is, in bytes.
+            if (kw_at(s, n.tok) != Kw::builtin_offsetof || n.first == 0 || n.first != n.last) return fail(e, Why::Constant);
+            const Node& tn = s->p->nodes.data[n.first];
+            QualType cls = read_type_id(s, tn.tok, tn.extra, e->env);
+            if (cls != 0 && is_unresolved(s, cls)) return fail(e, unresolved_why(s, cls));
+            const Type cc = cls != 0 ? canonical_type(s, cls) : Type{};
+            const PpToken& name = tok_at(s, tn.extra + 1);
+            u32 member = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            if (cc.kind != TypeKind::Record || !tok_is(s, tn.extra, Tok::Comma) || name.kind != Tok::Identifier || !tok_is(s, tn.extra + 2, Tok::RParen) ||
+                lookup_in_class(s, cc.a, cc.d, name.ident, &member, &member_inst, &why, 0) != Found::Yes || s->p->decls.data[member].kind != DeclKind::Field) {
+                return fail(e, Why::Constant);
+            }
+            const RecordLayout* layout = sema_type_layout(s, cls, &why);
+            u64 offset = 0;
+            if (layout == nullptr || !field_place(s, layout, member, &offset, 0)) return fail(e, why == Why::None ? Why::Constant : why);
+            *out = make_value(offset, 64, true);
+            return true;
+        }
         case NodeKind::Requires: {
             // Every requirement must hold. One that is not judged leaves the whole undecided,
             // unless another is known not to hold.

@@ -4709,6 +4709,20 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             bool numbers = fc.kind == TypeKind::Builtin && tc.kind == TypeKind::Builtin && fc.builtin > Builtin::Void && fc.builtin < Builtin::NullPtr && tc.builtin > Builtin::Void && tc.builtin < Builtin::NullPtr;
             return numbers || (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask) ? 1 : -1;
         }
+        case NodeKind::New: {
+            // "::new (p) T(args)" (std::construct_at's requirement): well-formed where what it
+            // is given is and it has a type.
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                const Node& part = p->nodes.data[child];
+                if (part.kind == NodeKind::Type) continue;
+                bool list = part.kind == NodeKind::NewPlacement || part.kind == NodeKind::ParenInit || part.kind == NodeKind::InitList;
+                for (u32 arg = list ? part.first : child; arg != 0; arg = list ? p->nodes.data[arg].next : 0) {
+                    int one = expr_valid(t, arg, depth + 1);
+                    if (one <= 0) return one;
+                }
+            }
+            return type_expr(t, node, 0).type != 0 ? 1 : -1;
+        }
         default: return -1;
     }
 }

@@ -2524,6 +2524,17 @@ u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
     return index;
 }
 
+// Whether `name` is among the names the module uses.
+bool is_used(Module* m, Str name) {
+    const u32* at = m->used_index.find(hash_str(name));
+    if (at == nullptr || *at == 0) return false;
+    if (str_eq(m->used.data[*at - 1].name, name)) return true;
+    for (u32 i = 0; i < m->used.count; ++i) {
+        if (str_eq(m->used.data[i].name, name)) return true;
+    }
+    return false;
+}
+
 // The mangled name of a function or a variable, on `scratch`. Empty if it has none yet.
 Str mangled(Emit* e, u32 decl, u32 inst) {
     u64 start = arena_pos(e->scratch);
@@ -8120,6 +8131,10 @@ Val subscript_expr(Emit* e, u32 node) {
     return v;
 }
 
+}  // namespace
+Val throw_expr(Emit* e, u32 node);  // (below, with the special members it makes)
+namespace {
+
 Val expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     Sema* s = e->s;
@@ -8309,7 +8324,7 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::New: return new_expr(e, node);
         case NodeKind::Delete: return delete_expr(e, node);
         case NodeKind::InitList: return fail(e, "a list of initializers");
-        case NodeKind::Throw: return fail(e, "throw");
+        case NodeKind::Throw: return throw_expr(e, node);
         case NodeKind::Pack: {
             // "pattern..." where one value is wanted: the one element, if the packs have one.
             PackUse use = {};
@@ -13919,7 +13934,7 @@ static bool destructor_virtual(Sema* s, const RecordLayout* layout, u32 depth) {
 
 // Defines the special member `kind` of class `type` (whose own declaration, if it is declared
 // "= default", is `decl`), exported.
-static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats) {
+static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported) {
     Sema* s = m->s;
     ++stats->functions;
     u64 name_at = arena_pos(m->scratch);
@@ -13957,8 +13972,8 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     }
     bool destructor = kind == kSpecialDestructor;
     bool takes_other = kind != kSpecialDefault && !destructor;
-    putf(m->out, "define weak_odr dso_local dllexport %s @\"%.*s\"(ptr %%this%s) comdat {\nL0:\n", destructor ? "void" : "ptr", S(name),
-         takes_other ? ", ptr %other" : "");
+    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s) comdat {\nL0:\n", exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
+         destructor ? "void" : "ptr", S(name), takes_other ? ", ptr %other" : "");
     e->slots_at = arena_pos(e->out);
     put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n  store ptr %this, ptr %this.addr, align 8\n"));
     if (layout == nullptr) fail(e, "a special member of a class that is not plain");
@@ -14006,6 +14021,250 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     ++stats->generated;
 }
 
+// ---- throw ----------------------------------------------------------------------------------
+//
+// "throw x" as the Microsoft ABI has it: the exception object is made in this frame and
+// _CxxThrowException is given its address and a ThrowInfo, which names the types a handler may
+// catch it as (CatchableTypes: its own, its bases' at their offsets, void* for a pointer), each
+// by its TypeDescriptor, and the functions that copy and end it. These are this module's own,
+// one for the program (comdat), as clang-cl writes them.
+
+// `name` = `text`, once in the module.
+static void eh_define(Module* m, Str name, Str text) {
+    u32 index = note_used(m, name, 0, 0, false);
+    if (m->used.data[index].defined) return;
+    m->used.data[index].defined = true;
+    m->static_definitions.push(text);
+}
+
+// An image-relative reference to `name`, as the tables hold them.
+static void put_rva(Arena* out, Str name) {
+    putf(out, "i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @\"%.*s\" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)", S(name));
+}
+
+// The function that copies (kSpecialCopy) or ends (kSpecialDestructor) an object of class
+// `type`, for the tables: empty if that is a copy of the bytes or nothing. The program's own is
+// called by its name; one the class is given without declaring it is made here.
+static Str eh_special(Emit* e, QualType type, u32 kind) {
+    Sema* s = e->s;
+    Module* m = e->m;
+    const Parser* p = s->p;
+    Why why = Why::None;
+    const RecordLayout* found = sema_type_layout(s, type, &why);
+    if (found == nullptr) {
+        fail(e, "a thrown object of a class whose layout is not known");
+        return Str{};
+    }
+    const RecordLayout layout = *found;
+    if (kind == kSpecialDestructor ? !needs_destruction(s, type, 0) : special_trivial(s, &layout, kind, 0)) return Str{};
+    DeclaredSpecials declared = declared_specials(s, &layout);
+    u32 own = declared.decl[kind];
+    if (own != 0 && !declared.defaulted[kind]) {
+        u64 at = arena_pos(m->scratch);
+        if (!sema_mangle(s, own, layout.inst, m->scratch)) {
+            fail(e, "a thrown object whose copy or destructor has no mangled name yet");
+            return Str{};
+        }
+        Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+        u32 index = note_used(m, name, own, layout.inst, true);
+        m->used.data[index].by_address = true;
+        u32 definition = definition_of(s, own, layout.inst);
+        const Decl& dd = p->decls.data[definition];
+        bool comdat = false;
+        bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
+        if (has_body && on_demand(s, definition, layout.inst, &comdat)) {
+            bool added = false;
+            m->is_wanted.find_or_add((u64{layout.inst} << 32) | definition, 1, &added);
+            if (added) m->wanted.push(Entity{definition, layout.inst});
+        }
+        return name;
+    }
+    bool is_virtual = kind == kSpecialDestructor && destructor_virtual(s, &layout, 0);
+    u64 at = arena_pos(m->scratch);
+    if (!sema_mangle_special(s, type, kind, is_virtual, m->scratch)) {
+        fail(e, "a thrown object whose copy or destructor has no mangled name yet");
+        return Str{};
+    }
+    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+    // (Made after this function: its text goes where the module is being written.)
+    IrStats ignored = {};
+    u64 here = arena_pos(m->out);
+    u64 fn_len = here - e->fn_start;
+    char* saved = static_cast<char*>(arena_push(m->scratch, fn_len + 1, 1));
+    std::memcpy(saved, m->out->base + e->fn_start, fn_len);
+    arena_reset_to(m->out, e->fn_start);
+    emit_special(m, type & ~kQualMask, kind, own, is_virtual, &ignored, false);
+    u64 special_len = arena_pos(m->out) - e->fn_start;
+    char* special = static_cast<char*>(arena_push(m->scratch, special_len + 1, 1));
+    std::memcpy(special, m->out->base + e->fn_start, special_len);
+    arena_reset_to(m->out, e->fn_start);
+    char* back = static_cast<char*>(arena_push(m->out, fn_len, 1));
+    std::memcpy(back, saved, fn_len);
+    m->static_definitions.push(Str{special, special_len});
+    return name;
+}
+
+// One catchable type: its TypeDescriptor and CatchableType, defined; the CatchableType's name.
+static Str eh_catchable(Emit* e, QualType type, u64 offset, bool simple, Str copy, u64 size) {
+    Sema* s = e->s;
+    Module* m = e->m;
+    Arena* a = m->scratch;
+    bool record = canonical_type(s, type).kind == TypeKind::Record;
+    u64 code_at = arena_pos(a);
+    if (!sema_mangle_type(s, canonical(s, type) & ~kQualMask, a)) {
+        fail(e, "a thrown object of a type with no mangled name yet");
+        return Str{};
+    }
+    Str code = Str{reinterpret_cast<const char*>(a->base) + code_at, arena_pos(a) - code_at};
+    u64 td_at = arena_pos(a);
+    putf(a, "??_R0%s%.*s@8", record ? "?A" : "", S(code));
+    Str td = Str{reinterpret_cast<const char*>(a->base) + td_at, arena_pos(a) - td_at};
+    {
+        u64 text_at = arena_pos(a);
+        u64 chars = code.len + (record ? 3 : 1) + 1;
+        putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr global { ptr, ptr, [%llu x i8] } { ptr @\"??_7type_info@@6B@\", ptr null, [%llu x i8] c\".%s%.*s\\00\" }, comdat\n\n",
+             S(td), S(td), static_cast<unsigned long long>(chars), static_cast<unsigned long long>(chars), record ? "?A" : "", S(code));
+        eh_define(m, td, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
+    }
+    u64 ct_at = arena_pos(a);
+    putf(a, "_CT%.*s%.*s", S(td), S(copy));
+    if (offset != 0) putf(a, "%llu", static_cast<unsigned long long>(offset));
+    putf(a, "%llu", static_cast<unsigned long long>(size));
+    Str ct = Str{reinterpret_cast<const char*>(a->base) + ct_at, arena_pos(a) - ct_at};
+    u64 text_at = arena_pos(a);
+    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 %u, ", S(ct), S(ct), simple ? 1u : 0u);
+    put_rva(a, td);
+    putf(a, ", i32 %llu, i32 -1, i32 0, i32 %llu, ", static_cast<unsigned long long>(offset), static_cast<unsigned long long>(size));
+    if (copy.len != 0) {
+        put_rva(a, copy);
+    } else {
+        put(a, str_lit("i32 0"));
+    }
+    put(a, str_lit(" }, section \".xdata\", comdat\n\n"));
+    eh_define(m, ct, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
+    return ct;
+}
+
+// The bases of class `type` as catchable types, at `offset` in the thrown object, appended to
+// `list`; false if one is virtual (whose place is found at run time, not followed here).
+static bool eh_bases(Emit* e, QualType type, u64 offset, Str* list, u32* count, u32 depth) {
+    Sema* s = e->s;
+    Why why = Why::None;
+    const RecordLayout* found = depth < 16 ? sema_type_layout(s, type, &why) : nullptr;
+    if (found == nullptr) return false;
+    const RecordLayout layout = *found;
+    if (layout.vbase_count != 0 || (layout.flags & kLayoutVbptr)) return false;
+    for (u32 i = 0; i < layout.base_count; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        Why base_why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        if (bl == nullptr || *count == 32) return false;
+        QualType base_type = layout_type(s, bl);
+        Str copy = eh_special(e, base_type, kSpecialCopy);
+        if (e->why != nullptr) return false;
+        list[(*count)++] = eh_catchable(e, base_type, offset + base.offset, false, copy, bl->size);
+        if (e->why != nullptr || !eh_bases(e, base_type, offset + base.offset, list, count, depth + 1)) return false;
+    }
+    return true;
+}
+
+Val throw_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Module* m = e->m;
+    const Node& n = p->nodes.data[node];
+    use_intrinsic(e, "void @_CxxThrowException(ptr, ptr)");
+    Val none = {};
+    none.type = type_builtin(s, Builtin::Void);
+    if (n.first == 0) {
+        // "throw;": the exception being handled, again.
+        ensure_block(e);
+        put(e->out, str_lit("  call void @_CxxThrowException(ptr null, ptr null)\n  unreachable\n"));
+        e->terminated = true;
+        return none;
+    }
+    Expr typed = body_expr(&e->typer, n.first);
+    if (typed.type == 0) return fail(e, "a thrown object with no type");
+    QualType type = canonical(s, typed.type) & ~kQualMask;
+    Type tc = canonical_type(s, type);
+    if (tc.kind == TypeKind::Array) type = type_pointer(s, tc.a);
+    if (tc.kind == TypeKind::Function) type = type_pointer(s, type);
+    tc = canonical_type(s, type);
+    eh_define(m, str_lit("__ImageBase"), str_lit("@__ImageBase = external dso_local constant i8\n\n"));
+    eh_define(m, str_lit("??_7type_info@@6B@"), str_lit("@\"??_7type_info@@6B@\" = external constant ptr\n\n"));
+    Str list[32] = {};
+    u32 count = 0;
+    Str destructor = {};
+    Str slot = {};
+    if (tc.kind == TypeKind::Record) {
+        Why why = Why::None;
+        const RecordLayout* found = sema_type_layout(s, type, &why);
+        if (found == nullptr) return fail(e, "a thrown object of a class whose layout is not known");
+        const RecordLayout layout = *found;
+        Str copy = eh_special(e, type, kSpecialCopy);
+        destructor = eh_special(e, type, kSpecialDestructor);
+        if (e->why != nullptr) return Val{};
+        list[count++] = eh_catchable(e, type, 0, false, copy, layout.size);
+        if (e->why == nullptr && !eh_bases(e, type, 0, list, &count, 0)) return fail(e, "a thrown object of a class with a virtual base");
+        if (e->why != nullptr) return Val{};
+        slot = temp_slot(e, layout.size != 0 ? layout.size : 1, layout.align);
+        if (e->why != nullptr) return Val{};
+        object_into(e, n.first, slot, type);
+    } else {
+        Scalar sc = scalar_of(s, type);
+        if (sc.kind == kNone || sc.kind == kVoid || sc.kind == kPair) return fail(e, "a thrown object of this type");
+        if (tc.kind == TypeKind::Pointer && canonical_type(s, tc.a).kind == TypeKind::Record) return fail(e, "a thrown pointer to a class");
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, type, &size, &align, &why)) return fail(e, "a thrown object of this type");
+        list[count++] = eh_catchable(e, type, 0, true, Str{}, size);
+        // (A pointer may be caught as void* too.)
+        if (e->why == nullptr && tc.kind == TypeKind::Pointer) list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), 0, true, Str{}, size);
+        if (e->why != nullptr) return Val{};
+        slot = temp_slot(e, static_cast<u32>(size), align);
+        Val value = convert(e, rvalue(e, n.first), type, false);
+        if (e->why != nullptr) return Val{};
+        store(e, value, slot);
+    }
+    if (e->why != nullptr) return Val{};
+    // The CatchableTypeArray and the ThrowInfo.
+    Arena* a = m->scratch;
+    u64 code_at = arena_pos(a);
+    if (tc.kind == TypeKind::Record) put(a, str_lit("?A"));
+    if (!sema_mangle_type(s, type, a)) return fail(e, "a thrown object of a type with no mangled name yet");
+    Str code = Str{reinterpret_cast<const char*>(a->base) + code_at, arena_pos(a) - code_at};
+    u64 cta_at = arena_pos(a);
+    putf(a, "_CTA%u%.*s", count, S(code));
+    Str cta = Str{reinterpret_cast<const char*>(a->base) + cta_at, arena_pos(a) - cta_at};
+    u64 text_at = arena_pos(a);
+    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr unnamed_addr constant { i32, [%u x i32] } { i32 %u, [%u x i32] [", S(cta), S(cta), count, count, count);
+    for (u32 i = 0; i < count; ++i) {
+        if (i != 0) put(a, str_lit(", "));
+        put_rva(a, list[i]);
+    }
+    put(a, str_lit("] }, section \".xdata\", comdat\n\n"));
+    eh_define(m, cta, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
+    u64 ti_at = arena_pos(a);
+    putf(a, "_TI%u%.*s", count, S(code));
+    Str ti = Str{reinterpret_cast<const char*>(a->base) + ti_at, arena_pos(a) - ti_at};
+    text_at = arena_pos(a);
+    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, ", S(ti), S(ti));
+    if (destructor.len != 0) {
+        put_rva(a, destructor);
+    } else {
+        put(a, str_lit("i32 0"));
+    }
+    put(a, str_lit(", i32 0, "));
+    put_rva(a, cta);
+    put(a, str_lit(" }, section \".xdata\", comdat\n\n"));
+    eh_define(m, ti, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
+    ensure_block(e);
+    putf(e->out, "  call void @_CxxThrowException(ptr %.*s, ptr @\"%.*s\")\n  unreachable\n", S(slot), S(ti));
+    e->terminated = true;
+    return none;
+}
+
 // The special members exported class `type` exports; and those of each base that is a class
 // template's specialization, which the class's export makes exported too (as MSVC does).
 static void export_class_specials(Module* m, QualType type, IrStats* stats, u32 depth) {
@@ -14024,7 +14283,7 @@ static void export_class_specials(Module* m, QualType type, IrStats* stats, u32 
             made = kind == kSpecialDestructor ? needs_destruction(s, type, 0) : assign || !special_trivial(s, &layout, kind, 0);
         }
         if (!made || (kind != kSpecialDestructor && special_deleted(s, &layout, kind, 0))) continue;
-        emit_special(m, type, kind, own, kind == kSpecialDestructor && own == 0 && destructor_virtual(s, &layout, 0), stats);
+        emit_special(m, type, kind, own, kind == kSpecialDestructor && own == 0 && destructor_virtual(s, &layout, 0), stats, true);
     }
     for (u32 i = 0; i < layout.base_count; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
@@ -14452,10 +14711,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->uses_atexit) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));
     if (m->uses_tlregdtor) put(out, str_lit("declare dso_local i32 @__tlregdtor(ptr)\n\n"));
     for (u32 i = 0; i < m->intrinsics.count; ++i) putf(out, "declare %.*s\n\n", S(m->intrinsics.data[i]));
-    if (m->uses_delete) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
+    // (Not where the program calls that function by name too: its own declaration is written.)
+    if (m->uses_delete && !is_used(m, str_lit("??3@YAXPEAX_K@Z"))) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
     if (m->uses_new_aligned) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)\n\n"));
     if (m->uses_delete_aligned) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)\n\n"));
-    if (m->uses_new) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)\n\n"));
+    if (m->uses_new && !is_used(m, str_lit("??2@YAPEAX_K@Z"))) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)\n\n"));
     if (m->uses_new_array) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)\n\n"));
     if (m->uses_delete_array) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX@Z\"(ptr)\n\n"));
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.

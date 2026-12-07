@@ -6497,6 +6497,20 @@ template <class M> struct Tree {
 };
 int run() { Tree<int> t; return int(t.Near(3.0)); }
 
+==== throw: the object made here and the tables that say what may catch it
+struct A { int a = 1; };
+struct B { int b = 2; ~B() {} };
+struct C : A, B { int c = 3; };
+struct Base { virtual ~Base() {} int code = 1; };
+struct Derived : Base { Derived() { code = 2; } };
+int checked(int x) { if (x > 100) throw x; return x; }
+int classed(int x) { if (x > 100) throw C{}; return x + 1; }
+int pointed(int* p) { if (*p > 100) throw p; return *p + 2; }
+int copied(const C& c) { if (c.c > 100) throw c; return c.c; }
+int virtually(int x) { if (x > 100) throw Derived{}; return x + 3; }
+void again(int x) { if (x > 100) throw; }
+int run() { int v = 4; C c; again(1); return checked(1) + classed(2) + pointed(&v) + copied(c) + virtually(5); }
+
 ==== floating_and_vector_constants_are_constant_data
 typedef union __declspec(align(16)) FVec { float f32[4]; unsigned long long u64[2]; char i8[16]; } FVec;
 constexpr FVec MakeVec(float X, float Y, float Z, float W) { return FVec { X, Y, Z, W }; }

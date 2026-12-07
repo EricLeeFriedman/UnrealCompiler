@@ -13,6 +13,27 @@ namespace uc {
 
 namespace {
 
+// Whether function `fn` is declared not to throw: 1 for "noexcept" or "noexcept(true)", 0 for
+// neither (or "noexcept(false)"), -1 for a condition not read here.
+int declared_noexcept(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr) return -1;
+    u32 tok = p->decls.data[fn].tok;
+    while (tok < sx->decl_end && !tok_is(s, tok, Tok::LParen)) ++tok;
+    if (tok >= sx->decl_end) return -1;
+    u32 after = skip_group(s, tok, sx->decl_end);
+    if (after == 0) return -1;
+    for (u32 t = after; t < sx->decl_end; ++t) {
+        if (kw_at(s, t) != Kw::noexcept_) continue;
+        if (!tok_is(s, t + 1, Tok::LParen)) return 1;
+        if (tok_is(s, t + 3, Tok::RParen) && kw_at(s, t + 2) == Kw::true_) return 1;
+        if (tok_is(s, t + 3, Tok::RParen) && kw_at(s, t + 2) == Kw::false_) return 0;
+        return -1;
+    }
+    return 0;
+}
+
 enum class Trait : u32 {
     None,
     IsVoid, IsIntegral, IsFloatingPoint, IsArithmetic, IsFundamental, IsPointer, IsLValueReference, IsRValueReference, IsReference,
@@ -830,16 +851,25 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 }
                 break;
             }
-            if (count >= 3 && count <= 9 && c0.kind == TypeKind::Record && !is_ref && trait == Trait::IsConstructible) {
+            if (count >= 3 && count <= 9 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible)) {
                 // A class from several arguments: yes if one of its constructors is chosen
-                // for values of those types. (That none is, is not told from here.)
+                // for values of those types. (That none is, is not told from here.) Without
+                // throwing: where that constructor is declared noexcept, and its class's
+                // destructor does not throw.
                 Expr given[8] = {};
                 bool typed = true;
                 for (u32 i = 1; i < count && typed; ++i) {
                     given[i - 1] = expr_of_declared(s, types[i], false);
                     typed = given[i - 1].type != 0;
                 }
-                if (typed && resolve_constructor(s, t0 & ~kQualMask, given, count - 1, false, false).kind == Overload::Chosen) result = Answer::Yes;
+                OverloadResult chosen = typed ? resolve_constructor(s, t0 & ~kQualMask, given, count - 1, false, false) : OverloadResult{};
+                if (chosen.kind == Overload::Chosen && trait == Trait::IsConstructible) result = Answer::Yes;
+                if (chosen.kind == Overload::Chosen && trait == Trait::IsNothrowConstructible && chosen.decl != 0) {
+                    int no_throw = declared_noexcept(s, chosen.decl);
+                    if (no_throw == 0) result = Answer::No;
+                    // (Destructors do not throw unless declared to.)
+                    if (no_throw == 1) result = Answer::Yes;
+                }
                 break;
             }
             if (count == 2 && c0.kind == TypeKind::Record && trait != Trait::IsTriviallyConstructible) {

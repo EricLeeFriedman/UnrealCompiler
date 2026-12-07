@@ -13441,6 +13441,82 @@ static void export_class_specials(Module* m, QualType type, IrStats* stats, u32 
     }
 }
 
+// The default constructor closure of class `decl` ("??_F"), as MSVC and clang-cl give a class
+// whose exported default constructor has parameters, every one with a default: a function that
+// takes only the object and calls that constructor with the defaults, for what cannot pass
+// them (an array's elements made by "new T[n]" in another module).
+static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    u32 scope = p->decls.data[decl].own_scope;
+    const u32* latest = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+    u32 ctor = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+        QualType type = decl_type(s, x, 0);
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) continue;
+        u32 params = 0;
+        u32 defaulted = 0;
+        for (u32 child = d.first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& pd = p->decls.data[child];
+            if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].owner != x) continue;
+            ++params;
+            if (pd.init != 0) ++defaulted;
+        }
+        if (params != 0 && defaulted == params && params == canonical_type(s, type).c) ctor = x;
+    }
+    const DeclSyntax* cx = ctor != 0 ? syntax_or_null(s, ctor) : nullptr;
+    if (ctor == 0 || (cx != nullptr && (cx->extra & kSyntaxDeleted))) return;
+    // (Where the constructor is defined and exported: an exported class's, or one declared so.)
+    if (!has_body(s, definition_of(s, ctor, 0)) || !sema_declspec(s, ctor, str_lit("dllexport"))) return;
+    if (m->pch_object && decl >= m->prefix_decls) return;
+    u64 name_at = arena_pos(m->scratch);
+    put(m->scratch, str_lit("??_F"));
+    if (!sema_mangle_class(s, type_record(s, tag_key(s, decl), 0), m->scratch)) return;
+    put(m->scratch, str_lit("QEAAXXZ"));
+    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+    u32 index = note_used(m, name, 0, 0, true);
+    if (m->used.data[index].defined) return;
+    ++stats->functions;
+    u64 start = arena_pos(m->out);
+    Emit emit = {};
+    Emit* e = &emit;
+    e->m = m;
+    e->s = s;
+    e->out = m->out;
+    e->scratch = m->scratch;
+    e->labels = 1;
+    putf(m->out, "$\"%.*s\" = comdat any\n\ndefine weak_odr dso_local dllexport void @\"%.*s\"(ptr %%this) comdat {\nL0:\n", S(name), S(name));
+    e->slots_at = arena_pos(m->out);
+    emit_call(e, 0, ctor, 0, 0, false, nullptr, 0, false, str_lit("%this"));
+    // (The defaults' temporaries are ended after the call, and their slots made first.)
+    if (e->why == nullptr) flush_temps(e);
+    if (e->why == nullptr) {
+        ensure_block(e);
+        put(m->out, str_lit("  ret void\n}\n\n"));
+    }
+    if (e->why == nullptr && e->slot_count != 0) {
+        u64 mark = arena_pos(e->scratch);
+        for (u32 i = 0; i < e->slot_count; ++i) {
+            putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
+            if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
+        }
+        u64 len = arena_pos(e->scratch) - mark;
+        u64 tail = arena_pos(e->out) - e->slots_at;
+        arena_push(e->out, len, 1);
+        std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
+        std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
+    }
+    if (e->why != nullptr) {
+        arena_reset_to(m->out, start);
+        putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);
+        return;
+    }
+    m->used.data[index].defined = true;
+    ++stats->generated;
+}
+
 // The special members every exported class defined in the translation unit exports.
 static void emit_exported_specials(Module* m, IrStats* stats) {
     Sema* s = m->s;
@@ -13451,7 +13527,10 @@ static void emit_exported_specials(Module* m, IrStats* stats) {
         if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) continue;
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (where != ScopeKind::Namespace && where != ScopeKind::Class) continue;
-        if (decl_is_dependent(s, decl) || !class_is_exported(s, decl)) continue;
+        if (decl_is_dependent(s, decl)) continue;
+        // (A closure goes with an exported constructor defined here, its class exported or not.)
+        emit_constructor_closure(m, decl, stats);
+        if (!class_is_exported(s, decl)) continue;
         if (!m->pch_object && decl < m->prefix_decls) continue;  // (the precompiled prefix's object's)
         export_class_specials(m, type_record(s, tag_key(s, decl), 0), stats, 0);
     }

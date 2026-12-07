@@ -10967,7 +10967,10 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     // (A member of a class template's instance that an exported class derives from is exported
     // with it.)
     if (inst != 0 && is_function && plain[0] == 'l' && sema_exported_base(s, inst)) return "weak_odr dso_local dllexport ";
-    if (inst != 0 || plain[0] == 'i') return plain;
+    // (A function template's explicit specialization is a function of its own, exported as one
+    // where it is declared so.)
+    bool specialization = inst != 0 && is_function && (s->p->decls.data[decl].flags & kDeclSpecialization) != 0;
+    if ((inst != 0 && !specialization) || plain[0] == 'i') return plain;
     bool exported = sema_declspec(s, decl, str_lit("dllexport"));
     if (!is_function && s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class && sema_declspec(s, decl, str_lit("selectany"))) {
         *comdat = true;
@@ -13636,7 +13639,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             if (d.flags & kDeclFriend) continue;
         }
         if (d.kind != DeclKind::Function || !has_body(s, decl)) continue;
-        if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden | kDeclLambda)) || decl_is_dependent(s, decl)) continue;
+        if ((d.flags & (kDeclTemplated | kDeclLocal | kDeclHidden | kDeclLambda)) || decl_is_dependent(s, decl)) continue;
         // A friend defined inside a class template is made anew by each of its specializations.
         bool in_template = false;
         for (u32 up = d.parent; up != 0 && !in_template; up = p->decls.data[up].parent) {
@@ -13645,13 +13648,17 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                           kind == DeclKind::FunctionTemplate;
         }
         if (in_template) continue;
+        // A function template's instance the program specializes itself is that instance, which
+        // other object files may call as they may any function, as clang-cl has it.
+        u32 spec_inst = 0;
+        if ((d.flags & kDeclSpecialization) && specialized_template(s, decl, &spec_inst) == 0) continue;
         // One that other object files cannot call waits until something here calls it.
         bool comdat = false;
-        const char* linkage = linkage_of(s, decl, 0, true, &comdat);
+        const char* linkage = linkage_of(s, decl, spec_inst, true, &comdat);
         if (linkage[0] != 'd' && linkage[0] != 'w') continue;
         // (The precompiled prefix's object: only its exported functions, and what they need.)
         if (m->pch_object && std::strstr(linkage, "dllexport") == nullptr) continue;
-        emit_one(m, decl, 0, stats);
+        emit_one(m, decl, spec_inst, stats);
     }
     emit_exported_specials(m, stats);
     // The members of the class templates' instances an exported class derives from: exported with

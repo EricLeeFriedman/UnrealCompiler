@@ -143,16 +143,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // ("template <> float Abs(float a) { ... }"): that function is the instance, where it
         // is declared with the type the template's function has there. They are gathered
         // once, by scope and name.
-        if (!s->special_built) {
-            s->special_built = true;
-            for (u32 x = 1; x < p->decls.count; ++x) {
-                const Decl& xd = p->decls.data[x];
-                if (xd.kind != DeclKind::Function || !(xd.flags & kDeclSpecialization) || xd.name == 0 || xd.scope == 0) continue;
-                u32* head = s->special_defs.find_or_add((u64{xd.scope} << 32) | xd.name, 0);
-                s->special_list.push(Entity{x, *head});
-                *head = static_cast<u32>(s->special_list.count);
-            }
-        }
+        special_definitions(s);
         const u32* head = s->special_defs.find((u64{p->decls.data[d.parent].scope} << 32) | d.name);
         if (head != nullptr && *head != 0) {
             QualType type = decl_type(s, fn, inst);
@@ -6682,6 +6673,58 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
 
 u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
+
+void special_definitions(Sema* s) {
+    if (s->special_built) return;
+    s->special_built = true;
+    const Parser* p = s->p;
+    for (u32 x = 1; x < p->decls.count; ++x) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Function || !(xd.flags & kDeclSpecialization) || xd.name == 0 || xd.scope == 0) continue;
+        u32* head = s->special_defs.find_or_add((u64{xd.scope} << 32) | xd.name, 0);
+        s->special_list.push(Entity{x, *head});
+        *head = static_cast<u32>(s->special_list.count);
+    }
+}
+
+u32 specialized_template(Sema* s, u32 spec, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[spec];
+    *inst = 0;
+    if (d.kind != DeclKind::Function || !(d.flags & kDeclSpecialization) || d.name == 0 || d.tok == 0) return 0;
+    QualType type = decl_type(s, spec, 0);
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function || ft.c > 32) return 0;
+    Temp temp = temp_begin(&s->scratch);
+    // The arguments it names, "StaticEnum<EColor>", and its parameters as the arguments of a
+    // call, for the rest to be deduced from.
+    Array<TArg> written = {};
+    written.init(&s->scratch, 8);
+    Why why = Why::None;
+    bool read = !tok_is(s, d.tok + 1, Tok::Less) || read_template_args(s, d.tok + 1, Env{0, spec}, &written, &why);
+    Expr args[32] = {};
+    for (u32 i = 0; i < ft.c; ++i) args[i] = of_declared(s, s->type_lists.data[ft.b + i], false);
+    u32 found = 0;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; read && x != 0 && found == 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.scope != d.scope || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
+        u32 made = 0;
+        if (deduce_call(s, template_key(s, x), 0, written.data, written.count, args, ft.c, &made) != 1 || made == 0) continue;
+        // (The instance's function has the specialization's type: "template <> void f(int)" and
+        // "template <> void f(long)" are two.)
+        u32 fn = p->decls.data[template_key(s, x)].target;
+        QualType made_type = fn != 0 ? decl_type(s, fn, made) : 0;
+        if (made_type != 0 && !is_unresolved(s, made_type) && canonical(s, made_type) == canonical(s, type)) {
+            found = fn;
+            *inst = made;
+        }
+    }
+    temp_end(temp);
+    return found;
+}
 Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands) { return builtin_binary(s, op, operands[0], operands[1]); }
 u32 specialized_member_inst(Sema* s, u32 fn) { return member_specialization_inst(s, fn); }
 

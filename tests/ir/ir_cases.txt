@@ -6472,3 +6472,27 @@ int a2(char c) { switch (c) { case []() -> decltype(auto) { return 'b'; }(): ret
 int a3(char c) { switch (c) { case []() -> decltype(auto) { if constexpr (true) { return 'c'; } else { return L'c'; } }(): return 1; default: return 0; } }
 template <class T> int a4(T c) { switch (c) { case []() -> decltype(auto) { using U = std::remove_cv_t<T>; if constexpr (std::is_same_v<U, char>) { return 'd'; } else { return L'd'; } }(): return 1; default: return 0; } }
 int run() { return a1('a') + a2('b') + a3('c') + a4('d') + a4(L'd'); }
+
+==== a class made by its copy or move constructor from a list, the list making it
+struct V3 { double X, Y, Z; };
+struct FHit { int TriangleID = -1; double Distance = 0; V3 Bary = {0, 0, 0}; };
+int run() {
+  int ti = 4; double d = 2.5; V3 b{1, 2, 3};
+  FHit h({ti, d, b});
+  FHit g{ti, d, b};
+  return h.TriangleID + int(h.Distance * 2) + int(h.Bary.Z) + g.TriangleID;
+}
+
+==== floating static members from the function of a specialization the parser did not pick
+#define MAX_dbl			(1.7976931348623158e+308)
+template <class T> struct TLimits;
+template <> struct TLimits<int> { static constexpr int Max() { return 7; } };
+template <> struct TLimits<double> {
+  typedef double NumericType;
+  [[nodiscard]] static constexpr NumericType Max() { return MAX_dbl; }
+};
+template <class M> struct Tree {
+  static constexpr double DOUBLE_MAX = TLimits<double>::Max();
+  double Near(double MaxDist) const { return (MaxDist < DOUBLE_MAX) ? MaxDist * MaxDist : DOUBLE_MAX; }
+};
+int run() { Tree<int> t; return int(t.Near(3.0)); }

@@ -2603,10 +2603,24 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
                 continue;
             }
             if (at.kind != NodeKind::Call || at.first == 0 || p->nodes.data[at.first].next != 0) break;
+            // The function: of the class its name is qualified with, "TNumericLimits<double>::",
+            // as that class is in this instance (the parser's may be another specialization's).
             const Node& callee = p->nodes.data[at.first];
-            u32 fn = callee.kind == NodeKind::Name ? callee.ref : 0;
+            if (callee.kind != NodeKind::Name || callee.extra == 0 || callee.tok < callee.extra + 2 || !tok_is(s, callee.tok - 1, Tok::ColonColon)) break;
+            QualType qualifier = 0;
+            bool is_namespace = false;
+            Why why = Why::None;
+            if (!read_qualifier(s, callee.extra, callee.tok - 1, Env{inst, decl}, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 ||
+                is_unresolved(s, qualifier) || canonical_type(s, qualifier).kind != TypeKind::Record) {
+                break;
+            }
+            const Type qc = canonical_type(s, qualifier);
+            const PpToken& name = tok_at(s, callee.tok);
+            u32 fn = 0;
+            u32 fn_inst = 0;
+            if (name.kind != Tok::Identifier || lookup_in_class(s, qc.a, qc.d, name.ident, &fn, &fn_inst, &why, 0) != Found::Yes) break;
             if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) break;
-            u32 body = p->decls.data[definition_of(s, fn, 0)].init;
+            u32 body = p->decls.data[definition_of(s, fn, fn_inst)].init;
             if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) break;
             // Its body, "{ return x; }".
             u32 statement = p->nodes.data[body].first;
@@ -7457,6 +7471,12 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         u32 inner = n.kind == NodeKind::Construct && n.first != 0 ? p->nodes.data[n.first].next : 0;
         bool list = n.kind == NodeKind::InitList || (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0);
         if (list) r.kind = Overload::None;
+        // ("T x({a, b})": the copy or move constructor of a T made from the list, which is the
+        // T the list makes.)
+        if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) && n.first != 0 && n.first == n.last && p->nodes.data[n.first].kind == NodeKind::InitList) {
+            init = n.first;
+            r.kind = Overload::None;
+        }
     }
     if (r.kind == Overload::None) {
         if (init == 0) {

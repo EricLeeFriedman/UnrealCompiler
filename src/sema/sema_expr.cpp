@@ -2208,6 +2208,49 @@ u32 operator_name_at(Sema* s, u32 tok) {
 
 // `written_less`: nullptr to refuse "a.c<T>"; else it is set to the "<" of the template
 // arguments written after the member's name, 0 if there are none.
+// The type the name `ident` is where the typer's function is: a member of a class it is in
+// (as in this instance), or a type of a namespace around it. 0 if it is none of those.
+QualType context_type_named(Typer* t, u32 ident) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (t->env.of == 0) return 0;
+    for (u32 sc = p->decls.data[t->env.of].scope, steps = 0; sc > 1 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind == ScopeKind::Class && scope.owner != 0) {
+            u32 cls = scope.owner;
+            u32 cls_inst = 0;
+            if (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) {
+                for (u32 i = t->env.inst; i != 0 && cls_inst == 0; i = s->insts.data[i].parent) {
+                    if (s->insts.data[i].pattern == cls) cls_inst = i;
+                }
+                if (cls_inst == 0) return 0;
+            } else {
+                bool outside = false;
+                cls_inst = owner_inst(s, cls, t->env.inst, &outside);
+                if (outside) return 0;
+            }
+            u32 found = 0;
+            u32 found_inst = 0;
+            Why why = Why::None;
+            Found r = lookup_in_class(s, cls, cls_inst, ident, &found, &found_inst, &why, 0);
+            if (r == Found::Unknown) return 0;
+            if (r == Found::No) continue;
+            DeclKind kind = p->decls.data[found].kind;
+            if (kind != DeclKind::Typedef && kind != DeclKind::Class) return 0;
+            QualType type = decl_type(s, found, found_inst);
+            return type != 0 && !is_unresolved(s, type) ? type : 0;
+        }
+        if (scope.kind != ScopeKind::Namespace) continue;
+        const u32* latest = p->names.find((u64{sc} << 32) | ident);
+        if (latest == nullptr || *latest == 0) continue;
+        DeclKind kind = p->decls.data[*latest].kind;
+        if (kind != DeclKind::Typedef && kind != DeclKind::Class) return 0;
+        QualType type = decl_type(s, *latest, 0);
+        return type != 0 && !is_unresolved(s, type) ? type : 0;
+    }
+    return 0;
+}
+
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less = nullptr) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, n.tok);
@@ -2294,6 +2337,8 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
                 // name the class has inside itself.)
                 if (named_kind == DeclKind::Typedef) qualifier = decl_type(s, named, named_inst);
             }
+            // (The object's class itself by its name, "this->D::f()".)
+            if (qualifier == 0 && s->p->decls.data[cls.decl].name == tok_at(s, start).ident) qualifier = type_record(s, tag_key(s, cls.decl), cls.inst);
             // (Or a base of it by its name, "d.C::f()".)
             Entity stack[32] = {};
             u32 count = 0;
@@ -2309,6 +2354,9 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
                     if (count < 32) stack[count++] = Entity{bases[b].decl, bases[b].inst};
                 }
             }
+            // (Or a type the context names, "p->ArrayType::f()" with ArrayType a member of the
+            // class the function is in.)
+            if (qualifier == 0) qualifier = context_type_named(t, tok_at(s, start).ident);
         }
         if (qualifier == 0 && !read_qualifier(s, start, n.tok - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) return false;
         if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
@@ -4723,6 +4771,39 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             }
             return type_expr(t, node, 0).type != 0 ? 1 : -1;
         }
+        case NodeKind::Conditional: {
+            // "c ? a : b" (std::common_type's test): its three operands; then a pointer and a
+            // number that is not a null pointer constant, or pointers to two different numbers,
+            // have no type in common.
+            int all = 1;
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (p->nodes.data[child].kind == NodeKind::Throw) return -1;
+                int one = expr_valid(t, child, depth + 1);
+                if (one == 0) return 0;
+                if (one < 0) all = -1;
+            }
+            if (all < 0) return -1;
+            if (type_expr(t, node, 0).type != 0) return 1;
+            u32 yes = p->nodes.data[n.first].next;
+            u32 no = yes != 0 ? p->nodes.data[yes].next : 0;
+            if (no == 0) return -1;
+            Expr a = type_expr(t, yes, 0);
+            Expr b = type_expr(t, no, 0);
+            if (a.type == 0 || b.type == 0) return -1;
+            const Type ca = canonical_type(s, a.type);
+            const Type cb = canonical_type(s, b.type);
+            auto number = [](const Type& c) {
+                return c.kind == TypeKind::Builtin && c.builtin > Builtin::Void && c.builtin < Builtin::NullPtr;
+            };
+            if (ca.kind == TypeKind::Pointer && number(cb) && !b.is_null) return 0;
+            if (cb.kind == TypeKind::Pointer && number(ca) && !a.is_null) return 0;
+            if (ca.kind == TypeKind::Pointer && cb.kind == TypeKind::Pointer) {
+                const Type ta = canonical_type(s, ca.a);
+                const Type tb = canonical_type(s, cb.a);
+                if (number(ta) && number(tb) && ta.builtin != tb.builtin) return 0;
+            }
+            return -1;
+        }
         default: return -1;
     }
 }
@@ -4903,6 +4984,8 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         t.judging = true;
         ++s->unevaluated;
         Expr e = type_expr(&t, *kept, 0);
+        // (One with no type may be one that certainly has none: the alias is no type then.)
+        if (e.type == 0 && !t.invalid && expr_valid(&t, *kept, 0) == 0) t.invalid = true;
         --s->unevaluated;
         if (t.invalid) *invalid = true;
         if (e.type == 0 || is_unresolved(s, e.type)) return 0;

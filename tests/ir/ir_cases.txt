@@ -6565,3 +6565,44 @@ int run() {
   double sum = Constants::FloatOne[1] + Constants::Pi[0] + Constants::Pi[3] + Constants::DoublePi.XY[0] + Constants::DoublePi.ZW[1] + Precision;
   return int(sum * 1000) + FHash::Zero.Bytes[3] + Colors::Gray[2] + (Colors::Gray == Colors::White);
 }
+
+==== a conditional whose operands have no type in common removes a template from the candidates
+template <class T> T&& dv();
+template <class A, class B> using CT = decltype(false ? dv<A>() : dv<B>());
+template <class T, class U> int f(...) { return 1; }
+template <class T, class U, class = CT<const T*, U>> int f(int) { return 2; }
+template <class T, class U> int g(...) { return 4; }
+template <class T, class U, class = CT<T*, U*>> int g(int) { return 8; }
+int run() { return f<int, int>(0) + 10 * f<int, int*>(0) + 100 * g<int, long>(0) + 1000 * g<int, const int>(0); }
+
+==== a class declared in a lambda's body, its functions and a static object of a template of it
+struct G { enum { On = 1 }; };
+template <class T, bool B> struct Inner { int id = 0; int Get() { if (!id) id = T::Name()[0]; return id; } };
+template <class T> struct Stat : Inner<T, (bool)T::TG::On> { Stat() { this->Get(); } };
+struct A { int f(); };
+int A::f() {
+  return [](){ struct FS { typedef G TG; static const char* Name() { return "x"; } }; static Stat<FS> P; return P.Get(); }();
+}
+int run() { A a; return a.f(); }
+
+==== a base that is a specialization, by the template's name alone in the derived class
+template <class T> struct SP { T* p; SP(T* q) : p(q) {} template <class U> SP(const SP<U>& o) : p(o.p) {} };
+template <class I> struct IFilter { virtual ~IFilter() {} int v = 1; };
+template <class I> struct TColl { int n = 2; int Add(const SP<IFilter<I>>& f) { return n += f.p->v; } };
+struct Item {};
+struct F : IFilter<const Item&> {};
+struct Coll : TColl<const Item&> {
+  int Add(const SP<F>& f) { TColl* self = this; return TColl::Add(f) + TColl::n + self->n; }
+};
+int run() { F x; Coll c; SP<F> s(&x); return c.Add(s); }
+
+==== a member function named with a qualifier after the arrow: the class's own, not the override
+struct Base { virtual int Num() const { return 1; } };
+template <class T> struct Arr : Base { int Num() const override { return 2; } };
+template <class T> struct Ref {
+  using ArrayType = Arr<T>;
+  Base* p;
+  int Get() const { return static_cast<ArrayType*>(p)->ArrayType::Num() + p->Base::Num() * 10; }
+};
+struct D { int f() { return 5; } int g() { return this->D::f(); } };
+int run() { Arr<int> a; Ref<int> r{&a}; D d; return r.Get() + d.g() * 100; }

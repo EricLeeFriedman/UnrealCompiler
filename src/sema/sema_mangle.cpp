@@ -563,11 +563,34 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         if (p->scopes.data[sc].kind != ScopeKind::Block) return false;  // (in a class in the function, or a lambda)
         sc = p->scopes.data[sc].parent;
     }
-    u32 function = sc > 1 ? p->scopes.data[sc].owner : 0;
-    if (function == 0 || p->decls.data[function].kind != DeclKind::Function || p->decls.data[function].init == 0 ||
-        p->scopes.data[sc].reserved == kScopeOfLambda) {
-        return false;
+    if (sc > 1 && p->scopes.data[sc].reserved == kScopeOfLambda) {
+        // In a lambda's body: its call operator is the function, "??R<lambda_0>@?0??f@@YAHXZ@"
+        // and then its type, as clang writes it for one that takes nothing and is not mutable:
+        // "QEBA?A?<auto>@@XZ". (The class and the lambda are this file's own.)
+        const u32* lambda = p->lambda_scopes.find(sc);
+        if (lambda == nullptr || p->nodes.data[*lambda].op != 0) return false;
+        u32 number = 0;
+        for (u32 x = 1; x <= cls; ++x) {
+            const Decl& other = p->decls.data[x];
+            if (other.kind != d.kind || other.name != d.name || !(other.flags & kDeclLocal) || (other.kind == DeclKind::Class && tag_key(s, x) != x)) continue;
+            u32 at = other.scope;
+            while (at > 1 && p->scopes.data[at].kind == ScopeKind::Block) at = p->scopes.data[at].parent;
+            if (at == sc) ++number;
+        }
+        put(m, '?');
+        put_number(m, static_cast<i64>(number) + 1);
+        put(m, str_lit("???R"));
+        u64 at = m->out->pos;
+        if (!put_type(m, type_closure(s, *lambda, inst), false) || m->out->pos <= at + 1) return false;
+        // (The class's name without the "V" that makes it a type.)
+        char* text = reinterpret_cast<char*>(m->out->base) + at;
+        std::memmove(text, text + 1, m->out->pos - at - 1);
+        --m->out->pos;
+        put(m, str_lit("QEBA?A?<auto>@@XZ"));
+        return true;
     }
+    u32 function = sc > 1 ? p->scopes.data[sc].owner : 0;
+    if (function == 0 || p->decls.data[function].kind != DeclKind::Function || p->decls.data[function].init == 0) return false;
     const Decl& fd = p->decls.data[function];
     const DeclSyntax* fx = syntax_or_null(s, function);
     bool shared = inst != 0 || (fd.flags & kDeclTemplated) != 0 || p->scopes.data[fd.scope].kind == ScopeKind::Class;

@@ -190,11 +190,13 @@ def main():
             # what clang's alone must define (strong, or exported) must be in ours too.
             # (A function of a template's instance for a lambda or a class declared in a function
             # is this object file's own in clang's and kept once in ours: either links, as its
-            # name is the program's only one.)
+            # name is the program's only one. An inline constant of a namespace, shared in clang's,
+            # may be this object file's own copy in ours, so that LLVM can make it a constant:
+            # every object file that uses it has its own, so that links too.)
             our_links, their_links = linkages(case["expected"]), linkages(their_ir)
             for name, kind in their_links.items():
                 mine = our_links.get(name)
-                if name.startswith("llvm.") or case["name"].startswith("not_generated") or (mine == "shared" and kind == "internal"):
+                if name.startswith("llvm.") or case["name"].startswith("not_generated") or (mine == "shared" and kind == "internal") or (mine == "internal" and kind == "shared"):
                     continue
                 if mine is None and (kind.startswith("strong") or kind.endswith("dllexport")):
                     failures += 1

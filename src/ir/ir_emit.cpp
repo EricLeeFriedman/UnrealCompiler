@@ -8209,6 +8209,20 @@ static const char* operator_spelling(Tok tok) {
     }
 }
 
+static void put_own_name(Sema* s, u32 fn, Arena* arena);
+
+// Whether `decl` is declared "[[gnu::nodebug]]" or "__attribute__((nodebug))": it has no debug
+// information, and its code is its callers' lines.
+static bool has_nodebug(Sema* s, u32 decl) {
+    const DeclSyntax* sx = decl != 0 ? syntax_or_null(s, decl) : nullptr;
+    if (sx == nullptr) return false;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        const PpToken& word = tok_at(s, tok);
+        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("nodebug"))) return true;
+    }
+    return false;
+}
+
 // Function `fn`'s name with the namespaces and classes around it, "N::C::f", on `arena`.
 static Str debug_name(Sema* s, u32 fn, Arena* arena) {
     const Parser* p = s->p;
@@ -8231,6 +8245,16 @@ static Str debug_name(Sema* s, u32 fn, Arena* arena) {
             put(arena, str_lit("::"));
         }
     }
+    (void)owner;
+    put_own_name(s, fn, arena);
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena_pos(arena) - start};
+}
+
+// Function `fn`'s own name: "f", "C", "~C", "operator+".
+static void put_own_name(Sema* s, u32 fn, Arena* arena) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    u32 owner = p->scopes.data[d.scope].kind == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
     if (d.name != 0 && d.name < kNameSpecial) {
         put(arena, ident_text(s, d.name));
     } else if ((d.name == kNameConstructor || d.name == kNameDestructor) && owner != 0 && p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial) {
@@ -8248,7 +8272,6 @@ static Str debug_name(Sema* s, u32 fn, Arena* arena) {
     } else {
         put(arena, str_lit("operator"));
     }
-    return Str{reinterpret_cast<const char*>(arena->base) + start, arena_pos(arena) - start};
 }
 
 static u32 debug_file_index(Module* m, Str file) {
@@ -8313,6 +8336,20 @@ static void debug_var(Emit* e, u32 decl, QualType type, u32 arg, bool deref) {
     putf(e->out, "  ;var %u\n", e->m->debug_vars.count - 1);
 }
 
+// "!<id>": a metadata node's number. (The descriptions are mostly these: written without a
+// format string's cost.)
+static void put_node(Arena* out, u32 id) {
+    char digits[12];
+    u32 n = 0;
+    do {
+        digits[n++] = static_cast<char>('0' + id % 10);
+        id /= 10;
+    } while (id != 0);
+    char* at = static_cast<char*>(arena_push(out, n + 1, 1));
+    at[0] = '!';
+    for (u32 i = 0; i < n; ++i) at[1 + i] = digits[n - 1 - i];
+}
+
 // A string in metadata: backslashes and quotes escaped.
 static void put_metadata_string(Arena* out, Str text) {
     for (u64 i = 0; i < text.len; ++i) {
@@ -8337,6 +8374,7 @@ struct DebugTypes {
     HashMap<u64, u32> types;   // a QualType to its node
     HashMap<u64, u32> scopes;  // a namespace's or class's declaration | instance << 32 to its node
     HashMap<u64, u32> functions;  // a function type and the class whose member it is (<< 32) to its node
+    HashMap<u64, u32> this_types; // a class to the type of "this" in its member functions
     HashMap<u64, u32> files;   // a file's index in Module::debug_files + 1 to its node
     Array<u32> file_list;      //   and the same as pairs (index, node), for writing them
     u32 vtable_pointer;        // "__vtbl_ptr_type"
@@ -8402,6 +8440,18 @@ static Str debug_class_name(DebugTypes* t, QualType record, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + at, name.len};
 }
 
+// The type of class `owner` (the declaration whose scope its members are in) in instance
+// `inst`. (A class template's instance is named by the template's class, not by the pattern
+// the instance was made from, as its type is everywhere else.)
+static QualType debug_class_type(Sema* s, u32 owner, u32 inst) {
+    const Parser* p = s->p;
+    if (inst != 0) {
+        const Inst& in = s->insts.data[inst];
+        if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && in.pattern == owner) owner = p->decls.data[in.tmpl].target;
+    }
+    return type_record(s, tag_key(s, owner), inst);
+}
+
 // The node of the scope `sc` (a parser scope) as its things are in instance `inst`: the
 // namespace or class, or 0 for the global namespace.
 static u32 debug_scope(DebugTypes* t, u32 sc, u32 inst) {
@@ -8411,7 +8461,7 @@ static u32 debug_scope(DebugTypes* t, u32 sc, u32 inst) {
     if (scope.owner == 0) return 0;
     if (scope.kind == ScopeKind::Class) {
         u32 owner = scope.owner;
-        QualType cls = type_record(t->s, tag_key(t->s, owner), inst);
+        QualType cls = debug_class_type(t->s, owner, inst);
         return debug_type(t, cls);
     }
     if (scope.kind != ScopeKind::Namespace) return debug_scope(t, scope.parent, inst);
@@ -8453,20 +8503,27 @@ static u32 debug_function_type(DebugTypes* t, QualType function, QualType self) 
     u32 count = 1;
     u32 this_id = 0;
     if (self != 0) {
-        u32 cls = debug_type(t, self);
-        this_id = t->next++;
-        putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: !%u, size: 64, flags: DIFlagArtificial | DIFlagObjectPointer)\n", this_id, cls);
+        QualType self_key = canonical(s, self) & ~kQualMask;
+        if (const u32* known = t->this_types.find(self_key)) {
+            this_id = *known;
+        } else {
+            u32 cls = debug_type(t, self);
+            this_id = t->next++;
+            putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: !%u, size: 64, flags: DIFlagArtificial | DIFlagObjectPointer)\n", this_id, cls);
+            t->this_types.put(self_key, this_id);
+        }
         ids[count++] = this_id;
     }
     for (u32 i = 0; i < ft.c; ++i) ids[count++] = debug_type(t, s->type_lists.data[ft.b + i]);
     u32 id = t->next++;
-    putf(t->out, "!%u = !DISubroutineType(types: !{", id);
+    put_node(t->out, id);
+    put(t->out, str_lit(" = !DISubroutineType(types: !{"));
     for (u32 i = 0; i < count; ++i) {
         if (i != 0) put(t->out, str_lit(", "));
         if (ids[i] == 0) {
             put(t->out, str_lit("null"));
         } else {
-            putf(t->out, "!%u", ids[i]);
+            put_node(t->out, ids[i]);
         }
     }
     put(t->out, str_lit("})\n"));
@@ -8603,8 +8660,6 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
             sema_size_align(s, field_type, &size, &align, &size_why);
             bool is_bit_field = false;
             u32 width = fd.kind == DeclKind::Field ? field_bit_width(s, field, layout.inst, &is_bit_field) : 0;
-            u32 field_line = 0;
-            u32 field_file = debug_place(t, fd.tok, &field_line);
             u32 node = t->next++;
             putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_member, ", node);
             if (fd.kind == DeclKind::Field && fd.name != 0 && fd.name < kNameSpecial) {
@@ -8612,7 +8667,6 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
                 put(t->out, str_lit(", "));
             }
             putf(t->out, "scope: !%u, ", id);
-            if (field_file != 0) putf(t->out, "file: !%u, line: %u, ", field_file, field_line);
             if (is_bit_field) {
                 u64 unit = size * 8;
                 u64 storage = unit != 0 ? bits / unit * unit : bits;
@@ -8640,31 +8694,31 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
                 continue;
             }
             if (cd.kind != DeclKind::Function || (cd.flags & (kDeclTemplated | kDeclFriend))) continue;
-            // A function's declaration.
+            // A function's declaration. (Not one declared [[gnu::nodebug]], as Unreal's
+            // UE_REWRITE functions are: clang leaves those out.)
+            if (has_nodebug(s, child)) continue;
             QualType fn_type = decl_type(s, child, layout.inst);
             if (fn_type == 0 || is_unresolved(s, fn_type)) continue;
             const DeclSyntax* fx = syntax_or_null(s, child);
             bool is_static = fx != nullptr && (fx->extra & kSyntaxStatic) != 0;
             bool is_virtual = fx != nullptr && (fx->extra & (kSyntaxVirtual | kSyntaxOverride | kSyntaxFinal)) != 0;
             u32 type_node = debug_function_type(t, fn_type, is_static ? 0 : self);
-            Str fn_name = debug_name(s, child, scratch);
-            // (Its own name, without the classes around it.)
-            u64 own = 0;
-            u32 angle = 0;
-            for (u64 k = 0; k + 1 < fn_name.len; ++k) {
-                if (fn_name.data[k] == '<') ++angle;
-                if (fn_name.data[k] == '>' && angle != 0) --angle;
-                if (angle == 0 && fn_name.data[k] == ':' && fn_name.data[k + 1] == ':') own = k + 2;
-            }
-            u32 fn_line = 0;
-            u32 fn_file = debug_place(t, cd.tok, &fn_line);
+            u64 name_at = arena_pos(scratch);
+            put_own_name(s, child, scratch);
+            Str fn_name = Str{reinterpret_cast<const char*>(scratch->base) + name_at, arena_pos(scratch) - name_at};
+            // (No file or line: CodeView's record of a member function has neither.)
             u32 node = t->next++;
-            putf(t->out, "!%u = !DISubprogram(", node);
-            put_debug_name(t->out, "name", Str{fn_name.data + own, fn_name.len - own});
-            putf(t->out, ", scope: !%u, ", id);
-            if (fn_file != 0) putf(t->out, "file: !%u, line: %u, ", fn_file, fn_line);
-            putf(t->out, "type: !%u, flags: %s | DIFlagPrototyped%s, spFlags: %s)\n", type_node, debug_access(cd.reserved), is_static ? " | DIFlagStaticMember" : "",
-                 is_virtual ? "DISPFlagVirtual | DISPFlagOptimized" : "DISPFlagOptimized");
+            put_node(t->out, node);
+            put(t->out, str_lit(" = !DISubprogram("));
+            put_debug_name(t->out, "name", fn_name);
+            put(t->out, str_lit(", scope: "));
+            put_node(t->out, id);
+            put(t->out, str_lit(", type: "));
+            put_node(t->out, type_node);
+            put(t->out, str_lit(", flags: "));
+            put(t->out, str_from_cstr(debug_access(cd.reserved)));
+            if (is_static) put(t->out, str_lit(" | DIFlagStaticMember"));
+            put(t->out, is_virtual ? str_lit(", spFlags: DISPFlagVirtual)\n") : str_lit(", spFlags: 0)\n"));
             elements.push(node);
         }
         --t->depth;
@@ -8678,7 +8732,10 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
     if (file != 0) putf(t->out, "file: !%u, line: %u, ", file, line);
     if (found != nullptr) {
         putf(t->out, "size: %llu, flags: DIFlagTypePassByValue, elements: !{", static_cast<unsigned long long>(found->size) * 8);
-        for (u32 i = 0; i < elements.count; ++i) putf(t->out, "%s!%u", i != 0 ? ", " : "", elements.data[i]);
+        for (u32 i = 0; i < elements.count; ++i) {
+            if (i != 0) put(t->out, str_lit(", "));
+            put_node(t->out, elements.data[i]);
+        }
         put(t->out, str_lit("}"));
     } else {
         put(t->out, str_lit("flags: DIFlagFwdDecl"));
@@ -9021,6 +9078,7 @@ static void debug_finish(Module* m, u64 start) {
     t.scopes.init(scratch, 64);
     t.files.init(scratch, 64);
     t.functions.init(scratch, 1024);
+    t.this_types.init(scratch, 256);
     t.file_list.init(scratch, 64);
     t.pending.init(scratch, 256);
     putf(out, "!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2, !%u}\n\n", ghash);
@@ -9042,14 +9100,16 @@ static void debug_finish(Module* m, u64 start) {
             const Scope& home = p->scopes.data[d.scope];
             // A member of a class template's instance is in that instance; a function
             // template's instance, in the one around it.
-            u32 class_inst = (d.flags & kDeclTemplated) && f.inst != 0 ? s->insts.data[f.inst].parent : f.inst;
+            u32 own_template = f.inst != 0 ? s->insts.data[f.inst].tmpl : 0;
+            bool function_template = own_template != 0 && p->decls.data[own_template].kind == DeclKind::FunctionTemplate;
+            u32 class_inst = function_template ? s->insts.data[f.inst].parent : f.inst;
             u32 around = debug_scope(&t, d.scope, class_inst);
             if (around != 0) scope = around;
             QualType self = 0;
             if (home.kind == ScopeKind::Class && home.owner != 0) {
                 const DeclSyntax* fx = syntax_or_null(s, member_declaration(s, f.decl, f.inst));
                 bool is_static = fx != nullptr && (fx->extra & kSyntaxStatic) != 0;
-                if (!is_static) self = type_record(s, tag_key(s, home.owner), class_inst);
+                if (!is_static) self = debug_class_type(s, home.owner, class_inst);
             }
             type = debug_function_type(&t, decl_type(s, f.decl, f.inst), self);
             // (Its own name: the scope says the rest.)
@@ -11945,7 +12005,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         // A definition's linkage is its first declaration's, which may be the one that says
         // static or inline; either says it here.
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
-        if (m->debug) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name, fn, inst);
+        if (m->debug && !has_nodebug(s, member_declaration(s, fn, inst)) && !has_nodebug(s, fn)) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name, fn, inst);
         putf(e->out, "define %s", linkage);
         Passing result = result_passing(s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;
@@ -12491,6 +12551,16 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         putf(m->scratch, "global.init.%u", m->global_inits);
         init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     }
+    // An inline constant of a namespace ("inline constexpr VectorRegister4Float FloatOne = ...;",
+    // "inline const TCHAR* const COLOR_RED = ..."): the translation unit's own copy, made by a function of its
+    // own that no comdat ties to the variable. Then LLVM's GlobalOpt runs that function while
+    // compiling and makes the variable a constant, as clang makes it in the first place; an
+    // inline variable shared by the program, as such a constant would be, is not one it may
+    // change. (Its initializer has no effect but its value: copies in other object files are
+    // the same.)
+    bool own_copy = is_inline && p->scopes.data[d.scope].kind == ScopeKind::Namespace && (has_specifier(s, var, Kw::constexpr_) || (d.init != 0 && (qt_quals(canonical(s, type)) & kQualConst) != 0)) &&
+                    !needs_destruction(s, held, 0);
+    if (own_copy) is_inline = false;
     bool zero_inline = is_inline && d.init == 0 && zero_object(s, type, 0);
     if (zero_inline) {
         putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name),
@@ -12564,9 +12634,9 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         return;
     }
     bool comdat = false;
-    const char* linkage = linkage_of(s, var, 0, false, &comdat);
+    const char* linkage = own_copy ? "internal " : linkage_of(s, var, 0, false, &comdat);
     putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), align);
-    index = note_used(m, name, var, 0, false);
+    index = note_used(m, name, var, inst, false);
     m->used.data[index].defined = true;
 }
 

@@ -5781,6 +5781,70 @@ struct K { int n; K(int) { n = [] { return count(__FUNCTION__); }(); } };
 int h(int x, float y) { return [&]() { return wide(L__FUNCTION__) * 10000 + count(__FUNCTION__) * 100 + [] { return count(__FUNCTION__); }(); }(); }
 }
 int run() { A23::K k(1); return A23::f(nullptr, A23::B::TT<int>{1}, A23::B::e1, nullptr, 0, false) + k.n * 7 + A23::h(1, 2.0f); }
+==== const_floating_constants_and_addresses_of_overloaded_functions
+namespace K24 { static const float DPI = 96.0f; static const int BPP = 4; }
+static const float K24_D2 = 2.5f;
+static const double K24_D3 = -(1.0 / 4.0) * 2;
+float k24_use() { return K24::DPI * K24::BPP + K24_D2 + (float)K24_D3; }
+template <class T> struct Id24 { using Type = T; };
+template <class T> using Id24_T = typename Id24<T>::Type;
+struct Out24 { int n; };
+struct Stats24 { int k; };
+static void Dump24(Out24& o, const Stats24& s) { o.n += s.k; }
+void Dump24(Out24& o) { o.n += 1; }
+template <typename... V> int cs24(Id24_T<void (*)(Out24&, V...)> f, V&&... v) { Out24 o{10}; f(o, v...); return o.n; }
+int cs24b(void (*f)(Out24&)) { Out24 o{20}; f(o); return o.n; }
+template <typename R, typename... P> struct Del24;
+template <typename R, typename... P> struct Del24<R(P...)> {
+    R (*fn)(P...);
+    template <typename... V> static Del24 CreateStatic(Id24_T<R (*)(P..., V...)> f, V&&...) { Del24 d; d.fn = f; return d; }
+};
+int run() { Out24 o{0}; Del24<void(Out24&)>::CreateStatic(&Dump24).fn(o); return (int)k24_use() * 10000 + cs24(&Dump24) * 100 + cs24b(&Dump24) + o.n * 1000; }
+
+==== template_parameters_before_members_of_dependent_bases
+template <int N> struct Al25 { int a[N / 8]; };
+template <class A> struct WB25 { static constexpr int IndexSize = sizeof(A) * 8; A al; int x; };
+template <int IndexSize> using W25 = WB25<Al25<IndexSize>>;
+template <int IndexSize> class D25 : public W25<IndexSize>, public Al25<IndexSize> { public: int y; int get() const { return IndexSize; } };
+int run() { D25<32> d; d.y = 1; return d.y + (int)sizeof(d) * 10 + d.get() * 1000 + W25<32>::IndexSize * 100000; }
+
+==== lambdas_inside_generic_lambdas_and_closures_that_hold_closures_with_objects
+template <class P> struct Wrap26 { P pred; bool operator()(int& a, int& b) const { return pred(a, b); } };
+template <class P> Wrap26<P> wrap26(P p) { return Wrap26<P>{p}; }
+template <class P> void sort26(int* v, P p) { Wrap26<P> w = wrap26(p); if (w(v[1], v[0])) { int t = v[0]; v[0] = v[1]; v[1] = t; } }
+struct Weights26 { int w[2]; int operator[](int i) const { return w[i]; } };
+int nested26(const Weights26& ws) {
+  auto make = [](const auto& W, int* idx) {
+    idx[0] = 0; idx[1] = 1;
+    sort26(idx, [W](int a, int b) { return W[a] < W[b]; });
+  };
+  int idx[2] = {};
+  make(ws, idx);
+  return idx[0] * 10 + idx[1];
+}
+int unrelated26() {
+  auto outer = [](auto v) { int k = 3; return [&k](int s) { return k + s; }(4) + (int)v; };
+  return outer(1) + outer(2.0);
+}
+int live26 = 0;
+int made26 = 0;
+struct Obj26 { int v; Obj26(int x) : v(x) { ++live26; ++made26; } Obj26(const Obj26& o) : v(o.v + 1) { ++live26; ++made26; } ~Obj26() { --live26; } };
+template <class F> int call26(F f) { return f(10); }
+template <class P> int pass26(P prologue) {
+  int k = 2;
+  auto outer = [k, prologue](int x) { return prologue(x) + k; };
+  return call26(outer);
+}
+int holds26() {
+  int r = 0;
+  {
+    Obj26 o(5);
+    r = pass26([o](int x) { return o.v * 100 + x; });
+  }
+  return r * 100 + live26 * 10 + (made26 > 3 ? 1 : 0);
+}
+int run() { Weights26 w{{5, 3}}; return nested26(w) * 1000000 + unrelated26() * 100000 + holds26(); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

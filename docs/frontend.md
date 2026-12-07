@@ -1850,6 +1850,24 @@ with the parameters of each but the innermost:
 "N::f(int, float)::(anonymous class)::operator()". "sizeof" of an expression in a lambda takes
 its type as it is typed there.
 
+A call given the name of several functions of a namespace, "CreateStatic(&DumpSchemaStats)",
+tries each function in turn, as a pointer to it: the one whose pointer is exactly what the
+function chosen takes is the argument ([over.over]), noted for the name so that its address
+is generated. A const floating variable that is not constexpr, whose initializer is literals
+and arithmetic, "static const float DPI = 96.0f;", has its initializer computed where it is
+used, as a constexpr one's is (the evaluator does not follow floating numbers). A template
+parameter is found before a member of the same name of a base that depends on the template's
+parameters, as [temp.local] has it: "IndexSize" in "template <int IndexSize> class
+TBufferArchive : public TMemoryWriter<IndexSize>, ...", whose first base has a member
+IndexSize.
+
+A lambda written inside one with "auto" parameters keeps the types those had where it was
+typed (`Sema::closure_binds`, keyed by its node and instance); wherever its class is called,
+its body is typed with them (`closure_site`). Where it was typed with two different sets, it
+is followed only if it names nothing whose type they make (`names_generic`). A closure that
+captures a copy of another closure that holds objects copies it as that one's captures are
+copied, and ends it with itself.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2566,16 +2584,15 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 315 |
-| Functions generated in them, all computing what clang's do | 2914 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2622 |
+| Cases | 318 |
+| Functions generated in them, all computing what clang's do | 2942 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2638 |
 
-On the 72 quick-benchmark compiles, 261,086 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 261,503 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 261,081 are generated: 99.998%. 67 of the 72 compiles have
-every one of their functions generated; the other 5 lack 5 functions and one object's
-initializer between them. LLVM
+each compile that uses them). All 261,503 are generated: every one of the 72 compiles
+has every one of its functions generated. LLVM
 accepts all 72 modules (`clang -msse4.2 -c` on each). The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
 that was generated. Writing all 72 modules takes 7.6 s after parsing.

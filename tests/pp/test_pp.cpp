@@ -320,7 +320,11 @@ TEST(file_tree_windows_root_reads_windows_paths_on_any_host) {
     CHECK_EQ(file_tree_lookup(&tree, proj, str_lit("inc/../Inc\\FOO.h")), header);
     Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(1), .name = "test"}));
+#ifdef _WIN32
+    CHECK(str_eq(file_tree_path(&tree, &arena, header), str_lit("D:/Proj/Inc/Foo.h")));  // Windows reads its own drives
+#else
     CHECK(str_eq(file_tree_path(&tree, &arena, header), str_lit("/corpus/root/D/Proj/Inc/Foo.h")));
+#endif
     arena_destroy(&arena);
     file_tree_destroy(&tree);
 }

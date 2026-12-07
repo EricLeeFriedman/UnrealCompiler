@@ -2437,6 +2437,7 @@ Expr builtin_call(Sema* s, u32 tok) {
     };
     static const Known known[] = {
         {"__debugbreak", Builtin::Void},          {"__builtin_trap", Builtin::Void},
+        {"__builtin_verbose_trap", Builtin::Void},
         {"__va_start", Builtin::Void},            {"__builtin_va_start", Builtin::Void},
         {"__builtin_va_end", Builtin::Void},
         {"__builtin_unreachable", Builtin::Void}, {"__builtin_expect", Builtin::Long},
@@ -2459,10 +2460,22 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__iso_volatile_load32", Builtin::Int},  {"__iso_volatile_load64", Builtin::LongLong},
         {"__iso_volatile_store8", Builtin::Void}, {"__iso_volatile_store16", Builtin::Void},
         {"__iso_volatile_store32", Builtin::Void}, {"__iso_volatile_store64", Builtin::Void},
+        // What the standard library's strings and <cmath> are written with, for clang.
+        {"__builtin_strlen", Builtin::ULongLong}, {"__builtin_wcslen", Builtin::ULongLong},
+        {"__builtin_memcmp", Builtin::Int},       {"__builtin_wmemcmp", Builtin::Int},
+        {"__builtin_ceil", Builtin::Double},      {"__builtin_ceilf", Builtin::Float},     {"__builtin_ceill", Builtin::LongDouble},
+        {"__builtin_floor", Builtin::Double},     {"__builtin_floorf", Builtin::Float},    {"__builtin_floorl", Builtin::LongDouble},
+        {"__builtin_trunc", Builtin::Double},     {"__builtin_truncf", Builtin::Float},    {"__builtin_truncl", Builtin::LongDouble},
+        {"__builtin_round", Builtin::Double},     {"__builtin_roundf", Builtin::Float},    {"__builtin_roundl", Builtin::LongDouble},
+        {"__builtin_copysign", Builtin::Double},  {"__builtin_copysignf", Builtin::Float}, {"__builtin_copysignl", Builtin::LongDouble},
+        {"__builtin_isnan", Builtin::Int},        {"__builtin_isinf", Builtin::Int},       {"__builtin_isfinite", Builtin::Int},
+        {"__builtin_isnormal", Builtin::Int},     {"__builtin_signbit", Builtin::Int},
     };
     for (const Known& k : known) {
         if (text.len == std::strlen(k.name) && std::memcmp(text.data, k.name, text.len) == 0) return prvalue(type_builtin(s, k.result));
     }
+    // (They return the destination.)
+    if (str_eq(text, str_lit("__builtin_memcpy")) || str_eq(text, str_lit("__builtin_memmove"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // Where the call is written: the file's name, and the line.
     if (str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FUNCTION")) || str_eq(text, str_lit("__builtin_FUNCSIG"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst));

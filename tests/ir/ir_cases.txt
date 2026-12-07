@@ -6315,3 +6315,35 @@ int run() {
   Op<int, int> m = s.min(s);
   return count + k + o.Wait.z + o.Wait.extra + m.a;
 }
+
+==== floating_static_members_and_members_initialized_with_braces
+template <class R> struct TMathConst;
+template <> struct TMathConst<float> { static constexpr float Zero = 1e-06f; };
+template <> struct TMathConst<double> { static constexpr double Zero = 1e-08; static constexpr double Neg = -2.5; };
+template <class R> struct TMathUtil : public TMathConst<R> {};
+template <class R> struct Vec { R x, y; Vec(const R& a, const R& b) : x(a), y(b) {} };
+template <class C> struct TShared { C* Chars; const C* get() const { return Chars ? Chars : &NullChar; } static constexpr inline C NullChar{}; };
+int run() {
+  Vec<double> v(TMathUtil<double>::Zero, TMathConst<double>::Neg);
+  Vec<float> w(TMathUtil<float>::Zero, 1.0f);
+  TShared<wchar_t> s{nullptr};
+  return int(v.x * 1e8 + v.y * 2 + w.x * 1e6) + int(*s.get());
+}
+
+==== clang_builtins_the_standard_library_is_written_with
+typedef unsigned long long size_t;
+namespace std { constexpr bool is_constant_evaluated() noexcept { return __builtin_is_constant_evaluated(); } }
+template <class T> constexpr const T& mymax(const T& l, const T& r) { return l < r ? r : l; }
+template <size_t A> size_t al() { return A; }
+constexpr size_t big = (mymax)(alignof(char), size_t{16});
+int pick(int* p) { if (std::is_constant_evaluated()) { return p[100000]; } else { return 7; } }
+int run() {
+  char buf[16];
+  const char* s = "hello";
+  __builtin_memcpy(buf, s, __builtin_strlen(s) + 1);
+  double d = 2.25; float f = -1.5f;
+  int c = int(__builtin_ceil(d)) + int(__builtin_floorf(f)) + int(__builtin_trunc(-d)) + int(__builtin_roundf(2.5f)) + int(__builtin_copysign(3.0, -1.0));
+  double zero = 0.0;
+  int k = __builtin_isnan(zero / zero) + __builtin_isinf(1.0 / zero) * 2 + __builtin_isfinite(d) * 4 + __builtin_isnormal(f) * 8 + __builtin_signbit(f) * 16;
+  return int(__builtin_strlen(buf)) + __builtin_memcmp(buf, s, 5) + c + k + int(al<big>()) + pick(nullptr);
+}

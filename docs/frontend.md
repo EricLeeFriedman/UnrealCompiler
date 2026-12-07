@@ -1881,17 +1881,32 @@ same 346 as clang's, with none more.
 
 The module carries CodeView debug information, as clang-cl's /Z7 does (IrOptions'
 default; `sema_dump --ir --no-debug-info` leaves it out, and the IR cases are recorded
-without it, since it names the folder a case was in). So far it is the first part of /Z7:
-each function written from source a DISubprogram (its name with its namespaces and classes,
-its mangled name, its file and line), each of its instructions the line of the statement it
-comes from (a token of a macro's body keeps the line before: where the macro was used), the
-compile unit and its files, and the "CodeView" and "CodeViewGHash" module flags, so that
-LLVM writes .debug$S, .debug$T and .debug$H. While a function is generated its text holds a
-line ";dbgfn <index>" before its definition and "  ;loc <line>" lines where the line changes;
-`debug_finish` turns those into "!dbg" attachments and the metadata once the module is done.
-Not yet: the types (clang-cl, given -fstandalone-debug, describes every class in full: its
-.debug$T is about 25 MB on PhysScene_Chaos.cpp against our 0.1 MB), parameters and local
-variables, global variables, and lines for the expressions within a statement.
+without it, since it names the folder a case was in): the compile unit and its files, the
+"CodeView" and "CodeViewGHash" module flags (so LLVM writes .debug$S, .debug$T and
+.debug$H), and for each function written from source a DISubprogram (its own name in the
+scope of its namespaces and classes, its mangled name, its type, its file and line), each of
+its instructions the line of the statement it comes from (a token of a macro's body keeps
+the line before: where the macro was used), and its parameters, "this" and local variables
+(a DILocalVariable for each one's slot, declared by llvm.dbg.declare; a parameter passed by
+address through DW_OP_deref).
+
+The types are described as clang-cl's -fstandalone-debug has them (`DebugTypes`): numbers,
+pointers, references, qualifiers, arrays, vectors, pointers to members, function types (a
+member function's with "this"), typedefs, enums with their enumerators, and classes: in
+full where the program has the class complete (one that is no template's, or an instance
+that was made), with its bases, the pointer to its table of virtual functions, its members
+(bit-fields and static ones too) and the declarations of its functions, each named by the
+Microsoft ABI's name for its type (".?AUS@N@@") so that CodeView makes one record of it; and
+declared where it is not complete. A class or an enum is described once it is named, from a
+list, so that describing one does not recurse into all the others. On PhysScene_Chaos.cpp,
+compiled as the harness compiles our modules (-O2), the sections come to .debug$T 26.1 MB,
+.debug$H 3.9 MB and .debug$S 3.9 MB, against clang-cl's 24.7 MB, 3.3 MB and 3.6 MB. Not
+yet: global variables, lexical blocks, and lines for the expressions within a statement.
+
+While a function is generated its text holds a line ";dbgfn <index>" before its
+definition, "  ;loc <line>" lines where the line changes and "  ;var <index>" after each
+variable's slot; `debug_finish` turns those into "!dbg" attachments, declarations and the
+metadata once the module is done.
 
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a

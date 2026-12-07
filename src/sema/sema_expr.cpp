@@ -6714,6 +6714,15 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
         bool rvalue = around.kind == TypeKind::RValueRef && e.category != kLvalue;
         return type_reference(s, type | qt_quals(around.a), rvalue);
     }
+    if (around.kind == TypeKind::Pointer) {
+        // "auto*" and "const auto*": a pointer the value decays to, what it points at qualified as written.
+        QualType decayed = c.kind == TypeKind::Array      ? type_pointer(s, c.a)
+                           : c.kind == TypeKind::Function ? type_pointer(s, type & ~kQualMask)
+                                                          : type & ~kQualMask;
+        const Type d = type_of(s, decayed);
+        if (d.kind != TypeKind::Pointer) return 0;
+        return type_pointer(s, canonical(s, d.a) | qt_quals(around.a));
+    }
     if (as_decltype) {
         // (A name or a member not in parentheses is its declared type, which is not worked out here.)
         NodeKind returned = p->nodes.data[value].kind;

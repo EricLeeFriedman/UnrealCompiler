@@ -1771,8 +1771,8 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
         // "auto f() { return x; }" and "decltype(auto) f() { ... }": what the body returns.
         const Type ft = type_of(s, result);
         Type returned = ft.kind == TypeKind::Function && ft.a != 0 ? type_of(s, ft.a) : Type{};
-        if (returned.kind == TypeKind::LValueRef || returned.kind == TypeKind::RValueRef) {
-            // "auto&", "const auto&", "auto&&".
+        if (returned.kind == TypeKind::LValueRef || returned.kind == TypeKind::RValueRef || returned.kind == TypeKind::Pointer) {
+            // "auto&", "const auto&", "auto&&", "auto*", "const auto*".
             const Type referred = type_of(s, returned.a);
             if (referred.kind == TypeKind::Unresolved && static_cast<Why>(referred.a) == Why::Auto) returned = referred;
         }

@@ -1,0 +1,26 @@
+int g = 3;
+int arr[4] = {1, 2, 3, 4};
+struct Base { int x; };
+struct Derived : Base { int y; };
+Derived der;
+struct X { static int* S() { return &g; } static Derived* D() { return &der; } };
+template <class T> auto* via() { return T::S(); }
+template <class T> const auto* as_const() { return T::S(); }
+auto* plain() { return &g; }
+auto* decayed() { return arr; }
+template <class T> auto* derived() { return T::D(); }
+template <class U> struct Bits {
+  static int index(const U* p) { return p->x; }
+  template <class T> static int index() {
+    static const int I = index(derived<T>());
+    return I;
+  }
+};
+int run() {
+  der.x = 5;
+  int* p = via<X>();
+  const int* c = as_const<X>();
+  int* q = plain();
+  int* a = decayed();
+  return *p + *c * 10 + *q * 100 + a[2] * 1000 + Bits<Base>::index<X>() * 10000;
+}

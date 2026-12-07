@@ -363,8 +363,10 @@ TEST(sema_says_why_a_record_is_not_laid_out) {
     CHECK(not_laid_out(&f, "decltype", "struct HasDecltype"));
     CHECK_EQ(f.sema.stats.laid_out, 1u);  // counted by the dump not_laid_out made
 
-    // A constexpr function with an object of class type.
-    CHECK(analyse(&f, "struct P { int v; };\nconstexpr int count() { P p = {3}; return p.v; }\nstruct Calls { int a[count()]; };\n"));
+    // A constexpr function with an object whose base its constructor initializes, which the
+    // evaluator does not follow yet.
+    CHECK(analyse(&f, "struct B { int v; constexpr B(int x) : v(x) {} };\nstruct P : B { constexpr P() : B(3) {} };\n"
+                      "constexpr int count() { P p; return p.v; }\nstruct Calls { int a[count()]; };\n"));
     CHECK(not_laid_out(&f, "call", "struct Calls"));
 
     // A type trait that needs more than overload resolution (whether the constructor chosen can
@@ -400,7 +402,8 @@ TEST(sema_says_why_a_record_is_not_laid_out) {
     CHECK_EQ(f.sema.stats.laid_out, 2u);
 
     // An alignas that cannot be evaluated is not taken for no alignas.
-    CHECK(analyse(&f, "struct P { int v; };\nconstexpr int big() { P p = {16}; return p.v; }\nstruct alignas(big()) Wide { char c; };\n"
+    CHECK(analyse(&f, "struct B { int v; constexpr B(int x) : v(x) {} };\nstruct P : B { constexpr P() : B(16) {} };\n"
+                      "constexpr int big() { P p; return p.v; }\nstruct alignas(big()) Wide { char c; };\n"
                       "struct HasWide { Wide w; };\nstruct Field { alignas(big()) char c; };\n"));
     CHECK(not_laid_out(&f, "call", "struct Wide"));
     CHECK(not_laid_out(&f, "call", "struct HasWide"));

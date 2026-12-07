@@ -196,6 +196,7 @@ struct Module {
     Array<DebugVar> debug_vars;    // their parameters and local variables, by a line "  ;var <index>" after each one's slot
     Array<Used> used;
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
+    HashMap<u64, u32> string_of_node;  // a string literal's node to its place in `strings`, + 1: one object for it
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
@@ -2426,8 +2427,18 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
     Str bytes = Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
     // What was decoded here must be as long as semantic analysis says the array is.
     if (bytes.len != array.b * unit) return fail(e, "a string literal whose length is not its type's");
-    u32 index = e->m->strings.push(bytes);
-    e->m->string_units.push(static_cast<u8>(unit));
+    // (A literal is one object wherever its value is used: "= COLOR_DARK_WHITE" points where
+    // COLOR_DARK_WHITE does. __func__ is each function's own.)
+    bool own = n.extra == n.tok + 1 && kw_at(s, n.tok) == Kw::func_name;
+    u32* known = own ? nullptr : e->m->string_of_node.find_or_add(u64{node}, 0);
+    u32 index = 0;
+    if (known != nullptr && *known != 0) {
+        index = *known - 1;
+    } else {
+        index = e->m->strings.push(bytes);
+        e->m->string_units.push(static_cast<u8>(unit));
+        if (known != nullptr) *known = index + 1;
+    }
     char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
     int len = std::snprintf(name, 24, "@.str.%u", index);
     Val v = {};
@@ -12883,14 +12894,30 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
     return Str{text, named.len + 3};
 }
 
-static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset) {
+static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth = 0) {
     Sema* s = e->s;
     const Parser* p = s->p;
     Scalar sc = scalar_of(s, type);
-    if (sc.kind == kNone || sc.kind == kVoid || sc.kind == kFloat || is_reference(s, type)) return false;
+    if (sc.kind == kNone || sc.kind == kVoid || sc.kind == kVector || is_reference(s, type) || depth > 8) return false;
     u32 bytes = sc.kind == kPointer ? 8 : sc.kind == kBool ? 1 : sc.bits / 8;
     if (bytes == 0 || offset + bytes > image->size) return false;
     if (p->nodes.data[node].kind == NodeKind::Nullptr) return true;
+    if (sc.kind == kFloat) {
+        // A float's four bytes or a double's eight, of the value the evaluator works out.
+        double d = 0;
+        if ((bytes != 4 && bytes != 8) || !eval_floating_node(s, node, e->typer.env, &d)) return false;
+        u64 bits = 0;
+        if (bytes == 4) {
+            float f = static_cast<float>(d);
+            u32 b32 = 0;
+            std::memcpy(&b32, &f, sizeof(b32));
+            bits = b32;
+        } else {
+            std::memcpy(&bits, &d, sizeof(bits));
+        }
+        for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(bits >> (8 * i));
+        return true;
+    }
     if (sc.kind == kPointer) {
         Str address = image_address(e, node, type);
         if (address.len != 0) {
@@ -12899,6 +12926,23 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             return true;
         }
         if (e->why != nullptr) return false;
+        // Another const pointer of a namespace, "= COLOR_DARK_WHITE": what it holds.
+        u32 inner = node;
+        while (inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren) inner = p->nodes.data[inner].first;
+        u32 target = inner != 0 && p->nodes.data[inner].kind == NodeKind::Name ? p->nodes.data[inner].ref : 0;
+        if (target != 0 && p->decls.data[target].kind == DeclKind::Var && !(p->decls.data[target].flags & kDeclTemplated) &&
+            p->scopes.data[p->decls.data[target].scope].kind == ScopeKind::Namespace) {
+            const Decl& td = p->decls.data[target];
+            QualType held = decl_type(s, target, 0);
+            u32 init = td.init;
+            if (init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::ParenInit) && p->nodes.data[init].first != 0 &&
+                p->nodes.data[init].first == p->nodes.data[init].last) {
+                init = p->nodes.data[init].first;
+            }
+            if (held != 0 && !is_unresolved(s, held) && (qt_quals(canonical(s, held)) & kQualConst) && scalar_of(s, held).kind == kPointer && init != 0) {
+                return image_scalar(e, image, type, init, offset, depth + 1);
+            }
+        }
     }
     Value value = {};
     Why why = Why::None;
@@ -13019,7 +13063,10 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     image.bytes = push_array_zero<u8>(e->scratch, size);
     image.address_at.init(e->scratch, 16);
     image.address_of.init(e->scratch, 16);
-    if (init == 0 || p->nodes.data[init].kind != NodeKind::InitList || !image_value(e, &image, type, init, 0, 0)) {
+    // (A list of initializers, or one value of a number or a pointer: = L"0000".)
+    Scalar held = scalar_of(s, type);
+    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || (held.kind != kNone && held.kind != kVoid && held.kind != kVector));
+    if (!listed || !image_value(e, &image, type, init, 0, 0)) {
         // (The string literals it wrote stay, unused: LLVM drops them.)
         e->why = nullptr;
         image.address_at.count = 0;
@@ -14224,6 +14271,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->scratch = scratch;
     m->used.init(scratch, 64);
     m->used_index.init(scratch, 64);
+    m->string_of_node.init(scratch, 64);
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
     m->strings.init(scratch, 64);

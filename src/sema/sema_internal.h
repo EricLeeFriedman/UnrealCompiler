@@ -213,6 +213,11 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);
 Value value_convert(const Sema* s, Value v, QualType to);
 // The value of an enumerator or constant variable in an instance.
 bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
+// The same, where the value may also be floating (see sema_const.cpp).
+bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
+// The value of the expression at `node` as a double, where it is a number the evaluator works out:
+// an integer, or a floating one (which eval_node does not give).
+bool eval_floating_node(Sema* s, u32 node, Env env, double* out);
 inline i64 value_signed(Value v) {
     if (v.width == 64) return static_cast<i64>(v.bits);
     return static_cast<i64>(static_cast<i32>(static_cast<u32>(v.bits)));

@@ -8,6 +8,9 @@
 // constexpr function, a parameter that has no argument) fails with the reason.
 #include "sema/sema_internal.h"
 
+#include <cstdlib>
+#include <cstring>
+
 namespace uc {
 
 namespace {
@@ -78,6 +81,122 @@ void common(Value* a, Value* b) {
 }
 
 i64 as_signed(Value v) { return value_signed(v); }
+
+// A floating value has a floating `type` (float, double, long double, which is a double here)
+// and in `bits` the double it is: a float's value, widened.
+bool is_floating_type(const Sema* s, QualType t) {
+    if (t == 0) return false;
+    const Type& c = canonical_type(s, t);
+    return c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
+}
+
+bool is_floating(const Sema* s, const Value& v) { return v.object == 0 && is_floating_type(s, v.type); }
+
+// The evaluator's own kinds of value, which what asks it for a value does not read: a floating
+// one, and a vector ("__m128"), which it holds as its elements.
+bool own_kind(const Sema* s, const Value& v) {
+    return is_floating(s, v) || (v.object != 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Vector);
+}
+
+double as_double(const Value& v) {
+    double d = 0;
+    std::memcpy(&d, &v.bits, sizeof(d));
+    return d;
+}
+
+// What a value is as a double: a floating one's own, an integer's converted.
+double number_double(const Sema* s, const Value& v) {
+    if (is_floating(s, v)) return as_double(v);
+    if (v.width == 64) return v.is_unsigned ? static_cast<double>(v.bits) : static_cast<double>(static_cast<i64>(v.bits));
+    return v.is_unsigned ? static_cast<double>(static_cast<u32>(v.bits)) : static_cast<double>(value_signed(v));
+}
+
+// The value `d` of floating type `type`: rounded to a float's precision if it is a float.
+Value floating_value(const Sema* s, double d, QualType type) {
+    if (canonical_type(s, type).builtin == Builtin::Float) d = static_cast<double>(static_cast<float>(d));
+    u64 bits = 0;
+    std::memcpy(&bits, &d, sizeof(bits));
+    Value v = make_value(bits, 64, false);
+    v.type = type;
+    return v;
+}
+
+// "a op b" where either is floating: in the floating type of the two that is wider.
+bool floating_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
+    QualType type = 0;
+    if (is_floating(s, a)) type = a.type;
+    if (is_floating(s, b) && (type == 0 || canonical_type(s, b.type).builtin != Builtin::Float)) type = b.type;
+    if (a.object != 0 || b.object != 0 || type == 0) return false;
+    double x = number_double(s, a);
+    double y = number_double(s, b);
+    switch (op) {
+        case Tok::Plus: *out = floating_value(s, x + y, type); return true;
+        case Tok::Minus: *out = floating_value(s, x - y, type); return true;
+        case Tok::Star: *out = floating_value(s, x * y, type); return true;
+        case Tok::Slash:
+            if (y == 0) return false;  // (not a constant)
+            *out = floating_value(s, x / y, type);
+            return true;
+        case Tok::EqualEqual: *out = bool_value(s, x == y); return true;
+        case Tok::ExclaimEqual: *out = bool_value(s, x != y); return true;
+        case Tok::Less: *out = bool_value(s, x < y); return true;
+        case Tok::Greater: *out = bool_value(s, x > y); return true;
+        case Tok::LessEqual: *out = bool_value(s, x <= y); return true;
+        case Tok::GreaterEqual: *out = bool_value(s, x >= y); return true;
+        default: return false;
+    }
+}
+
+// A floating literal: "1.5", "1.f", "2e3", "0x1p-2", with its type (float for an f suffix,
+// else double; long double is a double here).
+bool eval_floating(Sema* s, u32 tok, Value* out) {
+    const PpToken& token = tok_at(s, tok);
+    if (token.kind != Tok::Number || (token.flags & kTokHasUdSuffix)) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Str text = pp_spelling(s->p->pp, &s->scratch, token);
+    char digits[128] = {};
+    u32 count = 0;
+    bool hex = text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
+    Builtin b = Builtin::Double;
+    bool ok = true;
+    for (u64 i = 0; i < text.len; ++i) {
+        char c = text.data[i];
+        if (c == '\'') continue;
+        if ((c == 'f' || c == 'F') && !hex && i + 1 == text.len) {
+            b = Builtin::Float;
+            continue;
+        }
+        if ((c == 'f' || c == 'F') && hex && i + 1 == text.len && count > 0 && digits[0] != 0) {
+            // ("0x1p-2f": after the exponent, an f is the suffix.)
+            bool exponent = false;
+            for (u32 k = 0; k < count; ++k) exponent = exponent || digits[k] == 'p' || digits[k] == 'P';
+            if (exponent) {
+                b = Builtin::Float;
+                continue;
+            }
+        }
+        if ((c == 'l' || c == 'L') && i + 1 == text.len) continue;
+        if (count + 1 >= sizeof(digits)) {
+            ok = false;
+            break;
+        }
+        digits[count++] = c;
+    }
+    temp_end(temp);
+    if (!ok || count == 0) return false;
+    // (Only a floating literal: one with a point or an exponent.)
+    bool floating = false;
+    for (u32 k = 0; k < count; ++k) {
+        char c = digits[k];
+        floating = floating || c == '.' || (hex ? (c == 'p' || c == 'P') : (c == 'e' || c == 'E'));
+    }
+    if (!floating) return false;
+    char* end = nullptr;
+    double d = std::strtod(digits, &end);
+    if (end != digits + count) return false;
+    *out = floating_value(s, d, type_builtin(s, b));
+    return true;
+}
 
 bool is_true(Value v) { return v.bits != 0; }
 
@@ -244,9 +363,32 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         *ok = false;
         return v;
     }
+    if (b == Builtin::Float || b == Builtin::Double || b == Builtin::LongDouble) {
+        // To a floating type: an integer's value, or a floating one's, rounded to the type.
+        if (v.object != 0) {
+            *ok = false;
+            return v;
+        }
+        *ok = true;
+        return floating_value(s, number_double(s, v), type_of(s, t).canonical);
+    }
     if (!builtin_is_integer(b)) {
         *ok = false;
         return v;
+    }
+    if (is_floating(s, v)) {
+        // From a floating value: toward zero, which must fit.
+        double d = as_double(v);
+        if (b == Builtin::Bool) {
+            v = int_value(d != 0 ? 1 : 0);
+        } else if (d > -9223372036854775808.0 && d < 9223372036854775808.0) {
+            v = make_value(static_cast<u64>(static_cast<i64>(d)), 64, false);
+        } else if (d >= 0 && d < 18446744073709551616.0) {
+            v = make_value(static_cast<u64>(d), 64, true);
+        } else {
+            *ok = false;
+            return v;
+        }
     }
     *ok = true;
     QualType type = 0;
@@ -372,6 +514,7 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
 
 // The result of a binary operator other than && and ||.
 bool apply_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
+    if (is_floating(s, a) || is_floating(s, b)) return floating_binary(s, op, a, b, out);
     if (op == Tok::LessLess || op == Tok::GreaterGreater) {
         u64 shift = b.bits;
         if (shift >= a.width) return false;
@@ -732,7 +875,7 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
             case DeclKind::Enumerator:
             case DeclKind::Var: {
                 Why why = Why::None;
-                if (!decl_value(s, decl, inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
+                if (!decl_value_any(s, decl, inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
                 return true;
             }
             case DeclKind::UsingDecl:
@@ -846,8 +989,20 @@ Value stored_as(const Value& slot, const Value& v) {
 // the block, `bits` the slot it starts at and `type` the class. A pointer into an array member
 // is a pointer into the block.
 
+// (An object of a class, or a vector, "__m128", which the evaluator holds as its elements.)
 bool is_record_value(const Sema* s, const Value& v) {
-    return v.object != 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Record;
+    if (v.object == 0 || v.type == 0 || is_unresolved(s, v.type)) return false;
+    TypeKind kind = canonical_type(s, v.type).kind;
+    return kind == TypeKind::Record || kind == TypeKind::Vector;
+}
+
+// How many elements a vector type holds (`c` canonical, of kind Vector); 0 if that is not known.
+u32 vector_lanes(Sema* s, const Type& c) {
+    u64 each = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, c.a, &each, &align, &why) || each == 0 || c.b % each != 0 || c.b / each > 64) return 0;
+    return static_cast<u32>(c.b / each);
 }
 
 // The slots of the block a pointer or an object is in, and in *length how many. Null if there
@@ -886,10 +1041,19 @@ u32 slot_count(Sema* s, QualType t, u32 depth) {
             u64 total = u64{slot_count(s, c.a, depth + 1)} * c.b;
             return total > 1u << 20 ? 0 : static_cast<u32>(total);
         }
+        case TypeKind::Vector: return vector_lanes(s, c);  // (its elements are numbers: a slot each)
         case TypeKind::Record: {
             Why why = Why::None;
             const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
             if (layout == nullptr || layout->vbase_count != 0) return 0;
+            if (layout->flags & kLayoutUnion) {
+                // A union holds one member at a time: as many slots as its first, which is the
+                // one a constant gives a value. (An empty union: one slot.)
+                if (layout->field_count == 0) return 1;
+                u32 field = s->field_decls.data[layout->first_field];
+                if (s->p->decls.data[field].kind != DeclKind::Field) return 0;
+                return slot_count(s, decl_type(s, field, layout->inst), depth + 1);
+            }
             u64 total = 0;
             for (u32 i = 0; i < layout->base_count; ++i) {
                 const BasePlace b = s->bases.data[layout->first_base + i];
@@ -918,6 +1082,13 @@ bool field_slot(Sema* s, QualType record, u32 field, u32* at, QualType* type, u3
     Why why = Why::None;
     const RecordLayout* layout = c.kind == TypeKind::Record && depth < 16 ? layout_of(s, c.a, c.d, &why) : nullptr;
     if (layout == nullptr || layout->vbase_count != 0) return false;
+    if (layout->flags & kLayoutUnion) {
+        // (Only a union's first member has slots: see slot_count.)
+        if (layout->field_count == 0 || s->field_decls.data[layout->first_field] != field) return false;
+        *at = 0;
+        *type = decl_type(s, field, layout->inst);
+        return true;
+    }
     u32 offset = 0;
     u32 base_slots[16] = {};
     for (u32 i = 0; i < layout->base_count && i < 16; ++i) {
@@ -1695,13 +1866,46 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
         QualType type = decl_type(s, field, layout->inst);
         if (type == 0 || is_unresolved(s, type)) return fail(e, Why::Call);
         TypeKind kind = canonical_type(s, type).kind;
+        if ((kind == TypeKind::Vector || kind == TypeKind::Record) && init != 0) {
+            // A vector or an object given one of its type: "XY(InXY)". Its slots, copied.
+            const Node in = p->nodes.data[init];
+            u32 value_node = init;
+            if (in.kind == NodeKind::MemInit || in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+                if (in.first == 0 || in.first != in.last) return fail(e, Why::Call);
+                value_node = in.first;
+            }
+            Eval in_class = *e;
+            if (mi == 0) {
+                in_class.env = Env{layout->inst, field};
+                in_class.frame = nullptr;
+            }
+            Value v = {};
+            if (!eval(&in_class, value_node, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+            u32 length = slot_count(s, type, 0);
+            u32 at = 0;
+            QualType slot_type = 0;
+            u64 have = 0;
+            u64 have_from = 0;
+            if (!is_record_value(s, v) || (canonical(s, v.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask) || length == 0 ||
+                !field_slot(s, record, field, &at, &slot_type, 0)) {
+                return fail(e, Why::Call);
+            }
+            const Value* from = block_slots(e, v.object, &have_from);
+            Value* to = block_slots(e, e->this_value.object, &have);
+            if (from == nullptr || to == nullptr || v.bits + length > have_from || e->this_value.bits + at + length > have) return fail(e, Why::Call);
+            for (u32 k = 0; k < length; ++k) to[e->this_value.bits + at + k] = from[v.bits + k];
+            continue;
+        }
         if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) {
             // (An array of numbers given nothing is zeros; a member of class type has a
             // constructor of its own to run, not followed yet.)
             QualType element = type;
             while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
             TypeKind inner = canonical_type(s, element).kind;
-            if (init == 0 && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) continue;
+            // ("Hash{}" and "Hash()" are zeros too.)
+            const Node in = init != 0 ? p->nodes.data[init] : Node{};
+            bool zeros = init == 0 || ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) && in.first == 0);
+            if (zeros && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) continue;
             return fail(e, Why::Call);
         }
         if (init == 0) continue;
@@ -1774,6 +1978,149 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     return true;
 }
 
+// Whether class type `record` is an aggregate the evaluator fills from a braced list: no
+// constructor or destructor of its own, nothing virtual, no bases, members that are all named.
+bool plain_aggregate(Sema* s, QualType record) {
+    const Type c = canonical_type(s, record);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || layout->vbase_count != 0 || layout->base_count != 0) return false;
+    if (layout->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic | kLayoutVbptr)) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        if (s->p->decls.data[s->field_decls.data[layout->first_field + i]].kind != DeclKind::Field) return false;
+    }
+    return true;
+}
+
+bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_list, u32 depth);
+
+// The members of aggregate `record`, whose slots begin at `at` of block `object`, from the
+// initializers from *item on; a member they do not reach takes its default member initializer,
+// or stays zero.
+bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, record);
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr || !plain_aggregate(s, record)) return fail(e, Why::Call);
+    bool is_union = (layout->flags & kLayoutUnion) != 0;
+    u32 offset = 0;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        QualType ft = decl_type(s, field, layout->inst);
+        if (ft == 0 || is_unresolved(s, ft)) return fail(e, Why::Call);
+        u32 slots = slot_count(s, ft, 0);
+        if (slots == 0) return fail(e, Why::Call);
+        if (*item != 0) {
+            if (!fill_slots(e, ft, object, at + offset, item, false, depth + 1)) return false;
+        } else if (p->decls.data[field].init != 0) {
+            // A default member initializer, of a member that holds one value.
+            TypeKind kind = canonical_type(s, ft).kind;
+            if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return fail(e, Why::Call);
+            u32 init = p->decls.data[field].init;
+            const Node in = p->nodes.data[init];
+            if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+                if (in.first != in.last) return fail(e, Why::Call);
+                init = in.first;
+            }
+            Value v = int_value(0);
+            Eval in_class = *e;
+            in_class.env = Env{layout->inst, field};
+            in_class.frame = nullptr;
+            if (init != 0 && !eval(&in_class, init, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+            bool ok = false;
+            Value converted = convert_to(s, v, ft, &ok);
+            u64 have = 0;
+            Value* cells = block_slots(e, object, &have);
+            if (!ok || cells == nullptr || at + offset >= have) return fail(e, Why::Call);
+            cells[at + offset] = converted;
+        }
+        if (is_union) break;  // (only the first member of a union is given a value)
+        offset += slots;
+    }
+    return true;
+}
+
+// An object of type `type` at slot `at` of block `object`, from the initializers of a braced
+// list from *item on, which it moves past what it takes. `own_list`: they are the whole list
+// for this object. Otherwise one that is itself a list is this object's, and an array or an
+// aggregate given something else takes as many as it needs (the braces left out).
+bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_list, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (depth > 64) return fail(e, Why::Call);
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array || c.kind == TypeKind::Record || c.kind == TypeKind::Vector) {
+        if (!own_list && *item != 0 && p->nodes.data[*item].kind == NodeKind::InitList) {
+            // Its own braces.
+            u32 inner = p->nodes.data[*item].first;
+            *item = p->nodes.data[*item].next;
+            if (!fill_slots(e, type, object, at, &inner, true, depth + 1)) return false;
+            return inner == 0 || fail(e, Why::Call);  // (more initializers than it holds)
+        }
+        if (c.kind != TypeKind::Array && !own_list && *item != 0) {
+            // An object of the class (or the vector type) itself: its slots, copied.
+            Value v = {};
+            Eval probe = *e;
+            if (eval(&probe, *item, &v, depth + 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
+                u32 length = slot_count(s, type, 0);
+                u64 have = 0;
+                u64 have_to = 0;
+                const Value* from = block_slots(e, v.object, &have);
+                Value* to = block_slots(e, object, &have_to);
+                if (length == 0 || from == nullptr || to == nullptr || v.bits + length > have || at + length > have_to) return fail(e, Why::Call);
+                for (u32 i = 0; i < length; ++i) to[at + i] = from[v.bits + i];
+                *item = p->nodes.data[*item].next;
+                return true;
+            }
+        }
+        if (c.kind == TypeKind::Record) return fill_members(e, type, object, at, item, depth);
+        // An array or a vector: its elements in order, as far as the initializers go.
+        if (c.flags & kTypeIncomplete) return fail(e, Why::Call);
+        u32 each = slot_count(s, c.a, 0);
+        u32 count = c.kind == TypeKind::Vector ? vector_lanes(s, c) : c.b;
+        if (each == 0 || count == 0) return fail(e, Why::Call);
+        for (u32 i = 0; i < count && *item != 0; ++i) {
+            if (!fill_slots(e, c.a, object, at + i * each, item, false, depth + 1)) return false;
+        }
+        return true;
+    }
+    if (c.kind != TypeKind::Builtin && c.kind != TypeKind::Enum && c.kind != TypeKind::Pointer) return fail(e, Why::Call);
+    if (*item == 0) return true;
+    // One value: an initializer, or one in braces of its own.
+    u32 node = *item;
+    *item = p->nodes.data[node].next;
+    const Node in = p->nodes.data[node];
+    Value v = int_value(0);
+    if (in.kind == NodeKind::InitList) {
+        if (in.first != in.last) return fail(e, Why::Call);
+        node = in.first;
+    }
+    if (node != 0 && !eval(e, node, &v, depth + 1)) return false;
+    bool ok = false;
+    Value converted = convert_to(s, v, type, &ok);
+    if (!ok && c.kind == TypeKind::Pointer && v.object != 0) {
+        converted = v;  // (an address the evaluator holds)
+        ok = true;
+    }
+    u64 have = 0;
+    Value* cells = block_slots(e, object, &have);
+    if (!ok || cells == nullptr || at >= have) return fail(e, Why::Call);
+    cells[at] = converted;
+    return true;
+}
+
+// An aggregate of class type `record` from the braced list whose first initializer is `first`.
+bool aggregate_object(Eval* e, QualType record, u32 first, Value* out, u32 depth) {
+    Sema* s = e->s;
+    u32 length = slot_count(s, record, 0);
+    if (length == 0 || !new_block(e, record, length, out)) return fail(e, Why::Call);
+    u32 item = first;
+    if (!fill_slots(e, record, out->object, static_cast<u32>(out->bits), &item, true, depth + 1)) return false;
+    return item == 0 || fail(e, Why::Call);
+}
+
 // A local variable of class type `type` from its initializer: nothing, "(args)", "{args}" or
 // an expression.
 bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth) {
@@ -1789,10 +2136,18 @@ bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth) {
         QualType made = read_type_id(s, tn.tok, tn.extra, e->env);
         if (made != 0 && !is_unresolved(s, made) && (canonical(s, made) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
             u32 first = tn.next;
-            if (first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) first = p->nodes.data[first].first;
             in.kind = NodeKind::ParenInit;
+            if (first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) {
+                first = p->nodes.data[first].first;
+                in.kind = NodeKind::InitList;
+            }
             in.first = first;
         }
+    }
+    bool vector = canonical_type(s, type).kind == TypeKind::Vector;
+    if (init != 0 && (in.kind == NodeKind::InitList || (vector && in.kind == NodeKind::ParenInit)) && (vector || plain_aggregate(s, type))) {
+        // "{a, b}" of an aggregate: its members from those.
+        return aggregate_object(e, canonical(s, type) & ~kQualMask, in.first, out, depth);
     }
     if (init != 0 && in.kind != NodeKind::ParenInit && in.kind != NodeKind::InitList) {
         Value v = {};
@@ -2008,6 +2363,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 body_inst = 0;
     QualType fn_type = 0;
     bool ambiguous = false;
+    u32 best_exact = 0;
     u32 scope = p->decls.data[found].scope;
     u32 steps = 0;
     for (u32 x = found; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
@@ -2051,12 +2407,20 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         const Type ft = type != 0 ? canonical_type(s, type) : Type{};
         if (ft.kind != TypeKind::Function || ft.c != argc) continue;
         bool viable = true;
+        u32 exact = 0;  // arguments of a floating type that are the parameter's own
         for (u32 i = 0; i < argc && viable; ++i) {
             QualType pt = canonical(s, s->type_lists.data[ft.b + i]);
             Type ct = type_of(s, pt);
             if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) ct = canonical_type(s, ct.a);
-            if (is_record_value(s, args[i]) || ct.kind == TypeKind::Record) {
-                viable = is_record_value(s, args[i]) && ct.kind == TypeKind::Record && ct.a == canonical_type(s, args[i].type).a && ct.d == canonical_type(s, args[i].type).d;
+            if (is_record_value(s, args[i]) || ct.kind == TypeKind::Record || ct.kind == TypeKind::Vector) {
+                // (An object of the parameter's class, or a vector of its vector type.)
+                if (ct.kind == TypeKind::Record) {
+                    viable = is_record_value(s, args[i]) && ct.kind == TypeKind::Record && ct.a == canonical_type(s, args[i].type).a && ct.d == canonical_type(s, args[i].type).d;
+                } else {
+                    QualType held = canonical(s, pt) & ~kQualMask;
+                    if (type_of(s, held).kind == TypeKind::LValueRef || type_of(s, held).kind == TypeKind::RValueRef) held = canonical(s, type_of(s, held).a) & ~kQualMask;
+                    viable = is_record_value(s, args[i]) && (canonical(s, args[i].type) & ~kQualMask) == held;
+                }
                 continue;
             }
             if (args[i].object != 0 || ct.kind == TypeKind::Pointer || ct.kind == TypeKind::Array) {
@@ -2068,11 +2432,23 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 viable = ct.kind == TypeKind::MemberPointer || ct.kind == TypeKind::Param;
                 continue;
             }
+            // (An integer for a parameter of an integer type, a floating value for one of a
+            // floating type: so that "f(int)" and "f(float)" are not both chosen.)
+            bool floating = ct.kind == TypeKind::Builtin && (ct.builtin == Builtin::Float || ct.builtin == Builtin::Double || ct.builtin == Builtin::LongDouble);
+            if (is_floating(s, args[i])) {
+                viable = floating || ct.kind == TypeKind::Param;
+                // (One of the argument's own floating type is the better: "f(float)" over
+                // "f(double)" for a float.)
+                if (floating && ct.builtin == canonical_type(s, args[i].type).builtin) ++exact;
+                continue;
+            }
             viable = ct.kind == TypeKind::Param || ct.kind == TypeKind::Enum || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
         }
         if (!viable) continue;
         if (p->decls.data[fn].init == 0) continue;  // declared here, defined elsewhere or not at all: not followed
-        if (chosen != 0) ambiguous = true;
+        if (chosen != 0 && exact < best_exact) continue;
+        ambiguous = chosen != 0 && exact == best_exact;
+        best_exact = exact;
         chosen = fn;
         body_inst = candidate_inst;
         fn_type = type;
@@ -2223,7 +2599,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     if (node == 0 || depth > 256) return fail(e, Why::Constant);
     const Node n = s->p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Number: return eval_number(s, n.tok, out) || fail(e, Why::Constant);
+        case NodeKind::Number: return eval_number(s, n.tok, out) || eval_floating(s, n.tok, out) || fail(e, Why::Constant);
         case NodeKind::Char: return eval_char(s, n.tok, out) || fail(e, Why::Constant);
         case NodeKind::String: return eval_string(e, n, out);
         case NodeKind::Bool:
@@ -2246,7 +2622,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &found_inst, &why, 0) != Found::Yes) return eval_member(e, node, out, depth);
             const Decl& fd = s->p->decls.data[found];
             if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return eval_member(e, node, out, depth);
-            if (!decl_value(s, found, found_inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
+            if (!decl_value_any(s, found, found_inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
             return true;
         }
         case NodeKind::Assign:
@@ -2272,6 +2648,15 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             if (v.object != 0) return fail(e, Why::Constant);
+            if (is_floating(s, v)) {
+                // (+x, -x and !x of a floating x.)
+                switch (static_cast<Tok>(n.op)) {
+                    case Tok::Plus: *out = v; return true;
+                    case Tok::Minus: *out = floating_value(s, -as_double(v), v.type); return true;
+                    case Tok::Exclaim: *out = bool_value(s, as_double(v) == 0); return true;
+                    default: return fail(e, Why::Constant);
+                }
+            }
             switch (static_cast<Tok>(n.op)) {
                 case Tok::Plus:
                     *out = make_value(v.bits, v.width, v.is_unsigned);
@@ -2415,6 +2800,11 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             QualType type = read_type_id(s, tn.tok, tn.extra, e->env);
             if (type == 0) return fail(e, Why::Constant);
             if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
+            TypeKind made = canonical_type(s, type).kind;
+            if (n.kind == NodeKind::Construct && e->cells != nullptr && (made == TypeKind::Record || made == TypeKind::Vector)) {
+                // An object of a class, made in the call's cells.
+                return local_object(e, type, node, out, depth);
+            }
             Value v = {};
             if (operand == 0) {
                 // "T()": zero.
@@ -2715,7 +3105,9 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
 
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
-    if (eval(&e, node, out, 0)) return true;
+    // (A floating value is the evaluator's own: what asks for a value here reads its bits as
+    // an integer's.)
+    if (eval(&e, node, out, 0) && !own_kind(s, *out)) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
 }
@@ -2827,7 +3219,22 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
     return false;
 }
 
+bool eval_floating_node(Sema* s, u32 node, Env env, double* out) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    Value v = {};
+    if (!eval(&e, node, &v, 0) || v.object != 0 || v.width == 0) return false;
+    *out = number_double(s, v);
+    return true;
+}
+
 bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
+    if (!decl_value_any(s, decl, inst, out, why)) return false;
+    if (!own_kind(s, *out)) return true;
+    *why = Why::Constant;  // (see eval_node)
+    return false;
+}
+
+bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     switch (s->p->decls.data[decl].kind) {
         case DeclKind::Enumerator: return enumerator_value(s, decl, inst, out, why);
         case DeclKind::Var: return variable_value(s, decl, inst, out, why);
@@ -2899,11 +3306,38 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
             if (*at >= length || !sema_size_align(s, t, &bytes, &align, &why) || bytes > 8 || offset + bytes > size) return false;
             const Value v = slots[(*at)++];
             if (c.kind == TypeKind::Pointer && (v.object != 0 || v.bits != 0)) return false;  // only a null pointer is bytes alone
+            if (is_floating_type(s, t)) {
+                // A float's four bytes, or a double's eight. (A slot never given a value is zero.)
+                if (v.object != 0) return false;
+                double d = v.width == 0 ? 0.0 : number_double(s, v);
+                u64 bits = 0;
+                if (bytes == 4) {
+                    float f = static_cast<float>(d);
+                    u32 b32 = 0;
+                    std::memcpy(&b32, &f, sizeof(b32));
+                    bits = b32;
+                } else {
+                    std::memcpy(&bits, &d, sizeof(bits));
+                }
+                for (u64 i = 0; i < bytes; ++i) out[offset + i] = static_cast<u8>(bits >> (8 * i));
+                return true;
+            }
             if (c.kind == TypeKind::Builtin && c.builtin != Builtin::Bool && !builtin_is_integer(c.builtin)) return false;
             if (v.object != 0) return false;
             u64 bits = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool ? (v.bits != 0 ? 1 : 0) : v.bits;
             if (!v.is_unsigned && v.width == 32) bits = static_cast<u64>(value_signed(v));
             for (u64 i = 0; i < bytes; ++i) out[offset + i] = static_cast<u8>(bits >> (8 * i));
+            return true;
+        }
+        case TypeKind::Vector: {
+            u64 each = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            u32 lanes = vector_lanes(s, c);
+            if (lanes == 0 || !sema_size_align(s, c.a, &each, &align, &why)) return false;
+            for (u32 i = 0; i < lanes; ++i) {
+                if (!write_object(s, c.a, slots, length, at, out, size, offset + each * i, depth + 1)) return false;
+            }
             return true;
         }
         case TypeKind::Array: {
@@ -2920,6 +3354,15 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
             Why why = Why::None;
             const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
             if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr))) return false;
+            if (layout->flags & kLayoutUnion) {
+                // Its first member's bytes; the rest of it is zero.
+                if (layout->field_count == 0) {
+                    ++*at;
+                    return true;
+                }
+                u32 field = s->field_decls.data[layout->first_field];
+                return write_object(s, decl_type(s, field, layout->inst), slots, length, at, out, size, offset, depth + 1);
+            }
             for (u32 i = 0; i < layout->base_count; ++i) {
                 const BasePlace b = s->bases.data[layout->first_base + i];
                 if (!write_object(s, type_record(s, b.decl, b.inst), slots, length, at, out, size, offset + b.offset, depth + 1)) return false;
@@ -2956,7 +3399,8 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {
 bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size) {
     const Decl& d = s->p->decls.data[decl];
     QualType record = canonical(s, type) & ~kQualMask;
-    if (canonical_type(s, record).kind != TypeKind::Record) return false;
+    TypeKind kind = canonical_type(s, record).kind;
+    if (kind != TypeKind::Record && kind != TypeKind::Vector) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     own.cap = 1024;

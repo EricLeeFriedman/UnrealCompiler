@@ -201,6 +201,28 @@ class's function. We define them, but don't export them, with or without a PCH. 
 compiles, every symbol a module defined without the PCH is defined by it or by its PCH's
 object, and it needs nothing new from elsewhere.
 
+`--pch-obj` does the same for debug information, which was most of the time left. The PCH's
+object describes every class the prefix defines, whether it is used or not, and keeps them
+all (the compile unit's `retainedTypes`). It also describes in full the template instances
+those classes name, made or not. A module built from the PCH declares those classes
+(`DIFlagFwdDecl`, with their unique names), so the debugger finds them in the PCH's object, as
+it does for any class declared in one object and defined in another. The module still
+describes, in full, its own classes, the instances it makes, and the classes the prefix
+declares and it defines. On the 72 compiles, 8 processes at a time:
+
+| | Frontend CPU | Backend CPU (`-O2`) | `.ll` | `.obj` |
+|---|---|---|---|---|
+| No PCH | 110.8 s | 202 s | 2,016 MB | 729 MB |
+| PCH, classes in each compile | 60.3 s + 8.3 s to build | about the same | about the same | about the same |
+| PCH, classes in the PCH's object | 29.3 s + 20.8 s to build | 93 s + 41 s for the 9 objects | 380 + 639 MB | 114 + 252 MB |
+
+Sema's share of the frontend goes from 52 s to 24 s, because the members of the prefix's
+classes are no longer worked out for every compile. One gap: 48 classes, in 5 of the 72
+compiles, are described in full without the PCH and in neither object with it. Each is reached
+only through a prefix class, and is either an instance the PCH could not complete (`TArray` of
+a class only declared there) or a class the prefix names in a way that is not a declaration of
+it. The debugger shows those as declared unless another object describes them.
+
 ### How it is checked
 
 `tools/pp/compare_with_clang.py` runs `clang-cl -E` on each of the quick benchmark's 72

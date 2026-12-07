@@ -8382,6 +8382,7 @@ struct DebugTypes {
     u32 vtable_pointer;        // "__vtbl_ptr_type"
     u32 depth;
     Array<u32> pending;        // the classes and enums named and not yet described: (QualType, node) pairs
+    Array<u32> retained;       // classes described that nothing here may name (the compile unit's retainedTypes)
 };
 UC_ASSERT_PLAIN_DATA(DebugTypes);
 
@@ -8589,6 +8590,15 @@ static const char* debug_tag(Sema* s, u32 decl) {
 }
 
 // A record: in full where it is laid out, else declared.
+// Whether class `decl` (no instance's) is defined in the precompiled prefix, whose object
+// describes it for the debugger (IrOptions::prefix_decls): a module made from that prefix does
+// not.
+static bool in_prefix_object(Module* m, u32 decl) {
+    if (m->pch_object || m->prefix_decls == 0) return false;
+    u32 def = tag_definition(m->s, decl);
+    return def != 0 && def < m->prefix_decls;
+}
+
 static void debug_record(DebugTypes* t, QualType record, u32 id) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -8612,7 +8622,12 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
     // In full where the program has the class complete: one that is no template's, or an
     // instance that was made (a class of an instance, where that instance was); else declared.
     bool complete = true;
-    for (u32 inst = rc.d; inst != 0 && complete; inst = s->insts.data[inst].parent) complete = (s->insts.data[inst].flags & kInstChosen) != 0;
+    // (A precompiled prefix's object describes the instances its classes name in full, made or
+    // not: the modules made from it do not reach them through those classes.)
+    for (u32 inst = rc.d; inst != 0 && complete && !t->m->pch_object; inst = s->insts.data[inst].parent) complete = (s->insts.data[inst].flags & kInstChosen) != 0;
+    // (A class the precompiled prefix defines is described in the prefix's object, and declared
+    // here: the debugger finds it by its unique name.)
+    if (complete && unique && rc.d == 0 && in_prefix_object(t->m, rc.a)) complete = false;
     Why why = Why::None;
     const RecordLayout* found = complete ? sema_type_layout(s, record, &why) : nullptr;
     Array<u32> elements = {};
@@ -9083,9 +9098,15 @@ static void debug_finish(Module* m, u64 start) {
     t.this_types.init(scratch, 256);
     t.file_list.init(scratch, 64);
     t.pending.init(scratch, 256);
+    t.retained.init(scratch, 256);
     putf(out, "!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2, !%u}\n\n", ghash);
     u32 main_id = debug_file_id(&t, main_file);
-    putf(out, "!0 = distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: !%u, producer: \"uc\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug, splitDebugInlining: false, nameTableKind: None)\n", main_id);
+    // (A precompiled prefix's object describes every class the prefix defines, used here or not:
+    // the modules made from it only declare them.)
+    u32 retained = m->prefix_decls != 0 ? t.next++ : 0;
+    putf(out, "!0 = distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: !%u, producer: \"uc\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug, splitDebugInlining: false, nameTableKind: None", main_id);
+    if (retained != 0) putf(out, ", retainedTypes: !%u", retained);
+    put(out, str_lit(")\n"));
     put(out, str_lit("!1 = !{i32 2, !\"CodeView\", i32 1}\n!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n!3 = !DISubroutineType(types: !{null})\n"));
     // (With the global hashes of the types, .debug$H, as clang-cl's /Z7 has them.)
     putf(out, "!%u = !{i32 2, !\"CodeViewGHash\", i32 1}\n", ghash);
@@ -9131,6 +9152,25 @@ static void debug_finish(Module* m, u64 start) {
         putf(out, ", scope: !%u, file: !%u, line: %u, type: !%u, scopeLine: %u, flags: DIFlagPrototyped, spFlags: DISPFlagDefinition | DISPFlagOptimized, unit: !0)\n",
              scope, file, f.line, type, f.line);
     }
+    if (retained != 0) {
+        // The prefix's object: every class the prefix defines. A module made from the prefix:
+        // every class it declares and this compile defines, which the prefix's classes may name
+        // and its object cannot describe.
+        const Parser* p = s->p;
+        u32 from = m->pch_object ? 1 : m->prefix_decls;
+        u32 to = m->pch_object ? m->prefix_decls : p->decls.count;
+        for (u32 decl = from; decl < to && decl < p->decls.count; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || d.name == 0) continue;
+            if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden)) continue;
+            ScopeKind where = p->scopes.data[d.scope].kind;
+            if ((where != ScopeKind::Namespace && where != ScopeKind::Class) || decl_is_dependent(s, decl)) continue;
+            u32 key = tag_key(s, decl);
+            if (!m->pch_object && key >= m->prefix_decls) continue;
+            u32 node = debug_type(&t, type_record(s, key, 0));
+            if (node != 0) t.retained.push(node);
+        }
+    }
     // The classes and enums named, each described once; describing one may name more.
     u32 described = 0;
     for (; described + 1 < t.pending.count; described += 2) {
@@ -9163,6 +9203,11 @@ static void debug_finish(Module* m, u64 start) {
         } else {
             debug_record(&t, named, t.pending.data[i + 1]);
         }
+    }
+    if (retained != 0) {
+        putf(out, "!%u = !{", retained);
+        for (u32 i = 0; i < t.retained.count; ++i) putf(out, "%s!%u", i != 0 ? ", " : "", t.retained.data[i]);
+        put(out, str_lit("}\n"));
     }
     if (uses_declare) put(out, str_lit("declare void @llvm.dbg.declare(metadata, metadata, metadata)\n"));
     for (u32 i = 0; i + 2 < listed.count; i += 3) putf(out, "!%u = !DILocation(line: %u, scope: !%u)\n", listed.data[i], listed.data[i + 1], listed.data[i + 2]);

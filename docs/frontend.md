@@ -1812,6 +1812,14 @@ lambda given more or fewer arguments than it takes is no call where a requiremen
 first element's), made as a parameter of that type is from braces. A function may have 1,024
 temporary slots (it was 256: the property path test has more).
 
+An array of objects copied element by element may be of any length (a loop past eight) and
+of arrays ("TWeakPtr<T> Cached[3][2]", all the elements one after another). A class
+template given to a template template parameter is named as its class would be, with no
+arguments ("UTLinkedListIterator@@"). A lambda in the initializer of a variable declared
+static is named after the variable as one of a variable not static is; what its closure is
+an argument of is then this object file's alone (internal), as another file may have a
+variable of that name.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2528,14 +2536,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 299 |
-| Functions generated in them, all computing what clang's do | 2765 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2490 |
+| Cases | 303 |
+| Functions generated in them, all computing what clang's do | 2818 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2536 |
 
-On the 72 quick-benchmark compiles, 259,139 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 259,661 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 259,120 are generated: 99.99%. Three of the 72 compiles
+each compile that uses them). 259,646 are generated: 99.99%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

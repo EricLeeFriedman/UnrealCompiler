@@ -482,7 +482,9 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
         QualType result = canonical(s, ft.a);
         const Type rc = type_of(s, result);
         // A class or an enum returned by value is written with its qualifiers before it.
-        if (rc.kind == TypeKind::Record || rc.kind == TypeKind::Enum || rc.kind == TypeKind::Vector) {
+        // So is any other type returned with qualifiers: "const int f()" is "?BH".
+        if (rc.kind == TypeKind::Record || rc.kind == TypeKind::Enum || rc.kind == TypeKind::Vector ||
+            (qt_quals(result) & (kQualConst | kQualVolatile)) != 0) {
             put(m, '?');
             put(m, qualifier_code(qt_quals(result)));
         }
@@ -1143,6 +1145,30 @@ bool sema_exported_base(Sema* s, u32 inst) {
     return false;
 }
 
+// Whether the names at tokens `a` and `b` are followed by the same template arguments, as
+// written, or both by none.
+static bool same_written_args(Sema* s, u32 a, u32 b) {
+    bool a_args = a != 0 && tok_is(s, a + 1, Tok::Less);
+    bool b_args = b != 0 && tok_is(s, b + 1, Tok::Less);
+    if (a_args != b_args) return false;
+    if (!a_args) return true;
+    u32 a_end = skip_template_args(s, a + 1);
+    u32 b_end = skip_template_args(s, b + 1);
+    if (a_end == 0 || b_end == 0 || a_end - a != b_end - b) return false;
+    for (u32 i = 1; a + i < a_end; ++i) {
+        const PpToken& x = tok_at(s, a + i);
+        const PpToken& y = tok_at(s, b + i);
+        if (x.kind != y.kind || x.ident != y.ident) return false;
+        if (x.kind == Tok::Number && s->p->pp != nullptr) {
+            Temp temp = temp_begin(&s->scratch);
+            bool same = str_eq(pp_spelling(s->p->pp, &s->scratch, x), pp_spelling(s->p->pp, &s->scratch, y));
+            temp_end(temp);
+            if (!same) return false;
+        }
+    }
+    return true;
+}
+
 u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -1152,12 +1178,28 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
     bool is_function = d.kind == DeclKind::Function;
     QualType type = is_function ? decl_type(s, decl, 0) : 0;
     if (is_function && (type == 0 || is_unresolved(s, type))) return count;
+    // (A function template's explicit specialization is declared again by those of the same
+    // instance: "template <> X f<A>();", then its definition. They have its type and name the
+    // same arguments, if they name them.)
+    bool is_spec = is_function && (d.flags & kDeclSpecialization) != 0;
+    if (is_spec) {
+        special_definitions(s);
+        const u32* head = s->special_defs.find((u64{d.scope} << 32) | d.name);
+        for (u32 at = head != nullptr ? *head : 0; at != 0 && count < cap; at = s->special_list.data[at - 1].inst) {
+            u32 x = s->special_list.data[at - 1].decl;
+            if (x == decl) continue;
+            QualType other = decl_type(s, x, 0);
+            if (other != 0 && !is_unresolved(s, other) && canonical(s, other) == canonical(s, type) && same_written_args(s, d.tok, p->decls.data[x].tok)) out[count++] = x;
+        }
+        return count;
+    }
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     u32 steps = 0;
-    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && count < cap && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && count < cap && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
         if (x == decl || o.kind != d.kind || o.scope != d.scope) continue;
-        if (o.flags & (kDeclTemplated | kDeclSpecialization)) continue;
+        if (o.flags & kDeclTemplated) continue;
+        if (o.flags & kDeclSpecialization) continue;
         if (is_function) {
             QualType other = decl_type(s, x, 0);
             if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
@@ -1182,9 +1224,11 @@ bool sema_declspec(Sema* s, u32 decl, Str word) {
         const DeclSyntax* sx = syntax_or_null(s, all[i]);
         if (sx != nullptr && declspec_in(s, sx->spec_first, sx->spec_end, word)) return true;
     }
-    // A member of a class that says it: "class __declspec(dllexport) A".
+    // A member of a class that says it: "class __declspec(dllexport) A". (Not a member
+    // template's explicit specialization, which clang-cl exports only where it says so.)
     const Scope& scope = p->scopes.data[first.scope];
     if (scope.kind != ScopeKind::Class || scope.owner == 0) return false;
+    if (first.kind == DeclKind::Function && (first.flags & kDeclSpecialization)) return false;
     u32 name = p->decls.data[scope.owner].tok;
     u32 head = name;
     for (u32 back = 0; head > 0 && back < 32; ++back) {

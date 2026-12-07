@@ -298,7 +298,8 @@ def cmd_pack(args) -> int:
             if os.path.exists(os.path.join(work, extra)):
                 tar.add(os.path.join(work, extra), arcname=extra)
         frontend = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        manifest = {"engine_commit": commit, "frontend_commit": frontend,  # results.json is this commit's "engine_root": engine, "engine_root_in_archive": drive_path(engine),
+        # (results.json is frontend_commit's.)
+        manifest = {"engine_commit": commit, "frontend_commit": frontend, "engine_root": engine, "engine_root_in_archive": drive_path(engine),
                     "jobs": len(names), "shipped_files": len(shipped), "shipped_bytes": size, "engine_files": len(from_clone),
                     "made": time.strftime("%Y-%m-%d %H:%M:%S")}
         for name, text in (("manifest.json", json.dumps(manifest, indent=1)), ("engine-files.txt", "\n".join(from_clone) + "\n")):
@@ -343,6 +344,10 @@ def cmd_unpack(args) -> int:
         print(f"the engine clone is at {commit}, the corpus was made at {manifest['engine_commit']}")
         return 1
     root = os.path.join(work, "root")
+    if "engine_root_in_archive" not in manifest:  # (the first archive, 2026-12-07, left it out)
+        # A job's folder is the engine's Engine/Source.
+        cwd = re.search(r"^cwd (.*)$", open(os.path.join(work, "jobs", sorted(os.listdir(os.path.join(work, "jobs")))[0]), encoding="utf-8").read(), re.M).group(1)
+        manifest["engine_root_in_archive"] = re.sub(r"/Engine/Source/?$", "", drive_path(cwd), flags=re.I)
     engine_dest = os.path.join(root, *manifest["engine_root_in_archive"].split("/"))
     copied = 0
     for rel in open(os.path.join(work, "engine-files.txt"), encoding="utf-8").read().split("\n"):

@@ -1,0 +1,20 @@
+struct Quat { double x, y, z, w; Quat(double a, double b, double c, double d) : x(a), y(b), z(c), w(d) {} };
+struct Vec { double x, y, z; Vec(double a, double b, double c) : x(a), y(b), z(c) {} };
+struct Transform { Quat q; Vec t; Transform(const Quat& a, const Vec& b) : q(a), t(b) {} };
+struct Quaternion {
+    double v[4];
+    explicit operator Quat() const { return Quat(v[0], v[1], v[2], v[3]); }
+};
+struct Translation { double v[3]; explicit operator Vec() const { return Vec(v[0], v[1], v[2]); } };
+struct Pose { Quaternion r; Translation p; explicit operator Transform() const { return Transform((Quat)r, static_cast<Vec>(p)); } };
+struct Base3 { Quaternion inner; operator Vec() const { return Vec(inner.v[0], 0, 0); } };
+struct Derived3 : Base3 {};
+int run() {
+    Pose pose = {{{1, 2, 3, 4}}, {{5, 6, 7}}};
+    Transform t = (Transform)pose;
+    Quat direct(pose.r);
+    Derived3 d = {};
+    d.inner.v[0] = 9;
+    Vec fromBase(d);
+    return int(t.q.x + t.q.w * 10 + t.t.z * 100 + direct.y * 1000 + fromBase.x * 10000);
+}

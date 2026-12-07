@@ -9838,6 +9838,29 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         }
         Val object = with_address(e, expr(e, init));
         if (e->why != nullptr) return;
+        QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+        if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
+            // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
+            // type referred to made of it, which lives as long as the function, so as long as
+            // the reference.
+            Scalar held = scalar_of(s, referred);
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (held.kind == kNone || held.kind == kVoid || held.kind == kVector || !sema_size_align(s, referred, &size, &align, &why)) {
+                fail(e, "a reference bound to a temporary");
+                return;
+            }
+            Val made = convert(e, object, referred, false);
+            if (e->why != nullptr) return;
+            Str slot = temp_slot(e, static_cast<u32>(size), align);
+            store(e, made, slot);
+            object = Val{};
+            object.text = slot;
+            object.type = referred;
+            object.scalar = held;
+            object.is_lvalue = true;
+        }
         if (!object.is_lvalue) {
             fail(e, "a reference bound to a temporary");
             return;

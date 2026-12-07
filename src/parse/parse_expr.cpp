@@ -1195,7 +1195,10 @@ bool parse_lambda(Parser* p) {
                 p->nodes.data[made].op = static_cast<u16>(min_of<u32>(count, 0xFFFF));
             }
             give(p, &d.params);
-            if (p->tentative == 0) p->scopes.data[d.proto_scope].reserved = kScopeOfLambda;
+            if (p->tentative == 0) {
+                p->scopes.data[d.proto_scope].reserved = kScopeOfLambda;
+                if (made != 0) p->lambda_scopes.put(d.proto_scope, made);
+            }
         }
     }
     // What may follow the parameters, in any order we find it.

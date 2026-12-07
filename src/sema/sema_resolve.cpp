@@ -568,6 +568,49 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
 
 bool is_name_at(const Sema* s, u32 tok) { return is_name_token(tok_at(s, tok)); }
 
+// The base of class `cls` (in `inst`), or of its bases, that is a specialization of class
+// template `tmpl`: its type, or 0 if none is or two are.
+static QualType specialization_among_bases(Sema* s, u32 cls, u32 inst, u32 tmpl, u32 depth) {
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (depth > 16 || (info_of(s, cls, inst)->state & kInfoBasesBusy) || !class_bases(s, cls, inst, &bases, &count, &why)) return 0;
+    QualType found = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const BaseSpec base = bases[i];
+        QualType one = 0;
+        if (base.inst != 0 && s->insts.data[base.inst].tmpl == tmpl) {
+            one = type_record(s, base.decl, base.inst);
+        } else {
+            one = specialization_among_bases(s, base.decl, base.inst, tmpl, depth + 1);
+        }
+        if (one == 0) continue;
+        if (found != 0 && found != one) return 0;
+        found = one;
+    }
+    return found;
+}
+
+// "TFilterCollection::Add" in a member of a class whose base is a specialization of that
+// template: the name injected into the base is that specialization (which the parser, not
+// looking into the bases, did not find).
+static QualType inherited_specialization(Sema* s, Env env, u32 tmpl) {
+    const Parser* p = s->p;
+    if (env.of == 0) return 0;
+    for (u32 sc = p->decls.data[env.of].scope, steps = 0; sc > 1 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind != ScopeKind::Class || scope.owner == 0) continue;
+        u32 cls = scope.owner;
+        // (Only a class outside every template here: in one, its bases depend on the instance.)
+        if (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) return 0;
+        bool outside = false;
+        u32 cls_inst = owner_inst(s, cls, env.inst, &outside);
+        if (outside || cls_inst != 0 || decl_is_dependent(s, cls)) return 0;
+        return specialization_among_bases(s, tag_key(s, cls), 0, tmpl, 0);
+    }
+    return 0;
+}
+
 // [::] name [<args>] :: ... name [<args>]: what it names. Stops after the last component.
 // *single_param is set if the whole name is one template parameter.
 Named read_name(Reader* r, bool* single_param) {
@@ -655,6 +698,19 @@ Named read_name(Reader* r, bool* single_param) {
                     case Found::Unknown: cur = named_none(s, why, first); break;
                     default: cur = named_none(s, decl == 0 ? Why::UnknownName : (r->env.inst != 0 ? Why::Template : Why::Dependent), first); break;
                 }
+            }
+            if (cur.kind != NamedKind::Type && less == 0 && decl != 0) {
+                // "TFilterCollection::Add" in a class outside every template whose base is a
+                // specialization of it: the name injected into the base, which is that
+                // specialization.
+                const Decl& named = s->p->decls.data[decl];
+                u32 tmpl = 0;
+                if (named.kind == DeclKind::Class && (named.flags & kDeclHidden) && named.target != 0 && (s->p->decls.data[named.target].flags & kDeclTemplated)) {
+                    tmpl = template_of_class(s, named.target);
+                }
+                if (named.kind == DeclKind::ClassTemplate && tok_is(s, t, Tok::ColonColon)) tmpl = template_key(s, decl);
+                QualType base = tmpl != 0 ? inherited_specialization(s, r->env, tmpl) : 0;
+                if (base != 0) cur = named_type(s, base, name_tok);
             }
             if (components == 1 && cur.kind == NamedKind::Type && decl != 0 && s->p->decls.data[decl].kind == DeclKind::TemplateTypeParam) {
                 *single_param = true;

@@ -1944,6 +1944,18 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
 
 void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst);
 
+// Template arguments written in a body, "Forward<FType>(Value)": in a lambda with "auto"
+// parameters they may name them, and are read with this call's types.
+static bool read_body_template_args(Typer* t, u32 less, Array<TArg>* out, Why* why) {
+    Sema* s = t->s;
+    // (Inside "pattern...", where the element being typed is bound already, they are read as
+    // they were.)
+    u32 pushed = (t->auto_count != 0 || t->auto_pack != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
+    bool read = read_template_args(s, less, t->env, out, why);
+    if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
+    return read;
+}
+
 // "v<args>" where v is a variable template: the specialization, by its arguments.
 bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     Sema* s = t->s;
@@ -1956,7 +1968,7 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     Array<TArg> args = {};
     args.init(&s->scratch, 8);
     Why why = Why::None;
-    bool ok = read_template_args(s, less, t->env, &args, &why) &&
+    bool ok = read_body_template_args(t, less, &args, &why) &&
               variable_template_instance(s, template_key(s, decl), inst, args.data, args.count, pattern, inst_out, &why);
     temp_end(temp);
     return ok;
@@ -2008,7 +2020,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         Array<TArg> written = {};
         written.init(&s->scratch, 8);
         Why why = Why::None;
-        bool read = read_template_args(s, n.tok + 1, t->env, &written, &why);
+        bool read = read_body_template_args(t, n.tok + 1, &written, &why);
         u32 made = 0;
         u32 fn = 0;
         u32 taking = 0;
@@ -3090,7 +3102,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             written.init(&s->scratch, 8);
             Why why = Why::None;
             // The arguments are copied to Sema::targs by whoever keeps them.
-            if (read_template_args(s, written_less, t->env, &written, &why)) {
+            if (read_body_template_args(t, written_less, &written, &why)) {
                 s->lookup_before = with_adl ? target->tok : 0;
                 s->lookup_adl_all = t->body_inst != 0 || t->judging;
                 got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, written.data, written.count);
@@ -6820,11 +6832,17 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
     if (d.kind != DeclKind::Var || !(d.flags & kDeclLocal) || d.tok < p->nodes.data[t->lambdas[t->lambda_count - 1]].tok) return 0;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr || sx->spec_first == 0) return 0;
-    // Only one whose declaration names the parameters.
+    // Only one whose declaration names the parameters: by name, in a "decltype(...)" (whose
+    // operand the parser keeps apart), or through an alias declared in the lambda ("using
+    // FType = typename decltype(Policy)::FType; FType Value{};").
     bool names = false;
+    u32 lambda_tok = p->nodes.data[t->lambdas[t->lambda_count - 1]].tok;
     for (u32 tok = sx->spec_first; tok < sx->decl_end && !names; ++tok) {
+        if (kw_at(s, tok) == Kw::decltype_) names = true;
         u32 ref = p->tok_ref.data[tok];
         if (ref == 0) continue;
+        const Decl& rd = p->decls.data[ref];
+        if (rd.kind == DeclKind::Typedef && (rd.flags & kDeclLocal) && rd.tok > lambda_tok) names = true;
         if (ref == t->auto_pack) names = true;
         for (u32 i = 0; i < t->auto_count && !names; ++i) names = t->auto_params[i] == ref;
     }

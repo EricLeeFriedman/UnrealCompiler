@@ -187,9 +187,27 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
         qualified = true;
         dependent = true;
     } else if ((mode & kNameWantType) && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
-        // "typename decltype(x)::type".
+        // "typename decltype(x)::type". (The operand is parsed, and kept for the type, as
+        // "decltype(x)::type" without "typename" is.)
+        u32 decltype_tok = p->pos;
         bump(p);
-        if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '(' after decltype");
+        if (!at(p, Tok::LParen)) return fail(p, "expected '(' after decltype");
+        {
+            Mark mark = look_begin(p);
+            bool balanced = skip_balanced(p);
+            look_end(p, mark);
+            if (!balanced) return fail(p, "expected '(' after decltype");
+        }
+        bump(p);
+        {
+            u32 node = p->node;
+            u32 saved = nest_begin(p);
+            bool ok = parse_expression(p);
+            if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(decltype_tok, p->node);
+            nest_end(p, saved);
+            p->node = node;
+            if (!ok || !expect(p, Tok::RParen, "expected ')' after decltype's operand")) return false;
+        }
         if (!expect(p, Tok::ColonColon, "expected '::' after decltype(...)")) return false;
         qualified = true;
         dependent = true;

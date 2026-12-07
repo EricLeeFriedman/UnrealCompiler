@@ -1,0 +1,32 @@
+template <class T> T&& Forward(T& v) { return static_cast<T&&>(v); }
+template <class T> int Take(T&& v) { return v.Get() + 1; }
+struct IPolicy { virtual int Size() const = 0; };
+template <class T> struct Single : IPolicy {
+  using FType = T;
+  virtual int Size() const override { return sizeof(T); }
+  template <class V> static bool Visit(int t, V v) { if (t == (int)sizeof(T)) { Single<T> p; v(p); return true; } return false; }
+};
+template <class... Ts> struct Multi;
+template <> struct Multi<> { template <class V> static bool Visit(int, V) { return false; } };
+template <class T, class... Ts> struct Multi<T, Ts...> : Multi<Ts...> {
+  using Super = Multi<Ts...>;
+  template <class V> static bool Visit(int t, V v) { if (Single<T>::Visit(t, v)) return true; return Super::Visit(t, v); }
+};
+struct S3 { char c[3]; int Get() const { return c[0] + 30; } };
+struct S5 { char c[5]; int Get() const { return c[1] + 50; } };
+struct Any { using FPolicyType = Multi<S3, S5>; using FStorageType = int; };
+struct Out {
+  int got = 0;
+  template <class A> void Set(int type, const typename A::FStorageType& in) {
+    A::FPolicyType::Visit(type, [this, &in](auto policy) {
+      using FSingle = typename decltype(policy)::FType;
+      FSingle value{};
+      value.c[0] = 1;
+      typename decltype(policy)::FType other = value;
+      using FPolicy = decltype(policy);
+      FPolicy copy = policy;
+      got = Take(Forward<FSingle>(value)) * 1000 + other.Get() * 10 + copy.Size() + in;
+    });
+  }
+};
+int run() { Out o; o.Set<Any>(5, 100000); int a = o.got; o.Set<Any>(3, 200000); return a + o.got; }

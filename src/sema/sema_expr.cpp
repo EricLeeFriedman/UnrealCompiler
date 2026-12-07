@@ -2847,6 +2847,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 param = canonical(s, pc.a);
                 pc = type_of(s, param);
             }
+            // (A std::initializer_list is made from the elements by no constructor: chosen
+            // for them, they convert.)
+            u32 list_tmpl = pc.kind == TypeKind::Record && pc.d != 0 ? s->insts.data[pc.d].tmpl : 0;
+            Str list_name = list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[list_tmpl].name) : Str{};
+            if (list_name.len == 16 && std::memcmp(list_name.data, "initializer_list", 16) == 0) continue;
             OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, written_args[i].node, false, depth + 1) : OverloadResult{};
             made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
         }

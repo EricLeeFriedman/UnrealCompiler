@@ -251,7 +251,10 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
     for (u32 child = p->decls.data[def].first_child; child != 0 && !unknown; child = p->decls.data[child].next) {
         if (p->decls.data[child].kind == DeclKind::UsingDecl && (p->decls.data[child].flags & kDeclInheriting)) unknown = true;
     }
-    return unknown ? Rank::Unknown : any ? Rank::User : Rank::None;
+    // One constructor that takes it is enough for a conversion by a constructor: if others may
+    // too, the conversion is ambiguous, which ranks as one by a constructor all the same
+    // ([over.best.ics]); which constructor makes the object is decided where it is made.
+    return any ? Rank::User : unknown ? Rank::Unknown : Rank::None;
 }
 
 // Whether an object of class `from` can be made into `to` by one of its conversion functions,
@@ -838,6 +841,58 @@ bool template_param_rejects(Sema* s, QualType param, const Expr& arg) {
     return true;
 }
 
+// A braced list given to parameter `index` of function template `tmpl` (written type `wt`):
+// whether deduction must fail. A list deduces nothing for a parameter that is not a
+// std::initializer_list or an array, "C&&" or "const TPagedArray<E, N, A>&"; where no other
+// parameter depends on the template's and one of its parameters has no default, that one is
+// left without an argument.
+bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index) {
+    const Parser* p = s->p;
+    QualType param = s->type_lists.data[wt.b + index];
+    if (!is_unresolved(s, param)) return false;
+    Type pt = type_of(s, type_of(s, param).canonical);
+    if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pt = type_of(s, type_of(s, pt.a).canonical);
+    if (pt.kind == TypeKind::Array || pt.kind == TypeKind::DependentArray) return false;
+    if (pt.kind == TypeKind::Record) {
+        u32 of = pt.d != 0 ? s->insts.data[pt.d].tmpl : 0;
+        Str name = of != 0 && p->decls.data[of].name != 0 && p->decls.data[of].name < kNameSpecial ? ident_text(s, p->decls.data[of].name) : Str{};
+        if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return false;
+    } else if (pt.kind != TypeKind::Param) {
+        return false;
+    }
+    for (u32 i = 0; i < wt.c; ++i) {
+        if (i != index && is_unresolved(s, s->type_lists.data[wt.b + i])) return false;
+    }
+    u32 params[64] = {};
+    u32 n = template_params(s, tmpl, params, 64);
+    for (u32 i = 0; i < n; ++i) {
+        const Decl& pd = p->decls.data[params[i]];
+        if (pd.flags & kDeclPack) continue;
+        bool has_default = false;
+        if (pd.kind == DeclKind::TemplateValueParam) {
+            has_default = pd.init != 0;
+        } else {
+            const DeclSyntax* sx = syntax_or_null(s, params[i]);
+            has_default = sx != nullptr && sx->spec_first < sx->spec_end;
+        }
+        if (!has_default) return true;
+    }
+    return false;
+}
+
+// A null pointer, "nullptr" or "0", given to a function template's parameter "const T*" whose
+// T is deduced from it: nothing is, and deduction fails (TStringView's constructor from a
+// pointer to some other character type).
+bool null_not_deduced(Sema* s, QualType param, const Expr& arg) {
+    if (!is_unresolved(s, param) || arg.type == 0 || is_unresolved(s, arg.type)) return false;
+    const Type at = canonical_type(s, arg.type);
+    bool null = (at.kind == TypeKind::Builtin && at.builtin == Builtin::NullPtr) || (arg.is_null && at.kind == TypeKind::Builtin);
+    if (!null) return false;
+    Type pt = type_of(s, type_of(s, param).canonical);
+    if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) return false;
+    return pt.kind == TypeKind::Pointer && type_names_deducible(s, param, 0);
+}
+
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.
 // `object` is what a member function is called on, or null.
 void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed) {
@@ -880,6 +935,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         // whatever converts to it.)
         for (u32 i = 0; wt.kind == TypeKind::Function && i < argc && i < wt.c && set->written_count == 0; ++i) {
             if (template_param_rejects(s, s->type_lists.data[wt.b + i], args[i])) return;
+            if (args[i].is_list && list_not_deduced(s, decl, wt, i)) return;
+            if (!args[i].is_list && null_not_deduced(s, s->type_lists.data[wt.b + i], args[i])) return;
         }
         // With its arguments deduced from the call, a template is a function like any other.
         // Remembered by the template and the arguments' types: the same calls come again and
@@ -1951,8 +2008,13 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
         made.state = kViable;
         set.list.push(made);
     }
+    // (From something that is not a class, the copy and the move take it only through a
+    // constructor: no better than a conversion by one, which another candidate may beat.)
+    bool from_scalar = argc == 1 && args[0].type != 0 && canonical_type(s, args[0].type).kind != TypeKind::Record &&
+                       canonical_type(s, args[0].type).kind != TypeKind::LValueRef && canonical_type(s, args[0].type).kind != TypeKind::RValueRef;
     if (argc == 1 && !declares_copy && !declares_move) {
         Conv conv = convert_argument(s, args[0], type_reference(s, self | kQualConst, false));
+        if (conv.rank == Rank::Unknown && from_scalar) conv.user_at_best = true;
         if (conv.rank != Rank::None) {
             Candidate made = {};
             made.implicit = kImplicitCopy;
@@ -1964,6 +2026,7 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
     }
     if (argc == 1 && !declares_copy && !declares_move && !declares_assignment && !declares_destructor) {
         Conv conv = convert_argument(s, args[0], type_reference(s, self, true));
+        if (conv.rank == Rank::Unknown && from_scalar) conv.user_at_best = true;
         if (conv.rank != Rank::None) {
             Candidate made = {};
             made.implicit = kImplicitMove;
@@ -1998,6 +2061,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* f
     u32 chosen = 0;
     u32 chosen_inst = 0;
     QualType chosen_type = 0;
+    bool chosen_rvalue = false;
     u32 to_bool = 0;
     u32 to_bool_inst = 0;
     bool several = false;
@@ -2026,9 +2090,15 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* f
                 if (d.target == 0 || explicit_too || !has_keyword(s, d.target, Kw::explicit_)) templates = true;
                 continue;
             }
+            // ("using Super::operator bool;": the base's, which is looked at with the bases.)
+            if (d.kind == DeclKind::UsingDecl) continue;
             if (d.kind != DeclKind::Function) return -1;
             if (d.flags & kDeclTemplated) continue;  // the template's own function
             if (!explicit_too && has_keyword(s, x, Kw::explicit_)) continue;
+            // (A deleted one is never what a program that compiles converts by: TNotNull's
+            // "operator bool() const = delete".)
+            const DeclSyntax* fx = syntax_or_null(s, x);
+            if (fx != nullptr && (fx->extra & kSyntaxDeleted)) continue;
             QualType type = decl_type(s, x, env);
             if (type == 0 || is_unresolved(s, type)) return -1;
             const Type ft = canonical_type(s, type);
@@ -2045,10 +2115,13 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* f
                 to_bool_inst = env;
             }
             if (chosen != 0 && plain != chosen_type) several = true;
-            if (chosen == 0) {
+            // (Of "operator T() const&" and "operator T() &&", the first: what an object that
+            // is named converts by.)
+            if (chosen == 0 || (plain == chosen_type && chosen_rvalue && !(ft.flags & kTypeRefRValue))) {
                 chosen = x;
                 chosen_inst = env;
                 chosen_type = plain;
+                chosen_rvalue = (ft.flags & kTypeRefRValue) != 0;
             }
         }
         const BaseSpec* bases = nullptr;

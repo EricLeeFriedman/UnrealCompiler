@@ -5026,6 +5026,55 @@ int versions(Ar& a) {
 namespace NS { struct S { int f() { enum class K { A = 2 }; K k = K::A; return size_of_it(k); } }; }
 int run() { Ar a = {1}; NS::S s = {}; return versions(a) + s.f() + NS::read_counter() + read_flag() + (int)enum_times() + use_box(); }
 
+==== braced_lists_for_function_templates_and_initializer_list_parameters
+namespace std {
+template <class E> class initializer_list {
+    const E* b; const E* e;
+public:
+    const E* begin() const { return b; }
+    const E* end() const { return e; }
+    unsigned long long size() const { return (unsigned long long)(e - b); }
+};
+}
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> struct is_cont { static constexpr bool value = false; };
+struct Token { int v; Token(const int& x) : v(x * 10) {} Token(const Token& o) : v(o.v + 1) {} ~Token() {} };
+template <class E, int N> struct Paged {
+    int count; int sum;
+    void Append(const E* src, int n) { for (int i = 0; i < n; ++i) sum += (int)src[i].v; count += n; }
+    void Append(std::initializer_list<E> l) { Append(l.begin(), (int)l.size()); }
+    template <class C, typename enable_if<is_cont<C>::value, int>::type = 0> void Append(C&& c) { count += 100; }
+    template <int M> void Append(const Paged<E, M>& o) { count += o.count; }
+};
+int paged() { Paged<Token, 16> p = {}; p.Append({1, 2, 3}); p.Append({4}); return p.count * 1000 + p.sum; }
+int gsum(std::initializer_list<int> l) { int s = 0; for (const int* i = l.begin(); i != l.end(); ++i) s += *i; return s + (int)l.size() * 100; }
+int plain_list() { return gsum({1, 2}) + gsum({}); }
+struct M { int s; void put(std::initializer_list<long long> l) { s = (int)l.size(); } };
+int member_list() { M m = {}; m.put({1, 2, 3}); return m.s; }
+int run() { return paged() + plain_list() * 7 + member_list(); }
+
+==== null_pointers_for_templates_and_conversions_by_constructors
+struct View {
+    const char* p; int n;
+    View() : p(nullptr), n(0) {}
+    View(const char* s) : p(s), n(s ? 1 : 2) {}
+    template <class C> View(const C* s, int k = 0) : p(nullptr), n(k + 5) {}
+    template <class R> View(const R& r, typename R::Tag* = nullptr) : p(nullptr), n(9) {}
+};
+template <class T> int take(View v, int x = 3) { return v.n * 10 + x; }
+int null_view() { return take<int>(nullptr) + take<long>("a", 4); }
+template <class T> struct Ptr { T* p; operator T*() const& { return p; } operator T*() && { return nullptr; } operator bool() const = delete; };
+const void* to_void(const void* q) { return q; }
+int through_ptr() { int x = 4; Ptr<int> a = {&x}; return to_void(a) == &x ? 1 : 0; }
+template <class T> struct Pimpl { T* p; explicit operator bool() const { return p != nullptr; } };
+template <class T> struct Deep : private Pimpl<T> { using Super = Pimpl<T>; using Super::operator bool; Deep(T* q) { this->p = q; } };
+int deep_bool() { int y = 1; Deep<int> d(&y); Deep<int> e(nullptr); return (!d ? 10 : 20) + (e ? 1 : 2); }
+struct Obj { int x; };
+template <class T> struct IsCons { static constexpr bool value = __is_constructible(Obj*, const T&); };
+int cons_check() { return IsCons<Ptr<Obj>>::value ? 3 : 4; }
+int run() { return null_view() + through_ptr() * 100 + deep_bool() + cons_check() * 1000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

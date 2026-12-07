@@ -6474,12 +6474,30 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
 // Makes an object of class `type` at `to` from what is written at `init` (see
 // body_constructor): the constructor semantic analysis chose is called with the arguments
 // written, or where none is called the object is filled from the list or the value.
+bool is_initializer_list(Sema* s, QualType type, QualType* element);
+void initializer_list_into(Emit* e, QualType list, QualType element, const u32* nodes, u32 count, Str made);
+
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (e->why != nullptr) return;
     if (plain_layout(s, type) == nullptr) {
         fail(e, "an object of a class that is not plain");
+        return;
+    }
+    QualType list_element = 0;
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element)) {
+        // "f({a, b})" for a std::initializer_list<E>: made from the elements, by no constructor.
+        u32 nodes[256] = {};
+        u32 count = 0;
+        for (u32 c = p->nodes.data[init].first; c != 0; c = p->nodes.data[c].next) {
+            if (count == 256) {
+                fail(e, "a list of initializers this long");
+                return;
+            }
+            nodes[count++] = c;
+        }
+        initializer_list_into(e, canonical(s, type) & ~kQualMask, list_element, nodes, count, to);
         return;
     }
     for (u32 steps = 0; init != 0 && steps < 8; ++steps) {
@@ -6697,13 +6715,33 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
 // what is written in braces: the elements are made in an array that lasts as long as the
 // expression, and the list is where that begins and ends (or how many it has, if the class is
 // written so).
+void initializer_list_into(Emit* e, QualType list, QualType element, const u32* nodes, u32 count, Str made);
+
 void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     QualType element = canonical(s, r.list_element) & ~kQualMask;
     QualType declared = decl_type(s, r.decl, r.inst);
     const Type ft = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
     QualType list = ft.kind == TypeKind::Function && ft.c != 0 ? canonical(s, s->type_lists.data[ft.b]) & ~kQualMask : 0;
+    Str made = temp_slot(e, 16, 8);
+    if (e->why != nullptr) return;
+    initializer_list_into(e, list, element, nodes, count, made);
+    if (e->why != nullptr) return;
+    Val given = {};
+    given.text = made;
+    given.type = list;
+    given.is_lvalue = true;
+    e->call_given = &given;
+    e->call_given_count = 1;
+    emit_call(e, 0, r.decl, r.inst, 0, false, nullptr, 0, false, to);
+}
+
+// The std::initializer_list<element> of type `list` at `made`, of what is written in braces:
+// the elements are made in an array that lasts as long as the expression, and the list is
+// where that begins and ends (or how many it has, if the class is written so).
+void initializer_list_into(Emit* e, QualType list, QualType element, const u32* nodes, u32 count, Str made) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
     const RecordLayout* layout = list != 0 && canonical_type(s, list).kind == TypeKind::Record ? plain_layout(s, list) : nullptr;
     u64 size = 0;
     u32 align = 0;
@@ -6729,8 +6767,16 @@ void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 co
         }
         total += uses[use_count++].count;
     }
-    if (total == 0 || total > 4096) {
+    if (total > 4096) {
         fail(e, "a list of initializers of this length for a constructor");
+        return;
+    }
+    if (total == 0) {
+        // "{}": an empty list, which points at nothing.
+        ensure_block(e);
+        putf(e->out, "  store ptr null, ptr %.*s, align 8\n", S(made));
+        Str after = offset_address(e, made, 8);
+        putf(e->out, ends ? "  store ptr null, ptr %.*s, align 8\n" : "  store i64 0, ptr %.*s, align 8\n", S(after));
         return;
     }
     Str array = temp_slot(e, static_cast<u32>(size * total), align);
@@ -6763,8 +6809,6 @@ void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 co
         if (pack) ++use;
     }
     if (e->why != nullptr) return;
-    Str made = temp_slot(e, 16, 8);
-    if (e->why != nullptr) return;
     ensure_block(e);
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(array), S(made));
     Str after = offset_address(e, made, 8);
@@ -6774,13 +6818,18 @@ void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 co
     } else {
         putf(e->out, "  store i64 %u, ptr %.*s, align 8\n", total, S(after));
     }
-    Val given = {};
-    given.text = made;
-    given.type = list;
-    given.is_lvalue = true;
-    e->call_given = &given;
-    e->call_given_count = 1;
-    emit_call(e, 0, r.decl, r.inst, 0, false, nullptr, 0, false, to);
+}
+
+// Whether `type` is a std::initializer_list; its element type in *element.
+bool is_initializer_list(Sema* s, QualType type, QualType* element) {
+    const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (c.kind != TypeKind::Record || c.d == 0) return false;
+    const Inst& in = s->insts.data[c.d];
+    const Decl& td = s->p->decls.data[in.tmpl];
+    Str name = in.tmpl != 0 && td.name != 0 && td.name < kNameSpecial ? ident_text(s, td.name) : Str{};
+    if (name.len != 16 || std::memcmp(name.data, "initializer_list", 16) != 0 || in.arg_count != 1 || s->targs.data[in.first_arg].kind != ArgKind::Type) return false;
+    *element = canonical(s, s->targs.data[in.first_arg].type) & ~kQualMask;
+    return true;
 }
 
 // Makes the object of class `type` that the expression at `node` is, at `to`, as a parameter

@@ -1,0 +1,19 @@
+typedef unsigned long long size_t;
+template <class T, T... V> struct integer_sequence { static constexpr size_t size() { return sizeof...(V); } };
+template <size_t... V> using index_sequence = integer_sequence<size_t, V...>;
+template <size_t N, typename> struct Three { static const int v = 1; };
+template <size_t N, size_t... Seq> struct Three<N, index_sequence<Seq...>> { static const int v = 3 + (int)sizeof...(Seq); };
+template <class... T> struct list {};
+template <class... T> using L = list<T...>;
+template <class, class> struct S { static const int v = 1; };
+template <class A, class... B> struct S<A, L<B...>> { static const int v = 5 + (int)sizeof...(B); };
+template <size_t M> using Single = integer_sequence<size_t, M>;
+template <size_t K, class> struct Four { static const int v = 1; };
+template <size_t K, size_t M> struct Four<K, Single<M>> { static const int v = (int)M; };
+template <size_t, typename...> struct Concat;
+template <size_t N, size_t... Seq> struct Concat<N, index_sequence<Seq...>> { using TType = index_sequence<N, Seq...>; };
+int d() { return Three<1, index_sequence<3, 4>>::v; }
+int e() { return S<int, L<char, int, long>>::v; }
+int f() { return Four<1, Single<7>>::v; }
+int g() { return (int)Concat<1, index_sequence<>>::TType::size() + (int)Concat<1, index_sequence<5, 6>>::TType::size(); }
+int run() { return d() * 1000 + e() * 100 + f() * 10 + g(); }

@@ -1,0 +1,8 @@
+struct Cmd { int (*f)(int); int v; Cmd(int (*ff)(int), int vv) : f(ff), v(vv) {} };
+template <typename F> int call(F f) { return f(2); }
+namespace UE { int Dump = call([](int x) { return x + 1; }); int Two = call([](int x) { return x * 5; }) + call([](int y) { return y - 1; }); }
+struct Id { int a; Id(const Id& o) : a(o.a + 1) {} Id(int x) : a(x) {} ~Id() { ++ended; } int get() const { return a; } static int ended; };
+int Id::ended = 0;
+template <typename P> int find(P pred) { return pred(4) ? 1 : 2; }
+int use(const Id& info) { return find([info](int n) { return n == info.get(); }); }
+int run() { Id i(3); int r = use(i); return UE::Dump + UE::Two * 10 + r * 100 + Id::ended * 1000; }

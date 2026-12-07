@@ -1,0 +1,6 @@
+template <class... Ts> struct Domain { int n = 0; };
+template <class T, class... Ts> struct Domain<T, Ts...> { int n = 1 + (int)sizeof...(Ts); Domain<Ts...> tail() const { return Domain<Ts...>(); } };
+using None = Domain<>;
+inline int format(const Domain<>& d, int* out) { *out += 1; return 0; }
+template <class T, class... Ts> int format(const Domain<T, Ts...>& d, int* out) { *out += 10 * (int)sizeof(T); return format(d.tail(), out) + 1; }
+int run() { int n = 0; const None none; Domain<char, short> two; int a = format(none, &n); int b = format(two, &n); return a + b * 1000 + n; }

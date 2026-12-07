@@ -1,0 +1,12 @@
+template <class T> struct Del { int operator()(T* p) const { return *p; } };
+template <class T> struct Del<T[]> { int operator()(T* p) const { return p[1]; } };
+template <class T, class D = Del<T>> struct UP;
+template <class T, class D> struct UP<T[], D> { T* p; T* Get() const { return p; } int Second() const { return D()(p); } };
+struct Data { UP<char[]> ansi; UP<wchar_t[]> wide; };
+const char* f1(const Data* d) { return d->ansi.Get(); }
+const wchar_t* f2(const Data* d) { return d->wide.Get(); }
+enum E { a, b };
+inline E pick(int i, int j) { static constexpr E t[2][3] = {{a, b, a}, {b, b, a}}; return t[i][j]; }
+inline int pick2(int i, int j) { static int t[2][3] = {{1, 2, 3}, {4, 5, 6}}; return t[i][j]++; }
+inline int pick3(int i, int j, int k) { static const int t[2][2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}}; return t[i][j][k]; }
+int run() { char c[3] = {'a', 'b', 0}; wchar_t w[3] = {L'x', L'y', 0}; Data d = {{c}, {w}}; return f1(&d)[0] + f2(&d)[1] + d.ansi.Second() + pick(1, 1) + pick2(1, 2) + pick2(1, 2) + pick3(1, 0, 1); }

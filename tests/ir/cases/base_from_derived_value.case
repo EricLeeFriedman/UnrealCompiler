@@ -1,0 +1,15 @@
+struct V2 { float x; float y; V2() : x(0), y(0) {} V2(float a, float b) : x(a), y(b) {} V2& operator+=(const V2& o) { x += o.x; y += o.y; return *this; } };
+inline V2 operator+(const V2& a, const V2& b) { return V2(a.x + b.x, a.y + b.y); }
+struct D2 : public V2 { D2() = default; D2(V2 v) : V2(v) {} explicit D2(float a, float b) : V2(a, b) {}
+    friend V2& operator+=(V2& a, const D2& b) { a = V2(D2(static_cast<const V2&>(a) + static_cast<const V2&>(b))); return a; }
+    friend D2& operator-=(D2& a, const D2& b) { a = D2(D2(V2(a.x - b.x, a.y - b.y))); return a; } };
+struct Pad { int tag; }; struct Both : Pad, V2 { int extra; Both(float a, float b) : V2(a, b) { tag = 1; extra = 2; } };
+float by_value(V2 v) { return v.x * 10 + v.y; }
+V2 slice(const Both& b) { V2 v = b; return v; }
+V2 slice_temp() { V2 v = Both(5, 6); return v; }
+int run() {
+    V2 a(1, 2); D2 d(3.0f, 4.0f); D2 e(10.0f, 20.0f); Both b(7, 8);
+    a += d; e -= d;
+    V2 s = slice(b); V2 t = slice_temp();
+    return (int)(a.x + a.y * 10 + e.x * 100 + e.y * 1000 + by_value(d) + by_value(b) * 3 + s.x + s.y + t.x * 7 + t.y);
+}

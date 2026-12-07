@@ -1,0 +1,40 @@
+typedef struct { float val[4]; } FourFloats;
+struct Name { int index; int number; explicit Name(int i) : index(i), number(i * 2) {} };
+struct Image {
+    int index;
+    int number;
+    int extra = 3;
+    Image(int i);
+    Image(const Name& n) : index(n.index), number(n.number) {}
+    Image(int a, int b) : Image(a + b) { extra += 100; }
+};
+Image::Image(int i) : Image(Name(i)) {}
+struct Id { unsigned value; };
+struct Source {
+    Id id;
+    int number;
+    Id get_id() const { return id; }
+    static Source make(int n) { Source made; made.id.value = (unsigned)n * 3; made.number = n; return made; }
+    Source() : id{0}, number(0) {}
+    Source(int a, int b) : Source(make(a + b)) {}
+};
+struct Minimal { Id index; int number; explicit Minimal(const Source& s) : index(s.get_id()), number(s.number) {} };
+struct Time {
+    static const float MaxSub;
+    static const int Count;
+    static constexpr float Half = 0.5f;
+    static float clamp(float x) { return x > MaxSub ? MaxSub : x; }
+};
+const float Time::MaxSub = 0.75f;
+const int Time::Count = 12;
+FourFloats load_four(const float* p) { FourFloats r; r.val[0] = p[0]; r.val[1] = p[1]; r.val[2] = p[2]; r.val[3] = p[3]; return r; }
+int run() {
+    Image a(5);
+    Image b(2, 4);
+    float f[4] = {1, 2, 3, 4};
+    FourFloats four = load_four(f);
+    Source source(4, 5);
+    Minimal minimal(source);
+    return (int)minimal.index.value * 1000 + minimal.number * 10000 + a.index + a.number * 3 + a.extra + b.index * 7 + b.number + b.extra + (int)(Time::clamp(2.0f) * 100) + (int)(Time::clamp(0.25f) * 1000) + Time::Count +
+           (int)(Time::Half * 10) + (int)(four.val[0] + four.val[3] * 2);
+}

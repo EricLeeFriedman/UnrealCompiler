@@ -1,0 +1,5 @@
+int seed();
+int f() { static thread_local int x = seed(); static thread_local int y = seed() + 1; return ++x + y; }
+inline int g() { thread_local int p = seed(); thread_local int q = seed(); return p++ + q; }
+int seed() { return 3; }
+int run() { return f() + g(); }

@@ -1,0 +1,43 @@
+typedef long long V2q __attribute__((__vector_size__(16), __aligned__(16)));
+struct Vec {
+    union {
+        struct { double X; double Y; double Z; };
+        double XYZ[3];
+    };
+    Vec(double x, double y, double z) : X(x), Y(y), Z(z) {}
+    explicit Vec(double all) : X(all), Y(all), Z(all) {}
+};
+struct Color {
+    union {
+        struct { unsigned char B, G, R, A; };
+        unsigned Bits;
+    };
+    int extra;
+    Color(unsigned char r, unsigned char g, unsigned char b) : B(b), G(g), R(r), A(255), extra(7) {}
+    explicit Color(unsigned bits) : Bits(bits), extra(9) {}
+};
+union Packed {
+    unsigned long long whole;
+    struct { unsigned low; unsigned high; } parts;
+    Packed(unsigned long long w) : whole(w) {}
+};
+struct Named {
+    int before;
+    struct { int a; int b = 5; };
+    int after = 11;
+    Named(int x) : before(x), a(x * 2) {}
+};
+static __inline__ void __attribute__((__always_inline__, __nodebug__)) quiet(void) { __asm__ volatile("nop"); }
+long long first_of(V2q v) { return ((V2q)v)[0] + (v + v)[1]; }
+int run() {
+    Vec v(1.5, 2.5, 3.5);
+    Vec w(2.0);
+    Color c(10, 20, 30);
+    Color d(0x01020304u);
+    Packed p(0x0000000700000009ULL);
+    Named n(4);
+    quiet();
+    V2q q = {40, 2};
+    return (int)(v.XYZ[0] + v.XYZ[1] * 2 + v.XYZ[2] * 4) + (int)(w.X + w.Y + w.Z) + (int)(c.Bits % 100000) + c.extra + d.R + d.A * 3 + d.extra +
+           (int)(p.parts.low + p.parts.high * 10) + n.before + n.a + n.b + n.after + (int)first_of(q);
+}

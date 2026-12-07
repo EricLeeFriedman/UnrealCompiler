@@ -1,0 +1,7 @@
+namespace std { template <class A, class B> constexpr bool is_same_v = false; template <class A> constexpr bool is_same_v<A, A> = true;
+  template <class T> struct remove_cv { using type = T; }; template <class T> using remove_cv_t = typename remove_cv<T>::type; }
+int a1(char c) { switch (c) { case []() { return 'a'; }(): return 1; default: return 0; } }
+int a2(char c) { switch (c) { case []() -> decltype(auto) { return 'b'; }(): return 1; default: return 0; } }
+int a3(char c) { switch (c) { case []() -> decltype(auto) { if constexpr (true) { return 'c'; } else { return L'c'; } }(): return 1; default: return 0; } }
+template <class T> int a4(T c) { switch (c) { case []() -> decltype(auto) { using U = std::remove_cv_t<T>; if constexpr (std::is_same_v<U, char>) { return 'd'; } else { return L'd'; } }(): return 1; default: return 0; } }
+int run() { return a1('a') + a2('b') + a3('c') + a4('d') + a4(L'd'); }

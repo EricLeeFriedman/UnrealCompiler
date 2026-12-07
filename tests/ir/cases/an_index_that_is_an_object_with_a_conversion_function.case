@@ -1,0 +1,10 @@
+enum EPlatform : unsigned short { P0, P1, P2, PCount };
+struct StaticPlatform { EPlatform p; constexpr StaticPlatform(EPlatform v) : p(v) {} constexpr operator EPlatform() const { return p; } bool operator==(EPlatform o) const { return p == o; } };
+struct Level { int v; operator int() const { return v; } };
+struct Info { static int Languages[PCount]; static bool Valid[PCount]; static bool IsValid(const StaticPlatform platform) { return Valid[platform]; } static int Language(const StaticPlatform platform) { return Languages[platform]; } };
+int Info::Languages[PCount] = {3, 5, 7};
+bool Info::Valid[PCount] = {true, false, true};
+EPlatform ForLevel[4] = {P2, P1, P0, P1};
+EPlatform f1(Level level) { return level == 9 ? PCount : ForLevel[level]; }
+int f2(const int* values, Level level) { return values[level] + *(values + level); }
+int run() { int v[3] = {10, 20, 30}; return Info::IsValid(P0) + 2 * Info::IsValid(P1) + 10 * Info::Language(P2) + 100 * f1(Level{0}) + 1000 * f1(Level{9}) + f2(v, Level{2}); }

@@ -1,0 +1,22 @@
+typedef unsigned long long size_t;
+inline void* operator new(size_t, void* where) noexcept { return where; }
+struct Pool { char bytes[64]; int used; void* take(size_t n) { void* at = bytes + used; used += (int)n; return at; } };
+inline void* operator new(size_t size, Pool& pool) { return pool.take(size); }
+struct Slot { void* pointer; int index; };
+inline void* operator new(size_t, const Slot& slot) { return slot.pointer; }
+template <class T> struct List { T items[4]; int count; };
+template <class T> void* operator new(size_t size, List<T>& list) { return size == sizeof(T) ? &list.items[list.count++] : nullptr; }
+inline void* operator new(size_t size, Pool& pool, int skip) { pool.used += skip; return pool.take(size); }
+struct P { int a; int b; P() : a(0), b(0) {} P(int x, int y) : a(x), b(y) {} };
+Slot next(Pool& pool) { Slot s = {pool.bytes + 40, 3}; return s; }
+int run() {
+    Pool pool; pool.used = 0;
+    int* one = new (pool) int(7);
+    P* two = new (pool) P(3, 4);
+    long long* three = new (next(pool)) long long(1ll << 33);
+    List<P> list; list.count = 0;
+    P* four = new (list) P(10, 20); P* five = new (list) P(30, 40);
+    int* six = new (pool, 4) int(9);
+    char raw[8]; int* seven = new (raw) int(11);
+    return *one + two->a * 10 + two->b * 100 + (int)(*three >> 30) + pool.used * 1000 + list.count + four->a + five->b + list.items[1].a + *six + (int)((char*)six - pool.bytes) * 7 + *seven;
+}

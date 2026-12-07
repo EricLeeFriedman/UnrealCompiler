@@ -1,0 +1,15 @@
+int copies = 0;
+struct Item { int v; Item() : v(1) {} Item(const Item& o) : v(o.v + 1) { ++copies; } Item& operator=(const Item& o) { v = o.v + 10; ++copies; return *this; } };
+struct Entry { int k; Item items[20]; Item grid[3][2]; };
+int copy_entries() { Entry a; a.k = 3; a.items[19].v = 5; Entry b = a; Entry c; c = a; return b.items[19].v * 1000 + c.items[19].v * 10 + copies; }
+
+template <class C, class E> struct It { C* c; };
+template <class D, class E, template <class, class> class I> struct Base { int n; Base() : n(1) {} };
+template <class E> struct List : Base<List<E>, E, It> { E el; List() : Base<List<E>, E, It>() {} explicit List(const E& e) : Base<List<E>, E, It>(), el(e) {} };
+int list_it() { int x = 4; List<int*> l(&x); return *l.el + l.n; }
+struct Del2 { int k; template <class F> static Del2 Create(F f) { return Del2{f(2)}; } };
+static Del2 GDel = Del2::Create([](int a) { return a * 3; });
+struct CVar { int v; CVar(int d, Del2 del) : v(d + del.k) {} };
+static CVar GVar2(1, Del2::Create([](int a) { return a * 4; }));
+int static_lambdas() { return GDel.k + GVar2.v; }
+int run() { return copy_entries() + list_it() * 100000 + static_lambdas() * 1000000; }

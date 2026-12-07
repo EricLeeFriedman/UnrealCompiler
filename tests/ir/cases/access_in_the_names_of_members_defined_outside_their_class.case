@@ -1,0 +1,6 @@
+struct Base { virtual ~Base() {} protected: virtual int info() const; private: int hidden() const; public: int call() const { return info() + hidden(); } };
+int Base::info() const { return 3; }
+int Base::hidden() const { return 4; }
+struct Outer { struct In { int f() const; }; };
+int Outer::In::f() const { return 5; }
+int run() { Base b; Outer::In i; return b.call() + i.f(); }

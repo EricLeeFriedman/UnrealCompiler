@@ -1,0 +1,4 @@
+namespace C { namespace Draw { inline int shapes(int a) { return a * 3; } struct Opt { int v; }; }
+struct H { int n; int Draw(int a) const; int Other() const { return Draw::shapes(n) + 1; } };
+inline int H::Draw(int a) const { Draw::Opt o = {a}; return Draw::shapes(o.v + n); } }
+int run() { C::H h = {2}; return h.Draw(5) + h.Other() * 100; }

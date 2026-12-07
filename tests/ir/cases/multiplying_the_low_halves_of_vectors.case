@@ -1,0 +1,11 @@
+typedef int V4i __attribute__((__vector_size__(16), __aligned__(16)));
+typedef long long V2l __attribute__((__vector_size__(16), __aligned__(16)));
+V2l mul_u(V4i a, V4i b) { return (V2l)__builtin_ia32_pmuludq128(a, b); }
+V2l mul_s(V4i a, V4i b) { return (V2l)__builtin_ia32_pmuldq128(a, b); }
+int run() {
+    V4i a = {3, -1, 7, 9};
+    V4i b = {5, 2, -4, 11};
+    V2l u = mul_u(a, b);
+    V2l s = mul_s(a, b);
+    return (int)(u[0] + (u[1] & 0xffff) + s[0] * 10 + s[1] * 1000);
+}

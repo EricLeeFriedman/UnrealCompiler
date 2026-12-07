@@ -1,0 +1,3 @@
+struct Desc { union { struct { unsigned TagOffset : 16; unsigned Pad : 14; unsigned UV : 2; }; unsigned Opaque; }; };
+static Desc Invalid = {.Opaque = 0xFFFFFFFFu};
+int run() { Desc d = {.Opaque = 0x12345u}; return (int)(Invalid.Opaque >> 28) + (int)d.TagOffset * 10; }

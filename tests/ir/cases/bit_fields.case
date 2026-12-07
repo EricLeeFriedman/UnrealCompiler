@@ -1,0 +1,62 @@
+enum Kind : unsigned char { kA, kB, kC, kD };
+struct State {
+    unsigned char loading : 1;
+    unsigned char saving : 1;
+    unsigned char mode : 3;
+    unsigned char rest : 3;
+    int value;
+    unsigned wide : 20;
+    unsigned top : 12;
+    int signed_part : 5;
+    int other : 11;
+    bool flag : 1;
+    Kind kind : 2;
+    unsigned long long big : 40;
+    unsigned long long small : 3;
+    long long negative : 21;
+    bool is_loading() const { return loading; }
+    bool is_saving() const { return saving; }
+    int get_mode() const { return mode; }
+    void set_mode(int m) { mode = m; }
+};
+struct Counted { int n; Counted() : n(1) {} Counted(const Counted& o) : n(o.n + 1) {} };
+struct Mixed { unsigned a : 4; unsigned b : 9; Counted c; int d : 6; bool e : 1; };
+int mixed() { Mixed m; m.a = 9; m.b = 300; m.d = -7; m.e = true; Mixed k = m; Mixed j; j.a = 1; j.b = 2; j.d = 3; j.e = false; j = k; return k.a + k.b + k.c.n * 1000 + k.d + (k.e ? 50 : 0) + j.b + j.d; }
+int take(const int& x) { return x * 2; }
+int read(const State& s) { return s.loading + s.saving * 2 + s.mode * 4 + s.rest * 32 + (int)(s.wide % 1000) + s.top + s.signed_part * 3 + s.other + (s.flag ? 7 : 0) + s.kind * 11; }
+long long read_big(const State* s) { return (long long)(s->big % 100000) + s->small * 1000000 + s->negative; }
+void write(State& s, int a) {
+    s.loading = a & 1;
+    s.saving = !s.loading;
+    s.mode = a;
+    s.rest = 5;
+    s.wide = 0xABCDE + a;
+    s.top = 4095;
+    s.signed_part = -a;
+    s.other = -1000;
+    s.flag = a > 2;
+    s.kind = kC;
+    s.big = 0xFFFFFFFFFFULL - a;
+    s.small = 9;
+    s.negative = -123456;
+}
+int change(State& s) {
+    s.mode += 3;
+    s.wide -= 5;
+    ++s.signed_part;
+    s.other++;
+    s.top >>= 2;
+    s.big |= 1;
+    s.negative *= 2;
+    return (s.rest = 2) + s.rest;
+}
+int run() {
+    State s = {};
+    s.value = 1000;
+    write(s, 3);
+    int first = read(s) + (int)(read_big(&s) % 100000);
+    int changed = change(s);
+    State t = s;
+    t.set_mode(6);
+    return first + changed + read(s) % 10000 + (int)(read_big(&s) % 9973) + s.value + t.get_mode() + (t.is_loading() ? 3 : 0) + (t.is_saving() ? 5 : 0) + take(s.signed_part) + take(s.wide) + mixed();
+}

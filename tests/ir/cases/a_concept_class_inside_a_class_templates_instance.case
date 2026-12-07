@@ -1,0 +1,12 @@
+namespace Priv {
+template <typename Concept, typename... Ts> static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+template <typename Concept, typename... Ts> static char (&ModelsResolve(...))[1];
+}
+template <typename Concept, typename... Args> constexpr bool TModels_V = sizeof(Priv::ModelsResolve<Concept, Args...>(0)) == 2;
+struct TA { int GetTaskFlags() { return 5; } };
+struct TB { };
+template <class TTask> struct G {
+    struct CProv { template <typename T> auto Requires(T& t) -> decltype(t.GetTaskFlags()); };
+    static int f(TTask& t) { if constexpr (TModels_V<CProv, TTask>) { return t.GetTaskFlags(); } else { return 1; } }
+};
+int run() { TA a; TB b; return G<TA>::f(a) + G<TB>::f(b) * 10; }

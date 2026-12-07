@@ -1,0 +1,9 @@
+struct Where { unsigned line; unsigned column; const char* file; const char* function;
+    static Where here(unsigned l = __builtin_LINE(), unsigned c = __builtin_COLUMN(), const char* f = __builtin_FILE(), const char* fn = __builtin_FUNCTION()) { Where w = {l, c, f, fn}; return w; } };
+inline int note(int v, Where w = Where::here()) { return v + (int)w.line * 100; }
+int run() {
+    Where a = Where::here();
+    int direct = (int)__builtin_LINE();
+    int r = note(1);
+    return (int)a.line + (int)a.column * 7 + direct * 10 + r * 100 + (a.function[0] == 'r' ? 1000000 : 0) + (a.file[0] != 0 ? 2000000 : 0);
+}

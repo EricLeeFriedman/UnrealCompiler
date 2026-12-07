@@ -1,0 +1,29 @@
+typedef float V4F __attribute__((__vector_size__(16), __aligned__(16)));
+typedef double V2D __attribute__((__vector_size__(16), __aligned__(16)));
+struct ConstInit {};
+struct alignas(16) V4D {
+  V2D XY;
+  V2D ZW;
+  V4D() = default;
+  V4D(V2D InXY, V2D InZW) { XY = InXY; ZW = InZW; }
+  constexpr V4D(V2D InXY, V2D InZW, ConstInit) : XY(InXY), ZW(InZW) {}
+};
+constexpr V4F MakeF(float X, float Y, float Z, float W) { return V4F { X, Y, Z, W }; }
+constexpr V2D Make2D(double X, double Y) { return V2D { X, Y }; }
+constexpr V4D MakeD(V2D XY, V2D ZW) { return V4D(XY, ZW, ConstInit{}); }
+constexpr V4D MakeD(double X, double Y, double Z, double W) { return MakeD(Make2D(X, Y), Make2D(Z, W)); }
+constexpr V4F Make(float X, float Y, float Z, float W) { return MakeF(X, Y, Z, W); }
+constexpr V4D Make(double X, double Y, double Z, double W) { return MakeD(X, Y, Z, W); }
+namespace Constants {
+  inline constexpr V4F FloatOne = MakeF(1.f, 1.f, 1.f, 1.f);
+  inline constexpr V4F Pi = Make(3.1415926535897932f, 2.f, 0.5f, -4.f);
+  inline constexpr V4D DoublePi = Make(3.1415926535897932, 1.0 - 1e-5 * 1e-5, 0.0, 2.5);
+}
+inline constexpr double Precision = 1. / 16.;
+struct FHash { unsigned char Bytes[20]{}; FHash() = default; static const FHash Zero; };
+inline const FHash FHash::Zero;
+namespace Colors { inline const wchar_t* const White = L"FFFF"; inline const wchar_t* const Gray = White; }
+int run() {
+  double sum = Constants::FloatOne[1] + Constants::Pi[0] + Constants::Pi[3] + Constants::DoublePi.XY[0] + Constants::DoublePi.ZW[1] + Precision;
+  return int(sum * 1000) + FHash::Zero.Bytes[3] + Colors::Gray[2] + (Colors::Gray == Colors::White);
+}

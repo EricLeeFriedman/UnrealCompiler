@@ -1,0 +1,28 @@
+namespace N { constexpr int kStep = 3; int scale(int x, int by = kStep) { return x * by; } }
+int plain(int a, int b = 10, int c = 100) { return a + b + c; }
+struct Point { int x; int y; };
+int with_object(int a, Point p = Point{4, 5}) { return a + p.x * 10 + p.y * 100; }
+template <class T> struct Box {
+    T value;
+    T get(T add = T(2)) const { return value + add; }
+    static int size(int extra = (int)sizeof(T)) { return extra * 2; }
+    template <class U> U as(U scale = U(3)) const { return (U)value * scale; }
+};
+template <class T> T twice(T x, T times = T(2)) { return x * times; }
+struct Counter {
+    int n;
+    void add(int by = 1) { n += by; }
+    int get(bool doubled = false) const { return doubled ? n * 2 : n; }
+    Counter(int start = 5) : n(start) {}
+};
+int run() {
+    Box<int> b = {7};
+    Box<double> d = {1.5};
+    Counter c;
+    c.add();
+    c.add(10);
+    Counter e(100);
+    return plain(1) + plain(1, 2) + plain(1, 2, 3) + N::scale(5) + N::scale(5, 2) + with_object(1) + with_object(2, Point{1, 1}) + b.get() + b.get(10) +
+           (int)(d.get() * 10) + Box<char>::size() + Box<long long>::size() + Box<int>::size(1) + twice(4) + (int)twice(2.5) + twice(3, 3) + c.get() + c.get(true) +
+           e.get() + (int)b.as<long long>() + (int)(d.as<float>() * 10);
+}

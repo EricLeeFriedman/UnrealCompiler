@@ -1,0 +1,11 @@
+struct Big { int a, b, c, d; };
+int apply(int (*f)(int), int v) { return f(v); }
+bool (*pick(bool neg))(int) { if (neg) return [](int x) { return x < 0; }; return [](int x) { return x > 0; }; }
+int run() {
+  const auto f = static_cast<int(*)(int)>([](int x) { return x + 1; });
+  int (*g)(int) = [](int x) { return x - 1; };
+  auto h = +[](int x, int y) { return x * y; };
+  Big (*mk)(int) = [](int x) { return Big{x, x + 1, x + 2, x + 3}; };
+  Big b = mk(5);
+  return f(4) + g(10) * 10 + h(3, 4) * 100 + apply([](int x) { return x * 2; }, 21) * 1000 + (pick(true)(-3) ? 1 : 0) * 100000 + b.d * 1000000;
+}

@@ -1,0 +1,13 @@
+auto f1(int x) { return x + 1; }
+inline auto f2(const int& x) { return x; }
+template <class T> auto f3(T x) { return x; }
+template <class T> auto f4(T&& x) { return +x; }
+decltype(auto) f5(int& x) { return (x); }
+struct S { int v; auto get() const { return v; } };
+int p1() { return f1(2); }
+int p2() { int a = 4; return f2(a); }
+int p3() { return f3(5); }
+int p4(int (&a)[3]) { return *f4(a); }
+int p5() { int a = 6; f5(a) = 7; return a; }
+int p6() { S s = {8}; return s.get(); }
+int run() { int a[3] = {4, 5, 6}; return p1() + p2() * 10 + p3() * 100 + p4(a) * 1000 + p5() * 10000 + p6() * 100000; }

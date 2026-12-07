@@ -1,0 +1,10 @@
+struct FVector3i {
+  union {
+    struct { int X, Y, Z; };
+    int XYZ[3] = { {}, {}, {} };
+  };
+  constexpr FVector3i() : X(0), Y(0), Z(0) {}
+  constexpr FVector3i(int a, int b, int c) : X(a), Y(b), Z(c) {}
+};
+struct FPlain { int V[3] = { {}, {7}, {} }; };
+int run() { FVector3i v(1, 2, 3); FVector3i z; FPlain p; return v.X * 100 + v.Y * 10 + v.Z + z.Y + p.V[1] * 1000; }

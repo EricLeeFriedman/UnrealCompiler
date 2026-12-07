@@ -1,0 +1,11 @@
+template <class T, int N> struct Arr {
+    T e[N];
+    Arr() = default;
+    template <class... As> explicit Arr(int, As&&... args) : Arr(0, 0, [&args...](int i) { return T(args... ) + i; }) {}
+    template <class G> Arr(int, int, G g) { for (int i = 0; i < N; ++i) e[i] = g(i); }
+};
+int run2();
+int run() { int seven = 7; Arr<int, 3> a(0, seven); return a.e[0] + a.e[2] * 10 + run2() * 100; }
+template <class... Ts> int sum_by_copy(Ts... vs) { auto l = [vs...]() { return (0 + ... + vs); }; return l(); }
+template <class... Ts> int bump(Ts&... vs) { auto l = [&vs...]() { ((vs += 1), ...); }; l(); return (0 + ... + vs); }
+int run2() { int a = 1, b = 2; return sum_by_copy(3, 4, 5) + bump(a, b) * 100 + a * 1000; }

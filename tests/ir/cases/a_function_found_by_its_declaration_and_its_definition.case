@@ -1,0 +1,18 @@
+struct Str;
+wchar_t* data_of(Str&);
+const wchar_t* data_of(const Str&);
+int len_of(const Str& s);
+template <class T> auto data_of(T&& c) -> decltype(c.get()) { return c.get(); }
+struct Str {
+    wchar_t text[8]; int n; int assigned;
+    Str() : n(0), assigned(0) {}
+    Str(wchar_t x, wchar_t y, wchar_t z) : n(3), assigned(0) { text[0] = x; text[1] = y; text[2] = z; }
+    template <class R> Str& operator=(R&& r) { assign(data_of(r), len_of(r)); return *this; }
+    Str& operator=(const Str&) = default;
+private:
+    void assign(const wchar_t* s, int k) { for (int i = 0; i < k; ++i) text[i] = s[i]; n = k; ++assigned; }
+};
+inline wchar_t* data_of(Str& s) { return s.text; }
+inline const wchar_t* data_of(const Str& s) { return s.text; }
+inline int len_of(const Str& s) { return s.n; }
+int run() { Str a(L'a', L'b', L'c'); Str b; b = a; const Str& c = a; Str d; d = c; return b.text[1] + b.n * 1000 + b.assigned * 10000 + d.assigned * 100000 + d.n * 1000000; }

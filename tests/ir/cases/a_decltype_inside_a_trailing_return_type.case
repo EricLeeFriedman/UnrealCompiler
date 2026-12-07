@@ -1,0 +1,5 @@
+template <class T> T&& Fwd(T& t) { return static_cast<T&&>(t); }
+template <class T> struct Fut { T v; };
+template <> struct Fut<void> { int z; };
+template <class C> auto Run(int& p, C&& c) -> Fut<decltype(Fwd<C>(c)())> { Fwd<C>(c)(); ++p; return {}; }
+int run() { int k = 3, n = 0; Run(n, [k]() { (void)k; }); return n; }

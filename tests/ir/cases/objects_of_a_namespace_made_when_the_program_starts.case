@@ -1,0 +1,9 @@
+inline int& log() { static int n = 0; return n; }
+struct Category { int verbosity; const char* name; Category(const char* n, int v) : verbosity(v), name(n) { log() += v; } };
+struct Owned { int* p; Owned() : p(new int(7)) { log() += 100; } ~Owned() { delete p; } };
+int compute() { return 40 + log(); }
+Category LogThing("Thing", 3);
+static Owned Holder;
+int Number = compute();
+Category Another("Other", 5);
+int run() { return LogThing.verbosity + Another.verbosity * 10 + *Holder.p * 100 + Number * 1000 + log() * 100000; }

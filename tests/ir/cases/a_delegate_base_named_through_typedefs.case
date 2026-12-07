@@ -1,0 +1,21 @@
+template <class Policy> struct Base {
+    template <class I, class... P> int cast(P... p) const { return (int)sizeof(I) * 1000 + (int)sizeof...(P) * 100; }
+};
+template <class F, class Policy> struct IInst;
+template <class R, class... P, class Policy> struct IInst<R(P...), Policy> { virtual R exec(P...) const = 0; long long pad; };
+struct Pol { using Extras = Base<Pol>; };
+template <class F, class Policy> class Reg;
+template <class... P, class Policy> class Reg<void(P...), Policy> : public Policy::Extras {
+protected:
+    using Super = typename Policy::Extras;
+    using IType = IInst<void(P...), Policy>;
+};
+template <class F, class Policy = Pol> class Multi { };
+template <class R, class... P, class Policy> class Multi<R(P...), Policy> { };
+template <class... P, class Policy> class Multi<void(P...), Policy> : public Reg<void(P...), Policy> {
+    using Super = Reg<void(P...), Policy>;
+    using IType = typename Super::IType;
+public:
+    int go(P... p) const { return Super::Super::template cast<typename Super::IType, P...>(p...); }
+};
+int run() { Multi<void(int)> m; return m.go(7); }

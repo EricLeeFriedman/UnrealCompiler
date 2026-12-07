@@ -1,0 +1,8 @@
+struct Flag { int v; explicit operator bool() const { return v != 0; } bool operator!() const { return !(bool)*this; } };
+struct Ptr { int* p; explicit operator int*() const { return p; } };
+inline int once(int x) { auto f = [x]() { static int calls = 0; static int first = x * 2; return ++calls + first; }; return f() + f(); }
+int* assumed(int* p) { __builtin_assume(p != nullptr); return p; }
+int run() {
+    Flag on = {3}; Flag off = {0}; int n = 5; Ptr q = {&n};
+    return (!on) + (!off) * 2 + (bool)on * 4 + (int)(bool)off * 8 + *(int*)q + once(10) * 100 + once(50) * 1000 + *assumed(&n);
+}

@@ -1,0 +1,4 @@
+struct V { int n; V(int k) : n(k) {} };
+template <class... Ts> int sum(Ts... vs) { const V arr[] = { V(vs)... }; int s = 0; for (int i = 0; i < (int)(sizeof(arr) / sizeof(arr[0])); ++i) s += arr[i].n; return s; }
+int r0() { const int a[] = { 1, 2, 3 }; return a[2]; }
+int run() { return sum(1, 2, 3) + r0() * 100; }

@@ -1,0 +1,7 @@
+template <class T> struct TNumericLimits;
+template <> struct TNumericLimits<double> { static constexpr double Max() { return 1.7976931348623158e+308; } static constexpr double Lowest() { return -Max(); } };
+template <class M> struct Tree {
+  static constexpr double DOUBLE_MAX = TNumericLimits<double>::Max();
+  double Near(double MaxDist) const { const double& r = DOUBLE_MAX; return (MaxDist < DOUBLE_MAX) ? MaxDist * MaxDist : r; }
+};
+int run() { Tree<int> t; return int(t.Near(3.0)) + (t.Near(1e300) > 1e307 ? 1 : 0); }

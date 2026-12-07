@@ -1,0 +1,20 @@
+typedef int (*Fn)(int, int);
+static int add(int a, int b) { return a + b; }
+static inline int mul(int a, int b) { return a * b; }
+static int apply(Fn f, int a, int b) { return f(a, b); }
+static int apply2(int (*f)(int, int), int a) { return (*f)(a, a); }
+#define FORCE static __forceinline
+FORCE int sub(int a, int b) { return a - b; }
+FORCE int apply3(Fn f, int a, int b) { return f(a, b); }
+static void reset(int* p) { *p = 0; }
+int r1() { return apply(add, 2, 3); }
+int r2() { return apply2(&mul, 4); }
+int r3() { Fn f = add; return f(1, 2); }
+int r4() { return apply3(sub, 9, 3); }
+int r5() { int x = 5; reset(&x); return x; }
+struct Big { long long a, b, c; };
+static Big make(int a, const Big& o) { Big b = {a + o.a, 2, 3}; return b; }
+struct Table { Big (*maker)(int, const Big&); bool (*test)(int); };
+static bool odd(int a) { return (a & 1) != 0; }
+int r6() { Table t = {make, &odd}; Big z = {10, 0, 0}; Big b = t.maker(5, z); return (int)b.a + (t.test(3) ? 100 : 0) + ((*t.test)(4) ? 1000 : 0); }
+int run() { return r6() * 3 + r1() + r2() * 10 + r3() * 1000 + r4() * 10000 + r5(); }

@@ -1,0 +1,10 @@
+struct __declspec(dllexport) Exp { int v; int get() const { return v; } int out() const; static int count; Exp& operator=(const Exp&) = delete; };
+int Exp::out() const { return v + 1; }
+int Exp::count = 3;
+__declspec(dllexport) int exported(int x) { return x * 2; }
+__declspec(dllexport) inline int exported_inline(int x) { return x * 3; }
+__declspec(selectany) int chosen = 5;
+__forceinline int forced(int x) { return x + 4; }
+struct Fr { int v; friend int peek(const Fr& f) { return f.v; } friend bool operator==(const Fr& a, const Fr& b) { return a.v == b.v; } };
+auto deduced(int x) { return x + 1; }
+int run() { Exp e{1}; Fr a{2}, b{2}; return e.get() + e.out() + Exp::count + exported(1) + exported_inline(1) + chosen + forced(1) + peek(a) + (a == b) + deduced(1); }

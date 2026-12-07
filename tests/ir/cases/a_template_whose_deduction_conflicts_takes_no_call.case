@@ -1,0 +1,10 @@
+template <class T> struct V { T x, y; V() = default; V(T a, T b) : x(a), y(b) {} };
+template <class T, int N> struct CV;
+template <> struct CV<double, 3> : V<double> { CV() = default; CV(const V<float>& v) : V<double>(v.x, v.y) {} CV(const V<double>& v) : V<double>(v) {} };
+template <> struct CV<float, 3> : V<float> { CV() = default; CV(const V<float>& v) : V<float>(v) {} CV(const V<double>& v) : V<float>((float)v.x, (float)v.y) {} };
+template <class T, class U> V<T> operator*(U s, const V<T>& v) { return V<T>(v.x * s, v.y * s); }
+template <class T> CV<T, 3> operator*(T s, const CV<T, 3>& v) { CV<T, 3> r; r.x = v.x * s * 100; r.y = v.y * s * 100; return r; }
+CV<double, 3> f1(float m, const CV<double, 3>& p) { return m * p; }
+CV<float, 3> f2(float m, const CV<double, 3>& p) { const CV<float, 3> d = m * p; return d; }
+CV<float, 3> f3(float m, const CV<float, 3>& p) { return m * p; }
+int run() { CV<double, 3> p(V<double>(1, 2)); CV<float, 3> q(V<float>(3, 4)); return (int)f1(2, p).y + (int)f2(3, p).x * 10 + (int)f3(2, q).x * 100; }

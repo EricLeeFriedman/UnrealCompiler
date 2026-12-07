@@ -1,0 +1,19 @@
+struct It { const int* p; const int& operator*() const { return *p; } It& operator++() { ++p; return *this; } bool operator!=(const It& o) const { return p != o.p; } };
+struct Range { const int* b; const int* e; It begin() const { return It{b}; } It end() const { return It{e}; } };
+struct Holder { int v[4]; Range all() const { return Range{v, v + 4}; } };
+struct Job { int a; ~Job() {} };
+struct Arr { Job j[3]; Job* begin() { return j; } Job* end() { return j + 3; } };
+int run_range() {
+  Holder h{{1, 2, 3, 4}};
+  int sum = 0;
+  for (int x : h.all()) sum += x;
+  Arr a{};
+  int i = 0;
+  for (Job& j : a) j.a = ++i;
+  for (const Job& j : a) sum += j.a * 10;
+  return sum;
+}
+namespace N { int helper(int x) { return x * 7; } int user(int y) { int helper(int); return helper(y) + 1; } }
+int ext(int x) { return x + 100; }
+int caller() { int ext(int); return ext(5); }
+int run() { return N::user(3) + caller() * 100 + run_range() * 10000; }

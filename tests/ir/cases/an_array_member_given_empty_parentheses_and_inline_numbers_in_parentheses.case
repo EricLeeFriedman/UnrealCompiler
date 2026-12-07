@@ -1,0 +1,5 @@
+struct Vec { double x, y; constexpr Vec(double a, int) : x(a), y(a) {} };
+struct Box { Vec Min, Max; unsigned char IsValid; unsigned char Pad[7]; constexpr explicit Box(int) : Min(0, 0), Max(0, 0), IsValid(0), Pad() {} };
+inline const float FOV(90.0f);
+inline const int Count{4};
+int run() { Box b(0); return (int)FOV + Count * 1000 + b.IsValid + b.Pad[3] * 10 + (int)b.Max.y; }

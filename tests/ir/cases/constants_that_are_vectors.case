@@ -1,0 +1,26 @@
+typedef float V4f __attribute__((__vector_size__(16), __aligned__(16)));
+typedef int V4i __attribute__((__vector_size__(16), __aligned__(16)));
+constexpr V4f make(float x, float y, float z, float w) { return V4f { x, y, z, w }; }
+constexpr V4i make_i(int x, int y, int z, int w) { return V4i { x, y, z, w }; }
+namespace Constants {
+    inline constexpr V4f One = make(1.f, 1.f, 1.f, 1.f);
+    inline constexpr V4f Ramp = make(1.f, 2.f, 3.f, 4.f);
+    inline constexpr V4i Mask = make_i(~0, 0, ~0, 0);
+    inline constexpr V4f Twice = make(2.f * 3.f, 8.f, 10.f, 12.f);
+    constexpr float Half = 0.5f;
+}
+V4f add_one(V4f v) { return v + Constants::One; }
+V4f scaled(V4f v) { return v * Constants::Ramp + Constants::Twice; }
+V4i masked(V4i v) { return v & Constants::Mask; }
+float through_reference(const V4f& v) { return v[2]; }
+int run() {
+    V4f a = {10, 20, 30, 40};
+    V4f b = add_one(a);
+    V4f c = scaled(a);
+    V4i i = {7, 7, 7, 7};
+    V4i m = masked(i);
+    V4f made = make(a[0], 0, 0, 0);
+    V4i made_i = make_i(m[0], 0, 0, 0);
+    return (int)made[0] + made_i[0] + (int)(b[0] + b[1] + b[2] + b[3]) + (int)(c[0] + c[1] * 2 + c[2] * 3 + c[3] * 4) + m[0] + m[1] * 10 + m[2] * 100 + m[3] * 1000 +
+           (int)through_reference(Constants::Ramp) * 5000 + (int)(Constants::Half * 4);
+}

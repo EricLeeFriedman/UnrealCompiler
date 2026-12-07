@@ -1,0 +1,10 @@
+namespace U { namespace M { template <class T> struct Vec { T x, y, z; Vec() : x(0), y(0), z(0) {} Vec(T a, T b, T c) : x(a), y(b), z(c) {} };
+struct Plain { int p; Plain(int a) : p(a) {} }; } }
+namespace C {
+template <class T, int d> struct V { T m[d]; };
+template <> struct V<double, 3> : public U::M::Vec<double>, U::M::Plain {
+    V(double a) : U::M::Vec<double>(a, a, a), U::M::Plain(7) {}
+    V(double a, double b, double c) : U::M::Vec<double>(a, b, c), ::U::M::Plain(9) {}
+};
+}
+int run() { C::V<double, 3> a(2.0); C::V<double, 3> b(1.0, 2.0, 3.0); return (int)(a.x + a.y + a.z) + (int)(b.x + b.y * 10 + b.z * 100) * 10 + a.p * 10000 + b.p * 100000; }

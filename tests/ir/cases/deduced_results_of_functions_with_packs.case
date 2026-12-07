@@ -1,0 +1,29 @@
+template <class F, class... A> constexpr auto Invoke(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <class... Ts> struct Tup;
+template <class Seq, class... Ts> struct Base {
+    int v;
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a)               &  { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<               Base& >(*this).v); }
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a) const         &  { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<const          Base& >(*this).v); }
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a)       volatile&  { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<      volatile Base& >(*this).v); }
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a) const volatile&  { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<const volatile Base& >(*this).v); }
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a)               && { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<               Base&&>(*this).v); }
+    template <class F, class... A> decltype(auto) After(F&& f, A&&... a) const         && { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<const          Base&&>(*this).v); }
+};
+template <class... Ts> struct Tup : Base<int, Ts...> {};
+inline int add(int a, int b) { return a + b; }
+int q1(const Tup<>& t) { return t.After(add, 3); }
+int q2(Tup<int>& t) { return t.After(add, 4); }
+int q3(Tup<int>& t) { return static_cast<Tup<int>&&>(t).After(add, 5); }
+int run_first() { Tup<> a; a.v = 10; Tup<int> b; b.v = 20; return q1(a) + q2(b) * 100 + q3(b) * 10000; }
+
+struct B4 { int v; template <class F, class... A> int After(F&& f, A&&... a) { return f(static_cast<A&&>(a)..., v); } };
+int q4(B4& t) { return t.After(add, 3); }
+struct B6 { int v; template <class F, class... A> decltype(auto) After(F&& f, A&&... a) { return f(static_cast<A&&>(a)...); } };
+int q6(B6& t) { return t.After(add, 3, 4); }
+template <class F, class... A> decltype(auto) free6(F&& f, A&&... a) { return f(static_cast<A&&>(a)...); }
+int q7() { return free6(add, 3, 4); }
+template <class F, class A> decltype(auto) free8(F&& f, A&& a) { return f(static_cast<A&&>(a), 1); }
+int q8() { return free8(add, 3); }
+template <class F, class... A> auto free9(F&& f, A... a) { return f(a...); }
+int q9() { return free9(add, 3, 4); }
+int run() { B4 b4 = {5}; B6 b6 = {6}; return q4(b4) + q6(b6) * 10 + q7() * 100 + q8() * 1000 + q9() * 10000 + run_first(); }

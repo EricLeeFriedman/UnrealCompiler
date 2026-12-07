@@ -1,0 +1,13 @@
+long long widen(short s, signed char c, unsigned short u, bool b) { long long x = s; x = x * c - u; x += b; return x; }
+int narrow(long long v) { char c = (char)v; unsigned char u = (unsigned char)v; short s = (short)v; return c + u + s; }
+double to_double(int i, unsigned u, long long l, float f) { return i + u + l + f; }
+int from_double(double d, float f) { return (int)d + (int)f + (int)(unsigned)(d * -2) + (int)(long long)(f * 1000); }
+bool truth(int i, double d, int* p) { bool a = i; bool b = d; bool c = p; return a && b && !c; }
+unsigned mixed(int a, unsigned b) { return a + b; }
+bool compare(int a, unsigned b, long long c, unsigned char d) { return a < c && b > d && (unsigned)a > b && c >= d; }
+float fl(float a, double b) { float r = a * b; r += 1; return r / 3; }
+int run() {
+    int total = (int)widen(-300, -5, 65000, true) + narrow(0x1234567890ABCDLL) + (int)(to_double(-3, 4000000000u, 5, 2.5f) / 1000);
+    total += from_double(-7.9, 3.99f) + truth(1, 0.5, nullptr) + (int)mixed(-1, 2u) + compare(-1, 7u, 5, 3);
+    return total + (int)(fl(1.5f, 2.25) * 1000);
+}

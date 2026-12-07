@@ -1,0 +1,9 @@
+template <class T> T&& Move(T& v) { return static_cast<T&&>(v); }
+struct Fn { int v; Fn(int x) : v(x) {} Fn(Fn&& o) : v(o.v) { o.v = 0; } int operator()() const { return v; } };
+template <class F> int call(F&& f) { return f(); }
+int f1(Fn&& Function) { return call([Function = Move(Function)]() { return Function() * 2; }); }
+int f2(int x) { return call([x = x + 1]() { return x; }); }
+template <class Tag> int f3(Fn&& Function) { return call([Function = Move(Function)]() { return Function() * 3; }); }
+int f4(int x);
+int run() { return f1(Fn(5)) + f2(4) * 100 + f3<int>(Fn(7)) * 1000 + f4(8) * 10000; }
+int f4(int x) { auto l = [x = x + 1]() { return x; }; return l(); }

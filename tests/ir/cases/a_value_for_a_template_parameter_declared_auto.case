@@ -1,0 +1,8 @@
+enum E { a, b };
+void target(int) {}
+struct S { static void st(int) {} };
+template <auto N> int f() { return (int)N; }
+template <void (*Fn)(int)> void g() { Fn(1); }
+template <auto Fn> void h(int v) { Fn(v); }
+template <auto A, auto B> int two() { return 1; }
+int run() { g<target>(); g<&S::st>(); h<target>(2); h<&S::st>(3); return f<3>() + f<b>() + f<'c'>() + f<true>() + f<7u>() + f<-2ll>() + two<1, target>(); }

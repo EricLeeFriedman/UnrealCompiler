@@ -1,0 +1,26 @@
+typedef unsigned int uint32;
+template <class T> struct TRemoveRef { typedef T Type; };
+template <class T> struct TRemoveRef<T&> { typedef T Type; };
+template <class T> T&& Forward(typename TRemoveRef<T>::Type& v) { return static_cast<T&&>(v); }
+template <class T, T... I> struct TIntegerSequence {};
+enum EForwardingConstructor { ForwardingConstructor };
+namespace EAppReturnType { enum Type { No, Yes, Cancel }; }
+template <class T, uint32 Index, uint32 Size> struct TTupleBaseElement {
+  template <class ArgType> constexpr explicit TTupleBaseElement(EForwardingConstructor, ArgType&& Arg) : Value(Forward<ArgType>(Arg)) {}
+  constexpr TTupleBaseElement() : Value() {}
+  TTupleBaseElement(TTupleBaseElement&&) = default;
+  TTupleBaseElement(const TTupleBaseElement&) = default;
+  T Value;
+};
+template <class Indices, class... Types> struct TTupleBase;
+template <uint32... Indices, class... Types>
+struct TTupleBase<TIntegerSequence<uint32, Indices...>, Types...> : TTupleBaseElement<Types, Indices, sizeof...(Types)>... {
+  template <class... ArgTypes>
+  constexpr explicit TTupleBase(EForwardingConstructor, ArgTypes&&... Args) : TTupleBaseElement<Types, Indices, sizeof...(Types)>(ForwardingConstructor, Forward<ArgTypes>(Args))... {}
+};
+int run() {
+  EAppReturnType::Type t = EAppReturnType::Cancel;
+  TTupleBase<TIntegerSequence<uint32, 0>, EAppReturnType::Type> b(ForwardingConstructor, t);
+  TTupleBase<TIntegerSequence<uint32, 0, 1>, int, EAppReturnType::Type> c(ForwardingConstructor, 5, t);
+  return (int)b.Value * 10;
+}

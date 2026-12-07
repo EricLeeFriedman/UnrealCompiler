@@ -1,0 +1,13 @@
+struct UClass { int id; };
+struct USub { static UClass* StaticClass() { static UClass c = {7}; return &c; } int v; };
+struct UGameSub : USub { static UClass* StaticClass() { static UClass c = {9}; return &c; } };
+template <class T> struct TSubclassOf { UClass* cls; TSubclassOf() = default; TSubclassOf(UClass* from) : cls(from) {} template <class O> TSubclassOf(const TSubclassOf<O>& o) : cls(o.cls) {} UClass* operator*() const { return cls; } operator UClass*() const { return cls; } };
+struct CollectionBase { USub* GetSubsystemInternal(UClass* c) const { static USub s = {}; s.v = c->id; return &s; } };
+template <class TBase> struct Collection : CollectionBase {
+    template <class TSub> TSub* GetSubsystem(const TSubclassOf<TSub>& c) const { return static_cast<TSub*>(GetSubsystemInternal(c)); }
+};
+struct Instance {
+    Collection<USub> subs;
+    template <class TSub> TSub* GetSubsystem() const { return subs.GetSubsystem<TSub>(TSub::StaticClass()); }
+};
+int run() { Instance i; return i.GetSubsystem<UGameSub>()->v * 10 + i.GetSubsystem<USub>()->v; }

@@ -2708,14 +2708,15 @@ and initializers that are not constants.
 
 ### How it is checked
 
-By running it. `tools/ir/gen_ir_cases.py` takes each case of `tests/ir/ir_cases.txt`, which
+By running it. `tools/ir/gen_ir_cases.py` takes each case in `tests/ir/cases` (`<name>.case`), which
 defines `int run()`: clang compiles the case itself with a `main` that prints what `run()`
 returns, and that is the answer. Then `sema_dump --ir` writes the case's module, clang
 compiles the module in place of the case, once at `-O0` and once at `-O2`, and both programs
 must print the same number. A case whose result depends on undefined behaviour shows up as a
 difference between the two, which is how two of the first cases were found to be wrong
-themselves. The module then goes into `tests/ir/ir_cases.inc`, and the unit test, which needs
-no clang, requires the same text.
+themselves. The module is then written beside the case (`<name>.ll`), and the unit test, which
+needs no clang, requires the same text. A case is a file of its own so that changes adding cases
+at the same time do not conflict; `--only <name>` checks just the new ones.
 
 Running a case does not show that its functions could be called from code clang compiled,
 since both sides of every call are ours. So the tool also compares each function's signature

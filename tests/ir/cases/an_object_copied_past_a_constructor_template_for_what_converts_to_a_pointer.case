@@ -1,0 +1,34 @@
+template <bool B, class T = int> struct enable_if {};
+template <class T> struct enable_if<true, T> { typedef T type; };
+struct Object { int v; };
+struct Derived : Object { int w; };
+template <class T> struct ObjPtr { T* p; operator T*() const { return p; } explicit operator bool() const { return p != nullptr; } };
+struct WeakBase { const Object* o; int how; WeakBase() : o(nullptr), how(0) {} WeakBase(const Object* obj) : o(obj), how(1) {} };
+template <class T> struct Weak {
+    WeakBase base;
+    Weak() = default;
+    Weak(const Weak&) = default;
+    Weak(decltype(nullptr)) : base((Object*)nullptr) {}
+    template <class U, typename enable_if<__is_convertible_to(U, T*), int>::type = 0> Weak(U object) : base((const Object*)object) { base.how = 2; }
+    template <class O, typename enable_if<__is_convertible_to(O*, T*), int>::type = 0> Weak(const Weak<O>& other) : base(other.base) { base.how = 3; }
+    explicit operator bool() const = delete;
+    bool IsValid() const { return base.o != nullptr; }
+};
+struct Holder { Weak<Object> weak; Object* raw; ObjPtr<Derived> obj; Weak<Derived> derived; };
+int f1(Holder& h) { Weak<Object> local = h.weak; return local.base.how * 10 + local.IsValid(); }
+int f2(Holder& h) { Weak<Object> local(h.weak); return local.base.how * 10 + local.IsValid(); }
+int f3(Holder& h) { Weak<Object> local = h.raw; return local.base.how * 10 + local.IsValid(); }
+int f4(Holder& h) { Weak<Object> local = h.obj; return local.base.how * 10 + local.IsValid(); }
+int f5(Holder& h) { Weak<Object> local = h.derived; return local.base.how * 10 + local.IsValid(); }
+int f6(const ObjPtr<Derived>& p) { return ((const Object*)p)->v + (int)(bool)p; }
+int run() {
+    Derived d;
+    d.w = 0;
+    d.v = 4;
+    Holder h = {};
+    h.weak = Weak<Object>(&d);
+    h.raw = &d;
+    h.obj.p = &d;
+    h.derived = Weak<Derived>(&d);
+    return f1(h) + 3 * f2(h) + 5 * f3(h) + 7 * f4(h) + 11 * f5(h) + 1000 * f6(h.obj) + 100000 * (__is_convertible_to(Weak<Object>, Object*) + 2 * __is_convertible_to(ObjPtr<Derived>, Object*));
+}

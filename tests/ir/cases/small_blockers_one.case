@@ -1,0 +1,26 @@
+struct Key { int v; friend bool operator==(const Key& a, const Key& b) { return a.v == b.v; } };
+struct Id { int v; bool operator==(const Id& o) const { return v == o.v; } bool operator==(int x) const { return v == x; } };
+struct Wide { long long v; bool operator==(const Id& i) const { return v == i.v; } };
+bool differ(const Key& a, const Key& b) { return a != b; }
+bool id_differs(const Id& a, const Id& b) { return a != b; }
+bool swapped(int x, const Id& a) { return x == a; }
+bool swapped_differs(int x, const Id& a) { return x != a; }
+bool other_first(const Id& a, const Wide& w) { return a == w; }
+template <class A> struct Bits { static constexpr int PerWord = 32; static const unsigned Full = 0xffffffffu; enum { Shift = 5 }; int n; unsigned words[4];
+    void clear_slack() { const int used = n % PerWord; if (used != 0) { const int last = n / PerWord; const unsigned mask = Full >> (PerWord - used); words[last] = words[last] & mask; } }
+    int word_of(int bit) const { return bit >> Shift; } };
+struct Link { int next; int prev; };
+union Slot { Link link; char data[16]; };
+struct Elem { int a; long long b; ~Elem() { a = -1; } };
+template <class T> struct Sparse { Slot slots[2]; void destroy(int i) { ((T&)slots[i].data).~T(); } T& at(int i) { return (T&)slots[i].data; } int raw(int i) { return reinterpret_cast<Link&>(at(i)).next; } };
+struct Base { int b; }; struct Mid { int m; }; struct Derived : Mid, Base { int d; };
+int down(Base& b) { return ((Derived&)b).d + static_cast<Derived&>(b).m; }
+template <class T> struct V2 { T x; T y; V2(T a, T b) : x(a), y(b) {} template <class F> explicit V2(const V2<F>& o) : V2<T>((T)o.x, (T)o.y) {} };
+int run() {
+    Key k1 = {1}; Key k2 = {2}; Id i1 = {7}; Id i2 = {7}; Wide w = {7};
+    Bits<int> bits; bits.n = 40; bits.words[1] = 0xffffffffu; bits.clear_slack();
+    Sparse<Elem> sp; sp.at(1).a = 9; sp.at(1).b = 3; int before = sp.raw(1); sp.destroy(1);
+    Derived d; d.b = 4; d.m = 5; d.d = 6;
+    V2<float> f(1.5f, 2.5f); V2<double> dd(f); V2<int> ii(dd);
+    return differ(k1, k2) + differ(k1, k1) * 2 + id_differs(i1, i2) * 4 + swapped(7, i1) * 8 + swapped_differs(8, i1) * 16 + other_first(i1, w) * 32 + (int)bits.words[1] + bits.word_of(70) * 1000 + before * 3 + sp.at(1).a + down(d) * 100 + ii.x + ii.y * 10 + (int)(dd.y * 4);
+}

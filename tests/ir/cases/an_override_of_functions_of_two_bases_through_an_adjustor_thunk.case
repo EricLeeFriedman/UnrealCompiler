@@ -1,0 +1,5 @@
+struct UObj { virtual ~UObj() {} int id; virtual int kind() { return 1; } };
+struct IA { virtual UObj* _get() const = 0; virtual int a() { return 10; } };
+struct IB { virtual UObj* _get() const = 0; virtual int b(int x) { return x; } };
+struct T : UObj, IA, IB { UObj* _get() const override { return const_cast<T*>(this); } int b(int x) override { return x * 2 + id; } };
+int run() { T t; t.id = 7; IA* a = &t; IB* b = &t; return (a->_get() == &t) + (b->_get() == &t) * 10 + b->b(3) * 100 + a->a() * 10000; }

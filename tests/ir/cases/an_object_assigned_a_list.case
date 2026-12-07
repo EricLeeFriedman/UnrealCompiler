@@ -1,0 +1,4 @@
+struct Plane { short first; short count; };
+struct Opt { int v; bool set; };
+struct Holder { Plane planes[3]; Opt o; Plane& plane(int i) { return planes[i]; } void clear() { this->o = {}; } };
+int run() { Holder h = {}; h.o = {7, true}; int next = 5; h.plane(1) = { (short)next, (short)(next * 2) }; h.plane(2) = {}; int r = h.planes[1].first + h.planes[1].count * 10 + h.o.v * 100; h.clear(); return r + h.o.v + (h.o.set ? 5000 : 0); }

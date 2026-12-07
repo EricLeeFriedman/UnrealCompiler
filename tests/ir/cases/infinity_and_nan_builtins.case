@@ -1,0 +1,5 @@
+inline double big() { return __builtin_huge_val(); }
+inline float bigf() { return __builtin_huge_valf(); }
+inline double qnan() { return __builtin_nan("0"); }
+inline float qnanf() { return __builtin_nanf(""); }
+int run() { double n = qnan(); float m = qnanf(); return (big() > 1e300) + (bigf() > 1e30f) * 10 + (n != n) * 100 + (m != m) * 1000; }

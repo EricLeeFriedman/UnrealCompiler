@@ -1,0 +1,11 @@
+using size_t = unsigned long long;
+template <class... T> struct tuple {};
+template <size_t I, class T> struct te;
+template <class T, class... R> struct te<0, tuple<T, R...>> { using type = char; };
+template <size_t I, class T, class... R> struct te<I, tuple<T, R...>> { using type = long long; };
+template <size_t I, class T> struct te3;
+template <class T> struct te3<0, tuple<T>> { using type = char; };
+template <size_t I, class T> struct te3<I, tuple<T>> { using type = long long; };
+int run() {
+  return sizeof(te3<0, tuple<int>>::type) * 10 + sizeof(te<0, tuple<int, long>>::type);
+}

@@ -1,0 +1,13 @@
+struct Comp { int v; };
+struct Actor {
+    Comp* comps[3]; Actor* child;
+    template <class T, bool deep, class F> void each(int cls, F f) const {
+        if (deep) { for (Comp* c : comps) { if (c) f(static_cast<T*>(c)); } if (child) child->each<T, deep>(cls, f); }
+        else { for (Comp* c : comps) { if (c) f(static_cast<T*>(c)); } }
+    }
+    template <class T, class F> void each(int cls, bool deep, F f) const { if (deep) each<T, true>(cls, f); else each<T, false>(cls, f); }
+    template <class F> void all(bool deep, F f) const { each<Comp>(0, deep, f); }
+};
+inline int sum_all(const Actor& a, bool deep) { int total = 0; int* at = &total; a.all(deep, [at](Comp* c) { *at += c->v; }); return total; }
+inline int count_all(const Actor& a) { int n = 0; a.all(true, [&n, &a](const Comp* c) { n += c != nullptr && &a != nullptr; }); return n; }
+int run() { Comp c1 = {1}, c2 = {20}, c3 = {300}; Actor leaf = {{&c3, nullptr, &c1}, nullptr}; Actor root = {{&c1, &c2, nullptr}, &leaf}; return sum_all(root, true) + sum_all(root, false) * 1000 + count_all(root) * 100000; }

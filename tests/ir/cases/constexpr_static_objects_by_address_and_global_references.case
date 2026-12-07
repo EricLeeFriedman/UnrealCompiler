@@ -1,0 +1,18 @@
+template <typename T> struct Traits { enum { IsAbstract = false }; };
+struct Info { bool abs; int n; };
+struct Pair { const char* k; const char* v; };
+struct Params { const Info* info; const Pair* meta; int count; };
+struct Obj {};
+struct Statics {
+  static constexpr Info TypeInfo = { Traits<Obj>::IsAbstract, 7 };
+  static constexpr Pair Meta[] = { { "Comment", "x" }, { "IncludePath", "Misc/TextBuffer.h" } };
+  static const Params P;
+};
+const Params Statics::P = { &Statics::TypeInfo, Statics::Meta, 2 };
+const Info* get() { return &Statics::TypeInfo; }
+struct Channel { int on; Channel() : on(5) {} };
+static Channel ChannelObject;
+Channel& TheChannel = ChannelObject;
+int run() {
+  return Statics::P.count + (Statics::P.info == get() ? 10 : 0) + Statics::P.info->n * 100 + (Statics::P.meta[1].k[0] == 'I' ? 1000 : 0) + TheChannel.on * 10000;
+}

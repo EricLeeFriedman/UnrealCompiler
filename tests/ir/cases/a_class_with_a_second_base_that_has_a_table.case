@@ -1,0 +1,5 @@
+struct I { virtual int id() const = 0; virtual ~I() {} };
+struct O { virtual ~O() {} int flags; O() : flags(3) {} virtual int kind() const { return 1; } };
+struct U : O, I { int value; U(int v) : value(v) {} int id() const override { return value + flags; } int kind() const override { return 2; } };
+int ask(const I& i) { return i.id(); }
+int run() { U u(4); O* o = &u; I* i = &u; return ask(u) + o->kind() * 10 + i->id() * 100; }

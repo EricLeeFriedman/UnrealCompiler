@@ -1,0 +1,28 @@
+extern "C" {
+unsigned char _BitScanForward(unsigned long* Index, unsigned long Mask);
+unsigned char _BitScanReverse(unsigned long* Index, unsigned long Mask);
+unsigned char _BitScanForward64(unsigned long* Index, unsigned long long Mask);
+unsigned char _BitScanReverse64(unsigned long* Index, unsigned long long Mask);
+void _ReadWriteBarrier(void);
+void* _alloca(unsigned long long);
+void _mm_sfence(void);
+unsigned long long _umul128(unsigned long long, unsigned long long, unsigned long long*);
+unsigned long long __umulh(unsigned long long, unsigned long long);
+long long _mul128(long long, long long, long long*);
+}
+int scan(unsigned long long m) {
+    unsigned long a = 99, b = 99, c = 99, d = 99;
+    int found = _BitScanForward(&a, (unsigned long)m) + _BitScanReverse(&b, (unsigned long)m) + _BitScanForward64(&c, m) + _BitScanReverse64(&d, m);
+    return found * 1000 + (int)(a + b * 3 + c * 7 + d * 11);
+}
+int run() {
+    _ReadWriteBarrier();
+    _mm_sfence();
+    char* buf = (char*)_alloca(16);
+    for (int i = 0; i < 16; ++i) buf[i] = (char)i;
+    unsigned long long hi = 0;
+    unsigned long long lo = _umul128(0xFFFFFFFFFFFFFFFFull, 3, &hi);
+    long long shi = 0;
+    long long slo = _mul128(-5, 0x7000000000000000ll, &shi);
+    return scan(0) + scan(0x50) + scan(0x8000000000000100ull) + buf[15] + (int)hi + (int)(lo & 7) + (int)__umulh(1ull << 63, 4) + (int)shi + (int)(slo >> 60);
+}

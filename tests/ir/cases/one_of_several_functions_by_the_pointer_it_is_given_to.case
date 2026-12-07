@@ -1,0 +1,11 @@
+struct First { enum { V = 0 }; }; struct Second { enum { V = 1 }; }; struct Last { enum { V = 2 }; };
+typedef void* Fn;
+struct S {
+    typedef Fn (*MemberFn)(First, int*);
+    static Fn prev(First, int* out) { *out += 1; return nullptr; }
+    static Fn prev(Second, int* out) { *out += 10; Fn (*before)(First, int*); before = prev; return (Fn)before; }
+    static Fn prev(Last, int* out) { *out += 100; Fn (*before)(Second, int*) = prev; return (Fn)before; }
+    static int all() { int n = 0; Fn (*last)(Last, int*); last = prev; Fn p = (Fn)last; do { p = reinterpret_cast<MemberFn>(p)(First(), &n); } while (p); return n; }
+};
+inline int twice(int a) { return a * 2; } inline double twice(double a) { return a * 2; }
+int run() { int (*f)(int) = twice; double (*g)(double) = &twice; return S::all() + f(4) * 1000 + (int)g(1.5) * 10000; }

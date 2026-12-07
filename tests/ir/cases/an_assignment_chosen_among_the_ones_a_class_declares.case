@@ -1,0 +1,12 @@
+struct Obj { int id; }; struct Tex : Obj { int w; };
+struct Ptr {
+    Obj* p = nullptr; int how = 0;
+    Ptr() = default;
+    Ptr(Ptr&&) = default; Ptr(const Ptr&) = default;
+    Ptr& operator=(Ptr&&) = default; Ptr& operator=(const Ptr&) = default;
+    Ptr& operator=(Obj* o) { p = o; how = 1; return *this; }
+    Ptr& operator=(void* o) { p = (Obj*)o; how = 2; return *this; }
+    Ptr& operator=(decltype(nullptr)) { p = nullptr; how = 3; return *this; }
+};
+template <class T> struct TPtr { Ptr raw; template <class U> TPtr& operator=(U&& o) { raw = const_cast<T*>(static_cast<T*>(o)); return *this; } };
+int run() { Tex t; t.id = 7; t.w = 9; TPtr<Tex> a; a = &t; int first = a.raw.how * 10 + a.raw.p->id; Ptr b; b = nullptr; int second = b.how; long long raw = 0; b = (void*)&raw; Ptr c; c = b; return first + second * 100 + b.how * 1000 + c.how * 10000; }

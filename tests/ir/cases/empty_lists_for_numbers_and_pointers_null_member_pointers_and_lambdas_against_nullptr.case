@@ -1,0 +1,20 @@
+struct V { V(int* a, int n) : p(a), c(n) {} int* p; int c; };
+struct S { int x; };
+int f(S* s) { return s ? 1 : 2; }
+int f(V v) { return v.c; }
+int g(int i, S* s, int S::* m) { return i + (s ? 1 : 0) + (m ? 1 : 0); }
+int r(const int& a, const double& b) { return a + (int)b; }
+int t4(int (*)()) { return 1; }
+int t4(V) { return 2; }
+int h() { return f({}) + g({}, {}, {}) + g({3}, {}, {}) + r({}, {2}); }
+struct S2 { int x; };
+int g2(int i, S2* s, int S2::* m) { return i + (s ? 1 : 0) + (m ? 1 : 0); }
+int h3() { int S2::* q = {}; return g2(0, nullptr, nullptr) + (q ? 1 : 0); }
+struct H { int S2::* m; int k; H() : m(), k() {} };
+int h2() { H a; int S2::* q{}; int S2::* n = q; return (a.m ? 1 : 0) + (n ? 2 : 0) + (q == nullptr ? 4 : 0); }
+struct A6 { A6(decltype(nullptr)) {} };
+struct B6 { template <class G> B6(G g) { g(); } };
+int pick6(A6) { return 1; }
+int pick6(B6) { return 2; }
+int call6() { return pick6([] {}); }
+int run() { return h() * 1000 + h3() * 100 + h2() * 10 + call6(); }

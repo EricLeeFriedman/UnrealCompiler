@@ -1,0 +1,11 @@
+template <class T> struct elem { using type = T; };
+template <class C> struct View {
+    const C* p; int n;
+    constexpr View() = default;
+    View(const C* q, int m) : p(q), n(m) {}
+    template <class O> View(const O* q) : p(0), n(-1) {}
+    template <class R> requires (sizeof(R) > 1000) View(const R& r) : p(0), n(-1) {}
+};
+template <class R> View(R&& r) -> View<typename elem<R>::type>;
+int a(const wchar_t* s) { return View(s, 2).n; }
+int run() { return a(L"ab"); }

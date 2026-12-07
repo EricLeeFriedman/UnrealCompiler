@@ -1,0 +1,10 @@
+struct S { int v; };
+template <class F> struct Ref { F* f; };
+template <class F, class G> struct Two { F* f; G* g; };
+static S make(double a, double b) { S s = {(int)(a + b)}; return s; }
+static void none() {}
+int take(Ref<S (double, double)> r) { return r.f(1.5, 2.5).v; }
+int take2(Two<void (), int (const S&, S*)> t, Ref<void ()> again) { t.f(); return t.g == nullptr ? 7 : 8; }
+template <class F> int inst(Ref<F> r) { return r.f == nullptr ? 1 : 2; }
+int run() { Ref<S (double, double)> r = {make}; Two<void (), int (const S&, S*)> t = {none, nullptr}; Ref<void ()> n = {none};
+    return take(r) + take2(t, n) * 10 + inst(n) * 100 + inst(r) * 1000; }

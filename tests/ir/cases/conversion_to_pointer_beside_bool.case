@@ -1,0 +1,12 @@
+struct B { int v; };
+struct A { B* p; operator bool() const { return p != nullptr; } operator B*() const { return p; } };
+template <int N> struct TA : A {}; struct H { TA<3> a; };
+int take(B* b, int x) { return b->v + x; }
+int run() {
+  B b{40};
+  H h; h.a.p = &b;
+  H* hp = &h;
+  int r = take(hp->a, 2);
+  if (h.a) r += 100;
+  return r;
+}

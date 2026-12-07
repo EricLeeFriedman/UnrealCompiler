@@ -25,6 +25,17 @@ add_executable(uc_sema_tests
     test_sema.cpp
 )
 target_include_directories(uc_sema_tests PRIVATE ../base)
+# The IR cases are a file each (tests/ir/cases/<name>.case and <name>.ll); the test reads them by
+# the names listed here, gathered again whenever a case is added or removed.
+file(GLOB uc_ir_case_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../ir/cases/*.case")
+set(uc_ir_case_names "")
+foreach(file IN LISTS uc_ir_case_files)
+    get_filename_component(name "${file}" NAME_WE)
+    string(APPEND uc_ir_case_names "    \"${name}\",\n")
+endforeach()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ir_case_names.inc" CONTENT "${uc_ir_case_names}")
+target_include_directories(uc_sema_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_definitions(uc_sema_tests PRIVATE UC_IR_CASES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../ir/cases")
 target_link_libraries(uc_sema_tests PRIVATE uc_sema uc_ir uc_heap_guard Threads::Threads)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(uc_sema_tests PRIVATE -Wno-clobbered)

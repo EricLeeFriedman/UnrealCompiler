@@ -1,0 +1,33 @@
+struct Actor { int id; };
+struct State {
+    int seen;
+    void on_spawned(Actor* a) { seen += a->id; }
+    int count(int k) const { return seen * k; }
+    virtual int virt(int k) { return seen + k; }
+};
+typedef void (State::*Spawned)(Actor*);
+int r1(State* s, Actor* a) { Spawned m = &State::on_spawned; (s->*m)(a); return s->seen; }
+int r2(State& s) { int (State::*m)(int) const = &State::count; return (s.*m)(3); }
+int r3(State* s, int (State::*m)(int)) { return (s->*m)(4); }
+int r4(State* s) { return r3(s, &State::virt); }
+bool r5(Spawned m) { return m != nullptr; }
+bool r6(Spawned m) { return m ? true : false; }
+Spawned r7() { return nullptr; }
+int r8() { return sizeof(Spawned); }
+struct Loud : State { int extra; int virt(int k) override { return seen + k + 1000; } virtual int second(int k) { return k * 2 + extra; } };
+template <class C> struct Del {
+    C* object; void (C::*method)(Actor*);
+    template <class U> static Del make(U* o, void (U::*m)(Actor*)) { Del d; d.object = o; d.method = m; return d; }
+    void fire(Actor* a) const { if (method != nullptr) (object->*method)(a); }
+};
+template <class C, class R, class... A> R call(C* c, R (C::*m)(A...) const, A... a) { return (c->*m)(a...); }
+int run() {
+    State s; s.seen = 1; Actor a = {5}; Loud l; l.seen = 2; l.extra = 7;
+    int total = r1(&s, &a) + r2(s) * 10 + r4(&s) * 100 + r4(&l) * 1000;
+    Del<State> d = Del<State>::make(&s, &State::on_spawned); d.fire(&a); d.fire(&a);
+    Del<State> none = {&s, nullptr}; none.fire(&a);
+    int (Loud::*sec)(int) = &Loud::second;
+    int (State::*base)(int) = &State::virt;
+    total += (l.*sec)(3) + (l.*base)(1) + call(&s, &State::count, 2);
+    return total + s.seen + (r5(&State::on_spawned) ? 1 : 0) + (r6(r7()) ? 50000 : 0) + r8();
+}

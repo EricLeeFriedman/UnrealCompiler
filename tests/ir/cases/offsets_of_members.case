@@ -1,0 +1,5 @@
+struct Base { int a; double b; };
+struct Rec : Base { char c; short d; long long e; int f[3]; };
+template <class T> struct Pair { char first; T second; };
+template <class T> unsigned long long second_at() { return __builtin_offsetof(Pair<T>, second); }
+int run() { return (int)(__builtin_offsetof(Rec, d) + __builtin_offsetof(Rec, e) * 100 + __builtin_offsetof(Rec, b) * 10000 + __builtin_offsetof(Rec, f) * 1000000 + second_at<double>() * 3 + second_at<short>() + __builtin_offsetof(Base, a)); }

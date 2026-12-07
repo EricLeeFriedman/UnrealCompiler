@@ -1,0 +1,8 @@
+struct A { virtual int f() = 0; virtual int g() { return 1; } virtual ~A() {} };
+struct B : A { int g() override { return 2; } };
+struct C : B { int f() override { return 3; } };
+struct D2 { virtual int h() = 0; };
+struct E : C, D2 { int h() override { return 4; } };
+struct F : C, D2 {};
+template <bool X> struct V { static constexpr int v = X ? 1 : 0; };
+int run() { return V<__is_abstract(A)>::v + V<__is_abstract(B)>::v * 10 + V<__is_abstract(C)>::v * 100 + V<__is_abstract(E)>::v * 1000 + V<__is_abstract(F)>::v * 10000; }

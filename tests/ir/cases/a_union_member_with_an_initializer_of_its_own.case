@@ -1,0 +1,3 @@
+union LN { const char* a; const wchar_t* w; mutable unsigned long long packed = 0; };
+struct Lazy { LN either; int n; template <int N> Lazy(const char (&lit)[N]) : either{.a = lit}, n(N) {} Lazy() : n(0) {} };
+int run() { Lazy x("abcd"); Lazy y; return x.n + (x.either.a[2] == 'c') * 10 + (y.either.packed == 0) * 100; }

@@ -1,0 +1,11 @@
+struct Ar { int total; };
+inline Ar& operator<<(Ar& a, int& v) { a.total += v; return a; }
+template <class I> struct Data {
+    struct Vert { I first; int plane;
+        friend Ar& operator<<(Ar& a, Vert& v) { a.total += 100; return a << v.plane; } };
+    struct Edge { I a, b; };
+    friend Ar& operator<<(Ar& a, Edge& e) { a.total += 1000; return a; }
+    Vert v; Edge e;
+};
+template <class T> Ar& all(Ar& a, T& t) { return a << t; }
+int run() { Ar a = {0}; Data<short> d; d.v.plane = 7; a << d.v; a << d.e; all(a, d.v); return a.total; }

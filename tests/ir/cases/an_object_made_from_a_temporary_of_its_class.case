@@ -1,0 +1,22 @@
+template <class T> struct Uniq { T* p; T* Get() const { return p; } };
+template <class T> class Ser {
+public:
+    Ser() : Ptr(nullptr) {}
+    template <class R> explicit Ser(const Uniq<R>& u) : Ptr(u.Get()) {}
+    explicit Ser(Uniq<T>&& u) = delete;
+    const T* Get() const { return Ptr; }
+    operator bool() const { return Ptr != nullptr; }
+    template <class R> operator Ser<R>() const { const R* r = Ptr; Ser<R> ret; ret.Set(r); return ret; }
+    void Set(const T* p) { Ptr = p; }
+private:
+    const T* Ptr;
+};
+struct Base { int b; }; struct Derived : Base { int d; };
+template <class T> struct Handle {
+    Ser<T> parts; int index;
+    Handle() : parts(Ser<T>()), index(0) {}
+    template <class P> Handle(Ser<P> in, int i) : parts(in), index(i) {}
+};
+struct Two { int a, b; Two(int x, int y) : a(x), b(y) {} };
+struct Holds { Two t; Holds(int k) : t(Two(k, k + 1)) {} };
+int run() { Two w(Two(7, 8)); Holds hd(1); if (w.a + w.b + hd.t.a + hd.t.b != 18) return -5; Handle<Base> h; Derived d; d.b = 4; d.d = 5; Ser<Derived> sd; sd.Set(&d); Handle<Base> g(sd, 3); return (h.parts ? 100 : 7) + g.parts.Get()->b * 10 + g.index * 1000; }

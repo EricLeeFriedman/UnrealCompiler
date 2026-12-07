@@ -1,0 +1,35 @@
+inline void* operator new(unsigned long long, void* where) noexcept { return where; }
+int ended = 0;
+struct Tracked { int id; Tracked(int i) : id(i) {} ~Tracked() { ended += id; } };
+struct Holder { Tracked a; Tracked b; Holder(int x) : a(x), b(x * 10) {} };
+template <typename ElementType> void DestructItem(ElementType* Element) {
+    typedef ElementType DestructItemsElementTypeTypedef;
+    Element->DestructItemsElementTypeTypedef::~DestructItemsElementTypeTypedef();
+}
+template <typename ElementType> void DestructItems(ElementType* Element, int Count) {
+    while (Count) {
+        typedef ElementType DestructItemsElementTypeTypedef;
+        Element->DestructItemsElementTypeTypedef::~DestructItemsElementTypeTypedef();
+        ++Element;
+        --Count;
+    }
+}
+int run() {
+    alignas(8) char buffer[64];
+    Tracked* t = new (buffer) Tracked(1);
+    t->~Tracked();
+    Tracked* pair = (Tracked*)buffer;
+    new (pair) Tracked(20);
+    new (pair + 1) Tracked(300);
+    DestructItems(pair, 2);
+    Holder* h = new (buffer) Holder(4000);
+    DestructItem(h);
+    Tracked& ref = *new (buffer) Tracked(500000);
+    ref.~Tracked();
+    int numbers[3] = {1, 2, 3};
+    DestructItems(numbers, 3);
+    int* p = numbers;
+    typedef int Int;
+    p->~Int();
+    return ended + numbers[2];
+}

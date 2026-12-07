@@ -1,0 +1,10 @@
+enum EInPlace { InPlace };
+template <class T, int N> struct Arr {
+    T e[N];
+    Arr() = default;
+    template <class... A> explicit Arr(EInPlace, A&&... a) { for (int i = 0; i < N; ++i) e[i] = T(a...); }
+};
+template <class T> class PArr : public Arr<T, 2> { using Base = Arr<T, 2>; public: using Base::Base; };
+struct Scope { Scope* const Parent; int* p = nullptr; PArr<int*> first{InPlace, nullptr}; PArr<int> second{InPlace, 7}; };
+int a() { Scope s{nullptr}; return s.second.e[1] + (s.first.e[0] == nullptr ? 1 : 0); }
+int run() { return a(); }

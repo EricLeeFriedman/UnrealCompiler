@@ -1,0 +1,10 @@
+struct Base { int kind; };
+struct PA { int kind; int x; };
+struct PB { int kind; double y; };
+struct Statics { static const PA NewProp_A; static const PB NewProp_B; static const Base* const PropPointers[]; };
+const PA Statics::NewProp_A = { 1, 5 };
+const PB Statics::NewProp_B = { 2, 7.5 };
+const Base* const Statics::PropPointers[] = { (const Base*)&Statics::NewProp_A, (const Base*)&Statics::NewProp_B };
+int g1 = 3, g2 = 4;
+int* table[] = { &g1, &g2, nullptr };
+int run() { return Statics::PropPointers[0]->kind + Statics::PropPointers[1]->kind * 10 + *table[1] * 100 + (table[2] == nullptr) * 1000; }

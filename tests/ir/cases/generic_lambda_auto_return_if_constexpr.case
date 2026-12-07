@@ -1,0 +1,20 @@
+template <class A, class B> struct same { static constexpr bool v = false; };
+template <class A> struct same<A, A> { static constexpr bool v = true; };
+struct Tag {};
+struct P { int x; };
+int a() {
+    auto l = [&](Tag&& t, auto&&... v) -> auto {
+        if constexpr (same<int, char>::v) { return 1.5; }
+        else if constexpr (sizeof...(v) == 0) { return P{7}; }
+        else { return 3; }
+    };
+    return l(Tag()).x;
+}
+int b() {
+    auto l = [&](Tag&& t, auto&&... v) -> auto {
+        if constexpr (sizeof...(v) == 0) { return 1.5; }
+        else { return P{8}; }
+    };
+    return l(Tag(), 1).x;
+}
+int run() { return a() * 10 + b(); }

@@ -1,0 +1,11 @@
+template <class T> struct Caller { static void destruct(void* p) { *(int*)p += (int)sizeof(T); } };
+template <class... Ts> struct Lookup {
+    static void destruct(unsigned long long index, void* value) {
+        static constexpr void (*table[])(void*) = { &Caller<Ts>::destruct... };
+        table[index](value);
+    }
+};
+static int twice(int a) { return a * 2; }
+static int thrice(int a) { return a * 3; }
+int pick(int which, int a) { static int (*const fns[2])(int) = {twice, thrice}; static const int weights[] = {a, a + 1, 7}; return fns[which](a) + weights[2] + weights[1]; }
+int run() { int n = 0; Lookup<char, double, short>::destruct(1, &n); Lookup<char, double, short>::destruct(2, &n); return n + pick(0, 5) * 100 + pick(1, 9) * 10000; }

@@ -1,0 +1,11 @@
+inline void* operator new(unsigned long long, unsigned char* at) { return at; }
+inline int& ended() { static int n = 0; return n; }
+struct Inst { virtual ~Inst() { ended() += 1; } virtual int run(int a) = 0; };
+struct Raw final : Inst { int k; Raw(int x) : k(x) {} ~Raw() override { ended() += k; } int run(int a) override { return a + k; } };
+struct Holder {
+    alignas(16) unsigned char bytes[32]; bool bound = false;
+    Inst* get() { return bound ? (Inst*)bytes : nullptr; }
+    void bind(int k) { new (bytes) Raw(k); bound = true; }
+    void unbind() { if (Inst* p = get()) { p->~Inst(); bound = false; } }
+};
+int run() { Holder h; h.bind(10); int r = h.get()->run(5); h.unbind(); h.unbind(); Raw local(100); local.Inst::~Inst(); return r + ended() * 1000; }

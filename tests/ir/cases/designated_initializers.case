@@ -1,0 +1,7 @@
+struct Handle { int id; };
+struct Params { Handle root; Handle parent; int flags = 7; bool on = true; };
+struct Context { int object; int remote = 2; int owner; int side; };
+int f1(Handle h) { const Params p{.root = h}; return p.root.id + p.parent.id * 10 + p.flags * 100 + p.on * 1000; }
+int f2(Handle a, Handle b) { Params p = {.root = a, .parent = b, .on = false}; return p.root.id + p.parent.id * 10 + p.flags * 100 + p.on * 1000; }
+int f3() { Context c{.object = 1, .owner = 3, .side = 4}; return c.object + c.remote * 10 + c.owner * 100 + c.side * 1000; }
+int run() { return f1(Handle{5}) + f2(Handle{1}, Handle{2}) * 3 + f3() * 7; }

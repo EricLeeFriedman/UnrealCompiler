@@ -1,0 +1,19 @@
+struct View {
+    const char* p; int n;
+    View() : p(nullptr), n(0) {}
+    View(const char* s) : p(s), n(s ? 1 : 2) {}
+    template <class C> View(const C* s, int k = 0) : p(nullptr), n(k + 5) {}
+    template <class R> View(const R& r, typename R::Tag* = nullptr) : p(nullptr), n(9) {}
+};
+template <class T> int take(View v, int x = 3) { return v.n * 10 + x; }
+int null_view() { return take<int>(nullptr) + take<long>("a", 4); }
+template <class T> struct Ptr { T* p; operator T*() const& { return p; } operator T*() && { return nullptr; } operator bool() const = delete; };
+const void* to_void(const void* q) { return q; }
+int through_ptr() { int x = 4; Ptr<int> a = {&x}; return to_void(a) == &x ? 1 : 0; }
+template <class T> struct Pimpl { T* p; explicit operator bool() const { return p != nullptr; } };
+template <class T> struct Deep : private Pimpl<T> { using Super = Pimpl<T>; using Super::operator bool; Deep(T* q) { this->p = q; } };
+int deep_bool() { int y = 1; Deep<int> d(&y); Deep<int> e(nullptr); return (!d ? 10 : 20) + (e ? 1 : 2); }
+struct Obj { int x; };
+template <class T> struct IsCons { static constexpr bool value = __is_constructible(Obj*, const T&); };
+int cons_check() { return IsCons<Ptr<Obj>>::value ? 3 : 4; }
+int run() { return null_view() + through_ptr() * 100 + deep_bool() + cons_check() * 1000; }

@@ -1,0 +1,35 @@
+struct State {
+    bool IsLoading() const { return loading; }
+    bool IsLoading(int x) const { return loading && x; }
+    virtual void CountBytes(unsigned long long a, unsigned long long b) { plain += (int)(a + b); }
+    bool loading;
+    int plain;
+    static int shared(int x) { return x * 3; }
+};
+class Archive : private State {
+public:
+    Archive() { loading = true; plain = 7; }
+    using State::IsLoading;
+    using State::CountBytes;
+    using State::plain;
+    using State::shared;
+    int own() { CountBytes(1, 1); return IsLoading() ? plain : shared(plain); }
+};
+int f(Archive& ar) { ar.CountBytes(1, 2); return ar.IsLoading() ? ar.plain + ar.own() + ar.shared(2) + ar.IsLoading(1) : ar.plain; }
+template <class E> struct Arr { E* p; int n; void Empty(int k = 0) { n = k; } int Num() const { return n; } };
+template <unsigned long long Size, class A> struct SparseBase {
+protected:
+    Arr<A> Data;
+    Arr<int> Flags;
+    int First;
+};
+template <class T, class A> struct Sparse : public SparseBase<sizeof(T), A> {
+    using SuperType = SparseBase<sizeof(T), A>;
+    using SuperType::Data;
+    using SuperType::Flags;
+    using SuperType::First;
+    void Empty(int k = 0) { Data.Empty(k); First = -1; Flags.Empty(k + 1); }
+    int Num() const { return Data.Num() * 100 - Flags.Num() + First; }
+};
+int sparse() { Sparse<int, char> s; s.Empty(4); return s.Num(); }
+int run() { Archive a; return f(a) + sparse() * 1000; }

@@ -1,0 +1,8 @@
+template <class... T> struct tup { int n; tup(T... a) : n((int)sizeof...(T) + (0 + ... + a)) {} };
+int c() { auto l = [&](auto... v) { return tup<decltype(v)...>(v...); }; return l(1, 2).n; }
+int d() { auto l = [&](auto... v) { return tup<decltype(v)...>(); }; return l().n; }
+template <class... V> int f(V... v) { return tup<V...>(v...).n; }
+int g() { return f(); }
+int h() { auto l = [&](auto... v) { return (int)sizeof...(v); }; return l(); }
+int i() { auto l = [&](auto... v) { return tup<int>(5); }; return l().n; }
+int run() { return c() + d() + g() + h() + i(); }

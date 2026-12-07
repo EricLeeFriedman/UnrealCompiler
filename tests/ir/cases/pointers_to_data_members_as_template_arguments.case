@@ -1,0 +1,21 @@
+struct Node { int v; Node* next; };
+template <typename T, T* T::*Next> struct ListIt {
+  ListIt() = default;
+  ListIt(T* s) : cur(s) {}
+  ListIt& operator++() { cur = cur->*Next; return *this; }
+  T* operator*() const { return cur; }
+  bool operator==(const ListIt& o) const { return cur == o.cur; }
+  ListIt begin() { return *this; }
+  ListIt end() { return ListIt{}; }
+  T* cur = nullptr;
+};
+int run_list() {
+  Node c{3, nullptr}, b{2, &c}, a{1, &b};
+  int sum = 0;
+  for (Node* n : ListIt<Node, &Node::next>(&a)) sum = sum * 10 + n->v;
+  return sum;
+}
+template <typename T> struct Ptr { T* p; };
+struct PNode { int v; Ptr<PNode> next; };
+template <typename E, Ptr<E> E::*Next> struct Walk { static int sum(E* e) { int t = 0; for (; e; e = (e->*Next).p) t += e->v; return t; } };
+int run() { PNode c{30, {nullptr}}, b{20, {&c}}, a{10, {&b}}; return run_list() + Walk<PNode, &PNode::next>::sum(&a) * 1000; }

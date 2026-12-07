@@ -1,0 +1,5 @@
+double poly(double x) { return 3.0 * x * x - 2.5 * x + 1e2 - 0x1p-2; }
+float mixf(float a, int b) { float r = a / b; r -= 0.125f; return -r; }
+bool order(double a, double b) { return a < b || a >= b * 2 || a == b || a != a; }
+double steps(int n) { double x = 0; for (int i = 0; i < n; ++i) { x += 0.5; x *= 1.25; } x++; --x; return x; }
+int run() { return (int)(poly(2.5) * 100) + (int)(mixf(7.0f, 2) * 1000) + order(1.5, 2.5) + order(4.0, 3.0) + (int)(steps(6) * 1000); }

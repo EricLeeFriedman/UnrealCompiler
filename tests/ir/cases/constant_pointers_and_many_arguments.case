@@ -1,0 +1,9 @@
+struct Info { static constexpr const char* const File = __builtin_FILE(); static constexpr int Line = __builtin_LINE(); static constexpr const wchar_t* Name = L"GEN_SRGB"; };
+struct Dim { static constexpr const char* Define = "ABCD"; };
+namespace K { constexpr const char* Word = "hello"; }
+template <class D> int len() { int n = 0; for (const char* p = D::Define; *p; ++p) ++n; return n; }
+int run1() { const char* f = Info::File; int n = 0; while (f[n]) ++n; return (n > 0 ? 1 : 0) + Info::Name[2] + len<Dim>() * 1000 + K::Word[1] * 10000; }
+struct Wide { int sum; Wide(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int k, int l, int m, int n, int o, int p, int q, int r, int s, int t)
+    : sum(a + b * 2 + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q + r + s + t * 3) {} };
+inline int wide(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int k, int l, int m, int n, int o, int p, int q, int r) { return a - b + c - d + e - f + g - h + i - j + k - l + m - n + o - p + q - r * 5; }
+int run() { static Wide w(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20); return run1() + w.sum * 7 + wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18); }

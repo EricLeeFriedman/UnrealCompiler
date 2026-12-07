@@ -1,0 +1,10 @@
+template <class T> struct Traits { using Type = const T&; };
+template <> struct Traits<int> { using Type = int; };
+template <class T> using Traits_T = typename Traits<T>::Type;
+template <class R, class... P> struct Wrap { template <class D> static R call(const D& d, P... p) { return d.sum + (R)sizeof...(P) + first(p...); } static int first() { return 0; } template <class A, class... B> static int first(A a, B...) { return (int)a; } };
+template <class R, class... P> struct Dyn {
+    int sum;
+    R exec(Traits_T<P>... params) const { return Wrap<R, Traits_T<P>...>::call(*this, params...); }
+    R exec2(Traits_T<P>... params) const { return Wrap<R, P...>::call(*this, params...); }
+};
+int run() { Dyn<int, int, char> d = {100}; Dyn<int> e = {7}; return d.exec(5, 'a') + d.exec2(6, 'b') * 10 + e.exec() * 10000; }

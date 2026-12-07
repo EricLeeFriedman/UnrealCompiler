@@ -1,0 +1,10 @@
+template <class T> struct Del { int tag; Del() : tag(7) {} Del(int t) : tag(t) {} };
+template <class T, class D = Del<T>> struct Uniq : private D {
+    T* p;
+    Uniq() : D(), p(nullptr) {}
+    Uniq(T* q, int t) : D(t), p(q) {}
+    int get() const { return this->tag; }
+};
+namespace N { template <class T> struct Base { T v; Base(T a) : v(a) {} }; template <class T> using Base_T = Base<T>; }
+template <class T> struct Atom : N::Base_T<T> { Atom(T a) : N::Base_T<T>(a) {} };
+int run() { int x = 3; Uniq<int> a; Uniq<int> b(&x, 20); Atom<int> c(500); Atom<int*> d(&x); return a.get() + b.get() + *b.p + c.v + *d.v * 1000 + (a.p == nullptr ? 10000 : 0); }

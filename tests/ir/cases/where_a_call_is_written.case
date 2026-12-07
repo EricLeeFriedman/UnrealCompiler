@@ -1,0 +1,8 @@
+struct Rec { const char* file; int line; constexpr Rec(const char* f, int l) : file(f), line(l) {} };
+#define HERE() Rec(__builtin_FILE(), __builtin_LINE())
+#define CHECKED(x) ((x) || [&]() { static constexpr Rec r(__builtin_FILE(), __builtin_LINE()); return r.line == __LINE__ && r.file[0] != 0; }())
+int line_here() { return (int)__builtin_LINE() - __LINE__; }
+int in_macro() { Rec r = HERE(); return r.line - __LINE__; }
+int file_len() { const char* f = __builtin_FILE(); const char* g = __FILE__; int n = 0; while (f[n] != 0 && f[n] == g[n]) ++n; return f[n] == g[n] ? n > 0 : -1; }
+bool lam(int k) { return CHECKED(k != 0); }
+int run() { return line_here() + in_macro() * 10 + file_len() * 100 + lam(0) * 1000 + lam(1) * 10000; }

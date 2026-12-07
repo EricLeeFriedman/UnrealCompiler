@@ -1,0 +1,7 @@
+template <class... T> struct tup { int n; tup(T... a) : n((int)sizeof...(T) + (0 + ... + a)) {} };
+template <class T> struct traits { using ref = T; static int fwd(int x) { return x; } };
+int a() { auto l = [&](auto&&... v) { return tup<typename traits<decltype(v)>::ref...>(traits<decltype(v)>::fwd(v)...); }; return l().n; }
+int b() { auto l = [&](auto&&... v) { return tup<typename traits<decltype(v)>::ref...>(traits<decltype(v)>::fwd(v)...); }; return l(4, 5).n; }
+int c() { auto l = [&](auto&&... v) { return tup<int>(traits<decltype(v)>::fwd(v)...); }; return l(7).n; }
+template <class... V> int d(V... v) { return tup<V...>(traits<V>::fwd(v)...).n; }
+int run() { return a() * 1000 + b() * 100 + c() * 10 + d(); }

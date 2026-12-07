@@ -1,0 +1,12 @@
+int ended = 0;
+struct Pair { int k; int v; };
+struct Init { int key; int value; Init(const Pair& p) : key(p.k), value(p.v) {} ~Init() { ++ended; } };
+struct Text { const char* s; int n; Text(const char* t) : s(t), n(0) { while (t[n] != 0) ++n; } };
+struct Small { int x; operator Pair() const { Pair p = {x, x * 2}; return p; } };
+struct Num { long long v; Num(int i) : v(i * 3) {} };
+int key_of(const Init& i) { return i.key * 10 + i.value; }
+int length(const Text& t) { return t.n; }
+int sum(const Pair& p) { return p.k + p.v; }
+long long triple(const Num& n) { return n.v; }
+struct Funcs { static int get(const Init& e) { return e.key; } };
+int run() { Pair p = {3, 4}; Small s = {5}; return key_of(p) + length("hello") * 100 + sum(s) * 1000 + (int)triple(7) + Funcs::get(p) * 7 + ended * 100000; }

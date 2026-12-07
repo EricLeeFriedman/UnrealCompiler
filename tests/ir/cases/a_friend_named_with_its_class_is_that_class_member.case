@@ -1,0 +1,6 @@
+struct N;
+struct M { int v; M(const N& n); };
+struct N { int a; int b; friend M::M(const N& n); N(int x) : a(x), b(x + 1) {} };
+inline M::M(const N& n) : v(n.a + n.b) {}
+struct H { N n; N get() const { return n; } };
+int run() { H h{N(3)}; N c = h.get(); M m(c); return m.v + c.b; }

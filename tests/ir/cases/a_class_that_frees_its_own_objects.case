@@ -1,0 +1,6 @@
+void operator delete(void* p) noexcept;
+inline int& freed() { static int n = 0; return n; }
+struct Obj { int v; virtual ~Obj() { freed() += 1; } void operator delete(void* p) { freed() += 100; ::operator delete(p); } };
+struct Derived : Obj { int w; ~Derived() override { freed() += 10; } };
+struct Sized { long long a, b; virtual ~Sized() {} void operator delete(void* p, unsigned long long size) { freed() += (int)size * 1000; ::operator delete(p); } };
+int run() { Obj* o = new Derived; delete o; Sized* s = new Sized; delete s; return freed(); }

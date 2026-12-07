@@ -1,0 +1,10 @@
+struct Text { const char* s; int n; };
+struct View { const char* data; int size;
+    View() : data(nullptr), size(0) {}
+    View(const char* d, int n) : data(d), size(n) {}
+    template <class R> View& operator=(const R& range) { data = range.s; size = range.n + 100; return *this; }
+    View& operator=(const char* text) { data = text; size = 1000; return *this; }
+    View chop(int n) const { return View(data + n, size - n); }
+    void chop_inline(int n) { *this = chop(n); } };
+int run() { View a("hello", 5); View b; b = a; View c; Text t = {"xy", 2}; c = t; a.chop_inline(2); View d; d = a.chop(1); View e; e = "zz";
+    return b.size + c.size * 10 + a.size * 10000 + a.data[0] + d.size * 100000 + e.size * 1000; }

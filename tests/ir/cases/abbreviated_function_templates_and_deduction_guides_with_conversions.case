@@ -1,0 +1,15 @@
+int twice(auto&& x) { return x * 2; }
+struct S { static int f(auto a) { return a + 1; } };
+template <class T> struct Tr { using R = T&; static R fwd(auto&& a) { return static_cast<R>(a); } };
+int sum(auto... xs) { return (0 + ... + xs); }
+template <class T> int mixed(T a, auto b) { return a * 10 + b; }
+struct allocator_arg_t { explicit allocator_arg_t() = default; };
+template <class... Ts> struct tup;
+template <> struct tup<> { tup() {} };
+template <class T, class... Ts> struct tup<T, Ts...> { T a; tup<Ts...> r; tup(T x, Ts... xs) : a(x), r(xs...) {} };
+template <class... Ts> tup(Ts...) -> tup<Ts...>;
+template <class Al, class... Ts> tup(allocator_arg_t, Al, Ts...) -> tup<Ts...>;
+struct Tag {};
+template <bool B> struct Is { static constexpr int v = B ? 1 : 2; };
+int traits() { return Is<__is_constructible(Tag&&, Tag)>::v + Is<__is_constructible(Tag&, Tag)>::v * 10 + Is<__is_constructible(const Tag&, Tag)>::v * 100; }
+int run() { int k = 3; int& r = Tr<int&>::fwd(k); r = 9; auto t = tup(1, 2, 3); return twice(5) + S::f(1) * 100 + k * 1000 + sum(1, 2, 3) * 10000 + mixed(1, 2) * 100000 + t.r.r.a * 1000000 + traits() * 10000000; }

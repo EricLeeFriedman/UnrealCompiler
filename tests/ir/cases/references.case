@@ -1,0 +1,16 @@
+void set(int& r, int v) { r = v; }
+int& pick(bool first, int& a, int& b) { return first ? a : b; }
+int twice(const int& a) { return a * 2; }
+void bump(long long& x, short& s) { x += 1; s -= 1; }
+int run() {
+    int a = 1, b = 2;
+    set(pick(false, a, b), 40);
+    int& r = a;
+    r += 5;
+    int& chosen = pick(true, a, b);
+    chosen++;
+    long long big = 100;
+    short small = 7;
+    bump(big, small);
+    return a + b + twice(r) + (int)big + small;
+}

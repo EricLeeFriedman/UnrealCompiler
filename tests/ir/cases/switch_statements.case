@@ -1,0 +1,57 @@
+enum class Kind : unsigned char { None, Small, Big = 200 };
+int simple(int a) {
+    switch (a) {
+        case 1: return 10;
+        case 2:
+        case 3: return 20;
+        case -4: return 30;
+        default: return 40;
+    }
+}
+int fall(int a) {
+    int r = 0;
+    switch (a) {
+        case 0: r += 1;
+        case 1: r += 2; break;
+        case 2: { r += 4; }
+        default: r += 8; break;
+        case 9: r = 100;
+    }
+    return r;
+}
+int in_loop(int n) {
+    int total = 0;
+    for (int i = 0; i < n; ++i) {
+        switch (i % 4) {
+            case 0: continue;
+            case 1: total += 1; break;
+            case 2: if (i > 5) break; total += 10; break;
+            default: total += 100;
+        }
+        total += 1000;
+    }
+    return total;
+}
+int kinds(Kind k, long long big, char c) {
+    int r = 0;
+    switch (k) { case Kind::Small: r = 1; break; case Kind::Big: r = 2; break; case Kind::None: break; }
+    switch (big) { case 1LL << 40: r += 10; break; case 5: r += 20; }
+    switch (c) { case 'a': r += 100; break; case 'b': r += 200; }
+    switch (r) { }
+    switch (int twice = r * 2; twice) { case 222: r += 1000; break; }
+    return r;
+}
+int nested(int a, int b) {
+    switch (a) {
+        case 1:
+            switch (b) { case 1: return 11; default: break; }
+            return 10;
+        default:
+            while (b-- > 0) { switch (b) { case 2: continue; case 0: break; default: a += b; } }
+            return a;
+    }
+}
+int run() {
+    return simple(1) + simple(3) + simple(-4) + simple(7) + fall(0) * 3 + fall(1) * 5 + fall(2) * 7 + fall(5) * 11 + fall(9) + in_loop(11) +
+           kinds(Kind::Small, 1LL << 40, 'a') + kinds(Kind::Big, 5, 'b') + kinds(Kind::None, 0, 'z') + nested(1, 1) + nested(1, 2) + nested(3, 5);
+}

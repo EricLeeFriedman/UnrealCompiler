@@ -1,0 +1,5 @@
+template <class C> struct View { const C* p; int n; View() {} View(const C* q) {} View(const C* q, int m) : p(q), n(m) {} };
+struct V2b { int x; }; template <class C> struct V2 { V2(const C*, int) {} V2() {} };
+template <class C> auto mk(const C* p, int n) -> decltype(View<C>()) { return View<C>(p, n); }
+int a(const wchar_t* s) { return sizeof(mk(s, 2)); }
+int run() { return a(L"ab"); }

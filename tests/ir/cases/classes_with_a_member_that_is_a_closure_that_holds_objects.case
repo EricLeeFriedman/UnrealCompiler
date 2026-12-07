@@ -1,0 +1,25 @@
+int log_v;
+struct Ref { int* p; Ref(int* q) : p(q) { ++*p; } Ref(const Ref& o) : p(o.p) { ++*p; } ~Ref() { --*p; } };
+struct B { virtual ~B() = default; virtual int Execute(int) { return 0; } int n; };
+template <class L> struct P : B { P(L&& l) : Lambda(static_cast<L&&>(l)) {} int Execute(int x) override { return Lambda(x); } L Lambda; };
+template <class L> B* add(L&& l) { return new P<L>(static_cast<L&&>(l)); }
+template <class L> struct H { L Lambda; };
+int run() {
+    int count = 0;
+    {
+        Ref r(&count);
+        B* b = add([r, k = 3](int x) { return x + k + *r.p * 100; });
+        int got = b->Execute(2);
+        delete b;
+        log_v = got;
+    }
+    int alive_after = count;
+    {
+        Ref r(&count);
+        auto l = [r] { return *r.p; };
+        H<decltype(l)> h{l};
+        H<decltype(l)> h2 = h;
+        log_v += h2.Lambda() * 1000;
+    }
+    return log_v + alive_after * 100000 + count * 1000000;
+}

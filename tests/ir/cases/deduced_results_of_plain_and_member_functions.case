@@ -1,0 +1,6 @@
+struct S { int v; auto get() const; auto in() const { return v; } };
+auto S::get() const { return v; }
+inline auto f2(const int& x) { return x; }
+auto g(int x) -> int { return x; }
+const auto& h(int& x) { return x; }
+int run() { S s{1}; int a = 2; return s.get() + s.in() * 10 + f2(3) * 100 + g(4) * 1000 + h(a) * 10000; }

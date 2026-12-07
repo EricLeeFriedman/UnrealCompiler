@@ -1,0 +1,18 @@
+namespace K24 { static const float DPI = 96.0f; static const int BPP = 4; }
+static const float K24_D2 = 2.5f;
+static const double K24_D3 = -(1.0 / 4.0) * 2;
+float k24_use() { return K24::DPI * K24::BPP + K24_D2 + (float)K24_D3; }
+template <class T> struct Id24 { using Type = T; };
+template <class T> using Id24_T = typename Id24<T>::Type;
+struct Out24 { int n; };
+struct Stats24 { int k; };
+static void Dump24(Out24& o, const Stats24& s) { o.n += s.k; }
+void Dump24(Out24& o) { o.n += 1; }
+template <typename... V> int cs24(Id24_T<void (*)(Out24&, V...)> f, V&&... v) { Out24 o{10}; f(o, v...); return o.n; }
+int cs24b(void (*f)(Out24&)) { Out24 o{20}; f(o); return o.n; }
+template <typename R, typename... P> struct Del24;
+template <typename R, typename... P> struct Del24<R(P...)> {
+    R (*fn)(P...);
+    template <typename... V> static Del24 CreateStatic(Id24_T<R (*)(P..., V...)> f, V&&...) { Del24 d; d.fn = f; return d; }
+};
+int run() { Out24 o{0}; Del24<void(Out24&)>::CreateStatic(&Dump24).fn(o); return (int)k24_use() * 10000 + cs24(&Dump24) * 100 + cs24b(&Dump24) + o.n * 1000; }

@@ -1,0 +1,9 @@
+struct Base { virtual int Num() const { return 1; } };
+template <class T> struct Arr : Base { int Num() const override { return 2; } };
+template <class T> struct Ref {
+  using ArrayType = Arr<T>;
+  Base* p;
+  int Get() const { return static_cast<ArrayType*>(p)->ArrayType::Num() + p->Base::Num() * 10; }
+};
+struct D { int f() { return 5; } int g() { return this->D::f(); } };
+int run() { Arr<int> a; Ref<int> r{&a}; D d; return r.Get() + d.g() * 100; }

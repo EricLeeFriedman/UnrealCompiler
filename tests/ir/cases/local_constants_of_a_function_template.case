@@ -1,0 +1,10 @@
+enum class Clip : unsigned char { A, B };
+template <int F, Clip C = Clip::A, bool M = false> struct St { static int get() { return F + (int)C * 10 + (M ? 100 : 0); } };
+template <bool M> int p1(int f) { constexpr int k = 2; return St<k>::get(); }
+template <bool M> int p2(int f) { constexpr Clip clip = Clip::B; return St<1, clip>::get(); }
+template <bool M> int p3(int f) { return St<1, Clip::B, M>::get(); }
+template <bool M> int p4(int f) { constexpr int k = 2; int a[k] = {1, 2}; return a[1] + (int)sizeof(a); }
+template <bool M> int p5(int f) { const int k = M ? 2 : 3; return St<k>::get(); }
+template <bool M> int pick(int f) { constexpr Clip clip = Clip::B; switch (f) { default: case 1: return St<1, clip, M>::get(); case 2: return St<2, clip, M>::get(); } }
+int plain() { constexpr Clip clip = Clip::B; const int two = 2; return St<two, clip>::get(); }
+int run() { return p1<true>(1) + p2<true>(1) * 10 + p3<true>(1) * 1000 + p4<true>(1) * 100000 + p5<false>(1) * 1000000 + pick<true>(1) * 3 + pick<false>(2) * 7 + plain() * 11; }

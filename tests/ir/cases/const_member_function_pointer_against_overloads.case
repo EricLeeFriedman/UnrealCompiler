@@ -1,0 +1,18 @@
+template <class T> struct TRemoveRef { typedef T Type; };
+template <class T> struct TRemoveRef<T&> { typedef T Type; };
+template <class T> T&& Forward(typename TRemoveRef<T>::Type& v) { return static_cast<T&&>(v); }
+template <bool B, class T, class F> struct TMemFunPtrType;
+template <class T, class R, class... A> struct TMemFunPtrType<false, T, R(A...)> { typedef R (T::*Type)(A...); };
+template <class T, class R, class... A> struct TMemFunPtrType<true, T, R(A...)> { typedef R (T::*Type)(A...) const; };
+template <class Sig> struct TReg;
+template <class R, class... A> struct TReg<R(A...)> {
+  int which;
+  template <class U, class... V> void BindSP(U* o, typename TMemFunPtrType<false, U, R(A..., V...)>::Type f, V&&... v) { which = 1; }
+  template <class U, class... V> void BindSP(const U* o, typename TMemFunPtrType<true, U, R(A..., V...)>::Type f, V&&... v) { which = 2 + (o->*f)(); }
+};
+template <class T> struct TAttribute {
+  TReg<T()> Getter;
+  template <class U, class... V> void Bind(U* o, typename TMemFunPtrType<true, U, T(V...)>::Type m, V&&... v) { Getter.BindSP(o, m, Forward<V>(v)...); }
+};
+struct W { int k; int get() const { return k; } };
+int run() { W w = {7}; TAttribute<int> a; a.Bind(&w, &W::get); return a.Getter.which; }

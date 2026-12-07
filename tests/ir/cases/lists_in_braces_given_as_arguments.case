@@ -1,0 +1,14 @@
+struct U128 { unsigned long long lo, hi; };
+inline unsigned long long mix(const U128& x) { return x.lo * 3 + x.hi; }
+struct State { void* shader; int constants; State(void* s, int c) : shader(s), constants(c) {} };
+inline int set(int list, State st) { return list + st.constants + (st.shader ? 1 : 0); }
+inline int set(int list, const char* name) { return list - 1; }
+struct Span { const int* p; int n; };
+inline int total(Span s) { int t = 0; for (int i = 0; i < s.n; ++i) t += s.p[i]; return t; }
+struct Opts { int a = 1; int b = 2; };
+inline int use(const Opts& o) { return o.a * 10 + o.b; }
+int run() {
+    int x = 5; int arr[3] = {1, 2, 3};
+    unsigned long long h = mix({7, (unsigned long long)x});
+    return (int)h + set(100, {&x, 30}) * 100 + total({arr, 3}) * 100000 + use({}) * 1000000 + use({4}) * 3;
+}

@@ -1,0 +1,9 @@
+template <class... T> struct tup { int v; };
+template <int I, class... T> auto&& g1(tup<T...>&& t) { return static_cast<tup<T...>&&>(t).v; }
+template <int I, class... T> auto&& g2(tup<T...>& t) { return t.v; }
+template <class T> auto&& g3(T&& t) { return static_cast<T&&>(t).v; }
+template <int I, class... T> auto& g4(tup<T...>& t) { return t.v; }
+int run() {
+  tup<int, long> x{3};
+  return g2<0>(x) + g4<0>(x) + g3(static_cast<tup<int,long>&&>(x)) + g1<0>(static_cast<tup<int,long>&&>(x));
+}

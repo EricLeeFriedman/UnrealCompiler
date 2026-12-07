@@ -1,0 +1,13 @@
+namespace EL { enum Type : unsigned char { No, Fatal, Error, Warning, Log, Verbose, All = 7, Mask = 0xf }; }
+struct CatBase { int n; };
+template <EL::Type D, EL::Type C> struct Cat : CatBase {
+    static constexpr EL::Type CompileTimeVerbosity = C;
+    constexpr EL::Type GetCompileTimeVerbosity() const { return CompileTimeVerbosity; }
+};
+static struct CatProbe : Cat<EL::Log, EL::All> { } Probe;
+struct CatLow : Cat<EL::Log, EL::Error> { };
+extern CatLow Low;
+int r1() { if constexpr ((EL::Warning & EL::Mask) <= Probe.GetCompileTimeVerbosity()) { return 1; } return 2; }
+int r2() { if constexpr ((EL::Warning & EL::Mask) <= Low.GetCompileTimeVerbosity()) { return 1; } return 2; }
+int r3() { if constexpr ((EL::Warning & EL::Mask) == EL::Fatal) { return 1; } else if constexpr ((EL::Warning & EL::Mask) <= EL::All) { return 3; } return 2; }
+int run() { return r1() + r2() * 10 + r3() * 100; }

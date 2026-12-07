@@ -1,0 +1,11 @@
+typedef unsigned char Hash[4];
+typedef int Row[3];
+template <class T> struct Is { static constexpr int v = 0; };
+template <class T> struct Is<T&> : Is<T> {};
+template <class T, unsigned long long N> struct Is<T[N]> { static constexpr int v = 1; };
+template <class T, unsigned long long N> struct Is<const T[N]> { static constexpr int v = 2; };
+int sum(const Hash& h) { return h[0] + h[1] + h[2] + h[3]; }
+int first(const Row* rows) { return rows[1][2]; }
+struct S { Hash h; int get(const Hash& other) const { return h[0] + other[1]; } };
+int run() { Hash h = {1, 2, 3, 4}; const Hash c = {5, 6, 7, 8}; Row rows[2] = {{1, 2, 3}, {4, 5, 6}}; S s = {{9, 9, 9, 9}};
+    return sum(h) + sum(c) * 100 + first(rows) * 10000 + s.get(c) * 100000 + Is<const Hash&>::v * 10000000 + Is<Hash&>::v * 100000000; }

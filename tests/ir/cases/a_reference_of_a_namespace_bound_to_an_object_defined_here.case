@@ -1,0 +1,5 @@
+struct Node { int uid; Node* next; int Initialize(int v) { if (uid == 0) uid = v; return uid; } };
+static Node EventImpl;
+Node& Event = EventImpl;
+int f1() { return Event.Initialize(5); }
+int run() { return f1() + Event.uid * 10; }

@@ -1,0 +1,8 @@
+struct Relaxing { int n; void Relax() { n = 7; } };
+struct Plain { int n; };
+template <class Pairs> struct Map { Pairs pairs; };
+template <class P> struct Iter {
+    Map<P>& map;
+    int Done() { if constexpr (requires { map.pairs.Relax(); }) { map.pairs.Relax(); return 1; } else { return 2; } }
+};
+int run() { Map<Relaxing> a = {{0}}; Map<Plain> b = {{0}}; Iter<Relaxing> i{a}; Iter<Plain> j{b}; return i.Done() * 10 + j.Done() + a.pairs.n * 100; }

@@ -1,0 +1,9 @@
+extern "C" __declspec(dllexport) void* hInst;
+void* hInst = nullptr;
+extern "C" { int defined_in_block = 4; }
+extern "C" int also = 5;
+struct R { inline int later(int x) const; int later() const { return 1; } };
+int R::later(int x) const { return x + 2; }
+int later_value() { return 7; }
+inline int counter() { static int made = later_value(); return made; }
+int run() { R r; return r.later(3) + r.later() + defined_in_block + also + counter() + (hInst == nullptr); }

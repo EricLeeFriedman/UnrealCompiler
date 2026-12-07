@@ -1,0 +1,9 @@
+struct A { int v; void set(int x) { v = x; } };
+struct B { long long w; void set(int x) { w = x * 2; } };
+template <class F, class D> void modify(D& d, const F& f) { f(d); }
+template <class F> int apply(F&& f) { return f(3) + (int)f(2.5); }
+int q1() { auto twice = [](auto x) { return x + x; }; return twice(4) + (int)twice(1.5); }
+int q2() { int k = 7; A a = {0}; B b = {0}; modify(a, [&k](auto& d) { d.set(k); }); modify(b, [&k](auto& d) { d.set(k + 1); }); return a.v + (int)b.w * 10; }
+int q3() { int base = 100; return apply([base](const auto& x) { return x + base; }); }
+int q4() { auto pick = [](auto&& a, auto* p) -> int { return a + *p; }; int n = 5; short s = 2; return pick(n, &s) + pick(1, &n); }
+int run() { return q1() + q2() * 100 + q3() * 100000 + q4() * 10000000; }

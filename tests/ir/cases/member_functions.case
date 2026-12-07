@@ -1,0 +1,31 @@
+struct Counter {
+    int count;
+    int step;
+    void reset(int s) { count = 0; step = s; }
+    int next() { count += step; return count; }
+    int peek() const { return this->count + step; }
+    Counter& twice() { next(); next(); return *this; }
+    static int scale(int v) { return v * 3; }
+    int later(int v) const;
+    bool operator<(const Counter& other) const { return count < other.count; }
+};
+int Counter::later(int v) const { return peek() + scale(v); }
+struct Wide { long long a; double b; char c; long long total() const { return a + (long long)b + c; } void set(long long v) { a = v; b = v / 2.0; c = 'x'; } };
+struct Base { int id; int get() const { return id; } void put(int v) { id = v; } };
+struct Derived : Base { int extra; int both() { put(extra * 2); return get() + extra; } };
+struct Outer { struct Inner { int v; int twice() const { return v * 2; } }; Inner in; int go() { return in.twice() + 1; } };
+namespace N { struct Deep { int v; int get() const; }; int Deep::get() const { return v + 100; } }
+int use(Counter* c) { return c->next() + c->twice().peek(); }
+int run() {
+    Counter c;
+    c.reset(5);
+    int total = c.next() + c.peek() + use(&c) + Counter::scale(4) + c.later(2);
+    Wide w;
+    w.set(40);
+    Derived d;
+    d.extra = 6;
+    Outer o;
+    o.in.v = 21;
+    N::Deep deep = {7};
+    return total + (int)w.total() + d.both() + d.get() + o.go() + o.in.twice() + deep.get();
+}

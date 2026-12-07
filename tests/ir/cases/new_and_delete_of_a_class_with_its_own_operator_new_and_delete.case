@@ -1,0 +1,4 @@
+int g_news;
+alignas(16) unsigned char g_pool[64];
+struct E { int v; static void* operator new(unsigned long long n) { ++g_news; return g_pool; } static void operator delete(void* p) { --g_news; } E(int k) : v(k) {} ~E() { g_news += 10; } };
+int run() { E* e = new E(5); int r = e->v + g_news * 10; delete e; return r + g_news * 100; }

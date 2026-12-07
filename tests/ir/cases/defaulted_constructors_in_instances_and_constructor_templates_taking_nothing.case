@@ -1,0 +1,14 @@
+template <class I> struct IntV { I a; };
+struct Vec { float x, y, z; Vec() = default; explicit Vec(float f) : x(f), y(f), z(f) {} template <class I> explicit Vec(IntV<I> v) : x(v.a), y(0), z(0) {} };
+template <class T> class Cont { public: Cont() = default; explicit Cont(const T& d) : def(d) {} T def = T(); int num = 0; };
+float use_cont() { Cont<Vec> c; return c.def.x + (float)c.num; }
+template <class T> struct Obj {
+    T* p;
+    template <class... A> explicit Obj(A&&... a) : p(new T(static_cast<A&&>(a)...)) {}
+    Obj(Obj&& o) : p(o.p) { o.p = nullptr; }
+    ~Obj() { delete p; }
+};
+struct Info { int a; int b; };
+template <class T> struct Holder { T v; Holder() requires (__is_constructible(T)) = default; };
+int holder() { Holder<Obj<Info>> h; return h.v.p != nullptr ? 5 : 6; }
+int run() { return (int)use_cont() + holder() * 10 + (__is_constructible(Obj<Info>) ? 100 : 200); }

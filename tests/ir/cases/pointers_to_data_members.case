@@ -1,0 +1,5 @@
+struct M { int a; int off; int c; };
+template <typename T, typename P> auto get(T& t, P p) -> decltype(t.*p) { return t.*p; }
+int f(M& m, int M::*p) { return m.*p; }
+int g(M* m, int M::*p) { return m->*p; }
+int run() { M m{1, 2, 3}; int M::*p = &M::off; int M::*q = nullptr; return f(m, p) + g(&m, &M::c) * 10 + get(m, &M::a) * 100 + (q == nullptr ? 1000 : 0) + (int)sizeof(p) * 10000; }

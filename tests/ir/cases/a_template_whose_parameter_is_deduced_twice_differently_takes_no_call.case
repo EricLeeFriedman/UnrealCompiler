@@ -1,0 +1,9 @@
+namespace E { enum Type { A, B, MaxValue = 3 }; }
+struct M {
+    template <class T> static constexpr T Clamp(const T X, const T Min, const T Max) { return X < Min ? Min : X < Max ? X : Max; }
+    static constexpr float Clamp(const float X, const float Min, const float Max) { return Clamp<float>(X, Min, Max) + 0.5f; }
+    static constexpr double Clamp(const double X, const double Min, const double Max) { return Clamp<double>(X, Min, Max) + 0.25; }
+    static constexpr long long Clamp(const long long X, const int Min, const int Max) { return Clamp<long long>(X, Min, Max) * 2; }
+};
+int f(int v) { return (int)M::Clamp(v, 0, E::MaxValue); }
+int run() { return f(7) + f(1) * 10 + f(-4) * 100; }

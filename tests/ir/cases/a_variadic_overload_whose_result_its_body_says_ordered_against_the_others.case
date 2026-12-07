@@ -1,0 +1,9 @@
+template <class T> struct V2 { T x; V2 operator+(const V2& o) const { return V2{x + o.x}; } };
+template <class A, class B> struct Rules {};
+template <class A> struct Rules<A, A> { typedef A ResultType; };
+template <class T> V2<T> Concat(const V2<T>& a, const V2<T>& b) { return a + b; }
+template <class A, class B> typename Rules<A, B>::ResultType Concat(const A& a, const B& b) { return a; }
+template <class T1, class T2, class... Rest> decltype(auto) Concat(const T1& a, const T2& b, Rest&&... rest) { return Concat(Concat(a, b), static_cast<Rest&&>(rest)...); }
+int r1(const V2<float>& v, const V2<float>& w) { V2<float> p = v; return (int)Concat(p, w).x; }
+int r2(const V2<float>& v, const V2<float>& w) { return (int)Concat(V2<float>(v), w).x; }
+int run() { V2<float> a = {1}; V2<float> b = {2}; return r1(a, b) + r2(b, b) * 10 + (int)Concat(a, b, b).x * 100; }

@@ -1,0 +1,5 @@
+template <class T> T Twice(T a) { return a + a; }
+template <> int Twice(int a) { return a * 3; }
+struct G { template <class T> static T F(T a) { return a; } };
+template <> float G::F(float a) { return a * 3; }
+int run() { return Twice(2) + (int)G::F(1.0f) + (int)Twice(1.5); }

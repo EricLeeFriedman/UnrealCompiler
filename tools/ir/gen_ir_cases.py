@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-r"""Writes tests/ir/ir_cases.inc from tests/ir/ir_cases.txt: each case with the LLVM module generated for it.
+r"""Records the LLVM module generated for each case in tests/ir/cases: <name>.case gets <name>.ll.
 
-    python tools/ir/gen_ir_cases.py --sema-dump build/default/tests/sema/Release/sema_dump.exe
+    python tools/ir/gen_ir_cases.py --sema-dump build/default/tests/sema/Release/sema_dump.exe [--only <name>]
+
+A case is a file of its own, so that changes adding cases at the same time do not conflict. Only
+modules that changed are written. --only checks just the cases whose file name has that in it.
 
 Every case defines `int run()`. It is checked by running it: clang compiles the case itself
 and a main that prints what run() returns, and that is what the answer should be. Then
@@ -14,21 +17,20 @@ since both sides of every call are ours. So each function's signature is also co
 the one in clang's own IR for the case (`-emit-llvm`): the machine type of the result and of
 each parameter, and which parameter is the pointer a result is returned through.
 
-The module then goes into the generated file with the case's text, and the unit test, which
-needs no clang, requires the same module.
+The module is then written beside the case, and the unit test (sema.unit), which needs no
+clang, requires the same module.
 
 A function that is not generated is a failure, except in a case whose name starts with
 "not_generated": those record what is left out and why.
 
 Off Windows (a Linux cloud container, say) both programs are built for the host instead: see
-retarget(). The modules sema_dump writes are the same on every host, so the file written is too.
+retarget(). The modules sema_dump writes are the same on every host, so the files written are too.
 A few cases cannot match there (HOST_DIFFERENCES, and more with a clang other than the pinned
 20: OTHER_CLANG_DIFFERENCES); Windows still checks those in full.
 
     python3 tools/ir/gen_ir_cases.py --sema-dump build/ninja-release/tests/sema/sema_dump --clang <llvm 20>/bin/clang++
 """
 import argparse
-import importlib.util
 import os
 import re
 import shutil
@@ -37,10 +39,6 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-_spec = importlib.util.spec_from_file_location("pp_gen_unit_cases", os.path.join(HERE, "..", "pp", "gen_unit_cases.py"))
-_pp_cases = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_pp_cases)
-c_string = _pp_cases.c_string
 
 DRIVER = '#include <stdio.h>\nint run();\nint main() { printf("%d\\n", run()); return 0; }\n'
 
@@ -53,12 +51,12 @@ HOST_TRIPLE = "x86_64-pc-linux-gnu"
 
 
 # Cases that cannot match off Windows, and why. Their failures are printed but not counted, so
-# the file can still be written there; Windows still checks them in full.
+# the modules can still be written there; Windows still checks them in full.
 HOST_DIFFERENCES = {
     "variadic_function_definitions_with_va_start": "a Windows va_list is not the host's",
     "pragmas_that_tell_the_linker": "linker directives for link.exe",
     "inline_variables_made_when_the_program_starts": "start-up order differs on ELF",
-    "throw: the object made here and the tables that say what may catch it": "throwing needs the Windows runtime",
+    "throw_the_object_made_here_and_the_tables_that_say_what_may_catch_it": "throwing needs the Windows runtime",
 }
 # And with a clang other than the pinned 20 (Ubuntu's 18, say), these too.
 OTHER_CLANG_DIFFERENCES = {
@@ -113,18 +111,16 @@ int __tlregdtor(void (*destructor)(void)) { return atexit(destructor); }
 HOST_RUNTIME = re.sub(r'"(\?\?[^"]*)"', lambda m: '"' + host_name(m.group(1)) + '"', HOST_RUNTIME)
 
 
-def parse_cases(text):
-    cases, current = [], None
-    for line in text.splitlines():
-        if line.startswith("==== "):
-            current = []
-            cases.append({"name": line[5:].strip(), "lines": current})
-        elif current is not None:
-            current.append(line)
-    for case in cases:
-        while case["lines"] and case["lines"][-1] == "":
-            case["lines"].pop()
-        case["text"] = "".join(line + "\n" for line in case["lines"])
+def read_cases(folder, only):
+    """tests/ir/cases: each case is <name>.case, and the module recorded for it <name>.ll."""
+    cases = []
+    for file in sorted(os.listdir(folder)):
+        if not file.endswith(".case") or (only and not any(o in file for o in only)):
+            continue
+        name = file[:-5]
+        recorded = os.path.join(folder, name + ".ll")
+        cases.append({"name": name, "text": open(os.path.join(folder, file), encoding="utf-8").read(),
+                      "recorded": open(recorded, encoding="utf-8").read() if os.path.exists(recorded) else None})
     return cases
 
 
@@ -262,8 +258,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sema-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang++.exe" if os.name == "nt" else "clang++")
-    parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "ir", "ir_cases.txt"))
-    parser.add_argument("--out", default=os.path.join(HERE, "..", "..", "tests", "ir", "ir_cases.inc"))
+    parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "ir", "cases"))
+    parser.add_argument("--only", action="append", default=[], help="only the cases whose file name has this in it")
     args = parser.parse_args()
     if os.name != "nt":
         KNOWN.update(HOST_DIFFERENCES)
@@ -272,7 +268,7 @@ def main():
             print(f"not the pinned clang 20 ({version.splitlines()[0] if version else args.clang}): a few cases are not compared")
             KNOWN.update(OTHER_CLANG_DIFFERENCES)
 
-    cases = parse_cases(open(args.cases, encoding="utf-8").read())
+    cases = read_cases(args.cases, args.only)
     work = tempfile.mkdtemp(prefix="uc_ir_")
     failures = 0
     functions = 0
@@ -346,13 +342,11 @@ def main():
     print(f"{len(cases)} cases, {functions} functions generated, {compared} signatures the same as clang's, {failures} failures")
     if failures:
         sys.exit("not written: a module does not do what clang's does")
-    with open(args.out, "w", encoding="utf-8", newline="\n") as f:
-        f.write("// Generated by tools/ir/gen_ir_cases.py from tests/ir/ir_cases.txt, checked by running each module against clang's. Do not edit.\n")
-        f.write("const TypeCase kIrCases[] = {\n")
-        for case in cases:
-            f.write(f"    {{{c_string(case['name'])},\n     {c_string(case['text'])},\n     {c_string(case['expected'])}}},\n")
-        f.write("};\n")
-    print(f"written to {os.path.normpath(args.out)}")
+    changed = [case for case in cases if case["expected"] != case["recorded"]]
+    for case in changed:
+        with open(os.path.join(args.cases, case["name"] + ".ll"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(case["expected"])
+    print(f"{len(changed)} modules written to {os.path.normpath(args.cases)}" + (": " + ", ".join(c["name"] for c in changed[:10]) if changed else ""))
 
 
 if __name__ == "__main__":

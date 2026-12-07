@@ -1,0 +1,29 @@
+struct Name { int i; Name(int x) : i(x * 3) {} Name(const char* s) : i(s[0]) {} };
+int to_name(int id) {
+    static Name Names[] = { Name(1), Name("ab"), Name(7) };
+    return Names[id].i;
+}
+enum ENoInit { NoInit };
+struct View { unsigned long long h; View() : h(5) {} View(ENoInit) {} };
+struct Packed { unsigned short a; };
+union Word { Packed m[4]; View inner{NoInit}; void (*fn)(); };
+unsigned long long word_of(View v) { Word w; w.inner = v; return w.inner.h; }
+template <class T> struct is_function { static constexpr bool value = false; };
+template <class R, class... A> struct is_function<R(A...)> { static constexpr bool value = true; };
+template <class C, class M> inline constexpr bool IsFn(M C::*) { return is_function<M>::value; }
+struct S { unsigned off; int f(int x) { return x; } };
+template <class P> int pick(P p) { if constexpr (IsFn(P{})) return 1; else return 2; }
+using PM = unsigned S::*;
+int d2() { if constexpr (IsFn(PM{})) return 1; else return 2; }
+template <class T> struct IsDefault { static constexpr bool value = __is_constructible(T); };
+struct Owner { Owner() = default; Owner(const Owner&) = delete; explicit Owner(View v) : h(v.h) {} long long h = 3; };
+int default_check() { return IsDefault<Owner>::value ? 1 : 0; }
+struct Strided { unsigned short WordOffset; unsigned short WordStride; };
+Strided make(unsigned off, unsigned stride) { return Strided{ (unsigned short)off, decltype(Strided::WordStride)(stride / 8u) }; }
+int local_cast(unsigned v) { long long x = 0; return (int)(decltype(x)(v) >> 1); }
+int run() {
+    View v;
+    Strided st = make(3, 40);
+    return to_name(0) + to_name(1) * 10 + to_name(2) * 1000 + (int)word_of(v) * 100000 + pick(&S::off) * 7 + pick(&S::f) * 11 + d2() * 13 +
+           default_check() * 17 + st.WordOffset * 19 + st.WordStride * 23 + local_cast(9) * 29;
+}

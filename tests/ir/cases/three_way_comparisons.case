@@ -1,0 +1,18 @@
+namespace std {
+struct strong_ordering { signed char _Value;
+    static const strong_ordering less; static const strong_ordering equal; static const strong_ordering equivalent; static const strong_ordering greater;
+    friend constexpr bool operator==(strong_ordering a, int) noexcept { return a._Value == 0; }
+    friend constexpr bool operator<(strong_ordering a, int) noexcept { return a._Value < 0; }
+    friend constexpr bool operator>(strong_ordering a, int) noexcept { return a._Value > 0; } };
+inline constexpr strong_ordering strong_ordering::less{-1};
+inline constexpr strong_ordering strong_ordering::equal{0};
+inline constexpr strong_ordering strong_ordering::equivalent{0};
+inline constexpr strong_ordering strong_ordering::greater{1};
+}
+struct Cat { unsigned long long addr; std::strong_ordering operator<=>(const Cat& r) const noexcept { return addr <=> r.addr; } };
+struct Code { int value; Cat cat;
+    friend std::strong_ordering operator<=>(const Code& l, const Code& r) noexcept { if (const auto res = l.cat <=> r.cat; res != 0) { return res; } return l.value <=> r.value; } };
+int order(int a, int b) { std::strong_ordering o = a <=> b; return o < 0 ? 1 : o > 0 ? 3 : 2; }
+int ptrs(const int* a, const int* b) { auto o = a <=> b; return o._Value; }
+int run() { Code x = {5, {10}}; Code y = {7, {10}}; Code z = {1, {20}}; int arr[2] = {0, 0};
+    return order(1, 2) + order(2, 2) * 10 + order(3, 2) * 100 + ((x <=> y) < 0) * 1000 + ((y <=> x) > 0) * 2000 + ((z <=> x) > 0) * 4000 + ((x <=> x) == 0) * 8000 + (ptrs(&arr[0], &arr[1]) + 2) * 10000 + (order(-1, 1) + order(1u, 7u)) * 100000; }

@@ -1,0 +1,3 @@
+int f() { static thread_local int x = 3; return ++x; }
+inline void* g(void* p) { thread_local void* b = nullptr; void* o = b; b = p; return o; }
+int run() { int a = f(); a += f(); g(&a); return a + (g(nullptr) == &a); }

@@ -1,0 +1,5 @@
+template <int N> struct Al25 { int a[N / 8]; };
+template <class A> struct WB25 { static constexpr int IndexSize = sizeof(A) * 8; A al; int x; };
+template <int IndexSize> using W25 = WB25<Al25<IndexSize>>;
+template <int IndexSize> class D25 : public W25<IndexSize>, public Al25<IndexSize> { public: int y; int get() const { return IndexSize; } };
+int run() { D25<32> d; d.y = 1; return d.y + (int)sizeof(d) * 10 + d.get() * 1000 + W25<32>::IndexSize * 100000; }

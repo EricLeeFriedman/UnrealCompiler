@@ -1,0 +1,4 @@
+int barrier(int* p) { asm volatile("" : : "rm"(p) : "memory"); return *p; }
+int guard(int v) { __asm__("" : "+r"(v)); return v + 1; }
+int addone(int v) { int r; __asm__("leal 1(%1), %0" : "=r"(r) : "r"(v)); return r; }
+int run() { int x = 4; return barrier(&x) + guard(10) * 10 + addone(41) * 1000; }

@@ -1,0 +1,12 @@
+template <class A, class B> struct Pair { A a; B b; Pair(A x, B y) : a(x), b(y) {} };
+template <class A, class B> using P2 = Pair<A, B>;
+template <class KI, class VI> struct Init {
+    KI k; VI v;
+    Init(KI a, VI b) : k(a), v(b) {}
+    template <class K, class V> operator P2<K, V>() const { return P2<K, V>(static_cast<K>(k), static_cast<V>(v)); }
+};
+struct Elem { Pair<long long, int> value; int next; template <class... I> explicit Elem(I&&... i) : value(static_cast<I&&>(i)...), next(7) {} };
+int r1() { const int a = 3; const short b = 4; Pair<long long, int> p(Init<const int&, const short&>(a, b)); return (int)p.a * 10 + p.b; }
+int r2() { const int a = 3; const short b = 4; Pair<long long, int> p = Init<const int&, const short&>(a, b); return (int)p.a * 10 + p.b; }
+int r3() { const int a = 5; const short b = 6; Elem e(Init<const int&, const short&>(a, b)); return (int)e.value.a * 10 + e.value.b + e.next * 100; }
+int run() { return r1() + r2() * 100 + r3() * 10000; }

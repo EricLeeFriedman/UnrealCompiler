@@ -1,0 +1,21 @@
+template <bool B> struct K { static int v() { return B ? 1 : 2; } };
+template <class E, class A = int> struct Arr { E* d; };
+struct Plain { int x; };
+struct Der : Arr<short> {};
+namespace P {
+template <class E, class A> static char (&Resolve(const volatile Arr<E, A>*))[2];
+static char (&Resolve(...))[1];
+template <class T> constexpr bool IsArr_V = sizeof(Resolve((T*)nullptr)) == 2;
+}
+template <class T> struct W { static constexpr bool Value = P::IsArr_V<T>; };
+template <class T> struct W1 { static constexpr bool Value = sizeof(P::Resolve((T*)nullptr)) == 2; };
+int k0() { return K<W<Plain>::Value>::v(); }
+int k1() { return K<W<Arr<int>>::Value>::v(); }
+int k2() { return K<W<Der>::Value>::v(); }
+int k3() { return K<W1<Plain>::Value>::v(); }
+int k4() { return K<W1<Arr<int>>::Value>::v(); }
+int k5() { return K<sizeof(P::Resolve((Plain*)nullptr)) == 2>::v(); }
+int k6() { return K<sizeof(P::Resolve((Arr<int>*)nullptr)) == 2>::v(); }
+int k7() { return (int)sizeof(P::Resolve((Arr<int>*)nullptr)); }
+int k8() { return (int)sizeof(P::Resolve((Plain*)nullptr)); }
+int run() { return k0() + k1() * 3 + k2() * 9 + k3() * 27 + k4() * 81 + k5() * 243 + k6() * 729 + k7() * 2187 + k8() * 6561; }

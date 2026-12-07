@@ -1,0 +1,16 @@
+int ended = 0;
+struct Str { int* p; int n; Str() : p(nullptr), n(5) {} ~Str() { ++ended; } };
+const Str& names(bool which) {
+    static bool searched[2] = { false, false };
+    static Str dirs[2];
+    int i = which ? 1 : 0;
+    if (!searched[i]) { searched[i] = true; dirs[i].n += i; }
+    return dirs[i];
+}
+int static_names() { return names(true).n * 10 + names(false).n + ended * 100; }
+struct Attachment;
+struct WView { const wchar_t* p; int n; template <class R> WView(const R& r) : p(r.data()), n(r.size()) {} };
+struct Writer { int got; Writer& operator<<(const Attachment& a); Writer& operator<<(WView v) { got = v.n; return *this; } };
+struct Builder { wchar_t buf[4]; const wchar_t* data() const { return buf; } int size() const { return 3; } };
+int write_builder() { Writer w = {}; Builder b = {}; w << b; return w.got; }
+int run() { return static_names() + write_builder() * 1000; }

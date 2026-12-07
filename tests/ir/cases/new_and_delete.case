@@ -1,0 +1,60 @@
+inline void* operator new(unsigned long long, void* where) noexcept { return where; }
+int ended = 0;
+struct Point { int x; int y; };
+struct Tracked { int id; Tracked(int i) : id(i) {} ~Tracked() { ended += id; } };
+struct Defaults { int a = 4; int b = 5; };
+struct Table {
+    unsigned* hash;
+    unsigned size;
+    Table(unsigned n) : hash(new unsigned[n]), size(n) { for (unsigned i = 0; i < n; ++i) hash[i] = i * 3; }
+    void Free() { if (size != 0) { delete[] hash; hash = nullptr; size = 0; } }
+};
+int numbers() {
+    int* a = new int;
+    *a = 5;
+    int* b = new int(7);
+    int* c = new int();
+    double* d = new double{2.5};
+    int total = *a + *b * 10 + *c * 100 + (int)(*d * 1000);
+    delete a;
+    delete b;
+    delete c;
+    delete d;
+    int* none = nullptr;
+    delete none;
+    return total;
+}
+int objects() {
+    Point* p = new Point{3, 4};
+    Point* q = new Point();
+    Defaults* f = new Defaults;
+    Tracked* t = new Tracked(9);
+    int total = p->x + p->y * 10 + q->x + q->y + f->a * 100 + f->b * 1000 + t->id * 10000;
+    delete p;
+    delete q;
+    delete f;
+    delete t;
+    return total + ended * 100000;
+}
+int arrays(unsigned n) {
+    Table table(n);
+    unsigned sum = 0;
+    for (unsigned i = 0; i < table.size; ++i) sum += table.hash[i];
+    table.Free();
+    table.Free();
+    char* zeros = new char[16]();
+    Point* points = new Point[4];
+    points[3].x = 6;
+    int total = (int)sum + zeros[15] + points[3].x;
+    delete[] zeros;
+    delete[] points;
+    return total;
+}
+int in_place() {
+    char buffer[32];
+    Point* p = new (buffer) Point{8, 9};
+    Tracked* t = new (buffer + 16) Tracked(2);
+    int* i = new (buffer + 24) int(11);
+    return p->x + p->y * 10 + t->id * 100 + *i * 1000 + (p == (Point*)buffer ? 100000 : 0);
+}
+int run() { return numbers() + objects() + arrays(5) + in_place(); }

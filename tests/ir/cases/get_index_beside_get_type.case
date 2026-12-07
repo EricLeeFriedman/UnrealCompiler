@@ -1,0 +1,28 @@
+using size_t = unsigned long long;
+template <class T> T&& move(T& t) { return static_cast<T&&>(t); }
+template <class... T> struct tuple;
+template <size_t I, class T> struct tuple_element;
+template <size_t I, class T> using tuple_element_t = typename tuple_element<I, T>::type;
+template <class T, class... R> struct tuple_element<0, tuple<T, R...>> { using type = T; using _Ttype = tuple<T, R...>; };
+template <size_t I, class T, class... R> struct tuple_element<I, tuple<T, R...>> : tuple_element<I - 1, tuple<R...>> {};
+template <> struct tuple<> {};
+template <class T, class... R> struct tuple<T, R...> : tuple<R...> { T first; };
+template <size_t I, class... T> constexpr tuple_element_t<I, tuple<T...>>& get(tuple<T...>& t) noexcept {
+  using TT = typename tuple_element<I, tuple<T...>>::_Ttype;
+  return static_cast<TT&>(t).first;
+}
+template <size_t I, class... T> constexpr const tuple_element_t<I, tuple<T...>>& get(const tuple<T...>& t) noexcept {
+  using TT = typename tuple_element<I, tuple<T...>>::_Ttype;
+  return static_cast<const TT&>(t).first;
+}
+template <size_t I, class... T> constexpr tuple_element_t<I, tuple<T...>>&& get(tuple<T...>&& t) noexcept {
+  using Ty = tuple_element_t<I, tuple<T...>>;
+  using TT = typename tuple_element<I, tuple<T...>>::_Ttype;
+  return static_cast<Ty&&>(static_cast<TT&>(t).first);
+}
+template <class X, class... T> constexpr X& get(tuple<T...>& t) noexcept;
+int run() {
+  tuple<int, long, char> x;
+  x.first = 3;
+  return get<0>(x);
+}

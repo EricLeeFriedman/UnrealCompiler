@@ -1,0 +1,18 @@
+template <class Policy> struct Base {
+    template <class I, class... P> int cast(P... p) const { return (int)sizeof(I) * 1000 + (int)sizeof...(P) * 100; }
+    int plain() const { return 5; }
+};
+struct Pol { using Extras = Base<Pol>; };
+template <class Policy> class Reg : public Policy::Extras {
+protected:
+    using Super = typename Policy::Extras;
+};
+template <class Policy = Pol> class Multi : public Reg<Policy> {
+    using Super = Reg<Policy>;
+public:
+    int g1() const { return Super::Super::plain(); }
+    int g2() const { return Super::Super::template cast<long long, int>(1); }
+    int g3() const { return Super::plain(); }
+    int g4() const { typename Super::Super* b = nullptr; return b == nullptr ? 1 : 2; }
+};
+int run() { Multi<> m; return m.g1() + m.g2() + m.g3() + m.g4(); }

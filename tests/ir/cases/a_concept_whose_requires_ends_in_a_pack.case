@@ -1,0 +1,14 @@
+namespace Priv {
+template <typename Concept, typename... Ts> static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+template <typename Concept, typename... Ts> static char (&ModelsResolve(...))[1];
+}
+template <typename Concept, typename... Args> constexpr bool TModels_V = sizeof(Priv::ModelsResolve<Concept, Args...>(0)) == 2;
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using Type = T; };
+struct CFast { template <typename T, typename...> auto Requires(T* f) -> decltype(f->GetFast()); };
+struct Params { int v; };
+template <class T> typename EnableIf<TModels_V<CFast, T>, const Params>::Type Fixup(const Params& p) { return Params{p.v + 100}; }
+template <class T> typename EnableIf<!TModels_V<CFast, T>, const Params>::Type Fixup(const Params& p) { return p; }
+struct WithFast { int GetFast() { return 1; } };
+struct Plain { };
+int run() { Params p = {3}; return Fixup<WithFast>(p).v + Fixup<Plain>(p).v * 1000; }

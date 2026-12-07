@@ -1,0 +1,9 @@
+struct P {
+  int base;
+  template <typename T> void add(const T& t, int a);
+  template <typename T> static void add(const T& t, int a, int b, int* out);
+};
+template <typename T> void P::add(const T& t, int a) { int out = 0; add(t, a, base, &out); base = out; }
+template <typename T> void P::add(const T& t, int a, int b, int* out) { *out = t.v + a * b; }
+struct V { int v; };
+int run() { P p{3}; V x{4}; p.add(x, 5); int o = 0; P::add(x, 1, 2, &o); return p.base * 10 + o; }

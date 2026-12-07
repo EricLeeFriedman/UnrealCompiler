@@ -1,0 +1,17 @@
+enum class EColor { Red, Green };
+struct UEnum { int id; };
+UEnum g_enum{7};
+template <typename T> UEnum* StaticEnum();
+template <> __declspec(dllexport) UEnum* StaticEnum<EColor>();
+template <> UEnum* StaticEnum<EColor>() { return &g_enum; }
+template <typename T> int Twice(T v) { return int(v) * 2; }
+template <> int Twice(double v) { return int(v * 3); }
+struct FVol {
+  int a;
+  const int Count() const;
+  template <class O> O* Owner(int) const { return nullptr; }
+  template <> __declspec(dllexport) int* Owner(int) const;
+};
+const int FVol::Count() const { return a; }
+template <> int* FVol::Owner(int i) const { return i != 0 ? const_cast<int*>(&a) : nullptr; }
+int run() { FVol v{5}; return StaticEnum<EColor>()->id + Twice(2.0) + v.Count() + *v.Owner<int>(1); }

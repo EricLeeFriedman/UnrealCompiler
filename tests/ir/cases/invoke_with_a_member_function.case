@@ -1,0 +1,18 @@
+template <class T> struct Outer {};
+template <class O, class M> struct Outer<M O::*> { using Type = O; };
+template <class T> using Outer_T = typename Outer<T>::Type;
+namespace P {
+template <class O, class T> constexpr auto Deref(T&& t, const volatile O* p) -> decltype((T&&)t) { return (T&&)t; }
+template <class O, class T> constexpr auto Deref(T&& t, ...) -> decltype(*(T&&)t) { return *(T&&)t; }
+}
+template <class F, class... A> constexpr auto Invoke(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <class R, class O, class T> constexpr auto Invoke(R O::*pdm, T&& t) -> decltype(P::Deref<O>((T&&)t, &t).*pdm) { return P::Deref<O>((T&&)t, &t).*pdm; }
+template <class PMF, class T, class... A, class O = Outer_T<PMF>>
+constexpr auto Invoke(PMF pmf, T&& t, A&&... a) -> decltype((P::Deref<O>((T&&)t, &t).*pmf)((A&&)a...)) { return (P::Deref<O>((T&&)t, &t).*pmf)((A&&)a...); }
+struct W { int seen; int on(int v) { seen += v; return seen; } int get() const { return seen * 2; } };
+int r1(W* w) { return Invoke(&W::on, w, 3); }
+int r2(W& w) { return Invoke(&W::on, w, 4); }
+int r3(const W& w) { return Invoke(&W::get, w); }
+int r4(W* w) { int (W::*m)(int) = &W::on; return Invoke(m, w, 5); }
+int r5(W* w) { return Invoke([](int a) { return a + 1; }, 6) + w->seen; }
+int run() { W w = {1}; return r1(&w) + r2(w) * 10 + r3(w) * 100 + r4(&w) * 1000 + r5(&w) * 10000; }

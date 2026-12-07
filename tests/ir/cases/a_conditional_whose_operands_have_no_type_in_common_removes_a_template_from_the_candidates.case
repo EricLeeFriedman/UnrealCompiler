@@ -1,0 +1,7 @@
+template <class T> T&& dv();
+template <class A, class B> using CT = decltype(false ? dv<A>() : dv<B>());
+template <class T, class U> int f(...) { return 1; }
+template <class T, class U, class = CT<const T*, U>> int f(int) { return 2; }
+template <class T, class U> int g(...) { return 4; }
+template <class T, class U, class = CT<T*, U*>> int g(int) { return 8; }
+int run() { return f<int, int>(0) + 10 * f<int, int*>(0) + 100 * g<int, long>(0) + 1000 * g<int, const int>(0); }

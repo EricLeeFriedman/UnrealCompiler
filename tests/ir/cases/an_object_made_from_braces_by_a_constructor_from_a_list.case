@@ -1,0 +1,23 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+inline int& ended() { static int n = 0; return n; }
+struct Item { int v; Item(int a) : v(a) {} Item(const Item& o) : v(o.v + 100) {} ~Item() { ended() += 1; } };
+template <class T> struct Arr {
+    T data[8]; int n;
+    Arr() : n(0) {}
+    Arr(std::initializer_list<T> list) : n(0) { for (const T* at = list.begin(); at != list.end(); ++at) data[n++] = *at; }
+    Arr(int count, T fill) : n(count) { for (int i = 0; i < count; ++i) data[i] = fill; }
+    int sum() const { int r = 0; for (int i = 0; i < n; ++i) r = r * 3 + data[i]; return r; }
+};
+struct Bag { int total; int count; Bag(std::initializer_list<Item> items) : total(0), count((int)items.size()) { for (const Item& i : items) total += i.v; } };
+int take(Arr<int> a) { return a.sum(); }
+template <class... Ts> int all(Ts... v) { Arr<int> a{v...}; return a.sum(); }
+int run() {
+    Arr<int> a = {1, 2, 3};
+    Arr<int> b{4, 5};
+    Arr<long long> c{7, 8};
+    Arr<int> d(2, 9);
+    Item one(1);
+    Bag bag{one, Item(2), 3};
+    int r = a.sum() + b.sum() * 100 + (int)c.sum() * 1000 + d.sum() + take({6, 7, 8}) + all(1, 1, 2) + bag.total * 7 + bag.count;
+    return r * 10 + ended();
+}

@@ -1,0 +1,11 @@
+template <class T> struct V4 { T x, y, z, w; };
+template <class T> struct Pl { T x, y, z, w; };
+template <class T> struct Pt { T x, y; };
+template <class T> T load(const V4<T>* p) { return p->x; }
+template <class T> T load(const Pl<T>* p) { return p->w * 2; }
+inline float load(const float* p) { return *p * 3; }
+template <class T, unsigned N> unsigned hash(T (&a)[N]) { return N * 100; }
+template <class T> unsigned hash(const Pt<T>& p) { return (unsigned)(p.x + p.y); }
+inline unsigned hash(int v) { return (unsigned)v + 1; }
+int run() { V4<float> v = {1, 2, 3, 4}; Pl<double> p = {1, 2, 3, 4}; float f = 5; Pt<int> q = {6, 7}; int a[3] = {1, 2, 3};
+    return (int)load(&v) + (int)load(&p) * 10 + (int)load(&f) * 100 + (int)hash(q) * 10000 + (int)hash(a) * 1000000 + (int)hash(4); }

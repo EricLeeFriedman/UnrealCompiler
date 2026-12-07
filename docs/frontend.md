@@ -1787,6 +1787,13 @@ template whose parameters are all written ("MakeMemoryView<uint8>({1, 2})") does
 call: nothing is to be deduced. The dump writes a lambda's call with as many parameters as
 the call gives, as clang's does.
 
+A function defined with "..." starts its list with llvm.va_start: "__va_start(&ap, last)"
+(MSVC's va_start, though a header declares it) and "__builtin_va_start(ap, last)", and ends
+it with "__builtin_va_end(ap)" (FCString::SnprintfImpl). A constant may read a static data
+member or an enumerator through an object, "LogTemp.CompileTimeVerbosity" in UE_LOGFMT. A
+fold from the right, "(Counts + ...)", is generated where every element is a whole number of
+one type and the operator groups either way.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2503,14 +2510,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 294 |
-| Functions generated in them, all computing what clang's do | 2727 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2457 |
+| Cases | 296 |
+| Functions generated in them, all computing what clang's do | 2737 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2466 |
 
-On the 72 quick-benchmark compiles, 258,507 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 258,575 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 258,480 are generated: 99.99%. Three of the 72 compiles
+each compile that uses them). 258,552 are generated: 99.99%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

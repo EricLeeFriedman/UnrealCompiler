@@ -1582,6 +1582,24 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
             return true;
         case NodeKind::Paren: return eval(e, n.first, out, depth + 1);
+        case NodeKind::Member: {
+            // "Object.Member" of a static data member or an enumerator: its value, whatever the
+            // object holds ("LogTemp.CompileTimeVerbosity" in UE_LOGFMT).
+            const PpToken& name = tok_at(s, n.tok);
+            if (n.first == 0 || name.kind != Tok::Identifier || name.reserved != 0 || (n.tok > 0 && tok_is(s, n.tok - 1, Tok::ColonColon))) return fail(e, Why::Constant);
+            QualType object_type = expression_type(e, n.first, depth + 1);
+            Type oc = object_type != 0 && !is_unresolved(s, object_type) ? canonical_type(s, object_type) : Type{};
+            if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
+            if (oc.kind == TypeKind::Pointer && static_cast<Tok>(n.op) == Tok::Arrow) oc = canonical_type(s, oc.a);
+            u32 found = 0;
+            u32 found_inst = 0;
+            Why why = Why::None;
+            if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &found_inst, &why, 0) != Found::Yes) return fail(e, Why::Constant);
+            const Decl& fd = s->p->decls.data[found];
+            if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return fail(e, Why::Constant);
+            if (!decl_value(s, found, found_inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
+            return true;
+        }
         case NodeKind::Assign:
         case NodeKind::Postfix:
             return eval_write(e, n, out, depth);

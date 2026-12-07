@@ -1,0 +1,15 @@
+struct Zero {};
+template <class First, class Second>
+struct Pair : private First {
+  Second second;
+  template <class... Rest>
+  explicit Pair(Zero, Rest&&... rest) : First(), second(static_cast<Rest&&>(rest)...) {}
+};
+struct Empty {};
+int run() {
+  Pair<Empty, int*> a(Zero{});
+  Pair<Empty, long long> b(Zero{});
+  int k = 7;
+  Pair<Empty, int> c(Zero{}, k);
+  return (a.second == nullptr ? 1 : 0) + static_cast<int>(b.second) + c.second * 10;
+}

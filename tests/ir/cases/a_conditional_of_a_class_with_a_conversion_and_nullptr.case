@@ -1,0 +1,17 @@
+struct Thing { int v; };
+template <class T>
+struct Ptr {
+  T* p;
+  Ptr(decltype(nullptr)) : p(nullptr) {}
+  Ptr(T* q) : p(q) {}
+  operator T*() const { return p; }
+  explicit operator bool() const { return p != nullptr; }
+};
+Ptr<Thing> pick(const Ptr<Thing>* found) { return found ? *found : nullptr; }
+int run() {
+  Thing t = {5};
+  Ptr<Thing> a(&t);
+  Ptr<Thing> b = pick(&a);
+  Ptr<Thing> c = pick(nullptr);
+  return (b ? b.p->v : 0) + (c ? 100 : 1);
+}

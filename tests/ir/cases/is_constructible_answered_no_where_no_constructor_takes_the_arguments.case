@@ -1,0 +1,26 @@
+struct Proxy { int id; };
+template <class T> struct Ptr { T* p; Ptr() : p(nullptr) {} Ptr(T* q) : p(q) {} };
+struct Settings { int rate; };
+struct Asset { Ptr<Proxy> proxy; Asset() = default; Asset(const Asset&) = default; Asset(const Ptr<Proxy>& in) : proxy(in) {} };
+struct Buffer { int frames; Buffer(const Settings& s) : frames(s.rate) {} Buffer(const Settings& s, int extra) : frames(s.rate + extra) {} };
+struct Text { const char* s; };
+template <class T, class... A> constexpr bool constructible = __is_constructible(T, A...);
+template <class T, class A> int make_or_default(const A& a) {
+    if constexpr (constructible<T, const A&>) return 1;
+    else return 2;
+}
+int run() {
+    int r = 0;
+    r += constructible<Asset, bool> ? 1 : 0;
+    r += constructible<Asset, const Settings&> ? 2 : 0;
+    r += constructible<Asset, Ptr<Proxy>> ? 4 : 0;
+    r += constructible<Asset, Proxy*> ? 8 : 0;
+    r += constructible<Buffer, const Settings&> ? 16 : 0;
+    r += constructible<Buffer, int> ? 32 : 0;
+    r += constructible<Buffer, const Settings&, int> ? 64 : 0;
+    r += constructible<Buffer, const Settings&, Text> ? 128 : 0;
+    r += constructible<Buffer, Text, int> ? 256 : 0;
+    r += make_or_default<Buffer>(Settings{3}) * 1000;
+    r += make_or_default<Buffer>(Text{nullptr}) * 10000;
+    return r;
+}

@@ -2566,15 +2566,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 307 |
-| Functions generated in them, all computing what clang's do | 2870 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2578 |
+| Cases | 315 |
+| Functions generated in them, all computing what clang's do | 2914 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2622 |
 
-On the 72 quick-benchmark compiles, 260,441 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 261,086 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 260,432 are generated: 99.997%. 64 of the 72 compiles have
-every one of their functions generated; the other 8 lack 9 functions between them. LLVM
+each compile that uses them). 261,081 are generated: 99.998%. 67 of the 72 compiles have
+every one of their functions generated; the other 5 lack 5 functions and one object's
+initializer between them. LLVM
 accepts all 72 modules (`clang -msse4.2 -c` on each). The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
 that was generated. Writing all 72 modules takes 7.6 s after parsing.

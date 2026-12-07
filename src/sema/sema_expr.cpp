@@ -2621,6 +2621,35 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates);
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth);
 
+// The functions a name stands for where several plain functions of a namespace go by it
+// (`decl` the declaration lookup found): each one once, however often it is declared. False if
+// the name is not that: one function, a member, or a template among them.
+static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count) {
+    const Parser* p = s->p;
+    *count = 0;
+    if (decl == 0 || p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name == 0) return false;
+    u32 scope = p->decls.data[decl].scope;
+    if (p->scopes.data[scope].kind != ScopeKind::Namespace) return false;
+    const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
+    QualType types[8] = {};
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 64 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
+        QualType type = decl_type(s, x, 0);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        type = canonical(s, type) & ~kQualMask;
+        bool again = false;
+        for (u32 i = 0; i < *count; ++i) again = again || types[i] == type;
+        if (again) continue;
+        if (*count == 8) return false;
+        types[*count] = type;
+        fns[(*count)++] = x;
+    }
+    return *count > 1;
+}
+
 Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     // "(o.*m)(args)": the member function is named here, where it is called.
     const Parser* p = t->s->p;
@@ -2692,6 +2721,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         Expr typed = type_expr(t, w.node, depth + 1);
         body_pack_end(t, uses[w.use - 1], before);
         return typed;
+    };
+    // Whether argument i names functions several go by: see below, where it is given a type.
+    auto names_overloads = [&](u32 i) -> bool {
+        u32 named = written_args[i].use == 0 ? written_args[i].node : 0;
+        if (named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp)) named = p->nodes.data[named].first;
+        u32 fns[8] = {};
+        u32 count = 0;
+        return named != 0 && p->nodes.data[named].kind == NodeKind::Name && function_overloads(s, p->nodes.data[named].ref, fns, &count);
     };
     u32 found = 0;
     u32 inst = 0;
@@ -2864,7 +2901,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             // meant depends on the arguments' types too, whose namespaces are looked in.
             with_adl = true;
             for (u32 i = 0; i < listed; ++i) {
-                if (arg_type(i).type == 0) return unknown();
+                if (arg_type(i).type == 0 && !names_overloads(i)) return unknown();
             }
         }
     } else if (target->kind == NodeKind::Member) {
@@ -2938,29 +2975,70 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Expr args[kMaxCallArgs] = {};
     if (argc > kMaxCallArgs) return by_count;
     u32 at = 0;
+    // (One argument may be the name of functions several go by, "&DumpSchemaStats": it has no
+    // type of its own; the parameter it is given to picks the one, [over.over].)
+    u32 set_at = ~0u;
+    u32 set_name = 0;
+    u32 set_fns[8] = {};
+    u32 set_count = 0;
     for (; at < listed; ++at) {
         args[at] = arg_type(at);
-        if (args[at].type == 0) return by_count;
+        if (args[at].type != 0) continue;
+        u32 named = written_args[at].use == 0 ? written_args[at].node : 0;
+        if (named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp)) named = p->nodes.data[named].first;
+        if (set_at != ~0u || named == 0 || p->nodes.data[named].kind != NodeKind::Name || !function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count)) return by_count;
+        set_at = at;
+        set_name = named;
     }
-    OverloadResult r = {};
-    if (written_less != 0) {
-        Temp temp = temp_begin(&s->scratch);
-        Array<TArg> written = {};
-        written.init(&s->scratch, 8);
-        Why why = Why::None;
-        // The arguments are copied to Sema::targs by whoever keeps them.
-        if (read_template_args(s, written_less, t->env, &written, &why)) {
+    auto resolve_now = [&]() -> OverloadResult {
+        OverloadResult got = {};
+        if (written_less != 0) {
+            Temp temp = temp_begin(&s->scratch);
+            Array<TArg> written = {};
+            written.init(&s->scratch, 8);
+            Why why = Why::None;
+            // The arguments are copied to Sema::targs by whoever keeps them.
+            if (read_template_args(s, written_less, t->env, &written, &why)) {
+                s->lookup_before = with_adl ? target->tok : 0;
+                s->lookup_adl_all = t->body_inst != 0 || t->judging;
+                got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, written.data, written.count);
+            }
+            temp_end(temp);
+        } else {
             s->lookup_before = with_adl ? target->tok : 0;
             s->lookup_adl_all = t->body_inst != 0 || t->judging;
-            r = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, written.data, written.count);
+            s->lookup_also = with_adl ? using_also : 0;
+            got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
+            s->lookup_also = 0;
         }
-        temp_end(temp);
+        return got;
+    };
+    OverloadResult r = {};
+    if (set_at == ~0u) {
+        r = resolve_now();
     } else {
-        s->lookup_before = with_adl ? target->tok : 0;
-        s->lookup_adl_all = t->body_inst != 0 || t->judging;
-        s->lookup_also = with_adl ? using_also : 0;
-        r = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
-        s->lookup_also = 0;
+        // Each of the functions in turn, as a pointer to it: the one whose pointer is exactly
+        // what the function chosen for it takes.
+        u32 picked = 0;
+        u32 fits = 0;
+        for (u32 i = 0; i < set_count; ++i) {
+            QualType fn_type = decl_type(s, set_fns[i], 0);
+            if (fn_type == 0 || is_unresolved(s, fn_type)) return by_count;
+            QualType pointer = type_pointer(s, canonical(s, fn_type) & ~kQualMask);
+            args[set_at] = prvalue(pointer);
+            OverloadResult tried = resolve_now();
+            if (tried.kind != Overload::Chosen) continue;
+            QualType chosen_type = decl_type(s, tried.decl, tried.inst);
+            const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+            if (ct.kind != TypeKind::Function || set_at >= ct.c || canonical(s, s->type_lists.data[ct.b + set_at]) != canonical(s, pointer)) continue;
+            ++fits;
+            picked = set_fns[i];
+            r = tried;
+        }
+        if (fits != 1) return by_count;
+        args[set_at] = prvalue(type_pointer(s, canonical(s, decl_type(s, picked, 0)) & ~kQualMask));
+        note_callee(s, node_key(t, set_name), picked, 0);
+        judge_chosen(t, picked);
     }
     if (r.kind == Overload::None) t->invalid = true;
     if (r.kind == Overload::Chosen && any_list) {
@@ -4019,6 +4097,25 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     function = t->function;
                 }
                 if (function != 0) s->lambda_functions.put(node, function | (inside << 32));
+            }
+            if (t->auto_count != 0 && t->auto_pack == 0) {
+                // Inside a lambda with "auto" parameters, typed with these types for them: kept,
+                // for wherever its class is called (closure_site).
+                ClosureBind bind = {};
+                bind.count = t->auto_count;
+                bind.variant = t->variant;
+                for (u32 i = 0; i < t->auto_count; ++i) {
+                    bind.params[i] = t->auto_params[i];
+                    bind.types[i] = canonical(s, t->auto_types[i]);
+                }
+                u64 key = (u64{t->body_inst} << 32) | node;
+                const u32* known = s->closure_binds.find(key);
+                if (known == nullptr) {
+                    s->closure_bind_list.push(bind);
+                    s->closure_binds.put(key, s->closure_bind_list.count);
+                } else if (*known != ~0u && std::memcmp(&s->closure_bind_list.data[*known - 1], &bind, sizeof(bind)) != 0) {
+                    s->closure_binds.put(key, ~0u);
+                }
             }
             return prvalue(type_closure(s, node, t->body_inst));
         }
@@ -6279,6 +6376,31 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
     return 1;
 }
 
+// Whether lambda `inner`, written in lambda `outer`, names a parameter of outer or a variable
+// declared in outer before it with "auto" or "decltype": what it is typed with may depend on the
+// types outer's "auto" parameters have.
+static bool names_generic(Sema* s, u32 inner, u32 outer) {
+    const Parser* p = s->p;
+    const Node& in = p->nodes.data[inner];
+    const Node& out = p->nodes.data[outer];
+    if (in.last == 0 || out.last == 0) return true;
+    u32 end = skip_group(s, p->nodes.data[in.last].tok, p->toks.count);
+    u32 outer_body = p->nodes.data[out.last].tok;
+    for (u32 tok = in.tok; tok < end; ++tok) {
+        u32 named = p->tok_ref.data[tok];
+        if (named == 0) continue;
+        const Decl& d = p->decls.data[named];
+        for (u32 param = out.ref, k = 0; param != 0 && k < out.op; param = p->decls.data[param].next, ++k) {
+            if (param == named) return true;
+        }
+        if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition || d.kind == DeclKind::Binding) && (d.flags & kDeclLocal) && d.tok > outer_body && d.tok < in.tok) {
+            QualType type = expr_decl_type(s, named, 0);
+            if (type == 0 || is_unresolved(s, type)) return true;
+        }
+    }
+    return false;
+}
+
 // The typer where the lambda `closure` is the class of is written.
 static bool closure_site(Sema* s, Typer* there, QualType closure) {
     const Type c = canonical_type(s, closure);
@@ -6301,6 +6423,17 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
         outer = next != nullptr ? static_cast<u32>(*next >> 32) : 0;
     }
     for (u32 i = count; i-- > 0;) there->lambdas[there->lambda_count++] = chain[i];
+    // (Written inside a lambda with "auto" parameters: the types they had there.)
+    const u32* bound = s->closure_binds.find((u64{c.d} << 32) | c.a);
+    if (bound != nullptr && *bound != ~0u) {
+        const ClosureBind& bind = s->closure_bind_list.data[*bound - 1];
+        there->auto_count = bind.count;
+        for (u32 i = 0; i < bind.count; ++i) {
+            there->auto_params[i] = bind.params[i];
+            there->auto_types[i] = bind.types[i];
+        }
+        there->variant = bind.variant;
+    }
     return true;
 }
 
@@ -6325,13 +6458,16 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     } else if (!closure_site(s, &there, closure)) {
         return 0;
     }
-    // (Any other lambda inside one with "auto" parameters is not followed: which call of that
-    // one it belongs to is not kept in its type.)
+    // (Any other lambda inside one with "auto" parameters is followed where the types they had
+    // where it was written are kept, closure_site: one call of that one, or several alike; or
+    // where it names nothing whose type they make.)
     for (u32 i = 0; i < there.lambda_count && !here; ++i) {
         const Node& outer = p->nodes.data[there.lambdas[i]];
         for (u32 param = outer.ref, k = 0; param != 0 && k < outer.op; param = p->decls.data[param].next, ++k) {
             QualType type = expr_decl_type(s, param, there.body_inst != 0 ? there.env.inst : 0);
-            if (type == 0 || is_unresolved(s, type)) return 0;
+            bool bound = false;
+            for (u32 b = 0; b < there.auto_count; ++b) bound = bound || there.auto_params[b] == param;
+            if ((type == 0 || is_unresolved(s, type)) && !bound && names_generic(s, c.a, there.lambdas[i])) return 0;
         }
     }
     QualType params[kMaxCallArgs] = {};

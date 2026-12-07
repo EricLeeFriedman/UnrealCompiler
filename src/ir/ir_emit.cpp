@@ -1136,6 +1136,26 @@ bool class_offset(Sema* s, QualType from, QualType to, u64* offset, bool* down) 
     return base_place(s, b, a->decl, offset, 0);
 }
 
+// Whether the expression at `node` is literals and arithmetic on them alone, "96.0f" or
+// "1.0f / 255.0f": what it computes is the same wherever and however often it is computed.
+bool literal_arithmetic(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number:
+        case NodeKind::Char:
+        case NodeKind::Bool: return true;
+        case NodeKind::Paren: return literal_arithmetic(p, n.first, depth + 1);
+        case NodeKind::Unary: return (n.op == static_cast<u32>(Tok::Minus) || n.op == static_cast<u32>(Tok::Plus)) && literal_arithmetic(p, n.first, depth + 1);
+        case NodeKind::Binary: {
+            Tok op = static_cast<Tok>(n.op);
+            bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash;
+            return arithmetic && literal_arithmetic(p, n.first, depth + 1) && literal_arithmetic(p, n.last, depth + 1);
+        }
+        default: return false;
+    }
+}
+
 // The value of a number or a pointer that is zero-initialized: for a pointer to a data member,
 // -1, its null (0 is a first member's offset).
 Str zero_text(Sema* s, QualType type, Scalar sc) {
@@ -1674,13 +1694,20 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
         u64 bytes = 0;
         u32 object_align = 0;
         Why why = Why::None;
-        if (!sema_size_align(s, c.type, &bytes, &object_align, &why)) {
+        bool inner_closure = canonical_type(s, c.type).kind == TypeKind::Closure;
+        u32 closure_bytes = 0;
+        if (inner_closure ? !closure_size(e, c.type, &closure_bytes, &object_align) : !sema_size_align(s, c.type, &bytes, &object_align, &why)) {
             fail(e, "a closure that holds a copy of an object whose size is not known");
             return;
         }
+        if (inner_closure) bytes = closure_bytes;
         Str a = offset_address(e, to, c.offset);
         Str b = offset_address(e, from, c.offset);
-        copy_object(e, a, b, c.type & ~kQualMask, false, 1);
+        if (inner_closure) {
+            copy_closure(e, a, b, c.type & ~kQualMask);  // (a closure it holds, which holds objects)
+        } else {
+            copy_object(e, a, b, c.type & ~kQualMask, false, 1);
+        }
         at = c.offset + static_cast<u32>(bytes);
     }
 }
@@ -3417,7 +3444,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 v.scalar = sc;
                 return v;
             }
-            if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !has_specifier(s, decl, Kw::constexpr_) ||
+            // (A const number that is not constexpr, whose initializer is plainly a constant:
+            // "static const float DPI = 96.0f;", which the evaluator does not follow for being
+            // a floating number.)
+            bool plain_constant = number && sc.kind == kFloat && d.init != 0 && plain_init && literal_arithmetic(p, d.init, 0);
+            if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !(has_specifier(s, decl, Kw::constexpr_) || plain_constant) ||
                 decl_is_dependent(s, decl) || e->initializers >= 4) {
                 return fail(e, "an expression that should be a constant and has no value here");
             }
@@ -10105,8 +10136,10 @@ i32 lambda_info(Emit* e, u32 lambda) {
                 ok = closure_size(e, c->type, &size, &align);
                 if (!ok) return -1;
                 if (closure_with_objects(m, s, c->type) != nullptr) {
-                    fail(e, "a lambda that captures a copy of a closure that holds objects");
-                    return -1;
+                    // (A closure that holds objects: copied as its captures are, and ended
+                    // with this one.)
+                    c->object = true;
+                    info.has_objects = true;
                 }
             } else if (cc.kind == TypeKind::Record || cc.kind == TypeKind::Array) {
                 bool plain = bytes_type(s, c->type, 0) && !needs_destruction(s, c->type, 0);
@@ -10321,8 +10354,12 @@ Val lambda_expr(Emit* e, u32 node) {
             store(e, convert(e, value, c.type, false), field);
         } else {
             if (c.object) {
-                // An object copied as its class copies it.
-                copy_object(e, field, address, c.type & ~kQualMask, false, 0);
+                // An object copied as its class copies it; a closure as its captures are.
+                if (cc.kind == TypeKind::Closure) {
+                    copy_closure(e, field, address, c.type & ~kQualMask);
+                } else {
+                    copy_object(e, field, address, c.type & ~kQualMask, false, 0);
+                }
                 continue;
             }
             // An object, an array or another closure: its bytes.

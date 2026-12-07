@@ -1267,7 +1267,7 @@ Str reference_to(Emit* e, Val object, QualType referred) {
         // An object of another class whose conversion function gives a reference to one of
         // this class ("TRetainedRef<const FName>" as a "const FName&"): what it returns.
         u32 converter_inst = 0;
-        u32 converter = object.is_lvalue ? class_conversion_to(s, from, to, &converter_inst) : 0;
+        u32 converter = object.is_lvalue ? class_conversion_to(s, from, to, &converter_inst, false) : 0;
         QualType target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
         if (target != 0 && is_reference(s, target) && (canonical(s, canonical_type(s, target).a) & ~kQualMask) == to) {
             Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
@@ -3110,7 +3110,7 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
         u32 converter_inst = 0;
         u32 converter = 0;
         for (u32 depth = 0; depth < 8 && holder != 0; ++depth) {
-            converter = class_conversion_to(s, holder, target, &converter_inst);
+            converter = class_conversion_to(s, holder, target, &converter_inst, false);
             if (converter != 0) break;
             const RecordLayout* hl = plain_layout(s, holder);
             QualType next = 0;
@@ -7480,6 +7480,8 @@ bool layout_holds_class(Sema* s, const BasePlace& base, u32 home, u32 depth) {
     return false;
 }
 
+void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualType type, u32 converter, u32 converter_inst, Str to);
+
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -7575,6 +7577,26 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         }
         value_into(e, init, to, type);
         return;
+    }
+    if (r.kind != Overload::Chosen && r.why == kWhyNoCandidate && direct && init != 0) {
+        // "T x(v)", "(T)v" and "static_cast<T>(v)" of an object of another class that no
+        // constructor of T takes: what v's conversion function to T returns, an explicit one
+        // too, as direct-initialization has it ("(FQuat4d)Rotation" of a TQuaternion).
+        const Node& n = p->nodes.data[init];
+        u32 only = init;
+        if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) only = n.first != 0 && n.first == n.last ? n.first : 0;
+        if (n.kind == NodeKind::InitList || n.kind == NodeKind::Construct) only = 0;
+        NodeKind only_kind = only != 0 ? p->nodes.data[only].kind : NodeKind::None;
+        Expr source = only != 0 && only_kind != NodeKind::InitList && only_kind != NodeKind::Pack ? body_expr(&e->typer, only) : Expr{};
+        QualType from = source.type != 0 ? canonical(s, source.type) & ~kQualMask : 0;
+        if (from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record) {
+            u32 converter_inst = 0;
+            u32 converter = class_conversion_to(s, from, type, &converter_inst, true);
+            if (converter != 0) {
+                converted_into(e, only, source, from, type, converter, converter_inst, to);
+                return;
+            }
+        }
     }
     if (r.kind != Overload::Chosen) {
         switch (r.why) {
@@ -7891,6 +7913,44 @@ void object_into(Emit* e, u32 node, Str to, QualType type) { construct_into(e, t
 // Fills the object of class `type` at `to` from the expression at `node` where no constructor
 // is called: a list of initializers fills an aggregate, a call writes its result there, and
 // another object's bytes are copied.
+// Makes an object of class `type` at `to` from the value at `node` (`source` its type, of
+// class `from`) by conversion function `converter` of that class, in `converter_inst`.
+void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualType type, u32 converter, u32 converter_inst, Str to) {
+    Sema* s = e->s;
+    QualType target = conversion_target(s, converter, converter_inst);
+    if (is_reference(s, target)) {
+        // (One that returns a reference to an object of the class: a copy of that.)
+        if ((canonical(s, canonical_type(s, target).a) & ~kQualMask) != (canonical(s, type) & ~kQualMask) || source.category == kPrvalue) {
+            fail(e, "an object made by a conversion function that returns a reference");
+            return;
+        }
+        Val object = expr(e, node);
+        if (e->why != nullptr) return;
+        Val referred = call_given(e, node, converter, converter_inst, target, &object, 1, Str{});
+        if (e->why != nullptr) return;
+        copy_object(e, to, referred.text, type & ~kQualMask, false, 0);
+        return;
+    }
+    Val object = {};
+    if (source.category == kPrvalue) {
+        const RecordLayout* whole = plain_layout(s, from);
+        if (whole == nullptr) {
+            fail(e, "an object of a class that is not plain");
+            return;
+        }
+        object.text = temp_slot(e, whole->size, whole->align);
+        object.type = from;
+        object.is_lvalue = true;
+        push_temp(e, object.text, from);
+        object_into(e, node, object.text, from);
+    } else {
+        object = expr(e, node);
+    }
+    if (e->why != nullptr) return;
+    Val made = call_given(e, node, converter, converter_inst, type & ~kQualMask, &object, 1, to);
+    (void)made;
+}
+
 void value_into(Emit* e, u32 node, Str to, QualType type) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -7960,40 +8020,9 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         // conversion function returns.
         u32 converter_inst = 0;
         u32 converter = from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record
-                            ? class_conversion_to(s, from, type, &converter_inst) : 0;
+                            ? class_conversion_to(s, from, type, &converter_inst, false) : 0;
         if (converter != 0) {
-            QualType target = conversion_target(s, converter, converter_inst);
-            if (is_reference(s, target)) {
-                // (One that returns a reference to an object of the class: a copy of that.)
-                if ((canonical(s, canonical_type(s, target).a) & ~kQualMask) != (canonical(s, type) & ~kQualMask) || source.category == kPrvalue) {
-                    fail(e, "an object made by a conversion function that returns a reference");
-                    return;
-                }
-                Val object = expr(e, node);
-                if (e->why != nullptr) return;
-                Val referred = call_given(e, node, converter, converter_inst, target, &object, 1, Str{});
-                if (e->why != nullptr) return;
-                copy_object(e, to, referred.text, type & ~kQualMask, false, 0);
-                return;
-            }
-            Val object = {};
-            if (source.category == kPrvalue) {
-                const RecordLayout* whole = plain_layout(s, from);
-                if (whole == nullptr) {
-                    fail(e, "an object of a class that is not plain");
-                    return;
-                }
-                object.text = temp_slot(e, whole->size, whole->align);
-                object.type = from;
-                object.is_lvalue = true;
-                push_temp(e, object.text, from);
-                object_into(e, node, object.text, from);
-            } else {
-                object = expr(e, node);
-            }
-            if (e->why != nullptr) return;
-            Val made = call_given(e, node, converter, converter_inst, type & ~kQualMask, &object, 1, to);
-            (void)made;
+            converted_into(e, node, source, from, type, converter, converter_inst, to);
             return;
         }
     }

@@ -644,9 +644,10 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
 // they have none, -1 if there are several or it cannot be told.
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out);
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
-// The conversion function of class `from` (its own, not a base's, and not an explicit one) that
-// gives an object of class `to`, with the instance it is in; 0 if there is none.
-u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst);
+// The conversion function of class `from` (its own, or else a base's; an explicit one only with
+// `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
+// the instance it is in; 0 if there is none.
+u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
 // in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
 // instance, 0 if it does not convert to that, -1 if that is not decided.

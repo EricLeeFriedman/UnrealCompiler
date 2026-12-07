@@ -745,7 +745,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         Expr operands[2] = {};
         operands[0].type = cls;
         operands[0].category = kLvalue;
-        operands[1].type = (source != 0 ? source : cls) | (rvalue ? 0 : kQualConst);
+        operands[1].type = (source != 0 ? source : cls) | (rvalue ? 0u : static_cast<u32>(kQualConst));
         operands[1].category = rvalue ? kXvalue : kLvalue;
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
         if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;

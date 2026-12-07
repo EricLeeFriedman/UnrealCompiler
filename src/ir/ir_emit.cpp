@@ -6615,8 +6615,9 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         }
     }
     if (r.list_element != 0) {
-        // ("T({a, b})": the list's elements, as "T{a, b}" gives them.)
-        if (argc == 1 && p->nodes.data[args[0]].kind == NodeKind::InitList) {
+        // ("T({a, b})": the list's elements, as "T{a, b}" gives them. Not "T{{a, b}}", whose
+        // one element is made from {a, b}.)
+        if (argc == 1 && p->nodes.data[args[0]].kind == NodeKind::InitList && (init == 0 || p->nodes.data[init].kind != NodeKind::InitList)) {
             u32 list = args[0];
             argc = 0;
             for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
@@ -9751,6 +9752,13 @@ Val closure_call(Emit* e, u32 node) {
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
         args[argc++] = arg;
+    }
+    // A parameter left out is its default, written in the lambda (in the function around it).
+    for (u32 param = p->nodes.data[c.a].ref, i = 0; param != 0 && i < p->nodes.data[c.a].op; param = p->decls.data[param].next, ++i) {
+        if (i < argc || (p->decls.data[param].flags & kDeclPack)) continue;
+        if (p->decls.data[param].init == 0 || argc == kMaxCallArgs) break;
+        if (info->remote) return fail(e, "a call that leaves arguments of a lambda written elsewhere to their defaults");
+        args[argc++] = p->decls.data[param].init;
     }
     e->closure = &call;
     return emit_call(e, node, 0, 0, 0, false, args, argc, false);

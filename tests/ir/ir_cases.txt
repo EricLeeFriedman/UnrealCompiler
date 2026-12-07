@@ -5075,6 +5075,49 @@ template <class T> struct IsCons { static constexpr bool value = __is_constructi
 int cons_check() { return IsCons<Ptr<Obj>>::value ? 3 : 4; }
 int run() { return null_view() + through_ptr() * 100 + deep_bool() + cons_check() * 1000; }
 
+==== lambda_defaults_nested_braces_and_local_using_directives
+namespace std {
+template <class E> class initializer_list {
+    const E* b; const E* e;
+public:
+    const E* begin() const { return b; }
+    unsigned long long size() const { return (unsigned long long)(e - b); }
+};
+}
+int lam() {
+    int total = 0;
+    const auto T = [&](const char* name, std::initializer_list<unsigned char> data, bool b, int extra = 7) -> void { total += (int)data.size() * 10 + extra + (b ? 1 : 0); };
+    T("a", {}, false);
+    T("b", {1, 2}, true, 3);
+    return total;
+}
+struct Str { int len; Str(int n) : len(n) {} Str(const Str& o) : len(o.len) {} ~Str() {} };
+struct Val { int v; Val(int x) : v(x) {} Val(Val&& o) : v(o.v) { o.v = 0; } ~Val() {} };
+enum class Pol { A, B };
+struct Req { Str name; int key; Val value; Pol policy; unsigned long long user = 0; };
+template <class E> struct View {
+    const E* d; int n;
+    View(const E* p, int c) : d(p), n(c) {}
+    View(std::initializer_list<E> l) : d(l.begin()), n((int)l.size()) {}
+};
+struct Done { int k; Done() : k(1) {} };
+struct Cache { virtual int put(View<Req> r, int& owner, Done&& d = Done()) { return r.n * 100 + r.d[0].value.v + d.k + (int)r.d[0].user + owner + r.d[r.n - 1].name.len; } };
+int store(Cache& c, const Str& s, Val& v) { int o = 2; return c.put({{s, 1, static_cast<Val&&>(v), Pol::B}}, o); }
+int store2(Cache& c, const Str& s) { int o = 3; return c.put({{s, 1, Val(4), Pol::A}, {Str(6), 2, Val(5), Pol::B, 9}}, o); }
+namespace UE { namespace BulkData { int GetSize() { return 100; } } namespace DD { struct V { int x; }; } }
+struct Bulk { long long size; long long GetBulkDataSize() const { return size; } };
+struct Mip {
+    Bulk BulkData;
+    long long Store();
+};
+long long Mip::Store() {
+    using namespace UE;
+    using namespace UE::DD;
+    V v = {3};
+    return BulkData.GetBulkDataSize() + v.x;
+}
+int run() { Cache c; Str s(8); Val v(7); Mip m = {}; m.BulkData.size = 4; return lam() + store(c, s, v) + store2(c, s) * 3 + (int)m.Store() * 1000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

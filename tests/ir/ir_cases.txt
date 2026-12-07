@@ -5149,6 +5149,24 @@ int run() {
            default_check() * 17 + st.WordOffset * 19 + st.WordStride * 23 + local_cast(9) * 29;
 }
 
+==== parenthesized_constructions_and_constructors_inherited_beside_other_bases
+struct Owner { int n; };
+template <class T> struct SlotBase { Owner* o; int k; SlotBase() : o(nullptr), k(1) {} SlotBase(Owner& w) : o(&w), k(2) {} };
+struct Container { int c; Container() : c(7) {} };
+template <class T> struct WithAttr : SlotBase<T>, Container { using SlotBase<T>::SlotBase; int z = 9; };
+struct Mixin { int m; Mixin() : m(4) {} Mixin(int a) : m(a) {} };
+template <class T> struct Basic : WithAttr<T>, Mixin {
+    Basic() : WithAttr<T>(), Mixin() {}
+    Basic(Owner& w, int a) : WithAttr<T>(w), Mixin(a) {}
+};
+struct Slot : Basic<Slot> { Slot(Owner& w) : Basic<Slot>(w, 5) {} };
+int inherited() { Owner w = {3}; Slot s(w); return s.k * 1000 + s.c * 100 + s.z * 10 + s.m + s.o->n * 10000; }
+struct View { const char* p; int n; };
+struct N { int v; N(View w) : v(w.n) {} N(const N& o) : v(o.v + 1) {} };
+N g1() { return (N(View{"a", 3})); }
+N g2() { return (N(((void)0, View{"a", 4}))); }
+int run() { N a = (N(View{"b", 6})); return inherited() + g1().v * 7 + g2().v * 11 + a.v * 13; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

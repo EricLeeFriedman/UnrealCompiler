@@ -6484,6 +6484,18 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
 bool is_initializer_list(Sema* s, QualType type, QualType* element);
 void initializer_list_into(Emit* e, QualType list, QualType element, const u32* nodes, u32 count, Str made);
 
+// Whether the base `base` is the class `home` (a tag key) or has it among its own bases.
+bool layout_holds_class(Sema* s, const BasePlace& base, u32 home, u32 depth) {
+    Why why = Why::None;
+    const RecordLayout* bl = depth < 8 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+    if (bl == nullptr) return false;
+    if (tag_key(s, bl->decl) == home || (bl->name_decl != 0 && tag_key(s, bl->name_decl) == home)) return true;
+    for (u32 i = 0; i < bl->base_count; ++i) {
+        if (layout_holds_class(s, s->bases.data[bl->first_base + i], home, depth + 1)) return true;
+    }
+    return false;
+}
+
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -6491,6 +6503,10 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     if (plain_layout(s, type) == nullptr) {
         fail(e, "an object of a class that is not plain");
         return;
+    }
+    // ("return (T(a));": the parentheses change nothing.)
+    while (init != 0 && p->nodes.data[init].kind == NodeKind::Paren && p->nodes.data[init].first != 0 && p->nodes.data[p->nodes.data[init].first].next == 0) {
+        init = p->nodes.data[init].first;
     }
     QualType list_element = 0;
     if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element)) {
@@ -6684,7 +6700,10 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 return;
             }
             if (tag_key(s, layout->decl) == home || (layout->name_decl != 0 && tag_key(s, layout->name_decl) == home)) break;
-            if (depth == 8 || layout->base_count != 1 || layout->vbase_count != 0) {
+            // (Of several bases, the first must be the one the constructor is of: the others
+            // are made after it as with nothing written, below.)
+            if (depth == 8 || layout->base_count == 0 || layout->vbase_count != 0 ||
+                (layout->base_count != 1 && !layout_holds_class(s, s->bases.data[layout->first_base], home, 0))) {
                 fail(e, "an object of a class that inherits its base's constructors");
                 return;
             }
@@ -6707,6 +6726,17 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 --depth;
                 Str part = offset_address(e, to, offsets[depth]);
                 const RecordLayout* layout = plain_layout(s, steps[depth]);
+                for (u32 b = 1; b < layout->base_count && e->why == nullptr; ++b) {
+                    const BasePlace& other = s->bases.data[layout->first_base + b];
+                    Why other_why = Why::None;
+                    const RecordLayout* ol = layout_of(s, other.decl, other.inst, &other_why);
+                    if (ol == nullptr) {
+                        fail(e, "a base whose layout is not known");
+                        return;
+                    }
+                    construct_into(e, layout_type(s, ol), 0, true, offset_address(e, part, other.offset));
+                    layout = plain_layout(s, steps[depth]);
+                }
                 store_table(e, part, layout);
                 for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i) {
                     default_member(e, layout, i, part);

@@ -1764,13 +1764,16 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const
 
 // Whether class definition `def` has a using-declaration that inherits a base's constructors:
 // "using Base::Base;", or through a typedef of the base, "using Super::Super;".
-static bool inherits_constructors(Sema* s, u32 def) {
+// (*named, if given: the base's name the using-declaration ends in, "TSlotBase" of
+// "using TSlotBase<SlotType>::TSlotBase;", which tells which of several bases it is.)
+static bool inherits_constructors(Sema* s, u32 def, u32* named = nullptr) {
     const Parser* p = s->p;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& u = p->decls.data[child];
         if (u.kind != DeclKind::UsingDecl) continue;
-        if (u.flags & kDeclInheriting) return true;
         const PpToken& last = tok_at(s, u.tok);
+        if (named != nullptr) *named = last.kind == Tok::Identifier ? last.ident : 0;
+        if (u.flags & kDeclInheriting) return true;
         if (u.tok >= 2 && last.kind == Tok::Identifier && tok_is(s, u.tok - 1, Tok::ColonColon)) {
             // "Base::Base", or "TBase<T>::TBase": the name before the template arguments.
             u32 at = u.tok - 2;
@@ -1877,9 +1880,24 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
         for (;;) {
             const BaseSpec* bases = nullptr;
             u32 base_count = 0;
-            if (levels == kMaxLevels || !class_bases(s, from_def, from_env, &bases, &base_count, &why) || base_count != 1) return out;
-            if (!class_pattern(s, bases[0].decl, bases[0].inst, &base_defs[levels], &base_envs[levels], &why)) return out;
-            base_selves[levels] = canonical(s, type_record(s, bases[0].decl, bases[0].inst)) & ~kQualMask;
+            if (levels == kMaxLevels || !class_bases(s, from_def, from_env, &bases, &base_count, &why) || base_count == 0) return out;
+            // (Of several bases, the one the using-declaration names.)
+            u32 which = 0;
+            if (base_count != 1) {
+                u32 named = 0;
+                inherits_constructors(s, from_def, &named);
+                u32 matches = 0;
+                for (u32 i = 0; i < base_count && named != 0; ++i) {
+                    const Decl& bd = p->decls.data[bases[i].decl];
+                    if (bd.name == named) {
+                        which = i;
+                        ++matches;
+                    }
+                }
+                if (matches != 1) return out;
+            }
+            if (!class_pattern(s, bases[which].decl, bases[which].inst, &base_defs[levels], &base_envs[levels], &why)) return out;
+            base_selves[levels] = canonical(s, type_record(s, bases[which].decl, bases[which].inst)) & ~kQualMask;
             if (p->decls.data[base_defs[levels]].own_scope == 0) return out;
             from_def = base_defs[levels];
             from_env = base_envs[levels];

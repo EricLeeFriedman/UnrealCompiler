@@ -6263,3 +6263,9 @@ struct FVol {
 const int FVol::Count() const { return a; }
 template <> int* FVol::Owner(int i) const { return i != 0 ? const_cast<int*>(&a) : nullptr; }
 int run() { FVol v{5}; return StaticEnum<EColor>()->id + Twice(2.0) + v.Count() + *v.Owner<int>(1); }
+
+==== default_constructor_closure_of_an_exported_class
+struct FInit { int seed; static FInit& Get() { static FInit one{6}; return one; } };
+struct __declspec(dllexport) AThing { int k; AThing(const FInit& i = FInit::Get()) : k(i.seed) {} };
+struct __declspec(dllexport) BPlain { int z; BPlain() : z(2) {} };
+int run() { AThing a; BPlain b; return a.k + b.z; }

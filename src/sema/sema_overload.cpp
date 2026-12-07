@@ -185,7 +185,11 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (!class_pattern(s, to.a, to.d, &def, &env, &why)) return Rank::Unknown;
+    if (!class_pattern(s, to.a, to.d, &def, &env, &why)) {
+        // (A class declared and not defined, not a template's: no constructor to convert by.)
+        if (why == Why::Incomplete && to.d == 0 && !(p->decls.data[to.a].flags & (kDeclTemplated | kDeclSpecialization))) return Rank::None;
+        return Rank::Unknown;
+    }
     u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
     bool unknown = false;
@@ -201,6 +205,15 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
             u32 fn = d.target;
             bool conditional = explicit_is_conditional(s, fn);
             if (!conditional && (has_keyword(s, x, Kw::explicit_) || has_keyword(s, fn, Kw::explicit_))) continue;
+            {
+                // (A first parameter of a type the template's parameters are not in, that the
+                // argument does not convert to without another constructor: not this one.
+                // FCbAttachment's "TInPlaceType<FBinaryValue>, ArgTypes&&...".)
+                QualType written = decl_type_written(s, fn);
+                const Type wt = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+                QualType first = wt.kind == TypeKind::Function && wt.c != 0 ? s->type_lists.data[wt.b] : 0;
+                if (first != 0 && !is_unresolved(s, first) && convert(s, arg, first, false, false, depth + 1).rank == Rank::None) continue;
+            }
             u32 made = 0;
             int deduced = deduce_call(s, x, env, nullptr, 0, &arg, 1, &made);
             if (deduced == 0) continue;

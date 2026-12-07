@@ -2543,8 +2543,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
         bool number = sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat || sc.kind == kVector;
         // (An array of plain elements too: filled from its list as a local one is.)
         bool plain_array = c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete) && bytes_type(s, type, 0) && !needs_destruction(s, type, 0);
-        // (Or of objects that need no ending: their constructors run as a local array's do.)
-        if (c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete) && !needs_destruction(s, type, 0)) {
+        // (Or of objects: their constructors run as a local array's do, and those that need
+        // ending are ended when the program is.)
+        if (c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete)) {
             QualType element = type;
             while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
             if (canonical_type(s, element).kind == TypeKind::Record && plain_layout(s, element) != nullptr) plain_array = true;

@@ -302,7 +302,9 @@ TEST(ir_modules_are_the_ones_that_ran_as_clangs_do) {
         bool ok = analyse(&f, c.text);
         arena_reset(&f.out_arena);
         IrStats stats = {};
-        Str actual = ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats);
+        IrOptions options = {};
+        options.no_debug_info = true;  // (recorded without: debug information names the folder the case was in)
+        Str actual = ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options);
         if (!ok || !str_eq(actual, to_str(c.expected))) {
             fail(__FILE__, __LINE__, c.name);
             fail(__FILE__, __LINE__, c.expected);

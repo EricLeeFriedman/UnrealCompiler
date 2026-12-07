@@ -161,10 +161,22 @@ struct ClosureCall {
     bool member;       // such a call through a pointer to a member function: `object` is the object's address
 };
 
+// A function given debug information: its DISubprogram, written once the module is done.
+struct DebugFn {
+    u32 file;   // in Module::debug_files
+    u32 line;
+    Str name;   // with its namespaces and classes, as CodeView shows it
+    Str linkage;
+};
+UC_ASSERT_PLAIN_DATA(DebugFn);
+
 struct Module {
     Sema* s;
     Arena* out;
     Arena* scratch;
+    bool debug;                    // with debug information (IrOptions)
+    Array<Str> debug_files;        // the files the functions with debug information are in
+    Array<DebugFn> debug_fns;      // those functions, by the ";dbgfn <index>" line before each one's definition
     Array<Used> used;
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
@@ -210,6 +222,9 @@ struct Emit {
     Sema* s;
     Arena* out;
     Arena* scratch;
+    u32 debug_fn;          // the function's DebugFn + 1, or 0 where it has no debug information
+    Str debug_file;        //   its file, and the line of what is being generated: a line "  ;loc <line>"
+    u32 debug_line;        //   comes before what generates the next line's code
     Typer typer;
     u32 fn;
     u32 inst;              // the instance the function is generated in, or 0
@@ -5368,6 +5383,20 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         Str texts[3] = {};
         const char* types[3] = {};
         for (u32 i = 0; i < argc; ++i) {
+            if (i + 1 == argc && d.immediate_bits != 0) {
+                // (An immediate is a constant in the call itself, not an instruction's result:
+                // "_MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC" computed here.)
+                Value known = {};
+                Why known_why = Why::None;
+                if (eval_node(s, args[i], e->typer.env, &known, &known_why)) {
+                    char* digits = static_cast<char*>(arena_push(e->scratch, 24, 1));
+                    u64 mask = d.immediate_bits == 8 ? 0xFFull : 0xFFFFFFFFull;
+                    int digits_len = std::snprintf(digits, 24, "%llu", static_cast<unsigned long long>(known.bits & mask));
+                    texts[i] = Str{digits, static_cast<u64>(digits_len)};
+                    types[i] = d.immediate_bits == 8 ? "i8" : "i32";
+                    continue;
+                }
+            }
             Val arg = rvalue(e, args[i]);
             if (e->why != nullptr) return Val{};
             if (i + 1 == argc && d.immediate_bits != 0) {
@@ -7945,6 +7974,266 @@ void statement(Emit* e, u32 node);
 void switch_statement(Emit* e, const Node& n);
 bool decided_branch(Emit* e, u32 node, u32* taken, u32* init);
 
+// ---- debug information ----------------------------------------------------------------------
+//
+// With IrOptions' default the module carries CodeView debug information, as clang-cl's /Z7
+// has it: each function a DISubprogram, and each instruction the line it comes from. While a
+// function is generated, its text holds a line ";dbgfn <index>" before its definition and
+// "  ;loc <line>" lines where the line changes; debug_finish turns those into the metadata.
+
+// The operator a name of kNameOperatorTok stands for, as written after "operator".
+static const char* operator_spelling(Tok tok) {
+    switch (tok) {
+        case Tok::Plus: return "+";
+        case Tok::Minus: return "-";
+        case Tok::Star: return "*";
+        case Tok::Slash: return "/";
+        case Tok::Percent: return "%";
+        case Tok::Caret: return "^";
+        case Tok::Amp: return "&";
+        case Tok::Pipe: return "|";
+        case Tok::Tilde: return "~";
+        case Tok::Exclaim: return "!";
+        case Tok::Equal: return "=";
+        case Tok::Less: return "<";
+        case Tok::Greater: return ">";
+        case Tok::PlusEqual: return "+=";
+        case Tok::MinusEqual: return "-=";
+        case Tok::StarEqual: return "*=";
+        case Tok::SlashEqual: return "/=";
+        case Tok::PercentEqual: return "%=";
+        case Tok::CaretEqual: return "^=";
+        case Tok::AmpEqual: return "&=";
+        case Tok::PipeEqual: return "|=";
+        case Tok::LessLess: return "<<";
+        case Tok::GreaterGreater: return ">>";
+        case Tok::LessLessEqual: return "<<=";
+        case Tok::GreaterGreaterEqual: return ">>=";
+        case Tok::EqualEqual: return "==";
+        case Tok::ExclaimEqual: return "!=";
+        case Tok::LessEqual: return "<=";
+        case Tok::GreaterEqual: return ">=";
+        case Tok::Spaceship: return "<=>";
+        case Tok::AmpAmp: return "&&";
+        case Tok::PipePipe: return "||";
+        case Tok::PlusPlus: return "++";
+        case Tok::MinusMinus: return "--";
+        case Tok::Comma: return ",";
+        case Tok::ArrowStar: return "->*";
+        case Tok::Arrow: return "->";
+        case Tok::LSquare: return "[]";
+        default: return nullptr;
+    }
+}
+
+// Function `fn`'s name with the namespaces and classes around it, "N::C::f", on `arena`.
+static Str debug_name(Sema* s, u32 fn, Arena* arena) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    u32 owner = p->scopes.data[d.scope].kind == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
+    u32 chain[32] = {};
+    u32 count = 0;
+    for (u32 sc = d.scope; sc != 0 && p->scopes.data[sc].parent != 0 && count < 32; sc = p->scopes.data[sc].parent) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind != ScopeKind::Namespace && scope.kind != ScopeKind::Class) continue;
+        if (scope.owner != 0) chain[count++] = scope.owner;
+    }
+    u64 start = arena_pos(arena);
+    for (u32 i = count; i-- > 0;) {
+        u32 name = p->decls.data[chain[i]].name;
+        if (name == kNameAnonNamespace) {
+            put(arena, str_lit("`anonymous namespace'::"));
+        } else if (name != 0 && name < kNameSpecial) {
+            put(arena, ident_text(s, name));
+            put(arena, str_lit("::"));
+        }
+    }
+    if (d.name != 0 && d.name < kNameSpecial) {
+        put(arena, ident_text(s, d.name));
+    } else if ((d.name == kNameConstructor || d.name == kNameDestructor) && owner != 0 && p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial) {
+        if (d.name == kNameDestructor) put(arena, str_lit("~"));
+        put(arena, ident_text(s, p->decls.data[owner].name));
+    } else if (d.name == kNameOperatorCall) {
+        put(arena, str_lit("operator()"));
+    } else if (d.name == kNameOperatorNew || d.name == kNameOperatorNewArray) {
+        put(arena, d.name == kNameOperatorNew ? str_lit("operator new") : str_lit("operator new[]"));
+    } else if (d.name == kNameOperatorDelete || d.name == kNameOperatorDeleteArray) {
+        put(arena, d.name == kNameOperatorDelete ? str_lit("operator delete") : str_lit("operator delete[]"));
+    } else if (d.name >= kNameOperatorTok && d.name < kNameOperatorTok + static_cast<u32>(Tok::Count) && operator_spelling(static_cast<Tok>(d.name - kNameOperatorTok)) != nullptr) {
+        put(arena, str_lit("operator"));
+        put(arena, str_from_cstr(operator_spelling(static_cast<Tok>(d.name - kNameOperatorTok))));
+    } else {
+        put(arena, str_lit("operator"));
+    }
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena_pos(arena) - start};
+}
+
+static u32 debug_file_index(Module* m, Str file) {
+    for (u32 i = 0; i < m->debug_files.count; ++i) {
+        if (str_eq(m->debug_files.data[i], file)) return i;
+    }
+    m->debug_files.push(file);
+    return m->debug_files.count - 1;
+}
+
+// Before a function's definition: its debug information, from the token it is declared at.
+static void debug_begin(Emit* e, u32 tok, Str name, Str linkage) {
+    Module* m = e->m;
+    if (!m->debug || tok == 0 || name.len == 0) return;
+    Str file = {};
+    u32 line = 0;
+    parse_token_place(e->s->p, tok, &file, &line);
+    if (line == 0) return;
+    DebugFn f = {};
+    f.file = debug_file_index(m, file);
+    f.line = line;
+    f.name = name;
+    f.linkage = linkage;
+    m->debug_fns.push(f);
+    e->debug_fn = m->debug_fns.count;
+    e->debug_file = file;
+    e->debug_line = line;
+    putf(e->out, ";dbgfn %u\n", m->debug_fns.count - 1);
+}
+
+// What is generated next comes from the token `tok`: its line, if it is in the function's file
+// (a token of a macro's body is where the macro was used: the line before stays).
+static void debug_at(Emit* e, u32 tok) {
+    if (e->debug_fn == 0 || tok == 0 || e->why != nullptr) return;
+    Str file = {};
+    u32 line = 0;
+    parse_token_place(e->s->p, tok, &file, &line);
+    if (line == 0 || line == e->debug_line || !str_eq(file, e->debug_file)) return;
+    e->debug_line = line;
+    putf(e->out, "  ;loc %u\n", line);
+}
+
+// A string in metadata: backslashes and quotes escaped.
+static void put_metadata_string(Arena* out, Str text) {
+    for (u64 i = 0; i < text.len; ++i) {
+        char c = text.data[i];
+        if (c == '\\' || c == '"' || static_cast<u8>(c) < 0x20 || static_cast<u8>(c) >= 0x7F) {
+            putf(out, "\\%02X", static_cast<u8>(c));
+        } else {
+            *static_cast<char*>(arena_push(out, 1, 1)) = c;
+        }
+    }
+}
+
+// The module's text from `start` on, its markers turned into "!dbg" attachments, and the
+// metadata after it.
+static void debug_finish(Module* m, u64 start) {
+    Arena* out = m->out;
+    Arena* scratch = m->scratch;
+    u64 len = arena_pos(out) - start;
+    u64 copy_at = arena_pos(scratch);
+    char* text = static_cast<char*>(arena_push(scratch, len + 1, 1));
+    std::memcpy(text, out->base + start, len);
+    arena_reset_to(out, start);
+    // Metadata numbers: the compile unit !0, the flags !1 and !2, the subroutine type !3, the
+    // files from !4, then the subprograms and locations as they are met.
+    Sema* s = m->s;
+    Str main_file = s->p->pp != nullptr ? s->p->pp->options.main_file : Str{};
+    Str directory = s->p->pp != nullptr ? s->p->pp->options.cwd : Str{};
+    u32 main_index = debug_file_index(m, main_file);
+    u32 next = 4 + m->debug_files.count;
+    u32* fn_ids = push_array_zero<u32>(scratch, m->debug_fns.count + 1);
+    HashMap<u64, u32> locations = {};
+    locations.init(scratch, 256);
+    u32 fn = 0;          // the function being written: its DebugFn + 1
+    u32 fn_id = 0;
+    u32 line = 0;
+    bool in_switch = false;
+    u32 pending = 0;
+    // The text goes to `out`; the locations are listed (id, line, scope) for the metadata after it.
+    Array<u32> listed = {};
+    listed.init(scratch, 256);
+    for (u64 at = 0; at < len;) {
+        u64 end = at;
+        while (end < len && text[end] != '\n') ++end;
+        Str l = Str{text + at, end - at};
+        u64 next_at = end < len ? end + 1 : end;
+        if (l.len > 7 && std::memcmp(l.data, ";dbgfn ", 7) == 0) {
+            pending = static_cast<u32>(std::strtoul(l.data + 7, nullptr, 10)) + 1;
+            at = next_at;
+            continue;
+        }
+        if (l.len > 7 && std::memcmp(l.data, "  ;loc ", 7) == 0) {
+            line = static_cast<u32>(std::strtoul(l.data + 7, nullptr, 10));
+            at = next_at;
+            continue;
+        }
+        if (l.len > 7 && std::memcmp(l.data, "define ", 7) == 0) {
+            fn = 0;
+            if (pending != 0 && pending <= m->debug_fns.count && l.len > 2 && l.data[l.len - 1] == '{') {
+                fn = pending;
+                fn_id = next++;
+                fn_ids[fn] = fn_id;
+                line = m->debug_fns.data[fn - 1].line;
+                put(out, Str{l.data, l.len - 1});
+                putf(out, "!dbg !%u {\n", fn_id);
+                pending = 0;
+                at = next_at;
+                continue;
+            }
+            pending = 0;
+        } else if (l.len == 1 && l.data[0] == '}') {
+            fn = 0;
+            in_switch = false;
+        } else if (fn != 0 && l.len > 2 && l.data[0] == ' ' && l.data[1] == ' ' && l.data[2] != ' ' && l.data[2] != ';') {
+            bool switch_start = l.len > 9 && std::memcmp(l.data, "  switch ", 9) == 0;
+            bool switch_end = in_switch && l.len == 3 && l.data[2] == ']';
+            if (switch_start) {
+                in_switch = true;
+            } else if (!in_switch || switch_end) {
+                in_switch = false;
+                u64 key = (u64{fn} << 32) | line;
+                u32* id = locations.find_or_add(key, 0);
+                if (*id == 0) {
+                    *id = next++;
+                    listed.push(*id);
+                    listed.push(line);
+                    listed.push(fn_id);
+                }
+                put(out, l);
+                putf(out, ", !dbg !%u\n", *id);
+                at = next_at;
+                continue;
+            }
+        }
+        put(out, l);
+        put(out, str_lit("\n"));
+        at = next_at;
+    }
+    // The metadata.
+    put(out, str_lit("!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2, !"));
+    putf(out, "%u}\n\n", next);
+    put(out, str_lit("!0 = distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: "));
+    putf(out, "!%u, producer: \"uc\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug, splitDebugInlining: false, nameTableKind: None)\n", 4 + main_index);
+    put(out, str_lit("!1 = !{i32 2, !\"CodeView\", i32 1}\n!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n!3 = !DISubroutineType(types: !{null})\n"));
+    for (u32 i = 0; i < m->debug_files.count; ++i) {
+        putf(out, "!%u = !DIFile(filename: \"", 4 + i);
+        put_metadata_string(out, m->debug_files.data[i]);
+        put(out, str_lit("\", directory: \""));
+        put_metadata_string(out, directory);
+        put(out, str_lit("\")\n"));
+    }
+    for (u32 i = 1; i <= m->debug_fns.count; ++i) {
+        if (fn_ids[i] == 0) continue;
+        const DebugFn& f = m->debug_fns.data[i - 1];
+        putf(out, "!%u = distinct !DISubprogram(name: \"", fn_ids[i]);
+        put_metadata_string(out, f.name);
+        put(out, str_lit("\", linkageName: \""));
+        put_metadata_string(out, f.linkage);
+        putf(out, "\", scope: !%u, file: !%u, line: %u, type: !3, scopeLine: %u, flags: DIFlagPrototyped, spFlags: DISPFlagDefinition | DISPFlagOptimized, unit: !0)\n",
+             4 + f.file, 4 + f.file, f.line, f.line);
+    }
+    // (With the global hashes of the types, .debug$H, as clang-cl's /Z7 has them.)
+    putf(out, "!%u = !{i32 2, !\"CodeViewGHash\", i32 1}\n", next);
+    for (u32 i = 0; i + 2 < listed.count; i += 3) putf(out, "!%u = !DILocation(line: %u, scope: !%u)\n", listed.data[i], listed.data[i + 1], listed.data[i + 2]);
+    arena_reset_to(scratch, copy_at);
+}
+
 // The slot of a local variable or a parameter.
 void put_slot(Emit* e, u32 decl) { putf(e->out, "%%v%u", decl); }
 
@@ -8452,6 +8741,7 @@ void statement(Emit* e, u32 node) {
         e->scope_clean[e->scope_depth] = e->clean_count;
         e->scope_ids[e->scope_depth++] = ++e->scope_next;
     }
+    if (kind != NodeKind::Compound) debug_at(e, e->s->p->nodes.data[node].tok);
     statement_inner(e, node);
     if (scoped) --e->scope_depth;
     switch (kind) {
@@ -10521,6 +10811,12 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->this_class = info.this_offset != kNoThis ? info.this_class : 0;
         e->result = ft.a;
         Passing result = result_passing(s, ft.a, e->this_class != 0);
+        if (m->debug) {
+            char* lambda_name = static_cast<char*>(arena_push(m->scratch, 24, 1));
+            int lambda_len = std::snprintf(lambda_name, 24, "lambda.%u", info.number);
+            Str shown = Str{lambda_name, static_cast<u64>(lambda_len)};
+            debug_begin(e, ln.tok, shown, shown);
+        }
         put(e->out, str_lit("define internal "));
         if (result.how == kPassBad) {
             fail(e, "a function that returns this type");
@@ -10731,6 +11027,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         // A definition's linkage is its first declaration's, which may be the one that says
         // static or inline; either says it here.
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
+        if (m->debug) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name);
         putf(e->out, "define %s", linkage);
         Passing result = result_passing(s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;
@@ -12131,7 +12428,7 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
     putf(m->out, "; not generated: %.*s: %s\n\n", S(shown), why);
 }
 
-Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
+Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
     Temp temp = temp_begin(scratch);
@@ -12162,6 +12459,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     m->failed_globals.init(scratch, 16);
     m->global_init_names.init(scratch, 16);
     m->global_init_keys.init(scratch, 16);
+    m->debug = !options.no_debug_info;
+    m->debug_files.init(scratch, 16);
+    m->debug_fns.init(scratch, 256);
     *stats = IrStats{};
     put(out, str_lit("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"));
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
@@ -12339,6 +12639,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
         }
         putf(out, ", align %u\n\n", align);
     }
+    if (m->debug) debug_finish(m, start);
     temp_end(temp);
     return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};
 }

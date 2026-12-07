@@ -1,7 +1,7 @@
 // Test tool: preprocesses, parses and analyses translation units and writes the layout of their
 // records in clang's -fdump-record-layouts-complete format, for tools/sema/compare_layouts.py.
 //
-//   sema_dump --jobs <list> [--passes <n>] [--trace <file>] [--types | --mangle | --ir]
+//   sema_dump --jobs <list> [--passes <n>] [--trace <file>] [--types | --mangle | --ir [--no-debug-info]]
 //       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
 //       All jobs run in one session. Prints one line of timing and counts per job, then totals.
 //       With --trace, <file> gets a line for each record that could not be laid out, saying
@@ -32,6 +32,7 @@ int main(int argc, char** argv) {
     bool mangle = false;  // write each function's and variable's mangled name to <output file>.mangled
     bool ir = false;      // write the translation unit's LLVM module to <output file>.ll
     bool vtables = false; // write each class's table of virtual functions to <output file>.vtables
+    IrOptions ir_options = {};
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
             list_path = argv[++i];
@@ -43,6 +44,8 @@ int main(int argc, char** argv) {
             mangle = true;
         } else if (strcmp(argv[i], "--ir") == 0) {
             ir = true;
+        } else if (strcmp(argv[i], "--no-debug-info") == 0) {
+            ir_options.no_debug_info = true;  // (--ir writes the module without debug information)
         } else if (strcmp(argv[i], "--vtables") == 0) {
             vtables = true;
         } else if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
@@ -132,7 +135,7 @@ int main(int argc, char** argv) {
             arena_reset(&out_arena);
             IrStats ir_stats = {};
             Str text = vtables ? sema_dump_vtables(&sema, &out_arena)
-                       : ir ? ir_emit_module(&sema, &out_arena, &trace_arena, &ir_stats)
+                       : ir ? ir_emit_module(&sema, &out_arena, &trace_arena, &ir_stats, ir_options)
                           : mangle ? sema_dump_mangled(&sema, &out_arena)
                                    : types ? sema_dump_expression_types(&sema, &out_arena) : sema_dump_layouts(&sema, &out_arena);
             double sema_seconds = seconds_since(t1);

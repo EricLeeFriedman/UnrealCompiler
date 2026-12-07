@@ -1879,6 +1879,20 @@ declared move). Each object file whose translation unit defines the class define
 class, as MSVC does. Their names are `sema_mangle_special`'s. On the 72 compiles they are the
 same 346 as clang's, with none more.
 
+The module carries CodeView debug information, as clang-cl's /Z7 does (IrOptions'
+default; `sema_dump --ir --no-debug-info` leaves it out, and the IR cases are recorded
+without it, since it names the folder a case was in). So far it is the first part of /Z7:
+each function written from source a DISubprogram (its name with its namespaces and classes,
+its mangled name, its file and line), each of its instructions the line of the statement it
+comes from (a token of a macro's body keeps the line before: where the macro was used), the
+compile unit and its files, and the "CodeView" and "CodeViewGHash" module flags, so that
+LLVM writes .debug$S, .debug$T and .debug$H. While a function is generated its text holds a
+line ";dbgfn <index>" before its definition and "  ;loc <line>" lines where the line changes;
+`debug_finish` turns those into "!dbg" attachments and the metadata once the module is done.
+Not yet: the types (clang-cl, given -fstandalone-debug, describes every class in full: its
+.debug$T is about 25 MB on PhysScene_Chaos.cpp against our 0.1 MB), parameters and local
+variables, global variables, and lines for the expressions within a statement.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.

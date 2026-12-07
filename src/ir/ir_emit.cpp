@@ -71,7 +71,9 @@ namespace uc {
 
 namespace {
 
-enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer, kVector };
+// kPair: a pointer to a member function of a class with more than one base, the function's address
+// and the adjustment of "this", { ptr, i32 }.
+enum : u8 { kNone, kVoid, kBool, kInt, kFloat, kPointer, kVector, kPair };
 enum : u32 { kNoLabel = 0xFFFFFFFFu };
 
 // What a type is to the machine. A bool is one bit as a value and a byte in memory.
@@ -347,8 +349,8 @@ Scalar scalar_of(Sema* s, QualType type) {
         case TypeKind::RValueRef: return Scalar{kPointer, 64, false};
         case TypeKind::MemberPointer: {
             // A pointer to a member function of a class with one line of bases is the
-            // function's address (a class with more keeps an adjustment of "this" beside it,
-            // which is not generated yet).
+            // function's address; a class with more keeps an adjustment of "this" beside it
+            // (kPair). One of a class with a virtual base, 24 bytes, is not generated yet.
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
@@ -356,6 +358,7 @@ Scalar scalar_of(Sema* s, QualType type) {
             // (A pointer to a data member of a class with no virtual base is the member's offset,
             // a 32-bit number; null is -1.)
             if (canonical_type(s, c.a).kind != TypeKind::Function) return size == 4 ? Scalar{kInt, 32, true} : none;
+            if (size == 16) return Scalar{kPair, 128, false};
             if (size != 8) return none;
             return Scalar{kPointer, 64, false};
         }
@@ -414,6 +417,7 @@ const char* reg_type(Scalar sc) {
         case kVoid: return "void";
         case kBool: return "i1";
         case kPointer: return "ptr";
+        case kPair: return "{ ptr, i32 }";
         case kFloat: return sc.bits == 32 ? "float" : "double";
         case kInt: return sc.bits == 8 ? "i8" : sc.bits == 16 ? "i16" : sc.bits == 32 ? "i32" : "i64";
         case kVector: {
@@ -442,7 +446,7 @@ u32 scalar_align(Scalar sc) {
     // may be anywhere: loads and stores claim nothing about where it is, and LLVM aligns the
     // slots it keeps as it likes.)
     if (sc.kind == kVector) return 1;
-    return sc.kind == kPointer ? 8 : sc.kind == kBool ? 1 : sc.bits / 8u;
+    return sc.kind == kPointer || sc.kind == kPair ? 8 : sc.kind == kBool ? 1 : sc.bits / 8u;
 }
 
 bool is_reference(Sema* s, QualType type) {
@@ -1016,6 +1020,27 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(made), reg_type(from), S(v.text), reg_type(to));
         return made;
     }
+    if (from.kind == kPair || to.kind == kPair) {
+        // A pointer to a member function and its adjustment: true where the function is not
+        // null; made from a null pointer constant, or from the function alone (adjusted by 0).
+        ensure_block(e);
+        if (from.kind == kPair && to.kind == kPair) return v.text;
+        if (from.kind == kPair && to.kind == kBool) {
+            Str function = temp_name(e);
+            Str made = temp_name(e);
+            putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 0\n", S(function), S(v.text));
+            putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(made), S(function));
+            return made;
+        }
+        if (to.kind == kPair && (from.kind == kInt || from.kind == kPointer) && (str_eq(v.text, str_lit("0")) || str_eq(v.text, str_lit("null")))) return str_lit("zeroinitializer");
+        if (to.kind == kPair && from.kind == kPointer) {
+            Str made = temp_name(e);
+            putf(e->out, "  %.*s = insertvalue { ptr, i32 } zeroinitializer, ptr %.*s, 0\n", S(made), S(v.text));
+            return made;
+        }
+        fail(e, "a conversion of a pointer to a member function of this kind");
+        return Str{};
+    }
     ensure_block(e);
     if (to.kind == kBool) {
         if (from.kind == kBool) return v.text;
@@ -1127,6 +1152,46 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
             }
         }
     }
+    if (e->why == nullptr && v.type != 0 && canonical_type(s, to).kind == TypeKind::MemberPointer && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
+        canonical_type(s, canonical_type(s, to).a).kind == TypeKind::Function && (made.scalar.kind == kPair || v.scalar.kind == kPair)) {
+        // A pointer to a member function of one class as one of another: the adjustment of
+        // "this" grows by where a base is in the derived class (and shrinks back, for a cast
+        // that says so). Null stays null. Given to a class with one line of bases, the function.
+        QualType from_class = canonical(s, canonical_type(s, v.type).b) & ~kQualMask;
+        QualType to_class = canonical(s, canonical_type(s, to).b) & ~kQualMask;
+        u64 offset = 0;
+        bool down = false;
+        if (from_class != to_class && !class_offset(s, to_class, from_class, &offset, &down)) return fail(e, "a pointer to a member function of a class that is not a base");
+        if (from_class == to_class) offset = 0;
+        if (made.scalar.kind == kPointer) {
+            // (To a class whose pointers are the function alone: the adjustment is dropped.)
+            if (v.scalar.kind != kPair) return fail(e, "a conversion of a pointer to a member function of this kind");
+            ensure_block(e);
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 0\n", S(made.text), S(v.text));
+            return made;
+        }
+        if (offset == 0) {
+            made.text = to_scalar(e, v, made.scalar, is_explicit);
+            return made;
+        }
+        Str pair = to_scalar(e, v, made.scalar, is_explicit);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Str function = temp_name(e);
+        Str adjust = temp_name(e);
+        Str moved = temp_name(e);
+        Str with = temp_name(e);
+        Str is_null = temp_name(e);
+        made.text = temp_name(e);
+        putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 0\n", S(function), S(pair));
+        putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 1\n", S(adjust), S(pair));
+        putf(e->out, "  %.*s = %s i32 %.*s, %llu\n", S(moved), down ? "sub" : "add", S(adjust), static_cast<unsigned long long>(offset));
+        putf(e->out, "  %.*s = insertvalue { ptr, i32 } %.*s, i32 %.*s, 1\n", S(with), S(pair), S(moved));
+        putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(function));
+        putf(e->out, "  %.*s = select i1 %.*s, { ptr, i32 } zeroinitializer, { ptr, i32 } %.*s\n", S(made.text), S(is_null), S(with));
+        return made;
+    }
     if (e->why == nullptr && v.type != 0 && canonical_type(s, v.type).kind == TypeKind::Pointer && canonical_type(s, to).kind == TypeKind::Pointer) {
         // A pointer to an object as a pointer to its base points at the base's part of it
         // (and back, for a cast that says so); a null pointer stays null.
@@ -1212,6 +1277,12 @@ Passing param_passing(Sema* s, QualType type) {
     }
     pass.scalar = scalar_of(s, type);
     pass.how = pass.scalar.kind == kNone || pass.scalar.kind == kVoid ? kPassBad : kPassScalar;
+    if (pass.scalar.kind == kPair) {
+        // 16 bytes, passed as an object of that size is: by the address of a copy.
+        pass.how = kPassAddress;
+        pass.size = 16;
+        pass.align = 8;
+    }
     return pass;
 }
 
@@ -1257,6 +1328,12 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
     if (canonical_type(s, type).kind != TypeKind::Record) {
         pass.scalar = scalar_of(s, type);
         pass.how = pass.scalar.kind == kNone ? kPassBad : pass.scalar.kind == kVoid ? kPassVoid : kPassScalar;
+        if (pass.scalar.kind == kPair) {
+            // Returned through the caller's pointer.
+            pass.how = kPassAddress;
+            pass.size = 16;
+            pass.align = 8;
+        }
         return pass;
     }
     pass = param_passing(s, type);
@@ -2580,7 +2657,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
             return Str{};
         }
         guarded = true;
-        std::snprintf(value, 32, "%s", sc.kind == kPointer ? "null" : sc.kind == kFloat ? "0.0" : sc.kind == kVector ? "zeroinitializer" : "0");
+        std::snprintf(value, 32, "%s", sc.kind == kPointer ? "null" : sc.kind == kFloat ? "0.0" : (sc.kind == kVector || sc.kind == kPair) ? "zeroinitializer" : "0");
     }
     // Its name, and how other object files see it.
     bool comdat = false;
@@ -2798,6 +2875,18 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
     return function_address(e, decl, inst, canonical(s, canonical_type(s, target).a) & ~kQualMask);
 }
 
+// A pointer to a member function of a class with more than one base: the function's address
+// and the adjustment of "this", as a constant.
+Val member_pair(Emit* e, Val function, u64 adjust, QualType type) {
+    char* text = static_cast<char*>(arena_push(e->scratch, function.text.len + 48, 1));
+    int len = std::snprintf(text, function.text.len + 48, "{ ptr %.*s, i32 %llu }", S(function.text), static_cast<unsigned long long>(adjust));
+    Val made = {};
+    made.text = Str{text, static_cast<u64>(len)};
+    made.type = type;
+    made.scalar = Scalar{kPair, 128, false};
+    return made;
+}
+
 // "&C::f", a pointer to a member function, of type `type`: the function's address. For a
 // virtual function it is the address of a small function that calls whichever function the
 // object's table has at f's slot ("??_9C@@$B" and the slot's place in the table, "AA"), which
@@ -2840,7 +2929,8 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         made.scalar = Scalar{kInt, 32, true};
         return made;
     }
-    if (scalar_of(s, type).kind != kPointer) return fail(e, "a pointer to a member function of a class with more than one base");
+    Scalar held = scalar_of(s, type);
+    if (held.kind != kPointer && held.kind != kPair) return fail(e, "a pointer to a member function of a class with a virtual base");
     u32 named = p->nodes.data[node].first;
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
     u32 decl = 0;
@@ -2853,13 +2943,29 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     bool is_virtual = (function_facts(s, declared, class_instance(s, inst), &unknown) & kFactVirtual) != 0;
     if (unknown) return fail(e, "a pointer to a member function that may be virtual");
     QualType fn_type = canonical(s, mc.a) & ~kQualMask;
+    // (Of a class with more than one base: the function and where the class it is a member of
+    // is in the one the pointer names, which "this" is moved by.)
+    u64 adjust = 0;
+    if (held.kind == kPair) {
+        bool down = false;
+        QualType owner = type_record(s, tag_key(s, home_scope(p, declared).owner), class_instance(s, inst));
+        if (!class_offset(s, canonical(s, mc.b) & ~kQualMask, canonical(s, owner) & ~kQualMask, &adjust, &down) || down) {
+            return fail(e, "a pointer to a member function of a base whose place is not known");
+        }
+    }
     if (!is_virtual) {
         Val made = function_address(e, decl, inst, fn_type);
         made.type = type;
+        if (held.kind == kPair) made = member_pair(e, made, adjust, type);
         return made;
     }
+    // (The slot may be in a base's table further into the class, as an overrider of that base's
+    // function is: "this" is moved to that table too.)
     u32 slot = 0;
-    if (!sema_vtable_slot(s, declared, class_instance(s, inst), &slot)) return fail(e, "a pointer to a virtual function whose slot is not known");
+    u64 table = 0;
+    if (!sema_vtable_place(s, declared, class_instance(s, inst), &table, &slot)) return fail(e, "a pointer to a virtual function whose slot is not known");
+    if (table != 0 && held.kind != kPair) return fail(e, "a pointer to a virtual function in a base's table");
+    adjust += table;
     u64 key = (u64{0x80000000u | class_instance(s, inst)} << 32) | declared;
     Val made = {};
     made.type = type;
@@ -2867,7 +2973,7 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     for (u32 i = 0; i < m->static_keys.count; ++i) {
         if (m->static_keys.data[i] != key) continue;
         made.text = m->static_names.data[i];
-        return made;
+        return held.kind == kPair ? member_pair(e, made, adjust, type) : made;
     }
     // The name: the class the function is declared in, and the slot's offset as names write numbers.
     u64 name_at = arena_pos(e->scratch);
@@ -2903,7 +3009,7 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     m->static_definitions.push(text);
     m->static_guards.push(Str{});
     made.text = name;
-    return made;
+    return held.kind == kPair ? member_pair(e, made, adjust, type) : made;
 }
 
 // What declaration `decl`, named by the expression at `node`, means as an operand.
@@ -3648,6 +3754,44 @@ Val binary_expr(Emit* e, u32 node) {
         if (a_member && !b_member) b = convert(e, b, a.type & ~kQualMask, false);
         if (b_member && !a_member) a = convert(e, a, b.type & ~kQualMask, false);
         if (e->why != nullptr) return Val{};
+        if (a.scalar.kind == kPair || b.scalar.kind == kPair) {
+            // Two pointers to member functions: the same function, and either null or with the
+            // same adjustment.
+            QualType common = a.scalar.kind == kPair ? a.type & ~kQualMask : b.type & ~kQualMask;
+            Str x = convert(e, a, common, false).text;
+            Str y = convert(e, b, common, false).text;
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str fx = temp_name(e);
+            Str fy = temp_name(e);
+            Str ax = temp_name(e);
+            Str ay = temp_name(e);
+            Str same_function = temp_name(e);
+            Str is_null = temp_name(e);
+            Str same_adjust = temp_name(e);
+            Str either = temp_name(e);
+            Str equal = temp_name(e);
+            putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 0\n", S(fx), S(x));
+            putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 0\n", S(fy), S(y));
+            putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 1\n", S(ax), S(x));
+            putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 1\n", S(ay), S(y));
+            putf(e->out, "  %.*s = icmp eq ptr %.*s, %.*s\n", S(same_function), S(fx), S(fy));
+            putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(fx));
+            putf(e->out, "  %.*s = icmp eq i32 %.*s, %.*s\n", S(same_adjust), S(ax), S(ay));
+            putf(e->out, "  %.*s = or i1 %.*s, %.*s\n", S(either), S(is_null), S(same_adjust));
+            putf(e->out, "  %.*s = and i1 %.*s, %.*s\n", S(equal), S(same_function), S(either));
+            Val result = {};
+            result.type = type_builtin(s, Builtin::Bool);
+            result.scalar = Scalar{kBool, 1, false};
+            result.text = equal;
+            if (op == Tok::ExclaimEqual) {
+                result.text = temp_name(e);
+                putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(result.text), S(equal));
+            } else if (op != Tok::EqualEqual) {
+                return fail(e, "an ordering of pointers to member functions");
+            }
+            return convert(e, result, typed.type, false);
+        }
     }
     switch (op) {
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
@@ -4548,7 +4692,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (e->why != nullptr) return Val{};
                     if (made.scalar.kind == kNone || made.scalar.kind == kVoid) return fail(e, "a reference bound to a temporary of this type");
                     // (A vector standing alone is aligned to its size, which whoever takes the reference may count on.)
-                    u32 holder_size = made.scalar.kind == kVector ? made.scalar.lanes * (made.scalar.bits / 8u) : scalar_align(made.scalar);
+                    u32 holder_size = made.scalar.kind == kVector ? made.scalar.lanes * (made.scalar.bits / 8u) : made.scalar.kind == kPair ? 16 : scalar_align(made.scalar);
                     Str holder = temp_slot(e, holder_size, holder_size);
                     store(e, made, holder);
                     referred.text = holder;
@@ -4565,7 +4709,11 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             } else {
                 // An object: a copy of it, which is the callee's own.
                 Str copy = temp_slot(e, pass.size, pass.align);
-                if (given == nullptr && closure_with_objects(e->m, s, param) != nullptr) {
+                if (pass.scalar.kind == kPair) {
+                    // (A pointer to a member function of 16 bytes: its value, stored there.)
+                    Val value = given == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given[at].is_lvalue ? load(e, given[at]) : given[at];
+                    store(e, convert(e, value, param & ~kQualMask, false), copy);
+                } else if (given == nullptr && closure_with_objects(e->m, s, param) != nullptr) {
                     // A closure that holds objects: the lambda written here made in the copy, or
                     // another closure copied into it.
                     closure_into(e, arg, copy, param & ~kQualMask);
@@ -4723,7 +4871,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     }
     if (made.len != 0) {
         v.text = made;
-        v.scalar = Scalar{};
+        v.scalar = result.scalar.kind == kPair ? result.scalar : Scalar{};
     }
     return v;
 }
@@ -5669,7 +5817,7 @@ Val new_expr(Emit* e, u32 node) {
     Val value = {};
     if (in.first == 0) {
         value.scalar = sc;
-        value.text = sc.kind == kVector ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+        value.text = (sc.kind == kVector || sc.kind == kPair) ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
     } else {
         value = convert(e, rvalue(e, in.first), made, false);
     }
@@ -5867,7 +6015,8 @@ Val call_expr(Emit* e, u32 node) {
                 Expr held = (op == Tok::ArrowStar || op == Tok::PeriodStar) && right != 0 ? body_expr(&e->typer, right) : Expr{};
                 if (held.type != 0 && canonical_type(s, held.type).kind == TypeKind::MemberPointer) {
                     const Type mc = canonical_type(s, held.type);
-                    if (canonical_type(s, mc.a).kind != TypeKind::Function || scalar_of(s, held.type).kind != kPointer) {
+                    Scalar held_scalar = scalar_of(s, held.type);
+                    if (canonical_type(s, mc.a).kind != TypeKind::Function || (held_scalar.kind != kPointer && held_scalar.kind != kPair)) {
                         return fail(e, "a call through a pointer to a member of this kind");
                     }
                     Val object = op == Tok::ArrowStar ? rvalue(e, tn.first) : expr(e, tn.first);
@@ -5889,10 +6038,25 @@ Val call_expr(Emit* e, u32 node) {
                     }
                     Val function = rvalue(e, right);
                     if (e->why != nullptr) return Val{};
+                    Str on = offset_address(e, object.text, offset);
+                    if (held_scalar.kind == kPair) {
+                        // The function, and "this" moved by the adjustment beside it.
+                        ensure_block(e);
+                        Str address = temp_name(e);
+                        Str adjust = temp_name(e);
+                        Str wide = temp_name(e);
+                        Str moved = temp_name(e);
+                        putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 0\n", S(address), S(function.text));
+                        putf(e->out, "  %.*s = extractvalue { ptr, i32 } %.*s, 1\n", S(adjust), S(function.text));
+                        putf(e->out, "  %.*s = sext i32 %.*s to i64\n", S(wide), S(adjust));
+                        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(moved), S(on), S(wide));
+                        function.text = address;
+                        on = moved;
+                    }
                     ClosureCall call = {};
                     call.name = function.text;
                     call.fn_type = canonical(s, mc.a) & ~kQualMask;
-                    call.object = offset_address(e, object.text, offset);
+                    call.object = on;
                     call.with_this = true;
                     call.pointer = true;
                     call.member = true;
@@ -6621,7 +6785,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         }
         if (init == 0) {
             value.scalar = sc;
-            value.text = sc.kind == kVector ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+            value.text = (sc.kind == kVector || sc.kind == kPair) ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
         } else if (layout->inst != 0) {
             // In a class template's instance the initializer means what it does there
             // ("Index = kNull", a constant of the instance): typed there, generated here.
@@ -7504,7 +7668,7 @@ Val expr(Emit* e, u32 node) {
                     Val zero = {};
                     zero.type = typed.type;
                     zero.scalar = scalar;
-                    zero.text = scalar.kind == kVector ? str_lit("zeroinitializer") : scalar.kind == kPointer ? str_lit("null") : scalar.kind == kFloat ? str_lit("0.0") : scalar.kind == kBool ? str_lit("false") : str_lit("0");
+                    zero.text = (scalar.kind == kVector || scalar.kind == kPair) ? str_lit("zeroinitializer") : scalar.kind == kPointer ? str_lit("null") : scalar.kind == kFloat ? str_lit("0.0") : scalar.kind == kBool ? str_lit("false") : str_lit("0");
                     return zero;
                 }
                 // (Of an object, its conversion function, an explicit one too: "bool(x)".)
@@ -7985,7 +8149,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     if (zero) {
         value.scalar = sc;
         value.type = type;
-        value.text = sc.kind == kVector ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+        value.text = (sc.kind == kVector || sc.kind == kPair) ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
     } else {
         value = convert(e, rvalue_for(e, init, type), type & ~kQualMask, false);
     }
@@ -8803,6 +8967,17 @@ void statement_inner(Emit* e, u32 node) {
             }
             Val value = rvalue_for(e, n.first, e->result & ~kQualMask);
             if (e->why != nullptr) return;
+            if (sc.kind == kPair) {
+                // A pointer to a member function of 16 bytes: stored where the caller said.
+                Val made = convert(e, value, e->result & ~kQualMask, false);
+                if (e->why != nullptr) return;
+                store(e, made, str_lit("%ret"));
+                leave(e);
+                ensure_block(e);
+                put(e->out, str_lit("  ret void\n"));
+                e->terminated = true;
+                return;
+            }
             if (sc.kind == kVoid) {
                 // "return f();" in a function that returns nothing.
                 leave(e);
@@ -9316,7 +9491,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         Val value = {};
         if (value_node == 0) {
             value.scalar = sc;
-            value.text = sc.kind == kVector ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+            value.text = (sc.kind == kVector || sc.kind == kPair) ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
         } else {
             value = convert(e, rvalue(e, value_node), field_type & ~kQualMask, false);
         }

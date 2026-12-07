@@ -3432,6 +3432,9 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         case Overload::None:
             // No operator function, and no built-in operator takes the operands either.
             if (possible == 0) t->invalid = true;
+            // (For a comma, said: the built-in one is meant, which is not otherwise told from
+            // one that was never looked for.)
+            if (op == Tok::Comma) note_operator(t, 0, 0, kWhyNone);
             return builtin;
         case Overload::Chosen:
             // With no class operand, the built-in operator takes each exactly or by a
@@ -4302,7 +4305,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             u32 right_node = p->nodes.data[n.first].next;
             Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
             if (operands[0].type == 0 || operands[1].type == 0) return unknown();
-            return operator_expr(t, Tok::Comma, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, 0);
+            // (What is chosen is kept, as for any other operator: an operator, of a class, or
+            // the built-in one.)
+            t->op_key = node_key(t, node);
+            Expr e = operator_expr(t, Tok::Comma, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, 0);
+            t->op_key = 0;
+            return e;
         }
         case NodeKind::Assign: {
             t->op_key = node_key(t, node);
@@ -6462,6 +6470,12 @@ u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
     if (fn == 0 || !certain) return 0;
     want_body(s, fn, *inst);
     return fn;
+}
+
+bool body_builtin_comma(Typer* t, u32 node) {
+    if (type_expr(t, node, 0).type == 0) return false;
+    const u64* chosen = t->s->callees.find(node_key(t, node));
+    return chosen != nullptr && *chosen == ((u64{0xFFFFFFFFu} << 32) | kWhyNone);
 }
 
 u32 body_call_why(Typer* t, u32 node) {

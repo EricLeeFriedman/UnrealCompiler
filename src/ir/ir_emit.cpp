@@ -8236,14 +8236,18 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Fold: return fold_expr(e, node);
         case NodeKind::Comma: {
             if (is_overloaded(e, node)) return operator_call(e, node);
-            // (Semantic analysis does not look for an overloaded comma: with an operand that
-            // could have one, nothing is generated, unless the program declares none at all.)
             u32 operands[2] = {n.first, n.last};
+            bool objects = false;
             for (u32 operand : operands) {
                 Expr typed = body_expr(&e->typer, operand);
                 TypeKind kind = typed.type != 0 ? canonical_type(s, typed.type).kind : TypeKind::None;
                 if (kind == TypeKind::None) return fail(e, "a comma with an operand that has no type");
-                if ((kind == TypeKind::Record || kind == TypeKind::Enum) && declares_comma_operator(s)) return fail(e, "a comma with an operand of class or enum type");
+                objects = objects || kind == TypeKind::Record || kind == TypeKind::Enum;
+            }
+            // (With an operand of class or enum type where the program declares an operator
+            // comma, the built-in one only where semantic analysis found no function for it.)
+            if (objects && declares_comma_operator(s) && !body_builtin_comma(&e->typer, node)) {
+                return fail(e, "a comma with an operand of class or enum type");
             }
             expr(e, n.first);
             return expr(e, n.last);

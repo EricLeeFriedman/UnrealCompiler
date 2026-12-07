@@ -441,6 +441,32 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth);
 // The type of the variable `decl` declared with auto ("auto x = init;", "const auto& x = init;"),
 // a reference type for a reference; 0 if it is not one of the forms followed.
 QualType body_auto_type(Typer* t, u32 decl);
+
+// What one name of a structured binding (a DeclKind::Binding) stands for: an element of the
+// array, the value "get<i>" gives of a class like a tuple, or a member of a class. The object
+// the binding is of is a variable with no name, the Decomposition, declared as a variable of
+// type "auto" would be ([dcl.struct.bind]).
+enum : u8 { kBindArray = 1, kBindTuple, kBindField };
+struct BindingOf {
+    u32 whole;   // the Decomposition
+    u32 index;   // which name of it, from 0
+    u8 kind;
+    u8 reserved;
+    u16 reserved2;
+    QualType whole_type;  // the Decomposition's type, a reference type for a reference
+    // kBindField: the member, of class `holder` (the object's class or a base of it).
+    u32 field;
+    u32 field_inst;
+    QualType holder;
+    // kBindTuple: "get<index>(whole)" (or "whole.get<index>()"), and what it gives.
+    u32 get_fn;
+    u32 get_inst;
+    Expr got;
+    Expr value;  // the name, as an expression
+};
+UC_ASSERT_PLAIN_DATA(BindingOf);
+// False if the binding is not one that is followed.
+bool binding_of(Typer* t, u32 binding, BindingOf* out);
 // The operator-> of an object of class type `cls` ("p->m" calls it for the pointer), with its
 // instance in *inst; 0 if the class has none or which one is not certain.
 u32 body_arrow_function(Sema* s, QualType cls, u32* inst);

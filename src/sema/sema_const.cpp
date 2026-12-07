@@ -682,6 +682,9 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
     if (e->frame != nullptr && n.ref != 0) {
         for (u32 i = e->frame->count; i-- > 0;) {
             if (e->frame->decls[i] == n.ref) {
+                // (A pointer to member given to the call, whose value is not held: only its
+                // type, which deduced the template's arguments, is known.)
+                if (e->frame->values[i].width == 0) return fail(e, Why::Call);
                 *out = e->frame->values[i];
                 return true;
             }
@@ -842,6 +845,7 @@ Value* place_of(Eval* e, u32 node, u32 depth) {
     if (n.kind == NodeKind::Name && n.ref != 0) {
         for (u32 i = e->frame->count; i-- > 0;) {
             if (e->frame->decls[i] != n.ref) continue;
+            if (e->frame->values[i].width == 0) return nullptr;
             return &e->frame->values[i];  // (a pointer into an array too: "p++" moves it along)
         }
     }
@@ -1315,7 +1319,26 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 argc = 0;
     for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc >= 16 || p->nodes.data[arg].kind == NodeKind::Pack) return fail(e, Why::Call);
+        if (const Node an = p->nodes.data[arg]; an.kind == NodeKind::Unary && static_cast<Tok>(an.op) == Tok::Amp) {
+            QualType held = expression_type(e, arg, depth + 1);
+            if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::MemberPointer) {
+                args[argc] = {};
+                args[argc].type = canonical(s, held) & ~kQualMask;
+                ++argc;
+                continue;
+            }
+        }
         if (!eval(e, arg, &args[argc], depth + 1)) {
+            // A pointer to member ("&S::m", "P{}"): its type alone, for a function that does
+            // not read it (Unreal's TIsMemberPointerToFunction). Reading it fails.
+            QualType held = expression_type(e, arg, depth + 1);
+            if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::MemberPointer) {
+                e->why = Why::None;
+                args[argc] = {};
+                args[argc].type = canonical(s, held) & ~kQualMask;
+                ++argc;
+                continue;
+            }
             if (e->why == Why::Constant) e->why = Why::Call;
             return false;
         }
@@ -1398,6 +1421,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 viable = args[i].object != 0 && (ct.kind == TypeKind::Pointer || ct.kind == TypeKind::Array);
                 continue;
             }
+            if (args[i].width == 0) {
+                viable = ct.kind == TypeKind::MemberPointer || ct.kind == TypeKind::Param;
+                continue;
+            }
             viable = ct.kind == TypeKind::Param || ct.kind == TypeKind::Enum || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
         }
         if (!viable) continue;
@@ -1414,7 +1441,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     const Type ft = canonical_type(s, fn_type);
     for (u32 i = 0; i < argc; ++i) {
         QualType pt = s->type_lists.data[ft.b + i];
-        if (is_unresolved(s, pt) || args[i].object != 0) continue;
+        if (is_unresolved(s, pt) || args[i].object != 0 || args[i].width == 0) continue;
         const Type ct = canonical_type(s, pt);
         QualType target = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef ? ct.a : pt;
         bool ok = false;

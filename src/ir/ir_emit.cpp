@@ -2543,6 +2543,12 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
         bool number = sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat || sc.kind == kVector;
         // (An array of plain elements too: filled from its list as a local one is.)
         bool plain_array = c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete) && bytes_type(s, type, 0) && !needs_destruction(s, type, 0);
+        // (Or of objects that need no ending: their constructors run as a local array's do.)
+        if (c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete) && !needs_destruction(s, type, 0)) {
+            QualType element = type;
+            while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+            if (canonical_type(s, element).kind == TypeKind::Record && plain_layout(s, element) != nullptr) plain_array = true;
+        }
         if (!sema_size_align(s, type, &size, &align, &why) || size == 0 || !(number || plain_array || (c.kind == TypeKind::Record && plain_layout(s, type) != nullptr))) {
             fail(e, "a static local variable made the first time through, of this type");
             return Str{};
@@ -6386,7 +6392,8 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     if (fd.init == 0 && kind != TypeKind::Record) return;
     // (A union's members: only one with an initializer of its own is made, and as a number
     // or a pointer.)
-    if ((layout->flags & kLayoutUnion) && (fd.init == 0 || kind == TypeKind::Record || kind == TypeKind::Array)) {
+    // (An object with one is made by its constructor: "FSchemaView InnerSchema{NoInit};".)
+    if ((layout->flags & kLayoutUnion) && (fd.init == 0 || kind == TypeKind::Array)) {
         if (fd.init != 0) fail(e, "a union's member of this kind with an initializer");
         return;
     }

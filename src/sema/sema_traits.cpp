@@ -791,6 +791,9 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                         result = trait == Trait::IsTriviallyConstructible ? answer(trivial) : (trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown);
                     } else if (trait == Trait::IsTriviallyConstructible && (facts & kClassNonTrivialDefault)) {
                         result = Answer::No;
+                    } else if (trait == Trait::IsConstructible && (facts & kClassDefaultCtor) && !(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor))) {
+                        // A default constructor of its own, "T() = default;" among others.
+                        result = Answer::Yes;
                     }
                 }
                 break;

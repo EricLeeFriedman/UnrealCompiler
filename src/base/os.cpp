@@ -12,6 +12,7 @@
 #  include <windows.h>
 #else
 #  include <cstdlib>
+#  include <fcntl.h>
 #  include <sys/mman.h>
 #  include <unistd.h>
 #endif
@@ -86,6 +87,28 @@ void os_write(int fd, const char* data, u64 len) {
     }
 }
 
+bool os_map_file_at(const char* path, u64 offset, u64 size, u64 address, u64 reserved, bool* torn) {
+    *torn = false;
+    HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    HANDLE mapping = CreateFileMappingA(file, nullptr, PAGE_WRITECOPY, 0, 0, nullptr);
+    CloseHandle(file);
+    if (mapping == nullptr) return false;
+    // A view cannot go inside a reservation: the reservation gives way to the view and what is
+    // left of it.
+    void* at = reinterpret_cast<void*>(address);
+    *torn = true;
+    bool ok = VirtualFree(at, 0, MEM_RELEASE) != 0 &&
+              MapViewOfFileEx(mapping, FILE_MAP_COPY, static_cast<DWORD>(offset >> 32), static_cast<DWORD>(offset), static_cast<SIZE_T>(size), at) == at;
+    CloseHandle(mapping);
+    if (ok && size < reserved) {
+        void* rest = reinterpret_cast<void*>(address + size);
+        ok = VirtualAlloc(rest, static_cast<SIZE_T>(reserved - size), MEM_RESERVE, PAGE_NOACCESS) == rest;
+    }
+    if (ok) *torn = false;
+    return ok;
+}
+
 void os_abort() {
     if (IsDebuggerPresent()) DebugBreak();
     TerminateProcess(GetCurrentProcess(), 3);
@@ -148,6 +171,17 @@ void os_write(int fd, const char* data, u64 len) {
         data += written;
         len -= static_cast<u64>(written);
     }
+}
+
+bool os_map_file_at(const char* path, u64 offset, u64 size, u64 address, u64 reserved, bool* torn) {
+    (void)reserved;  // (MAP_FIXED replaces the start of the reservation and leaves the rest)
+    *torn = false;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    void* at = reinterpret_cast<void*>(address);
+    void* p = mmap(at, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(offset));
+    close(fd);
+    return p == at;  // (a MAP_FIXED that fails leaves the reservation as it was)
 }
 
 void os_abort() { std::abort(); }

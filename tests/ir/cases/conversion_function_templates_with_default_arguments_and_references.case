@@ -1,0 +1,28 @@
+template <class T> struct Compat { static constexpr bool Reinterpretable = false; using Type = T; };
+struct Obj { int v; };
+struct ObjPtr { Obj* p; };
+template <> struct Compat<ObjPtr> { static constexpr bool Reinterpretable = true; using Type = Obj*; };
+template <class E> struct Arr {
+    E* data;
+    int num;
+    Arr() : data(nullptr), num(0) {}
+    Arr(const Arr& o) : data(o.data), num(o.num) {}
+    template <class A = E, int = 0> requires (Compat<A>::Reinterpretable)
+    operator const Arr<typename Compat<A>::Type>& () const { return *reinterpret_cast<const Arr<typename Compat<A>::Type>*>(this); }
+};
+struct Wave { int w; };
+struct X { int v; };
+struct Box { X x; template <class T> operator T&() { return *reinterpret_cast<T*>(&x); } };
+template <class T, class... A> constexpr bool constructible = __is_constructible(T, A...);
+int run() {
+    int r = 0;
+    r += constructible<Arr<Wave>, Arr<int>> ? 1 : 0;
+    r += constructible<Arr<Obj*>, Arr<ObjPtr>> ? 2 : 0;
+    r += constructible<Arr<Obj*>, const Arr<ObjPtr>&> ? 4 : 0;
+    Box b{{5}};
+    X& x = b;
+    Arr<ObjPtr> from;
+    from.num = 3;
+    Arr<Obj*> to(from);
+    return r + x.v * 100 + to.num * 1000;
+}

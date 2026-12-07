@@ -5586,7 +5586,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             if ((rest.len != op.len && !f32 && !long_double) || std::memcmp(rest.data, op.data, op.len) != 0) continue;
             u32 operands = i == 4 ? 2 : 1;
             if (argc != operands || v.scalar.kind != kFloat) break;
-            Scalar wide = {kFloat, f32 ? 32u : 64u, true};
+            Scalar wide = {kFloat, static_cast<u8>(f32 ? 32 : 64), true};
             const char* ty = f32 ? "float" : "double";
             Str texts[2] = {};
             for (u32 k = 0; k < operands; ++k) {

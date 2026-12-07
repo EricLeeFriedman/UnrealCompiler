@@ -1,0 +1,11 @@
+struct Empty {};
+struct Base { int b = 7; int c; };
+struct Col final : public Empty { float SizeValue = 0; int Other = 3; };
+struct Two : Base, Empty { int x; int y = 9; };
+float Size() { return 4.0f; }
+template <class C> int take(C&& c) { return static_cast<int>(c.SizeValue) + c.Other * 10; }
+int run() {
+  Two t = { .x = 2 };
+  Col a = Col{ .SizeValue = Size() };
+  return take(Col{ .SizeValue = Size() }) + take(Col{ .Other = 5 }) * 100 + t.b * 10000 + t.c * 100000 + t.x * 1000000 + a.Other + t.y * 10000000;
+}

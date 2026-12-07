@@ -2234,7 +2234,13 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth) {
         // A lambda's object: what its body returns, if it takes that many arguments. The
         // result was worked out where the lambda is written.
         const QualType* result = s->closure_results.find((u64{c.d} << 32) | c.a);
-        if (lambda_pack_param(s, c.a) == 0 ? s->p->nodes.data[c.a].op != argc : argc + 1 < s->p->nodes.data[c.a].op) return unknown();
+        // (Parameters with defaults may be left out.)
+        u32 required = 0;
+        for (u32 param = s->p->nodes.data[c.a].ref, i = 0; param != 0 && i < s->p->nodes.data[c.a].op; param = s->p->decls.data[param].next, ++i) {
+            if (s->p->decls.data[param].init != 0) break;
+            ++required;
+        }
+        if (lambda_pack_param(s, c.a) == 0 ? (argc > s->p->nodes.data[c.a].op || argc < required) : argc + 1 < s->p->nodes.data[c.a].op) return unknown();
         if (result == nullptr || *result == 0) {
             // One with "auto" parameters, perhaps: what it returns for arguments of these types.
             const Parser* p = s->p;
@@ -4905,8 +4911,10 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             if (kind == NodeKind::Designator) return none;
             if (kind == NodeKind::InitList) {
                 // "T(a, {b, c})": the list has no type; the constructor chosen says what it makes.
-                // (Not inside braces, "T{{a}}", whose rules are others.)
-                if (t->in_template || n.kind == NodeKind::InitList || argc >= kMaxCallArgs) return unknown_result;
+                // (Inside braces, "T{{a}}", the copy and the move are not made from the inner list
+                // by a constructor ([over.best.ics]): that is not followed, and they are chosen
+                // only where nothing better is.)
+                if (t->in_template || argc >= kMaxCallArgs) return unknown_result;
                 Expr list = prvalue(type_builtin(s, Builtin::Void));
                 list.is_list = true;
                 u32 items = 0;
@@ -4926,6 +4934,18 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // constructor that is chosen or member by member.
             QualType chosen_type = r.implicit == kImplicitNone ? decl_type(s, r.decl, r.inst) : 0;
             const Type ft = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+            if (ft.kind == TypeKind::Function && r.list_element != 0 && braces) {
+                // "T{{a, b}, c}" by the constructor from a std::initializer_list<E>: each list
+                // among the elements must make an E.
+                QualType element = canonical(s, r.list_element) & ~kQualMask;
+                for (u32 i = 0; i < argc; ++i) {
+                    if (!args[i].is_list) continue;
+                    if (canonical_type(s, element).kind != TypeKind::Record) return unknown_result;
+                    OverloadResult how = constructor_for(t, element, list_nodes[i], false, depth + 1);
+                    if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
+                }
+                return r;
+            }
             if (ft.kind != TypeKind::Function || r.list_element != 0) return unknown_result;
             for (u32 i = 0; i < argc; ++i) {
                 if (!args[i].is_list) continue;

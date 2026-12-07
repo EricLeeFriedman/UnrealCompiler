@@ -620,8 +620,34 @@ u32 lookup_unqualified(Parser* p, u32 name) {
     ++p->stamp;
     p->lookup_dependent = false;
     u32 written_in = 0;
+    // A using-directive in a block makes the namespace's names as if declared in the namespace
+    // around the function, so after the scopes between: the members of the class a member
+    // function is of come before them.
+    u32 deferred[16] = {};
+    u32 deferred_count = 0;
     for (u32 scope = p->scope; scope != 0;) {
-        if (u32 found = lookup_linked(p, scope, name)) return found;
+        Scope* here = &p->scopes.data[scope];
+        if ((here->kind == ScopeKind::Block || here->kind == ScopeKind::Function) && here->stamp != p->stamp) {
+            here->stamp = p->stamp;
+            if (u32 found = lookup_local(p, scope, name)) return found;
+            for (u32 l = here->first_link; l != 0; l = p->links.data[l].next) {
+                u32 to = p->links.data[l].scope;
+                if (p->scopes.data[to].kind == ScopeKind::Namespace && deferred_count < 16) {
+                    deferred[deferred_count++] = to;
+                    continue;
+                }
+                if (u32 found = lookup_linked(p, to, name)) return found;
+            }
+        } else {
+            if (here->kind == ScopeKind::Namespace && deferred_count != 0) {
+                if (u32 found = lookup_linked(p, scope, name)) return found;
+                for (u32 i = 0; i < deferred_count; ++i) {
+                    if (u32 found = lookup_linked(p, deferred[i], name)) return found;
+                }
+                deferred_count = 0;
+            }
+            if (u32 found = lookup_linked(p, scope, name)) return found;
+        }
         const Scope& s = p->scopes.data[scope];
         // A member defined outside its class: the template parameters written there come next.
         for (u32 l = s.lexical; l != 0 && p->scopes.data[l].kind == ScopeKind::TemplateParams; l = p->scopes.data[l].parent) {
@@ -629,6 +655,9 @@ u32 lookup_unqualified(Parser* p, u32 name) {
         }
         if (s.lexical != 0 && written_in == 0) written_in = s.lexical;
         scope = s.parent;
+    }
+    for (u32 i = 0; i < deferred_count; ++i) {
+        if (u32 found = lookup_linked(p, deferred[i], name)) return found;
     }
     // Last, where the qualified name was written: a friend declaration names its own class's
     // members and parameters.

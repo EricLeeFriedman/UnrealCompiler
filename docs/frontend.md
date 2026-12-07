@@ -1769,6 +1769,11 @@ is_constructible of a class with no arguments is yes where it declares a default
 constructor ("T() = default;") that is not deleted. "decltype(x)(v)" in an expression keeps
 its operand, which a local or a member names.
 
+"return (T(a));" and "T x = (T(a));" make the object as without the parentheses. A class
+with several bases inherits the constructors of the one its using-declaration names
+("using TSlotBase<SlotType>::TSlotBase;" in TWidgetSlotWithAttributeSupport); where that base
+is its first, the others are made after it as with nothing written.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2485,14 +2490,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 266 |
-| Functions generated in them, all computing what clang's do | 2555 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2328 |
+| Cases | 267 |
+| Functions generated in them, all computing what clang's do | 2565 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2338 |
 
-On the 72 quick-benchmark compiles, 254,059 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 254,247 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 254,014 are generated: 99.98%. Three of the 72 compiles
+each compile that uses them). 254,205 are generated: 99.98%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

@@ -478,6 +478,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->targs.push(no_arg);
     s->completed.init(&s->arena);
     s->pack_subs.init(&s->arena);
+    s->closure_binds.init(&s->arena, 1 << 4);
+    s->closure_bind_list.init(&s->arena);
     s->const_cells.init(&s->arena);
     s->trait_ids.init(&s->arena, 1 << 8);
     s->spec_insts.init(&s->arena);

@@ -351,6 +351,16 @@ struct PackSub {
 };
 UC_ASSERT_PLAIN_DATA(PackSub);
 
+// The types the "auto" parameters of the lambdas around a lambda had where its expression was
+// typed: what its body is typed with wherever its class is called (Sema::closure_binds).
+struct ClosureBind {
+    u32 count;
+    u32 params[8];
+    QualType types[8];
+    u64 variant;
+};
+UC_ASSERT_PLAIN_DATA(ClosureBind);
+
 struct Sema {
     Parser* p;
     SemaOptions options;
@@ -441,6 +451,10 @@ struct Sema {
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
     Array<Entity> completed;      // classes in an instance whose definition was needed, in order
     Array<PackSub> pack_subs;
+    HashMap<u64, u32> closure_binds;     // a Lambda node | instance << 32, written inside a lambda with "auto"
+                                         //   parameters, to 1 + its ClosureBind in closure_bind_list, or ~0u
+                                         //   where it was typed with two different sets of types
+    Array<ClosureBind> closure_bind_list;
     Array<Value> const_cells;     // objects of classes and arrays that constants hold, past the call that
                                   //   made them: each a cell holding its length and type, then its slots
     HashMap<u32, u32> trait_ids;  // an identifier to the type trait it names

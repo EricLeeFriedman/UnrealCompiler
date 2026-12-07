@@ -608,6 +608,15 @@ static u32 lookup_linked(Parser* p, u32 scope, u32 name) {
     return 0;
 }
 
+// A template parameter `name` of a template around class scope `scope`, or 0.
+static u32 outer_template_param(Parser* p, u32 scope, u32 name) {
+    for (u32 around = p->scopes.data[scope].parent; around != 0; around = p->scopes.data[around].parent) {
+        if (p->scopes.data[around].kind != ScopeKind::TemplateParams) continue;
+        if (u32 found = lookup_local(p, around, name)) return found;
+    }
+    return 0;
+}
+
 u32 lookup_member(Parser* p, u32 scope, u32 name) {
     ++p->stats.lookups;
     ++p->stamp;
@@ -646,7 +655,17 @@ u32 lookup_unqualified(Parser* p, u32 name) {
                 }
                 deferred_count = 0;
             }
-            if (u32 found = lookup_linked(p, scope, name)) return found;
+            if (u32 found = lookup_linked(p, scope, name)) {
+                // (A member of a base that depends on the template's parameters is not found
+                // where a template parameter of that name is, [temp.local]: "IndexSize" in
+                // "template <int IndexSize> class TBufferArchive : public TMemoryWriter<IndexSize>,
+                // public TArray<uint8, TSizedDefaultAllocator<IndexSize>>", whose first base
+                // has a member IndexSize.)
+                if (here->kind == ScopeKind::Class && p->lookup_dependent && p->decls.data[found].scope != scope) {
+                    if (u32 param = outer_template_param(p, scope, name)) return param;
+                }
+                return found;
+            }
         }
         const Scope& s = p->scopes.data[scope];
         // A member defined outside its class: the template parameters written there come next.

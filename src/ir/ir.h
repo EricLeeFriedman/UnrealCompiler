@@ -27,7 +27,9 @@ struct IrOptions {
     // With a precompiled prefix whose object is linked too: the declarations before this one
     // (Parser::decls) are the prefix's. Its exported functions (dllexport, on them or their class)
     // are that object's, as clang-cl puts them in a /Yc PCH's object: the module only declares
-    // them, and with `pch_object` is that object, with only those.
+    // them, and with `pch_object` is that object, with only those. So are the debug descriptions
+    // of the classes the prefix defines (not templates' instances): that object describes them
+    // all, and the module declares them, for the debugger to find by their unique names.
     u32 prefix_decls;
     bool pch_object;
 };

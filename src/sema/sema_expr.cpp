@@ -5061,14 +5061,15 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             u32 inst = 0;
             int found = callee_of(&fn, &inst);
             if (found < 0) return -1;
-            // (Assigning a class by its own operator: a call the table may not name.)
-            if (found == 0 && (n.kind == NodeKind::Assign || n.kind == NodeKind::Subscript)) {
+            // (A built-in operator only where no operand could have an operator function of its
+            // own: the table names no function for some that do, a class's copy assignment.)
+            if (found == 0) {
                 for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
                     Expr operand = type_expr(t, c, 0);
                     if (operand.type == 0) return -1;
                     Type oc = canonical_type(s, operand.type);
                     if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
-                    if (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure) return -1;
+                    if (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure || oc.kind == TypeKind::Enum) return -1;
                 }
             }
             if (found == 1) {

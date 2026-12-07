@@ -66,11 +66,30 @@ bool same_args(Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
 
 // Whether `other`, a function with a body, is a definition of `fn`: its type in `inst` is
 // `fn`'s. *type is `fn`'s type there, read once.
+// How many template parameters function template `tmpl` declares.
+static u32 template_param_count(const Parser* p, u32 tmpl) {
+    u32 count = 0;
+    for (u32 child = p->decls.data[tmpl].first_child; child != 0; child = p->decls.data[child].next) {
+        DeclKind kind = p->decls.data[child].kind;
+        if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) ++count;
+    }
+    return count;
+}
+
 bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     const Parser* p = s->p;
     if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
     u32 body = p->decls.data[other].init;
     if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
+    // Templates that differ in their template parameters are different templates, though their
+    // instances have one type ("template <class T, class = enable_if_t<A<T>>> R f()" and
+    // "template <class E, class = enable_if_t<B<E>>, int = 0> R f()").
+    u32 fn_tmpl = p->decls.data[fn].parent;
+    u32 other_tmpl = p->decls.data[other].parent;
+    if (fn_tmpl != 0 && other_tmpl != 0 && p->decls.data[fn_tmpl].kind == DeclKind::FunctionTemplate && p->decls.data[other_tmpl].kind == DeclKind::FunctionTemplate &&
+        template_param_count(p, fn_tmpl) != template_param_count(p, other_tmpl)) {
+        return false;
+    }
     if (*type == 0) *type = decl_type(s, fn, inst);
     if (*type != 0 && is_unresolved(s, *type)) {
         Why w = unresolved_why(s, *type);

@@ -357,8 +357,11 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
     }
     if (f.kind == TypeKind::Closure && t.kind != TypeKind::Record) {
         // A lambda that captures nothing converts to a pointer to function; whether this one
-        // does, and to which, is not worked out. It is a conversion function's doing if so.
-        Conv c = conv_of(t.kind == TypeKind::Closure ? Rank::None : Rank::Unknown);
+        // does, and to which, is not worked out. It is a conversion function's doing if so:
+        // none where no conversion function may be used (the parameter of a constructor that
+        // converts), and none to anything but a pointer or a bool (a nullptr_t).
+        bool may = user_ok && (t.kind == TypeKind::Pointer || (t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool));
+        Conv c = conv_of(may ? Rank::Unknown : Rank::None);
         c.user_at_best = true;
         return c;
     }
@@ -597,7 +600,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         bool is_ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
         QualType target = is_ref ? canonical(s, tc.a) : canonical(s, to);
         if (tc.kind == TypeKind::LValueRef && !(qt_quals(target) & kQualConst)) return conv_of(Rank::None);
-        // (A number or a pointer is made of one initializer or none, never of several.)
+        // (A number or a pointer is made of one initializer or none, never of several. Of none,
+        // "{}", it is a zero: no conversion at all, [over.ics.list]. "LockWrite({})" given a
+        // pointer or a TArrayView.)
+        TypeKind target_kind = type_of(s, target).kind;
+        if (arg.list_count == 0 && (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
+            Conv c = conv_of(Rank::Exact);
+            c.is_ref = is_ref;
+            c.rref = tc.kind == TypeKind::RValueRef;
+            return c;
+        }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a
         // class made from it by one. (Its elements are checked once the function is chosen.)

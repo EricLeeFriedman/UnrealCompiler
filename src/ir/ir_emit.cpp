@@ -1054,7 +1054,9 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         if (from.kind == kFloat) {
             putf(e->out, "  %.*s = fcmp une %s %.*s, 0.0\n", S(made), reg_type(from), S(v.text));
         } else {
-            putf(e->out, "  %.*s = icmp ne %s %.*s, %s\n", S(made), reg_type(from), S(v.text), from.kind == kPointer ? "null" : "0");
+            // (A pointer to a data member is null when it is -1: 0 is a first member's offset.)
+            bool member = from.kind == kInt && v.type != 0 && !is_unresolved(e->s, v.type) && canonical_type(e->s, v.type).kind == TypeKind::MemberPointer;
+            putf(e->out, "  %.*s = icmp ne %s %.*s, %s\n", S(made), reg_type(from), S(v.text), from.kind == kPointer ? "null" : member ? "-1" : "0");
         }
         return made;
     }
@@ -1132,6 +1134,17 @@ bool class_offset(Sema* s, QualType from, QualType to, u64* offset, bool* down) 
     if (base_place(s, a, b->decl, offset, 0)) return true;
     *down = true;
     return base_place(s, b, a->decl, offset, 0);
+}
+
+// The value of a number or a pointer that is zero-initialized: for a pointer to a data member,
+// -1, its null (0 is a first member's offset).
+Str zero_text(Sema* s, QualType type, Scalar sc) {
+    if (sc.kind == kVector || sc.kind == kPair) return str_lit("zeroinitializer");
+    if (sc.kind == kPointer) return str_lit("null");
+    if (sc.kind == kFloat) return str_lit("0.0");
+    if (sc.kind == kBool) return str_lit("false");
+    if (sc.kind == kInt && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::MemberPointer) return str_lit("-1");
+    return str_lit("0");
 }
 
 Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
@@ -2081,6 +2094,15 @@ QualType declared_type(Emit* e, u32 decl) {
     }
     // (A local declared with them, "decltype(Values)...": for this call's types.)
     if (QualType bound = body_lambda_local_type(&e->typer, decl); bound != 0) return bound;
+    const DeclKind kind = e->s->p->decls.data[decl].kind;
+    // A structured binding's object, declared as a variable of type "auto" is; each of its names
+    // as a reference to what it names (a slot that holds that address).
+    if (kind == DeclKind::Decomposition) return body_auto_type(&e->typer, decl);
+    if (kind == DeclKind::Binding) {
+        BindingOf b = {};
+        if (!binding_of(&e->typer, decl, &b) || b.value.bit_width != 0) return 0;
+        return type_reference(e->s, b.value.type, false);
+    }
     QualType type = expr_decl_type(e->s, decl, e->typer.body_inst);
     if (type == 0 || is_unresolved(e->s, type)) {
         // "auto f = [...] { ... };": the lambda's closure type, which is known where it is written.
@@ -2703,7 +2725,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
             return Str{};
         }
         guarded = true;
-        std::snprintf(value, 32, "%s", sc.kind == kPointer ? "null" : sc.kind == kFloat ? "0.0" : (sc.kind == kVector || sc.kind == kPair) ? "zeroinitializer" : "0");
+        Str zero = sc.kind == kBool ? str_lit("0") : zero_text(s, type, sc);  // (a bool in memory is an i8)
+        std::snprintf(value, 32, "%.*s", S(zero));
     }
     // Its name, and how other object files see it.
     bool comdat = false;
@@ -2872,6 +2895,18 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
     const Parser* p = s->p;
     u32 decl = 0;
     u32 inst = 0;
+    if (p->nodes.data[node].kind == NodeKind::InitList && target != 0 && !is_unresolved(s, target)) {
+        // "f({})" or "f({x})" for a number or a pointer: zero, or x.
+        const Node& list = p->nodes.data[node];
+        Scalar scalar = scalar_of(s, target);
+        if (scalar.kind == kNone || scalar.kind == kVoid || list.first != list.last) return fail(e, "a list of initializers");
+        if (list.first != 0) return rvalue_for(e, list.first, target);
+        Val zero = {};
+        zero.type = target;
+        zero.scalar = scalar;
+        zero.text = zero_text(s, target, scalar);
+        return zero;
+    }
     Expr typed = e->why == nullptr ? body_expr(&e->typer, node) : Expr{};
     if (typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Closure && target != 0 && !is_unresolved(s, target) &&
         canonical_type(s, target).kind == TypeKind::Pointer) {
@@ -3207,6 +3242,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             }
         }
         return function_address(e, decl, fn_inst, fn_type);
+    }
+    if (d.kind == DeclKind::Binding) {
+        // A name of a structured binding: its slot holds the address of what it names.
+        QualType bound = declared_type(e, decl);
+        if (bound == 0 || is_unresolved(s, bound)) return fail(e, "a structured binding that is not followed");
+        return local_value(e, decl, bound);
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return fail(e, "a name that is not a variable");
     if (d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
@@ -4704,12 +4745,24 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
                 // "f({a, b})" for a reference to a class: a temporary of the class made from the list.
                 QualType made_type = canonical_type(s, param).a & ~kQualMask;
-                const RecordLayout* made_layout = canonical_type(s, made_type).kind == TypeKind::Record ? plain_layout(s, made_type) : nullptr;
-                if (made_layout == nullptr) return fail(e, "a list of initializers given to a reference to this");
-                converted = temp_slot(e, made_layout->size, made_layout->align);
-                if (e->why != nullptr) return Val{};
-                construct_into(e, made_type, arg, false, converted);
-                push_temp(e, converted, made_type);
+                Scalar made_scalar = scalar_of(s, made_type);
+                if (made_scalar.kind != kNone && made_scalar.kind != kVoid && made_scalar.kind != kVector && made_scalar.kind != kPair) {
+                    // (A number or a pointer from "{}" or "{x}": a temporary holding it.)
+                    Val value = rvalue_for(e, arg, made_type);
+                    if (e->why != nullptr) return Val{};
+                    value = convert(e, value, made_type, false);
+                    if (e->why != nullptr) return Val{};
+                    converted = temp_slot(e, scalar_align(made_scalar), scalar_align(made_scalar));
+                    store(e, value, converted);
+                }
+                const RecordLayout* made_layout = converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Record ? plain_layout(s, made_type) : nullptr;
+                if (converted.len == 0 && made_layout == nullptr) return fail(e, "a list of initializers given to a reference to this");
+                if (made_layout != nullptr) {
+                    converted = temp_slot(e, made_layout->size, made_layout->align);
+                    if (e->why != nullptr) return Val{};
+                    construct_into(e, made_type, arg, false, converted);
+                    push_temp(e, converted, made_type);
+                }
             } else if (is_reference(s, param) && given == nullptr && !to_function) {
                 converted = converted_for_reference(e, arg, canonical_type(s, param).a);
             }
@@ -5863,7 +5916,7 @@ Val new_expr(Emit* e, u32 node) {
     Val value = {};
     if (in.first == 0) {
         value.scalar = sc;
-        value.text = (sc.kind == kVector || sc.kind == kPair) ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+        value.text = zero_text(s, made, sc);
     } else {
         value = convert(e, rvalue(e, in.first), made, false);
     }
@@ -6831,7 +6884,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         }
         if (init == 0) {
             value.scalar = sc;
-            value.text = (sc.kind == kVector || sc.kind == kPair) ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+            value.text = zero_text(s, field_type, sc);
         } else if (layout->inst != 0) {
             // In a class template's instance the initializer means what it does there
             // ("Index = kNull", a constant of the instance): typed there, generated here.
@@ -7628,6 +7681,14 @@ Val expr(Emit* e, u32 node) {
             if (typed.type == 0) return fail(e, "a constant with no type");
             Value value = {};
             Why why = Why::None;
+            if (e->typer.lambda_count != 0 && n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type) {
+                // (In a lambda, of an expression: its type as it is typed there, which the
+                // evaluator, outside the lambda, may not have: "sizeof(__FUNCTION__)".)
+                Expr inside = body_expr(&e->typer, n.first);
+                u64 bytes = 0;
+                u32 bytes_align = 0;
+                if (inside.type != 0 && sema_size_align(s, inside.type, &bytes, &bytes_align, &why)) return constant(e, typed.type, bytes);
+            }
             if (eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
             // Of an expression the evaluator does not follow (a string literal): its type's size.
             Expr operand = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type ? body_expr(&e->typer, n.first) : Expr{};
@@ -7714,7 +7775,7 @@ Val expr(Emit* e, u32 node) {
                     Val zero = {};
                     zero.type = typed.type;
                     zero.scalar = scalar;
-                    zero.text = (scalar.kind == kVector || scalar.kind == kPair) ? str_lit("zeroinitializer") : scalar.kind == kPointer ? str_lit("null") : scalar.kind == kFloat ? str_lit("0.0") : scalar.kind == kBool ? str_lit("false") : str_lit("0");
+                    zero.text = zero_text(s, typed.type, scalar);
                     return zero;
                 }
                 // (Of an object, its conversion function, an explicit one too: "bool(x)".)
@@ -8125,6 +8186,42 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             init = in->first;
         }
     }
+    if (canonical_type(s, type).kind == TypeKind::Array && d.kind == DeclKind::Decomposition && !zero) {
+        // A structured binding's copy of an array: element by element.
+        Val from = expr(e, init);
+        if (e->why != nullptr) return;
+        if (!from.is_lvalue || canonical(s, from.type) != canonical(s, type & ~kQualMask)) {
+            fail(e, "a structured binding's copy of an array from something else");
+            return;
+        }
+        char* array_slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        int array_len = std::snprintf(array_slot, 16, "%%v%u", decl);
+        Str to = Str{array_slot, static_cast<u64>(array_len)};
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        const Type ac = canonical_type(s, type);
+        QualType element = ac.a & ~kQualMask;
+        if (!sema_size_align(s, type, &size, &align, &why) || ac.b == 0) {
+            fail(e, "a structured binding's copy of an array whose size is not known");
+            return;
+        }
+        if (bytes_type(s, type, 0)) {
+            ensure_block(e);
+            e->m->uses_memcpy = true;
+            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(to), align, S(from.text),
+                 static_cast<unsigned long long>(size));
+        } else if (canonical_type(s, element).kind == TypeKind::Record && ac.b <= 8) {
+            u64 each = size / ac.b;
+            for (u64 i = 0; i < ac.b && e->why == nullptr; ++i) copy_object(e, offset_address(e, to, each * i), offset_address(e, from.text, each * i), element, false, 0);
+        } else {
+            fail(e, "a structured binding's copy of an array of this kind");
+            return;
+        }
+        flush_temps(e);
+        if (ended) push_clean(e, Str{array_slot, static_cast<u64>(array_len)}, type & ~kQualMask);
+        return;
+    }
     if (canonical_type(s, type).kind == TypeKind::Array) {
         // An array of characters from a string literal: the literal's characters, and zeros
         // after them if the array is longer.
@@ -8195,11 +8292,73 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     if (zero) {
         value.scalar = sc;
         value.type = type;
-        value.text = (sc.kind == kVector || sc.kind == kPair) ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+        value.text = zero_text(s, type, sc);
     } else {
         value = convert(e, rvalue_for(e, init, type), type & ~kQualMask, false);
     }
     store(e, value, address);
+}
+
+// The names of the structured binding `whole`, once the object they are of is made: each one's
+// slot given the address of what it names, an element, a member, or what "get<i>" refers to.
+void bind_names(Emit* e, u32 whole, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    QualType whole_type = declared_type(e, whole);
+    if (whole_type == 0 || is_unresolved(s, whole_type)) {
+        fail(e, "a structured binding whose object has no type");
+        return;
+    }
+    for (u32 name = whole + 1; name < p->decls.count && p->decls.data[name].kind == DeclKind::Binding && e->why == nullptr; ++name) {
+        BindingOf b = {};
+        if (!binding_of(&e->typer, name, &b) || b.value.bit_width != 0) {
+            fail(e, "a structured binding that is not followed");
+            return;
+        }
+        Val object = local_value(e, whole, whole_type);
+        if (e->why != nullptr) return;
+        Str address = {};
+        switch (b.kind) {
+            case kBindArray: {
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!sema_size_align(s, b.value.type, &size, &align, &why)) {
+                    fail(e, "a structured binding of an array whose element's size is not known");
+                    return;
+                }
+                address = b.index == 0 ? object.text : offset_address(e, object.text, size * b.index);
+                break;
+            }
+            case kBindField: {
+                QualType field_type = expr_decl_type(s, b.field, b.field_inst);
+                if (field_type == 0 || is_unresolved(s, field_type)) {
+                    fail(e, "a structured binding of a member with no type");
+                    return;
+                }
+                Val member = field_of(e, object.text, b.holder, b.field, field_type, 0);
+                if (e->why != nullptr) return;
+                if (is_reference(s, field_type)) member = load(e, member);  // (a member that is a reference: what it refers to)
+                address = member.text;
+                break;
+            }
+            case kBindTuple: {
+                Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
+                if (e->why != nullptr) return;
+                if (!got.is_lvalue) {
+                    fail(e, "a structured binding to what get gives by value");
+                    return;
+                }
+                address = with_address(e, got).text;
+                flush_temps(e);
+                break;
+            }
+            default: fail(e, "a structured binding that is not followed"); return;
+        }
+        if (e->why != nullptr) return;
+        ensure_block(e);
+        putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(address), name);
+    }
 }
 
 void declaration_statement(Emit* e, const Node& n) {
@@ -8212,6 +8371,16 @@ void declaration_statement(Emit* e, const Node& n) {
                 declare_local(e, decl);
                 flush_temps(e);
                 break;
+            case DeclKind::Decomposition:
+                if (has_specifier(e->s, decl, Kw::static_) || has_specifier(e->s, decl, Kw::thread_local_)) {
+                    fail(e, "a static structured binding");
+                    break;
+                }
+                declare_local(e, decl);
+                flush_temps(e);
+                bind_names(e, decl, d.init);
+                break;
+            case DeclKind::Binding: break;  // given its address with its Decomposition
             case DeclKind::Typedef:
             case DeclKind::UsingDecl:
             case DeclKind::UsingDirective:
@@ -8532,6 +8701,8 @@ void range_for_statement(Emit* e, u32 node) {
         }
         flush_temps(e);
     }
+    if (e->why != nullptr) return;
+    if (s->p->decls.data[rf.variable].kind == DeclKind::Decomposition) bind_names(e, rf.variable, node);
     if (e->why != nullptr) return;
     e->loop_clean[e->loop_depth] = alive;
     e->continue_clean[e->loop_depth] = alive;
@@ -9324,7 +9495,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
-            if (d.kind != DeclKind::Var || d.parent != n.last) continue;
+            if ((d.kind != DeclKind::Var && d.kind != DeclKind::Decomposition && d.kind != DeclKind::Binding) || d.parent != n.last) continue;
             if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) continue;  // not in the frame
             QualType type = declared_type(e, decl);
             if (type == 0 || is_unresolved(s, type)) {
@@ -9566,7 +9737,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         Val value = {};
         if (value_node == 0) {
             value.scalar = sc;
-            value.text = (sc.kind == kVector || sc.kind == kPair) ? str_lit("zeroinitializer") : sc.kind == kPointer ? str_lit("null") : sc.kind == kFloat ? str_lit("0.0") : sc.kind == kBool ? str_lit("false") : str_lit("0");
+            value.text = zero_text(s, field_type, sc);
         } else {
             value = convert(e, rvalue(e, value_node), field_type & ~kQualMask, false);
         }

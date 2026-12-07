@@ -1417,8 +1417,18 @@ built-in one where both are pointers; "it != end" may be by an operator==, turne
 variable declared `auto` there has the type an element gives it (`auto_source`; the
 statement that declares a variable is found through `Sema::range_vars`, filled once). The
 calls are of functions with operands already worked out, which no expression stands for
-(`call_given`). Not followed: begin and end found outside the class, a range that is a
-temporary, and a structured binding.
+(`call_given`). Not followed: begin and end found outside the class, and a range that is a
+temporary.
+
+A structured binding, "auto& [a, b] = x;" or "for (const auto& [Key, Value] : Map)", is a
+variable with no name, the Decomposition, declared as a variable of type `auto` would be (an
+array by value is copied, not decayed), and a name for each part of it (`binding_of`): an
+element of an array; for a class that `std::tuple_size<E>` has a value for, what `get<i>`
+returns, found as a call would find it, with `std::tuple_element<i, E>::type` the name's type
+(TTuple, TPair and std::pair are such classes); otherwise the class's own members, in order.
+Each name has a slot holding the address of what it names, given when the Decomposition is
+made (`bind_names`). Not followed: a class whose members are a base's, a member `get`, a
+binding to a bit-field, one that is static, and one a lambda captures.
 
 A static local variable whose first value is not known while compiling is made the first
 time its declaration is come to, as the C++ runtime's guard arranges for threads (as clang
@@ -1824,6 +1834,21 @@ A function used as a value is its address also where it is reached through a ref
 "Forward<FunctorType>(InFunc)" with FunctorType a reference to a function (a TFunction made
 from a function). "a[x]" of a class whose operator[] overloads differ only in the kind of
 reference they take, and return the same type, is resolved to say which one is called.
+
+A lambda converts to a class only by a constructor that takes a pointer or a bool, or one
+whose parameter is deduced: never to a nullptr_t, and never by its own conversion function to
+make a constructor's argument, so a call given a lambda between `TUniqueFunction<void()>` and
+`TUniqueFunction<void(A, B)>` is decided by which one's constructor template accepts it. An
+argument "{}" given to a number, a pointer or an enum is that type's zero, no conversion at
+all ("LockWrite({})" between `FChaosScene*` and a TArrayView), also where the parameter is a
+reference to const. A pointer to a data member that is zero-initialized ("int S::* m{}", a
+member "m()") is -1, its null, and is null as a condition when it is -1.
+
+"__FUNCTION__" in a lambda is as clang-cl has it: the function the lambdas are in, with its
+parameters' types as they are written, then "::(anonymous class)::operator()" for each lambda,
+with the parameters of each but the innermost:
+"N::f(int, float)::(anonymous class)::operator()". "sizeof" of an expression in a lambda takes
+its type as it is typed there.
 
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
@@ -2541,21 +2566,16 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 304 |
-| Functions generated in them, all computing what clang's do | 2830 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2548 |
+| Cases | 307 |
+| Functions generated in them, all computing what clang's do | 2870 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2578 |
 
-On the 72 quick-benchmark compiles, 259,955 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 260,441 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 259,942 are generated: 99.99%. Three of the 72 compiles
-(`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
-of their functions generated. LLVM accepts all 72 modules
-(`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did
-not resolve, a call through something that is not a function's name, a class used as a value
-where only numbers are handled, and static locals. No module is complete yet:
-the one with the fewest functions missing lacks 15, nearly all of them functions of the
-headers every compile includes, so each of those that is generated brings all 72 closer. The count of functions that
+each compile that uses them). 260,432 are generated: 99.997%. 64 of the 72 compiles have
+every one of their functions generated; the other 8 lack 9 functions between them. LLVM
+accepts all 72 modules (`clang -msse4.2 -c` on each). The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one
 that was generated. Writing all 72 modules takes 7.6 s after parsing.
 (A function declared `static` after an attribute, as the compiler's own headers declare

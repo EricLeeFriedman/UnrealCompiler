@@ -407,6 +407,9 @@ struct Parser {
     HashMap<u32, u32> requires_clauses;  // a requires-clause's "requires" token to its expression's Node
     HashMap<u32, u32> decltypes;    // a decl-specifier's "decltype" token to its operand's Node
     Array<PackChange> packs;        // #pragma pack, in token order
+    u32 pack_value;                 // the value #pragma pack leaves after the tokens taken so far,
+    u32 pack_depth;                 //   and how many pushes are open (parser_append)
+    u32 pp_count;                   // how many of the preprocessor's tokens were taken
     Array<u32> linker_pragmas;      // #pragma comment(lib | linker, ...) and detect_mismatch: first token in pp->out, count
 
     u32 pos;            // the current token
@@ -440,6 +443,10 @@ bool parse_translation_unit(Parser* p, Pp* pp);
 void parser_begin(Parser* p, Pp* pp);
 // The second half: parses the tokens parser_begin took.
 bool parse_translation_unit_tokens(Parser* p);
+// For a translation unit parsed in two parts (a precompiled prefix, then the main file): after
+// parse_translation_unit_tokens has parsed the tokens so far, takes the ones the preprocessor
+// has appended since; parse_translation_unit_tokens then goes on with them.
+void parser_append(Parser* p);
 
 // Writes the declarations as lines, in the order and with the names clang's -ast-list gives
 // (after tools/parse/compare_with_clang.py's normalisation). For checking against clang.

@@ -80,6 +80,44 @@ TEST(arena_init_fails_cleanly_when_reservation_is_impossible) {
     CHECK_FATAL(arena_init(&arena, {.reserve_size = 0}));
 }
 
+TEST(arena_placement_reserves_at_fixed_addresses_in_order) {
+    // Far from the frontend's own base, and from anything the OS places.
+    const u64 base = 0x0000300000000000ull;
+    u32 listed = arena_placed_count();
+    Arena a = {};
+    Arena b = {};
+    Arena c = {};
+    arena_place_begin(base);
+    REQUIRE(arena_init(&a, {.reserve_size = kilobytes(100)}));  // rounded to 128 KiB
+    REQUIRE(arena_init(&b, {.reserve_size = megabytes(1)}));
+    CHECK(arena_place_end());
+    CHECK_EQ(reinterpret_cast<u64>(a.base), base);
+    CHECK_EQ(reinterpret_cast<u64>(b.base), base + kilobytes(128));
+    CHECK_EQ(arena_placed_count(), listed + 2);
+    CHECK(arena_placed(listed) == &a);
+    CHECK(arena_placed(listed + 1) == &b);
+    CHECK(arena_placed(listed + 2) == nullptr);
+    // Outside a placement, arenas go where the OS puts them, unlisted.
+    REQUIRE(arena_init(&c, {.reserve_size = megabytes(1)}));
+    CHECK_EQ(arena_placed_count(), listed + 2);
+    arena_destroy(&c);
+
+    // A range that is taken (b's) is a failed placement: the arena is reserved elsewhere,
+    // unlisted, and arena_place_end says so.
+    arena_place_begin(base + kilobytes(128));
+    REQUIRE(arena_init(&c, {.reserve_size = megabytes(1)}));
+    CHECK(!arena_place_end());
+    CHECK(reinterpret_cast<u64>(c.base) != base + kilobytes(128));
+    CHECK_EQ(arena_placed_count(), listed + 2);
+    arena_destroy(&c);
+    // Destroyed, an arena leaves the list.
+    arena_destroy(&a);
+    CHECK_EQ(arena_placed_count(), listed + 1);
+    CHECK(arena_placed(listed) == &b);
+    arena_destroy(&b);
+    CHECK_EQ(arena_placed_count(), listed);
+}
+
 TEST(arena_push_respects_every_alignment) {
     Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(64)}));

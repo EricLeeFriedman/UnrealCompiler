@@ -68,6 +68,19 @@ bool arena_init(Arena* arena, const ArenaDesc& desc);
 // Releases the whole range and returns the struct to all-zero.
 void arena_destroy(Arena* arena);
 
+// Placement, for an image of memory another process can read back at the same addresses (the
+// frontend's precompiled headers: see tests/sema/sema_dump.cpp). Between arena_place_begin and
+// arena_place_end each arena_init reserves its range at the next fixed address from `address`,
+// in the order of the calls, and is listed; a process that makes the same calls in the same
+// order gets the same addresses. False from arena_place_end if a range was not free (those
+// arenas were reserved where the OS chose, and are not listed).
+void arena_place_begin(u64 address);
+bool arena_place_end();
+// Placement is for one thread, while no other is making arenas. A placed arena is listed until
+// it is destroyed. The arenas placed, in order:
+u32 arena_placed_count();
+Arena* arena_placed(u32 index);
+
 namespace detail {
 void* arena_push_slow(Arena* arena, u64 size, u64 align);
 [[noreturn]] void arena_fatal_exhausted(const Arena* arena);

@@ -186,6 +186,8 @@ struct PpOptions {
     Str predefines;              // #define lines read before anything else: the target's and the command line's
     Str date;                    // __DATE__ without quotes, "Jan  1 1970"; empty gives "??? ?? ????"
     Str time;                    // __TIME__ without quotes; empty gives "??:??:??"
+    bool prefix_only;            // only the predefines and the forced includes: the main file is
+                                 //   entered later, by pp_enter_main (a precompiled prefix)
 };
 UC_ASSERT_PLAIN_DATA(PpOptions);
 
@@ -346,6 +348,11 @@ void pp_next(Pp* pp, PpToken* out);
 
 // Runs pp_next to the end, appending everything but the final Eof to pp->out.
 void pp_run(Pp* pp);
+
+// After a pp_begin with PpOptions::prefix_only has been run to its end: enters the main file
+// `main_file` (relative to the working directory), whose tokens pp_run then appends. False if
+// it cannot be read.
+bool pp_enter_main(Pp* pp, Str main_file);
 
 // The token's spelling: its text with backslash-newlines removed. Points into the file or
 // scratch text when it can; otherwise the cleaned copy is pushed on `arena`.

@@ -3,6 +3,11 @@
 add_executable(sema_dump sema_dump.cpp)
 target_include_directories(sema_dump PRIVATE ../pp)
 target_link_libraries(sema_dump PRIVATE uc_sema uc_ir)
+# Loaded at its preferred address, so that a precompiled prefix's pointers into the program (its
+# string literals) are right in the process that reads it back (pch.h).
+if(MSVC)
+    target_link_options(sema_dump PRIVATE /DYNAMICBASE:NO)
+endif()
 
 # Unit tests for semantic analysis, on the same heap-sealing runner as the base tests.
 add_executable(uc_sema_tests

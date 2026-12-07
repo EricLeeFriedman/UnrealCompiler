@@ -13,6 +13,10 @@ u64 os_page_size();
 // `size` must be a non-zero multiple of os_page_size().
 void* os_reserve(u64 size);
 
+// As os_reserve, at exactly `address` (a multiple of 64 KiB). Returns null if that range is
+// not free.
+void* os_reserve_at(u64 address, u64 size);
+
 // Backs [p, p+size) with zeroed, readable and writable memory. Both must be page multiples
 // inside one reservation. Returns false if the OS is out of memory (commit limit).
 bool os_commit(void* p, u64 size);

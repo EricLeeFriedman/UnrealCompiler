@@ -1285,6 +1285,8 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
         case NodeKind::Compound:
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 if (p->nodes.data[child].kind == NodeKind::MemInit) {
+                    // (A constructor's member initializers: run by construct before its body.)
+                    if (is_record_value(s, e->this_value)) continue;
                     fail(e, Why::Call);
                     return Flow::Fail;
                 }
@@ -1644,6 +1646,98 @@ Expr value_expr(Sema* s, const Value& v) {
     return x;
 }
 
+// The fields of the object a constructor makes (`e->this_value`, of class `record`), before its
+// body runs: each from its member initializer in `body` (0 for none), else from its default
+// member initializer, else left zero. Bases that hold something, and members of class type or
+// references given a value, are not followed yet.
+bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, record);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || layout->vbase_count != 0) return fail(e, Why::Call);
+    u32 base_slot = 0;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        const RecordLayout* inner = layout_of(s, b.decl, b.inst, &why);
+        if (inner == nullptr || depth > 64) return fail(e, Why::Call);
+        QualType base_type = type_record(s, b.decl, b.inst);
+        if (inner->field_count != 0 || inner->base_count != 0) {
+            // A base that holds something: in an object no constructor makes, its members'
+            // default initializers; under a constructor, not followed yet.
+            if (body != 0) return fail(e, Why::Call);
+            Eval in_base = *e;
+            in_base.this_value.bits += base_slot;
+            in_base.this_value.type = base_type;
+            if (!init_fields(&in_base, base_type, 0, depth + 1)) return fail(e, in_base.why == Why::None ? Why::Call : in_base.why);
+        }
+        base_slot += slot_count(s, base_type, 0);
+    }
+    u32 used = 0;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        const Decl& fd = p->decls.data[field];
+        if (fd.kind != DeclKind::Field) return fail(e, Why::Call);
+        // The initializer written for it: by the declaration the parser found, or by its name
+        // (the parser may have found a parameter named as the member is, "Data(Data)").
+        u32 mi = 0;
+        for (u32 child = body != 0 ? p->nodes.data[body].first : 0; child != 0 && mi == 0; child = p->nodes.data[child].next) {
+            const Node& written = p->nodes.data[child];
+            if (written.kind != NodeKind::MemInit) continue;
+            const PpToken& name = tok_at(s, written.tok);
+            bool unfound = written.ref == 0 || p->decls.data[written.ref].kind != DeclKind::Field;
+            bool by_name = unfound && name.kind == Tok::Identifier && name.ident == fd.name && written.extra == written.tok + 1;
+            if (written.ref == field || by_name) mi = child;
+        }
+        if (mi != 0) ++used;
+        u32 init = mi != 0 ? mi : fd.init;
+        QualType type = decl_type(s, field, layout->inst);
+        if (type == 0 || is_unresolved(s, type)) return fail(e, Why::Call);
+        TypeKind kind = canonical_type(s, type).kind;
+        if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) {
+            // (An array of numbers given nothing is zeros; a member of class type has a
+            // constructor of its own to run, not followed yet.)
+            QualType element = type;
+            while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+            TypeKind inner = canonical_type(s, element).kind;
+            if (init == 0 && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) continue;
+            return fail(e, Why::Call);
+        }
+        if (init == 0) continue;
+        const Node in = p->nodes.data[init];
+        u32 value_node = init;
+        Value v = int_value(0);
+        if (in.kind == NodeKind::MemInit || in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+            if (in.first != in.last) return fail(e, Why::Call);
+            value_node = in.first;  // (0 for "m()" and "m{}": zero)
+        }
+        if (value_node != 0) {
+            // (A default member initializer is read in the class, not in the constructor.)
+            Eval in_class = *e;
+            if (mi == 0) {
+                in_class.env = Env{layout->inst, field};
+                in_class.frame = nullptr;
+            }
+            if (!eval(&in_class, value_node, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+        }
+        bool ok = false;
+        Value converted = convert_to(s, v, type, &ok);
+        u32 at = 0;
+        QualType slot_type = 0;
+        u64 have = 0;
+        Value* slots = block_slots(e, e->this_value.object, &have);
+        if (!ok || !field_slot(s, record, field, &at, &slot_type, 0) || slots == nullptr || e->this_value.bits + at >= have) return fail(e, Why::Call);
+        slots[e->this_value.bits + at] = converted;
+    }
+    // (Any other member initializer, of a base or of the class itself, is not followed yet.)
+    u32 written = 0;
+    for (u32 child = body != 0 ? p->nodes.data[body].first : 0; child != 0; child = p->nodes.data[child].next) {
+        if (p->nodes.data[child].kind == NodeKind::MemInit) ++written;
+    }
+    return written == used || fail(e, Why::Call);
+}
+
 bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -1659,7 +1753,12 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     bool nothing = argc == 0 && (r.kind == Overload::None || (r.kind == Overload::Chosen && (r.implicit != kImplicitNone || p->decls.data[r.decl].init == 0)));
     if (!nothing && (r.kind != Overload::Chosen || r.implicit != kImplicitNone)) return fail(e, Why::Call);
     if (!new_block(e, record, length, out)) return fail(e, Why::Call);
-    if (nothing) return true;
+    if (nothing) {
+        // (Its members' default initializers still give them their values.)
+        Eval inner = {s, e->env, Why::None, nullptr, e->calls + 1, e->cells};
+        inner.this_value = *out;
+        return init_fields(&inner, record, 0, depth + 1) || fail(e, inner.why == Why::None ? Why::Call : inner.why);
+    }
     u32 ctor = r.decl;
     const Decl fd = p->decls.data[ctor];
     if (fd.init == 0 || !is_constexpr_function(s, ctor)) return fail(e, Why::Call);
@@ -1669,7 +1768,7 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     Eval inner = {s, Env{r.inst, ctor}, Why::None, &frame, e->calls + 1, e->cells};
     inner.this_value = *out;
     Value result = {};
-    Flow flow = filled ? exec(&inner, fd.init, &result, depth + 1) : Flow::Fail;
+    Flow flow = filled && init_fields(&inner, record, fd.init, depth + 1) ? exec(&inner, fd.init, &result, depth + 1) : Flow::Fail;
     temp_end(temp);
     if (flow != Flow::Next && flow != Flow::Return) return fail(e, inner.why == Why::None || inner.why == Why::Constant ? Why::Call : inner.why);
     return true;
@@ -1683,7 +1782,18 @@ bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth) {
     Value args[16] = {};
     Expr typed[16] = {};
     u32 argc = 0;
-    const Node in = init != 0 ? p->nodes.data[init] : Node{};
+    Node in = init != 0 ? p->nodes.data[init] : Node{};
+    if (in.kind == NodeKind::Construct && in.first != 0 && p->nodes.data[in.first].kind == NodeKind::Type) {
+        // "T(args)" or "T{args}" of this class: made from those, as "(args)" would be.
+        const Node tn = p->nodes.data[in.first];
+        QualType made = read_type_id(s, tn.tok, tn.extra, e->env);
+        if (made != 0 && !is_unresolved(s, made) && (canonical(s, made) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
+            u32 first = tn.next;
+            if (first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) first = p->nodes.data[first].first;
+            in.kind = NodeKind::ParenInit;
+            in.first = first;
+        }
+    }
     if (init != 0 && in.kind != NodeKind::ParenInit && in.kind != NodeKind::InitList) {
         Value v = {};
         if (!eval(e, init, &v, depth + 1)) return false;
@@ -2827,6 +2937,30 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {
     u32 at = static_cast<u32>(object.bits);
     std::memset(out, 0, size);
     return write_object(s, object.type, slots, length, &at, out, size, 0, 0);
+}
+
+bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size) {
+    const Decl& d = s->p->decls.data[decl];
+    QualType record = canonical(s, type) & ~kQualMask;
+    if (canonical_type(s, record).kind != TypeKind::Record) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    own.cap = 1024;
+    own.data = push_array<Value>(&s->scratch, own.cap);
+    Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
+    Value v = {};
+    bool ok = local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == record;
+    u64 have = 0;
+    const Value* slots = ok ? block_slots(&e, v.object, &have) : nullptr;
+    u32 at = static_cast<u32>(v.bits);
+    if (slots != nullptr) {
+        std::memset(out, 0, size);
+        ok = write_object(s, record, slots, static_cast<u32>(have), &at, out, size, 0, 0);
+    } else {
+        ok = false;
+    }
+    temp_end(temp);
+    return ok;
 }
 
 Value value_convert(const Sema* s, Value v, QualType to) {

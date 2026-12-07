@@ -200,6 +200,9 @@ bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
 // Sema::const_cells), as `size` bytes of memory hold it. False if one of its members is one
 // this does not write (a pointer that is not null, a floating-point number, a bit-field).
 bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size);
+// The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
+// makes the object its initializer does: by a constexpr constructor, say. False if it does not.
+bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);

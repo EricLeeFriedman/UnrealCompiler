@@ -6415,3 +6415,17 @@ template <typename ItemType> struct STableRow {
   void Construct() { SetBorderImage(TAttribute<const FBrush*>(this, &STableRow::GetBorder)); }
 };
 int run() { STableRow<int> r; r.Construct(); return r.k; }
+
+==== objects_made_by_constexpr_constructors_are_constant_data
+struct FNullOpt { explicit constexpr FNullOpt(int) {} };
+constexpr FNullOpt NullOpt{0};
+struct FId { int Id; constexpr FId() : Id(-1) {} explicit constexpr FId(int i) : Id(i) {} };
+const FId NONE = FId(-7);
+const FId DEF;
+struct FDef { int a = 5; char b = 'x'; long long c; int pad[2]; constexpr FDef(long long v) : c(v) {} };
+const FDef D1(77);
+struct FAgg { int a = 3; int b; };
+constexpr FAgg A1{};
+struct FCount { int n; FCount() : n(9) {} };
+const FCount Counted;
+int run() { return NONE.Id + DEF.Id + D1.a + D1.b + int(D1.c) + D1.pad[1] + A1.a + A1.b + Counted.n + (&NullOpt != nullptr); }

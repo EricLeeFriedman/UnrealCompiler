@@ -5630,6 +5630,20 @@ struct Ref {
 int template_lambda(int* q) { auto l = []<typename P>(P* p) { return *p + 2; }; return l(q) + []<typename P>(P* p) { return *p + 1; }(q); }
 int run() { int a[4] = {1, 2, 3, 4}; Prop pr = {4}; Ref r = {a, &pr, 1}; int v = 10; return assign_lists() + *r.Get<int>() * 1000 + template_lambda(&v) * 10000; }
 
+==== auto_variables_from_braced_lists
+namespace std {
+template <class E> class initializer_list {
+    const E* b; const E* e;
+public:
+    const E* begin() const { return b; }
+    const E* end() const { return e; }
+    unsigned long long size() const { return (unsigned long long)(e - b); }
+};
+}
+template <class... T> int sum_all(T... v) { auto Args = { v... }; int s = 0; for (auto it = Args.begin(); it != Args.end(); ++it) s += *it; return s * 10 + (int)Args.size(); }
+int plain_list() { auto L = {3, 4, 5}; int s = 0; for (int x : L) s += x; return s; }
+int run() { return sum_all(1, 2, 3) + plain_list() * 1000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

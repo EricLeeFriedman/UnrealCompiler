@@ -1808,6 +1808,10 @@ own, "[this]<typename P>(P* p)", is called as one with "auto" parameters is: eac
 whose type is such a name alone (with const, "*", "&" or "&&") takes the argument's type. A
 lambda given more or fewer arguments than it takes is no call where a requirement asks.
 
+"auto Args = {a, b...};" is a std::initializer_list of the first element's type (a pack's
+first element's), made as a parameter of that type is from braces. A function may have 1,024
+temporary slots (it was 256: the property path test has more).
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2524,14 +2528,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 298 |
-| Functions generated in them, all computing what clang's do | 2759 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2484 |
+| Cases | 299 |
+| Functions generated in them, all computing what clang's do | 2765 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2490 |
 
-On the 72 quick-benchmark compiles, 259,019 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 259,139 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 258,998 are generated: 99.99%. Three of the 72 compiles
+each compile that uses them). 259,120 are generated: 99.99%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

@@ -146,7 +146,6 @@ int function_template_order(Sema* s, u32 a, u32 b, u32 argc);
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
 // The value of a variable template's specialization.
-struct Value;
 bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, Value* out, Why* why);
 // The specialization of the variable template `tmpl` for the arguments: the variable's
 // declaration it is made from, and its instance.
@@ -190,16 +189,17 @@ bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u3
 
 // ---- constants (sema_const.cpp) -------------------------------------------------------------
 
-struct Value {
-    u64 bits;
-    u8 width;  // 32 or 64 (smaller types are promoted)
-    bool is_unsigned;
-    QualType type;  // bool, an enum or a character type, where the value has one of those; else 0
-    u32 object;     // inside a constexpr call: not 0 for a pointer into a local array, which `bits`
-                    // is then an index into; the array is the evaluator's own (sema_const.cpp)
-};
-UC_ASSERT_PLAIN_DATA(Value);
 
+// A string literal written as a template argument: the array of its characters, kept in
+// Sema::const_cells, as a kArgObject. False if `node` is not a string literal this reads.
+bool string_arg(Sema* s, u32 node, TArg* out);
+// A template argument that is an object (kArgObject), for a parameter of class type `record`:
+// the object of that class its constexpr constructor makes from it, as a kArgObject.
+bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
+// The bytes of an object of a class that constant evaluation made (a Value whose object is in
+// Sema::const_cells), as `size` bytes of memory hold it. False if one of its members is one
+// this does not write (a pointer that is not null, a floating-point number, a bit-field).
+bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size);
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);

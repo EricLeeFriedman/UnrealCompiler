@@ -219,6 +219,26 @@ QualType value_param_type(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* 
     return decl_type(s, param, temp);
 }
 
+// The class type of template value parameter `param`, declared as `type`, for an object given
+// to it: that class, or for a class template's name with no arguments ("template <TCharArray
+// S>") the class deduced from the object as a constructor's argument. 0 if neither.
+QualType class_param_type(Sema* s, u32 param, QualType type, const TArg& in, u32 parent) {
+    const Parser* p = s->p;
+    if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) return type;
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr || sx->spec_end <= sx->spec_first) return 0;
+    u32 name_tok = sx->spec_end - 1;
+    u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
+    if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) return 0;
+    bool outside = false;
+    u32 owner = owner_inst(s, named, parent, &outside);
+    if (outside) return 0;
+    Expr arg = {};
+    arg.type = in.type;
+    arg.category = kLvalue;
+    return deduce_class_arguments(s, template_key(s, named), owner, &arg, 1, name_tok);
+}
+
 // How one argument fills one parameter. False with *why if it cannot.
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
@@ -240,6 +260,13 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 return false;
             }
             QualType type = value_param_type(s, tmpl, parent, param, bound, count);
+            if (in.reserved == kArgObject) {
+                // An object for a parameter of class type: the class's object made from it.
+                QualType record = class_param_type(s, param, type, in, parent);
+                TArg made = {};
+                *out = record != 0 && object_arg(s, record, in, &made) ? made : dependent_arg(Why::Constant);
+                return true;
+            }
             if (!convert_value(s, type, in, out)) *out = dependent_arg(Why::Constant);
             return true;
         }
@@ -1561,6 +1588,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             return 0;
         }
         d.slots[i] = written[i];
+        if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam) {
+            // An object for a parameter of class type: the class's object made from it.
+            QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);
+            if (record == 0 || !object_arg(s, record, written[i], &d.slots[i])) return -1;
+        }
     }
     // The function's type with the template's own parameters still in it. For a member of a
     // class template's instance, the instance's arguments are in place.
@@ -2328,9 +2360,24 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
+        // A string literal, for a parameter of a class type made from one.
+        if (string_arg(s, *node, out)) return true;
         Value v = {};
         Why w = Why::None;
-        if (eval_node(s, *node, env, &v, &w)) {
+        bool evaluated = eval_node(s, *node, env, &v, &w);
+        if (evaluated && v.object != 0) {
+            // An object of a class kept in Sema::const_cells: a parameter's argument passed on.
+            if ((v.object & kValuePersist) && v.bits == 0 && v.type != 0) {
+                out->kind = ArgKind::Value;
+                out->reserved = kArgObject;
+                out->type = v.type;
+                out->value = v.object;
+            } else {
+                *out = dependent_arg(Why::Constant);
+            }
+            return true;
+        }
+        if (evaluated) {
             out->kind = ArgKind::Value;
             out->type = v.type;
             out->value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));

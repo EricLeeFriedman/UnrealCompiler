@@ -6510,3 +6510,58 @@ int copied(const C& c) { if (c.c > 100) throw c; return c.c; }
 int virtually(int x) { if (x > 100) throw Derived{}; return x + 3; }
 void again(int x) { if (x > 100) throw; }
 int run() { int v = 4; C c; again(1); return checked(1) + classed(2) + pointed(&v) + copied(c) + virtually(5); }
+
+==== floating_and_vector_constants_are_constant_data
+typedef union __declspec(align(16)) FVec { float f32[4]; unsigned long long u64[2]; char i8[16]; } FVec;
+constexpr FVec MakeVec(float X, float Y, float Z, float W) { return FVec { X, Y, Z, W }; }
+constexpr int Pick(int x) { return x + 1; }
+constexpr float Pick(float x) { return x * 2; }
+#define PI_F (3.1415926535897932f)
+namespace Constants {
+  inline constexpr FVec One = MakeVec(1.f, 1.f, 1.f, 1.f);
+  inline constexpr FVec TwoPi = MakeVec(2.0f * PI_F, 0.5f, -1.0f / 255.0f, 1e2f);
+  inline constexpr FVec Bytes = { 1.5f };
+}
+struct FLin { float R, G, B, A; double D; };
+constexpr FLin Make(float x) { return FLin{x, x * 2, x / 4, 2.f, 0.25}; }
+constexpr FLin Lin = Make(3.f);
+struct FHalf { float a = 0.5f; int b = int(2.75); };
+constexpr FHalf Half{};
+namespace Colors { inline const wchar_t* const Black = L"0000"; }
+enum E { A = int(1.5f * 4), B = Pick(2), C = int(Pick(1.25f) * 100) };
+int run() {
+  float sum = Constants::One.f32[2] + Constants::TwoPi.f32[0] + Constants::TwoPi.f32[2] * 255.0f + Constants::TwoPi.f32[3] + Constants::Bytes.f32[0];
+  sum += Lin.G + Lin.B + float(Lin.D) + Half.a + Half.b;
+  return int(sum * 100) + A + B * 10 + C + Colors::Black[1];
+}
+
+==== vector_constants_made_by_constexpr_functions_are_constant_data
+typedef float V4F __attribute__((__vector_size__(16), __aligned__(16)));
+typedef double V2D __attribute__((__vector_size__(16), __aligned__(16)));
+struct ConstInit {};
+struct alignas(16) V4D {
+  V2D XY;
+  V2D ZW;
+  V4D() = default;
+  V4D(V2D InXY, V2D InZW) { XY = InXY; ZW = InZW; }
+  constexpr V4D(V2D InXY, V2D InZW, ConstInit) : XY(InXY), ZW(InZW) {}
+};
+constexpr V4F MakeF(float X, float Y, float Z, float W) { return V4F { X, Y, Z, W }; }
+constexpr V2D Make2D(double X, double Y) { return V2D { X, Y }; }
+constexpr V4D MakeD(V2D XY, V2D ZW) { return V4D(XY, ZW, ConstInit{}); }
+constexpr V4D MakeD(double X, double Y, double Z, double W) { return MakeD(Make2D(X, Y), Make2D(Z, W)); }
+constexpr V4F Make(float X, float Y, float Z, float W) { return MakeF(X, Y, Z, W); }
+constexpr V4D Make(double X, double Y, double Z, double W) { return MakeD(X, Y, Z, W); }
+namespace Constants {
+  inline constexpr V4F FloatOne = MakeF(1.f, 1.f, 1.f, 1.f);
+  inline constexpr V4F Pi = Make(3.1415926535897932f, 2.f, 0.5f, -4.f);
+  inline constexpr V4D DoublePi = Make(3.1415926535897932, 1.0 - 1e-5 * 1e-5, 0.0, 2.5);
+}
+inline constexpr double Precision = 1. / 16.;
+struct FHash { unsigned char Bytes[20]{}; FHash() = default; static const FHash Zero; };
+inline const FHash FHash::Zero;
+namespace Colors { inline const wchar_t* const White = L"FFFF"; inline const wchar_t* const Gray = White; }
+int run() {
+  double sum = Constants::FloatOne[1] + Constants::Pi[0] + Constants::Pi[3] + Constants::DoublePi.XY[0] + Constants::DoublePi.ZW[1] + Precision;
+  return int(sum * 1000) + FHash::Zero.Bytes[3] + Colors::Gray[2] + (Colors::Gray == Colors::White);
+}

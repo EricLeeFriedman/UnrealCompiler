@@ -566,7 +566,10 @@ struct OverloadResult {
 };
 UC_ASSERT_PLAIN_DATA(OverloadResult);
 
-enum : u8 { kImplicitNone, kImplicitDefault, kImplicitCopy, kImplicitMove };
+// The constructors a class has without declaring them. kImplicitAggregate is no constructor at
+// all: "T(a, b)" of an aggregate makes its members from the arguments in order, as "T{a, b}"
+// would (C++20), where no constructor takes them.
+enum : u8 { kImplicitNone, kImplicitDefault, kImplicitCopy, kImplicitMove, kImplicitAggregate };
 
 // Why overload resolution chose no function.
 enum : u8 {

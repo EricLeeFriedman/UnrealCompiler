@@ -1,0 +1,11 @@
+template <class T> constexpr T Abs(const T a) { return a < 0 ? -a : a; }
+template <> inline float Abs(const float a) { return a * 2; }
+struct G { template <class T> static T F(const T a) { return a; } template <class T> T M(const T a) { return a; } };
+template <> inline float G::F(const float a) { return a * 3; }
+template <> inline int G::M(const int a) { return a * 5; }
+namespace N { struct H { template <class T> static T F(T a); }; template <class T> T H::F(T a) { return a; } template <> inline int H::F(int a) { return a * 7; } }
+int r1() { return (int)(Abs(1.0f) + Abs<float>(1.0f) * 10); }
+int r2() { return (int)(G::F(1.0f) * 100 + G::F<float>(1.0f) * 1000); }
+int r3() { G g; return g.M(1) * 10000; }
+int r4() { return N::H::F(1) * 100000 + N::H::F<int>(1) * 1000000; }
+int run() { return r1() + r2() + r3() + r4(); }

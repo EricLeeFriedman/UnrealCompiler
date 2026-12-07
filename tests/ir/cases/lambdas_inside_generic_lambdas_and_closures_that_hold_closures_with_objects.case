@@ -1,0 +1,35 @@
+template <class P> struct Wrap26 { P pred; bool operator()(int& a, int& b) const { return pred(a, b); } };
+template <class P> Wrap26<P> wrap26(P p) { return Wrap26<P>{p}; }
+template <class P> void sort26(int* v, P p) { Wrap26<P> w = wrap26(p); if (w(v[1], v[0])) { int t = v[0]; v[0] = v[1]; v[1] = t; } }
+struct Weights26 { int w[2]; int operator[](int i) const { return w[i]; } };
+int nested26(const Weights26& ws) {
+  auto make = [](const auto& W, int* idx) {
+    idx[0] = 0; idx[1] = 1;
+    sort26(idx, [W](int a, int b) { return W[a] < W[b]; });
+  };
+  int idx[2] = {};
+  make(ws, idx);
+  return idx[0] * 10 + idx[1];
+}
+int unrelated26() {
+  auto outer = [](auto v) { int k = 3; return [&k](int s) { return k + s; }(4) + (int)v; };
+  return outer(1) + outer(2.0);
+}
+int live26 = 0;
+int made26 = 0;
+struct Obj26 { int v; Obj26(int x) : v(x) { ++live26; ++made26; } Obj26(const Obj26& o) : v(o.v + 1) { ++live26; ++made26; } ~Obj26() { --live26; } };
+template <class F> int call26(F f) { return f(10); }
+template <class P> int pass26(P prologue) {
+  int k = 2;
+  auto outer = [k, prologue](int x) { return prologue(x) + k; };
+  return call26(outer);
+}
+int holds26() {
+  int r = 0;
+  {
+    Obj26 o(5);
+    r = pass26([o](int x) { return o.v * 100 + x; });
+  }
+  return r * 100 + live26 * 10 + (made26 > 3 ? 1 : 0);
+}
+int run() { Weights26 w{{5, 3}}; return nested26(w) * 1000000 + unrelated26() * 100000 + holds26(); }

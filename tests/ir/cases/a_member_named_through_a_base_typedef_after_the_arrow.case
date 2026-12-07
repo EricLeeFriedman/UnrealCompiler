@@ -1,0 +1,9 @@
+template <class T> struct B { T v; T fetch_add(T x) { T o = v; v += x; return o; } virtual T get() { return v; } };
+template <class T> struct F : B<T> {
+    using _Base = B<T>;
+    T fetch_add(T x) { return x; }
+    T get() override { return 100; }
+    T operator+=(const T x) { return static_cast<T>(this->_Base::fetch_add(x) + x); }
+    T base_get() { return this->_Base::get() + get(); }
+};
+int run() { F<int> f; f.v = 3; int r = (f += 2); return r + f.v * 10 + f.base_get() * 100; }

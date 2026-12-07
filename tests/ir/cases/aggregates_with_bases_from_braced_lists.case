@@ -1,0 +1,7 @@
+struct BaseP { const char* name; int flags; short a, b; };
+struct FnP : BaseP { };
+struct SparseP : BaseP { const char* owner; int extra; };
+int g;
+const FnP Fn = { { "Get", 7, 1, 2 }, };
+const SparseP Sp = { { "Sp", 3, 0, 0 }, "Own", 9 };
+int run() { FnP local = { { "L", 11, 5, 6 } }; return Fn.flags + Fn.b * 10 + (Fn.name[0] == 'G') * 100 + Sp.extra * 1000 + (Sp.owner[0] == 'O') * 10000 + local.a * 100000; }

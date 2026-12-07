@@ -1,0 +1,26 @@
+int ended = 0;
+struct P { int a; int b; };
+struct Arr { int items[5]; int n; int* begin() { return items; } int* end() { return items + n; } const int* begin() const { return items; } const int* end() const { return items + n; } };
+struct Node { int v; Node* next; };
+struct List { Node* head;
+    struct It { Node* at; It(Node* n) : at(n) {} It& operator++() { at = at->next; return *this; } int& operator*() const { return at->v; } bool operator!=(const It& o) const { return at != o.at; } };
+    It begin() { return It(head); } It end() { return It(nullptr); } };
+struct Count { int from; int to;
+    struct It { int i; int operator*() const { return i; } It& operator++() { ++i; return *this; } friend bool operator==(const It& a, const It& b) { return a.i == b.i; } ~It() { ++ended; } };
+    It begin() const { return It{from}; } It end() const { return It{to}; } };
+struct Pairs { P items[3];
+    struct It { const P* at; P operator*() const { return *at; } It& operator++() { ++at; return *this; } bool operator!=(const It& o) const { return at != o.at; } };
+    It begin() const { It r = {items}; return r; } It end() const { It r = {items + 3}; return r; } };
+int over_array() { int a[4] = {1, 2, 3, 4}; int total = 0; for (int x : a) total += x; for (int& x : a) x *= 2; for (const int& x : a) total += x * 10; for (auto x : a) total += x; return total; }
+int over_objects() { P ps[2] = {{1, 2}, {3, 4}}; int total = 0; for (const P& p : ps) total += p.a * p.b; for (P p : ps) { p.a = 100; total += p.a; } for (auto& p : ps) p.b += 1; return total + ps[0].b + ps[1].b; }
+int over_class(const Arr& c, Arr& m) { int total = 0; for (int x : c) total += x; for (int& x : m) x += 1; for (auto&& x : m) total += x * 3; return total; }
+int over_list(List& l) { int total = 0; for (int& v : l) { if (v == 2) continue; if (v == 9) break; total += v; v = 0; } return total; }
+int over_count() { int total = 0; Count c = {3, 7}; for (int i : c) total += i; for (auto i : c) { if (i == 5) break; total += i * 100; } return total; }
+int over_pairs(const Pairs& ps) { int total = 0; for (P p : ps) total += p.a + p.b; for (const auto& p : ps.items) total += p.a; for (int k = 2; const P& p : ps.items) total += p.b * k; return total; }
+template <class T> int sum(const T& a) { int total = 0; for (const auto& x : a) total += (int)x; return total; }
+int run() {
+    Arr c = {{1, 2, 3, 4, 5}, 3}; Arr m = {{10, 20, 30, 40, 50}, 2};
+    Node n3 = {9, nullptr}; Node n2 = {5, &n3}; Node n1 = {2, &n2}; Node n0 = {1, &n1}; List l = {&n0};
+    Pairs ps = {{{1, 2}, {3, 4}, {5, 6}}};
+    return over_array() + over_objects() * 3 + over_class(c, m) * 5 + over_list(l) * 7 + n0.v + n2.v + over_count() + over_pairs(ps) * 11 + sum(c) + sum(ps.items[0].a == 1 ? m : c) + ended * 13;
+}

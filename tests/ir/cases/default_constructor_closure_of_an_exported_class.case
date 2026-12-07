@@ -1,0 +1,4 @@
+struct FInit { int seed; static FInit& Get() { static FInit one{6}; return one; } };
+struct __declspec(dllexport) AThing { int k; AThing(const FInit& i = FInit::Get()) : k(i.seed) {} };
+struct __declspec(dllexport) BPlain { int z; BPlain() : z(2) {} };
+int run() { AThing a; BPlain b; return a.k + b.z; }

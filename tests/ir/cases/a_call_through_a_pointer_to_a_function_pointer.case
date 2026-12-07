@@ -1,0 +1,10 @@
+int g;
+void bump(void* p) { g += *(int*)((char*)p + 8); }
+int run() {
+    struct { void (*fn)(void*); int v; } block = { &bump, 5 };
+    void* thunk = &block;
+    (*(void(**)(void*))thunk)(thunk);
+    void (*f)(void*) = bump;
+    (*f)(thunk);
+    return g;
+}

@@ -1,0 +1,14 @@
+template <class T> struct Stat { int id; Stat() : id((int)sizeof(T)) {} int get() const { return id; } };
+template <class T> int size_of() { return (int)sizeof(T); }
+inline int inl(int k) {
+    struct A { char c[3]; };
+    if (k > 0) { struct B { char c[5]; }; struct A { char c[7]; }; return size_of<B>() + size_of<A>() * 10; }
+    return size_of<A>();
+}
+int ext(int k) {
+    struct A { char c[2]; };
+    { struct A { char c[4]; }; if (k) return size_of<A>(); }
+    { struct C { char c[6]; }; static Stat<C> s; if (k > 5) return s.get(); }
+    return size_of<A>();
+}
+int run() { return inl(0) + inl(1) * 10 + ext(0) * 1000 + ext(1) * 10000 + ext(9) * 100000; }

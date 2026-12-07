@@ -1,0 +1,12 @@
+#define MAX_dbl			(1.7976931348623158e+308)
+template <class T> struct TLimits;
+template <> struct TLimits<int> { static constexpr int Max() { return 7; } };
+template <> struct TLimits<double> {
+  typedef double NumericType;
+  [[nodiscard]] static constexpr NumericType Max() { return MAX_dbl; }
+};
+template <class M> struct Tree {
+  static constexpr double DOUBLE_MAX = TLimits<double>::Max();
+  double Near(double MaxDist) const { return (MaxDist < DOUBLE_MAX) ? MaxDist * MaxDist : DOUBLE_MAX; }
+};
+int run() { Tree<int> t; return int(t.Near(3.0)); }

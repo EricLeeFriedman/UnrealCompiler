@@ -1,0 +1,8 @@
+struct Generic { template <class T> static constexpr T Abs(const T a) { return a < 0 ? -a : a; } };
+template <> inline float Generic::Abs(const float a) { return a < 0 ? -a * 2 : a * 2; }
+template <class B> struct Sse : B { static int Extra() { return 1; } }; template <class B> struct Sse4 : Sse<B> {}; struct Windows : Sse4<Generic> {}; typedef Windows Platform;
+struct Math : Platform {
+    static bool IsNearlyZero(float v, float tolerance = 0.5f) { return Abs<float>(v) <= tolerance; }
+    static bool IsNearlyZero(double v, double tolerance = 0.5) { return Abs<double>(v) <= tolerance; }
+};
+int run() { return Math::IsNearlyZero(0.2f) + 10 * Math::IsNearlyZero(0.3f) + 100 * Math::IsNearlyZero(0.4) + 1000 * Math::IsNearlyZero(-0.6); }

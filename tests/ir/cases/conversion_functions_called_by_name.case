@@ -1,0 +1,5 @@
+struct Base { int v; explicit operator bool() const { return v != 0; } operator long long() const { return v * 2ll; } };
+struct Ptr : Base { int w; operator const int*() const { return &w; } };
+bool r1(const Ptr& p) { return !p.operator bool(); }
+int r2(const Ptr* p) { return (int)p->operator long long() + *p->operator const int*(); }
+int run() { Ptr a; a.v = 0; a.w = 5; Ptr b; b.v = 3; b.w = 7; return (r1(a) ? 1 : 0) + (r1(b) ? 10 : 0) + r2(&b) * 100; }

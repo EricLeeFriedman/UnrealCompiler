@@ -1,0 +1,42 @@
+typedef float V4f __attribute__((__vector_size__(16), __aligned__(16)));
+typedef double V2d __attribute__((__vector_size__(16), __aligned__(16)));
+typedef int V4i __attribute__((__vector_size__(16), __aligned__(16)));
+typedef long long V2q __attribute__((__vector_size__(16), __aligned__(16)));
+typedef double V4d __attribute__((__vector_size__(32), __aligned__(32)));
+struct Register { V2d xy; V2d zw; };
+struct Mixed { int tag; V4f v; char c; };
+V4f add(V4f a, V4f b) { return a + b; }
+V4f blend(V4f a, V4f b, V4f t) { return a * (t - t + t) + b - a / t; }
+V4i ints(V4i a, V4i b) { return ((a + b) * a - b) ^ (a & b) | (a % b) | (a << b) | (a >> b); }
+V2q as_bits(V2d d) { return (V2q)d; }
+V4i reinterpret(V4f f) { return (V4i)f; }
+V2d from_bits(V2q q) { return (V2d)q; }
+Register make(double a, double b) { Register r; V2d first = {a, b}; V2d second = {b, a}; r.xy = first + second; r.zw = first * second; return r; }
+Register sum(const Register& a, Register b) { Register r = {a.xy + b.xy, a.zw - b.zw}; return r; }
+double lane(V2d v, int i) { V2d copy = v; return copy[i]; }
+void set_lane(V4f& v, int i, float x) { v[i] = x; }
+Mixed mixed(V4f v) { Mixed m = {7, v, 'x'}; m.v[2] += 1; return m; }
+V4d wide(V4d a, V4d b) { return a + b * a; }
+int run() {
+    V4f a = {1, 2, 3, 4};
+    V4f b = {10, 20, 30, 40};
+    V4f t = {2, 2, 4, 4};
+    V4f c = add(a, b);
+    V4f d = blend(a, b, t);
+    set_lane(c, 1, 100.5f);
+    V4i i = {1, 2, 3, 4};
+    V4i j = {4, 3, 2, 1};
+    V4i k = ints(i, j);
+    V2d dd = {1.5, -2.5};
+    V2q bits = as_bits(dd);
+    V2d back = from_bits(bits);
+    V4i fi = reinterpret(a);
+    Register r = make(3, 4);
+    Register s = sum(r, r);
+    Mixed m = mixed(a);
+    V4d w1 = {1, 2, 3, 4};
+    V4d w = wide(w1, w1);
+    V4f zero = {};
+    return (int)(c[0] + c[1] + c[3]) + (int)(d[0] + d[2] * 3) + k[0] + k[1] * 3 + k[2] * 5 + k[3] * 7 + (int)(bits[0] >> 52) + (int)back[1] + (fi[0] >> 20) +
+           (int)(lane(s.xy, 0) + lane(s.zw, 1)) + m.tag + (int)m.v[2] + m.c + (int)(w[0] + w[3]) + (int)zero[2] + (int)sizeof(Mixed) + (int)sizeof(V4d);
+}

@@ -1,0 +1,7 @@
+template <class... Ts> struct Tup { int n = (int)sizeof...(Ts); Tup() = default; template <class... A> explicit Tup(A&&... a) : n(100 + (int)sizeof...(A)) {} };
+struct Handle { enum Kind { New }; unsigned long long id; Handle() : id(0) {} explicit Handle(Kind) : id(7) {} };
+template <class... V> struct State {
+    template <class... In> explicit State(In&&... vars) : payload(static_cast<In&&>(vars)...), handle(Handle::New) {}
+    Tup<V...> payload; Handle handle;
+};
+int run() { State<> a; State<int, char> b(1, 'c'); return a.payload.n + (int)a.handle.id * 10 + b.payload.n * 100; }

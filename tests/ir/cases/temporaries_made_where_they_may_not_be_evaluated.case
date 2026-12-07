@@ -1,0 +1,15 @@
+inline int& gone() { static int n = 0; return n; }
+struct Text { int len; Text(int n) : len(n) {} ~Text() { gone() += len; } int size() const { return len; } };
+inline int take(const Text& t) { return t.len; }
+int both(int a) { return a > 2 && take(Text(a)) > 3; }
+int either(int a) { return a > 2 || Text(a + 10).size() > 11; }
+int pick(int a) { return a > 2 ? take(Text(a)) : Text(100).size() + take(Text(a + 20)); }
+int nested(int a) { return (a > 0 && (a > 5 || take(Text(1000)) > 0)) ? 1 : 0; }
+int run() {
+    int r = both(1) + both(3) * 2 + both(4) * 4;
+    r += either(1) * 8 + either(0) * 16 + either(5) * 32;
+    r += pick(1) + pick(7);
+    r += nested(0) + nested(3) + nested(9);
+    for (int i = 0; i < 4; ++i) r += both(i + 1);
+    return r * 7 + gone();
+}

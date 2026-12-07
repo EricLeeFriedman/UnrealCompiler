@@ -1,0 +1,10 @@
+template <class C> struct View {
+    const C* p; int n;
+    View(const C* q, int m) : p(q), n(m) {}
+    template <class O> View(const O* q) : p(0), n(-1) {}
+    template <class O> View(const O* q, int m, int k) : p(0), n(m + k) {}
+    template <class U> View(const C* q, U m, U k) : p(q), n((int)(m * k)) {}
+};
+int a(const wchar_t* s) { return View(s, 2).n; }
+int b(const wchar_t* s) { return View(s, 3L, 4L).n; }
+int run() { return a(L"ab") * 100 + b(L"x"); }

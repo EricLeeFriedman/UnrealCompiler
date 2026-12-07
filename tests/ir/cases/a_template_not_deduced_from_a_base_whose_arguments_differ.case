@@ -1,0 +1,21 @@
+struct Comp { int v; };
+struct Scene : Comp {};
+template <class T> struct Ptr { T* p; };
+struct DefAlloc {}; template <int N> struct Inline {};
+template <class T, class A = DefAlloc> struct Arr { T data[4]; int n; void Reset() { n = 0; } void Add(T x) { data[n++] = x; } };
+template <class T, int N = 8> struct InlineArr : Arr<T, Inline<N>> {};
+struct Actor {
+    Comp* comps[2];
+    template <class C, class A> void Get(Arr<C, A>& out) const { out.Reset(); out.n = 100; }
+    template <class T, class A> void Get(Arr<T*, A>& out) const { out.Reset(); for (Comp* c : comps) out.Add(static_cast<T*>(c)); }
+    template <class T, class A> void Get(Arr<Ptr<T>, A>& out) const { out.Reset(); out.n = 200; }
+    template <class A> void Get(Arr<Comp*, A>& out) const { out.Reset(); out.n = 300; }
+};
+int run() {
+    Scene a, b; a.v = 1; b.v = 2; Actor act = {{&a, &b}};
+    InlineArr<Scene*> s; act.Get(s);
+    Arr<Comp*> c; act.Get(c);
+    Arr<Ptr<Scene>> p; act.Get(p);
+    Arr<int> i; act.Get(i);
+    return s.data[1]->v + s.n * 10 + c.n * 100 + p.n * 1000 + i.n * 10000;
+}

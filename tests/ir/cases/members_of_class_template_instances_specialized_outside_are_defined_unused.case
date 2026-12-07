@@ -1,0 +1,12 @@
+enum class EKind { A, B };
+struct Desc { int v; };
+template <EKind M> struct SLayout {
+  static Desc& Static();
+  virtual const Desc& Get() const;
+  int k;
+};
+template <> Desc& SLayout<EKind::A>::Static() { static Desc d{1}; return d; }
+template <> const Desc& SLayout<EKind::A>::Get() const { return Static(); }
+template <> Desc& SLayout<EKind::B>::Static() { static Desc d{2}; return d; }
+template <> const Desc& SLayout<EKind::B>::Get() const { return Static(); }
+int run() { return SLayout<EKind::B>::Static().v; }

@@ -1,0 +1,8 @@
+struct Mutex { int locks; void lock() { ++locks; } void unlock() { locks += 10; } };
+namespace U {
+template <class M> class Guard { public: explicit Guard(M& m) : mutex(m) { mutex.lock(); } ~Guard() { mutex.unlock(); } private: M& mutex; };
+template <class A, class B> struct Pair { A a; B b; Pair(const A& x, const B& y) : a(x), b(y) {} };
+template <class T> struct Box { T v; Box(T x) : v(x) {} Box(const Box& o) : v(o.v) {} };
+}
+int run() { Mutex m = {0}; { U::Guard g(m); m.locks += 100; } U::Pair p(3, 4.5); U::Box b(7); U::Box c = b; U::Box d{9ll};
+    return m.locks + p.a * 1000 + (int)(p.b * 2) * 10000 + b.v * 100000 + c.v * 1000000 + (int)d.v * 10000000 + (int)sizeof(d.v); }

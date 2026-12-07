@@ -1,0 +1,16 @@
+struct Builder { int n; int sum; Builder& operator<<(int v) { sum = sum * 10 + v; ++n; return *this; } template <class... Ts> Builder& Append(Ts&&... args) { return (*this << ... << (Ts&&)args); } };
+Builder& operator<<(Builder& b, char c) { b.sum += c; ++b.n; return b; }
+struct Parms { int a; int b; template <int I> void MoveOut(int& out) { out = I == 0 ? a : b; } };
+template <int... Is> struct Seq {};
+template <int... Is> void take(Parms& p, Seq<Is...>, int* out) { (p.template MoveOut<Is>(out[Is]), ...); }
+template <class... Ts> int count(Ts... v) { int n = 0; ((n += v), ...); return n; }
+template <class... Ts> int last(Ts... v) { return (v, ...); }
+int run() {
+    Builder b = {};
+    b.Append(1, 2, 'a', 3);
+    b.Append();
+    Parms p = {7, 9};
+    int out[2] = {};
+    take(p, Seq<0, 1>(), out);
+    return b.sum * 100 + b.n + out[0] * 3 + out[1] + count(1, 2, 3) + count() + last(4, 5);
+}

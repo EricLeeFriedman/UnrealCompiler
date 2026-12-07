@@ -1,0 +1,7 @@
+template <class T> auto f3(T x) { return x; }
+template <class T> decltype(auto) f4(T& x) { return (x); }
+template <class T> const auto& f5(T& x) { return x; }
+
+template <class T> auto& f7(T& x) { return x; }
+template <class T> struct C { auto m() { return 1; } template <class U> auto n(U u) { return u; } };
+int run(){int a=0; C<int> c; return f3(2)+f4(a)+f5(a)+f7(a)+c.m()+c.n(1);}

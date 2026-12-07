@@ -1,0 +1,13 @@
+namespace std {
+using size_t = unsigned long long;
+template <class E> class initializer_list {
+  const E* b; const E* e;
+public:
+  constexpr const E* begin() const noexcept { return b; }
+  constexpr const E* end() const noexcept { return e; }
+  constexpr size_t size() const noexcept { return static_cast<size_t>(e - b); }
+};
+}
+struct R { int v; };
+template <class T> int sum(T base, std::initializer_list<R*> l = {}) { int s = base; for (R* r : l) s += r->v; return s; }
+int run() { R a{1}, b{20}; return sum(100, {&a, &b}) + sum(1000); }

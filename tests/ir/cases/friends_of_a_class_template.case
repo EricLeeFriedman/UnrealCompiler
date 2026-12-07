@@ -1,0 +1,42 @@
+template <typename T> struct TInterval {
+    T Min;
+    T Max;
+    TInterval() : Min(), Max() {}
+    TInterval(T a, T b) : Min(a), Max(b) {}
+    bool IsValid() const { return Min <= Max; }
+    friend TInterval Intersect(const TInterval& A, const TInterval& B) {
+        if (A.IsValid() && B.IsValid()) return TInterval(A.Min > B.Min ? A.Min : B.Min, A.Max < B.Max ? A.Max : B.Max);
+        return TInterval();
+    }
+};
+struct FFloatInterval : TInterval<float> {
+    typedef TInterval<float> Super;
+    FFloatInterval() : Super() {}
+    FFloatInterval(const Super& Other) : Super(Other) {}
+    FFloatInterval(float a, float b) : Super(a, b) {}
+    friend FFloatInterval Intersect(const FFloatInterval& A, const FFloatInterval& B) { return Intersect(static_cast<const Super&>(A), static_cast<const Super&>(B)); }
+};
+struct FIntInterval : TInterval<int> {
+    typedef TInterval<int> Super;
+    FIntInterval(const Super& Other) : Super(Other) {}
+    FIntInterval(int a, int b) : Super(a, b) {}
+    friend FIntInterval Intersect(const FIntInterval& A, const FIntInterval& B) { return Intersect(static_cast<const Super&>(A), static_cast<const Super&>(B)); }
+};
+struct Generic {
+    template <class T> static constexpr T Max(const T A, const T B) { return (B < A) ? A : B; }
+    template <class T> static constexpr T Min(const T A, const T B) { return (A < B) ? A : B; }
+};
+template <class Base> struct TSSE : public Base { static int More(int x) { return x + 1; } };
+struct Math : TSSE<Generic> {
+    template <class T> static constexpr T Clamp(const T X, const T MinValue, const T MaxValue) { return Max(Min(X, MaxValue), MinValue); }
+};
+int run() {
+    FFloatInterval a(1.0f, 5.0f);
+    FFloatInterval b(3.0f, 9.0f);
+    FFloatInterval c = Intersect(a, b);
+    FIntInterval i(10, 20);
+    FIntInterval j(15, 40);
+    FIntInterval k = Intersect(i, j);
+    TInterval<int> plain = Intersect(static_cast<const TInterval<int>&>(i), static_cast<const TInterval<int>&>(j));
+    return (int)(c.Min * 10 + c.Max) + k.Min * 100 + k.Max + plain.Min + (int)(Math::Clamp(7.5, 0.0, 2.5) * 1000) + Math::Clamp(-3, 0, 9) + Math::Clamp(50, 0, 9) * 7;
+}

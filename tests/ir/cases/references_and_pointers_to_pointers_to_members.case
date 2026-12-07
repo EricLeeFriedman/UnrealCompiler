@@ -1,0 +1,8 @@
+struct W { int seen; int on(int v) { seen += v; return seen; } };
+typedef int (W::*M)(int);
+int a1(M& m, W* w) { return (w->*m)(1); }
+int a2(M const& m, W* w) { return (w->*m)(2); }
+int a3(M* m, W* w) { return (w->**m)(3); }
+int a4(const M* m, W& w) { return (w.**m)(4); }
+template <class F> int a5(F&& f, W* w) { return (w->*f)(5); }
+int run() { W w = {0}; M m = &W::on; const M c = &W::on; return a1(m, &w) + a2(m, &w) + a3(&m, &w) + a4(&c, w) + a5(m, &w) + a5(c, &w) + a5(&W::on, &w); }

@@ -1,0 +1,11 @@
+struct Base {
+    template <class I, class... P> int cast(P... p) const { return (int)sizeof(I) * 1000 + (int)sizeof...(P) * 100 + first(p...); }
+    static int first() { return 0; } template <class A, class... R> static int first(A a, R...) { return (int)a; }
+};
+template <class... P> struct Multi : Base {
+    using Super = Base;
+    int go(P... p) const { return Super::template cast<long long, P...>(p...); }
+    int go2(P... p) const { return this->template cast<short, P...>(p...); }
+};
+template <class A, class... R> int count(R... r) { return (int)sizeof(A) + (int)sizeof...(R); }
+int run() { Multi<int, char> m; Multi<> none; return m.go(7, 'a') + m.go2(9, 'b') * 3 + none.go() + count<int, char, char>('x', 'y') * 100000 + count<double>() * 1000000; }

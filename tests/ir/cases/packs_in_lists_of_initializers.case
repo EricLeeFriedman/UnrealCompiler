@@ -1,0 +1,9 @@
+template <unsigned... I> struct Seq {};
+struct Out { int total; int count; Out& operator<<(int v) { total = total * 10 + v; ++count; return *this; } };
+template <class S, class... Ts> struct Base;
+template <unsigned... I, class... Ts> struct Base<Seq<I...>, Ts...> { int vals[4];
+    template <unsigned K> int get() const { return vals[K]; }
+    static void write(Out& o, Base& t) { int temp[] = {0, (o << t.template get<I>(), 0)...}; (void)temp; }
+    static int sum(const Base& t) { int each[] = {t.template get<I>()...}; int total = 0; for (int v : each) total += v; return total + (int)(sizeof(each) / sizeof(each[0])) * 1000; } };
+template <class... Ts> int widths(Ts...) { int sizes[] = {(int)sizeof(Ts)..., 1}; int total = 0; for (int v : sizes) total = total * 10 + v; return total; }
+int run() { Base<Seq<0, 1, 2>, int, char, long long> b = {{4, 5, 6, 7}}; Out o = {0, 0}; Base<Seq<0, 1, 2>, int, char, long long>::write(o, b); return o.total + o.count * 1000 + Base<Seq<0, 1, 2>, int, char, long long>::sum(b) + widths((char)1, 2, 3ll) * 7; }

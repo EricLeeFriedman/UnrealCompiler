@@ -1,0 +1,9 @@
+template <class T> struct SP { T* p; SP(T* q) : p(q) {} template <class U> SP(const SP<U>& o) : p(o.p) {} };
+template <class I> struct IFilter { virtual ~IFilter() {} int v = 1; };
+template <class I> struct TColl { int n = 2; int Add(const SP<IFilter<I>>& f) { return n += f.p->v; } };
+struct Item {};
+struct F : IFilter<const Item&> {};
+struct Coll : TColl<const Item&> {
+  int Add(const SP<F>& f) { TColl* self = this; return TColl::Add(f) + TColl::n + self->n; }
+};
+int run() { F x; Coll c; SP<F> s(&x); return c.Add(s); }

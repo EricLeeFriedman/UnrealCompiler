@@ -1,0 +1,3 @@
+int GCounter = 5;
+namespace N { int GInner = 7; int f() { extern int GInner; return GInner * 2; } }
+int run() { extern int GCounter; GCounter += 1; return GCounter + N::f() * 10; }

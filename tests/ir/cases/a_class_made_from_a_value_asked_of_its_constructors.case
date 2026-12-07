@@ -1,0 +1,19 @@
+inline int& live() { static int n = 0; return n; }
+struct Str { int v; Str() : v(0) { ++live(); } Str(const Str& o) : v(o.v) { ++live(); } Str(Str&& o) : v(o.v + 1000) { ++live(); } explicit Str(int x) : v(x) { ++live(); } ~Str() { --live(); } };
+struct NoCopy { NoCopy() = default; NoCopy(const NoCopy&) = delete; };
+template <bool B> struct K { static int v() { return B ? 1 : 2; } };
+template <class A, class B> struct Makes { static constexpr bool Value = __is_constructible(A, B); };
+template <class A, class B> struct Turns { static constexpr bool Value = __is_convertible_to(A, B); };
+template <class... Ts> struct Pair2;
+template <class A, class B> struct Pair2<A, B> {
+    A a; B b;
+    template <class X, class Y, int = sizeof(char[Makes<A, X&&>::Value && Makes<B, Y&&>::Value ? 1 : -1])>
+    Pair2(X&& x, Y&& y) : a(static_cast<X&&>(x)), b(static_cast<Y&&>(y)) {}
+};
+int run() {
+    Str s(5); unsigned long long k = 7;
+    Pair2<unsigned long long, Str> p(k, s);
+    Pair2<unsigned long long, Str> q(k, static_cast<Str&&>(s));
+    return K<Makes<Str, const Str&>::Value>::v() + K<Makes<Str, Str&&>::Value>::v() * 3 + K<Makes<Str, int>::Value>::v() * 9 + K<Turns<Str&&, Str>::Value>::v() * 27 +
+           K<Turns<const Str&, Str>::Value>::v() * 81 + p.b.v * 1000 + q.b.v * 10 + live() * 100000;
+}

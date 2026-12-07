@@ -1,0 +1,52 @@
+struct S1 { char a; };
+struct S2 { short a; };
+struct S3 { char a[3]; };
+struct S4 { int a; };
+struct S5 { char a[5]; };
+struct S8 { int a; int b; };
+struct S8d { double d; };
+struct S12 { int a, b, c; };
+struct S16 { long long a, b; };
+struct SB : S4 { };
+struct SP { int get() const { return a; } void set(int v) { a = v; } private: int a; };
+union U8 { long long a; double d; };
+struct Nest { S4 in; S2 small; };
+S1 r1(S1 x) { x.a++; return x; }
+S2 r2(S2 x) { x.a *= 2; return x; }
+S3 r3(S3 x) { x.a[1] = x.a[0] + x.a[2]; return x; }
+S4 r4(S4 x) { x.a = -x.a; return x; }
+S5 r5(S5 x) { x.a[4] = x.a[0]; return x; }
+S8 r8(S8 x) { S8 y = {x.b, x.a}; return y; }
+S8d r8d(S8d x) { x.d /= 4; return x; }
+S12 r12(S12 x) { return S12{x.c, x.b, x.a + 1}; }
+S16 r16(S16 x, int extra) { x.a += extra; x.b -= extra; return x; }
+SB rb(SB x) { x.a += 1000; return x; }
+SP rp(SP x) { x.set(x.get() * 3); return x; }
+U8 ru(U8 x) { x.a += 1; return x; }
+Nest rn(Nest x) { return Nest{{x.in.a * 2}, {7}}; }
+struct M {
+    int base;
+    S8 m8(S8 x) { x.a += base; return x; }
+    S16 m16(S16 x) const { return S16{x.b, x.a + base}; }
+    S4 m4() { return S4{base}; }
+    static S4 s4(int v) { S4 r = {v}; return r; }
+};
+int by_ref(const S16& x, const int& n, const double& d) { return (int)x.a + n + (int)d; }
+int chain(S12 a, S16 b, S4 c) { return a.a + (int)b.b + c.a; }
+int run() {
+    S1 a = {'a'}; S2 b = {300}; S3 c = {{1, 2, 3}}; S4 d = {40}; S5 e = {}; e.a[0] = 9;
+    S8 f = {1, 2}; S8d g = {10.0}; S12 h = {1, 2, 3}; S16 i = {1LL << 34, 5};
+    SB j; j.a = 6; SP k; k.set(7); U8 u; u.a = 99; Nest n = {{21}, {3}};
+    int total = r1(a).a + r2(b).a + r3(c).a[1] + r4(d).a + r5(e).a[4] + r8(f).a * 10 + r8(f).b + (int)(r8d(g).d * 4);
+    S12 h2 = r12(h);
+    S16 i2 = r16(i, 3);
+    total += h2.a * 100 + h2.c + (int)(i2.a >> 30) + (int)i2.b + rb(j).a + rp(k).get() + (int)ru(u).a + rn(n).in.a + rn(n).small.a;
+    M m = {50};
+    S16 swapped = m.m16(i);
+    total += m.m8(f).a + (int)swapped.a + (int)(swapped.b >> 30) + m.m4().a + M::s4(8).a;
+    total += by_ref(S16{4, 5}, 6, 7.5) + by_ref(i2, total % 10, 1) + chain(r12(h), r16(S16{1, 2}, 1), M::s4(3));
+    d = r4(r4(d));
+    S8 moved;
+    moved = r8(f);
+    return total + d.a + moved.a + i.b;
+}

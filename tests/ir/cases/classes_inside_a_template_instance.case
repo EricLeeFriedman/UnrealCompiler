@@ -1,0 +1,48 @@
+struct Element {};
+int freed = 0;
+Element* held = nullptr;
+void Free(void* p) { if (p != nullptr) ++freed; }
+template <int IndexSize, typename Derived>
+class TAllocatorBase {
+public:
+    class ForAny {
+    public:
+        ForAny() = default;
+        ForAny(const ForAny&) = delete;
+        ForAny& operator=(const ForAny&) = delete;
+        inline ~ForAny() { if (Data) { Free(Data); } }
+        inline Element* GetAllocation() const { return Data; }
+        bool HasAllocation() const { return !!Data; }
+        void Set(Element* p) { Data = p; }
+        int Size() const { return IndexSize; }
+    protected:
+        Element* Data = nullptr;
+    };
+};
+struct Memory {};
+template <int IndexSize, typename Base = Memory>
+class THeapAllocator : public TAllocatorBase<IndexSize, THeapAllocator<IndexSize, Base>> {
+    typedef TAllocatorBase<IndexSize, THeapAllocator<IndexSize, Base>> Super;
+public:
+    class ForAny : public Super::ForAny {
+    public:
+        ForAny() = default;
+        void* Allocation() const { return this->Data; }
+        int Twice() const { return this->Size() * 2; }
+    };
+    template <typename ElementType>
+    class ForElement : public ForAny {
+    public:
+        ForElement() {}
+        inline ElementType* GetAllocation() const { return (ElementType*)ForAny::GetAllocation(); }
+    };
+};
+int use() {
+    THeapAllocator<32>::ForElement<int> a;
+    THeapAllocator<64>::ForAny b;
+    Element local;
+    b.Set(&local);
+    held = b.GetAllocation();
+    return (a.GetAllocation() != nullptr ? 1 : 0) + (b.Allocation() != nullptr ? 10 : 0) + (b.HasAllocation() ? 100 : 0) + a.Twice() * 1000 + b.Size() * 100000;
+}
+int run() { return use() + freed * 7 + (held != nullptr ? 3 : 0); }

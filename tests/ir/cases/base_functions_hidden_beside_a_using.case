@@ -1,0 +1,15 @@
+struct G {
+    static int cmp(const char* a, const char* b, unsigned long long n) { return 1; }
+    static int cmp(const wchar_t* a, const char* b, unsigned long long n) { return 2; }
+    static int cmp(const wchar_t* a, const wchar_t* b, unsigned long long n) { return 3; }
+    int get(int a) const { return 4; }
+    int get(long long a) const { return 5; }
+};
+struct M : G {
+    using G::cmp;
+    using G::get;
+    static int cmp(const wchar_t* a, const wchar_t* b, unsigned long long n) { return 30; }
+    static int cmp(const char* a, const char* b, unsigned long long n) { return 10; }
+    int get(int a) const { return 100; }
+};
+int run() { M m; return M::cmp(L"a", L"b", 1) + M::cmp("a", "b", 1) * 100 + M::cmp(L"a", "b", 1) * 10000 + m.get(1) * 100000 + m.get(1ll) * 100000000; }

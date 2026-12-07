@@ -1,0 +1,16 @@
+struct Item {
+    long long both;
+    static int flags(long long v) { return (int)(v >> 32); }
+    int flags() const { return flags(both + 0); }
+    static int count(long long v) { return (int)(v & 0xffff); }
+    int count() const { return count(*(long long*)&both); }
+    int both_ways() const { return flags() + this->count() + Item::flags(both) + count(both); }
+};
+struct FA { static long long rd(const long long* p) { return *p; } };
+struct Item2 { long long both; static int flags(long long v) { return (int)(v >> 32); }
+    int flags() const { return flags(FA::rd((long long*)&both)); } };
+int run1() { Item i = {(7ll << 32) | 5}; Item2 j = {(9ll << 32)}; return i.flags() + i.count() * 10 + i.both_ways() * 100 + j.flags() * 100000; }
+struct Out { int v; static int get(int a); int get() const; };
+int Out::get(int a) { return a * 2; }
+int Out::get() const { return get(v) + 1; }
+int run() { Out o = {20}; return run1() + o.get() * 1000000; }

@@ -1,0 +1,6 @@
+typedef unsigned long long usize;
+struct Stack { char bytes[256]; int used; int last_align; };
+inline void* operator new(usize size, Stack& s, int count = 1, int align = 8) { void* p = s.bytes + s.used; s.used += (int)size * count; s.last_align = align; return p; }
+struct Item { int a; long long b; Item(int x) : a(x), b(x * 2) {} };
+template <class T, class... A> T* make(Stack& s, A&&... args) { return new (s) T(static_cast<A&&>(args)...); }
+int run() { Stack s = {}; Item* i = make<Item>(s, 4); Item* j = new (s, 2) Item(5); Item* k = new (s, 1, 16) Item(6); return i->a + (int)j->b * 10 + k->a * 100 + s.used * 1000 + s.last_align * 100000; }

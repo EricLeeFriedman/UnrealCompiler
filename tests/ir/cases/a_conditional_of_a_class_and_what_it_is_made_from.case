@@ -1,0 +1,19 @@
+enum EName { NAME_None, NAME_Other };
+struct FName { int index; FName(EName n) : index(n + 40) {} FName(int a, int b) : index(a + b) {} };
+struct Str { const wchar_t* text; int n; Str(const wchar_t* t) : text(t), n(1) {} Str(const Str& o) : text(o.text), n(o.n + 1) {} ~Str() {} };
+template <class T> struct Ref { T* p; };
+template <class T> struct Ptr { T* p; Ptr() : p(nullptr) {} Ptr(decltype(nullptr)) : p(nullptr) {} Ptr(const Ref<T>& r) : p(r.p) {} Ptr(const Ptr& o) : p(o.p) {} ~Ptr() {} };
+struct Prop { FName name; FName GetFName() const { return name; } Str GetName() const { return Str(L"prop"); } Ref<int> AsShared() { return Ref<int>{&name.index}; } Ptr<int> Pin() { return Ptr<int>(Ref<int>{&name.index}); } };
+FName f1(const Prop* p) { return p != nullptr ? p->GetFName() : NAME_None; }
+int f2(const Prop* p) { Str s = p ? p->GetName() : L"NULL"; return s.text[0] + s.n; }
+int f3(const Prop* p, int chop) { Str s = (chop < 0) ? L"" : p->GetName(); return s.text[0] + s.n; }
+Ptr<int> f4(Prop* p) { return p ? p->AsShared() : Ptr<int>(); }
+Ptr<int> f5(Prop* p, bool b) { Ptr<int> q = b ? nullptr : p->Pin(); return q; }
+Ptr<int> f6(Prop* p) { Ptr<int> q = p ? p->Pin() : nullptr; return q; }
+int f7(const Prop* p) { FName n = p ? p->GetFName() : NAME_Other; return n.index; }
+int run() {
+    Prop p = {FName(3, 4)};
+    int r = f1(&p).index + f1(nullptr).index * 3 + f2(&p) + f2(nullptr) + f3(&p, 1) + f3(&p, -1) + f7(&p) + f7(nullptr);
+    r += *f4(&p).p + (f4(nullptr).p == nullptr ? 100 : 0) + (f5(&p, true).p == nullptr ? 1000 : 0) + *f5(&p, false).p + *f6(&p).p + (f6(nullptr).p == nullptr ? 10000 : 0);
+    return r;
+}

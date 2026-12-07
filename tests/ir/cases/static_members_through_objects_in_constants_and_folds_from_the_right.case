@@ -1,0 +1,9 @@
+struct CatBase { const int V; int n; };
+template <int I> struct Cat : CatBase { static constexpr int V = I; enum { E = I * 2 }; Cat() : CatBase{1, 0} {} };
+static Cat<3> GCat;
+int through_object() { int r = 0; if constexpr (2 <= GCat.V) r += 1; else r += 2; if constexpr (GCat.E == 6) r += 10; return r; }
+template <class T> inline constexpr int Weight = 1;
+template <> inline constexpr int Weight<char> = 0;
+template <class... T> constexpr int count_weights() { return (Weight<T> + ...); }
+template <class... T> int product(T... v) { return (v * ...); }
+int run() { return through_object() + count_weights<int, char, long>() * 100 + product(2, 3, 4) * 1000; }

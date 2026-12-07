@@ -1,0 +1,17 @@
+template <typename T, unsigned Index> struct ParmBase {
+  T Member;
+  template <unsigned CallIndex> requires (Index == CallIndex) void MoveOut(const T& Out) { const_cast<T&>(Out) = Member; }
+};
+template <unsigned... Is> struct Seq {};
+template <typename F, typename S> struct Parms;
+template <typename... Ts, unsigned... Is> struct Parms<void(Ts...), Seq<Is...>> : ParmBase<Ts, Is>... {
+  using ParmBase<Ts, Is>::MoveOut...;
+  template <typename... As> Parms(As&&... as) : ParmBase<Ts, Is>{ as }... {}
+};
+template <unsigned... Is, typename... Ts> void call(Seq<Is...>, Ts&... args) {
+  Parms<void(Ts...), Seq<Is...>> p(args...);
+  static_cast<ParmBase<int, 0>&>(p).Member += 10;
+  (p.template MoveOut<Is>(args), ...);
+}
+struct Two : ParmBase<int, 0>, ParmBase<int, 1> { using ParmBase<int, 0>::MoveOut; using ParmBase<int, 1>::MoveOut; };
+int run() { int a = 1; int b = 2; call(Seq<0, 1>{}, a, b); Two t; static_cast<ParmBase<int, 1>&>(t).Member = 7; int c = 0; t.MoveOut<1>(c); return a * 10 + b + c * 1000; }

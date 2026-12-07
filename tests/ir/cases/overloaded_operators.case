@@ -1,0 +1,44 @@
+struct Vec { int x; int y; };
+Vec operator+(Vec a, Vec b) { return Vec{a.x + b.x, a.y + b.y}; }
+Vec operator-(const Vec& a) { return Vec{-a.x, -a.y}; }
+Vec operator*(const Vec& a, int k) { return Vec{a.x * k, a.y * k}; }
+bool operator==(const Vec& a, const Vec& b) { return a.x == b.x && a.y == b.y; }
+bool operator<(Vec a, Vec b) { return a.x < b.x; }
+Vec& operator+=(Vec& a, const Vec& b) { a.x += b.x; a.y += b.y; return a; }
+struct Big { long long v[3]; };
+Big operator+(const Big& a, const Big& b) { Big r = {{a.v[0] + b.v[0], a.v[1] + b.v[1], a.v[2] + b.v[2]}}; return r; }
+struct Num {
+    int v;
+    Num operator+(const Num& o) const { return Num{v + o.v}; }
+    Num operator-() const { return Num{-v}; }
+    Num& operator++() { ++v; return *this; }
+    Num operator++(int) { Num old = *this; v += 10; return old; }
+    Num& operator-=(int k) { v -= k; return *this; }
+    bool operator!() const { return v == 0; }
+    int operator[](int i) const { return v * i; }
+    int operator()(int a, int b) const { return v + a * b; }
+    bool operator<(const Num& o) const { return v < o.v; }
+    Num& operator<<(int k) { v = v * 2 + k; return *this; }
+    int operator*() const { return v * 100; }
+};
+struct Table { int cells[4]; int& operator[](int i) { return cells[i]; } };
+int run() {
+    Vec a = {1, 2}, b = {10, 20};
+    Vec c = a + b;
+    Vec d = -c * 3;
+    a += b;
+    a += a + b;
+    Big g = {{1, 2, 3}}, h = {{10, 20, 30}};
+    Big sum = g + h + g;
+    Num n = {5}, m = {7};
+    Num k = n + m + -n;
+    ++k;
+    Num old = k++;
+    k -= 3;
+    n << 1 << 2;
+    Table t = {};
+    t[2] = 9;
+    t[3] = t[2] + 1;
+    return c.x + c.y + d.x + d.y + a.x + a.y + (a == a) * 1000 + (c == d) + (a < b) + (int)sum.v[2] + k.v + old.v + !n + !Num{0} * 50 + n[3] + n(2, 3) +
+           (n < m) + n.v + *m + t[3] + t.cells[2] + m.v;
+}

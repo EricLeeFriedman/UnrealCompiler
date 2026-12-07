@@ -9,11 +9,11 @@ run on 2026-12-07.
 - **Build and test.** `cmake --preset ninja-release -DCMAKE_CXX_COMPILER=clang++` and
   `cmake --build build/ninja-release` take about 16 s on 4 cores. `ctest` passes (19 tests,
   including `lint.no_heap` and `lint.plain_data`). Linux is already a CI target.
-- **IR cases.** `python3 tools/ir/gen_ir_cases.py --sema-dump build/ninja-release/tests/sema/sema_dump`
-  checks every case against clang by running it. Off Windows, both modules are retargeted to
-  the host (see the script). All 349 cases pass with Ubuntu's clang 18. `ir_cases.inc` comes out
-  byte for byte the same as on Windows. The 14 cases in `HOST_DIFFERENCES` are checked in full
-  only on Windows.
+- **IR cases.** `python3 tools/ir/gen_ir_cases.py --sema-dump build/ninja-release/tests/sema/sema_dump --clang <llvm 20>/bin/clang++ [--only <name>]`
+  checks cases against clang by running them. Off Windows, both modules are retargeted to the
+  host (see the script). The modules written are byte for byte the same as on Windows. With the
+  pinned clang 20 (LLVM's Linux release from GitHub), all but the 4 cases in `HOST_DIFFERENCES`
+  are checked in full; Ubuntu's clang 18 skips 10 more.
 - **Engine source.** The private engine fork at the pinned commit can be attached and cloned
   (3.4 GB).
 - **Network.** The default cloud environment reaches GitHub only, including release assets.
@@ -96,23 +96,22 @@ a release asset's limit and quick to download into each container.
 - **Merge queue isn't available.** It needs a repository owned by an organization (any public
   one, or a private one on Enterprise Cloud). Moving the repository to a free organization would
   enable it.
-- Auto-merge is off (`allow_auto_merge: false`), `main` has no branch protection, and CI's path
-  filter skips PRs that change only `tools/` or `docs/`.
+- Auto-merge was off and `main` had no branch protection. CI now runs on every PR and ends in one
+  job, **CI passed**, which succeeds when every build passed or none was needed (a change only
+  to `docs/` or `tools/` skips the builds). That is the check for `main` to require.
 
 ### Recommended setup
 
-1. **Turn on auto-merge, and protect `main` so the CI jobs must pass.** Add one small job that
-   always runs and depends on the others, so a PR the path filter skips still reports a result.
-   Each thread then calls the auto-merge endpoint as soon as it opens its PR, and GitHub merges
-   it when CI is green. That's the project rule, with no thread polling for it.
+1. **Turn on auto-merge, and protect `main` so "CI passed" must pass.** Each thread then calls
+   the auto-merge endpoint as soon as it opens its PR, and GitHub merges it when CI is green.
+   That's the project rule, with no thread polling for it.
 2. **Require branches to be up to date before merging,** or move to an organization and use the
    merge queue. With 2 to 4 threads, "up to date" plus each thread merging `origin/main` into
    its branch (no force-push) is enough. Past that, the queue saves wasted CI runs.
-3. **Remove the guaranteed conflict.** Every fix adds a case to `tests/ir/ir_cases.txt` and
-   regenerates the large `tests/ir/ir_cases.inc`, so any two PRs that both add cases conflict.
-   Split the cases into one file each (`tests/ir/cases/<name>.txt`, with the expected module in
-   a separate file beside it), and have CMake gather them. Adding a case then touches only new
-   files. Do the same for the other generated case tables.
+3. **No shared case file.** IR cases are a file each (`tests/ir/cases/<name>.case` and the
+   recorded `<name>.ll`), gathered by CMake, so a PR that adds cases touches only new files.
+   (They used to be one `ir_cases.txt` and a 2.7 MB generated `ir_cases.inc` that 24 of the last
+   40 commits changed.) The sema case tables could follow if they become a conflict too.
 4. **One owner for each failure bucket.** The corpus report ranks failures by reason and by
    place (file:line). The coordinator gives each thread one bucket, and the thread records its
    claim as a GitHub issue labelled `corpus-bucket`, assigned and linked from its PR. Nobody else

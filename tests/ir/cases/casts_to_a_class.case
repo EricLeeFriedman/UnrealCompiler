@@ -1,0 +1,6 @@
+template <class T> struct V3 { T x, y, z; V3() : x(0), y(0), z(0) {} V3(T a, T b, T c) : x(a), y(b), z(c) {}
+    template <class U> explicit V3(const V3<U>& o) : x((T)o.x), y((T)o.y), z((T)o.z) {} };
+struct F3 : V3<float> { F3(const V3<double>& v) : V3<float>((V3<float>)v) {} F3(const V3<float>& v, int) : V3<float>(static_cast<V3<float>>(v)) {} };
+struct W { int v; explicit W(int a) : v(a * 2) {} };
+W make(int a) { return (W)a; }
+int run() { V3<double> d(1.5, 2.5, 3.5); F3 f(d); V3<float> g(4, 5, 6); F3 h(g, 0); W w = static_cast<W>(7); return (int)(f.x * 2 + f.y * 20 + f.z * 200) + (int)(h.x + h.y + h.z) * 10000 + w.v * 1000000 + make(3).v * 100000000; }

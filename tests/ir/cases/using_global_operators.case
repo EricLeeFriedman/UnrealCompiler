@@ -1,0 +1,24 @@
+template <class L, class R> concept HasGe = requires(const L& l, const R& r) { l.ge(r); };
+template <class L, class R> requires HasGe<L, R> bool operator>=(const L& l, const R& r) { return l.ge(r); }
+struct Plain { int v; };
+inline bool operator==(const Plain& a, const Plain& b) { return a.v == b.v; }
+namespace N {
+struct Own { int v; };
+inline bool operator>=(const Own& a, const Own& b) { return a.v >= b.v; }
+inline bool operator==(const Own& a, const Own& b) { return a.v == b.v; }
+using ::operator>=;
+using ::operator==;
+struct Ver { int v; bool operator>=(int x) const { return v >= x; } };
+struct G { int v; bool ge(const G& o) const { return v >= o.v; } };
+Ver make(int v) { Ver r = {v}; return r; }
+namespace M {
+bool versions(int v) { return make(v) >= 3; }
+bool with_ge(const G& a, const G& b) { return a >= b; }
+bool owns(const Own& a, const Own& b) { return a >= b && !(a == b); }
+bool plains(const Plain& a, const Plain& b) { return a == b; }
+}
+}
+int run() {
+    N::G g1 = {1}; N::G g2 = {2}; N::Own o1 = {5}; N::Own o2 = {4}; Plain p = {7};
+    return N::M::versions(3) + N::M::versions(2) * 2 + N::M::with_ge(g1, g2) * 4 + N::M::with_ge(g2, g1) * 8 + N::M::owns(o1, o2) * 16 + N::M::owns(o2, o1) * 32 + N::M::plains(p, p) * 64;
+}

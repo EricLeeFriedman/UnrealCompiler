@@ -1,0 +1,8 @@
+template <class T> struct Vec { T x, y; };
+struct Pad { int p; };
+template <class T, int d> struct CV;
+template <class T> struct CV<T, 3> : Vec<T> { };
+struct M { int a[4]; };
+struct OM : Pad, M { OM(int k) { p = 9; for (int i = 0; i < 4; ++i) a[i] = k + i; } };
+struct Ev { Vec<double> Location; M Proj; };
+int run() { CV<double, 3> c; c.x = 1; c.y = 2; Ev e = {}; e.Location = c; e.Proj = OM(5); return (int)(e.Location.x + e.Location.y * 10) + e.Proj.a[3] * 100; }

@@ -15,6 +15,7 @@
 
 #include "base/arena.h"
 #include "ir/ir.h"
+#include "pp/os_files.h"
 #include "pp/pp.h"
 #include "sema/sema.h"
 #include "test.h"
@@ -42,7 +43,6 @@ struct TypeCase {
 // The same shape: `expected` is sema_dump_mangled's lines, checked against clang's names when generated.
 #include "sema_mangle_cases.inc"
 #include "sema_vtable_cases.inc"
-#include "../ir/ir_cases.inc"
 
 #ifdef _WIN32
 const char kRoot[] = "C:\\uct";
@@ -295,22 +295,43 @@ TEST(sema_vtables_match_clang_on_every_case) {
 
 // Each module is the one tools/ir/gen_ir_cases.py recorded, after running it against clang's
 // own compile of the case.
+// tests/ir/cases/<name>.case, gathered by CMake.
+const char* const kIrCaseNames[] = {
+#include "ir_case_names.inc"
+};
+
 TEST(ir_modules_are_the_ones_that_ran_as_clangs_do) {
+    // tests/ir/cases: <name>.case, and the module tools/ir/gen_ir_cases.py recorded for it,
+    // <name>.ll. A file each, so that changes adding cases do not touch the same file.
     Fixture f = {};
     fixture_begin(&f);
-    for (const TypeCase& c : kIrCases) {
-        bool ok = analyse(&f, c.text);
+    Arena files = {};
+    REQUIRE(arena_init(&files, {.reserve_size = gigabytes(1), .name = "ir case files"}));
+    CHECK(sizeof(kIrCaseNames) / sizeof(kIrCaseNames[0]) >= 300);
+    for (const char* name : kIrCaseNames) {
+        char path[1024];
+        int length = snprintf(path, sizeof(path), "%s/%s.case", UC_IR_CASES_DIR, name);
+        Str text = {};
+        Str expected = {};
+        bool read = os_file_read(&files, Str{path, static_cast<u64>(length)}, &text);
+        std::memcpy(path + length - 4, "ll", 3);  // "<name>.case" -> "<name>.ll"
+        read = read && os_file_read(&files, Str{path, static_cast<u64>(length - 2)}, &expected);
+        if (!read) {
+            fail(__FILE__, __LINE__, path);
+            continue;
+        }
+        bool ok = analyse(&f, text.data);
         arena_reset(&f.out_arena);
         IrStats stats = {};
         IrOptions options = {};
         options.no_debug_info = true;  // (recorded without: debug information names the folder the case was in)
         Str actual = ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options);
-        if (!ok || !str_eq(actual, to_str(c.expected))) {
-            fail(__FILE__, __LINE__, c.name);
-            fail(__FILE__, __LINE__, c.expected);
+        if (!ok || !str_eq(actual, expected)) {
+            fail(__FILE__, __LINE__, name);
             fail(__FILE__, __LINE__, push_str(&f.arena, actual).data);
         }
     }
+    arena_destroy(&files);
     fixture_end(&f);
 }
 

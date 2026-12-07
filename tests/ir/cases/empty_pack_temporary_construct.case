@@ -1,0 +1,8 @@
+template <class T> T&& fwd(T& x) { return static_cast<T&&>(x); }
+template <class... T> struct tup;
+template <> struct tup<> { constexpr tup() noexcept = default; tup(const tup&) = default; template <class A> tup(int, A&&) {} };
+template <class... T> tup<T&&...> fat(T&&... a) { return tup<T&&...>(fwd<T>(a)...); }
+template <class... T> int g(T... a) { tup<> x = tup<>(a...); return 3; }
+int a() { fat(); return 1; }
+int b() { auto x = tup<>(); return 2; }
+int run() { return a() * 100 + b() * 10 + g(); }

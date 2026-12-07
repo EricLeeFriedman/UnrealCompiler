@@ -1,0 +1,11 @@
+template <typename C> struct View { const C* p; int n; View(const C* s) : p(s), n(0) { while (s[n]) ++n; }
+  template <typename R> requires requires(const R& r) { r.data(); } View(const R& r) : p(r.data()), n(r.size()) {} };
+template <typename R> View(const R&) -> View<typename R::ElementType>;
+struct Str { using ElementType = wchar_t; const wchar_t* d; const wchar_t* data() const { return d; } int size() const { return 2; } };
+struct Name { int i; };
+template <typename T> constexpr int viewable() { if constexpr (requires(const T& x) { View(x); }) return 1; else return 2; }
+template <bool B> struct Is { static constexpr int v = B ? 1 : 2; };
+int run() {
+  return Is<__is_convertible_to(Str&, View<char>)>::v + Is<__is_convertible_to(Str&, View<wchar_t>)>::v * 10 + Is<__is_convertible_to(const wchar_t (&)[2], View<char>)>::v * 100 +
+         viewable<Name>() * 1000 + viewable<Str>() * 10000;
+}

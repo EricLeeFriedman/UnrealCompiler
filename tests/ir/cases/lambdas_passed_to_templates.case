@@ -1,0 +1,10 @@
+template <class F> int call(F&& f) { return f(2); }
+template <class F> int call2(const F& f, int a) { return f(a) + 1; }
+template <class F, class G> int both(F&& f, const G& g) { return f(1) * 100 + g(1, 2); }
+template <class F> void each(int n, F&& f) { for (int i = 0; i < n; ++i) f(i); }
+struct Acc { int total; int sum(int n) { each(n, [this](int i) { total += i; }); return total; } };
+int q1() { int k = 3; return call([k](int a) { return a + k; }); }
+int q2() { auto l = [](int a) { return a * 5; }; return call2(l, 4); }
+int q3() { int k = 1; auto l = [&k](int a) { k += a; return k; }; int r = call(l); return r + k + both(l, [](int a, int b) { return a - b; }); }
+int q4() { Acc a = {10}; int n = 0; each(4, [&n](int i) { n += i * i; }); return a.sum(5) + n * 100; }
+int run() { return q1() + q2() * 10 + q3() * 1000 + q4() * 100000; }

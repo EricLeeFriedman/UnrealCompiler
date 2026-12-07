@@ -1,0 +1,28 @@
+int add(volatile int* value, int amount) { return __atomic_fetch_add(value, amount, 5) + amount; }
+long long add64(volatile long long* value, long long amount) { return __atomic_fetch_add(value, amount, 5) + amount; }
+short sub(volatile short* value, short amount) { return __atomic_fetch_sub(value, amount, 5); }
+unsigned char bits(volatile unsigned char* value, unsigned char mask) { return __atomic_fetch_and(value, mask, 5) + __atomic_fetch_or(value, 0x80, 5) + __atomic_fetch_xor(value, 1, 5); }
+int exchange(volatile int* value, int next) { return __atomic_exchange_n(value, next, 5); }
+void* exchange_pointer(void* volatile* value, void* next) { return __atomic_exchange_n(value, next, 5); }
+int read(const volatile int* value) { return __atomic_load_n(value, 5); }
+void write(volatile int* value, int next) { __atomic_store_n(value, next, 5); }
+int compare_exchange(volatile int* dest, int exchange, int comparand) {
+    __atomic_compare_exchange_n(dest, &comparand, exchange, false, 5, 5);
+    return comparand;
+}
+bool exchanged(volatile long long* dest, long long exchange, long long comparand) { return __atomic_compare_exchange_n(dest, &comparand, exchange, false, 5, 5); }
+int run() {
+    int a = 10;
+    long long b = 1000;
+    short s = 50;
+    unsigned char c = 0x0F;
+    int x = 3;
+    int target = 9;
+    void* p = &a;
+    void* was = exchange_pointer(&p, &x);
+    int total = add(&a, 5) + (int)add64(&b, 7) + sub(&s, 8) + s + bits(&c, 0x3C) + c + exchange(&x, 77) + x + read(&a);
+    write(&a, 123);
+    total += a + compare_exchange(&target, 20, 9) + target + compare_exchange(&target, 30, 9) * 3 + target * 5;
+    total += (exchanged(&b, 5, 1007) ? 1000 : 0) + (exchanged(&b, 6, 1007) ? 10000 : 0) + (int)b + (was == &a ? 100000 : 0) + (p == &x ? 200000 : 0);
+    return total;
+}

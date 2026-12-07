@@ -1,0 +1,10 @@
+struct St { unsigned writers; unsigned thread; };
+struct Det {
+    static constexpr unsigned Invalid = 0xFFFFu;
+    static constexpr int Small = 3;
+    St s; int n;
+    unsigned release() { St local = s; unsigned id = local.writers != 1 ? local.thread : Invalid; return id; }
+    int pick(bool b) { const int& r = b ? n : Small; return r; }
+    int pick2(bool b) { return (b ? Small : n) + 1; }
+};
+int run() { Det d = {{1, 9}, 40}; Det e = {{2, 9}, 50}; return (int)d.release() + (int)e.release() * 3 + d.pick(true) * 100000 + d.pick(false) * 10 + e.pick2(true) * 5 + e.pick2(false) * 1000000; }

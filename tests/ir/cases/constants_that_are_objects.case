@@ -1,0 +1,26 @@
+typedef double V2d __attribute__((__vector_size__(16), __aligned__(16)));
+struct Wide {
+    V2d xy;
+    V2d zw;
+    constexpr Wide(double x, double y, double z, double w) : xy{x, y}, zw{z, w} {}
+};
+struct Point { int x; int y; };
+constexpr Wide make(double x, double y, double z, double w) { return Wide(x, y, z, w); }
+namespace Constants {
+    inline constexpr Wide One = make(1.0, 1.0, 1.0, 1.0);
+    inline constexpr Wide Ramp = make(1.0, 2.0, 3.0, 4.0);
+    inline constexpr Point Origin = {3, 4};
+    inline constexpr Point Corner{5, 6};
+}
+extern const int shared_number;
+const int shared_number = 77;
+double sum(const Wide& w) { return w.xy[0] + w.xy[1] * 2 + w.zw[0] * 3 + w.zw[1] * 4; }
+Wide add(Wide a, const Wide& b) { a.xy = a.xy + b.xy; a.zw = a.zw + b.zw; return a; }
+int manhattan(Point p) { return p.x + p.y * 10; }
+int run() {
+    Wide w = add(Constants::Ramp, Constants::One);
+    Wide made = make(sum(w), 0, 0, 0);
+    Point p = Constants::Origin;
+    return (int)sum(w) + (int)sum(Constants::Ramp) * 100 + (int)made.xy[0] + manhattan(p) * 1000 + manhattan(Constants::Corner) * 3 + Constants::Origin.y +
+           shared_number;
+}

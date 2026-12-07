@@ -1,0 +1,40 @@
+float logf_(float x) { return x * 0.5f; }
+double log_(double x) { return x * 0.25; }
+struct Generic {
+    static float Loge(float Value) { return logf_(Value); }
+    static double Loge(double Value) { return log_(Value); }
+    static constexpr float LoadHalf(const unsigned short* Ptr) {
+        unsigned short FP16 = *Ptr;
+        constexpr unsigned shifted_exp = 0x7c00 << 13;
+        union FP32T { unsigned u; float f; } FP32 = {}, magic = { 113 << 23 };
+        FP32.u = (FP16 & 0x7fff) << 13;
+        unsigned exp = shifted_exp & FP32.u;
+        FP32.u += (unsigned)(127 - 15) << 23;
+        if (exp == shifted_exp) {
+            FP32.u += (unsigned)(128 - 16) << 23;
+        } else if (exp == 0) {
+            FP32.u += 1 << 23;
+            FP32.f -= magic.f;
+        }
+        FP32.u |= (FP16 & 0x8000) << 16;
+        return FP32.f;
+    }
+};
+struct Microsoft : Generic { static int Other(int x) { return x; } };
+template <class Base> struct TSSE : public Base { static int More(int x) { return x + 1; } };
+struct Windows : TSSE<Microsoft> {};
+typedef Windows FPlatformMath;
+struct Math : FPlatformMath {
+    static float Log2(float Value) { constexpr float k = 1.44269502f; return Loge(Value) * k; }
+    static double Log2(double Value) { constexpr double k = 1.4426950408889634; return Loge(Value) * k; }
+    static int Both(int x) { return More(x) + Other(x); }
+    int member(int x) const { return More(x) * 2; }
+};
+union Bits { float f; unsigned u; };
+unsigned bits_of(float x) { Bits b = { x }; return b.u; }
+int run() {
+    unsigned short halves[3] = {0x3C00, 0xC000, 0x0001};
+    Math m;
+    return (int)(Math::Log2(100.0f)) + (int)(Math::Log2(1000.0) * 10) + Math::Both(5) + m.member(3) + (int)(Generic::LoadHalf(&halves[0]) * 100) +
+           (int)(Generic::LoadHalf(&halves[1]) * 10) + (int)(bits_of(1.0f) >> 20) + (Generic::LoadHalf(&halves[2]) > 0 ? 1000 : 0);
+}

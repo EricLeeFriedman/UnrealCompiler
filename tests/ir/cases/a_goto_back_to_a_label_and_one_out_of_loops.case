@@ -1,0 +1,42 @@
+inline int& ended() { static int n = 0; return n; }
+struct Obj { int v; Obj(int a) : v(a) {} ~Obj() { ended() += v; } };
+int f1(int n) {
+    int total = 0;
+    for (int i = 0; i < 3; ++i) {
+        int k = n;
+    Loop:
+        total += k;
+        if (k > 0) {
+            Obj o(1);
+            if (k % 2) { --k; goto Loop; }
+            k -= 2;
+            goto Loop;
+        }
+    }
+    return total;
+}
+int f2(int n) {
+    int r = 0;
+    Obj first(100);
+    if (n < 0) goto Done;
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            if (i * j > 6) goto Done;
+            r += i * j;
+        }
+    }
+    r += 1000;
+Done:
+    return r;
+}
+int f3(int n) {
+    int r = 0;
+Again:
+    switch (n) {
+        case 0: break;
+        case 1: r += 1; n = 0; goto Again;
+        default: r += 10; --n; goto Again;
+    }
+    return r;
+}
+int run() { int r = f1(5) + f2(2) + f2(5) * 3 + f2(-1) + f3(4); return r * 1000 + ended(); }

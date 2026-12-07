@@ -1,0 +1,6 @@
+struct Channel { int on; explicit operator bool() const { return on != 0; } };
+struct Handle { int* p; explicit operator int*() const { return p; } };
+int f1(const Channel& c) { if (bool(c)) return 1; return 0; }
+int f2(bool b, const Channel& c) { if (!b && bool(c)) return 1; const bool on = bool(c); return on ? 2 : 3; }
+int f3(const Handle& h) { typedef int* P; return *P(h); }
+int run() { Channel on = {4}; Channel off = {0}; int v = 7; Handle h = {&v}; return f1(on) + 10 * f1(off) + 100 * f2(false, on) + 1000 * f2(true, on) + 10000 * f2(true, off) + 100000 * f3(h); }

@@ -1,0 +1,8 @@
+struct V3 { double X, Y, Z; };
+struct FHit { int TriangleID = -1; double Distance = 0; V3 Bary = {0, 0, 0}; };
+int run() {
+  int ti = 4; double d = 2.5; V3 b{1, 2, 3};
+  FHit h({ti, d, b});
+  FHit g{ti, d, b};
+  return h.TriangleID + int(h.Distance * 2) + int(h.Bary.Z) + g.TriangleID;
+}

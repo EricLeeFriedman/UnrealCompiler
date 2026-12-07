@@ -1,0 +1,9 @@
+enum class EProp : unsigned { A, B, C, Num };
+enum class EFlag : unsigned { A = 1, B = 2, C = 4, None = 0 };
+constexpr EFlag to_flag(EProp p) { switch (p) { case EProp::A: return EFlag::A; case EProp::B: return EFlag::B; case EProp::C: return EFlag::C; default: return (EFlag)0; } }
+constexpr int width(int k) { int r = 0; switch (k) { case 1: r = 8; break; case 2: case 3: r = 16; [[fallthrough]]; case 4: r += 1; break; default: r = -1; } return r; }
+template <class T, EProp P> struct Prop { static constexpr EFlag flag = to_flag(P); int mark(int bits) const { return bits | (int)flag; } };
+static_assert(width(1) == 8 && width(2) == 17 && width(4) == 1 && width(9) == -1);
+template <int K> struct Wide { static constexpr int bits = width(K); };
+int more() { return Wide<1>::bits + Wide<2>::bits * 100 + Wide<4>::bits * 10000 + Wide<7>::bits * 100000; }
+int run() { Prop<int, EProp::B> b; Prop<char, EProp::C> c; return b.mark(8) + c.mark(16) * 100 + width(3) * 10000 + more() * 7; }

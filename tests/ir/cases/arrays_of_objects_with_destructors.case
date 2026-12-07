@@ -1,0 +1,17 @@
+int ended = 0;
+struct Obj { int v; Obj() : v(1) {} Obj(int x) : v(x) {} ~Obj() { ended = ended * 10 + v; } };
+struct Holder { Obj items[3]; int n; ~Holder() { ended += 1000 * n; } };
+struct Many { Obj items[6]; };
+struct Lots { Obj items[12]; int sum() const { int t = 0; for (int i = 0; i < 12; ++i) t += items[i].v; return t; } };
+int lots() { int before = ended; int r; { Lots l; r = l.sum(); } int count = 0; for (int x = ended; x != 0 && x != before; x /= 10) ++count; return r; }
+int run() {
+  { Obj a[3] = { Obj(1), Obj(2), Obj(3) }; }
+  int first = ended; ended = 0;
+  { Holder h; h.items[1].v = 5; h.n = 2; }
+  int second = ended; ended = 0;
+  { Many m; for (int i = 0; i < 6; ++i) m.items[i].v = i + 1; }
+  int third = ended; ended = 0;
+  { Obj b[2]; b[0].v = 7; }
+  int fourth = ended * 7; ended = 0;
+  return first + second * 10 + third % 100000 * 1000 + fourth + lots() * 100000000;
+}

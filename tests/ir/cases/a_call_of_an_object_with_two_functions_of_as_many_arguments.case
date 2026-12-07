@@ -1,0 +1,14 @@
+template <class T = void> struct TLess { template <class A, class B> bool operator()(A&& a, B&& b) const { return a < b; } };
+template <class T, class P> struct Wrap { const P& pred; Wrap(const P& p) : pred(p) {} bool operator()(T& a, T& b) { return pred(a, b); } bool operator()(const T& a, const T& b) const { return pred(a, b); } };
+struct Identity { template <class T> T&& operator()(T&& v) const { return (T&&)v; } };
+template <class F, class... As> auto Invoke(F&& f, As&&... args) -> decltype(((F&&)f)((As&&)args...)) { return ((F&&)f)((As&&)args...); }
+template <class It, class Proj, class Pred> int smallest(It first, int n, Proj proj, Pred pred) {
+    It best = first;
+    for (It at = first + 1; at < first + n; ++at) { if (pred(proj(*at), proj(*best))) best = at; }
+    return *best;
+}
+int f1(int* v, int n) { TLess<> less; return smallest(v, n, Identity(), Wrap<int, TLess<>>(less)); }
+bool f2(int a, int b) { TLess<> less; const Wrap<int, TLess<>> w(less); return Invoke(w, a, b); }
+bool less_fn(const int& a, const int& b) { return a < b; }
+bool f3(int a, int b) { const Wrap<int, bool (*)(const int&, const int&)> w(less_fn); return Invoke(w, a, b); }
+int run() { int v[4] = {5, 3, 9, 4}; return f1(v, 4) * 100 + f2(1, 2) * 10 + f2(2, 1) + f3(4, 6) * 20; }

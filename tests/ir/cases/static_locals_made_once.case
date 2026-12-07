@@ -1,0 +1,21 @@
+int made = 0; int ended = 0;
+int next() { return ++made * 10; }
+struct Name { int id; Name(int i) : id(i) { made += 100; } };
+struct Kept { int v; Kept(int x) : v(x) { made += 1000; } ~Kept() { ended += v; } };
+int counted() { static int first = next(); return first; }
+inline const Name& name() { static const Name n(7); return n; }
+inline Kept& kept(int x) { static Kept k(x); return k; }
+template <class T> T& single() { static T one = T(); static T two = one + 5; return two; }
+struct Pool { int slots[4]; int used; Pool() : used(1) { slots[0] = 9; } static Pool& get() { static Pool p; return p; } };
+int branchy(bool yes) { if (yes) { static int inside = next(); return inside; } return -1; }
+float ratio() { static float r = (float)next() / 4.0f; return r; }
+int run() {
+    int a = counted() + counted();
+    int b = name().id + name().id;
+    int c = kept(3).v + kept(50).v;
+    int d = single<int>() + single<long long>();
+    Pool::get().used += 2;
+    int e = Pool::get().used + Pool::get().slots[0];
+    int f = branchy(false) + branchy(true) + branchy(true);
+    return a + b * 3 + c * 5 + d * 7 + e * 11 + f + (int)(ratio() * 8) + made * 13 + ended;
+}

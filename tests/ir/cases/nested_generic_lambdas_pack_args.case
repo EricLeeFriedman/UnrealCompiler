@@ -1,0 +1,7 @@
+template <class T> T&& fwd(T& x) { return static_cast<T&&>(x); }
+struct Tag {};
+int b() { return [&](Tag&& t, auto&&... v) -> auto { return [&](auto&&... w) { return (int)sizeof...(w) + 5; }(v...); }(Tag(), 1, 2); }
+int d() { return [&](auto&&... v) { return [&](auto&&... w) { return (int)sizeof...(w) + 5; }(v...); }(1, 2); }
+int f() { return [&](auto&&... v) { return [&](int x, int y) { return x + y; }(v...); }(1, 2); }
+int g() { return [&](auto&&... v) { return [&](auto x, auto y) { return x + y; }(1, 2); }(1, 2); }
+int run() { return b() * 1000 + d() * 100 + f() * 10 + g(); }

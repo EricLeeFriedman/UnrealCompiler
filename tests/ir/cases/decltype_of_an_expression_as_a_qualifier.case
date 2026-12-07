@@ -1,0 +1,16 @@
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+enum class Mode { A = 1, B = 2 };
+template <class T, Mode M> struct Ref { T* p; static constexpr Mode Kind = M; static constexpr Mode Mode = M; };
+struct Shared { Ref<Shared, Mode::B> AsShared() { Ref<Shared, Mode::B> r; r.p = this; return r; } int v; };
+template <class T, Mode M> struct Holder { T* p; int get() { return p->v + (int)M * 10; } };
+template <class U> int make(U* o) {
+  Holder<U, decltype(o->AsShared())::Mode> h;
+  h.p = o;
+  return h.get();
+}
+template <class U> int make2(U* o) {
+  void* mem = &o->v;
+  new (mem) int(decltype(o->AsShared())::Kind == Mode::B ? 7 : 3);
+  return o->v;
+}
+int run() { Shared s; s.v = 4; return make(&s) * 100 + make2(&s); }

@@ -1,0 +1,19 @@
+enum class Later : unsigned char;
+enum class Now : unsigned char { A, B };
+enum Old { O1 };
+struct With { static int layout(); };
+struct Without { int x; };
+struct CLayout { template <class T> auto Requires(const T&) -> decltype(T::layout()); };
+namespace P {
+template <class C, class... Ts> char (&ModelsResolve(decltype(&C::template Requires<Ts...>)*))[2];
+template <class C, class... Ts> char (&ModelsResolve(...))[1];
+}
+template <class C, class... A> constexpr bool TModels_V = sizeof(P::ModelsResolve<C, A...>(0)) == 2;
+template <class T> struct Has { static constexpr bool Value = TModels_V<CLayout, T>; };
+template <class T, bool b> struct Base { T v; int extra; };
+template <class T> struct Base<T, true> { T v; };
+template <class T> struct Elem : Base<T, Has<T>::Value> {};
+struct Holder { Elem<Later> a; Elem<Now> b; Elem<With> c; Elem<Old> d; };
+int run() {
+    return (int)sizeof(Holder) + (int)sizeof(Elem<Later>) * 100 + (int)sizeof(Elem<With>) * 1000 + (int)sizeof(Elem<Without>) * 10000 + (TModels_V<CLayout, Old> ? 400000 : 0) + (TModels_V<CLayout, Later> ? 800000 : 0);
+}

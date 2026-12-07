@@ -1,0 +1,9 @@
+struct S { int v; };
+template <class T> auto g5(T& t) { return t.v; }
+template <class T> auto& g6(T& t) { return t.v; }
+auto& g7(S& t) { return t.v; }
+template <class T> auto g8(T& t) { return 1; }
+int run() {
+  S x{3};
+  return g5(x) + g6(x) + g7(x) + g8(x);
+}

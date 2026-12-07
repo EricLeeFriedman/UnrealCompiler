@@ -1,0 +1,17 @@
+struct Task {};
+template <class T> struct Tr : Tr<decltype(&T::operator())> {};
+template <class R, class C, class A> struct Tr<R (C::*)(A&) const> { static constexpr bool async = false; };
+template <class R, class C, class A> struct Tr<R (C::*)(Task, A&) const> { static constexpr bool async = true; };
+template <class R, class C, class A> struct Tr<R (C::*)(Task, A&)> { static constexpr bool async = true; static constexpr int mut = 1; };
+enum class Mode { A, B };
+int take(Mode m) { return m == Mode::B ? 7 : 3; }
+template <class L> struct P { struct Traits { static constexpr Mode M = Tr<L>::async ? Mode::B : Mode::A; }; int go() { return take(Traits::M); } };
+int run() {
+    int k = 1;
+    auto l = [k](Task, int& x) { x += k; };
+    P<decltype(l)> p;
+    auto m = [](int& x) { x++; };
+    P<decltype(m)> q;
+    auto n = [k](Task, int& x) mutable { x += k++; };
+    return p.go() * 10 + q.go() + Tr<decltype(n)>::mut * 100;
+}

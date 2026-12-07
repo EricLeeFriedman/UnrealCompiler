@@ -1,0 +1,5 @@
+template <class... Ts> struct Tup { int n; template <class... As> Tup(As&&...) : n(sizeof...(As)) {} };
+template <class... Es, class... Ts> Tup<Es...> impl(Ts&&... args) { return Tup<Es...>(static_cast<Ts&&>(args)...); }
+template <class... Ts> Tup<Ts...> make(Ts&&... args) { return impl<Ts...>(static_cast<Ts&&>(args)...); }
+template <class... Es, class... Ts> int counts(Ts&&...) { return sizeof...(Es) * 10 + sizeof...(Ts); }
+int run() { int a = 1; return make(a, true).n + counts<int, bool, char>(a, true) * 100; }

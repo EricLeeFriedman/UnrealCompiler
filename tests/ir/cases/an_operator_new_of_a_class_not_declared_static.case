@@ -1,0 +1,14 @@
+enum EInternal { EC_Internal };
+inline int& made() { static int n = 0; return n; }
+inline char* pool() { static char p[64]; return p; }
+struct Name { int i; Name(int v) : i(v) {} };
+struct Object {
+    int flags; int v;
+    void* operator new(unsigned long long size, EInternal, Object* outer = nullptr, Name name = Name(0), int set_flags = 0) { made() += (int)size + name.i * 100 + set_flags * 1000 + (outer ? 10000 : 0); return pool(); }
+    static void operator delete(void*) {}
+    Object(int x) : flags(1), v(x) {}
+};
+struct Derived : Object { int w; Derived(int x) : Object(x), w(x * 2) {} };
+Object* f1() { return new (EC_Internal, nullptr, Name(3), 2) Object(5); }
+Derived* f2(Object* o) { return new (EC_Internal, o) Derived(6); }
+int run() { Object* a = f1(); int r = a->v; Derived* b = f2(a); return made() + r * 100000 + b->w * 1000000; }

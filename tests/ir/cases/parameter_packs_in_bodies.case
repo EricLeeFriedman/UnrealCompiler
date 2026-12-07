@@ -1,0 +1,22 @@
+extern "C" int snprintf(char* buffer, unsigned long long size, const char* format, ...);
+template <class T> struct Rem { typedef T type; }; template <class T> struct Rem<T&> { typedef T type; };
+template <class T> T&& fwd(typename Rem<T>::type& x) { return static_cast<T&&>(x); }
+int sum3(int a, int b, int c) { return a + b * 10 + c * 100; }
+int mix(int a, double b, const char* c) { return a + (int)(b * 2) + c[0]; }
+struct P { int a; int b; P(int x, int y) : a(x), b(y) {} };
+int take(const P& p, int& counter) { counter += 1; return p.a + p.b; }
+template <class... Ts> int pass(Ts... args) { return sum3(args...); }
+template <class... Ts> int pass_ref(const Ts&... args) { return mix(args...); }
+template <class... Ts> int forwarded(Ts&&... args) { return take(fwd<Ts>(args)...); }
+template <class... Ts> int converted(Ts... args) { return sum3((int)args...); }
+template <class... Ts> int count(Ts... args) { return (int)sizeof...(args) + (int)sizeof...(Ts) * 10; }
+template <class... Ts> int with_fixed(int first, Ts... rest) { return first * 1000 + sum3(rest...); }
+template <class... Ts> int doubled(Ts... args) { return sum3(args * 2 ...); }
+template <class... Ts> int printed(char* buffer, const char* format, Ts... args) { return snprintf(buffer, 32, format, args...); }
+template <class... Ts> int combine(unsigned a, Ts... vals) { if constexpr (sizeof...(Ts) > 0) { a = a * 31 + (unsigned)sum3((int)vals...); } return (int)a; }
+int run() {
+    char buffer[32]; int counter = 0; P p(3, 4); const char* text = "A";
+    int printed_len = printed(buffer, "%d-%s-%d", 12, "ab", 345);
+    return pass(1, 2, 3) + pass_ref(5, 2.5, text) + forwarded(p, counter) * 3 + counter * 7 + converted(1.9, 'a', 3L) + count() + count(1, 2.0, 'c') * 11 + with_fixed(2, 4, 5, 6) + doubled(1, 2, 3) +
+           printed_len * 13 + buffer[0] + buffer[3] + buffer[7] + combine(7u) + combine(1u, 2, 3, 4);
+}

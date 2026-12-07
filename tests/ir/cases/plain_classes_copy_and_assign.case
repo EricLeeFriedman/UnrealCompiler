@@ -1,0 +1,7 @@
+template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { typedef T type; };
+struct Thr { void* h; unsigned id; };
+struct Fixed { const int v; };
+template <class T, typename enable_if<__is_constructible(T, T) && __is_assignable(T&, T), int>::type = 0> void swp(T& a, T& b) noexcept { T t = static_cast<T&&>(a); a = static_cast<T&&>(b); b = static_cast<T&&>(t); }
+template <class T> int which() { if constexpr (__is_constructible(T, T) && __is_assignable(T&, T)) return 1; else if constexpr (__is_constructible(T, const T&)) return 2; else return 3; }
+int run() { Thr a = {nullptr, 3}; Thr b = {nullptr, 4}; swp(a, b); int x = 1, y = 2; swp(x, y);
+    return (int)a.id * 10 + (int)b.id + x * 100 + y * 1000 + which<Thr>() * 10000 + which<Fixed>() * 1000000 + (__is_nothrow_constructible(Thr, Thr&&) ? 10000000 : 0); }

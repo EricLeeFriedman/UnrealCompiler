@@ -1,0 +1,10 @@
+template <class T, class A = int> struct Arr { T data[4]; int n; };
+template <class T> struct View { const T* p; int n; View(const T* d, int c) : p(d), n(c) {} template <class A> View(const Arr<T, A>& a) : p(a.data), n(a.n) {} };
+template <class T> struct Set {
+    int total;
+    void Append(View<T> v) { for (int i = 0; i < v.n; ++i) total += v.p[i]; }
+    template <class A> void Append(Arr<T, A>&& a) { total += 1000; for (int i = 0; i < a.n; ++i) total += a.data[i]; }
+};
+int f1(Set<int>& s, const Arr<int>& a) { s.Append(a); return s.total; }
+int f2(Set<int>& s, Arr<int>& a) { s.Append(static_cast<Arr<int>&&>(a)); return s.total; }
+int run() { Set<int> s = {0}; Arr<int> a = {{1, 2, 3, 0}, 3}; return f1(s, a) * 10000 + f2(s, a); }

@@ -1,0 +1,24 @@
+namespace std {
+template <class... T> using void_t = void;
+template <class T> struct tuple_size;
+template <unsigned long long I, class T> struct tuple_element;
+template <class T, class = void> struct tuple_size_sfinae {};
+template <class T> struct tuple_size_sfinae<T, void_t<decltype(tuple_size<T>::value)>> { static constexpr unsigned long long value = tuple_size<T>::value; };
+template <class T> struct tuple_size<const T> : tuple_size_sfinae<T> {};
+template <unsigned long long I, class T> struct tuple_element<I, const T> { using type = const typename tuple_element<I, T>::type; };
+}
+struct P { int a; double b; };
+template <int N> struct Pick;
+template <> struct Pick<0> { static int& of(P& p) { return p.a; } static const int& of(const P& p) { return p.a; } };
+template <> struct Pick<1> { static double& of(P& p) { return p.b; } static const double& of(const P& p) { return p.b; } };
+struct T2 { P p; };
+template <> struct std::tuple_size<T2> { static constexpr unsigned long long value = 2; };
+template <> struct std::tuple_element<0, T2> { using type = int; };
+template <> struct std::tuple_element<1, T2> { using type = double; };
+template <int N> auto& get(T2& t) { return Pick<N>::of(t.p); }
+template <int N> const auto& get(const T2& t) { return Pick<N>::of(t.p); }
+int arr(int (&a)[3]) { auto& [x, y, z] = a; x = 5; auto [u, v, w] = a; return u + v + w + y + z; }
+int mem(P p) { auto [a, b] = p; const auto& [c, d] = p; return a + (int)b + c + (int)d; }
+int tup(T2& t) { auto& [a, b] = t; a = 3; const auto& [c, d] = t; return a + (int)b + c + (int)d; }
+int loop(P* ps, int n) { int sum = 0; P local[2] = {{1, 2.0}, {3, 4.0}}; for (auto& [a, b] : local) { a += 1; sum += a; } for (const auto [a, b] : local) sum += (int)b; return sum; }
+int run() { int a[3] = {1, 2, 3}; P p{2, 3.5}; T2 t{{4, 5.5}}; return arr(a) * 1000000 + mem(p) * 10000 + tup(t) * 100 + loop(nullptr, 0); }

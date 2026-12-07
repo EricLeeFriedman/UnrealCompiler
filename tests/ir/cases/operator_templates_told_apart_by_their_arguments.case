@@ -1,0 +1,11 @@
+template <class T, int d> struct Vec { T v[d]; };
+template <class T, class A = int> struct Arr { T* data; int n; };
+struct Ar { int total; };
+template <int d> Ar& operator<<(Ar& a, Vec<double, d>& v) { a.total += 1000 + d; return a; }
+template <int d> Ar& operator<<(Ar& a, Vec<float, d>& v) { a.total += 2000 + d; return a; }
+template <class T, class A> Ar& operator<<(Ar& a, Arr<T*, A>& v) { a.total += 100; return a; }
+template <class T, class A> Ar& operator<<(Ar& a, Arr<Vec<T, 3>, A>& v) { a.total += 10; return a; }
+template <class T, class A> Ar& operator<<(Ar& a, Arr<Arr<T*, A>, A>& v) { a.total += 1; return a; }
+inline Ar& operator<<(Ar& a, int& v) { a.total += 50000; return a; }
+int run() { Ar a = {0}; Vec<float, 3> f; Vec<double, 2> d; Arr<int*> p; Arr<Vec<float, 3>> av; Arr<Arr<char*>> aa; int i = 0;
+    a << f << d << p << av << aa << i; return a.total; }

@@ -1,0 +1,23 @@
+enum Mask { M_NONE = 0, M_R = 1, M_G = 2, M_B = 4, M_A = 8, M_ALL = 15 };
+template <int A, int B = 0, int C = 0> struct State { static int get() { return A + B * 16 + C * 256; } };
+struct Policy {
+    static constexpr Mask mask_of(unsigned char attributes, unsigned char target) {
+        const Mask masks[][3] = {
+            { M_ALL, M_NONE, M_NONE },
+            { M_NONE, Mask(M_R | M_G | M_A), Mask(M_B | M_A) },
+            { M_NONE, M_NONE, Mask(M_G | M_A) },
+        };
+        Mask all = M_NONE;
+        for (int i = 0; i < 3; ++i) {
+            if (attributes & (1 << i)) {
+                all = Mask(all | masks[i][target]);
+            }
+        }
+        return all;
+    }
+    template <unsigned A> static int state() { return State<mask_of(A, 0), mask_of(A, 1), mask_of(A, 2)>::get(); }
+    static int pick(unsigned char a) { switch (a & 7) { case 1: return state<1>(); case 2: return state<2>(); case 3: return state<3>(); case 6: return state<6>(); default: return state<7>(); } }
+};
+constexpr int simple(int n) { const int t[4] = {5, 6, 7, 8}; int s = 0; for (int i = 0; i < n; ++i) s += t[i]; return s; }
+int k1() { return State<simple(3)>::get(); }
+int run() { return Policy::pick(1) + Policy::pick(2) + Policy::pick(3) + Policy::pick(6) + Policy::pick(0) + k1() * 100000; }

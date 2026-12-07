@@ -1,0 +1,6 @@
+#pragma comment(lib, "kernel32")
+#pragma comment(lib, "user32.lib")
+#pragma comment(linker, "/alternatename:" "_x=_y")
+#pragma detect_mismatch("_MSC_VER", "1900")
+__pragma(comment(lib, "kernel32"))
+int run() { return 1; }

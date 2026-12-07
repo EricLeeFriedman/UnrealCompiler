@@ -1,0 +1,18 @@
+template <typename... Ts> struct Tup;
+template <> struct Tup<> {};
+template <typename T, typename... Ts> struct Tup<T, Ts...> { T a; Tup<Ts...> r; Tup(T x, Ts... xs) : a(x), r(xs...) {} };
+template <typename... Ts> Tup(Ts...) -> Tup<Ts...>;
+template <typename T> struct Traits { using D = T; template <class U> static D Fwd(U&& v) { return v; } };
+template <typename T> struct Traits<T&> : Traits<T> {};
+template <typename T> struct Traits<T&&> : Traits<T> {};
+template <int N, typename... Ds> struct Desc { int n; Desc(int x) : n(x + N + (int)sizeof...(Ds)) {} };
+struct Tag {};
+struct Tag2 {};
+template <typename T> int use(T&& t) { return t.a->n + t.r.a.r.a; }
+int run1(int k) {
+  return use([&](auto&&... Values) {
+    static const Desc<3, typename Traits<decltype(Values)>::D...> D(10);
+    return Tup(&D, Tup<typename Traits<decltype(Values)>::D...>(Traits<decltype(Values)>::Fwd(Values)...), 5);
+  }(Tag(), k));
+}
+int run() { auto l = [](auto x) { decltype(x) y = x; Desc<1, decltype(x)> d(2); return (int)y + d.n; }; auto m = [](auto&&... v) { Desc<1, decltype(v)...> d(2); return d.n; }; return run1(7) + l(3) * 100 + l(2.5) * 1000 + m(3, 1) * 10000; }

@@ -1,0 +1,11 @@
+template <class M> struct TBase { int lock; };
+struct FMode {};
+template <class M> struct TLocked {
+  explicit TLocked(TBase<M>& d) : p(&d) { d.lock++; }
+  TBase<M>* p;
+};
+struct D : TBase<FMode> { int z; };
+int a1() { TBase<FMode> b = {}; auto l = TLocked{b}; return l.p->lock; }
+int a2() { D d = {}; auto l = TLocked{d}; return l.p->lock * 10; }
+int a3() { D d = {}; auto l = TLocked(d); return l.p->lock * 100; }
+int run() { return a1() + a2() + a3(); }

@@ -1,0 +1,17 @@
+struct K { int* n; K(int* p) : n(p) {} ~K() { ++*n; } };
+int run() {
+    int ends = 0;
+    int tries = 0;
+    int* h = nullptr;
+    int store = 0;
+    if (h == nullptr) {
+    again:
+        h = &store;
+        ++tries;
+    }
+    {
+        K k(&ends);
+        if (tries < 3) goto again;
+    }
+    return tries + ends * 10;
+}

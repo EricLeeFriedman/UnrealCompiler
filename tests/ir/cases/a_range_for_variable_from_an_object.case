@@ -1,0 +1,13 @@
+struct Comp { int v; };
+template <class T> struct Ptr { T* p; operator T*() const { return p; } T* operator->() const { return p; } };
+struct Set {
+    Ptr<Comp> items[3]; int n;
+    struct It { const Ptr<Comp>* at; const Ptr<Comp>& operator*() const { return *at; } It& operator++() { ++at; return *this; } bool operator!=(const It& o) const { return at != o.at; } };
+    It begin() const { return It{items}; } It end() const { return It{items + n}; }
+};
+struct ByValue { Ptr<Comp> items[2];
+    struct It { const Ptr<Comp>* at; Ptr<Comp> operator*() const { return *at; } It& operator++() { ++at; return *this; } bool operator!=(const It& o) const { return at != o.at; } };
+    It begin() const { return It{items}; } It end() const { return It{items + 2}; } };
+int sum(const Set& s) { int t = 0; for (Comp* c : s) { if (c) t += c->v; } for (const Comp* c : s.items) t += c ? 1000 : 0; return t; }
+int sum2(const ByValue& s) { int t = 0; for (Comp* c : s) t += c->v; return t; }
+int run() { Comp a = {3}, b = {40}; Set s = {{{&a}, {nullptr}, {&b}}, 3}; ByValue v = {{{&b}, {&b}}}; return sum(s) + sum2(v) * 10000; }

@@ -1,0 +1,5 @@
+struct F { int a; };
+int f1(F* p) { const auto& __restrict r = *p; return r.a; }
+int f2(F* p) { const auto& r = *__builtin_launder(p); return r.a; }
+int f3(F* p) { int* __restrict q = &p->a; return *q; }
+int run() { F x = {7}; return f1(&x) + f2(&x) * 10 + f3(&x) * 100; }

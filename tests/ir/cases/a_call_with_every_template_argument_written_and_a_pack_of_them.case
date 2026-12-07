@@ -1,0 +1,29 @@
+struct Str { const char* p; Str(const char* s) : p(s) {} Str(const Str& o) : p(o.p) {} ~Str() {} };
+struct Activity { int id; };
+struct Base {
+    int total;
+    template <class Iface, class... Ps> void Broadcast(Ps... params) const { const_cast<Base*>(this)->total += Sum(params...); }
+    static int One(const Str& s) { return s.p[0]; }
+    static int One(const Activity& a) { return a.id; }
+    static int One(int v) { return v; }
+    static int One(double v) { return (int)v; }
+    static int One(bool& b) { b = true; return 1; }
+    static int One(unsigned v) { return (int)v * 2; }
+    template <class... Ts> static int Sum(Ts&... v) { int r = 0; ((r += One(v)), ...); return r; }
+};
+template <class Policy> struct Mid : Base { typedef int Iface; };
+template <class Sig, class Policy> struct Multi;
+template <class... Ps, class Policy> struct Multi<void(Ps...), Policy> : Mid<Policy> {
+    typedef Mid<Policy> Super;
+    void Broadcast(Ps... params) const { Super::Base::template Broadcast<typename Super::Iface, Ps...>(params...); }
+};
+struct Pol {};
+int run() {
+    Multi<void(const Str&), Pol> a; a.total = 0;
+    Multi<void(const Activity&), Pol> b; b.total = 0;
+    Multi<void(unsigned, double, const Activity&), Pol> c; c.total = 0;
+    Multi<void(const Str&, int, bool&), Pol> d; d.total = 0;
+    Str s("x"); Activity act = {5}; bool flag = false;
+    a.Broadcast(s); b.Broadcast(act); c.Broadcast(2u, 3.0, act); d.Broadcast(s, 4, flag);
+    return a.total + b.total * 1000 + c.total * 10000 + d.total + (flag ? 500000 : 0);
+}

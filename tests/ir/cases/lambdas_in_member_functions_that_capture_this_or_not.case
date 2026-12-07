@@ -1,0 +1,9 @@
+template <class F> int call(F f) { return f(); }
+struct S {
+    int v;
+    int a() { return call([this] { return v; }); }
+    int b() { return call([=] { return v * 2; }); }
+    int c() { int k = 3; return call([k] { return k; }); }
+    int d() { return call([&] { return this->v + 1; }); }
+};
+int run() { S s = {5}; return s.a() + s.b() * 10 + s.c() * 100 + s.d() * 1000; }

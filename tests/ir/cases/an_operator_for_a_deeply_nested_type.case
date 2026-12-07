@@ -1,0 +1,8 @@
+namespace N { struct Ar { int n; }; }
+struct Leaf { int x; };
+template <class T> struct W { T v; };
+inline N::Ar& operator<<(N::Ar& a, Leaf& l) { a.n += l.x; return a; }
+template <class T> N::Ar& operator<<(N::Ar& a, W<T>& w) { a.n += 1; return a << w.v; }
+typedef W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<W<Leaf>>>>>>>>>>>>>>>>>>>> Deep;
+int use(N::Ar& ar, Deep& deep) { ar << deep; return ar.n; }
+int run() { N::Ar ar = {0}; alignas(8) static char bytes[16]; Deep* deep = (Deep*)bytes; *(int*)bytes = 300; return use(ar, *deep); }

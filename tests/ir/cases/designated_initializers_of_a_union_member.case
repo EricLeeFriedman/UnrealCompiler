@@ -1,0 +1,7 @@
+union U { const char* a; const wchar_t* w; unsigned long long n; };
+struct L {
+    U either; int kind;
+    template <int N> L(const wchar_t (&lit)[N]) : either{.w = lit}, kind(N) {}
+    template <int N> L(const char (&lit)[N]) : either{.a = lit}, kind(-N) {}
+};
+int run() { L x(L"abc"); L y("hello"); U u{.w = L"zz"}; return x.kind + (x.either.w[1] == L'b') * 10 + y.kind * 100 + (u.w[0] == L'z') * 10000; }

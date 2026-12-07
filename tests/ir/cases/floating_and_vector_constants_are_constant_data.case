@@ -1,0 +1,22 @@
+typedef union __declspec(align(16)) FVec { float f32[4]; unsigned long long u64[2]; char i8[16]; } FVec;
+constexpr FVec MakeVec(float X, float Y, float Z, float W) { return FVec { X, Y, Z, W }; }
+constexpr int Pick(int x) { return x + 1; }
+constexpr float Pick(float x) { return x * 2; }
+#define PI_F (3.1415926535897932f)
+namespace Constants {
+  inline constexpr FVec One = MakeVec(1.f, 1.f, 1.f, 1.f);
+  inline constexpr FVec TwoPi = MakeVec(2.0f * PI_F, 0.5f, -1.0f / 255.0f, 1e2f);
+  inline constexpr FVec Bytes = { 1.5f };
+}
+struct FLin { float R, G, B, A; double D; };
+constexpr FLin Make(float x) { return FLin{x, x * 2, x / 4, 2.f, 0.25}; }
+constexpr FLin Lin = Make(3.f);
+struct FHalf { float a = 0.5f; int b = int(2.75); };
+constexpr FHalf Half{};
+namespace Colors { inline const wchar_t* const Black = L"0000"; }
+enum E { A = int(1.5f * 4), B = Pick(2), C = int(Pick(1.25f) * 100) };
+int run() {
+  float sum = Constants::One.f32[2] + Constants::TwoPi.f32[0] + Constants::TwoPi.f32[2] * 255.0f + Constants::TwoPi.f32[3] + Constants::Bytes.f32[0];
+  sum += Lin.G + Lin.B + float(Lin.D) + Half.a + Half.b;
+  return int(sum * 100) + A + B * 10 + C + Colors::Black[1];
+}

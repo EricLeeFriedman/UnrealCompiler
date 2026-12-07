@@ -1,0 +1,20 @@
+struct M27 { int* p; M27() : p(nullptr) {} M27(const M27& o) : p(o.p) {} M27& operator=(const M27& o) { p = o.p; return *this; } ~M27() {} };
+struct __declspec(dllexport) A27 { int x; M27 m; };
+struct __declspec(dllexport) B27 { int x = 3; double y; };
+struct __declspec(dllexport) C27 { int x; C27(const C27&) = default; C27(int v) : x(v) {} };
+namespace N27 {
+class __declspec(dllexport) D27 { public: virtual ~D27() {} int k; };
+class __declspec(dllexport) E27 : public D27 { int q; M27 m; };
+}
+struct __declspec(dllexport) F27 { int& r; };
+struct G27 { G27(const G27&) = delete; G27() {} int v; };
+struct __declspec(dllexport) H27 { G27 g; int w; };
+template <class T> struct Base27 { T t; Base27() : t() {} };
+struct __declspec(dllexport) I27 : Base27<int> { int z; };
+int run() {
+  A27 a{}; a.x = 4; A27 b = a; b = a;
+  B27 c; C27 d(5); C27 e = d;
+  N27::E27 f; N27::E27 g = f; g = f;
+  int k = 1; F27 h{k}; H27 i; I27 j; j.z = 2;
+  return b.x * 1000 + c.x * 100 + e.x * 10 + h.r + i.w * 0 + j.z + j.t;
+}

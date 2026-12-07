@@ -1,0 +1,15 @@
+struct PA { bool sim; int n; bool get() const { return sim; } };
+struct PB { bool sim; int n; bool get() const { return !sim; } };
+struct Data { int type; PA a; PB b;
+    template <class L> decltype(auto) down(const L& l);
+    template <class L> decltype(auto) down(const L& l) const;
+    const PA* as_a() const { return &a; } PA* as_a() { return &a; }
+    const PB* as_b() const { return &b; } PB* as_b() { return &b; }
+    bool sim() const;
+    void set(int v);
+};
+template <class L> inline decltype(auto) Data::down(const L& l) { if (type == 0) { return l(*as_a()); } else { return l(*as_b()); } }
+template <class L> inline decltype(auto) Data::down(const L& l) const { if (type == 0) { return l(*as_a()); } else { return l(*as_b()); } }
+inline bool Data::sim() const { return down([](auto& s) { return s.get(); }); }
+inline void Data::set(int v) { down([v](auto& s) { s.n = v; }); }
+int run() { Data d = {0, {true, 0}, {true, 0}}; int r = d.sim() ? 1 : 0; d.type = 1; r += d.sim() ? 10 : 0; d.set(7); d.type = 0; d.set(5); return r + d.a.n * 100 + d.b.n * 1000; }

@@ -1,0 +1,5 @@
+struct Tex { int v; int Get() const { return v * 2; } };
+template <class F> int call(F&& f) { return f(); }
+int f1(Tex* Texture) { return call([Texture]() { return call([Texture = Texture->Get()]() { return Texture + 1; }); }); }
+int f2(int a) { return call([&a]() { return call([b = a + 1]() { return b * 3; }); }); }
+int run() { Tex t = {5}; return f1(&t) + f2(4) * 100; }

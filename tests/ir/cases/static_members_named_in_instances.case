@@ -1,0 +1,8 @@
+struct Ver { static int base; static int count; };
+template <class T, int I> struct Prop { static constexpr int flag = 1 << I; static constexpr bool wide = sizeof(T) > 4;
+    int mark(int bits) const { return bits | flag | (wide ? 256 : 0); } };
+template <class T> int ver_of(T t) { Ver::count += 1; return Ver::base + (int)sizeof(t) + Ver::count; }
+template <class T, int I> int flag_of(const Prop<T, I>& p) { return Prop<T, I>::flag + (Prop<T, I>::wide ? 1000 : 0); }
+int Ver::base = 40;
+int Ver::count = 0;
+int run() { Prop<long long, 3> p; Prop<char, 1> c; return ver_of(1) + ver_of('c') * 100 + p.mark(1) * 10000 + c.mark(0) * 10000000 + flag_of(p) + flag_of(c) * 3; }

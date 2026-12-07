@@ -1,0 +1,16 @@
+template <class T, class... A> inline constexpr bool Makes = __is_constructible(T, A...);
+template <class T, class... A> inline constexpr bool Implicit = __is_constructible(T, A...);
+template <class... A> inline constexpr bool IsNN = false;
+template <class T> struct NN;
+template <class T> inline constexpr bool IsNN<NN<T>> = true;
+template <class T> struct Decay { typedef T type; }; template <class T> struct Decay<T&> { typedef T type; }; template <class T> struct Decay<T&&> { typedef T type; };
+template <class T> struct NN { T val;
+    NN() = delete; NN(decltype(nullptr)) = delete;
+    template <class... A> requires (Makes<T, A...> && !IsNN<typename Decay<A>::type...>) explicit(!Implicit<T, A...>) NN(A&&... args) : val((A&&)args...) {}
+    template <class U> NN(const NN<U>& other) : val(other.val) {}
+    NN(NN&&) = default; NN(const NN&) = default;
+    T operator->() const { return val; } T get() const { return val; } };
+struct M { int v; };
+int take(NN<M*> p) { return p->v; }
+struct Lock { M* m; explicit Lock(NN<M*> p) : m(p.get()) {} };
+int run() { M m = {7}; NN<M*> a(&m); NN<M*> b = &m; Lock l(&m); return take(&m) + a->v * 10 + b->v * 100 + l.m->v * 1000 + take(a) * 10000; }

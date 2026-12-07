@@ -1,0 +1,11 @@
+extern "C" {
+typedef enum { X_OK = 0, X_ERROR } X_code;
+typedef struct { int a; } X_state;
+typedef enum X_named_e { N_A, N_B } X_named;
+static inline X_code x_reset(X_state* s) { if (s == 0) return X_ERROR; s->a = 0; return X_OK; }
+static inline unsigned long long x_hash(const void* p, unsigned long long n) { return n + (p != 0); }
+static inline X_named x_named(X_state s) { return s.a ? N_B : N_A; }
+}
+typedef enum { Y_OK = 3, Y_BAD } Y_code;
+static Y_code y_get(int a) { return a ? Y_OK : Y_BAD; }
+int run() { X_state s = {5}; int r = x_reset(&s); return r + s.a + (int)x_hash(&s, 10) + x_named(s) * 100 + y_get(1) * 1000; }

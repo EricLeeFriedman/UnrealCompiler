@@ -1,0 +1,16 @@
+template <class I> struct Count {
+    mutable I n;
+    template <auto DeleteFn> I Release() const { if (--n == 0) DeleteFn(const_cast<Count*>(this)); return n; }
+    template <auto DeleteFn> I AddRef() const { ++n; if (n > 100) Release<DeleteFn>(); return n; }
+};
+inline int& deleted() { static int n = 0; return n; }
+class Obj : Count<unsigned> {
+    using Super = Count<unsigned>;
+    static void DeleteThis(const Super* s) { deleted() += 5; }
+public:
+    Obj() { n = 0; }
+    unsigned AddRef() const { return Super::AddRef<DeleteThis>(); }
+    unsigned Release() const { return Super::Release<DeleteThis>(); }
+};
+void gone(const Count<int>* c) { deleted() += 100; }
+int run() { Obj o; o.AddRef(); o.AddRef(); o.Release(); o.Release(); Count<int> c = {1}; c.Release<gone>(); return deleted(); }

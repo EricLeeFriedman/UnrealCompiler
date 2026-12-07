@@ -1,0 +1,26 @@
+struct Imp { int v; int get() const { return v; } void set(int x) { v = x; } };
+struct Ptr { Imp* p; Imp* operator->() const { return p; } };
+struct Outer { Ptr inner; Ptr& operator->() { return inner; } };
+class Handle { public: Handle(int x) { imp.v = x; } Imp* operator->() const { return const_cast<Imp*>(&imp); } friend bool operator==(const Handle& l, const Handle& r) { return l->get() == r->get(); } friend int hash(const Handle& h) { return h->get() * 31; } private: Imp imp; };
+struct Hash { unsigned long long v; bool operator==(const Hash& b) const { return v == b.v; } bool operator!=(const Hash& b) const { return v != b.v; } bool operator<(const Hash& b) const { return v < b.v; } };
+struct Derived : public Hash { Derived() { v = 0; } Derived(const Hash& o) { *this = o; } Derived& operator=(const Hash& o) { static_cast<Hash&>(*this) = o; return *this; } };
+struct Key { Derived h; int n; };
+inline bool operator==(const Key& x, const Key& y) { return x.h == y.h && x.n == y.n; }
+int* address(int& s) { return &s; }
+template <class I, class T> volatile I* as(T& s) { return &reinterpret_cast<volatile I&>(s); }
+template <class I, class T> const volatile I* as(const T& s) { return &reinterpret_cast<const volatile I&>(s); }
+template <class T> struct Store { T v; int load() const { const auto m = as<int>(v); int b = *m; return b; } void store(T x) { const auto m = as<int>(v); *m = (int)x; } };
+enum class E : int { A = 3, B = 9 };
+int autos(int s, Imp o) {
+    auto a = s; const auto b = s + 1; auto& c = s; auto* d = &s; auto e = &s; auto f = address(s); auto g = o; const auto& h = o; auto&& i = o;
+    c += 5; *d += 1; *e += 2; *f += 3; g.v += 100; i.v += 7;
+    return a + b * 3 + c + g.v + h.v + o.v;
+}
+int run() {
+    Imp one = {5}; Ptr p = {&one}; Outer o = {p};
+    p->set(p->v + 2); o->v += 10;
+    Handle x(4); Handle y(4); Handle z(6);
+    Key k1; Key k2; k1.n = 1; k2.n = 1; Hash big = {77}; k2.h = big;
+    Store<E> st; st.store(E::B); Store<int> si; si.store(41);
+    return p->get() + o->get() * 3 + (x == y) * 100 + (x == z) * 1000 + hash(z) + (k1 == k2) * 5 + (k1.h == k1.h) * 7 + (k1.h != k2.h) * 11 + (k1.h < k2.h) * 13 + st.load() + si.load() + autos(3, one);
+}

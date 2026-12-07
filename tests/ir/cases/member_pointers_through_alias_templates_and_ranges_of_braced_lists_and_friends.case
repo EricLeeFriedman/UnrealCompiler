@@ -1,0 +1,54 @@
+namespace std {
+template <class E> class initializer_list {
+    const E* b; unsigned long long n;
+public:
+    const E* begin() const { return b; }
+    const E* end() const { return b + n; }
+};
+}
+template <class T> struct Ptr { T* p; T* get() const { return p; } };
+template <class E, Ptr<E> E::*Next, bool C, bool D>
+struct It {
+    E* cur;
+    It() : cur(nullptr) {}
+    It(E* s) : cur(s) {}
+    It& operator++() { cur = (cur->*Next).get(); return *this; }
+    E* operator*() const { return cur; }
+    bool operator!=(const It& o) const { return cur != o.cur; }
+    It begin() { return *this; }
+    It end() { return It{}; }
+};
+template <class E, Ptr<E> E::*Next, bool D> using ItA = It<E, Next, false, D>;
+struct Node {
+    int v;
+private:
+    Ptr<Node> Super;
+public:
+    using Iter = ItA<Node, &Node::Super, true>;
+    Iter chain() { return Iter(this); }
+    void link(Node* n) { Super.p = n; }
+};
+int walk() {
+    Node a = {}, b = {}, c = {};
+    a.v = 1; b.v = 2; c.v = 4;
+    a.link(&b); b.link(&c); c.link(nullptr);
+    int s = 0;
+    for (Node* n : a.chain()) s += n->v;
+    return s;
+}
+struct Bag { int a; int b; Bag(int x) : a(x), b(x * 2) {} Bag(const Bag& o) : a(o.a), b(o.b + 1) {} ~Bag() {} };
+int over_list() {
+    Bag x(1), y(10);
+    int s = 0;
+    for (const Bag& g : {x, y}) s += g.a * 100 + g.b;
+    for (int v : {1, 2, 3}) s += v;
+    return s;
+}
+struct Range {
+    int from; int to;
+    struct Cursor { int at; int operator*() const { return at; } Cursor& operator++() { ++at; return *this; } bool operator!=(const Cursor& o) const { return at != o.at; } };
+    friend Cursor begin(const Range& r) { return Cursor{r.from}; }
+    friend Cursor end(const Range& r) { return Cursor{r.to}; }
+};
+int over_friends() { int s = 0; for (int i : Range{3, 7}) s += i; return s; }
+int run() { return walk() + over_list() * 3 + over_friends(); }

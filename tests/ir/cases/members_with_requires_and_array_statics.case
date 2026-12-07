@@ -1,0 +1,11 @@
+template <class A> struct Traits { enum { Aligned = false }; };
+struct Plain { int base; int resize(int a, int b, unsigned long long n) { return base + a + b + (int)n; } };
+struct Fancy { int base; int resize(int a, int b, unsigned long long n, unsigned align) { return base + a + b + (int)n + (int)align * 1000; } };
+template <> struct Traits<Fancy> { enum { Aligned = true }; };
+template <class S> struct Inline { S second;
+    int resize(int a, int b, unsigned long long n) requires (!Traits<S>::Aligned) { return second.resize(a, b, n) + 1; }
+    int resize(int a, int b, unsigned long long n, unsigned align = 16) requires (!!Traits<S>::Aligned) { return second.resize(a, b, n, align) + 2; }
+    int grow(int a, int b) { return resize(a, b, sizeof(unsigned)); } };
+struct Bits { static unsigned Empty[1]; unsigned* hash; void reset() { hash = Empty; } static constexpr int Len() { return (int)(sizeof(Empty) / sizeof(Empty[0])); } };
+unsigned Bits::Empty[1] = {7};
+int run() { Inline<Plain> p; p.second.base = 10; Inline<Fancy> f; f.second.base = 20; Bits b; b.reset(); return p.grow(1, 2) + f.grow(3, 4) + (int)*b.hash + Bits::Len(); }

@@ -1,0 +1,10 @@
+namespace A { namespace B { template <class T> T pick(T a, T b) { return a < b ? b : a; } inline int size(const char*) { return 1; } } }
+namespace C { inline int only(long long a) { return (int)a + 1; } template <class T> void swap(T& a, T& b) { T t = a; a = b; b = t; } }
+struct Mine { int v; };
+inline void swap(Mine& a, Mine& b) { int t = a.v; a.v = b.v + 100; b.v = t; }
+inline int size(int) { return 2; }
+int r2(int a) { using A::B::pick; return pick(a, 3); }
+int r4(int a) { using C::only; return only(5) * 10; }
+int r5() { using C::swap; int a = 1, b = 2; swap(a, b); Mine m = {3}, n = {4}; swap(m, n); return a * 10 + b + m.v * 100 + n.v * 100000; }
+int r6() { using A::B::size; return size("x"); }
+int run() { return r2(9) + r4(0) * 10 + r5() + r6() * 1000000; }

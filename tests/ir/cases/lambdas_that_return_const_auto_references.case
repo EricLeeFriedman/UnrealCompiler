@@ -1,0 +1,4 @@
+struct D { int v; const int& Get() const { return v; } };
+struct S { D d; template <class L> decltype(auto) Down(L l) const { return l(d); } const int& Get() const { return Down([](const auto& x) -> const auto& { return x.Get(); }); } };
+int r1() { auto l = [](const D& x) -> const auto& { return x.v; }; D d = {3}; return l(d); }
+int run() { S s = {{4}}; return s.Get() + r1() * 10; }

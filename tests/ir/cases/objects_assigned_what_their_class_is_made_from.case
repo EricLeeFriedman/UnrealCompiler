@@ -1,0 +1,4 @@
+struct Name { int id; };
+struct Type { Name n; int extra; Type() : n{0}, extra(1) {} Type(Name name) : n(name), extra(7) {} Type(int raw) : n{raw}, extra(9) {} };
+struct Holder { Type t; };
+int run() { Holder h; Name a = {5}; h.t = a; int r = h.t.n.id * 10 + h.t.extra; h.t = 3; r += (h.t.n.id * 10 + h.t.extra) * 100; Type o(Name{4}); h.t = o; return r + h.t.n.id * 10000 + h.t.extra * 100000; }

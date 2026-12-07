@@ -1,0 +1,5 @@
+struct C { inline static const int* Current = nullptr; static const int* get() { return Current; } static void set(const int* p) { Current = p; } };
+template <int N> struct Res { int v; Res() : v(N * 2) {} };
+template <int N> struct State { static Res<N> StaticResource; static int get() { return StaticResource.v; } };
+template <int N> Res<N> State<N>::StaticResource;
+int run() { static int x = 5; C::set(&x); return *C::get() + State<3>::get() + State<4>::StaticResource.v; }

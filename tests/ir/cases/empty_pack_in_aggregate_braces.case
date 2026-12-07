@@ -1,0 +1,15 @@
+template <class... T> struct tup;
+template <> struct tup<> {};
+template <class T> struct tup<T> { T v; tup(T x) : v(x) {} };
+template <int... I> struct seq {};
+template <class... T> struct E { int get() const { return 7; } };
+template <int... I> int f(seq<I...>) {
+  tup<E<decltype(I)>...> c{ E<decltype(I)>()... };
+  (void)c;
+  return sizeof...(I);
+}
+template <int... I> int g(seq<I...>) {
+  tup<decltype(I)...> c{ I... };
+  return sizeof(c);
+}
+int run() { return f(seq<>()) + f(seq<1>()) * 10 + g(seq<>()) * 100 + g(seq<5>()) * 1000; }

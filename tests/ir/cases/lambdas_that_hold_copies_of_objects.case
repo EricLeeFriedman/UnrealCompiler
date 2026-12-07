@@ -1,0 +1,20 @@
+inline int& live() { static int n = 0; return n; }
+inline int& copies() { static int n = 0; return n; }
+struct Arr { int* d; int n; Arr(int k) : d(new int[k]), n(k) { ++live(); for (int i = 0; i < k; ++i) d[i] = i + 1; } Arr(const Arr& o) : d(new int[o.n]), n(o.n) { ++live(); ++copies(); for (int i = 0; i < n; ++i) d[i] = o.d[i]; } ~Arr() { delete[] d; --live(); } int sum() const { int s = 0; for (int i = 0; i < n; ++i) s += d[i]; return s; } };
+template <class F> int apply(const F& f, int x) { return f(x); }
+template <class F, class G> int both(const F& f, const G& g) { int one = 1; return f(one) * 10 + g(); }
+struct Data { int base; int total(const Arr& in, int extra) { return both([in, extra, this](auto& scale) { return in.sum() * scale + extra + base; }, [in]() { return in.n; }); } };
+int run() {
+    Arr a(4);
+    int r = apply([a](int x) { return a.sum() * x; }, 3);
+    {
+        auto keep = [a, r](int x) { return a.sum() + r + x; };
+        r += apply(keep, 5) + keep(1);
+        if (live() != 2) return -1;
+    }
+    bool pick = r > 0;
+    r += pick ? apply([a](int x) { return a.n + x; }, 100) : 0;
+    Data d = {1000};
+    r += d.total(a, 7);
+    return r + live() * 100000 + copies() * 1000000;
+}

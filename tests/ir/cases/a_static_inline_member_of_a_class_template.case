@@ -1,0 +1,3 @@
+template <class T> struct Sub { static inline T* Instance = nullptr; static inline int Count = 0; void Activate() { Instance = static_cast<T*>(this); ++Count; } };
+struct Queue : Sub<Queue> { int v; };
+int run() { Queue q; q.v = 4; q.Activate(); q.Activate(); return Sub<Queue>::Instance->v + Queue::Count * 10; }

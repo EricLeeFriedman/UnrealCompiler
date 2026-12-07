@@ -1,0 +1,16 @@
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+template <class T> struct rm_ref { using type = T; };
+template <class T> struct rm_ref<T&> { using type = T; };
+template <class T> T&& fwd(typename rm_ref<T>::type& t) { return static_cast<T&&>(t); }
+template <class F> struct Owned { F obj; template <class A> Owned(A&& a) : obj(fwd<A>(a)) {} };
+int twice(int x) { return x * 2; }
+template <class F> int bind(F&& f) { alignas(8) char buf[16]; auto* o = new (buf) Owned<int (*)(int)>(fwd<F>(f)); return o->obj(4); }
+int bind_both() { return bind(twice) + bind(&twice); }
+struct Widget { int id; };
+struct Args {
+    int which; const Widget* w;
+    Args& operator[](Widget&& x) { which = 1; w = &x; return *this; }
+    Args& operator[](const Widget& x) { which = 2; w = &x; return *this; }
+};
+int subscripts() { Args a = {}; Widget w = {7}; const Widget& cw = w; a[cw]; int r = a.which * 10 + a.w->id; a[Widget{3}]; return r * 10 + a.which; }
+int run() { return bind_both() + subscripts() * 100; }

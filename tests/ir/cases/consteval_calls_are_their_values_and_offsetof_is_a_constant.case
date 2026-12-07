@@ -1,0 +1,15 @@
+#define offsetof(t, d) __builtin_offsetof(t, d)
+struct FBase { int a; char b; };
+template <typename T> consteval unsigned long long DataSizeOf() {
+  if constexpr (__is_empty(T)) {
+    return 0;
+  } else {
+    struct Derived : T { char Byte; };
+    constexpr unsigned long long DataSize = offsetof(Derived, Byte);
+    return DataSize;
+  }
+}
+consteval int Twice(int x) { return x * 2; }
+struct FParams { const char* Name; unsigned long long Size; unsigned long long Offset; };
+const FParams Params = {"name", DataSizeOf<FBase>(), offsetof(FBase, b)};
+int run() { return Twice(21) + int(Params.Size) + int(Params.Offset); }

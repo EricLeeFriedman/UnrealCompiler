@@ -1,0 +1,6 @@
+template <class T, int N> struct Arr {
+    T e[N];
+    template <class A> explicit Arr(int, A&& arg) : Arr(0, 0, [&arg](int i) { return T(arg) + i; }) {}
+    template <class G> Arr(int, int, G g) { for (int i = 0; i < N; ++i) e[i] = g(i); }
+};
+int run() { int seven = 7; Arr<int, 3> a(0, seven); return a.e[0] + a.e[2] * 10; }

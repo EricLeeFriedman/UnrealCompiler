@@ -1,0 +1,15 @@
+struct Base { int b; bool is(const Base* o) const { return o == this; } template <class T> bool is() const { return false; } };
+struct Cls : Base { int c; };
+template <class T> struct Ptr { T* p; T* operator->() const { return p; } T& operator*() const { return *p; } explicit operator bool() const { return p != nullptr; } bool operator!() const { return p == nullptr; } };
+template <class T> struct Sub { Ptr<Cls> cls;
+    Cls* operator*() const { if (!cls || !cls->is(T::root())) { return nullptr; } return cls.p; }
+    operator Cls*() const { return **this; }
+};
+struct Actor { static Cls* root() { static Cls c; return &c; } };
+int count(const Cls* c, int extra) { return c != nullptr ? 10 + extra : extra; }
+int levels(int* const* const* p) { return ***p; }
+int same(const int* const* p) { return **p + 1; }
+template <class A, class B> constexpr bool conv = __is_convertible_to(A, B);
+int run() { Sub<Actor> s = {{Actor::root()}}; Cls other; Sub<Actor> t = {{&other}}; Ptr<Cls> p = {&other}; int v = 7; int* pv = &v; int** ppv = &pv;
+    return (*s != nullptr ? 1 : 0) + (*t != nullptr ? 100 : 0) + (p->is(&other) ? 1000 : 0) + count(s, 5) * 10000 + levels(&ppv) * 1000000 + same(ppv) * 10000000
+        + (conv<int***, int* const* const*> ? 100000000 : 0) + (conv<int**, const int**> ? 200000000 : 0) + (conv<Cls**, Base**> ? 400000000 : 0); }

@@ -1,0 +1,24 @@
+typedef unsigned long long size_t;
+struct FAlloc { char buf[64]; };
+template <class M> struct TBase { FAlloc a; int lock; };
+template <class M> struct TLocked;
+template <class M> void* operator new(size_t Size, const TLocked<M>& L);
+struct FMode {};
+struct FPolicy { using FThreadSafetyMode = FMode; using FDelegateExtras = TBase<FMode>; };
+template <class M> struct TLocked {
+  friend void* operator new<M>(size_t Size, const TLocked<M>& L);
+  explicit TLocked(TBase<M>& d) : Alloc(d.a) { d.lock++; }
+  TLocked(const TLocked&) = delete;
+private:
+  FAlloc& Alloc;
+};
+template <class M> void* operator new(size_t Size, const TLocked<M>& L) { return L.Alloc.buf; }
+template <class T, class P> struct Inst { T* o; int y; Inst(T* a, int b) : o(a), y(b) {} };
+template <class Sig, class Policy> struct TReg : Policy::FDelegateExtras {
+  template <class U> int bind(U* u, int v) {
+    Inst<U, Policy>* i = new (TLocked{*this}) Inst<U, Policy>(u, v);
+    return i->y + this->lock * 100;
+  }
+};
+struct User { int k; };
+int run() { TReg<int(), FPolicy> r = {}; User u = {}; return r.bind(&u, 7); }

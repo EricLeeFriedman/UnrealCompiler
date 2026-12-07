@@ -1,0 +1,6 @@
+struct Obj { int id; };
+Obj* MakeA(int phase);
+Obj* MakeB(int phase) { static Obj b = {2}; return phase ? &b : nullptr; }
+Obj* MakeA(int phase) { static Obj a = {1}; return phase ? &a : nullptr; }
+Obj* (*const Singletons[])(int) = { MakeA, &MakeB };
+int run() { return Singletons[0](1)->id + Singletons[1](1)->id * 10 + (Singletons[1](0) == nullptr) * 100; }

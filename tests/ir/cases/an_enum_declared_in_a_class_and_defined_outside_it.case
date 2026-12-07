@@ -1,0 +1,13 @@
+template <class E> constexpr bool Any(E f, E c) { return ((unsigned char)f & (unsigned char)c) != 0; }
+class Owner {
+    enum class EF : unsigned char;
+    static constexpr EF Get(unsigned long long r) { return EF(r >> 60); }
+public:
+    unsigned long long refs;
+    bool q1() const;
+    bool q2() const;
+};
+enum class Owner::EF : unsigned char { A = 1, B = 2 };
+inline bool Owner::q1() const { return Any(Get(refs), EF::B); }
+inline bool Owner::q2() const { EF f = Get(refs); return f == EF::A; }
+int run() { Owner o = {2ull << 60}; Owner p = {1ull << 60}; return o.q1() * 10 + p.q2() + o.q2() * 100; }

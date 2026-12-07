@@ -1,0 +1,7 @@
+int len(const char* s) { int n = 0; while (s[n]) ++n; return n; }
+int wlen(const wchar_t* s) { int n = 0; while (s[n]) ++n; return n; }
+namespace NS { struct Cls { int name() { return len(__func__) + len(__FUNCTION__) * 100; } ~Cls() {} }; }
+int free_fn() { return len(__func__) + len(__FUNCTION__) * 100; }
+int run0() { NS::Cls c; return c.name() + free_fn() * 10000; }
+int in_lambda() { return [] { return len(__func__); }(); }
+int run() { return run0() + in_lambda(); }

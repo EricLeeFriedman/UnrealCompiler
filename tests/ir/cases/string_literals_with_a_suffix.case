@@ -1,0 +1,11 @@
+struct View { const char* p; unsigned long long n; };
+struct WView { const wchar_t* p; unsigned long long n; };
+inline View operator""_v(const char* s, unsigned long long n) { View v = {s, n}; return v; }
+constexpr WView operator""_v(const wchar_t* s, unsigned long long n) { return WView{s, n}; }
+inline unsigned long long operator""_len(const char* s, unsigned long long n) { return n + s[0]; }
+int take(View v) { return (int)v.n * 2 + v.p[1]; }
+int r1() { View v = "abcd"_v; return (int)v.n + v.p[0]; }
+int r2() { return take("xyz"_v); }
+int r3() { WView w = L"wide\n"_v; return (int)w.n + w.p[4]; }
+int r4() { return (int)"q"_len + (int)("ab" "cd"_v).n; }
+int run() { return r1() + r2() * 3 + r3() * 5 + r4() * 7; }

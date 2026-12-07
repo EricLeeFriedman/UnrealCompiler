@@ -1,0 +1,17 @@
+typedef float V4f __attribute__((__vector_size__(16), __aligned__(16)));
+typedef int V4i __attribute__((__vector_size__(16), __aligned__(16)));
+typedef long long V2q __attribute__((__vector_size__(16), __aligned__(16)));
+struct Pair { int a; int b; };
+V4f set(float a, float b, float c, float d) { return __extension__ (V4f){ a, b, c, d }; }
+V4f first(float a) { return __extension__ (V4f){ a }; }
+V4i ints(int a, short b) { return (V4i)__extension__ (V4i){ a, b, a + b, 7 }; }
+V2q longs(int a) { return __extension__ (V2q){ a, -1 }; }
+int number(int x) { return __extension__ (int){ x + 1 }; }
+int pair(int x) { Pair p = (Pair){ x, x * 2 }; return p.a + p.b; }
+int run() {
+    V4f v = set(1, 2, 3, 4);
+    V4f f = first(9);
+    V4i i = ints(5, -2);
+    V2q q = longs(11);
+    return (int)(v[0] + v[1] * 2 + v[2] * 3 + v[3] * 4) + (int)(f[0] + f[1] + f[3]) + i[0] + i[1] * 3 + i[2] * 5 + i[3] * 7 + (int)(q[0] + q[1] * 100) + number(4) + pair(6);
+}

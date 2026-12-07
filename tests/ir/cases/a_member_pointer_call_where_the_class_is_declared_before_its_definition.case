@@ -1,0 +1,7 @@
+struct Actor;
+struct Base { int b; };
+struct Actor : Base { int v; int Get() { return v + b; } int Twice() { return v * 2; } };
+struct Derived : Actor { int w; };
+int f1(Actor* a, int (Actor::*fn)()) { return (a->*fn)(); }
+int f2(Derived& d, int (Actor::*fn)()) { return (d.*fn)(); }
+int run() { Derived d; d.b = 1; d.v = 5; d.w = 9; return f1(&d, &Actor::Get) * 100 + f2(d, &Actor::Twice); }

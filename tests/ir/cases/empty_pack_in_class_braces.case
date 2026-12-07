@@ -1,0 +1,10 @@
+template <class... T> struct tup;
+template <> struct tup<> { tup() = default; tup(const tup&) = default; template <class X> tup(X, int) {} };
+template <int... I> struct seq {};
+template <class... T> struct E { };
+template <int... I> int f(seq<I...>) {
+  tup<E<decltype(I)>...> c{ E<decltype(I)>()... };
+  (void)c;
+  return sizeof...(I) + 3;
+}
+int run() { return f(seq<>()); }

@@ -1,0 +1,6 @@
+int seed();
+int f() { static thread_local int x = seed(); return ++x; }
+struct P { int a; P() : a(seed()) {} };
+inline int g() { thread_local P p; return p.a++; }
+int seed() { return 3; }
+int run() { int a = f(); a += f(); return a + g() * 10 + g() * 100; }

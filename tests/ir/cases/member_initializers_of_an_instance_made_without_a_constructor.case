@@ -1,0 +1,15 @@
+template <class T> struct Limits { static constexpr T Max() { return (T)~(T)0; } };
+template <class O, class I> class Handle {
+public:
+    using IndexType = I;
+    Handle() = default;
+    bool valid() const { return Index != kNull; }
+    I raw() const { return Index; }
+private:
+    static const IndexType kNull = Limits<IndexType>::Max();
+    IndexType Index = kNull;
+};
+struct P; struct V;
+using PH = Handle<P, unsigned>; using VH = Handle<V, unsigned short>;
+struct View { int t; View(int a) : t(a) {} VH h; PH last; };
+int run() { View v(3); PH p; return v.t + (v.h.valid() ? 10 : 20) + (int)(v.last.raw() >> 28) * 100 + (p.valid() ? 1000 : 2000) + v.h.raw(); }

@@ -1,0 +1,12 @@
+struct Field { int kind; template <class T> bool IsA() const { return kind == T::Kind; } };
+struct Prop : Field {};
+struct StructProp : Prop { static const int Kind = 3; int extra; };
+template <class T> T* CastField(Field* src) { return src && src->IsA<T>() ? static_cast<T*>(src) : nullptr; }
+template <class T> const T* CastField(const Field* src) { return src && src->IsA<T>() ? static_cast<const T*>(src) : nullptr; }
+int f1(Prop* p) { StructProp* s = CastField<StructProp>(p); return s ? s->extra : -1; }
+int f2(const Prop* p) { const StructProp* s = CastField<StructProp>(p); return s ? s->extra + 100 : -1; }
+void g1(int*) {}
+int g(int*) { return 1; }
+int g(const int*) { return 2; }
+int f3(int* p) { return g(p); }
+int run() { StructProp sp; sp.kind = 3; sp.extra = 7; return f1(&sp) + f2(&sp) * 10 + f3(&sp.extra) * 10000; }

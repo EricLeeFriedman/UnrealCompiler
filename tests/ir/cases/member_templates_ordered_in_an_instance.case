@@ -1,0 +1,15 @@
+template <class T> concept Small = sizeof(T) <= 2;
+template <class T> concept Viewable = requires(const T& t) { t.data(); };
+struct Text { const char* p; const char* data() const { return p; } };
+template <class C> struct View {
+    const C* at;
+    template <Small O> int eq(View<O> o, int mode) const { return 1 + mode + (int)sizeof(O); }
+    template <Viewable R> int eq(const R& r, int mode) const { return 100 + mode + (r.data() != nullptr); }
+    template <Small O> int eq(const O* s, int mode) const { return 1000 + mode + *s; }
+    template <class A> int pick(A a) const { return 1; }
+    template <class A> int pick(A* a) const { return 2; }
+    template <class A> int pick(const A* a) const { return 3; }
+};
+int holds() { return (Viewable<Text> ? 1 : 0) + (Viewable<char[2]> ? 2 : 0) + (Small<short> ? 4 : 0) + (Small<int> ? 8 : 0); }
+int run() { View<char> a = {"a"}; View<short> b = {nullptr}; Text t = {"t"}; int n = 5; const int k = 6;
+    return holds() * 100000000 + a.eq(b, 10) + a.eq(t, 20) * 3 + a.eq("A", 30) * 5 + a.pick(n) * 100000 + a.pick(&n) * 1000000 + a.pick(&k) * 10000000; }

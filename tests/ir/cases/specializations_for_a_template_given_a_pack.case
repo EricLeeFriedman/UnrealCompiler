@@ -1,0 +1,8 @@
+template <class... T> struct Pack {};
+template <class A, class B> struct Two {};
+template <class T> struct Is { enum { v = 0 }; };
+template <class... A> struct Is<Pack<A...>> { enum { v = 1 }; };
+template <class... A> struct Is<Two<A...>> { enum { v = 2 }; };
+template <class T, unsigned long long N> struct Is<T[N]> { enum { v = 3 }; };
+template <class T> struct Wrap { static constexpr int w = Is<T>::v; };
+int run() { return Is<int>::v + Is<Pack<int, char>>::v * 10 + Is<Two<int, long>>::v * 100 + Is<int[4]>::v * 1000 + Wrap<Pack<>>::w * 10000 + Wrap<double>::w * 100000; }

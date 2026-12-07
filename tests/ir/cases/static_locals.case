@@ -1,0 +1,14 @@
+struct P { int a; int b; };
+inline int counter() { static int n = 0; return ++n; }
+inline int from(int start) { static int total = 100; static bool seen; static const int step = 5; if (!seen) { seen = true; total += start; } total += step; return total; }
+inline P& object() { static P p; p.a += 1; p.b += 10; return p; }
+inline int* slot() { static int* kept = nullptr; static int value; if (kept == nullptr) kept = &value; ++*kept; return kept; }
+int plain() { static int k = 5; { static int k = 7; k++; } return k++; }
+static int hidden() { static unsigned char bytes[4]; bytes[1] += 3; return bytes[1]; }
+struct C { static int get() { static int inner = 3; return inner++; } int member() { static long long calls = 0; return (int)++calls; } };
+template <class T> T tick() { static T t = 40; return ++t; }
+int run() {
+    C c;
+    int a = counter() + counter() * 10 + from(1) + from(1000) + object().a + object().b + *slot() + *slot() * 100;
+    return a + plain() + plain() * 3 + hidden() + hidden() + C::get() + C::get() * 7 + c.member() + c.member() * 2 + tick<int>() + tick<int>() + (int)tick<long long>();
+}

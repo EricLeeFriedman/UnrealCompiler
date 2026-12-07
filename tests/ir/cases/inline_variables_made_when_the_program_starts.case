@@ -1,0 +1,6 @@
+struct Name { int i; Name(int v) : i(v * 2) {} };
+const Name NAME_A(3);
+inline Name NAME_B(4);
+inline int counter = 0;
+inline int computed = NAME_A.i + 1;
+int run() { ++counter; return NAME_A.i + NAME_B.i * 100 + computed * 10 + counter * 1000; }

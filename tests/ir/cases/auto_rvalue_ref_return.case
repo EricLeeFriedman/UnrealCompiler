@@ -1,0 +1,25 @@
+using size_t = unsigned long long;
+namespace std {
+template <class T> T&& move(T& t) { return static_cast<T&&>(t); }
+template <class... T> class tuple;
+template <size_t I, class T> struct tuple_element;
+template <size_t I, class... T> constexpr auto&& _Tuple_get(tuple<T...>&& t) noexcept;
+template <class T, class... R> struct tuple_element<0, tuple<T, R...>> { using type = T; using _Ttype = tuple<T, R...>; };
+template <size_t I, class T, class... R> struct tuple_element<I, tuple<T, R...>> : tuple_element<I - 1, tuple<R...>> {};
+template <class T> struct _Tuple_val { T _Val; };
+template <> class tuple<> {};
+template <class T, class... R> class tuple<T, R...> : private tuple<R...> {
+public:
+  template <size_t I, class... U> friend constexpr auto&& _Tuple_get(tuple<U...>&& t) noexcept;
+  _Tuple_val<T> _Myfirst;
+};
+template <size_t I, class... T> constexpr auto&& _Tuple_get(tuple<T...>&& t) noexcept {
+  using TT = typename tuple_element<I, tuple<T...>>::_Ttype;
+  return static_cast<TT&&>(t)._Myfirst._Val;
+}
+}
+int run() {
+  std::tuple<int, long, char> x;
+  x._Myfirst._Val = 3;
+  return std::_Tuple_get<0>(std::move(x));
+}

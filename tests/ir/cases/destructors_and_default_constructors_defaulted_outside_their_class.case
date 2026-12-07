@@ -1,0 +1,9 @@
+struct Part { int* hits; ~Part() { ++*hits; } };
+struct Base { virtual ~Base(); virtual int f() { return 1; } };
+struct W : Base { Part p; int z; W(int* h) : p{h} {} W(); ~W() override; int f() override { return 2; } };
+Base::~Base() = default;
+W::~W() = default;
+W::W() = default;
+struct Plain { Part p; Plain(int* h) : p{h} {} ~Plain(); };
+Plain::~Plain() = default;
+int run() { int hits = 0; { W w(&hits); } Base* b = new W(&hits); int r = b->f(); delete b; { Plain q(&hits); } return hits * 10 + r; }

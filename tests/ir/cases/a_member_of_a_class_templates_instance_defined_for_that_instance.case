@@ -1,0 +1,16 @@
+struct Meta { const wchar_t* name; int n; };
+template <class P> struct Shader { static Meta& GetStaticType(); static int Twice(int v) { return v * 2; } int Member(int v) const; };
+template <class P> int Shader<P>::Member(int v) const { return v + 1; }
+struct PolicyA {}; struct PolicyB {}; struct PolicyC {};
+typedef Shader<PolicyA> ShaderA;
+template <> Meta& ShaderA::GetStaticType() { static Meta m = {L"A", 1}; return m; }
+typedef Shader<PolicyB> ShaderB;
+template <> Meta& ShaderB::GetStaticType() { static Meta m = {L"B", 2}; return m; }
+template <> Meta& Shader<PolicyC>::GetStaticType() { static Meta m = {L"C", 3}; return m; }
+template <> int Shader<PolicyC>::Twice(int v) { return v * 20; }
+template <> int Shader<PolicyB>::Member(int v) const { return v + 100; }
+int run() {
+    Shader<PolicyA> a; Shader<PolicyB> b;
+    return ShaderA::GetStaticType().n + 10 * ShaderB::GetStaticType().n + 100 * Shader<PolicyC>::GetStaticType().n + ShaderA::GetStaticType().name[0] + Shader<PolicyC>::GetStaticType().name[0]
+        + 1000 * (Shader<PolicyA>::Twice(1) + Shader<PolicyC>::Twice(1)) + 100000 * (a.Member(1) + b.Member(1));
+}

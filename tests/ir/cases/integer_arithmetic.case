@@ -1,0 +1,11 @@
+int add(int a, int b) { return a + b; }
+int ops(int a, int b) { return a * b - a / b + a % b; }
+unsigned bits(unsigned a, unsigned b) { return (a & b) | (a ^ b) | ~a >> 28 | b << 3; }
+long long wide(long long a, int b) { return a * b + (a >> 3) - (b << 2); }
+int neg(int a) { return -a + +a - ~a; }
+int shifts(int a, unsigned char n, long long big) { return (a << n) + (a >> n) + (int)(big >> 33) + (int)((unsigned)a >> 1); }
+unsigned udiv(unsigned a, unsigned b) { return a / b + a % b; }
+int run() {
+    return add(3, 4) + ops(17, 5) + (int)bits(0xF0F0u, 0x1234u) + (int)wide(123456789012LL, 7) + neg(9) + shifts(-64, 3, 1LL << 40) +
+           (int)udiv(4000000000u, 7u);
+}

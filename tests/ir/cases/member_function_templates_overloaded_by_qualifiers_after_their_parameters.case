@@ -1,0 +1,11 @@
+struct T {
+  template <class F> int f(F) & { return 1; }
+  template <class F> int f(F) const & { return 2; }
+  template <class F> int f(F) volatile & { return 3; }
+  template <class F> int f(F) const volatile & { return 4; }
+  template <class F> int f(F) && { return 5; }
+  template <class F> int f(F) const && { return 6; }
+  template <class F> int f(F) volatile && { return 7; }
+  template <class F> int f(F) const volatile && { return 8; }
+};
+int run() { T t; const T& c = t; return t.f(0) * 1000 + c.f(0) * 100 + T().f(0) * 10; }

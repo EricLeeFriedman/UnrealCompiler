@@ -1,0 +1,7 @@
+struct Tag {};
+struct Desc { int n; };
+int add3(int a, int b, int c) { return a + b + c; }
+int r1() { return [&](Tag&& t, auto&&... vs) -> auto { return Desc{(int)sizeof...(vs)}; }(Tag()).n; }
+int r2() { int a = 3; return [&](Tag&& t, auto&&... vs) -> auto { return Desc{(int)sizeof...(vs) + a}; }(Tag(), 1, 2).n; }
+int r3() { return [](auto&&... vs) { return add3(vs...); }(1, 2, 3); }
+int run() { return r1() + r2() * 10 + r3() * 100; }

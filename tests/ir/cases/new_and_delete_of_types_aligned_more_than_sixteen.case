@@ -1,0 +1,14 @@
+struct alignas(64) Wide { int a; int pad[3]; Wide(int x) : a(x) {} };
+struct alignas(32) VWide { virtual ~VWide() {} int b; };
+struct VD : VWide { int c; };
+int run() {
+  Wide* w = new Wide(5);
+  int aligned = ((unsigned long long)w % 64) == 0 ? 1 : 0;
+  int r = w->a + aligned * 10;
+  delete w;
+  VWide* v = new VD();
+  v->b = 3;
+  r += v->b * 100 + (((unsigned long long)v % 32) == 0 ? 1000 : 0);
+  delete v;
+  return r;
+}

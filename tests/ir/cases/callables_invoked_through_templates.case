@@ -1,0 +1,11 @@
+template <class F, class... A> constexpr auto Inv(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <class F, class... A> constexpr auto Inv1(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <class R, class O, class T> constexpr auto Inv1(R O::*pdm, T&& t) -> decltype(t.*pdm) { return t.*pdm; }
+template <class F, class R, class... P> struct Caller { static R Call(void* obj, P&... p) { return Inv(*(F*)obj, static_cast<P&&>(p)...); } };
+static int twice(int a) { return a * 2; }
+int q1() { int k = 3; auto l = [k](int a) { return a + k; }; return Inv(l, 4); }
+int q2() { return Inv(twice, 4); }
+int q3() { int k = 3; auto l = [k](int a, int b) { return a + k + b; }; int x = 5; return Caller<decltype(l), int, int, int>::Call(&l, x, x); }
+int q4() { int k = 3; auto l = [k](int a) { return a + k; }; return Inv1(l, 4); }
+int q5() { int (*f)(int) = twice; int x = 7; return Caller<int (*)(int), int, int>::Call(&f, x); }
+int run() { return q1() + q2() * 10 + q3() * 1000 + q4() * 100000 + q5() * 10000000; }

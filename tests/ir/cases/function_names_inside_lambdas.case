@@ -1,0 +1,8 @@
+namespace A23 { namespace B { struct O { int v; }; template <class T> struct TT { T v; }; enum E { e1 }; }
+int count(const char* s) { int n = 0; while (s[n] != 0) ++n; return n; }
+int wide(const wchar_t* s) { int n = 0; while (s[n] != 0) ++n; return n; }
+int f(B::O* o, const B::TT<int>& t, B::E, int (*fp)(char), unsigned long long u, bool b) { return [&] { return count(__FUNCTION__) * 1000 + (int)sizeof(__FUNCTION__); }(); }
+struct K { int n; K(int) { n = [] { return count(__FUNCTION__); }(); } };
+int h(int x, float y) { return [&]() { return wide(L__FUNCTION__) * 10000 + count(__FUNCTION__) * 100 + [] { return count(__FUNCTION__); }(); }(); }
+}
+int run() { A23::K k(1); return A23::f(nullptr, A23::B::TT<int>{1}, A23::B::e1, nullptr, 0, false) + k.n * 7 + A23::h(1, 2.0f); }

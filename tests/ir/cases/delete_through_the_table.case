@@ -1,0 +1,15 @@
+int ended = 0;
+struct Shape { int id; Shape(int i) : id(i) {} virtual ~Shape() { ended += id; } virtual int area() const { return 0; } };
+struct Box : Shape { int w; long long pad[4]; Box(int i, int x) : Shape(i), w(x) {} ~Box() override { ended += w * 100; } int area() const override { return w * w; } };
+struct Plain { int v; virtual int get() const { return v; } ~Plain() { ended += 7; } };
+struct Counted { int refs; Counted() : refs(1) {} virtual ~Counted() { ended += 10000; } void release() { if (--refs == 0) delete this; } };
+template <class T> struct Deleter { void operator()(T* p) const { delete p; } };
+int run() {
+    Shape* a = new Box(1, 3); Shape* b = new Shape(20); Shape* none = nullptr;
+    int area = a->area();
+    delete a; delete b; delete none;
+    Plain* p = new Plain; p->v = 4; int got = p->get(); delete p;
+    Counted* c = new Counted; c->release();
+    Deleter<Shape> d; d(new Box(2, 5));
+    return ended + area * 3 + got;
+}

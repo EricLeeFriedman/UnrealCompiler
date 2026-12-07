@@ -1,0 +1,15 @@
+struct Desc { int size; int made; };
+inline int& count() { static int n = 0; return n; }
+struct A { static Desc& layout(); };
+Desc& A::layout() {
+    static Desc& d = []() -> Desc& {
+        alignas(Desc) static unsigned char buffer[sizeof(Desc)] = { 0 };
+        Desc& r = *(Desc*)buffer;
+        r.size = 12;
+        r.made = ++count();
+        return r;
+    }();
+    return d;
+}
+inline int& pick(int& a) { static int& first = a; return first; }
+int run() { int x = 5, y = 9; pick(x) += 1; pick(y) += 10; A::layout().size += 3; return A::layout().size + A::layout().made * 100 + count() * 1000 + x * 10000 + y * 100000; }

@@ -1,0 +1,18 @@
+int length(const wchar_t* s) { int n = 0; while (s[n] != 0) ++n; return n; }
+int sum(const wchar_t* s) { int t = 0; for (int i = 0; s[i] != 0; ++i) t += s[i] * (i + 1); return t; }
+int sum16(const char16_t* s) { int t = 0; for (int i = 0; s[i] != 0; ++i) t += s[i] * (i + 1); return t; }
+int sum32(const char32_t* s) { int t = 0; for (int i = 0; s[i] != 0; ++i) t += (int)(s[i] % 1000) * (i + 1); return t; }
+int sum8(const char8_t* s) { int t = 0; for (int i = 0; s[i] != 0; ++i) t += s[i] * (i + 1); return t; }
+const wchar_t* name() { return L"Name" L" and more"; }
+int run() {
+    const wchar_t* plain = L"Hello, world";
+    const wchar_t* escapes = L"a\tb\n\x41\x1234\101\\ \u00e9 \U0001F600 end";
+    const wchar_t* raw = LR"x(one "two" \three)x";
+    const wchar_t* accents = L"caf\u00e9 \u2013 \u2603 \U0001f600";
+    wchar_t local[] = L"abc";
+    char narrow[8] = "xyz";
+    char exact[3] = {'a', 'b', 'c'};
+    return length(plain) + sum(plain) % 1000 + length(escapes) * 3 + sum(escapes) % 1000 + sum(raw) % 1000 + length(accents) * 7 + sum(accents) % 1000 +
+           length(name()) + sum16(u"sixteen \u20ac \U0001f600") % 1000 + sum32(U"thirty-two \U0001f600 \U0001F601") % 1000 + sum8(u8"eight \u00e9") % 1000 +
+           (int)sizeof(local) + local[1] + narrow[2] + narrow[3] + narrow[7] + exact[2] + (int)sizeof(L"four") + sum("narrow \u00e9 \u2603"[9] == 0 ? L"x" : L"yz");
+}

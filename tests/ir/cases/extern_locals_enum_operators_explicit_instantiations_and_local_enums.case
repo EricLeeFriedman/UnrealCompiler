@@ -1,0 +1,27 @@
+namespace NS {
+int read_counter() { extern int GCounter; return GCounter + 1; }
+}
+int read_flag() { extern int GFlag; return GFlag * 2; }
+int GFlag = 5;
+namespace NS { int GCounter = 9; }
+struct Span { long long ticks; Span(long long t) : ticks(t) {} };
+inline Span operator*(float f, const Span& s) { return Span((long long)(f * (float)s.ticks)); }
+template <int N> struct Field { enum : unsigned short { Count = N & 0xff, Aux = (N >> 8) & 0xff }; };
+unsigned enum_times() { unsigned a = 3; a += 8ull * Field<0x203>::Aux; auto v = 2 * Field<0x205>::Count; return a + (unsigned)v; }
+template <class T> struct Box { T v; int twice() const { return (int)v * 2; } int thrice() const; };
+template <class T> int Box<T>::thrice() const { return (int)v * 3; }
+extern template struct Box<int>;
+template struct Box<long>;
+int use_box() { Box<int> b = {4}; Box<long> c = {5}; return b.v + (int)sizeof(Box<int>) + c.thrice() + c.twice(); }
+struct Ar { int n; };
+template <class E> Ar& operator<<(Ar& a, E& e) { a.n += (int)e; return a; }
+template <class T> int size_of_it(T t) { return (int)sizeof(t) + (int)t; }
+int versions(Ar& a) {
+    enum class EVersion : unsigned char { Initial = 0, PlusOne, Latest = PlusOne - 1 };
+    EVersion v = EVersion::Latest;
+    a << v;
+    enum Plain { P0 = 3 };
+    return size_of_it(v) + size_of_it(P0) + a.n;
+}
+namespace NS { struct S { int f() { enum class K { A = 2 }; K k = K::A; return size_of_it(k); } }; }
+int run() { Ar a = {1}; NS::S s = {}; return versions(a) + s.f() + NS::read_counter() + read_flag() + (int)enum_times() + use_box(); }

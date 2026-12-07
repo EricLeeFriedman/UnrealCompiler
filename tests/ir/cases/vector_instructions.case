@@ -1,0 +1,74 @@
+typedef float V4f __attribute__((__vector_size__(16), __aligned__(16)));
+typedef double V2d __attribute__((__vector_size__(16), __aligned__(16)));
+typedef int V4i __attribute__((__vector_size__(16), __aligned__(16)));
+typedef unsigned V4u __attribute__((__vector_size__(16), __aligned__(16)));
+typedef short V8s __attribute__((__vector_size__(16), __aligned__(16)));
+typedef char V16c __attribute__((__vector_size__(16), __aligned__(16)));
+typedef int V2i __attribute__((__vector_size__(8)));
+typedef float V2f __attribute__((__vector_size__(8)));
+V4f down(V4f a) { return __builtin_ia32_roundps(a, 1); }
+V2d nearest(V2d a) { return __builtin_ia32_roundpd(a, 0); }
+V4f least(V4f a, V4f b) { return __builtin_ia32_minps(a, b); }
+V2d most(V2d a, V2d b) { return __builtin_ia32_maxpd(a, b); }
+int signs(V4f a) { return __builtin_ia32_movmskps(a); }
+int signs2(V2d a) { return __builtin_ia32_movmskpd(a); }
+V4f root_of_first(V4f a) { return __builtin_ia32_sqrtss(a); }
+V2d root_of_first2(V2d a) { return __builtin_ia32_sqrtsd(a); }
+int whole(V4f a) { return __builtin_ia32_cvtss2si(a) + __builtin_ia32_cvttss2si(a) * 10; }
+long long whole2(V2d a) { return __builtin_ia32_cvtsd2si64(a) + __builtin_ia32_cvttsd2si(a) * 10; }
+V4i wholes(V4f a) { return (V4i)__builtin_ia32_cvtps2dq(a); }
+V4i cut(V4f a) { return (V4i)__builtin_ia32_cvttps2dq(a); }
+V4i cut2(V2d a) { return (V4i)__builtin_ia32_cvttpd2dq(a); }
+V4f narrow(V2d a) { return __builtin_ia32_cvtpd2ps(a); }
+V4i order(V4i a) { return (V4i)__builtin_ia32_pshufd(a, 0x1B); }
+V4f blend(V4f a, V4f b) { return __builtin_ia32_blendps(a, b, 5); }
+V4i shifts(V4i a) { return (V4i)__builtin_ia32_pslldi128(a, 3) + (V4i)__builtin_ia32_psrldi128(a, 1) + (V4i)__builtin_ia32_psradi128(a, 2); }
+V16c bytes(V8s a, V8s b) { return (V16c)__builtin_ia32_packsswb128(a, b); }
+V8s words(V4i a, V4i b) { return (V8s)__builtin_ia32_packssdw128(a, b); }
+V4i lower(V4i a, V4i b) { return __builtin_elementwise_min(a, b); }
+V4u higher(V4u a, V4u b) { return __builtin_elementwise_max(a, b); }
+V4f higher_f(V4f a, V4f b) { return __builtin_elementwise_max(a, b); }
+V4i size(V4i a) { return __builtin_elementwise_abs(a); }
+V4f to_float(V4i a) { return __builtin_convertvector(a, V4f); }
+V4f from_unsigned(V4u a) { return __builtin_convertvector(a, V4f); }
+V2d wider(V2f a) { return __builtin_convertvector(a, V2d); }
+V2d wider_i(V2i a) { return __builtin_convertvector(a, V2d); }
+V4i to_int(V4f a) { return __builtin_convertvector(a, V4i); }
+void keep(V4f a, V4f* to) { __builtin_nontemporal_store(a, to); }
+int sum(V4i v) { return v[0] + v[1] * 3 + v[2] * 5 + v[3] * 7; }
+int sum_f(V4f v) { return (int)(v[0] + v[1] * 3 + v[2] * 5 + v[3] * 7); }
+int run() {
+    V4f a = {1.5f, -2.5f, 3.25f, -4.75f};
+    V4f b = {2.0f, -3.0f, 1.0f, 8.0f};
+    V2d d = {2.5, -7.75};
+    V2d d2 = {-1.0, 16.0};
+    V4i i = {7, -9, 100, -100000};
+    V4i j = {-3, 40, 100, 70000};
+    V4u u = {1u, 0xFFFFFFF0u, 5u, 9u};
+    V4u u2 = {2u, 3u, 4u, 0x80000000u};
+    V8s s1 = {1, -2, 300, -300, 5, 6, 7, 8};
+    V8s s2 = {9, 10, 11, 12, 13, 14, -129, 127};
+    V4f kept = {0, 0, 0, 0};
+    keep(b, &kept);
+    V16c packed = bytes(s1, s2);
+    V8s packed2 = words(i, j);
+    V2d most_d = most(d, d2);
+    V2d near = nearest(d);
+    V4f root = {16.0f, 2.0f, 3.0f, 4.0f};
+    V2d root2 = {81.0, 5.0};
+    V2f f2 = {1.5f, 2.5f};
+    V2i i2 = {-4, 9};
+    V2d root_d = root_of_first2(root2);
+    V4f from_u = from_unsigned(u);
+    V2d wide_f = wider(f2);
+    V2d wide_i = wider_i(i2);
+    int total = sum_f(down(a)) + sum_f(least(a, b)) + (int)(most_d[0] * 2 + most_d[1]) + (int)(near[0] + near[1] * 3);
+    total += signs(a) * 3 + signs2(d) * 5 + sum_f(root_of_first(root)) + (int)(root_d[0] + root_d[1]);
+    total += whole(a) + (int)whole2(d) + sum(wholes(a)) + sum(cut(a)) + sum(cut2(d)) + sum_f(narrow(d));
+    total += sum(order(i)) % 1000 + sum_f(blend(a, b)) + sum(shifts(i)) % 1000;
+    total += packed[0] + packed[2] * 2 + packed[3] * 3 + packed[14] * 5 + packed[15] * 7 + packed2[0] + packed2[3] * 2 + packed2[7] * 3;
+    total += sum(lower(i, j)) % 1000 + (int)(sum((V4i)higher(u, u2)) % 1000) + sum_f(higher_f(a, b)) + sum(size(i)) % 1000;
+    total += sum_f(to_float(i)) % 1000 + (int)(from_u[1] / 1000000.0f) + (int)(wide_f[0] * 2 + wide_f[1] * 2) + (int)(wide_i[0] + wide_i[1]);
+    total += sum(to_int(a)) + sum_f(kept);
+    return total;
+}

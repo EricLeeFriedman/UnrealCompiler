@@ -1,0 +1,18 @@
+namespace std { enum class align_val_t : unsigned long long {}; }
+void* operator new(unsigned long long, std::align_val_t);
+void operator delete(void*, unsigned long long, std::align_val_t) noexcept;
+int calls = 0;
+alignas(64) char pool[256];
+template <typename T> struct Linear {
+  static void* operator new(unsigned long long size) { calls += 1; return pool; }
+  static void* operator new(unsigned long long size, std::align_val_t a) { calls += 10; return pool + 64; }
+  static void operator delete(void*) {}
+};
+struct alignas(64) Data : Linear<Data> { int v; Data(int x) : v(x) {} };
+struct Small : Linear<Small> { int w; Small(int x) : w(x) {} };
+int run() {
+  Data* d = new Data(5);
+  Small* s = new Small(7);
+  int r = d->v + s->w * 10 + calls * 100 + ((char*)d == pool + 64 ? 10000 : 0) + ((char*)s == pool ? 100000 : 0);
+  return r;
+}

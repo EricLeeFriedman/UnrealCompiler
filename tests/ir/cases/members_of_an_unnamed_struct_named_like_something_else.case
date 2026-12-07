@@ -1,0 +1,8 @@
+enum Axis { X, Y, Z };
+template <class T, int d> class V { public: T m[d]; };
+template <class T> class V<T, 3> { public:
+    V(T a) : X(a), Y(a), Z(a) {}
+    V(T a, T b, T c) : X(a), Y(b), Z(c) {}
+    union { struct { T X; T Y; T Z; }; T XYZ[3]; };
+};
+int run() { V<float, 3> v(1.0f, 2.0f, 3.0f); V<double, 3> w(2.0); return (int)(v.XYZ[0] + v.XYZ[1] * 10 + v.XYZ[2] * 100) + (int)(w.X + w.Y + w.Z) * 1000 + Z * 10000; }

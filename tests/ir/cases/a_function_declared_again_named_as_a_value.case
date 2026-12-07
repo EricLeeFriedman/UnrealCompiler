@@ -1,0 +1,6 @@
+struct Reg { int n; };
+Reg* make_one(int phase);
+int count(Reg* (*make)(int), int phase) { return make(phase)->n + phase; }
+inline Reg& the_one() { static Reg one; return one; }
+Reg* make_one(int phase) { Reg& one = the_one(); if (phase == 0) one.n += 40 + count(make_one, 1); return &one; }
+int run() { Reg* (*f)(int) = make_one; return f(0)->n + count(&make_one, 2) * 1000; }

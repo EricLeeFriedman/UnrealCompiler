@@ -1,0 +1,36 @@
+int sum(const int* p, int n) { int s = 0; for (int i = 0; i < n; ++i) s += p[i]; return s; }
+void fill(int* p, int n, int v) { while (n-- > 0) *p++ = v++; }
+int walk(int n) {
+    int a[10];
+    for (int i = 0; i < 10; i++) a[i] = i * n;
+    int* p = a + 2;
+    p[1] += *p;
+    ++p;
+    int* q = &a[9];
+    return p[0] + a[9] + (int)(q - p) + (int)sizeof(a) + (p < q) + (p == a + 3) + 2[a];
+}
+int grid() {
+    int g[3][4];
+    for (int i = 0; i < 3; ++i) for (int j = 0; j < 4; ++j) g[i][j] = i * 10 + j;
+    int* row = g[2];
+    return g[1][2] + row[3] + *(*(g + 1) + 1);
+}
+long long bytes() { char c[5]; c[0] = 'a'; c[4] = 'e'; long long d[2]; d[1] = 7; char* e = c + 4; return *e - c[0] + d[1] + (e - c); }
+void swap(int* a, int* b) { int t = *a; *a = *b; *b = t; }
+int pp(int** h) { **h += 5; return **h; }
+int lists() {
+    int a[5] = {1, 2, 3};
+    int g[2][3] = {{1, 2, 3}, {4}};
+    char c[4] = {'x'};
+    double d[2] = {1.5, 2};
+    int empty[3] = {};
+    return a[2] + a[4] + g[0][2] + g[1][0] + g[1][2] + c[0] + c[3] + (int)(d[0] + d[1]) + empty[1];
+}
+int run() {
+    int a[6];
+    fill(a, 6, 10);
+    int x = 1, y = 2;
+    swap(&x, &y);
+    int* px = &x;
+    return sum(a, 6) + walk(3) + grid() + (int)bytes() + x * 10 + y + pp(&px) + lists();
+}

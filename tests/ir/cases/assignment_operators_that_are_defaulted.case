@@ -1,0 +1,18 @@
+inline int& moves() { static int n = 0; return n; }
+inline int& copies() { static int n = 0; return n; }
+struct Buf { int* p; int n; Buf() : p(nullptr), n(0) {} Buf(int k) : p(new int[k]), n(k) {}
+    Buf& operator=(const Buf& o) { delete[] p; p = new int[o.n]; n = o.n; ++copies(); return *this; }
+    Buf& operator=(Buf&& o) { delete[] p; p = o.p; n = o.n; o.p = nullptr; o.n = 0; ++moves(); return *this; }
+    ~Buf() { delete[] p; } };
+struct OnlyCopy { int v = 0; OnlyCopy& operator=(const OnlyCopy& o) { v = o.v + 1; return *this; } };
+struct Base { Buf b; };
+struct Holder : Base { Buf a; OnlyCopy c; int x = 0;
+    Holder() = default;
+    Holder& operator=(Holder&&) = default;
+    Holder& operator=(const Holder&) = default; };
+int run() {
+    Holder h; h.a = Buf(3); h.b = Buf(5); h.x = 7; h.c.v = 10;
+    Holder moved; moved = static_cast<Holder&&>(h);
+    Holder copied; copied = moved;
+    return moved.a.n + moved.b.n * 10 + h.a.n * 100 + moved.c.v * 1000 + moved.x * 100000 + moves() * 1000000 + copies() * 10000000 + copied.a.n * 100000000;
+}

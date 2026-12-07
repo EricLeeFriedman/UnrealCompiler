@@ -1,0 +1,30 @@
+struct Frame {
+    int value;
+    Frame() : value(0) {}
+    Frame(int v) : value(v) {}
+    Frame operator+(int n) const { return Frame(value + n); }
+};
+struct Big { long long a; long long b; long long c; };
+struct Time {
+    Frame number;
+    float sub;
+    Frame ceil() const { return sub == 0.f ? number : number + 1; }
+    Frame round() const { return sub < .5f ? number : number + 1; }
+};
+Big pick(bool first, const Big& x, const Big& y) { return first ? x : y; }
+long long pick_member(bool first, Big& x, Big& y) { return (first ? x : y).b; }
+void set_member(bool first, Big& x, Big& y) { (first ? x : y).c = 99; }
+Big made(bool first, long long n) { return first ? Big{n, n + 1, n + 2} : Big{-n, 0, 5}; }
+int run() {
+    Time t = {Frame(10), 0.25f};
+    Time u = {Frame(20), 0.f};
+    Big x = {1, 2, 3};
+    Big y = {10, 20, 30};
+    Big p = pick(true, x, y);
+    Big q = pick(false, x, y);
+    set_member(false, x, y);
+    Big m = made(true, 7);
+    Big n = made(false, 7);
+    return t.ceil().value + t.round().value * 2 + u.ceil().value * 3 + u.round().value * 5 + (int)(p.a + q.a * 7 + pick_member(true, x, y) + pick_member(false, x, y) * 11) +
+           (int)(y.c + x.c) + (int)(m.a + m.b + m.c + n.a + n.c);
+}

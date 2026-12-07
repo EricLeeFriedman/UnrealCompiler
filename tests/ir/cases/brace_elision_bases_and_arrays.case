@@ -1,0 +1,14 @@
+template <class T, unsigned long long N> struct arr { T e[N]; };
+template <class T> struct arr<T, 0> { struct empty {}; empty e[1]; };
+struct In { int a, b; };
+struct Out { In in; int c; int d[2]; };
+struct Base { int x, y; };
+struct Der : Base { int z; };
+template <class... T> int sum(T... v) { arr<int, sizeof...(T)> a{v...}; int s = 0; for (unsigned long long i = 0; i < sizeof...(T); ++i) s += a.e[i]; return s; }
+template <class... T> int none(T... v) { arr<int, sizeof...(T)> a{v...}; return 1; }
+int a() { arr<int, 3> x{1, 2, 3}; return x.e[0] + x.e[1] * 2 + x.e[2] * 3; }
+int b() { Out o = {1, 2, 3, 4, 5}; return o.in.a + o.in.b * 10 + o.c * 100 + o.d[0] * 1000 + o.d[1] * 10000; }
+int c() { Der d = {7, 8, 9}; return d.x + d.y * 10 + d.z * 100; }
+int d() { arr<int, 4> x{1, 2}; return x.e[0] + x.e[1] + x.e[2] + x.e[3]; }
+int f() { Out o = {{1, 2}, 3, 4}; return o.in.a + o.in.b + o.c + o.d[0] + o.d[1]; }
+int run() { return a() + b() + c() + d() + f() + sum(1, 2, 3) + none(); }

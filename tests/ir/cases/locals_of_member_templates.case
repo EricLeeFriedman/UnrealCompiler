@@ -1,0 +1,13 @@
+template <class E> struct A { template <class R> int f(R x) { const auto n = x; using N = decltype(n); if constexpr (sizeof(N) > 4) return 1; return 2; } };
+struct B { template <class R> int f(R x) { const auto n = x; using N = decltype(n); if constexpr (sizeof(N) > 4) return 1; return 2; } };
+template <class E> struct C { int f(E x) { const auto n = x; using N = decltype(n); if constexpr (sizeof(N) > 4) return 1; return 2; } };
+template <class E> struct D { template <class R> D(R x) { const auto n = x; using N = decltype(n); if constexpr (sizeof(N) > 4) v = 1; else v = 2; } int v; };
+template <class E> struct F { template <class R> int f(R x) { const auto n = x; if constexpr (sizeof(decltype(n)) > 4) return 1; return 2; } };
+template <class T> T&& fw(T& x) { return static_cast<T&&>(x); }
+template <class T, int N> constexpr unsigned long long num(const T (&)[N]) { return N; }
+template <class E, class S = int> struct View { typedef S SizeType; const E* data; S count;
+    template <class R> constexpr View(R&& other) : data(other) {
+        const auto n = num(fw<R>(other)); using N = decltype(n);
+        if constexpr (sizeof(N) > sizeof(SizeType) || (sizeof(N) == sizeof(SizeType) && N(-1) > N(0))) { if (n > 1000) count = -1; }
+        count = (SizeType)n; } };
+int run() { A<int> a; B b; C<long long> c; D<int> d(5ll); F<int> f; unsigned char h[20] = {1}; View<unsigned char> v(h); return a.f(1ll) + b.f(1) * 10 + c.f(2) * 100 + d.v * 1000 + f.f(3ll) * 10000 + v.count * 100000 + v.data[0]; }

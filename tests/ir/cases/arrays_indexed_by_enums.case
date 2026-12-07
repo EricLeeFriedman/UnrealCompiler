@@ -1,0 +1,8 @@
+enum Fmt : unsigned char { F0, F1, F2, FMax };
+enum Plain { P0, P1 };
+enum class Sc : int { A, B };
+int infos[FMax] = {1, 4, 16};
+struct Desc { Fmt f; };
+int by(const Desc& d) { return infos[d.f]; }
+int two(Plain p, const int* t) { return t[p] + p[t]; }
+int run() { Desc d = {F2}; int t[2] = {30, 500}; return by(d) + two(P1, t) + infos[(int)Sc::B] * 10000; }

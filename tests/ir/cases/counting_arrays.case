@@ -1,0 +1,15 @@
+template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { typedef T type; };
+template <typename T, typename enable_if<(__is_array(T)), int>::type = 0> auto Helper(T& t) -> char(&)[sizeof(t) / sizeof(t[0]) + 1];
+template <typename T, unsigned N> char (&Helper2(const T (&)[N]))[N + 1];
+#define COUNT(a) (sizeof(Helper(a)) - 1)
+#define COUNT2(a) (sizeof(Helper2(a)) - 1)
+struct H { unsigned char Hash[20]; static constexpr int Len() { return COUNT(Hash) * 2; } static constexpr int Len2() { return COUNT2(Hash) * 2; } int m() const { return (int)COUNT(Hash); } };
+int local() { int a[7]; return (int)COUNT(a); }
+int local2() { int a[7]; return (int)COUNT2(a); }
+template <typename T, unsigned N> int A1(const T (&)[N]) { return N; }
+template <typename T, unsigned N> int A2(T (&a)[N]) { return N + (int)sizeof(a); }
+template <unsigned N> int A3(int (&a)[N]) { return N; }
+template <typename T> int A4(T (&a)[7]) { return (int)sizeof(T); }
+template <typename T, unsigned long long N> int A5(T (&a)[N]) { return (int)N; }
+int taken() { int a[7]; const long long b[3] = {1, 2, 3}; return A1(a) + A1(b) * 10 + A2(a) * 100 + A3(a) * 1000 + A4(a) + A5(b); }
+int run() { H h; return H::Len() + H::Len2() * 100 + local() * 10000 + local2() * 100000 + h.m() + taken(); }

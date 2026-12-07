@@ -1,0 +1,18 @@
+enum Color { Red, Green = 5, Blue };
+enum class Mode : unsigned char { A = 1, B = 200 };
+int counter = 5;
+static int hidden = 3;
+const int kLimit = 7;
+bool flag = true;
+long long big = 1LL << 40;
+unsigned char small = 250;
+int* nothing = nullptr;
+int enums(Color c, Mode m) { return c == Green ? (int)m : c + Blue; }
+Mode next(Mode m) { return m == Mode::A ? Mode::B : Mode::A; }
+static int bump() { return ++hidden + counter++; }
+inline int limit() { return kLimit * 2; }
+int run() {
+    small += 10;
+    int total = enums(Green, Mode::B) + enums(Red, Mode::A) + (int)next(Mode::A) + bump() + bump() + limit();
+    return total + counter + hidden + flag + (int)(big >> 38) + small + (nothing == nullptr);
+}

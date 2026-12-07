@@ -1,0 +1,6 @@
+struct Node { int uid; Node* next; };
+static Node N;
+Node G;
+int g() { return N.uid + G.uid; }
+int g2() { return g() + 1; }
+int run() { G.uid = 3; return g2(); }

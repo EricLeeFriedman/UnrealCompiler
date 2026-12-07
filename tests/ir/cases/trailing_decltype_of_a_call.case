@@ -1,0 +1,8 @@
+template <class F> auto A1(F&& f) -> decltype(f(4)) { return f(4); }
+template <class F> auto A2(F&& f) -> decltype(((F&&)f)(4)) { return ((F&&)f)(4); }
+template <class F, class A> auto A3(F&& f, A&& a) -> decltype(((F&&)f)((A&&)a)) { return ((F&&)f)((A&&)a); }
+template <class F, class... A> auto A4(F&& f, A&&... a) -> decltype(f(a...)) { return f(a...); }
+template <class F, class... A> auto A5(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <class F, class... A> int A6(F&& f, A&&... a) { return ((F&&)f)((A&&)a...); }
+int run() { auto l = [](int a) { return a + 1; }; int k = 10; auto m = [&k](int a, int b) { k += a; return k * b; };
+    return A1(l) + A2(l) * 10 + A3(l, 4) * 100 + A4(l, 4) * 1000 + A5(m, 1, 2) * 10000 + A6(l, 4) * 1000000 + A4(m, 2, 3) * 10000000; }

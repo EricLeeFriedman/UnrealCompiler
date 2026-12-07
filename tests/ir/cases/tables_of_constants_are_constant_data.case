@@ -1,0 +1,11 @@
+struct FPair { const char* Key; const char* Value; };
+struct FParams { const char* Name; int (*Fn)(); const FPair* Meta; int Count; unsigned long long Size; };
+int Seven() { return 7; }
+struct Statics {
+  static constexpr FPair Meta[] = {{"Category", "Thing"}, {"ToolTip", "A thing"}};
+  static const FParams Params;
+};
+const FParams Statics::Params = {"Name", &Seven, Statics::Meta, 2, sizeof(FPair)};
+static constexpr int Values[] = {1, 2, 3};
+const int Scale = 4;
+int run() { return Statics::Params.Fn() + Statics::Params.Meta[1].Key[1] + Statics::Params.Count + int(Statics::Params.Size) + Values[2] * Scale; }

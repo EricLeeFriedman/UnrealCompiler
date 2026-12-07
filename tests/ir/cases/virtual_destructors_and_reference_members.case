@@ -1,0 +1,55 @@
+int log_value = 0;
+void note(int digit) { log_value = log_value * 10 + digit; }
+struct Animal {
+    int legs;
+    Animal(int n) : legs(n) {}
+    virtual ~Animal() { note(sound()); }
+    virtual int sound() const { return 1; }
+};
+struct Dog : Animal {
+    int tricks;
+    Dog() : Animal(4), tricks(2) {}
+    ~Dog() override { note(sound()); }
+    int sound() const override { return 2; }
+};
+struct Puppy : Dog { int sound() const override { return 3; } };
+struct Part { int id; Part(int i) : id(i) {} ~Part() { note(id); } };
+struct Robot : Animal { Part arm; Robot() : Animal(2), arm(7) {} int sound() const override { return 5; } };
+struct Counter {
+    int& total;
+    const int& step;
+    Counter(int& t, const int& s) : total(t), step(s) {}
+    void bump() { total += step; }
+    int read() const { return total * 10 + step; }
+};
+struct Pair { int& first; int second; };
+int through(const Animal& a) { return a.sound() * 10 + a.legs; }
+int animals() {
+    log_value = 0;
+    int heard = 0;
+    {
+        Animal a(1);
+        Dog d;
+        Puppy p;
+        Robot r;
+        heard = through(a) + through(d) * 3 + through(p) * 5 + through(r) * 7;
+    }
+    return heard + log_value % 100000;
+}
+int references() {
+    int total = 5;
+    int step = 3;
+    Counter c(total, step);
+    c.bump();
+    step = 4;
+    c.bump();
+    Counter copy = c;
+    copy.bump();
+    int other = 100;
+    Pair pr = {other, 2};
+    pr.first += pr.second;
+    Pair pc = pr;
+    pc.first++;
+    return c.read() + total + other;
+}
+int run() { return animals() + references(); }

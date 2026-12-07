@@ -1,0 +1,8 @@
+template <class A, class B> concept CSame = __is_same(A, B);
+template <class T> constexpr bool H1() { if constexpr (requires { T::bHasState; }) return true; else return false; }
+template <class T> constexpr bool H2() { if constexpr (requires { { T::bHasState } -> CSame<const bool&>; }) return true; else return false; }
+template <class T> constexpr bool H3() { if constexpr (requires { requires CSame<const typename T::StateType, const T>; }) return true; else return false; }
+enum class EFwd : unsigned char;
+struct WithState { static constexpr bool bHasState = true; using StateType = WithState; int v; };
+template <bool B> struct K { char c[B ? 1 : 2]; };
+int run() { return sizeof(K<H1<EFwd>()>) * 1 + sizeof(K<H2<EFwd>()>) * 10 + sizeof(K<H3<EFwd>()>) * 100 + sizeof(K<H1<WithState>()>) * 1000 + sizeof(K<H2<WithState>()>) * 10000 + sizeof(K<H3<WithState>()>) * 100000; }

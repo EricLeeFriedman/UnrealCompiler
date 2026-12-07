@@ -1,0 +1,12 @@
+template <class R> struct TMathConst;
+template <> struct TMathConst<float> { static constexpr float Zero = 1e-06f; };
+template <> struct TMathConst<double> { static constexpr double Zero = 1e-08; static constexpr double Neg = -2.5; };
+template <class R> struct TMathUtil : public TMathConst<R> {};
+template <class R> struct Vec { R x, y; Vec(const R& a, const R& b) : x(a), y(b) {} };
+template <class C> struct TShared { C* Chars; const C* get() const { return Chars ? Chars : &NullChar; } static constexpr inline C NullChar{}; };
+int run() {
+  Vec<double> v(TMathUtil<double>::Zero, TMathConst<double>::Neg);
+  Vec<float> w(TMathUtil<float>::Zero, 1.0f);
+  TShared<wchar_t> s{nullptr};
+  return int(v.x * 1e8 + v.y * 2 + w.x * 1e6) + int(*s.get());
+}

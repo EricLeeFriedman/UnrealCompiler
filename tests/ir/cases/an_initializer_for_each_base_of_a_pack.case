@@ -1,0 +1,8 @@
+template <class T, int I> struct Elem { T v; template <class A> explicit Elem(int tag, A&& a) : v(static_cast<A&&>(a) + tag * I) {} };
+template <int... I> struct Seq {};
+template <class S, class... T> struct Base;
+template <int... I, class... T> struct Base<Seq<I...>, T...> : Elem<T, I>... {
+    template <class... A> explicit Base(int tag, A&&... a) : Elem<T, I>(tag, static_cast<A&&>(a))... {}
+};
+struct Three : Base<Seq<0, 1, 2>, int, long long, short> { Three(int a, long long b, short c) : Base<Seq<0, 1, 2>, int, long long, short>(100, a, b, c) {} };
+int run() { Three t(1, 2ll, (short)3); const Elem<int, 0>& a = t; const Elem<long long, 1>& b = t; const Elem<short, 2>& c = t; return a.v + (int)b.v * 3 + c.v * 7; }

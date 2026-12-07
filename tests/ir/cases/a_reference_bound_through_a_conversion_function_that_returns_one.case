@@ -1,0 +1,4 @@
+struct Name { int id; };
+template <class T> struct Ref { T* p; operator T&() const { return *p; } };
+int take(const Name& n) { return n.id; }
+int run() { Name a = {7}; Ref<const Name> r = {&a}; const Name& b = r; return take(r) + b.id * 10; }

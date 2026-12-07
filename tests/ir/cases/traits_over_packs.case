@@ -1,0 +1,9 @@
+struct M { int v; };
+template <class T, class... A> inline constexpr bool Makes = __is_constructible(T, A...);
+template <class T, class A> inline constexpr bool Makes1 = __is_constructible(T, A);
+template <class T, class... A> struct MakesS { static constexpr bool value = __is_constructible(T, A...); };
+template <class T> int k1() { if constexpr (Makes1<T, T>) return 1; return 2; }
+template <class T> int k2() { if constexpr (Makes<T, T>) return 1; return 2; }
+template <class T> int k3() { if constexpr (MakesS<T, T>::value) return 1; return 2; }
+template <class T> int k4() { if constexpr (Makes<T>) return 1; return 2; }
+int run() { return k1<M*>() + k2<M*>() * 10 + k3<M*>() * 100 + k4<int>() * 1000; }

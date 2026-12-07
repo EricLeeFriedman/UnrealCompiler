@@ -1,0 +1,8 @@
+struct G { enum { On = 1 }; };
+template <class T, bool B> struct Inner { int id = 0; int Get() { if (!id) id = T::Name()[0]; return id; } };
+template <class T> struct Stat : Inner<T, (bool)T::TG::On> { Stat() { this->Get(); } };
+struct A { int f(); };
+int A::f() {
+  return [](){ struct FS { typedef G TG; static const char* Name() { return "x"; } }; static Stat<FS> P; return P.Get(); }();
+}
+int run() { A a; return a.f(); }

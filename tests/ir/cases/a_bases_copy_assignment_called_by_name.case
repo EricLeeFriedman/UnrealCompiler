@@ -1,0 +1,6 @@
+template <class T> struct V { T x, y; V() = default; V(T a, T b) : x(a), y(b) {} };
+using VD = V<double>;
+struct Q : VD { int extra; Q(const VD& v) : extra(5) { VD::operator=(v); } };
+struct P { int a; };
+struct R : P { R(const P& p) { P::operator=(p); } };
+int run() { VD v(1, 2); Q q(v); P p = {3}; R r(p); return (int)(q.x + q.y) + r.a * 10 + q.extra * 100; }

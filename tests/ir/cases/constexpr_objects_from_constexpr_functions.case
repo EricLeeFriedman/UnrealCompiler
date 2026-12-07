@@ -1,0 +1,15 @@
+struct Base { int tag; };
+struct Counter : Base { int n; int arr[4]; };
+constexpr Counter make(int k) {
+  Counter c{};
+  auto add = [](int a, int b) { return a + b; };
+  for (int i = 0; i < 4; ++i) c.arr[i] = add(i, k);
+  c.n = k;
+  c.tag = 7;
+  return c;
+}
+constexpr Counter twice(int k) { Counter c = make(k); c.n = c.n * 2; return c; }
+template <int K> constexpr Counter made = make(K);
+template <int K> constexpr int third = twice(K).arr[2] + twice(K).n;
+template <int K> constexpr auto again = twice(K);
+int run() { return made<5>.arr[3] + made<5>.n * 100 + third<2> * 1000 + again<1>.n * 100000 + made<5>.tag * 1000000; }

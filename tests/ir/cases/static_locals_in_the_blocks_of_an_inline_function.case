@@ -1,0 +1,17 @@
+inline int counter(int k) {
+    static int a = 0;
+    if (k > 0) { static int b = 10; b += k; a += b; }
+    if (k > 1) return a + 1;
+    for (int i = 0; i < k; ++i) { static int c = 100; c += i; a += c; }
+    for (int i = 0; i < 1; ++i) a += 1;
+    { { static int d = 1000; d += 1; a += d; } }
+    while (k < 0) { static int e = 1; k += e; }
+    do { static int f = 2; a += f++; } while (false);
+    switch (k) { case 0: { static int g = 3; a += g++; break; } default: break; }
+    if (k == 0) a += 1; else { static int h = 4; a += h++; }
+    if (int z = k) { static int w = 7; a += w + z; } else if (k == -5) { static int y = 8; a += y; }
+    int two[2] = {1, 2}; for (int v : two) { static int r = 9; a += r + v; }
+    static int last = 1;
+    return a + last++;
+}
+int run() { return counter(0) + counter(1) + counter(2) + counter(0); }

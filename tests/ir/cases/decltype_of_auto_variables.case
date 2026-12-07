@@ -1,0 +1,7 @@
+template <class A, class B> inline constexpr bool same = false; template <class A> inline constexpr bool same<A, A> = true;
+template <class T> struct rc { typedef T type; }; template <class T> struct rc<const T> { typedef T type; };
+template <class T> int k() { if constexpr (same<typename rc<T>::type, unsigned char[4]>) return 1; else return 2; }
+unsigned long long count() { return 9; }
+template <class T> int width(T v) { const auto n = v; using N = decltype(n); auto& r = v; using R = decltype(r);
+    if constexpr (sizeof(N) > sizeof(int) || (sizeof(N) == sizeof(int) && same<N, const unsigned>)) { return 100 + (int)n + same<R, T&>; } else { return (int)n + same<R, T&> * 10; } }
+int run() { return width(3) + width(4u) * 10 + width(count()) * 1000 + width((short)2) * 100000 + k<const unsigned char[4]>() * 1000000 + k<unsigned char[4]>() * 2000000 + k<const int>() * 4000000; }

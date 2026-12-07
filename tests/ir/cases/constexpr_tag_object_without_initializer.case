@@ -1,0 +1,6 @@
+namespace UE {
+inline constexpr struct FAcquireLock final { explicit FAcquireLock() = default; } AcquireLock;
+struct FMutex { int State; FMutex() : State(0) {} explicit FMutex(FAcquireLock) : State(1) {} };
+}
+struct Holder { UE::FMutex Mutex{ UE::AcquireLock }; int x; Holder(int v) : x(v) {} };
+int run() { Holder h(4); UE::FMutex m(UE::AcquireLock); return h.Mutex.State * 10 + h.x + m.State * 100; }

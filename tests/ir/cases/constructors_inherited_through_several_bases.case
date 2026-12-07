@@ -1,0 +1,8 @@
+template <class T> struct Storage { T v; Storage() = default; constexpr Storage(const T x) noexcept : v(x) {} };
+template <class T> struct Integral : Storage<T> { using Base = Storage<T>; using Base::Base; T add(T x) { T old = this->v; this->v += x; return old; } };
+template <class T> struct Facade : Integral<T> { using Base = Integral<T>; using Base::Base; };
+template <class T> struct Atom : Facade<T> { using Base = Facade<T>; using Base::Base; constexpr Atom() noexcept = default; Atom(const Atom&) = delete; int extra = 7; };
+struct Det { mutable Atom<unsigned long long> State{0}; Atom<int> small{5}; int load() const { return (int)State.v + small.v; } };
+int run_chain() { Det d; d.State.add(3); Atom<int> a(40); Atom<short> none; none.v = 2; return d.load() + a.v + a.extra * 100 + none.v * 1000 + d.small.extra * 10000; }
+template <class T> struct One : Storage<T> { using Base = Storage<T>; using Base::Base; int extra = 7; virtual int get() { return extra; } };
+int run() { One<int> i(5); return i.v + i.extra * 10 + i.get() * 100 + run_chain() * 1000; }

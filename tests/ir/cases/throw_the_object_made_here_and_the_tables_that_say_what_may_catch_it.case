@@ -1,0 +1,12 @@
+struct A { int a = 1; };
+struct B { int b = 2; ~B() {} };
+struct C : A, B { int c = 3; };
+struct Base { virtual ~Base() {} int code = 1; };
+struct Derived : Base { Derived() { code = 2; } };
+int checked(int x) { if (x > 100) throw x; return x; }
+int classed(int x) { if (x > 100) throw C{}; return x + 1; }
+int pointed(int* p) { if (*p > 100) throw p; return *p + 2; }
+int copied(const C& c) { if (c.c > 100) throw c; return c.c; }
+int virtually(int x) { if (x > 100) throw Derived{}; return x + 3; }
+void again(int x) { if (x > 100) throw; }
+int run() { int v = 4; C c; again(1); return checked(1) + classed(2) + pointed(&v) + copied(c) + virtually(5); }

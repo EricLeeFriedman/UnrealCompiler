@@ -1,0 +1,5 @@
+template <class F> struct Delegate { F* fn; int Execute(int a) const { return fn(a); } };
+inline int twice(int a) { return a * 2; }
+namespace N { extern Delegate<int(int)> D; }
+namespace N { decltype(D) D = {&twice}; }
+int run() { return N::D.Execute(21); }

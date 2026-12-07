@@ -1,0 +1,10 @@
+int g_copies;
+struct C { int v; C(int k = 0) : v(k) {} C(const C& o) : v(o.v + 1) { ++g_copies; } };
+struct Holder { C items[3]; int tag; };
+struct WithUnion { int kind; union { int i; float f; }; };
+int run() {
+    Holder a; a.items[0] = C(1); a.items[1] = C(2); a.items[2] = C(3); a.tag = 9;
+    Holder b = a;
+    WithUnion u; u.kind = 1; u.i = 42; WithUnion w = u;
+    return b.items[0].v + b.items[2].v * 10 + g_copies * 100 + b.tag * 1000 + w.i * 10000;
+}

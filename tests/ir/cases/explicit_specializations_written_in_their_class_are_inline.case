@@ -1,0 +1,8 @@
+struct FWriter {
+  int sum;
+  template <typename T> FWriter& Write(const T& v) { sum += int(v); return *this; }
+  template <> FWriter& Write<bool>(const bool& v) { sum += v ? 100 : 0; return *this; }
+  template <typename T> void Set(T&&) = delete;
+  template <> void Set(int&& i) { sum += i * 10; }
+};
+int run() { FWriter w{0}; w.Write(3).Write(true); w.Set(2); return w.sum; }

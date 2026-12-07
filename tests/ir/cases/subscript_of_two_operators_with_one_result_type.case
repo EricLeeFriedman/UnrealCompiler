@@ -1,0 +1,11 @@
+template <class T> T&& MoveTemp(T& v) { return static_cast<T&&>(v); }
+struct SWidget { int w; };
+template <class T> struct TRef { T* p; template <class O> TRef(const TRef<O>& o) : p(o.p) {} TRef(T* x) : p(x) {} };
+struct FSlotArguments {
+  int got;
+  FSlotArguments& operator[](TRef<SWidget>&& c) { got = c.p->w * 10 + 1; return *this; }
+  FSlotArguments& operator[](const TRef<SWidget>& c) { got = c.p->w * 10 + 2; return *this; }
+  FSlotArguments& Padding(int a) { got += a; return *this; }
+};
+FSlotArguments Slot() { FSlotArguments s = {}; return s; }
+int run() { SWidget w = {4}; TRef<SWidget> r(&w); FSlotArguments a = Slot(); a.Padding(1)[r]; int x = a.got; return x * 100 + Slot()[TRef<SWidget>(&w)].got; }

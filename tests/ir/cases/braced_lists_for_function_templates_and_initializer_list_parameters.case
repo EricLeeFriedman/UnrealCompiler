@@ -1,0 +1,26 @@
+namespace std {
+template <class E> class initializer_list {
+    const E* b; const E* e;
+public:
+    const E* begin() const { return b; }
+    const E* end() const { return e; }
+    unsigned long long size() const { return (unsigned long long)(e - b); }
+};
+}
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> struct is_cont { static constexpr bool value = false; };
+struct Token { int v; Token(const int& x) : v(x * 10) {} Token(const Token& o) : v(o.v + 1) {} ~Token() {} };
+template <class E, int N> struct Paged {
+    int count; int sum;
+    void Append(const E* src, int n) { for (int i = 0; i < n; ++i) sum += (int)src[i].v; count += n; }
+    void Append(std::initializer_list<E> l) { Append(l.begin(), (int)l.size()); }
+    template <class C, typename enable_if<is_cont<C>::value, int>::type = 0> void Append(C&& c) { count += 100; }
+    template <int M> void Append(const Paged<E, M>& o) { count += o.count; }
+};
+int paged() { Paged<Token, 16> p = {}; p.Append({1, 2, 3}); p.Append({4}); return p.count * 1000 + p.sum; }
+int gsum(std::initializer_list<int> l) { int s = 0; for (const int* i = l.begin(); i != l.end(); ++i) s += *i; return s + (int)l.size() * 100; }
+int plain_list() { return gsum({1, 2}) + gsum({}); }
+struct M { int s; void put(std::initializer_list<long long> l) { s = (int)l.size(); } };
+int member_list() { M m = {}; m.put({1, 2, 3}); return m.s; }
+int run() { return paged() + plain_list() * 7 + member_list(); }

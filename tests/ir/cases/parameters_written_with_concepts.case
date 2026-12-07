@@ -1,0 +1,11 @@
+template <class T> inline constexpr bool IsChar = false;
+template <> inline constexpr bool IsChar<char> = true;
+template <> inline constexpr bool IsChar<wchar_t> = true;
+template <class T> concept CChar = IsChar<T>;
+template <class T, class U> concept CSameSize = sizeof(T) == sizeof(U);
+template <CChar C> constexpr int length(const C* s) { int n = 0; if (s) { while (s[n]) ++n; } return n; }
+template <class T> int length(const T* s) requires (!IsChar<T>) { return -1; }
+template <CSameSize<int> T> int sized(T v) { return (int)v + 1; }
+template <class T> int sized(T v) requires (sizeof(T) != sizeof(int)) { return (int)v + 100; }
+template <class C> struct View { const C* data; int size; constexpr View(const C* d) : data(d), size(length(d)) {} };
+int run() { int nums[2] = {1, 2}; View<char> a("hello"); View<wchar_t> b(L"wide!!"); return length("abc") + length(L"de") * 10 + length(nums) * 100 + a.size * 1000 + b.size * 10000 + sized(5) + sized(7u) + sized((short)9) + sized(11ll); }

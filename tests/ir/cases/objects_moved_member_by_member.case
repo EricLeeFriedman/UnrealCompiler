@@ -1,0 +1,33 @@
+inline int& moves() { static int n = 0; return n; }
+inline int& copies() { static int n = 0; return n; }
+inline int& live() { static int n = 0; return n; }
+struct Buf { int* p; int n;
+    Buf() : p(nullptr), n(0) {} Buf(int k) : p(new int[k]), n(k) { ++live(); }
+    Buf(const Buf& o) : p(o.n ? new int[o.n] : nullptr), n(o.n) { if (p) ++live(); ++copies(); }
+    Buf(Buf&& o) : p(o.p), n(o.n) { o.p = nullptr; o.n = 0; ++moves(); }
+    Buf& operator=(const Buf& o) { if (p) { delete[] p; --live(); } p = o.n ? new int[o.n] : nullptr; n = o.n; if (p) ++live(); ++copies(); return *this; }
+    Buf& operator=(Buf&& o) { if (p) { delete[] p; --live(); } p = o.p; n = o.n; o.p = nullptr; o.n = 0; ++moves(); return *this; }
+    ~Buf() { if (p) { delete[] p; --live(); } } };
+struct Only { int* p; Only(int v) : p(new int(v)) { ++live(); } Only(Only&& o) : p(o.p) { o.p = nullptr; } Only(const Only&) = delete; ~Only() { if (p) { delete p; --live(); } } };
+struct Plain { Buf a; int x; };
+struct Declared { Buf a; Only o; Declared(int k) : a(k), o(k) {} Declared(Declared&&) = default; };
+inline Plain make(int k) { return Plain{Buf(k), k}; }
+int run1() {
+    int r = 0;
+    {
+        Plain p = {Buf(3), 1};
+        Plain q = static_cast<Plain&&>(p);
+        Plain c = q;
+        Plain t = {Buf(1), 2};
+        t = static_cast<Plain&&>(c);
+        t = make(6);
+        Declared d(4);
+        Declared e2(static_cast<Declared&&>(d));
+        r = q.a.n + p.a.n * 10 + c.a.n * 100 + t.a.n * 1000 + *e2.o.p * 10000 + (d.o.p == nullptr ? 100000 : 0) + e2.a.n * 1000000;
+    }
+    return r + moves() * 10000000 + copies() * 100000000 + live() * 1000000000;
+}
+inline Only give(int v) { Only o(v); return o; }
+inline Plain pass(Plain in) { return in; }
+int run2() { int before = moves(); Only got = give(9); Plain a = {Buf(2), 5}; Plain b = pass(static_cast<Plain&&>(a)); return *got.p + b.a.n * 10 + a.a.n * 100 + (moves() - before > 0 ? 1000 : 0); }
+int run() { int a = run1(); return a % 10000000 + (a / 100000000) * 10000000 + run2() * 3; }

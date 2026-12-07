@@ -1,0 +1,6 @@
+template <typename T> int f(T x) {
+  struct Local { T a; int b; int sum() const { return (int)a + b; } };
+  Local l{x, 2};
+  return l.sum();
+}
+int run() { return f(5) + f<long long>(7) * 10; }

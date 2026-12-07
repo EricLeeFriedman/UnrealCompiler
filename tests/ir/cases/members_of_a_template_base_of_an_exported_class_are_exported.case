@@ -1,0 +1,4 @@
+template <class T> struct Single { static T* made; int k; Single() : k(4) {} int get() const { return k; } void unused() { k = 0; } };
+template <class T> T* Single<T>::made = nullptr;
+struct __declspec(dllexport) Tracker : Single<Tracker> { int z; };
+int run() { Tracker t; t.z = 1; return t.get() + t.z; }

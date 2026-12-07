@@ -1,0 +1,20 @@
+typedef double V2d __attribute__((__vector_size__(16), __aligned__(16)));
+struct Wide {
+    V2d xy;
+    V2d zw;
+    Wide() = default;
+    Wide(double x, double y, double z, double w) : xy{x, y}, zw{z, w} {}
+};
+struct Counted { int n; Counted() : n(7) {} };
+struct WithDefault { int a = 3; int b; };
+double rows(const double* m) {
+    Wide r[4];
+    for (int i = 0; i < 4; ++i) r[i] = Wide(m[i], m[i] + 1, m[i] + 2, m[i] + 3);
+    return r[0].xy[0] + r[1].xy[1] + r[2].zw[0] + r[3].zw[1];
+}
+int counted() { Counted c[3]; Counted d[2][2]; return c[0].n + c[2].n * 10 + d[1][1].n * 100; }
+int with_default() { WithDefault w[2]; w[0].b = 1; w[1].b = 2; return w[0].a + w[1].a * 10 + w[0].b + w[1].b; }
+int run() {
+    double m[4] = {1, 10, 100, 1000};
+    return (int)rows(m) + counted() + with_default();
+}

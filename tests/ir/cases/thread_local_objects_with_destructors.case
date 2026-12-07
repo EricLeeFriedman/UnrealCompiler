@@ -1,0 +1,5 @@
+int dead;
+struct Q { int a; Q() : a(1) {} ~Q() { ++dead; } };
+inline int g() { thread_local Q q; return q.a++; }
+int h() { static thread_local Q r; return r.a++; }
+int run() { return g() + h(); }

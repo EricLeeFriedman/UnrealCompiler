@@ -1,0 +1,11 @@
+typedef wchar_t W;
+template <class T> struct Sr { template <class C = W> static constexpr const C* Get() { return nullptr; } };
+template <> struct Sr<int> { template <class C = W> static constexpr const C* Get() { return L"ab"; } };
+int len(const wchar_t* s) { int n = 0; while (s && s[n]) ++n; return n; }
+struct Str { typedef wchar_t Ch; };
+template <class S, class T> int a1(const T& v) { return len(Sr<T>::template Get<typename S::Ch>()); }
+template <class S, class T> int a2(const T& v) { return len(Sr<T>::template Get<wchar_t>()); }
+template <class S, class T> int a3(const T& v) { return len(Sr<T>::template Get<W>()); }
+template <class S, class T> int a4(const T& v) { return len(Sr<T>::Get()); }
+template <class T> int a5(const T& v) { return len(Sr<T>::template Get<W>()); }
+int run() { return a1<Str, int>(3) + a2<Str, int>(3) * 10 + a3<Str, int>(3) * 100 + a4<Str, int>(3) * 1000 + a5<int>(1) * 10000 + a5(2.5) * 100000; }

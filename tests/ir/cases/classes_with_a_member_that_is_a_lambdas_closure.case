@@ -1,0 +1,19 @@
+template <class L> struct Holder { L Lambda; int Run() { return Lambda(); } };
+template <class L> struct Pass {
+    int Base;
+    L Lambda;
+    Pass(int InBase, L InLambda) : Base(InBase), Lambda(InLambda) {}
+    int Run(int x) { return Base + Lambda(x); }
+};
+struct HasFlags { template <class T> auto Requires(T& t) -> decltype(t.GetFlags()); };
+template <class T> int flags(T&) { return 7; }
+int run2();
+int run() { int k = 3; auto l = [k] { return k * 2; }; Holder<decltype(l)> h{l}; return h.Run() + flags(h) * 10 + run2() * 100; }
+int run2() {
+    int m = 4;
+    auto l = [&m](int x) { return x * m; };
+    Pass<decltype(l)>* p = new Pass<decltype(l)>(1, l);
+    int r = p->Run(2);
+    delete p;
+    return r;
+}

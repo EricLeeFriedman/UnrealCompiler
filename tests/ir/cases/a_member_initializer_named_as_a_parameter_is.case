@@ -1,0 +1,3 @@
+template <class T, int Cap> struct Iter { T* Data; int PageIndex; int PageOffset; Iter(T* Data, int Offset) : Data(Data), PageIndex(Offset / Cap), PageOffset(Offset % Cap) {} };
+struct Plain { int Value; int Other; Plain(int Value) : Value(Value), Other(Value * 2) {} };
+int run() { int arr[4] = {1, 2, 3, 4}; Iter<int, 3> it(arr, 7); Plain p(5); return *it.Data + it.PageIndex * 10 + it.PageOffset * 100 + p.Value * 1000 + p.Other * 10000; }

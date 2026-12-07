@@ -1,0 +1,17 @@
+template <class T> T&& Forward(T& x) { return static_cast<T&&>(x); }
+struct Big { int a[4]; Big(int v) { for (int i = 0; i < 4; ++i) a[i] = v + i; } Big(const Big& o) { for (int i = 0; i < 4; ++i) a[i] = o.a[i] + 1; } };
+struct Task {
+  int (*fn)(void*); void* ctx;
+  template <class R> int run(R&& r) {
+    auto wrapped = [Local = Forward<R>(r)](bool go) mutable -> int { return go ? Local() : -1; };
+    return wrapped(true) * 10 + wrapped(false) + 20;
+  }
+};
+int run() {
+  int base = 3;
+  Big b(5);
+  Task t{};
+  int x = t.run([base]() { return base * 2; });
+  int y = t.run([&b]() { return b.a[3]; });
+  return x * 1000 + y;
+}

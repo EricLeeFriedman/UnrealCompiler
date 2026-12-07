@@ -3985,11 +3985,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     }
                 }
                 u64 inside = t->lambda_count != 0 ? u64{t->lambdas[t->lambda_count - 1]} : 0;
-                // (In no function: a variable of a namespace's initializer, the variable itself;
-                // not one declared static, whose name another file may have too.)
+                // (In no function: a variable of a namespace's initializer, the variable itself.
+                // One declared static may have its name in another file too: what its lambda's
+                // closure is an argument of is then this file's alone, which the generator says.)
                 const Decl& site = p->decls.data[t->function];
                 const DeclSyntax* site_sx = site.kind == DeclKind::Var ? syntax_or_null(s, t->function) : nullptr;
-                if (function == 0 && inside == 0 && site_sx != nullptr && !(site_sx->extra & kSyntaxStatic) && !(site.flags & (kDeclLocal | kDeclTemplated)) &&
+                if (function == 0 && inside == 0 && site_sx != nullptr && !(site.flags & (kDeclLocal | kDeclTemplated)) &&
                     p->scopes.data[site.scope].kind == ScopeKind::Namespace && t->body_inst == 0) {
                     function = t->function;
                 }

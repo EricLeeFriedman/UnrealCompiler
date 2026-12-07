@@ -1738,10 +1738,50 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                 // An array of objects copied each by its own: element by element, in order.
                 QualType element = canonical_type(s, field_type).a & ~kQualMask;
                 u64 count = canonical_type(s, field_type).b;
+                // (An array of arrays: all their elements, one after another.)
+                for (u32 steps = 0; steps < 8 && canonical_type(s, element).kind == TypeKind::Array; ++steps) {
+                    count *= canonical_type(s, element).b;
+                    element = canonical_type(s, element).a & ~kQualMask;
+                }
                 u64 each = count != 0 ? size / count : 0;
-                if (canonical_type(s, element).kind != TypeKind::Record || count == 0 || count > 64) {
+                if (canonical_type(s, element).kind != TypeKind::Record || count == 0) {
                     fail(e, "a copy of an array of objects that are not plain bytes");
                     return;
+                }
+                if (count > 8) {
+                    // (Many: a loop over them.)
+                    Str index = temp_slot(e, 8, 8);
+                    if (e->why != nullptr) return;
+                    ensure_block(e);
+                    putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
+                    u32 head = e->labels++;
+                    u32 body = e->labels++;
+                    u32 done = e->labels++;
+                    branch(e, head);
+                    begin_block(e, head);
+                    Str at = temp_name(e);
+                    Str more = temp_name(e);
+                    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
+                    putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(more), S(at), static_cast<unsigned long long>(count));
+                    branch_if(e, more, body, done);
+                    begin_block(e, body);
+                    Str bytes = temp_name(e);
+                    Str ea = temp_name(e);
+                    Str eb = temp_name(e);
+                    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(at), static_cast<unsigned long long>(each));
+                    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(ea), S(a), S(bytes));
+                    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(eb), S(b), S(bytes));
+                    copy_object(e, ea, eb, element, assign, depth + 1);
+                    if (e->why != nullptr) return;
+                    ensure_block(e);
+                    Str next = temp_name(e);
+                    Str again = temp_name(e);
+                    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(again), S(index));
+                    putf(e->out, "  %.*s = add i64 %.*s, 1\n", S(next), S(again));
+                    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
+                    branch(e, head);
+                    begin_block(e, done);
+                    continue;
                 }
                 for (u64 k = 0; k < count && e->why == nullptr; ++k) {
                     Str ea = offset_address(e, a, k * each);
@@ -9341,9 +9381,38 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
 // ---- functions and the module ----------------------------------------------------------------
 
 // How a function or a variable is seen from other object files.
+// Whether an instance's arguments name the closure of a lambda written in the initializer of
+// a variable declared static: a type another object file may name too for another lambda.
+bool names_static_closure(Sema* s, u32 inst, u32 depth) {
+    for (u32 i = inst; i != 0 && depth < 4; i = s->insts.data[i].parent) {
+        const Inst& in = s->insts.data[i];
+        for (u32 k = 0; k < in.arg_count + in.bind_count; ++k) {
+            const TArg& arg = s->targs.data[k < in.arg_count ? in.first_arg + k : in.first_bind + (k - in.arg_count)];
+            if (arg.kind != ArgKind::Type || arg.type == 0 || is_unresolved(s, arg.type)) continue;
+            QualType t = canonical(s, arg.type);
+            for (u32 steps = 0; steps < 8; ++steps) {
+                const Type c = type_of(s, t);
+                if (c.kind != TypeKind::Pointer && c.kind != TypeKind::LValueRef && c.kind != TypeKind::RValueRef) break;
+                t = canonical(s, c.a);
+            }
+            const Type c = type_of(s, t);
+            if (c.kind == TypeKind::Closure) {
+                const u64* site = s->lambda_functions.find(c.a);
+                u32 owner = site != nullptr ? static_cast<u32>(*site & 0xFFFFFFFFu) : 0;
+                if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var && has_specifier(s, owner, Kw::static_)) return true;
+            } else if (c.kind == TypeKind::Record && c.d != 0 && names_static_closure(s, c.d, depth + 1)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
+    // (Of a static variable's lambda: this object file's alone.)
+    if (inst != 0 && names_static_closure(s, inst, 0)) return "internal ";
     if (inst != 0 && is_function && ((d.flags & kDeclSpecialization) || specialized_member_inst(s, decl) == inst) && !has_specifier(s, decl, Kw::inline_) &&
         !has_specifier(s, decl, Kw::constexpr_)) {
         // A function template's instance the program specializes itself, or a member of a

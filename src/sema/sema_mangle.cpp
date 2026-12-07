@@ -305,6 +305,19 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             }
             return true;
         }
+        case ArgKind::Template: {
+            // A class template as the argument of a template template parameter: written as
+            // its class would be, its name with no arguments ("UTLinkedListIterator@@").
+            const Parser* p = s->p;
+            u32 tmpl = static_cast<u32>(arg.value);
+            u32 around = static_cast<u32>(arg.value >> 32);
+            const Decl& td = p->decls.data[tmpl];
+            if (td.kind != DeclKind::ClassTemplate || td.target == 0 || td.name == 0 || td.name >= kNameSpecial) return false;
+            const char* key = sema_class_keyword(s, td.target);
+            put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
+            put_name(m, ident_text(s, td.name));
+            return put_scope(m, tmpl, around);
+        }
         default: return false;
     }
 }

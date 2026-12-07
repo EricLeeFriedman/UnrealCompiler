@@ -273,6 +273,26 @@ int main(int argc, char** argv) {
             // rest of sema is the output, which with --ir is the module and the analysis it asks for).
             printf(" pp %.4f begin %.4f", pp_seconds, analyse_seconds);
             printf(" errors %u\n", parser.error_count + pp.error_count);
+            // (The first few, where they are.)
+            for (u32 i = 0; i < pp.diags.count && i < 4; ++i) {
+                Str file = str_lit("?");
+                u32 line = 0;
+                pp_presumed(&pp, pp.diags.data[i].loc, &file, &line);
+                printf("  error %.*s(%u): %.*s\n", static_cast<int>(file.len), file.data, line, static_cast<int>(pp.diags.data[i].message.len), pp.diags.data[i].message.data);
+            }
+            for (u32 i = 0; i < parser.diags.count && i < 4; ++i) {
+                Str file = {};
+                u32 line = 0;
+                u32 tok = parser.diags.data[i].tok;
+                parse_token_place(&parser, tok, &file, &line);
+                printf("  error %.*s(%u): %s, at:", static_cast<int>(file.len), file.data, line, parser.diags.data[i].message);
+                // (The tokens around it, as macros made them.)
+                for (u32 k = tok >= 6 ? tok - 6 : 0; k < tok + 4 && k < parser.toks.count; ++k) {
+                    Str spelled = pp_spelling(&pp, &arena, parser.toks.data[k]);
+                    printf(k == tok ? " [%.*s]" : " %.*s", static_cast<int>(spelled.len), spelled.data);
+                }
+                printf("\n");
+            }
             if (!ok || pp.error_count != 0) failed = 1;
             char out_path[1024] = {};
             snprintf(out_path, sizeof(out_path), "%s%s", job.out_path.data, vtables ? ".vtables" : ir ? ".ll" : mangle ? ".mangled" : types ? ".types" : "");

@@ -116,6 +116,34 @@ void note_template_name(Parser* p, u32 name) {
 // ---- function bodies ------------------------------------------------------------------------
 
 // Steps over a function's body without parsing it: [try] [: initializers] { ... } [handlers].
+// At "::" after a decltype: whether "::A<...>::B" follows and then a name, as a declaration of
+// that name would have it. (Moves the position: for a look ahead.)
+static bool qualified_name_then_name(Parser* p) {
+    for (u32 steps = 0; steps < 16 && at(p, Tok::ColonColon); ++steps) {
+        bump(p);
+        if (at_kw(p, Kw::template_)) bump(p);
+        if (!at(p, Tok::Identifier)) return false;
+        bump(p);
+        if (!at(p, Tok::Less)) continue;
+        // Template arguments: to the '>' that closes them, parentheses and brackets skipped whole.
+        u32 depth = 0;
+        for (u32 guard = 0; guard < 4096; ++guard) {
+            Tok kind = tk(p);
+            if (kind == Tok::Eof || kind == Tok::Semi || kind == Tok::LBrace) return false;
+            if (kind == Tok::LParen || kind == Tok::LSquare) {
+                if (!skip_balanced(p)) return false;
+                continue;
+            }
+            if (kind == Tok::Less) ++depth;
+            if (kind == Tok::Greater) --depth;
+            if (kind == Tok::GreaterGreater) depth = depth >= 2 ? depth - 2 : 0;
+            bump(p);
+            if (depth == 0) break;
+        }
+    }
+    return at(p, Tok::Identifier);
+}
+
 bool skip_function_body(Parser* p) {
     bool is_try = eat_kw(p, Kw::try_);
     if (eat(p, Tok::Colon)) {
@@ -242,7 +270,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     ChildList* my_orphans = p->orphans;
     u32 my_parent = p->parent;
 
-    if (!at(p, Tok::LBrace) && !(at(p, Tok::Colon) && named)) {
+    // (A class with no name may have bases: "struct : public TArray<int> { ... } Members;".)
+    if (!at(p, Tok::LBrace) && !at(p, Tok::Colon)) {
         // No body: a forward declaration, a friend, or a use of the name.
         if (!named) return fail(p, "expected a class name or '{'");
         u32 found = find_tag(p, n.decl, false);
@@ -669,6 +698,10 @@ bool is_grouping(Parser* p, u32 flags) {
     if (parse_name(p, &n, kNameDeclarator | kNameNoGuess)) {
         if (at(p, Tok::ColonColon) && peek(p).kind == Tok::Star) {
             grouping = true;  // a pointer to member
+        } else if (n.kind == NameKind::Dependent && at(p, Tok::RParen)) {
+            // "(min)(args)" in a class with a dependent base that has a min: the name alone in
+            // the parentheses is the declarator's, as a type's would not be there.
+            grouping = !(flags & kDeclaratorAbstract);
         } else if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate || n.kind == NameKind::Dependent) {
             grouping = false;
         } else {
@@ -1437,9 +1470,11 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     }
                     if (!(name_mode & kNameWantType)) {
                         // decltype(x)::name is a value here unless typename says otherwise.
+                        // (But "decltype(x)::Iterator It(...)" declares It: a name follows.)
                         Mark mark = look_begin(p);
                         bump(p);
                         bool member = at(p, Tok::LParen) && skip_balanced(p) && at(p, Tok::ColonColon);
+                        if (member) member = !qualified_name_then_name(p);
                         look_end(p, mark);
                         if (member) {
                             done = true;

@@ -6,6 +6,27 @@ namespace uc {
 
 static constexpr u64 kDefaultCommitChunk = kilobytes(64);
 
+// The open placement (arena_place_begin): the next address to reserve at, 0 when none is open;
+// whether every range was free; and the arenas placed.
+static u64 g_place_next;
+static bool g_place_failed;
+static Arena* g_placed[64];
+static u32 g_placed_count;
+
+void arena_place_begin(u64 address) {
+    g_place_next = address;
+    g_place_failed = false;
+}
+
+bool arena_place_end() {
+    g_place_next = 0;
+    return !g_place_failed;
+}
+
+u32 arena_placed_count() { return g_placed_count; }
+
+Arena* arena_placed(u32 index) { return index < g_placed_count ? g_placed[index] : nullptr; }
+
 bool arena_init(Arena* arena, const ArenaDesc& desc) {
     UC_CHECK(arena->base == nullptr);
     UC_CHECK(desc.reserve_size != 0);
@@ -20,7 +41,18 @@ bool arena_init(Arena* arena, const ArenaDesc& desc) {
     if (reserved < desc.reserve_size) return false;  // overflow
     reserved -= reserved % chunk;
 
-    void* base = os_reserve(reserved);
+    void* base = nullptr;
+    if (g_place_next != 0 && !g_place_failed && g_placed_count < 64) {
+        // (Each placed range starts on a 64 KiB boundary, the granularity of reservations.)
+        base = os_reserve_at(g_place_next, reserved);
+        if (base != nullptr) {
+            g_place_next = align_up(g_place_next + reserved, kilobytes(64));
+            g_placed[g_placed_count++] = arena;
+        } else {
+            g_place_failed = true;
+        }
+    }
+    if (base == nullptr) base = os_reserve(reserved);
     if (base == nullptr) return false;
 
     arena->base = static_cast<u8*>(base);
@@ -39,6 +71,13 @@ void arena_destroy(Arena* arena) {
         // does not start out poisoned.
         UC_ASAN_UNPOISON(arena->base, arena->committed);
         os_release(arena->base, arena->reserved);
+        // (A placed arena leaves the list, the later ones moving up.)
+        for (u32 i = 0; i < g_placed_count; ++i) {
+            if (g_placed[i] != arena) continue;
+            for (u32 j = i + 1; j < g_placed_count; ++j) g_placed[j - 1] = g_placed[j];
+            --g_placed_count;
+            break;
+        }
     }
     arena->base = nullptr;
     arena->pos = 0;

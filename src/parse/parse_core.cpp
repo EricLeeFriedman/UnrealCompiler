@@ -133,49 +133,20 @@ void pragma_pack(Parser* p, PackState* s, const PpToken* t, u32 count) {
 
 // ---- set up ---------------------------------------------------------------------------------
 
-bool parser_init(Parser* p, const KeywordTable* keywords) {
-    if (!arena_init(&p->arena, {.reserve_size = gigabytes(8), .name = "parser"}) ||
-        !arena_init(&p->tok_arena, {.reserve_size = gigabytes(8), .name = "parser tokens"}) ||
-        !arena_init(&p->decl_arena, {.reserve_size = gigabytes(8), .name = "parser declarations"}) ||
-        !arena_init(&p->scope_arena, {.reserve_size = gigabytes(4), .name = "parser scopes"}) ||
-        !arena_init(&p->node_arena, {.reserve_size = gigabytes(8), .name = "parser nodes"})) {
-        parser_destroy(p);
-        return false;
-    }
-    p->keywords = keywords;
-    return true;
-}
+namespace {
 
-void parser_begin(Parser* p, Pp* pp) {
+// The preprocessor's tokens from `from` on, appended to Parser::toks, and an Eof after them:
+// without pragmas, with keywords marked and alternative tokens made operators. #pragma pack is
+// followed on the way (semantic analysis needs it for record layouts), from the value
+// Parser::pack_value says is in effect.
+void take_tokens(Parser* p, u32 from) {
+    const Pp* pp = p->pp;
     const KeywordTable* keywords = p->keywords;
-    Arena arena = p->arena;
-    Arena tok_arena = p->tok_arena;
-    Arena decl_arena = p->decl_arena;
-    Arena scope_arena = p->scope_arena;
-    Arena node_arena = p->node_arena;
-    *p = {};
-    p->keywords = keywords;
-    p->arena = arena;
-    p->tok_arena = tok_arena;
-    p->decl_arena = decl_arena;
-    p->scope_arena = scope_arena;
-    p->node_arena = node_arena;
-    arena_reset(&p->arena);
-    arena_reset(&p->tok_arena);
-    arena_reset(&p->decl_arena);
-    arena_reset(&p->scope_arena);
-    arena_reset(&p->node_arena);
-    p->pp = pp;
-
-    // The tokens, without pragmas, with keywords marked and alternative tokens made operators.
-    // #pragma pack is followed on the way: semantic analysis needs it for record layouts.
-    p->toks.init(&p->tok_arena, pp->out.count + 1);
-    p->packs.init(&p->arena);
-    p->linker_pragmas.init(&p->arena);
     PackState pack = {};
+    pack.value = p->pack_value;
     bool in_pragma = false;
     u32 pragma_first = 0;
-    for (u32 i = 0; i < pp->out.count; ++i) {
+    for (u32 i = from; i < pp->out.count; ++i) {
         const PpToken& token = pp->out.data[i];
         if (token.kind == Tok::PragmaBegin) {
             in_pragma = true;
@@ -211,7 +182,60 @@ void parser_begin(Parser* p, Pp* pp) {
     if (p->toks.count != 0) eof.loc = p->toks.last().loc;
     p->toks.push(eof);
     p->stats.tokens = p->toks.count - 1;
+    p->pack_value = pack.value;
+    p->pack_depth = pack.depth;
+}
 
+}  // namespace
+
+void parser_append(Parser* p) {
+    // The Eof the prefix ended with gives way to the tokens that follow it.
+    u32 from = p->pp_count;
+    --p->toks.count;
+    take_tokens(p, from);
+    while (p->tok_ref.count < p->toks.count) p->tok_ref.push(0);
+    p->pp_count = p->pp->out.count;
+}
+
+bool parser_init(Parser* p, const KeywordTable* keywords) {
+    if (!arena_init(&p->arena, {.reserve_size = gigabytes(8), .name = "parser"}) ||
+        !arena_init(&p->tok_arena, {.reserve_size = gigabytes(8), .name = "parser tokens"}) ||
+        !arena_init(&p->decl_arena, {.reserve_size = gigabytes(8), .name = "parser declarations"}) ||
+        !arena_init(&p->scope_arena, {.reserve_size = gigabytes(4), .name = "parser scopes"}) ||
+        !arena_init(&p->node_arena, {.reserve_size = gigabytes(8), .name = "parser nodes"})) {
+        parser_destroy(p);
+        return false;
+    }
+    p->keywords = keywords;
+    return true;
+}
+
+void parser_begin(Parser* p, Pp* pp) {
+    const KeywordTable* keywords = p->keywords;
+    Arena arena = p->arena;
+    Arena tok_arena = p->tok_arena;
+    Arena decl_arena = p->decl_arena;
+    Arena scope_arena = p->scope_arena;
+    Arena node_arena = p->node_arena;
+    *p = {};
+    p->keywords = keywords;
+    p->arena = arena;
+    p->tok_arena = tok_arena;
+    p->decl_arena = decl_arena;
+    p->scope_arena = scope_arena;
+    p->node_arena = node_arena;
+    arena_reset(&p->arena);
+    arena_reset(&p->tok_arena);
+    arena_reset(&p->decl_arena);
+    arena_reset(&p->scope_arena);
+    arena_reset(&p->node_arena);
+    p->pp = pp;
+
+    p->toks.init(&p->tok_arena, pp->out.count + 1);
+    p->packs.init(&p->arena);
+    p->linker_pragmas.init(&p->arena);
+    take_tokens(p, 0);
+    p->pp_count = pp->out.count;
     p->decls.init(&p->decl_arena);
     p->scopes.init(&p->scope_arena);
     p->nodes.init(&p->node_arena);

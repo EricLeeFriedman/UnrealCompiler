@@ -1588,6 +1588,11 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
     pp->tu_files.push(predefines);
     pp->next_loc_base = 16 + static_cast<u32>(at) + 1;
 
+    if (options.prefix_only) {
+        // (The predefines alone: their end is the end, until pp_enter_main.)
+        enter_file(pp, 0, 0);
+        return true;
+    }
     u32 main_node = file_tree_lookup(tree, pp->cwd_node, options.main_file);
     u32 main_file = is_file_node(tree, main_node) ? pp_session_file(session, main_node) : 0;
     if (main_file == 0) {
@@ -1604,6 +1609,23 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
     u32 main_tu_file = tu_file_for(pp, main_file, found, options.main_file);
     enter_file(pp, main_tu_file, 0);
     enter_file(pp, 0, 0);
+    return true;
+}
+
+bool pp_enter_main(Pp* pp, Str main_file) {
+    PpSession* session = pp->session;
+    FileTree* tree = &session->tree;
+    u32 main_node = file_tree_lookup(tree, pp->cwd_node, main_file);
+    u32 file = is_file_node(tree, main_node) ? pp_session_file(session, main_node) : 0;
+    if (file == 0) {
+        pp_error(pp, 0, "cannot read the main file", main_file);
+        return false;
+    }
+    // (The predefines' level, at its end, gives way to the main file's.)
+    while (pp->context_count != 0) pop_context(pp);
+    Found found = {};
+    found.node = main_node;
+    enter_file(pp, tu_file_for(pp, file, found, main_file), 0);
     return true;
 }
 

@@ -140,6 +140,44 @@ produces. Locations are 32-bit: each file a translation unit reads gets a range,
 by asking clang about every name the engine, MSVC and Windows SDK headers ask about. A name
 that is not in the table is answered 0 and recorded, and the comparison below reports it.
 
+### Precompiled headers
+
+Every compile of a module starts with the same predefines and forced includes (the shared PCH
+header and the module's `Definitions.h`): about 3.9 million of PhysScene's tokens, and most of
+the time spent preprocessing and parsing. Our precompiled header is an image of the
+preprocessor's and the parser's memory once they have read that prefix
+(`tests/sema/pch.h`):
+
+- Every arena they use is made between `arena_place_begin` and `arena_place_end`, which reserve
+  each one at a fixed address, in the order they are made. The structs themselves (`PpSession`,
+  `Pp`, `Parser`, the keyword table) live in the first of them.
+- `sema_dump --pch-out FILE` preprocesses the prefix alone (`PpOptions.prefix_only`), parses it,
+  and writes the bytes of those arenas.
+- `sema_dump --pch FILE` makes the same arenas in the same order, so they land at the same
+  addresses, and reads the bytes back: every pointer in them is right as it is. It fixes the
+  two that point outside (the job's options and the search directories' names, whose text is
+  the same but in another arena), then enters the main file (`pp_enter_main`), and the parser
+  takes the new tokens (`parser_append`).
+
+Nothing is serialised, so there is no format to keep in step with the data structures. The
+price is that the image is only good for the program that wrote it, loaded at the same address
+(sema_dump is linked with `/DYNAMICBASE:NO` for that, since some pointers are to string
+literals), and for the same options but the main file. The header records both, and a file
+that does not match is ignored with a message, and the headers are read as before. Semantic
+analysis is not in the image yet: it starts from the parsed declarations each time.
+
+On the 72-file benchmark (8 processes at once, `--ir`), the 72 modules come out byte for byte
+the same with and without it, and:
+
+| | Wall | CPU | Preprocess and parse (CPU) |
+|---|---|---|---|
+| Without | 15.0 s | 111.5 s | 55.4 s (preprocessing 31.5 s) |
+| Building the 9 images | 1.8 s | 8.3 s | |
+| With | 10.4 s | 79.2 s | 12.0 s (preprocessing 10.6 s) |
+
+An image is about 240 MB (2.2 GB for the 9), and reading one back is most of what is left of
+the preprocessing time.
+
 ### How it is checked
 
 `tools/pp/compare_with_clang.py` runs `clang-cl -E` on each of the quick benchmark's 72

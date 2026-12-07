@@ -12,8 +12,17 @@
 //       body's line with the types of its expressions, and <output file>.typedefs the
 //       typedefs, for tools/sema/compare_types.py.
 //
+//   sema_dump --jobs <list> --pch-out <file>
+//       Precompiles the first job's predefines and forced includes (its shared PCH header):
+//       preprocesses and parses them, and writes the image of that state to <file> (pch.h).
+//   sema_dump --jobs <list> --pch <file> ...
+//       Starts from that image instead, where it was made for the first job's options (every
+//       one but the main file) by this build of the program; otherwise reads every header as
+//       before, and says so.
+//
 // A test tool: it uses stdio, which the compiler itself does not.
 #include "pp_job.h"
+#include "pch.h"
 #include "ir/ir.h"
 #include "sema/sema.h"
 
@@ -33,6 +42,8 @@ int main(int argc, char** argv) {
     bool ir = false;      // write the translation unit's LLVM module to <output file>.ll
     bool vtables = false; // write each class's table of virtual functions to <output file>.vtables
     IrOptions ir_options = {};
+    const char* pch_out = nullptr;  // precompile the first job's prefix into this file
+    const char* pch_in = nullptr;   // start the first job from this precompiled prefix
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
             list_path = argv[++i];
@@ -48,6 +59,10 @@ int main(int argc, char** argv) {
             ir_options.no_debug_info = true;  // (--ir writes the module without debug information)
         } else if (strcmp(argv[i], "--vtables") == 0) {
             vtables = true;
+        } else if (strcmp(argv[i], "--pch-out") == 0 && i + 1 < argc) {
+            pch_out = argv[++i];
+        } else if (strcmp(argv[i], "--pch") == 0 && i + 1 < argc) {
+            pch_in = argv[++i];
         } else if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
             trace_path = argv[++i];
         } else {
@@ -60,25 +75,40 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    // The preprocessor's and the parser's state, at fixed addresses, in the same order every
+    // time: a precompiled prefix is an image of it (pch.h). Their structs are in the roots
+    // arena, the first placed.
+    Arena roots = {};
+    arena_place_begin(kPchBase);
+    bool placed = arena_init(&roots, {.reserve_size = megabytes(64), .name = "sema_dump roots"});
+    if (!placed) {
+        fprintf(stderr, "sema_dump: cannot reserve memory\n");
+        return 2;
+    }
+    PpSession& session = *push_struct_zero<PpSession>(&roots);
+    Pp& pp = *push_struct_zero<Pp>(&roots);
+    Parser& parser = *push_struct_zero<Parser>(&roots);
+    KeywordTable& keywords = *push_struct_zero<KeywordTable>(&roots);
+    Arena& keyword_arena = *push_struct_zero<Arena>(&roots);
+    if (!pp_session_init(&session) || !pp_init(&pp, &session) || !arena_init(&keyword_arena, {.reserve_size = megabytes(64), .name = "sema_dump keywords"})) {
+        fprintf(stderr, "sema_dump: cannot reserve memory\n");
+        return 2;
+    }
+    keyword_table_init(&keywords, &session, &keyword_arena);
+    if (!parser_init(&parser, &keywords)) {
+        fprintf(stderr, "sema_dump: cannot reserve memory\n");
+        return 2;
+    }
+    bool image_ok = arena_place_end();
     Arena arena = {};
     Arena job_arena = {};
     Arena out_arena = {};
     Arena trace_arena = {};
-    PpSession session = {};
-    Pp pp = {};
-    Parser parser = {};
     Sema sema = {};
-    KeywordTable keywords = {};
     if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "sema_dump"}) ||
         !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "sema_dump jobs"}) ||
         !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "sema_dump output"}) ||
-        !arena_init(&trace_arena, {.reserve_size = gigabytes(4), .name = "sema_dump trace"}) || !pp_session_init(&session) ||
-        !pp_init(&pp, &session)) {
-        fprintf(stderr, "sema_dump: cannot reserve memory\n");
-        return 2;
-    }
-    keyword_table_init(&keywords, &session, &arena);
-    if (!parser_init(&parser, &keywords) || !sema_init(&sema)) {
+        !arena_init(&trace_arena, {.reserve_size = gigabytes(4), .name = "sema_dump trace"}) || !sema_init(&sema)) {
         fprintf(stderr, "sema_dump: cannot reserve memory\n");
         return 2;
     }
@@ -104,6 +134,33 @@ int main(int argc, char** argv) {
         jobs.push(job);
     }
 
+    if (pch_out != nullptr) {
+        // Precompile: the first job's prefix, preprocessed and parsed, and the image of it.
+        if (jobs.count == 0 || !image_ok) {
+            fprintf(stderr, "sema_dump: %s\n", jobs.count == 0 ? "no job to precompile" : "cannot place the arenas at fixed addresses");
+            return 2;
+        }
+        Job job = jobs.data[0];
+        job.options.prefix_only = true;
+        auto t0 = std::chrono::steady_clock::now();
+        if (!pp_begin(&pp, job.options)) return 2;
+        pp_run(&pp);
+        double pp_seconds = seconds_since(t0);
+        parser_begin(&parser, &pp);
+        bool ok = parse_translation_unit_tokens(&parser) && pp.error_count == 0;
+        if (ok && parser.pack_depth != 0) {
+            fprintf(stderr, "sema_dump: the forced includes leave a #pragma pack push open\n");
+            ok = false;
+        }
+        double parse_seconds = seconds_since(t0);
+        if (!ok || !pch_write(pch_out, pch_key(job))) {
+            fprintf(stderr, "sema_dump: cannot precompile %s into %s (errors %u)\n", job.job_path.data, pch_out, parser.error_count + pp.error_count);
+            return 1;
+        }
+        printf("pch %s parse %.4f pp %.4f tokens %llu\n", pch_out, parse_seconds, pp_seconds, static_cast<unsigned long long>(parser.stats.tokens));
+        return 0;
+    }
+
     int failed = 0;
     for (int pass = 0; pass < passes; ++pass) {
         bool last = pass + 1 == passes;
@@ -115,14 +172,40 @@ int main(int argc, char** argv) {
         u64 total_instances_laid_out = 0;
         for (const Job& job : jobs) {
             auto t0 = std::chrono::steady_clock::now();
-            if (!pp_begin(&pp, job.options)) {
+            // From a precompiled prefix (the first job of the first pass only): its image, the
+            // main file's tokens after it, and those parsed.
+            bool from_pch = false;
+            if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
+                bool torn = false;
+                from_pch = pch_read(pch_in, pch_key(job), &torn);
+                if (torn) {
+                    fprintf(stderr, "sema_dump: %s ends early\n", pch_in);
+                    return 2;
+                }
+                if (from_pch) {
+                    // (The options' text is this process's: the same, as the key says, but at
+                    // other addresses. The search directories' names are those.)
+                    pp.options = job.options;
+                    u32 dir = 0;
+                    for (u64 i = 0; i < job.options.include_dirs.count && dir < pp.search_dirs.count; ++i) pp.search_dirs.data[dir++].name = job.options.include_dirs.data[i];
+                    for (u64 i = 0; i < job.options.system_dirs.count && dir < pp.search_dirs.count; ++i) pp.search_dirs.data[dir++].name = job.options.system_dirs.data[i];
+                    from_pch = pp_enter_main(&pp, job.options.main_file);
+                } else {
+                    printf("pch %s not for this job or this program: the headers are read\n", pch_in);
+                }
+            }
+            if (!from_pch && !pp_begin(&pp, job.options)) {
                 printf("job %s cannot be read\n", job.job_path.data);
                 failed = 1;
                 continue;
             }
             pp_run(&pp);
             double pp_seconds = seconds_since(t0);
-            parser_begin(&parser, &pp);
+            if (from_pch) {
+                parser_append(&parser);
+            } else {
+                parser_begin(&parser, &pp);
+            }
             bool ok = parse_translation_unit_tokens(&parser);
             double parse_seconds = seconds_since(t0);
             auto t1 = std::chrono::steady_clock::now();

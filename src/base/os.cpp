@@ -51,6 +51,11 @@ void* os_reserve(u64 size) {
     return VirtualAlloc(nullptr, static_cast<SIZE_T>(size), MEM_RESERVE, PAGE_NOACCESS);
 }
 
+void* os_reserve_at(u64 address, u64 size) {
+    atomic_add(&g_reserve_calls, 1);
+    return VirtualAlloc(reinterpret_cast<void*>(address), static_cast<SIZE_T>(size), MEM_RESERVE, PAGE_NOACCESS);
+}
+
 bool os_commit(void* p, u64 size) {
     atomic_add(&g_commit_calls, 1);
     return VirtualAlloc(p, static_cast<SIZE_T>(size), MEM_COMMIT, PAGE_READWRITE) != nullptr;
@@ -103,6 +108,19 @@ void* os_reserve(u64 size) {
     atomic_add(&g_reserve_calls, 1);
     void* p = mmap(nullptr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     return p == MAP_FAILED ? nullptr : p;
+}
+
+void* os_reserve_at(u64 address, u64 size) {
+    atomic_add(&g_reserve_calls, 1);
+    // (A hint, not MAP_FIXED, which would replace what is there: elsewhere is a refusal.)
+    void* want = reinterpret_cast<void*>(address);
+    void* p = mmap(want, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) return nullptr;
+    if (p != want) {
+        munmap(p, size);
+        return nullptr;
+    }
+    return p;
 }
 
 bool os_commit(void* p, u64 size) {

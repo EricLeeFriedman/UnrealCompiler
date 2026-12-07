@@ -291,6 +291,9 @@ bool sema_declspec(Sema* s, u32 decl, Str word);
 // The declarations of the same function or variable as `decl` in its scope, `decl` first (a
 // member function's in its class among them): at most `cap` into `out`; returns how many.
 u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap);
+// Whether class instance `inst` is a direct base of a class declared "__declspec(dllexport)"
+// here: Microsoft's compilers export such a base with the class.
+bool sema_exported_base(Sema* s, u32 inst);
 // The definition outside its class template of static data member `var`, written for every
 // instance ("template <class T> X C<T>::v;"), or 0.
 u32 sema_template_member_definition(Sema* s, u32 var);

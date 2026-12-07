@@ -1567,6 +1567,7 @@ bool has_body(Sema* s, u32 fn) {
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     const char* linkage = linkage_of(s, definition, inst, true, comdat);
     if (linkage[0] != 'd' && linkage[0] != 'w') return true;
+    if (inst != 0 && linkage[0] == 'w') return true;  // (an exported class's base's member: see emit_exported_bases)
     return inst != 0 && ((s->p->decls.data[definition].flags & kDeclSpecialization) != 0 || specialized_member_inst(s, definition) == inst);
 }
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
@@ -10141,6 +10142,9 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
 // defines and the program keeps once.
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     const char* plain = plain_linkage_of(s, decl, inst, is_function, comdat);
+    // (A member of a class template's instance that an exported class derives from is exported
+    // with it.)
+    if (inst != 0 && is_function && plain[0] == 'l' && sema_exported_base(s, inst)) return "weak_odr dso_local dllexport ";
     if (inst != 0 || plain[0] == 'i') return plain;
     bool exported = sema_declspec(s, decl, str_lit("dllexport"));
     if (!is_function && s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class && sema_declspec(s, decl, str_lit("selectany"))) {
@@ -12794,6 +12798,51 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         emit_one(m, decl, 0, stats);
     }
     emit_exported_specials(m, stats);
+    // The members of the class templates' instances an exported class derives from: exported with
+    // it, each one, whether used here or not.
+    sema_exported_base(s, 1);
+    for (u32 i = 0; i < s->exported_bases.count; ++i) {
+        Entity base = s->exported_bases.data[i];
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, base.decl, base.inst, &why);
+        if (layout == nullptr) continue;
+        for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& cd = p->decls.data[child];
+            if (cd.kind == DeclKind::Var && cd.init == 0) {
+                // A static member defined outside the class for every instance, as zero.
+                u32 outside = sema_template_member_definition(s, child);
+                u32 init = outside != 0 ? p->decls.data[outside].init : 0;
+                QualType type = outside != 0 ? decl_type(s, child, base.inst) : 0;
+                if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) continue;
+                Value value = {};
+                Why value_why = Why::None;
+                bool zero = init == 0 ? zero_object(s, type, 0) || scalar_of(s, type).kind != kNone
+                                      : p->nodes.data[init].kind == NodeKind::Nullptr ||
+                                            (scalar_of(s, type).kind != kNone && eval_node(s, init, Env{base.inst, child}, &value, &value_why) && value.bits == 0);
+                if (!zero) continue;
+                u64 at = arena_pos(m->scratch);
+                if (!sema_mangle(s, child, base.inst, m->scratch)) continue;
+                Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+                u32 index = note_used(m, name, child, base.inst, false);
+                if (m->used.data[index].defined) continue;
+                u64 size = 0;
+                u32 align = 1;
+                if (!sema_size_align(s, type, &size, &align, &value_why) || size == 0) continue;
+                putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = weak_odr dso_local dllexport global [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name),
+                     static_cast<unsigned long long>(size), align);
+                index = note_used(m, name, child, base.inst, false);
+                m->used.data[index].defined = true;
+                continue;
+            }
+            if (cd.kind != DeclKind::Function || (cd.flags & (kDeclFriend | kDeclTemplated))) continue;
+            u32 definition = definition_of(s, child, base.inst);
+            bool comdat = false;
+            if (!has_body(s, definition) || linkage_of(s, definition, base.inst, true, &comdat)[0] != 'w') continue;
+            bool added = false;
+            m->is_wanted.find_or_add((u64{base.inst} << 32) | definition, 1, &added);
+            if (added) m->wanted.push(Entity{definition, base.inst});
+        }
+    }
     // The functions asked for, and the tables of the classes objects were made of; a table
     // asks for its functions, and a function may make objects of more classes.
     u32 wanted_done = 0;

@@ -1059,10 +1059,17 @@ bool mangle_function(Mangler* m, u32 fn) {
         declared = fn;
     } else {
         // A member template defined outside its class: the template's declaration in the class.
+        // (Of several of that name, "f(T)" and "static f(T, int)", the one whose type it has.)
         u32 key = template_key(s, tmpl);
-        for (u32 x = p->decls.data[scope.owner].first_child; x != 0 && declared == 0; x = p->decls.data[x].next) {
+        QualType own = decl_type(s, fn, m->inst);
+        bool typed = own != 0 && !is_unresolved(s, own);
+        bool exact = false;
+        for (u32 x = p->decls.data[scope.owner].first_child; x != 0 && !exact; x = p->decls.data[x].next) {
             const Decl& xd = p->decls.data[x];
             if (xd.kind != DeclKind::FunctionTemplate || xd.name != d.name || xd.target == 0 || template_key(s, x) != key) continue;
+            QualType theirs = typed ? decl_type(s, xd.target, m->inst) : 0;
+            exact = typed && theirs != 0 && !is_unresolved(s, theirs) && canonical(s, theirs) == canonical(s, own);
+            if (declared != 0 && !exact) continue;
             declared = xd.target;
             placed = x;
         }
@@ -1108,6 +1115,30 @@ static bool declspec_in(Sema* s, u32 tok, u32 end, Str word) {
             const PpToken& t = tok_at(s, at);
             if (t.kind == Tok::Identifier && str_eq(ident_text(s, t.ident), word)) return true;
         }
+    }
+    return false;
+}
+
+bool sema_exported_base(Sema* s, u32 inst) {
+    const Parser* p = s->p;
+    if (inst == 0) return false;
+    if (!s->exported_bases_built) {
+        s->exported_bases_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind != DeclKind::Class || d.own_scope == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, x)) continue;
+            if (!sema_declspec(s, x, str_lit("dllexport"))) continue;
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, tag_key(s, x), 0, &why);
+            if (layout == nullptr) continue;
+            for (u32 i = 0; i < layout->base_count; ++i) {
+                const BasePlace base = s->bases.data[layout->first_base + i];
+                if (base.inst != 0) s->exported_bases.push(Entity{base.decl, base.inst});
+            }
+        }
+    }
+    for (u32 i = 0; i < s->exported_bases.count; ++i) {
+        if (s->exported_bases.data[i].inst == inst) return true;
     }
     return false;
 }

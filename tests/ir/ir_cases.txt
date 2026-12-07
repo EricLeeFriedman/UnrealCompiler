@@ -6227,3 +6227,20 @@ W::W() = default;
 struct Plain { Part p; Plain(int* h) : p{h} {} ~Plain(); };
 Plain::~Plain() = default;
 int run() { int hits = 0; { W w(&hits); } Base* b = new W(&hits); int r = b->f(); delete b; { Plain q(&hits); } return hits * 10 + r; }
+
+==== members_of_a_template_base_of_an_exported_class_are_exported
+template <class T> struct Single { static T* made; int k; Single() : k(4) {} int get() const { return k; } void unused() { k = 0; } };
+template <class T> T* Single<T>::made = nullptr;
+struct __declspec(dllexport) Tracker : Single<Tracker> { int z; };
+int run() { Tracker t; t.z = 1; return t.get() + t.z; }
+
+==== member_templates_of_one_name_defined_outside_their_class
+struct P {
+  int base;
+  template <typename T> void add(const T& t, int a);
+  template <typename T> static void add(const T& t, int a, int b, int* out);
+};
+template <typename T> void P::add(const T& t, int a) { int out = 0; add(t, a, base, &out); base = out; }
+template <typename T> void P::add(const T& t, int a, int b, int* out) { *out = t.v + a * b; }
+struct V { int v; };
+int run() { P p{3}; V x{4}; p.add(x, 5); int o = 0; P::add(x, 1, 2, &o); return p.base * 10 + o; }

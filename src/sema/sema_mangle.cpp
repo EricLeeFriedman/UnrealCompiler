@@ -1277,6 +1277,57 @@ bool sema_mangle_class(Sema* s, QualType record, Arena* out) {
     return true;
 }
 
+bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Arena* out) {
+    if (record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
+    const Parser* p = s->p;
+    const Type ct = canonical_type(s, record);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, ct.a, ct.d, &def, &env, &why) || p->decls.data[def].own_scope == 0) return false;
+    QualType self = canonical(s, record) & ~kQualMask;
+    QualType params[1] = {};
+    u32 count = 0;
+    QualType result = type_builtin(s, Builtin::Void);
+    const char* code = "0";
+    switch (kind) {
+        case kSpecialDefault: break;
+        case kSpecialCopy: params[count++] = type_reference(s, self | kQualConst, false); break;
+        case kSpecialMove: params[count++] = type_reference(s, self, true); break;
+        case kSpecialCopyAssign:
+            code = "4";
+            result = type_reference(s, self, false);
+            params[count++] = type_reference(s, self | kQualConst, false);
+            break;
+        case kSpecialMoveAssign:
+            code = "4";
+            result = type_reference(s, self, false);
+            params[count++] = type_reference(s, self, true);
+            break;
+        case kSpecialDestructor: code = "1"; break;
+        default: return false;
+    }
+    bool special = kind != kSpecialCopyAssign && kind != kSpecialMoveAssign;
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    m.inst = env;
+    u64 start = out->pos;
+    put(&m, str_lit("??"));
+    put(&m, str_from_cstr(code));
+    // The class's name and the scopes around it, as a member's.
+    QualType function = type_function(s, result, params, count, 0);
+    bool ok = put_scopes(&m, p->decls.data[def].own_scope, env);
+    if (ok) {
+        put(&m, is_virtual ? 'U' : 'Q');
+        put(&m, 'E');
+        put(&m, 'A');
+        ok = put_function(&m, canonical_type(s, function), special, 0);
+    }
+    if (!ok) out->pos = start;
+    return ok;
+}
+
 u32 member_declaration(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     const Scope& scope = p->scopes.data[p->decls.data[fn].scope];

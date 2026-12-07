@@ -19,6 +19,12 @@ needs no clang, requires the same module.
 
 A function that is not generated is a failure, except in a case whose name starts with
 "not_generated": those record what is left out and why.
+
+Off Windows (a Linux cloud container, say) both programs are built for the host instead: see
+retarget(). The modules sema_dump writes are the same on every host, so the file written is too.
+A few cases cannot match there (HOST_DIFFERENCES); Windows still checks those in full.
+
+    python3 tools/ir/gen_ir_cases.py --sema-dump build/ninja-release/tests/sema/sema_dump
 """
 import argparse
 import importlib.util
@@ -36,6 +42,66 @@ _spec.loader.exec_module(_pp_cases)
 c_string = _pp_cases.c_string
 
 DRIVER = '#include <stdio.h>\nint run();\nint main() { printf("%d\\n", run()); return 0; }\n'
+
+# Elsewhere than Windows there is no Windows C runtime to link with or run against, so a module
+# for x86_64-pc-windows-msvc (clang's for the case, and ours) is retargeted to the host and linked
+# with a native driver and these few Windows runtime names. Every function the program calls is
+# in the module or here, so it calls them all the same way and still computes what it computed
+# on Windows. Signatures and linkage are compared on the Windows modules as before.
+HOST_TRIPLE = "x86_64-pc-linux-gnu"
+
+
+# Cases that cannot match off Windows, and why. Their failures are printed but not counted, so
+# the file can still be written there; Windows (and CI) still checks them in full.
+HOST_DIFFERENCES = {
+    # Ubuntu's clang 18 mangles and returns some things differently from the pinned clang 20.
+    "functions_that_return_auto": "clang 18 mangles a deduced result differently",
+    "auto_ref_return_plain_function": "clang 18 mangles a deduced result differently",
+    "deduced_results_of_plain_and_member_functions": "clang 18 mangles a deduced result differently",
+    "linkage_of_exported_selectany_forceinline_and_friend_functions": "clang 18 mangles a deduced result differently",
+    "written_arguments_for_a_pack_followed_by_a_deduced_pack": "clang 18 returns a small class differently",
+    "empty_pack_temporary_construct": "clang 18 returns an empty class differently",
+    "function_names_as_strings": "clang 18 spells __FUNCSIG__ differently",
+    "function_names_inside_lambdas": "clang 18 spells __FUNCSIG__ differently",
+    # What retargeting cannot carry over.
+    "variadic_function_definitions_with_va_start": "a Windows va_list is not the host's",
+    "new_and_delete_of_types_aligned_more_than_sixteen": "needs the Windows runtime's aligned new",
+    "pragmas_that_tell_the_linker": "linker directives for link.exe",
+    "inline_variables_made_when_the_program_starts": "start-up order differs on ELF",
+    "pointers_to_member_functions": "Windows member-pointer thunks at -O2",
+    "member_function_pointers_of_classes_with_several_bases": "Windows member-pointer thunks at -O2",
+}
+
+
+def host_name(windows_name):
+    # ELF linkers read "name@version" in a symbol, so the '@' inside Windows names becomes '.'.
+    return windows_name.replace("@", ".")
+
+
+HOST_DRIVER = '#include <stdio.h>\nint run() __asm__("' + host_name("?run@@YAHXZ") + '");\nint main() { printf("%d\\n", run()); return 0; }\n'
+HOST_RUNTIME = r"""#include <stdlib.h>
+extern "C" {
+int _fltused;
+void* uc_type_info_vtable[2] __asm__("??_7type_info@@6B@");
+#define UC_SHIM(ret, name, mangled, params, body) ret name params __asm__(mangled); ret name params body
+UC_SHIM(void*, uc_new, "??2@YAPEAX_K@Z", (unsigned long long n), { return malloc(n ? n : 1); })
+UC_SHIM(void*, uc_new_array, "??_U@YAPEAX_K@Z", (unsigned long long n), { return malloc(n ? n : 1); })
+UC_SHIM(void, uc_delete, "??3@YAXPEAX@Z", (void* p), { free(p); })
+UC_SHIM(void, uc_delete_sized, "??3@YAXPEAX_K@Z", (void* p, unsigned long long n), { (void)n; free(p); })
+UC_SHIM(void, uc_delete_array, "??_V@YAXPEAX@Z", (void* p), { free(p); })
+UC_SHIM(void, uc_delete_array_sized, "??_V@YAXPEAX_K@Z", (void* p, unsigned long long n), { (void)n; free(p); })
+void _purecall(void) { abort(); }
+void __std_terminate(void) { abort(); }
+// Function-local statics, as the Windows runtime guards them (one thread here).
+static int uc_global_epoch = -2147483647 - 1;
+thread_local int _Init_thread_epoch = -2147483647 - 1;
+void _Init_thread_header(int* guard) { if (*guard == 0) *guard = -1; else _Init_thread_epoch = uc_global_epoch; }
+void _Init_thread_footer(int* guard) { *guard = ++uc_global_epoch; _Init_thread_epoch = uc_global_epoch; }
+void _Init_thread_abort(int* guard) { *guard = 0; }
+int __tlregdtor(void (*destructor)(void)) { return atexit(destructor); }
+}
+"""
+HOST_RUNTIME = re.sub(r'"(\?\?[^"]*)"', lambda m: '"' + host_name(m.group(1)) + '"', HOST_RUNTIME)
 
 
 def parse_cases(text):
@@ -128,8 +194,44 @@ def clang_ir(clang, folder):
     return open(os.path.join(folder, "theirs.ll"), encoding="utf-8").read()
 
 
+def counted(case):
+    """1 for a failure, or 0 for one this host is known to have (printed all the same)."""
+    if os.name != "nt" and case["name"] in HOST_DIFFERENCES:
+        print(f"  (known off Windows: {HOST_DIFFERENCES[case['name']]})")
+        return 0
+    return 1
+
+
+def retarget(clang, folder, source, name):
+    """`source` (a case, or a module) as a module for the host: `name`."""
+    if source.endswith(".cpp"):
+        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", "-O0", "-S", "-emit-llvm", "-o", name + ".win.ll", source]
+        built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
+        if built.returncode != 0:
+            return built.stderr
+        source = name + ".win.ll"
+    text = open(os.path.join(folder, source), encoding="utf-8").read()
+    text = re.sub(r'^target datalayout = ".*"$', "", text, flags=re.M)
+    text = re.sub(r'^target triple = ".*"$', f'target triple = "{HOST_TRIPLE}"', text, flags=re.M)
+    # RTTI's offsets from the image base (unused here: nothing calls the Windows runtime's casts)
+    # become absolute addresses, which a program that is not position independent can hold.
+    text = text.replace("ptrtoint (ptr @__ImageBase to i64)", "0")
+    text = re.sub(r"= comdat (largest|exactmatch|samesize)$", "= comdat any", text, flags=re.M)  # (ELF has only "any")
+    text = re.sub(r'([@$])"([^"]*)"', lambda m: m.group(1) + '"' + host_name(m.group(2)) + '"', text)
+    with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    return ""
+
+
 def build_and_run(clang, folder, source, exe, optimize):
-    command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", "-O2" if optimize else "-O0", source, "driver.cpp", "-o", exe]
+    level = "-O2" if optimize else "-O0"
+    if os.name == "nt":
+        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", level, source, "driver.cpp", "-o", exe]
+    else:
+        error = retarget(clang, folder, source, exe + ".ll")
+        if error:
+            return None, error
+        command = [clang, "-msse4.2", "-w", "-no-pie", level, exe + ".ll", "host_driver.cpp", "host_runtime.cpp", "-o", exe]
     built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
     if built.returncode != 0:
         return None, built.stderr
@@ -145,7 +247,7 @@ def build_and_run(clang, folder, source, exe, optimize):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sema-dump", required=True)
-    parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang++.exe")
+    parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang++.exe" if os.name == "nt" else "clang++")
     parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "ir", "ir_cases.txt"))
     parser.add_argument("--out", default=os.path.join(HERE, "..", "..", "tests", "ir", "ir_cases.inc"))
     args = parser.parse_args()
@@ -159,7 +261,8 @@ def main():
         for index, case in enumerate(cases):
             folder = os.path.join(work, f"{index:03d}")
             os.makedirs(folder)
-            for name, text in (("main.cpp", case["text"]), ("driver.cpp", DRIVER), ("predefines.h", "")):
+            for name, text in (("main.cpp", case["text"]), ("driver.cpp", DRIVER), ("predefines.h", ""),
+                               ("host_driver.cpp", HOST_DRIVER), ("host_runtime.cpp", HOST_RUNTIME)):
                 with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
                     f.write(text)
             job, jobs, ours_path = (os.path.join(folder, name) for name in ("job.txt", "jobs.txt", "ours"))
@@ -174,7 +277,7 @@ def main():
             functions += case["expected"].count("\ndefine ")
             left_out = [line for line in case["expected"].split("\n") if line.startswith("; not generated")]
             if left_out and not case["name"].startswith("not_generated"):
-                failures += 1
+                failures += counted(case)
                 print(f"case {case['name']}: " + "\n    ".join(left_out))
                 continue
             their_ir = clang_ir(args.clang, folder)
@@ -184,7 +287,7 @@ def main():
                     continue  # one clang did not need to write: nothing calls it
                 compared += 1
                 if theirs[name] != shape:
-                    failures += 1
+                    failures += counted(case)
                     print(f"case {case['name']}: {name} is {' '.join(shape)}; clang's is {' '.join(theirs[name])}")
             # Linking with other object files: what both define must be linked the same way, and
             # what clang's alone must define (strong, or exported) must be in ours too.
@@ -199,22 +302,24 @@ def main():
                 if name.startswith("llvm.") or case["name"].startswith("not_generated") or (mine == "shared" and kind == "internal") or (mine == "internal" and kind == "shared"):
                     continue
                 if mine is None and (kind.startswith("strong") or kind.endswith("dllexport")):
-                    failures += 1
+                    failures += counted(case)
                     print(f"case {case['name']}: clang's object file defines {name} ({kind}); ours does not")
                 elif mine is not None and mine != kind:
-                    failures += 1
+                    failures += counted(case)
                     print(f"case {case['name']}: {name} is {mine}; clang's is {kind}")
             wanted, error = build_and_run(args.clang, folder, "main.cpp", "theirs.exe", False)
             if wanted is None:
-                sys.exit(f"case {case['name']}: clang could not build or run the case itself:\n{error}")
+                failures += counted(case)
+                print(f"case {case['name']}: clang could not build or run the case itself:\n{error[-600:]}")
+                continue
             for optimize in (False, True):
                 got, error = build_and_run(args.clang, folder, "ours.ll", "ours.exe", optimize)
                 how = "-O2" if optimize else "-O0"
                 if got is None:
-                    failures += 1
+                    failures += counted(case)
                     print(f"case {case['name']}: our module, {how}: {error}")
                 elif got != wanted:
-                    failures += 1
+                    failures += counted(case)
                     print(f"case {case['name']}: our module, {how}, returns {got}; clang's own returns {wanted}")
     finally:
         shutil.rmtree(work, ignore_errors=True)

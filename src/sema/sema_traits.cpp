@@ -805,7 +805,12 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 // scalar an explicit one between arithmetic types, which the first covers.
                 const Type source = canonical_type(s, types[1]);
                 const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
-                if (plain.kind == TypeKind::Record) break;  // a conversion function
+                if (plain.kind == TypeKind::Record) {
+                    // A conversion function: yes where one converts implicitly (an explicit one
+                    // may also, which is not told from here).
+                    if (trait == Trait::IsConstructible && converts(s, types[1], types[0], why) == Answer::Yes) result = Answer::Yes;
+                    break;
+                }
                 Answer implicit = converts(s, types[1], types[0], why);
                 if (implicit == Answer::Yes) {
                     result = Answer::Yes;

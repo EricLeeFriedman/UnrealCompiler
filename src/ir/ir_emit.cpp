@@ -10799,15 +10799,19 @@ void statement_inner(Emit* e, u32 node) {
             u32 end = e->labels++;
             begin_block(e, top);
             NodeKind test = p->nodes.data[kids[1]].kind;
-            if (test == NodeKind::DeclStmt) {
-                fail(e, "a condition that declares a variable");
-                return;
-            }
             if (test == NodeKind::None || test == NodeKind::Null) {
                 branch(e, body);
             } else {
-                Str bit = full_condition(e, kids[1]);
+                // "for (...; T x = init; ...)": x is made anew each time round, which is only a
+                // store for one with nothing to end.
+                bool declares = test == NodeKind::DeclStmt;
+                u32 alive = e->clean_count;
+                Str bit = declares ? declared_condition(e, kids[1]) : full_condition(e, kids[1]);
                 if (e->why != nullptr) return;
+                if (declares && e->clean_count != alive) {
+                    fail(e, "a loop condition that declares a variable with a destructor");
+                    return;
+                }
                 branch_if(e, bit, body, end);
             }
             begin_block(e, body);
@@ -11563,6 +11567,9 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
                 return;
             }
             value_node = in.first;
+            // "m(args...)" where the pack has nothing here: "m()", zero.
+            PackUse use = {};
+            if (value_node != 0 && p->nodes.data[value_node].kind == NodeKind::Pack && body_pack_use(&e->typer, value_node, &use) && use.count == 0) value_node = 0;
         }
         Val value = {};
         if (value_node == 0) {

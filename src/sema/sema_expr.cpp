@@ -3861,7 +3861,14 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
             bool simple = co.kind == TypeKind::Builtin || co.kind == TypeKind::Enum || co.kind == TypeKind::Pointer || co.kind == TypeKind::Array;
             if (co.kind == TypeKind::Builtin && co.builtin == Builtin::Void) simple = false;
             Expr converted = {};
-            if (simple && class_scalar_conversion(s, object, false, &converted) == 0) {
+            // (Nothing but a std::nullptr_t converts to one: a class whose one conversion is to
+            // anything else cannot become the other, "p ? *p : nullptr".)
+            int converts = simple ? class_scalar_conversion(s, object, false, &converted) : -1;
+            if (converts == 1 && co.kind == TypeKind::Builtin && co.builtin == Builtin::NullPtr) {
+                const Type to = canonical_type(s, converted.type);
+                if (!(to.kind == TypeKind::Builtin && to.builtin == Builtin::NullPtr)) converts = 0;
+            }
+            if (converts == 0) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 // (With the qualifiers the class operand has: "const T".)
                 if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);

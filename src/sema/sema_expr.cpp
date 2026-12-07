@@ -4009,11 +4009,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (t->in_template && index.type == 0) return unknown();
                 // (The function chosen is kept by the node, for whoever generates the call.)
                 Expr quick = member_operator(s, Entity{oc.a, oc.d}, qt_quals(canonical(s, object.type)), kNameOperatorSubscript, 1, node_key(t, node));
-                if (quick.type != 0 || index.type == 0) return quick;
+                // (Which function it is may not be told by that, though what it returns is: two
+                // that differ in what they take. Then it is chosen below, for the generator.)
+                bool chosen = s->callees.find(node_key(t, node)) != nullptr;
+                if ((quick.type != 0 && chosen) || index.type == 0) return quick;
                 Expr operands[2] = {object, index};
                 OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
                 if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
-                return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : unknown();
+                return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick.type != 0 ? quick : unknown();
             }
             // (operator[] is a member: of an array or a pointer, "[]" is built in whatever
             // the index is, an enum too. An index that is an object is what its class's one

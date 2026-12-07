@@ -2592,13 +2592,27 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     if (sc.kind == kFloat) {
         // A floating one from a literal, "= 1e-08", "= -0.5f": the double the literal is (rounded
         // to a float's precision for a float), as bits.
+        // (Or from a call of a function that returns one, "= TNumericLimits<double>::Max()".)
         bool negative = false;
-        for (u32 steps = 0; steps < 8; ++steps) {
+        for (u32 steps = 0; steps < 16; ++steps) {
             const Node& at = p->nodes.data[init];
             bool minus = at.kind == NodeKind::Unary && static_cast<Tok>(at.op) == Tok::Minus;
-            if ((at.kind != NodeKind::Paren && !minus) || at.first == 0) break;
-            negative = negative != minus;
-            init = at.first;
+            if ((at.kind == NodeKind::Paren || minus) && at.first != 0) {
+                negative = negative != minus;
+                init = at.first;
+                continue;
+            }
+            if (at.kind != NodeKind::Call || at.first == 0 || p->nodes.data[at.first].next != 0) break;
+            const Node& callee = p->nodes.data[at.first];
+            u32 fn = callee.kind == NodeKind::Name ? callee.ref : 0;
+            if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) break;
+            u32 body = p->decls.data[definition_of(s, fn, 0)].init;
+            if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) break;
+            // Its body, "{ return x; }".
+            u32 statement = p->nodes.data[body].first;
+            if (statement != 0 && p->nodes.data[statement].kind == NodeKind::Compound) statement = p->nodes.data[statement].first;
+            if (statement == 0 || p->nodes.data[statement].next != 0 || p->nodes.data[statement].kind != NodeKind::Return || p->nodes.data[statement].first == 0) break;
+            init = p->nodes.data[statement].first;
         }
         const Node& literal = p->nodes.data[init];
         const PpToken& number = tok_at(s, literal.tok);
@@ -6859,7 +6873,20 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             }
             array_into(e, item, address, c.a);
         } else if (p->nodes.data[item].kind == NodeKind::InitList) {
-            fail(e, "a list of initializers for a number");
+            // "{}" is a number's zero, "{x}" is x.
+            const Node& list = p->nodes.data[item];
+            QualType element = c.a & ~kQualMask;
+            if (list.first == 0) {
+                Val zero = {};
+                zero.type = element;
+                zero.scalar = scalar_of(s, element);
+                zero.text = zero_text(s, element, zero.scalar);
+                store(e, zero, address);
+            } else if (list.first == list.last && p->nodes.data[list.first].kind != NodeKind::InitList) {
+                store(e, convert(e, rvalue(e, list.first), element, false), address);
+            } else {
+                fail(e, "a list of initializers for a number");
+            }
         } else {
             Val value = convert(e, rvalue(e, item), c.a & ~kQualMask, false);
             store(e, value, address);
@@ -11169,6 +11196,42 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
 // byte `base` of the object being made (itself, or an unnamed struct or union inside it, whose
 // members are named as the class's own): each member in order, from the initializer written
 // for it in `body`, or its own default one. *used counts the initializers followed.
+// The constructor's initializer in `body` written for member `field` (of an unnamed struct or
+// union too, which the parser does not find, by its name), or 0.
+static u32 member_initializer(Sema* s, u32 body, u32 field) {
+    const Parser* p = s->p;
+    const Decl& fd = p->decls.data[field];
+    for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& written = p->nodes.data[child];
+        if (written.kind != NodeKind::MemInit) continue;
+        const PpToken& name = tok_at(s, written.tok);
+        // (The parser may have found something else of that name: a parameter named as the
+        // member is, "Data(Data)", or something outside the class.)
+        bool unfound = written.ref == 0 || p->decls.data[written.ref].kind != DeclKind::Field;
+        bool by_name = unfound && name.kind == Tok::Identifier && name.ident == fd.name && written.extra == written.tok + 1;
+        if (written.ref == field || by_name) return child;
+    }
+    return 0;
+}
+
+// Whether the constructor's initializers in `body` give a member of `layout`'s class, or of an
+// unnamed struct or union in it, a value.
+static bool members_given(Sema* s, u32 body, const RecordLayout* layout, u32 depth) {
+    const Parser* p = s->p;
+    for (u32 i = 0; i < layout->field_count && depth < 8; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        const Decl& fd = p->decls.data[field];
+        if (fd.kind == DeclKind::Class) {
+            Why why = Why::None;
+            const RecordLayout* inner = layout_of(s, field, layout->inst, &why);
+            if (inner != nullptr && members_given(s, body, inner, depth + 1)) return true;
+            continue;
+        }
+        if (fd.kind == DeclKind::Field && member_initializer(s, body, field) != 0) return true;
+    }
+    return false;
+}
+
 void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* used, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -11178,6 +11241,9 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
     }
     Str self = this_pointer(e);
     bool in_union = (layout->flags & kLayoutUnion) != 0;
+    // (A union one of whose members the constructor gives a value to, "X(0)" where X is in an
+    // unnamed struct in it, makes that one alone: another's own initializer is not used.)
+    bool union_given = in_union && members_given(s, body, layout, depth);
     // What an initializer gives: "m{a, b}" its list, "m(a, b)" itself, whose children are the
     // arguments.
     auto list_of = [&](u32 mi) -> u32 {
@@ -11222,6 +11288,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         }
         TypeKind kind = canonical_type(s, field_type).kind;
         u32 init = mi != 0 ? list_of(mi) : fd.init;
+        if (union_given && mi == 0) init = 0;
         // (Of the members of a union, only the one that is given a value is made.)
         if (in_union && init == 0) continue;
         if (mi != 0) ++*used;

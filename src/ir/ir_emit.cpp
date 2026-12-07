@@ -11543,6 +11543,11 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             }
             value_node = in.first;
         }
+        // ("m(std::forward<A>(a)...)" with a pack of no elements: as "m()", zero.)
+        if (value_node != 0 && p->nodes.data[value_node].kind == NodeKind::Pack) {
+            PackUse use = {};
+            if (body_pack_use(&e->typer, value_node, &use) && use.count == 0) value_node = 0;
+        }
         Val value = {};
         if (value_node == 0) {
             value.scalar = sc;

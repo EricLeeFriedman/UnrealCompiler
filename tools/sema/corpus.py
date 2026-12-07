@@ -142,6 +142,7 @@ def run_one(sema_dump: str, work: str, name: str, timeout: int):
     if os.path.exists(ll):
         text = open(ll, encoding="utf-8", errors="replace").read()
         reasons = [why for _name, why in NOT_GENERATED.findall(text)]
+        result["not_generated_names"] = [name for name, _why in NOT_GENERATED.findall(text)]
         os.remove(ll)  # (hundreds of them: only what is said of them is kept)
     result["not_generated"] = reasons
     if r.returncode not in (0, 1) or not m:

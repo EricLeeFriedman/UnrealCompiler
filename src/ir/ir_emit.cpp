@@ -1531,6 +1531,35 @@ bool defaulted_outside(Sema* s, u32 fn) {
     return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function && canonical_type(s, type).c == 0;
 }
 
+// Whether the condition at `node` is "std::is_constant_evaluated()" or
+// "__builtin_is_constant_evaluated()", in parentheses or after "!" (*negated) or not.
+static bool constant_evaluated_test(Sema* s, u32 node, bool* negated) {
+    const Parser* p = s->p;
+    *negated = false;
+    for (u32 steps = 0; steps < 8 && node != 0; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Paren) {
+            node = n.first;
+            continue;
+        }
+        if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Exclaim) {
+            *negated = !*negated;
+            node = n.first;
+            continue;
+        }
+        break;
+    }
+    if (node == 0) return false;
+    const Node& call = p->nodes.data[node];
+    if (call.kind != NodeKind::Call || call.first == 0 || p->nodes.data[call.first].next != 0) return false;
+    const Node& callee = p->nodes.data[call.first];
+    if (callee.kind != NodeKind::Name) return false;
+    const PpToken& name = tok_at(s, callee.tok);
+    if (name.kind != Tok::Identifier) return false;
+    Str text = ident_text(s, name.ident);
+    return str_eq(text, str_lit("is_constant_evaluated")) || str_eq(text, str_lit("__builtin_is_constant_evaluated"));
+}
+
 // Whether `fn` has a body to generate: one written, or one "= default" outside its class gives it.
 bool has_body(Sema* s, u32 fn) {
     const Decl& d = s->p->decls.data[fn];
@@ -2544,11 +2573,38 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     QualType type = decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     Scalar sc = scalar_of(s, type);
-    if (sc.kind != kInt && sc.kind != kPointer && sc.kind != kBool) return false;
-    if (p->nodes.data[d.init].kind == NodeKind::Nullptr) return true;
+    if (sc.kind != kInt && sc.kind != kPointer && sc.kind != kBool && sc.kind != kFloat) return false;
+    u32 init = d.init;
+    // ("{}" is zero; "{x}" is x.)
+    const Node& in = p->nodes.data[init];
+    if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+        if (in.first == 0) return in.kind == NodeKind::InitList;
+        if (p->nodes.data[in.first].next != 0) return false;
+        init = in.first;
+    }
+    if (p->nodes.data[init].kind == NodeKind::Nullptr) return true;
+    if (sc.kind == kFloat) {
+        // A floating one from a literal, "= 1e-08", "= -0.5f": the double the literal is (rounded
+        // to a float's precision for a float), as bits.
+        bool negative = false;
+        for (u32 steps = 0; steps < 8; ++steps) {
+            const Node& at = p->nodes.data[init];
+            bool minus = at.kind == NodeKind::Unary && static_cast<Tok>(at.op) == Tok::Minus;
+            if ((at.kind != NodeKind::Paren && !minus) || at.first == 0) break;
+            negative = negative != minus;
+            init = at.first;
+        }
+        const Node& literal = p->nodes.data[init];
+        const PpToken& number = tok_at(s, literal.tok);
+        if (literal.kind != NodeKind::Number || number.kind != Tok::Number || (number.flags & kTokHasUdSuffix)) return false;
+        Str text = {};
+        if (!float_text(s, &s->scratch, literal.tok, sc.bits, negative, &text)) return false;
+        *bits = std::strtoull(text.data + 2, nullptr, 16);
+        return true;
+    }
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, d.init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && value.bits != 0)) return false;
+    if (!eval_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && value.bits != 0)) return false;
     *bits = sc.kind == kBool ? (value.bits != 0 ? 1 : 0) : sc.bits == 64 || sc.kind == kPointer ? value.bits : value.bits & ((1ull << sc.bits) - 1);
     return true;
 }
@@ -5476,6 +5532,139 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             return v;
         }
     }
+    if (name.len > 10 && std::memcmp(name.data, "__builtin_", 10) == 0) {
+        Str rest = Str{name.data + 10, name.len - 10};
+        // ceil, floor, trunc, round and copysign: LLVM's own, on a float or a double (a long
+        // double is a double here).
+        static const char* const rounding[] = {"ceil", "floor", "trunc", "round", "copysign"};
+        for (u32 i = 0; i < 5; ++i) {
+            Str op = str_from_cstr(rounding[i]);
+            bool f32 = rest.len == op.len + 1 && rest.data[op.len] == 'f';
+            bool long_double = rest.len == op.len + 1 && rest.data[op.len] == 'l';
+            if ((rest.len != op.len && !f32 && !long_double) || std::memcmp(rest.data, op.data, op.len) != 0) continue;
+            u32 operands = i == 4 ? 2 : 1;
+            if (argc != operands || v.scalar.kind != kFloat) break;
+            Scalar wide = {kFloat, static_cast<u8>(f32 ? 32 : 64), true};
+            const char* ty = f32 ? "float" : "double";
+            Str texts[2] = {};
+            for (u32 k = 0; k < operands; ++k) {
+                Val x = rvalue(e, args[k]);
+                if (e->why != nullptr) return Val{};
+                texts[k] = to_scalar(e, x, wide, false);
+                if (e->why != nullptr) return Val{};
+            }
+            char* declaration = static_cast<char*>(arena_push(e->scratch, 96, 1));
+            std::snprintf(declaration, 96, "%s @llvm.%s.%s(%s%s%s)", ty, rounding[i], f32 ? "f32" : "f64", ty, operands == 2 ? ", " : "", operands == 2 ? ty : "");
+            use_intrinsic(e, declaration);
+            ensure_block(e);
+            v.text = temp_name(e);
+            if (operands == 2) {
+                putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, %s %.*s)\n", S(v.text), ty, rounding[i], f32 ? "f32" : "f64", ty, S(texts[0]), ty, S(texts[1]));
+            } else {
+                putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(v.text), ty, rounding[i], f32 ? "f32" : "f64", ty, S(texts[0]));
+            }
+            return v;
+        }
+        // isnan, isinf, isfinite, isnormal and signbit of a float or a double: an int, 1 or 0.
+        bool isnan = str_eq(rest, str_lit("isnan"));
+        bool isinf = str_eq(rest, str_lit("isinf"));
+        bool isfinite = str_eq(rest, str_lit("isfinite"));
+        bool isnormal = str_eq(rest, str_lit("isnormal"));
+        bool signbit = str_eq(rest, str_lit("signbit"));
+        if ((isnan || isinf || isfinite || isnormal || signbit) && argc == 1) {
+            Val x = rvalue(e, args[0]);
+            if (e->why != nullptr) return Val{};
+            if (x.scalar.kind != kFloat) return fail(e, "a classification of a number that is not floating");
+            bool f32 = x.scalar.bits == 32;
+            const char* ty = f32 ? "float" : "double";
+            Str value = to_scalar(e, x, x.scalar, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str truth = temp_name(e);
+            if (signbit) {
+                Str as_int = temp_name(e);
+                putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(as_int), ty, S(value), f32 ? "i32" : "i64");
+                putf(e->out, "  %.*s = icmp slt %s %.*s, 0\n", S(truth), f32 ? "i32" : "i64", S(as_int));
+            } else if (isnan) {
+                putf(e->out, "  %.*s = fcmp uno %s %.*s, %.*s\n", S(truth), ty, S(value), S(value));
+            } else {
+                char* declaration = static_cast<char*>(arena_push(e->scratch, 64, 1));
+                std::snprintf(declaration, 64, "%s @llvm.fabs.%s(%s)", ty, f32 ? "f32" : "f64", ty);
+                use_intrinsic(e, declaration);
+                Str magnitude = temp_name(e);
+                putf(e->out, "  %.*s = call %s @llvm.fabs.%s(%s %.*s)\n", S(magnitude), ty, f32 ? "f32" : "f64", ty, S(value));
+                // (Infinity, and the smallest normal number, as doubles' bits as LLVM writes a float's too.)
+                const char* inf = "0x7FF0000000000000";
+                if (isinf) {
+                    putf(e->out, "  %.*s = fcmp oeq %s %.*s, %s\n", S(truth), ty, S(magnitude), inf);
+                } else if (isfinite) {
+                    putf(e->out, "  %.*s = fcmp olt %s %.*s, %s\n", S(truth), ty, S(magnitude), inf);
+                } else {
+                    Str small = temp_name(e);
+                    Str large = temp_name(e);
+                    putf(e->out, "  %.*s = fcmp oge %s %.*s, %s\n", S(small), ty, S(magnitude), f32 ? "0x3810000000000000" : "0x0010000000000000");
+                    putf(e->out, "  %.*s = fcmp olt %s %.*s, %s\n", S(large), ty, S(magnitude), inf);
+                    putf(e->out, "  %.*s = and i1 %.*s, %.*s\n", S(truth), S(small), S(large));
+                }
+            }
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = zext i1 %.*s to i32\n", S(v.text), S(truth));
+            return v;
+        }
+        // memcpy and memmove: LLVM's own, giving the destination.
+        bool memcpy = str_eq(rest, str_lit("memcpy"));
+        if ((memcpy || str_eq(rest, str_lit("memmove"))) && argc == 3) {
+            Val to = rvalue(e, args[0]);
+            Val from = rvalue(e, args[1]);
+            Val count = rvalue(e, args[2]);
+            if (e->why != nullptr) return Val{};
+            Str bytes = to_scalar(e, count, Scalar{kInt, 64, false}, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            if (memcpy) {
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr %.*s, ptr %.*s, i64 %.*s, i1 false)\n", S(to.text), S(from.text), S(bytes));
+            } else {
+                use_intrinsic(e, "void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)");
+                putf(e->out, "  call void @llvm.memmove.p0.p0.i64(ptr %.*s, ptr %.*s, i64 %.*s, i1 false)\n", S(to.text), S(from.text), S(bytes));
+            }
+            v.text = to.text;
+            return v;
+        }
+        // strlen, wcslen, memcmp and wmemcmp: the C library's.
+        struct Library {
+            const char* name;
+            const char* declaration;
+            u32 argc;
+            const char* result;
+        };
+        static const Library library[] = {
+            {"strlen", "i64 @strlen(ptr)", 1, "i64"},
+            {"wcslen", "i64 @wcslen(ptr)", 1, "i64"},
+            {"memcmp", "i32 @memcmp(ptr, ptr, i64)", 3, "i32"},
+            {"wmemcmp", "i32 @wmemcmp(ptr, ptr, i64)", 3, "i32"},
+        };
+        for (const Library& l : library) {
+            if (!str_eq(rest, str_from_cstr(l.name))) continue;
+            if (argc != l.argc) break;
+            Str texts[3] = {};
+            for (u32 k = 0; k < argc; ++k) {
+                Val a = rvalue(e, args[k]);
+                if (e->why != nullptr) return Val{};
+                texts[k] = k < 2 ? a.text : to_scalar(e, a, Scalar{kInt, 64, false}, false);
+                if (e->why != nullptr) return Val{};
+            }
+            use_intrinsic(e, l.declaration);
+            ensure_block(e);
+            v.text = temp_name(e);
+            if (argc == 1) {
+                putf(e->out, "  %.*s = call %s @%s(ptr %.*s)\n", S(v.text), l.result, l.name, S(texts[0]));
+            } else {
+                putf(e->out, "  %.*s = call %s @%s(ptr %.*s, ptr %.*s, i64 %.*s)\n", S(v.text), l.result, l.name, S(texts[0]), S(texts[1]), S(texts[2]));
+            }
+            return v;
+        }
+    }
     if (str_eq(name, str_lit("__builtin_launder")) && argc == 1) {
         Val pointer = rvalue(e, args[0]);
         if (e->why != nullptr) return Val{};
@@ -5725,7 +5914,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  call void @llvm.va_end.p0(ptr %.*s)\n", S(list.text));
         return v;
     }
-    if ((str_eq(name, str_lit("__builtin_unreachable")) || str_eq(name, str_lit("__builtin_trap")) || str_eq(name, str_lit("__debugbreak"))) && argc == 0) {
+    // (__builtin_verbose_trap's two strings say why, for a debugger: the trap is what is generated.)
+    bool verbose_trap = str_eq(name, str_lit("__builtin_verbose_trap")) && argc == 2;
+    if (verbose_trap) name = str_lit("__builtin_trap");
+    if ((str_eq(name, str_lit("__builtin_unreachable")) || str_eq(name, str_lit("__builtin_trap")) || str_eq(name, str_lit("__debugbreak"))) && (argc == 0 || verbose_trap)) {
         ensure_block(e);
         if (str_eq(name, str_lit("__builtin_unreachable"))) {
             put(e->out, str_lit("  unreachable\n"));
@@ -10264,9 +10456,23 @@ void statement_inner(Emit* e, u32 node) {
                 fail(e, "an if statement of this form");
                 return;
             }
+            bool has_else = (n.reserved & 2) != 0 && count == at + 3;
+            {
+                // "if (std::is_constant_evaluated())": false in generated code, so only the other
+                // branch is (what the first would call need not be typed: the standard library
+                // makes objects there with std::construct_at).
+                bool negated = false;
+                if (constant_evaluated_test(s, kids[at], &negated)) {
+                    if (negated) {
+                        statement(e, kids[at + 1]);
+                    } else if (has_else) {
+                        statement(e, kids[at + 2]);
+                    }
+                    return;
+                }
+            }
             Str bit = p->nodes.data[kids[at]].kind == NodeKind::DeclStmt ? declared_condition(e, kids[at]) : full_condition(e, kids[at]);
             if (e->why != nullptr) return;
-            bool has_else = (n.reserved & 2) != 0 && count == at + 3;
             u32 yes = e->labels++;
             u32 no = has_else ? e->labels++ : 0;
             u32 end = e->labels++;
@@ -14158,7 +14364,16 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                     putf(m->out, "; not generated: %.*s: a function that is called and was never asked for%c%c", S(used.name), 10, 10);
                 }
             }
-            declare_function(m, used);
+            // (One the module also calls as the compiler's own, "__builtin_strlen", is declared
+            // once, as that.)
+            bool declared_already = false;
+            for (u32 k = 0; k < m->intrinsics.count && !declared_already; ++k) {
+                Str d = m->intrinsics.data[k];
+                for (u64 at = 0; at + used.name.len + 2 <= d.len && !declared_already; ++at) {
+                    declared_already = d.data[at] == '@' && std::memcmp(d.data + at + 1, used.name.data, used.name.len) == 0 && d.data[at + 1 + used.name.len] == '(';
+                }
+            }
+            if (!declared_already) declare_function(m, used);
             continue;
         }
         bool var_template = used.inst != 0 && s->insts.data[used.inst].tmpl != 0 && s->p->decls.data[s->insts.data[used.inst].tmpl].kind == DeclKind::VarTemplate;
@@ -14169,8 +14384,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             // value: defined here, and one kept by the program.
             QualType var_type = decl_type(s, used.decl, used.inst);
             Scalar sc = scalar_of(s, var_type);
-            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s %s %llu, comdat, align %u\n\n", S(used.name), S(used.name),
-                 (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc), static_cast<unsigned long long>(member_bits), scalar_align(sc));
+            // (A floating one's bits are a double's, written in hexadecimal as LLVM takes them.)
+            putf(out, sc.kind == kFloat ? "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s %s 0x%016llX, comdat, align %u\n\n"
+                                        : "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s %s %llu, comdat, align %u\n\n",
+                 S(used.name), S(used.name), (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
+                 static_cast<unsigned long long>(member_bits), scalar_align(sc));
             continue;
         }
         if (var_template || inline_member) {

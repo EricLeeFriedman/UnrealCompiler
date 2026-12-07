@@ -1789,14 +1789,17 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (n.first == 0 || e->calls >= 32) return fail(e, Why::Call);
-    const Node callee = p->nodes.data[n.first];
+    // ("(std::max)(a, b)": the name in parentheses, as macros keep max from being one.)
+    u32 first_arg = p->nodes.data[n.first].next;
+    Node callee = p->nodes.data[n.first];
+    for (u32 steps = 0; steps < 4 && callee.kind == NodeKind::Paren && callee.first != 0; ++steps) callee = p->nodes.data[callee.first];
     if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) return fail(e, Why::Call);
     u32 found = 0;
     u32 inst = 0;
     if (QualType closure = callee_closure(e, callee); closure != 0) {
         Value args[16] = {};
         u32 argc = 0;
-        for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
+        for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
             if (argc >= 16 || p->nodes.data[arg].kind == NodeKind::Pack) return fail(e, Why::Call);
             if (!eval(e, arg, &args[argc], depth + 1)) return false;
             ++argc;
@@ -1829,7 +1832,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // The arguments' values.
     Value args[16];  // plain-data-ok: filled below up to `argc`
     u32 argc = 0;
-    for (u32 arg = callee.next; arg != 0; arg = p->nodes.data[arg].next) {
+    for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc >= 16 || p->nodes.data[arg].kind == NodeKind::Pack) return fail(e, Why::Call);
         if (const Node an = p->nodes.data[arg]; an.kind == NodeKind::Unary && static_cast<Tok>(an.op) == Tok::Amp) {
             QualType held = expression_type(e, arg, depth + 1);
@@ -1995,10 +1998,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     temp_end(temp);
     if (flow != Flow::Return) return fail(e, inner.why == Why::None || inner.why == Why::Constant ? Why::Call : inner.why);
     if (!kept) return fail(e, Why::Call);
-    // As the return type holds it.
+    // As the return type holds it. (A reference returned, "const T& Max(const T&, const T&)",
+    // is read: its value is what a constant needs of it.)
     if (result.object == 0 && !is_unresolved(s, ft.a)) {
+        const Type rc = canonical_type(s, ft.a);
+        QualType held = rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef ? rc.a : ft.a;
         bool ok = false;
-        Value converted = convert_to(s, result, ft.a, &ok);
+        Value converted = convert_to(s, result, held, &ok);
         if (!ok) return fail(e, Why::Call);
         result = converted;
     }

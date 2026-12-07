@@ -63,6 +63,30 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(a["CommandArguments"], '-c "a b.ll"')
         self.assertEqual((a["Id"], a["PrerequisiteActions"], a["ProducedItems"]), (3, [2], [r"D:\o.obj"]))
 
+    def test_without_debug(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            shared = root / "Mod.Shared.rsp"
+            shared.write_text("/Ox\n/Z7\n-fstandalone-debug\n/Zp8\n", encoding="utf-8")
+            own = root / "a.cpp.obj.rsp"
+            own.write_text(f'"a.cpp"\n@"{fvc.windows_path(shared)}"\n'
+                           f'/FI"{fvc.windows_path(root / "PCH.Mod.h")}"\n'
+                           '-Xclang -gcodeview-ghash\n', encoding="utf-8")
+            done = {}
+            args = fvc.without_debug(f'@"{fvc.windows_path(own)}" ', root / "out", done)
+            self.assertEqual(len(done), 2)
+            new_own = Path(args.split('"')[1])
+            text = new_own.read_text(encoding="utf-8")
+            self.assertNotIn("gcodeview", text)
+            new_shared = Path(text.split("@")[1].split('"')[1])
+            self.assertEqual(new_shared.read_text(encoding="utf-8").split(), ["/Ox", "/Zp8"])
+            action = {"args": f'@"{fvc.windows_path(own)}"'}
+            pch = {"outputs": [str(root / "PCH.Mod.h.obj"), str(root / "PCH.Mod.h.pch")]}
+            other = {"outputs": [str(root / "PCH.Other.h.obj")]}
+            self.assertTrue(fvc.uses_pch(action, pch))
+            self.assertFalse(fvc.uses_pch(action, other))
+
 
 if __name__ == "__main__":
     unittest.main()

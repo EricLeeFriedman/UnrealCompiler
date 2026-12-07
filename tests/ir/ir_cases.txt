@@ -5568,6 +5568,25 @@ template <class T> int count_of(std::initializer_list<typename Identity<T>::Type
 int written_list() { return count_of<unsigned char>({1, 2, 3}) + count_of<int>({5}); }
 int run() { return through_using() + pick_void() * 1000 + written_list() * 7; }
 
+==== variadic_function_definitions_with_va_start
+typedef char* va_list;
+extern "C" void __cdecl __va_start(va_list*, ...);
+int read_slots(va_list ap, int n) { int s = 0; for (int i = 0; i < n; ++i) { s = s * 10 + *(int*)ap; ap += 8; } return s; }
+int sum_va(int n, ...) { va_list ap; __va_start(&ap, n); int r = read_slots(ap, n); __builtin_va_end(ap); return r; }
+int sum_builtin(int n, ...) { va_list ap; __builtin_va_start(ap, n); int r = read_slots(ap, n); __builtin_va_end(ap); return r; }
+int run() { return sum_va(3, 1, 2, 3) + sum_builtin(2, 4, 5) * 1000; }
+
+==== static_members_through_objects_in_constants_and_folds_from_the_right
+struct CatBase { const int V; int n; };
+template <int I> struct Cat : CatBase { static constexpr int V = I; enum { E = I * 2 }; Cat() : CatBase{1, 0} {} };
+static Cat<3> GCat;
+int through_object() { int r = 0; if constexpr (2 <= GCat.V) r += 1; else r += 2; if constexpr (GCat.E == 6) r += 10; return r; }
+template <class T> inline constexpr int Weight = 1;
+template <> inline constexpr int Weight<char> = 0;
+template <class... T> constexpr int count_weights() { return (Weight<T> + ...); }
+template <class... T> int product(T... v) { return (v * ...); }
+int run() { return through_object() + count_weights<int, char, long>() * 100 + product(2, 3, 4) * 1000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

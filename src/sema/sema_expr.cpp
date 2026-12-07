@@ -2337,6 +2337,8 @@ Expr builtin_call(Sema* s, u32 tok) {
     };
     static const Known known[] = {
         {"__debugbreak", Builtin::Void},          {"__builtin_trap", Builtin::Void},
+        {"__va_start", Builtin::Void},            {"__builtin_va_start", Builtin::Void},
+        {"__builtin_va_end", Builtin::Void},
         {"__builtin_unreachable", Builtin::Void}, {"__builtin_expect", Builtin::Long},
         {"__builtin_assume", Builtin::Void},      {"_mm_prefetch", Builtin::Void},
         {"__builtin_rotateleft32", Builtin::UInt}, {"__builtin_rotateright32", Builtin::UInt},

@@ -3997,7 +3997,12 @@ Val fold_expr(Emit* e, u32 node) {
         if (f.first != 0 && !f.left && e->why == nullptr) made = expr(e, f.first);
         return e->why != nullptr ? Val{} : made;
     }
-    if (!f.left || op == Tok::AmpAmp || op == Tok::PipePipe) return fail(e, "a fold of this form");
+    // ("(Counts + ...)": from the right, which for whole numbers all of one type and an
+    // operator that groups either way is the same as from the left.)
+    bool right = !f.left;
+    if (right && op != Tok::Plus && op != Tok::Star && op != Tok::Amp && op != Tok::Pipe && op != Tok::Caret) return fail(e, "a fold of this form");
+    if (op == Tok::AmpAmp || op == Tok::PipePipe) return fail(e, "a fold of this form");
+    QualType right_type = 0;
     if (f.first == 0 && f.use.count == 0) return fail(e, "a fold over no elements");
     Expr so_far = {};
     if (f.first != 0) {
@@ -4010,6 +4015,13 @@ Val fold_expr(Emit* e, u32 node) {
         Val one = expr(e, f.pattern);
         body_pack_end(&e->typer, f.use, before);
         if (e->why != nullptr) return Val{};
+        if (right) {
+            const Type rt = typed.type != 0 ? canonical_type(s, typed.type) : Type{};
+            QualType plain = typed.type != 0 ? canonical(s, typed.type) & ~kQualMask : 0;
+            if (rt.kind != TypeKind::Builtin || !builtin_is_integer(rt.builtin) || (right_type != 0 && plain != right_type)) return fail(e, "a fold from the right of this kind");
+            if (f.first != 0 && i == 0 && (canonical(s, so_far.type) & ~kQualMask) != plain) return fail(e, "a fold from the right of this kind");
+            right_type = plain;
+        }
         if (f.first == 0 && i == 0) {
             so_far = typed;
             made = one;
@@ -5332,6 +5344,29 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  call void @llvm.prefetch.p0(ptr %.*s, i32 %u, i32 %u, i32 1)\n", S(where.text), static_cast<u32>((hint.bits >> 2) & 1), static_cast<u32>(hint.bits & 3));
         return v;
     }
+    if ((str_eq(name, str_lit("__va_start")) || str_eq(name, str_lit("__builtin_va_start"))) && argc >= 1) {
+        // "va_start(ap, last)": ap (given by its address to __va_start, by itself to the
+        // other) points past the parameters written, at those the call gave beyond them.
+        bool by_address = str_eq(name, str_lit("__va_start"));
+        Val list = by_address ? rvalue(e, args[0]) : with_address(e, expr(e, args[0]));
+        if (e->why != nullptr) return Val{};
+        if (!(e->s->p->decls.data[e->fn].kind == DeclKind::Function)) return fail(e, "va_start outside a function");
+        if ((by_address && list.scalar.kind != kPointer) || (!by_address && !list.is_lvalue)) return fail(e, "va_start of something that is not a list");
+        use_intrinsic(e, "void @llvm.va_start.p0(ptr)");
+        ensure_block(e);
+        putf(e->out, "  call void @llvm.va_start.p0(ptr %.*s)\n", S(list.text));
+        return v;
+    }
+    if (str_eq(name, str_lit("__builtin_va_end")) && argc == 1) {
+        // "va_end(ap)": the list is done with.
+        Val list = with_address(e, expr(e, args[0]));
+        if (e->why != nullptr) return Val{};
+        if (!list.is_lvalue) return fail(e, "va_end of something that is not a list");
+        use_intrinsic(e, "void @llvm.va_end.p0(ptr)");
+        ensure_block(e);
+        putf(e->out, "  call void @llvm.va_end.p0(ptr %.*s)\n", S(list.text));
+        return v;
+    }
     if ((str_eq(name, str_lit("__builtin_unreachable")) || str_eq(name, str_lit("__builtin_trap")) || str_eq(name, str_lit("__debugbreak"))) && argc == 0) {
         ensure_block(e);
         if (str_eq(name, str_lit("__builtin_unreachable"))) {
@@ -5991,7 +6026,8 @@ Val call_expr(Emit* e, u32 node) {
         const Decl& cd = p->decls.data[callee];
         if (cd.kind == DeclKind::Function && cd.name != 0 && cd.name < kNameSpecial && home_scope(p, callee).kind != ScopeKind::Class) {
             Str text = ident_text(s, cd.name);
-            if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0)) {
+            if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0) ||
+                str_eq(text, str_lit("__va_start"))) {
                 bool handled = false;
                 Val made = builtin_expr(e, node, text, body_expr(&e->typer, node).type, &handled);
                 if (handled) return made;

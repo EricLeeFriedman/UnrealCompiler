@@ -6115,3 +6115,115 @@ template <class Sig, class Policy> struct TReg : Policy::FDelegateExtras {
 };
 struct User { int k; };
 int run() { TReg<int(), FPolicy> r = {}; User u = {}; return r.bind(&u, 7); }
+
+==== mangled_names_of_functions_whose_result_is_deduced
+template <class T> auto f3(T x) { return x; }
+template <class T> decltype(auto) f4(T& x) { return (x); }
+template <class T> const auto& f5(T& x) { return x; }
+
+template <class T> auto& f7(T& x) { return x; }
+template <class T> struct C { auto m() { return 1; } template <class U> auto n(U u) { return u; } };
+int run(){int a=0; C<int> c; return f3(2)+f4(a)+f5(a)+f7(a)+c.m()+c.n(1);}
+
+==== deduced_results_of_plain_and_member_functions
+struct S { int v; auto get() const; auto in() const { return v; } };
+auto S::get() const { return v; }
+inline auto f2(const int& x) { return x; }
+auto g(int x) -> int { return x; }
+const auto& h(int& x) { return x; }
+int run() { S s{1}; int a = 2; return s.get() + s.in() * 10 + f2(3) * 100 + g(4) * 1000 + h(a) * 10000; }
+
+==== linkage_of_exported_selectany_forceinline_and_friend_functions
+struct __declspec(dllexport) Exp { int v; int get() const { return v; } int out() const; static int count; Exp& operator=(const Exp&) = delete; };
+int Exp::out() const { return v + 1; }
+int Exp::count = 3;
+__declspec(dllexport) int exported(int x) { return x * 2; }
+__declspec(dllexport) inline int exported_inline(int x) { return x * 3; }
+__declspec(selectany) int chosen = 5;
+__forceinline int forced(int x) { return x + 4; }
+struct Fr { int v; friend int peek(const Fr& f) { return f.v; } friend bool operator==(const Fr& a, const Fr& b) { return a.v == b.v; } };
+auto deduced(int x) { return x + 1; }
+int run() { Exp e{1}; Fr a{2}, b{2}; return e.get() + e.out() + Exp::count + exported(1) + exported_inline(1) + chosen + forced(1) + peek(a) + (a == b) + deduced(1); }
+
+==== access_in_the_names_of_members_defined_outside_their_class
+struct Base { virtual ~Base() {} protected: virtual int info() const; private: int hidden() const; public: int call() const { return info() + hidden(); } };
+int Base::info() const { return 3; }
+int Base::hidden() const { return 4; }
+struct Outer { struct In { int f() const; }; };
+int Outer::In::f() const { return 5; }
+int run() { Base b; Outer::In i; return b.call() + i.f(); }
+
+==== pragmas_that_tell_the_linker
+#pragma comment(lib, "kernel32")
+#pragma comment(lib, "user32.lib")
+#pragma comment(linker, "/alternatename:" "_x=_y")
+#pragma detect_mismatch("_MSC_VER", "1900")
+__pragma(comment(lib, "kernel32"))
+int run() { return 1; }
+
+==== c_linkage_inline_redeclarations_and_guards_of_shared_static_locals
+extern "C" __declspec(dllexport) void* hInst;
+void* hInst = nullptr;
+extern "C" { int defined_in_block = 4; }
+extern "C" int also = 5;
+struct R { inline int later(int x) const; int later() const { return 1; } };
+int R::later(int x) const { return x + 2; }
+int later_value() { return 7; }
+inline int counter() { static int made = later_value(); return made; }
+int run() { R r; return r.later(3) + r.later() + defined_in_block + also + counter() + (hInst == nullptr); }
+
+==== a_friend_named_with_its_class_is_that_class_member
+struct N;
+struct M { int v; M(const N& n); };
+struct N { int a; int b; friend M::M(const N& n); N(int x) : a(x), b(x + 1) {} };
+inline M::M(const N& n) : v(n.a + n.b) {}
+struct H { N n; N get() const { return n; } };
+int run() { H h{N(3)}; N c = h.get(); M m(c); return m.v + c.b; }
+
+==== microsoft_intrinsics_that_are_instructions
+extern "C" {
+unsigned char _BitScanForward(unsigned long* Index, unsigned long Mask);
+unsigned char _BitScanReverse(unsigned long* Index, unsigned long Mask);
+unsigned char _BitScanForward64(unsigned long* Index, unsigned long long Mask);
+unsigned char _BitScanReverse64(unsigned long* Index, unsigned long long Mask);
+void _ReadWriteBarrier(void);
+void* _alloca(unsigned long long);
+void _mm_sfence(void);
+unsigned long long _umul128(unsigned long long, unsigned long long, unsigned long long*);
+unsigned long long __umulh(unsigned long long, unsigned long long);
+long long _mul128(long long, long long, long long*);
+}
+int scan(unsigned long long m) {
+    unsigned long a = 99, b = 99, c = 99, d = 99;
+    int found = _BitScanForward(&a, (unsigned long)m) + _BitScanReverse(&b, (unsigned long)m) + _BitScanForward64(&c, m) + _BitScanReverse64(&d, m);
+    return found * 1000 + (int)(a + b * 3 + c * 7 + d * 11);
+}
+int run() {
+    _ReadWriteBarrier();
+    _mm_sfence();
+    char* buf = (char*)_alloca(16);
+    for (int i = 0; i < 16; ++i) buf[i] = (char)i;
+    unsigned long long hi = 0;
+    unsigned long long lo = _umul128(0xFFFFFFFFFFFFFFFFull, 3, &hi);
+    long long shi = 0;
+    long long slo = _mul128(-5, 0x7000000000000000ll, &shi);
+    return scan(0) + scan(0x50) + scan(0x8000000000000100ull) + buf[15] + (int)hi + (int)(lo & 7) + (int)__umulh(1ull << 63, 4) + (int)shi + (int)(slo >> 60);
+}
+
+==== static_members_inline_in_their_class_and_defined_outside_a_class_template
+struct C { inline static const int* Current = nullptr; static const int* get() { return Current; } static void set(const int* p) { Current = p; } };
+template <int N> struct Res { int v; Res() : v(N * 2) {} };
+template <int N> struct State { static Res<N> StaticResource; static int get() { return StaticResource.v; } };
+template <int N> Res<N> State<N>::StaticResource;
+int run() { static int x = 5; C::set(&x); return *C::get() + State<3>::get() + State<4>::StaticResource.v; }
+
+==== destructors_and_default_constructors_defaulted_outside_their_class
+struct Part { int* hits; ~Part() { ++*hits; } };
+struct Base { virtual ~Base(); virtual int f() { return 1; } };
+struct W : Base { Part p; int z; W(int* h) : p{h} {} W(); ~W() override; int f() override { return 2; } };
+Base::~Base() = default;
+W::~W() = default;
+W::W() = default;
+struct Plain { Part p; Plain(int* h) : p{h} {} ~Plain(); };
+Plain::~Plain() = default;
+int run() { int hits = 0; { W w(&hits); } Base* b = new W(&hits); int r = b->f(); delete b; { Plain q(&hits); } return hits * 10 + r; }

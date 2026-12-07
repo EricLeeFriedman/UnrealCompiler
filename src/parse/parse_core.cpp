@@ -171,6 +171,7 @@ void parser_begin(Parser* p, Pp* pp) {
     // #pragma pack is followed on the way: semantic analysis needs it for record layouts.
     p->toks.init(&p->tok_arena, pp->out.count + 1);
     p->packs.init(&p->arena);
+    p->linker_pragmas.init(&p->arena);
     PackState pack = {};
     bool in_pragma = false;
     u32 pragma_first = 0;
@@ -184,6 +185,13 @@ void parser_begin(Parser* p, Pp* pp) {
             if (token.kind == Tok::PragmaEnd) {
                 in_pragma = false;
                 pragma_pack(p, &pack, pp->out.data + pragma_first, i - pragma_first);
+                // What the object file tells the linker: kept for the module.
+                const PpToken& word = pp->out.data[pragma_first];
+                const u32* words = keywords->words;
+                if (i > pragma_first && word.kind == Tok::Identifier && (word.ident == words[kWord_comment] || word.ident == words[kWord_detect_mismatch])) {
+                    p->linker_pragmas.push(pragma_first);
+                    p->linker_pragmas.push(i - pragma_first);
+                }
             }
             continue;
         }

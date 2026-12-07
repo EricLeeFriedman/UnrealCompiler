@@ -285,6 +285,15 @@ UC_ASSERT_PLAIN_DATA(Typer);
 // Whether the variable `var`, or a declaration of it before this one, is declared extern:
 // "extern const int n; const int n = 3;" is a name other object files use.
 bool variable_is_extern(Sema* s, u32 var);
+// Whether a declaration of `decl` (this one or one before it in its scope), or the class it is
+// a member of, says "__declspec(<word>)": "dllexport", "selectany".
+bool sema_declspec(Sema* s, u32 decl, Str word);
+// The declarations of the same function or variable as `decl` in its scope, `decl` first (a
+// member function's in its class among them): at most `cap` into `out`; returns how many.
+u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap);
+// The definition outside its class template of static data member `var`, written for every
+// instance ("template <class T> X C<T>::v;"), or 0.
+u32 sema_template_member_definition(Sema* s, u32 var);
 // Whether the member `field` is a bit-field, and how many bits wide (0 if that is not known).
 u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field);
 void body_begin(Sema* s, Typer* t, u32 function, u32 inst);

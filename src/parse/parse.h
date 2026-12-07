@@ -407,6 +407,7 @@ struct Parser {
     HashMap<u32, u32> requires_clauses;  // a requires-clause's "requires" token to its expression's Node
     HashMap<u32, u32> decltypes;    // a decl-specifier's "decltype" token to its operand's Node
     Array<PackChange> packs;        // #pragma pack, in token order
+    Array<u32> linker_pragmas;      // #pragma comment(lib | linker, ...) and detect_mismatch: first token in pp->out, count
 
     u32 pos;            // the current token
     u32 scope;          // the current scope

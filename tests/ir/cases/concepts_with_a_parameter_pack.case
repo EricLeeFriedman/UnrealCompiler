@@ -1,0 +1,23 @@
+template <class T> struct Ref { T* p; };
+struct Settings { int rate; };
+struct WithFactory { int v; static Ref<WithFactory> CreateNew(const Settings&, int) { return Ref<WithFactory>{nullptr}; } };
+struct Plain { int v; };
+struct Derived : WithFactory {};
+template <class D, class... A>
+concept HasFactory = requires(A&&... args) { D::CreateNew(static_cast<A&&>(args)...); };
+template <class D, class... A>
+concept HasFactoryWithSettings = HasFactory<D, const Settings&, A...>;
+template <class... A> concept AllSmall = (... && (sizeof(A) <= 4));
+template <class D> int pick() {
+    if constexpr (HasFactoryWithSettings<D, int>) return 1;
+    else if constexpr (HasFactory<D>) return 2;
+    else return 3;
+}
+template <class D> requires HasFactory<D, const Settings&, int> int choose(D*) { return 10; }
+template <class D> requires (!HasFactory<D, const Settings&, int>) int choose(D*) { return 20; }
+int run() {
+    int small = AllSmall<int, char> ? 1 : 0;
+    int big = AllSmall<int, double> ? 1 : 0;
+    int none = AllSmall<> ? 1 : 0;
+    return pick<WithFactory>() + pick<Plain>() * 4 + pick<Derived>() * 16 + choose((Plain*)nullptr) * 100 + choose((WithFactory*)nullptr) * 1000 + small * 10000 + big * 20000 + none * 40000;
+}

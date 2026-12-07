@@ -806,8 +806,12 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     if ((facts & kClassUserCtor) && !(facts & kClassDefaultCtor)) {
                         // No default constructor declared, but perhaps a template that takes no
                         // arguments: "template <class... A> explicit TUniqueObj(A&&...)".
-                        bool chosen = !(facts & kClassDeletedDtor) && resolve_constructor(s, t0 & ~kQualMask, nullptr, 0, false, false).kind == Overload::Chosen;
-                        result = chosen ? (trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown) : Answer::No;
+                        // (No only where every constructor was seen and none takes no arguments, or the
+                        // object could not be ended.)
+                        Overload made = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true).kind;
+                        bool chosen = !(facts & kClassDeletedDtor) && made == Overload::Chosen;
+                        if (chosen) result = trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown;
+                        if ((facts & kClassDeletedDtor) || made == Overload::None) result = Answer::No;
                     } else if (!(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor | kClassUserCtor | kClassReferenceOrConst))) {
                         // No constructor declared and nothing in the way: the implicit one, which
                         // is trivial unless the facts say otherwise.
@@ -853,7 +857,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
             }
             if (count >= 3 && count <= 9 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible)) {
                 // A class from several arguments: yes if one of its constructors is chosen
-                // for values of those types. (That none is, is not told from here.) Without
+                // for values of those types, no if every constructor was seen and none takes them. Without
                 // throwing: where that constructor is declared noexcept, and its class's
                 // destructor does not throw.
                 Expr given[8] = {};
@@ -862,8 +866,10 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     given[i - 1] = expr_of_declared(s, types[i], false);
                     typed = given[i - 1].type != 0;
                 }
-                OverloadResult chosen = typed ? resolve_constructor(s, t0 & ~kQualMask, given, count - 1, false, false) : OverloadResult{};
+                OverloadResult chosen = typed ? constructors_for(s, t0 & ~kQualMask, given, count - 1, false, false, true) : OverloadResult{};
                 if (chosen.kind == Overload::Chosen && trait == Trait::IsConstructible) result = Answer::Yes;
+                // (None where every constructor was seen and none takes them: no.)
+                if (chosen.kind == Overload::None) result = Answer::No;
                 if (chosen.kind == Overload::Chosen && trait == Trait::IsNothrowConstructible && chosen.decl != 0) {
                     int no_throw = declared_noexcept(s, chosen.decl);
                     if (no_throw == 0) result = Answer::No;
@@ -885,13 +891,15 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 if (result == Answer::Unknown && trait == Trait::IsConstructible && !is_ref) {
                     // From anything else, or by a copy or a move the class declares: yes if a
                     // constructor is chosen for a value of that type, and the object can be
-                    // ended. (That none is, is not told from here.)
+                    // ended; no if every constructor was seen and none takes it.
                     u32 facts = 0;
                     Expr given = expr_of_declared(s, types[1], false);
-                    if (given.type != 0 && class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor)) &&
-                        resolve_constructor(s, t0 & ~kQualMask, &given, 1, false, false).kind == Overload::Chosen) {
+                    OverloadResult chosen = given.type != 0 ? constructors_for(s, t0 & ~kQualMask, &given, 1, false, false, true) : OverloadResult{};
+                    if (chosen.kind == Overload::Chosen && class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor))) {
                         result = Answer::Yes;
                     }
+                    // (None where every constructor was seen and none takes it: no.)
+                    if (chosen.kind == Overload::None) result = Answer::No;
                 }
                 break;
             }

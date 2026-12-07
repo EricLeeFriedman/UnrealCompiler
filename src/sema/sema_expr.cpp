@@ -874,6 +874,51 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
 
 bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth);
 
+// "auto Args = {a, b...};": its type, a std::initializer_list of the first element's type; 0
+// if it is not one.
+QualType auto_list_variable(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 init = p->decls.data[decl].init;
+    Tok op = Tok::None;
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && simple_declarator(s, decl, &op) && op == Tok::None) {
+        u32 first = p->nodes.data[init].first;
+        Expr one = {};
+        if (p->nodes.data[first].kind == NodeKind::Pack) {
+            PackUse use = {};
+            if (body_pack_use(t, first, &use) && use.count != 0) {
+                u32 before = body_pack_begin(t, use, 0);
+                one = type_expr(t, p->nodes.data[first].first, 1);
+                body_pack_end(t, use, before);
+            }
+        } else {
+            one = type_expr(t, first, 1);
+        }
+        StrId std_name = {};
+        StrId list_name = {};
+        if (one.type != 0 && !is_unresolved(s, one.type) && strtab_find(&p->pp->session->idents, str_lit("std"), &std_name) &&
+            strtab_find(&p->pp->session->idents, str_lit("initializer_list"), &list_name)) {
+            QualType element = canonical(s, one.type) & ~kQualMask;
+            const Type et = type_of(s, element);
+            if (et.kind == TypeKind::Array) element = type_pointer(s, et.a);
+            const u32* space = p->names.find((u64{1} << 32) | std_name.value);
+            u32 ns = space != nullptr ? *space : 0;
+            while (ns != 0 && p->decls.data[ns].kind != DeclKind::Namespace) ns = p->decls.data[ns].prev_named;
+            const u32* found = ns != 0 && p->decls.data[ns].own_scope != 0 ? p->names.find((u64{p->decls.data[ns].own_scope} << 32) | list_name.value) : nullptr;
+            u32 tmpl = found != nullptr ? *found : 0;
+            while (tmpl != 0 && p->decls.data[tmpl].kind != DeclKind::ClassTemplate) tmpl = p->decls.data[tmpl].prev_named;
+            if (tmpl != 0) {
+                TArg arg = {};
+                arg.kind = ArgKind::Type;
+                arg.type = element;
+                QualType list = apply_template(s, template_key(s, tmpl), 0, &arg, 1, p->decls.data[decl].tok);
+                if (list != 0 && !is_unresolved(s, list)) return list;
+            }
+        }
+    }
+    return 0;
+}
+
 QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -1628,6 +1673,7 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     Typer there = *t;
                     there.lambda_count = 0;
                     while (there.lambda_count < t->lambda_count && p->nodes.data[t->lambdas[there.lambda_count]].tok < d.tok) ++there.lambda_count;
+                    if (QualType list = auto_list_variable(t, decl); list != 0) return captured(t, decl, of_declared(s, list, true), 0);
                     return captured(t, decl, auto_variable(&there, decl, depth), 0);
                 }
                 if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Decltype) {
@@ -5946,6 +5992,7 @@ QualType body_auto_type(Typer* t, u32 decl) {
     if (whole != 0) return whole;
     QualType made = deduced_class_variable(t, decl, 0);
     if (made != 0) return made;
+    if (QualType list = auto_list_variable(t, decl); list != 0) return list;
     Expr e = auto_variable(t, decl, 0);
     if (e.type == 0 || is_unresolved(s, e.type)) return 0;
     Tok op = Tok::None;

@@ -224,8 +224,8 @@ struct Emit {
     u32 case_count;
     u32 indirect[kMaxCallArgs];  // the parameters whose slot holds the address of the object, not the object
     u32 indirect_count;
-    u32 slot_sizes[256];   // the temporary slots made so far: "%m<index>", written at the function's start
-    u32 slot_aligns[256];  //   when the body is done
+    u32 slot_sizes[1024];  // the temporary slots made so far: "%m<index>", written at the function's start
+    u32 slot_aligns[1024]; //   when the body is done
     u32 slot_count;
     Str into;              // set for one call: where its result, an object, is to be made
     bool direct;           // set for one call: the function is named with its class ("B::f()"), and is
@@ -1278,7 +1278,7 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
 // A slot for a temporary of `size` bytes: its name. The slots are written at the function's
 // start once the body is done.
 Str temp_slot(Emit* e, u32 size, u32 align) {
-    if (e->slot_count == 256) {
+    if (e->slot_count == 1024) {
         fail(e, "a function with this many temporaries");
         return Str{};
     }

@@ -1,0 +1,7 @@
+namespace s { template <class To, class From> To cast(const From& v) { return (To)v; } int twice(int v) { return v * 2; } }
+namespace r { using s::cast; using s::twice; }
+namespace a { using r::cast; using r::twice; }
+namespace b { using a::cast; }
+struct Mem { char bytes[16]; void* get() { return bytes; } };
+template <class T> T* first(Mem& m) { return b::cast<T*>(m.get()); }
+int run() { Mem m = {}; int* p = first<int>(m); *p = 7; return r::cast<int>(3.5) + a::cast<int>(2.5) * 10 + b::cast<int>(1.5) * 100 + a::twice(4) * 1000 + *p * 10000; }

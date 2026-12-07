@@ -6414,8 +6414,14 @@ Val new_expr(Emit* e, u32 node) {
     if (!has_init) return v;  // a number or a pointer with no initializer is left as it is
     const Node& in = p->nodes.data[init];
     if (in.first != in.last) return fail(e, "new of a number from several initializers");
+    // ("new (p) T(std::forward<A>(a)...)" with a pack of no elements: as "new (p) T()", zero.)
+    bool none_given = in.first == 0;
+    if (!none_given && p->nodes.data[in.first].kind == NodeKind::Pack) {
+        PackUse use = {};
+        if (body_pack_use(&e->typer, in.first, &use) && use.count == 0) none_given = true;
+    }
     Val value = {};
-    if (in.first == 0) {
+    if (none_given) {
         value.scalar = sc;
         value.text = zero_text(s, made, sc);
     } else {
@@ -11570,6 +11576,11 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             // "m(args...)" where the pack has nothing here: "m()", zero.
             PackUse use = {};
             if (value_node != 0 && p->nodes.data[value_node].kind == NodeKind::Pack && body_pack_use(&e->typer, value_node, &use) && use.count == 0) value_node = 0;
+        }
+        // ("m(std::forward<A>(a)...)" with a pack of no elements: as "m()", zero.)
+        if (value_node != 0 && p->nodes.data[value_node].kind == NodeKind::Pack) {
+            PackUse use = {};
+            if (body_pack_use(&e->typer, value_node, &use) && use.count == 0) value_node = 0;
         }
         Val value = {};
         if (value_node == 0) {

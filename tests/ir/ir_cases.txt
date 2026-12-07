@@ -6269,3 +6269,27 @@ struct FInit { int seed; static FInit& Get() { static FInit one{6}; return one; 
 struct __declspec(dllexport) AThing { int k; AThing(const FInit& i = FInit::Get()) : k(i.seed) {} };
 struct __declspec(dllexport) BPlain { int z; BPlain() : z(2) {} };
 int run() { AThing a; BPlain b; return a.k + b.z; }
+
+==== explicit_specializations_written_in_their_class_are_inline
+struct FWriter {
+  int sum;
+  template <typename T> FWriter& Write(const T& v) { sum += int(v); return *this; }
+  template <> FWriter& Write<bool>(const bool& v) { sum += v ? 100 : 0; return *this; }
+  template <typename T> void Set(T&&) = delete;
+  template <> void Set(int&& i) { sum += i * 10; }
+};
+int run() { FWriter w{0}; w.Write(3).Write(true); w.Set(2); return w.sum; }
+
+==== members_of_class_template_instances_specialized_outside_are_defined_unused
+enum class EKind { A, B };
+struct Desc { int v; };
+template <EKind M> struct SLayout {
+  static Desc& Static();
+  virtual const Desc& Get() const;
+  int k;
+};
+template <> Desc& SLayout<EKind::A>::Static() { static Desc d{1}; return d; }
+template <> const Desc& SLayout<EKind::A>::Get() const { return Static(); }
+template <> Desc& SLayout<EKind::B>::Static() { static Desc d{2}; return d; }
+template <> const Desc& SLayout<EKind::B>::Get() const { return Static(); }
+int run() { return SLayout<EKind::B>::Static().v; }

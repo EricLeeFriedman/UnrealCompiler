@@ -672,15 +672,7 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
     }
     u32 inst = function_template_inst(s, decl, 0, args, arg_count);
     Why inner = Why::None;
-    if (!eval_node(s, init, Env{inst, decl}, out, &inner)) {
-        // (Its constraint not formed with these arguments, "typename T::X" of a T with no X: the
-        // concept does not hold, and "!C<T>" is true.)
-        if (inner == Why::Substitution) {
-            *out = bool_value(s, false);
-            return true;
-        }
-        return fail(e, inner == Why::None ? Why::Constraint : inner);
-    }
+    if (!eval_node(s, init, Env{inst, decl}, out, &inner)) return fail(e, inner == Why::None ? Why::Constraint : inner);
     return true;
 }
 

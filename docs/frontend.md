@@ -1898,15 +1898,32 @@ that was made), with its bases, the pointer to its table of virtual functions, i
 (bit-fields and static ones too) and the declarations of its functions, each named by the
 Microsoft ABI's name for its type (".?AUS@N@@") so that CodeView makes one record of it; and
 declared where it is not complete. A class or an enum is described once it is named, from a
-list, so that describing one does not recurse into all the others. On PhysScene_Chaos.cpp,
-compiled as the harness compiles our modules (-O2), the sections come to .debug$T 26.1 MB,
-.debug$H 3.9 MB and .debug$S 3.9 MB, against clang-cl's 24.7 MB, 3.3 MB and 3.6 MB. Not
+list, so that describing one does not recurse into all the others. A class template's
+instance is named by the template's class, never by the pattern it was made from (else it
+was described again, without its arguments, once for each). A function declared
+[[gnu::nodebug]], as Unreal's UE_REWRITE functions are, has no description and is left out
+of its class's, as clang leaves it out. A member's declaration has no file or line, which
+CodeView keeps for neither. Each class's "this" type and each function type is one node. On
+PhysScene_Chaos.cpp, compiled as the harness compiles our modules (-O2), the module is 66 MB
+of text (166 MB before those), LLVM takes 4.8 s on it (7.5 s), and the sections come to
+.debug$T 18.6 MB, .debug$H 2.6 MB and .debug$S 1.9 MB, against clang-cl's 24.7 MB, 3.3 MB
+and 3.6 MB (clang-cl describes more classes: those its globals and inlined functions' locals
+name). Writing all 72 modules takes 51 s with debug information and 32 s without. Not
 yet: global variables, lexical blocks, and lines for the expressions within a statement.
 
 While a function is generated its text holds a line ";dbgfn <index>" before its
 definition, "  ;loc <line>" lines where the line changes and "  ;var <index>" after each
 variable's slot; `debug_finish` turns those into "!dbg" attachments, declarations and the
 metadata once the module is done.
+
+An inline constant of a namespace ("inline constexpr VectorRegister4Float FloatOne = ...;",
+"inline const TCHAR* const COLOR_RED = ...") whose value is not computed here is the object
+file's own copy, made by a function of its own that llvm.global_ctors runs with no comdat
+key: LLVM's GlobalOpt then runs that function while compiling and makes the variable a
+constant, as clang makes it in the first place, which it may not do to a variable the
+program shares. Every object file that uses the constant has its own, so that links;
+gen_ir_cases.py allows it. MallocTBB.cpp's object went from 125 functions to 11 (clang-cl's
+has 7; the other 4 are inline members of dllexport classes).
 
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a

@@ -117,7 +117,7 @@ void outside_definitions(Sema* s) {
     s->outside_built = true;
     for (u32 x = 1; x < p->decls.count; ++x) {
         const Decl& xd = p->decls.data[x];
-        if (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate) continue;
+        if (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate && xd.kind != DeclKind::Var) continue;
         if (xd.scope == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class || xd.parent == p->scopes.data[xd.scope].owner) continue;
         if (xd.kind == DeclKind::Function && xd.parent != 0 && p->decls.data[xd.parent].kind == DeclKind::FunctionTemplate) continue;
         if (xd.flags & (kDeclHidden | kDeclFriend | kDeclLocal)) continue;
@@ -128,6 +128,7 @@ void outside_definitions(Sema* s) {
 }
 
 u32 member_specialization_inst(Sema* s, u32 function);
+
 
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
 // class template, a member template or a function template that is declared first and defined
@@ -692,6 +693,18 @@ Expr literal_operator_expr(Typer* t, const Node& n) {
 }
 
 }  // namespace
+
+u32 sema_template_member_definition(Sema* s, u32 var) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[var];
+    outside_definitions(s);
+    const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+    for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+        u32 x = s->outside_list.data[at - 1].decl;
+        if (p->decls.data[x].kind == DeclKind::Var && !(p->decls.data[x].flags & kDeclSpecialization)) return x;
+    }
+    return 0;
+}
 
 bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array) {
     const Node n = t->s->p->nodes.data[node];

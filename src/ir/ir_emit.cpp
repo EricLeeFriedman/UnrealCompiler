@@ -663,7 +663,7 @@ bool needs_destruction(Sema* s, QualType type, u32 depth) {
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         const DeclSyntax* fx = d.kind == DeclKind::Function ? syntax_or_null(s, child) : nullptr;
-        if (d.kind == DeclKind::Function && d.name == kNameDestructor && !(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return true;
+        if (d.kind == DeclKind::Function && d.name == kNameDestructor && !(d.flags & kDeclFriend) && !(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return true;
         if (d.kind == DeclKind::Field && needs_destruction(s, decl_type(s, child, copy.inst), depth + 1)) return true;
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
@@ -686,7 +686,8 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
     u32 move = 0;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
-        if (d.kind != DeclKind::Function || d.name != name) continue;
+        // ("friend A::A(const B&);" in B is A's.)
+        if (d.kind != DeclKind::Function || d.name != name || (d.flags & kDeclFriend)) continue;
         const DeclSyntax* fx = syntax_or_null(s, child);
         if (fx != nullptr && (fx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) continue;
         if (name == kNameDestructor) return child;
@@ -1541,8 +1542,32 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
 // Whether the function `definition`, in `inst`, is generated only where it is used: one that
 // other object files may define too. (And a function template's instance the program
 // specializes itself, which is found only from a use of the instance.)
+// Whether `fn` is a destructor or a default constructor declared "= default" outside its class
+// ("X::~X() = default;"): a function the class would have had anyway, defined there, with
+// nothing for its body. It is generated as one with an empty body is.
+bool defaulted_outside(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || d.init != 0 || (d.name != kNameDestructor && d.name != kNameConstructor)) return false;
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Class || d.parent == scope.owner || (d.flags & kDeclFriend)) return false;
+    const DeclSyntax* fx = syntax_or_null(s, fn);
+    if (fx == nullptr || !(fx->extra & kSyntaxDefaulted)) return false;
+    if (d.name == kNameDestructor) return true;
+    QualType type = decl_type(s, fn, 0);
+    return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function && canonical_type(s, type).c == 0;
+}
+
+// Whether `fn` has a body to generate: one written, or one "= default" outside its class gives it.
+bool has_body(Sema* s, u32 fn) {
+    const Decl& d = s->p->decls.data[fn];
+    return (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body) || defaulted_outside(s, fn);
+}
+
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
-    if (linkage_of(s, definition, inst, true, comdat)[0] != 'd') return true;
+    const char* linkage = linkage_of(s, definition, inst, true, comdat);
+    if (linkage[0] != 'd' && linkage[0] != 'w') return true;
+    if (inst != 0 && linkage[0] == 'w') return true;  // (an exported class's base's member: see emit_exported_bases)
     return inst != 0 && ((s->p->decls.data[definition].flags & kDeclSpecialization) != 0 || specialized_member_inst(s, definition) == inst);
 }
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
@@ -1563,9 +1588,8 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
     note_used(e->m, name, fn, inst, true);
     u32 definition = definition_of(s, fn, inst);
-    const Decl& dd = p->decls.data[definition];
     bool comdat = false;
-    if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && on_demand(s, definition, inst, &comdat)) {
+    if (has_body(s, definition) && on_demand(s, definition, inst, &comdat)) {
         bool added = false;
         e->m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
         if (added) e->m->wanted.push(Entity{definition, inst});
@@ -2538,10 +2562,12 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
 // Whether `decl` is a static member of a class template declared "static inline" in the class
 // with an initializer that is zero (0 or nullptr), of a number or a pointer: `inst` is the
 // instance of the class it is named in.
-bool inline_zero_member(Sema* s, u32 decl, u32 inst) {
+bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Var || d.init == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || !has_specifier(s, decl, Kw::inline_)) return false;
+    *bits = 0;
+    if (d.kind != DeclKind::Var || d.init == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
+    if (!has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_)) return false;
     QualType type = decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     Scalar sc = scalar_of(s, type);
@@ -2549,7 +2575,14 @@ bool inline_zero_member(Sema* s, u32 decl, u32 inst) {
     if (p->nodes.data[d.init].kind == NodeKind::Nullptr) return true;
     Value value = {};
     Why why = Why::None;
-    return eval_node(s, d.init, Env{inst, decl}, &value, &why) && value.bits == 0;
+    if (!eval_node(s, d.init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && value.bits != 0)) return false;
+    *bits = sc.kind == kBool ? (value.bits != 0 ? 1 : 0) : sc.bits == 64 || sc.kind == kPointer ? value.bits : value.bits & ((1ull << sc.bits) - 1);
+    return true;
+}
+
+bool inline_number_member(Sema* s, u32 decl, u32 inst) {
+    u64 bits = 0;
+    return inline_member_value(s, decl, inst, &bits);
 }
 
 // Whether an object of class `type` in static storage needs nothing done to make it or end it:
@@ -2776,7 +2809,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     // linkonce_odr: the function may be in other object files. (A lambda's function is this
     // module's own, and so is its static variable: one for each object file, where the
     // language has one for the program. Unreal's ensure keeps "have I reported this" there.)
-    bool shared = function_linkage[0] == 'l' && e->typer.lambda_count == 0;
+    bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && e->typer.lambda_count == 0;
     u64 name_at = arena_pos(e->scratch);
     put(e->scratch, str_lit("@\""));
     if (shared) {
@@ -2846,8 +2879,11 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
         putf(e->scratch, "%.*s = %s thread_local global i32 0%s, align 4\n\n", S(guard_name), shared ? "linkonce_odr" : "internal", shared ? ", comdat" : "");
         if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(guard_name.len - 1), guard_name.data + 1);
     } else if (guarded && !per_thread) {
+        // (Its own comdat, as clang gives it: a second name in the variable's would be defined
+        // by every object file as far as the linker is concerned.)
+        if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(guard_name.len - 1), guard_name.data + 1);
         putf(e->scratch, "%.*s = %s global i32 0", S(guard_name), shared ? "linkonce_odr dso_local" : "internal");
-        if (shared) putf(e->scratch, ", comdat($%.*s)", static_cast<int>(name.len - 1), name.data + 1);
+        if (shared) put(e->scratch, str_lit(", comdat"));
         put(e->scratch, str_lit(", align 4\n\n"));
         m->uses_guards = true;
     }
@@ -3352,10 +3388,18 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 }
                 // (Or one declared "static inline" in the class with a value of zero, a number or a
                 // pointer: each object file that uses it defines it, zero, and the program keeps one.)
-                if (placed && d.init != 0 && inline_zero_member(s, decl, member_inst)) defined_here = false;
+                if (placed && d.init != 0 && inline_number_member(s, decl, member_inst)) defined_here = false;
+                // (Or one defined outside the class for every instance with no initializer: each
+                // object file that uses an instance's makes it, as the declaration in the class
+                // says, and the program keeps one.)
+                u32 outside = placed && d.init == 0 && !is_reference(s, declared) ? sema_template_member_definition(s, decl) : 0;
+                if (outside != 0 && p->decls.data[outside].init == 0) {
+                    if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
+                    defined_here = false;
+                }
                 NodeKind member_init = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
                 if (placed && is_const && known_as.kind == kPointer && d.init != 0 && member_init != NodeKind::InitList && member_init != NodeKind::ParenInit &&
-                    has_specifier(s, decl, Kw::constexpr_) && !inline_zero_member(s, decl, member_inst) && e->initializers < 4) {
+                    has_specifier(s, decl, Kw::constexpr_) && !inline_number_member(s, decl, member_inst) && e->initializers < 4) {
                     // A constexpr pointer whose value is an address, "inline static constexpr
                     // const T* Value = &V<T>;": what its initializer computes, in that instance.
                     Typer around = e->typer;
@@ -5069,9 +5113,8 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     if (name.len == 0) return fail(e, "a call of a function with no mangled name yet");
     note_used(e->m, name, fn, inst, true);
     u32 definition = definition_of(s, fn, inst);
-    const Decl& dd = p->decls.data[definition];
     bool comdat = false;
-    if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && on_demand(s, definition, inst, &comdat)) {
+    if (has_body(s, definition) && on_demand(s, definition, inst, &comdat)) {
         bool added = false;
         e->m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
         if (added) e->m->wanted.push(Entity{definition, inst});
@@ -5722,6 +5765,128 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         return v;
     }
+    if ((str_eq(name, str_lit("_ReadWriteBarrier")) || str_eq(name, str_lit("_ReadBarrier")) || str_eq(name, str_lit("_WriteBarrier"))) && argc == 0) {
+        // Memory is not to be reordered across it by the compiler: a fence for this thread.
+        ensure_block(e);
+        put(e->out, str_lit("  fence syncscope(\"singlethread\") seq_cst\n"));
+        return v;
+    }
+    {
+        // The processor's fences: "_mm_sfence()" and the others.
+        static const char* const fences[][2] = {
+            {"_mm_sfence", "llvm.x86.sse.sfence"}, {"_mm_lfence", "llvm.x86.sse2.lfence"}, {"_mm_mfence", "llvm.x86.sse2.mfence"}};
+        for (const auto& f : fences) {
+            if (!str_eq(name, str_from_cstr(f[0])) || argc != 0) continue;
+            char decl[64] = {};
+            std::snprintf(decl, sizeof decl, "void @%s()", f[1]);
+            use_intrinsic(e, decl);
+            ensure_block(e);
+            putf(e->out, "  call void @%s()\n", f[1]);
+            return v;
+        }
+    }
+    if (str_eq(name, str_lit("_alloca")) && argc == 1) {
+        // Memory in the function's frame until it returns.
+        Val bytes = rvalue(e, args[0]);
+        Str count = to_scalar(e, bytes, Scalar{kInt, 64, false, 0, false}, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Val made = {};
+        made.type = type;
+        made.scalar = Scalar{kPointer, 64, false, 0, false};
+        made.text = temp_name(e);
+        putf(e->out, "  %.*s = alloca i8, i64 %.*s, align 16\n", S(made.text), S(count));
+        return made;
+    }
+    {
+        // "_BitScanForward(&index, mask)": the index of the lowest set bit of the mask
+        // (Reverse: the highest) is written and 1 returned, or for no bit 0, the index as it was.
+        bool forward32 = str_eq(name, str_lit("_BitScanForward"));
+        bool forward64 = str_eq(name, str_lit("_BitScanForward64"));
+        bool reverse32 = str_eq(name, str_lit("_BitScanReverse"));
+        bool reverse64 = str_eq(name, str_lit("_BitScanReverse64"));
+        if ((forward32 || forward64 || reverse32 || reverse64) && argc == 2) {
+            u32 width = forward64 || reverse64 ? 64 : 32;
+            const char* ty = width == 64 ? "i64" : "i32";
+            bool forward = forward32 || forward64;
+            Val where = rvalue(e, args[0]);
+            Val mask = rvalue(e, args[1]);
+            Str value = to_scalar(e, mask, Scalar{kInt, static_cast<u8>(width), false, 0, false}, false);
+            if (e->why != nullptr) return Val{};
+            if (where.scalar.kind != kPointer) return fail(e, "a bit scan whose index is not given by its address");
+            if (forward) {
+                use_intrinsic(e, width == 64 ? "i64 @llvm.cttz.i64(i64, i1)" : "i32 @llvm.cttz.i32(i32, i1)");
+            } else {
+                use_intrinsic(e, width == 64 ? "i64 @llvm.ctlz.i64(i64, i1)" : "i32 @llvm.ctlz.i32(i32, i1)");
+            }
+            ensure_block(e);
+            Str none = temp_name(e);
+            Str counted = temp_name(e);
+            putf(e->out, "  %.*s = icmp eq %s %.*s, 0\n", S(none), ty, S(value));
+            putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, i1 true)\n", S(counted), ty, forward ? "cttz" : "ctlz", ty, ty, S(value));
+            Str index = counted;
+            if (!forward) {
+                index = temp_name(e);
+                putf(e->out, "  %.*s = sub %s %u, %.*s\n", S(index), ty, width - 1, S(counted));
+            }
+            if (width == 64) {
+                Str narrow = temp_name(e);
+                putf(e->out, "  %.*s = trunc i64 %.*s to i32\n", S(narrow), S(index));
+                index = narrow;
+            }
+            Str old = temp_name(e);
+            Str kept = temp_name(e);
+            putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(old), S(where.text));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(kept), S(none), S(old), S(index));
+            putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(kept), S(where.text));
+            Val made = {};
+            made.scalar = Scalar{kInt, 8, false, 0, false};
+            made.text = temp_name(e);
+            Str found = temp_name(e);
+            putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(found), S(none));
+            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(made.text), S(found));
+            return convert(e, made, type, false);
+        }
+    }
+    if ((str_eq(name, str_lit("_umul128")) || str_eq(name, str_lit("_mul128")) || str_eq(name, str_lit("__umulh")) || str_eq(name, str_lit("__mulh"))) &&
+        (argc == 2 || argc == 3)) {
+        // The whole product of two 64-bit integers: "_umul128(a, b, &high)" returns the low
+        // half and writes the high; "__umulh(a, b)" returns the high half.
+        bool is_signed = name.data[1] == 'm' || str_eq(name, str_lit("__mulh"));
+        bool high_only = name.data[1] == '_';
+        if (argc != (high_only ? 2u : 3u)) return fail(e, "a 128-bit product with these arguments");
+        Scalar wide = {kInt, 64, is_signed, 0, false};
+        Val a = rvalue(e, args[0]);
+        Str x = to_scalar(e, a, wide, false);
+        Val b = rvalue(e, args[1]);
+        Str y = to_scalar(e, b, wide, false);
+        Val where = {};
+        if (!high_only) where = rvalue(e, args[2]);
+        if (e->why != nullptr) return Val{};
+        if (!high_only && where.scalar.kind != kPointer) return fail(e, "a 128-bit product whose high half has no address");
+        ensure_block(e);
+        const char* extend = is_signed ? "sext" : "zext";
+        Str xw = temp_name(e);
+        Str yw = temp_name(e);
+        Str product = temp_name(e);
+        Str shifted = temp_name(e);
+        Str high = temp_name(e);
+        putf(e->out, "  %.*s = %s i64 %.*s to i128\n", S(xw), extend, S(x));
+        putf(e->out, "  %.*s = %s i64 %.*s to i128\n", S(yw), extend, S(y));
+        putf(e->out, "  %.*s = mul i128 %.*s, %.*s\n", S(product), S(xw), S(yw));
+        putf(e->out, "  %.*s = %s i128 %.*s, 64\n", S(shifted), is_signed ? "ashr" : "lshr", S(product));
+        putf(e->out, "  %.*s = trunc i128 %.*s to i64\n", S(high), S(shifted));
+        Val made = {};
+        made.scalar = wide;
+        if (high_only) {
+            made.text = high;
+        } else {
+            putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(high), S(where.text));
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = trunc i128 %.*s to i64\n", S(made.text), S(product));
+        }
+        return convert(e, made, type, false);
+    }
     if (v.scalar.kind == kVector || (argc != 0 && scalar_of(s, body_expr(&e->typer, args[0]).type).kind == kVector)) {
         bool vector_handled = false;
         Val made = vector_builtin(e, name, type, args, argc, n.first, &vector_handled);
@@ -5995,7 +6160,7 @@ Str deleter_name(Module* m, QualType type) {
     if (layout == nullptr) return Str{};
     u32 declared = 0;
     for (u32 c = p->decls.data[layout->decl].first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].kind == DeclKind::Function && p->decls.data[c].name == kNameDestructor) declared = c;
+        if (p->decls.data[c].kind == DeclKind::Function && p->decls.data[c].name == kNameDestructor && !(p->decls.data[c].flags & kDeclFriend)) declared = c;
     }
     u8 access = declared != 0 ? p->decls.data[declared].reserved & kDeclAccessMask : kDeclPublic;
     u64 start = arena_pos(m->scratch);
@@ -6382,8 +6547,13 @@ Val call_expr(Emit* e, u32 node) {
         const Decl& cd = p->decls.data[callee];
         if (cd.kind == DeclKind::Function && cd.name != 0 && cd.name < kNameSpecial && home_scope(p, callee).kind != ScopeKind::Class) {
             Str text = ident_text(s, cd.name);
+            static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
+                                                   "_mm_mfence", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
+                                                   "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh"};
+            bool is_declared = false;
+            for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));
             if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0) ||
-                str_eq(text, str_lit("__va_start"))) {
+                is_declared) {
                 bool handled = false;
                 Val made = builtin_expr(e, node, text, body_expr(&e->typer, node).type, &handled);
                 if (handled) return made;
@@ -9906,12 +10076,27 @@ bool names_static_closure(Sema* s, u32 inst, u32 depth) {
     return false;
 }
 
-const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
+// Whether a function or variable is inline: said so ("inline", or "__forceinline" for a
+// function), or a function defined where a class befriends it, which is inline without saying.
+// Any declaration of it may say so: "inline void f();" in a class, defined after it without.
+static bool declared_inline(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Function && (d.flags & kDeclFriend) && (d.flags & kDeclDefinition)) return true;
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        if (has_specifier(s, all[i], Kw::inline_) || (d.kind == DeclKind::Function && has_specifier(s, all[i], Kw::forceinline))) return true;
+    }
+    return false;
+}
+
+static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
     // (Of a static variable's lambda: this object file's alone.)
     if (inst != 0 && names_static_closure(s, inst, 0)) return "internal ";
-    if (inst != 0 && is_function && ((d.flags & kDeclSpecialization) || specialized_member_inst(s, decl) == inst) && !has_specifier(s, decl, Kw::inline_) &&
+    if (inst != 0 && is_function && ((d.flags & kDeclSpecialization) || specialized_member_inst(s, decl) == inst) && !declared_inline(s, decl) &&
         !has_specifier(s, decl, Kw::constexpr_)) {
         // A function template's instance the program specializes itself, or a member of a
         // class template's instance that it defines for that instance, is a function like
@@ -9926,7 +10111,7 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     const Scope& scope = s->p->scopes.data[d.scope];
     if (scope.kind == ScopeKind::Class) {
         // A member function: one for the program, and inline if it is defined in its class.
-        if (is_function && (d.parent == scope.owner || has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_))) {
+        if (is_function && (d.parent == scope.owner || declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
             *comdat = true;
             return "linkonce_odr dso_local ";
         }
@@ -9936,18 +10121,38 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     if (!is_function) {
         // A variable: an inline one is each object file's, kept once by the program; a const one
         // that is not declared extern is this object file's own.
-        if (has_specifier(s, decl, Kw::inline_)) {
+        if (declared_inline(s, decl)) {
             *comdat = true;
             return "linkonce_odr dso_local ";
         }
         QualType type = decl_type(s, decl, 0);
         if (type != 0 && !is_unresolved(s, type) && (qt_quals(canonical(s, type)) & kQualConst) && !variable_is_extern(s, decl)) return "internal ";
     }
-    if (is_function && (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_))) {
+    if (is_function && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;
         return "linkonce_odr dso_local ";
     }
     return "dso_local ";
+}
+
+// How other object files see a function or variable (see plain_linkage_of), and whether the
+// DLL exports it: "__declspec(dllexport)" on it or on its class. One exported that every object
+// file could define (an inline function) is kept even where nothing here uses it, as clang
+// does: weak_odr. A variable that says "__declspec(selectany)" is one that every object file
+// defines and the program keeps once.
+const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
+    const char* plain = plain_linkage_of(s, decl, inst, is_function, comdat);
+    // (A member of a class template's instance that an exported class derives from is exported
+    // with it.)
+    if (inst != 0 && is_function && plain[0] == 'l' && sema_exported_base(s, inst)) return "weak_odr dso_local dllexport ";
+    if (inst != 0 || plain[0] == 'i') return plain;
+    bool exported = sema_declspec(s, decl, str_lit("dllexport"));
+    if (!is_function && s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class && sema_declspec(s, decl, str_lit("selectany"))) {
+        *comdat = true;
+        return exported ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+    }
+    if (!exported) return plain;
+    return plain[0] == 'l' ? "weak_odr dso_local dllexport " : "dso_local dllexport ";
 }
 
 // A constructor's initializers for the members of an object of `layout`'s class, which is at
@@ -11387,6 +11592,14 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
 // A variable of a namespace: its definition if it has a constant initializer or none.
 void emit_global_made(Module* m, u32 var, QualType type, u32 inst = 0);
 
+// Whether this declaration of a variable says it is defined elsewhere: "extern int x;", or
+// "extern "C" int x;", where the linkage named without braces declares only.
+static bool says_extern(Sema* s, u32 var) {
+    if (has_specifier(s, var, Kw::extern_)) return true;
+    const DeclSyntax* sx = syntax_or_null(s, var);
+    return sx != nullptr && sx->spec_first >= 2 && tok_is(s, sx->spec_first - 1, Tok::StringLiteral) && kw_at(s, sx->spec_first - 2) == Kw::extern_;
+}
+
 void emit_variable(Module* m, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -11399,7 +11612,7 @@ void emit_variable(Module* m, u32 var) {
         return;
     }
     Scalar sc = scalar_of(s, type);
-    bool object = canonical_type(s, type).kind == TypeKind::Record && d.init == 0 && !has_specifier(s, var, Kw::extern_) &&
+    bool object = canonical_type(s, type).kind == TypeKind::Record && d.init == 0 && !says_extern(s, var) &&
                   !has_specifier(s, var, Kw::inline_) && zero_object(s, type, 0);
     u32 target = is_reference(s, type) && d.init != 0 ? reference_target(s, var) : 0;
     if (object || target != 0) {
@@ -11430,7 +11643,7 @@ void emit_variable(Module* m, u32 var) {
     }
     // (A static member's definition outside its class too, "const T C::Member = {...};".)
     bool static_member = p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner;
-    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && !has_specifier(s, var, Kw::extern_) &&
+    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && !says_extern(s, var) &&
                          (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member);
     if (made_at_start) {
         emit_global_made(m, var, type);
@@ -11442,7 +11655,7 @@ void emit_variable(Module* m, u32 var) {
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
     u32 index = note_used(m, name, var, 0, false);
     if (m->used.data[index].defined) return;
-    bool is_extern = has_specifier(s, var, Kw::extern_);
+    bool is_extern = says_extern(s, var);
     if (is_extern && d.init == 0) return;  // a declaration: defined elsewhere, or later here
     // The initializer's value, if it is a constant.
     u64 bits = 0;
@@ -11943,9 +12156,8 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, u64 adjust) {
     putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
     // The function itself, if this module defines it.
     u32 definition = definition_of(s, fn, inst);
-    const Decl& dd = p->decls.data[definition];
     bool comdat = false;
-    if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && on_demand(s, definition, inst, &comdat)) {
+    if (has_body(s, definition) && on_demand(s, definition, inst, &comdat)) {
         bool added = false;
         m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
         if (added) m->wanted.push(Entity{definition, inst});
@@ -12428,6 +12640,90 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
     putf(m->out, "; not generated: %.*s: %s\n\n", S(shown), why);
 }
 
+// The text of adjacent plain string literals from `at`, joined ("a" "b" is "ab"), into `scratch`;
+// *at moves past them.
+// The linker options' metadata is numbered from here, apart from the debug information's.
+const u32 kLinkerOptionIds = 1u << 30;
+
+static Str joined_strings(const Parser* p, Arena* scratch, const PpToken* t, u32 count, u32* at) {
+    Str pieces[16] = {};
+    u32 piece_count = 0;
+    u64 total = 0;
+    for (; *at < count && t[*at].kind == Tok::StringLiteral; ++*at) {
+        Str text = pp_spelling(p->pp, scratch, t[*at]);
+        if (text.len < 2 || text.data[0] != '"' || piece_count == 16) return Str{};
+        pieces[piece_count++] = Str{text.data + 1, text.len - 2};
+        total += text.len - 2;
+    }
+    char* joined = push_array<char>(scratch, total + 1);
+    u64 len = 0;
+    for (u32 i = 0; i < piece_count; ++i) {
+        std::memcpy(joined + len, pieces[i].data, pieces[i].len);
+        len += pieces[i].len;
+    }
+    return Str{joined, len};
+}
+
+// What the translation unit's pragmas tell the linker, as clang writes it into the object file:
+// "#pragma comment(lib, "x")" is /DEFAULTLIB:x.lib, "#pragma comment(linker, "...")" the text,
+// and "#pragma detect_mismatch("n", "v")" /FAILIFMISMATCH:"n=v".
+static void emit_linker_options(Sema* s, Arena* out, Arena* scratch) {
+    const Parser* p = s->p;
+    const u32* words = p->keywords->words;
+    u32 count = 0;
+    for (u32 i = 0; i + 1 < p->linker_pragmas.count; i += 2) {
+        Temp temp = temp_begin(scratch);
+        const PpToken* t = p->pp->out.data + p->linker_pragmas.data[i];
+        u32 n = p->linker_pragmas.data[i + 1];
+        Str option = {};
+        u32 at = 2;
+        if (n >= 4 && t[1].kind == Tok::LParen && t[0].ident == words[kWord_comment] && t[2].kind == Tok::Identifier && t[3].kind == Tok::Comma) {
+            u32 kind = t[2].ident;
+            at = 4;
+            Str text = joined_strings(p, scratch, t, n, &at);
+            u64 mark = arena_pos(scratch);
+            if (kind == words[kWord_lib] && text.len != 0) {
+                bool quote = false;
+                for (u64 k = 0; k < text.len; ++k) quote |= text.data[k] == ' ';
+                bool has_lib = text.len >= 4 && (text.data[text.len - 4] == '.') && (text.data[text.len - 3] | 32) == 'l' &&
+                               (text.data[text.len - 2] | 32) == 'i' && (text.data[text.len - 1] | 32) == 'b';
+                bool has_a = text.len >= 2 && text.data[text.len - 2] == '.' && (text.data[text.len - 1] | 32) == 'a';
+                putf(scratch, "/DEFAULTLIB:%s%.*s%s%s", quote ? "\"" : "", S(text), has_lib || has_a ? "" : ".lib", quote ? "\"" : "");
+                option = Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
+            } else if (kind == words[kWord_linker]) {
+                option = text;
+            }
+        } else if (n >= 5 && t[1].kind == Tok::LParen && t[0].ident == words[kWord_detect_mismatch]) {
+            Str name = joined_strings(p, scratch, t, n, &at);
+            if (at < n && t[at].kind == Tok::Comma) {
+                ++at;
+                Str value = joined_strings(p, scratch, t, n, &at);
+                u64 mark = arena_pos(scratch);
+                putf(scratch, "/FAILIFMISMATCH:\"%.*s=%.*s\"", S(name), S(value));
+                option = Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
+            }
+        }
+        if (option.len != 0) {
+            putf(out, "%s!%u = !{!\"", count == 0 ? "\n" : "", kLinkerOptionIds + count);
+            for (u64 k = 0; k < option.len; ++k) {
+                unsigned char c = static_cast<unsigned char>(option.data[k]);
+                if (c == '\\' || c == '"' || c < 0x20 || c >= 0x7F) {
+                    putf(out, "\\%02X", c);
+                } else {
+                    putf(out, "%c", c);
+                }
+            }
+            put(out, str_lit("\"}\n"));
+            ++count;
+        }
+        temp_end(temp);
+    }
+    if (count == 0) return;
+    put(out, str_lit("!llvm.linker.options = !{"));
+    for (u32 k = 0; k < count; ++k) putf(out, "%s!%u", k == 0 ? "" : ", ", kLinkerOptionIds + k);
+    put(out, str_lit("}\n"));
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -12485,7 +12781,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             if (owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner)) continue;
             if (d.flags & kDeclFriend) continue;
         }
-        if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) continue;
+        if (d.kind != DeclKind::Function || !has_body(s, decl)) continue;
         if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden | kDeclLambda)) || decl_is_dependent(s, decl)) continue;
         // A friend defined inside a class template is made anew by each of its specializations.
         bool in_template = false;
@@ -12497,10 +12793,56 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         if (in_template) continue;
         // One that other object files cannot call waits until something here calls it.
         bool comdat = false;
-        if (linkage_of(s, decl, 0, true, &comdat)[0] != 'd') continue;
+        const char* linkage = linkage_of(s, decl, 0, true, &comdat);
+        if (linkage[0] != 'd' && linkage[0] != 'w') continue;
         emit_one(m, decl, 0, stats);
     }
     emit_exported_specials(m, stats);
+    // The members of the class templates' instances an exported class derives from: exported with
+    // it, each one, whether used here or not.
+    sema_exported_base(s, 1);
+    for (u32 i = 0; i < s->exported_bases.count; ++i) {
+        Entity base = s->exported_bases.data[i];
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, base.decl, base.inst, &why);
+        if (layout == nullptr) continue;
+        for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& cd = p->decls.data[child];
+            if (cd.kind == DeclKind::Var && cd.init == 0) {
+                // A static member defined outside the class for every instance, as zero.
+                u32 outside = sema_template_member_definition(s, child);
+                u32 init = outside != 0 ? p->decls.data[outside].init : 0;
+                QualType type = outside != 0 ? decl_type(s, child, base.inst) : 0;
+                if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) continue;
+                Value value = {};
+                Why value_why = Why::None;
+                bool zero = init == 0 ? zero_object(s, type, 0) || scalar_of(s, type).kind != kNone
+                                      : p->nodes.data[init].kind == NodeKind::Nullptr ||
+                                            (scalar_of(s, type).kind != kNone && eval_node(s, init, Env{base.inst, child}, &value, &value_why) && value.bits == 0);
+                if (!zero) continue;
+                u64 at = arena_pos(m->scratch);
+                if (!sema_mangle(s, child, base.inst, m->scratch)) continue;
+                Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+                u32 index = note_used(m, name, child, base.inst, false);
+                if (m->used.data[index].defined) continue;
+                u64 size = 0;
+                u32 align = 1;
+                if (!sema_size_align(s, type, &size, &align, &value_why) || size == 0) continue;
+                putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = weak_odr dso_local dllexport global [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name),
+                     static_cast<unsigned long long>(size), align);
+                index = note_used(m, name, child, base.inst, false);
+                m->used.data[index].defined = true;
+                continue;
+            }
+            if (cd.kind != DeclKind::Function || (cd.flags & (kDeclFriend | kDeclTemplated))) continue;
+            u32 definition = definition_of(s, child, base.inst);
+            bool comdat = false;
+            if (!has_body(s, definition) || linkage_of(s, definition, base.inst, true, &comdat)[0] != 'w') continue;
+            bool added = false;
+            m->is_wanted.find_or_add((u64{base.inst} << 32) | definition, 1, &added);
+            if (added) m->wanted.push(Entity{definition, base.inst});
+        }
+    }
     // The functions asked for, and the tables of the classes objects were made of; a table
     // asks for its functions, and a function may make objects of more classes.
     u32 wanted_done = 0;
@@ -12609,7 +12951,18 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         bool var_template = used.inst != 0 && s->insts.data[used.inst].tmpl != 0 && s->p->decls.data[s->insts.data[used.inst].tmpl].kind == DeclKind::VarTemplate;
-        if (var_template || (used.decl != 0 && used.inst != 0 && inline_zero_member(s, used.decl, used.inst))) {
+        u64 member_bits = 0;
+        bool inline_member = used.decl != 0 && !var_template && inline_member_value(s, used.decl, used.inst, &member_bits);
+        if (inline_member && member_bits != 0) {
+            // A static member declared inline (or constexpr) in its class with a number for its
+            // value: defined here, and one kept by the program.
+            QualType var_type = decl_type(s, used.decl, used.inst);
+            Scalar sc = scalar_of(s, var_type);
+            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local %s %s %llu, comdat, align %u\n\n", S(used.name), S(used.name),
+                 (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc), static_cast<unsigned long long>(member_bits), scalar_align(sc));
+            continue;
+        }
+        if (var_template || inline_member) {
             // A variable template's specialization: defined here, zero, and one kept by the program.
             putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global ", S(used.name), S(used.name));
             u64 at = arena_pos(out);
@@ -12640,6 +12993,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         putf(out, ", align %u\n\n", align);
     }
     if (m->debug) debug_finish(m, start);
+    emit_linker_options(s, out, scratch);
     temp_end(temp);
     return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};
 }

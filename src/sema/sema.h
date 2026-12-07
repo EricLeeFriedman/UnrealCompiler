@@ -417,6 +417,9 @@ struct Sema {
                                         //   function template declared there with that name: its place + 1
     Array<Entity> special_list;         //   in special_list, as outside_defs. Filled the first time one is
     bool special_built;                 //   asked for.
+    Array<Entity> exported_bases;       // the instances of class templates (`decl` their class, `inst`) that a class declared
+    bool exported_bases_built;          //   "__declspec(dllexport)" here derives from directly: exported
+                                        //   with it. Filled the first time one is asked about.
     HashMap<u64, u32> body_inst_index;  // instance << 32 | function to its place in body_insts + 1
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the

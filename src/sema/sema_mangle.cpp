@@ -162,7 +162,7 @@ const char* builtin_code(Builtin b) {
 char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualConst) ? 1 : 0) + ((quals & kQualVolatile) ? 2 : 0)); }
 
 bool put_type(Mangler* m, QualType type, bool is_parameter);
-bool put_function(Mangler* m, const Type& ft, bool special, u32 fn);
+bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0, bool templated = false);
 bool mangle_function(Mangler* m, u32 fn);
 bool put_array_of_arrays(Mangler* m, QualType q);
 bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened, u32* found, u32 depth);
@@ -385,15 +385,99 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
     return true;
 }
 
+// A result deduced from the function's body, as it is written: "auto" or "decltype(auto)", its
+// qualifiers, and what the declarator puts around it ("const auto& f()", "auto* f()"). The
+// function's type holds the deduced result only, so this is read from the words.
+struct WrittenResult {
+    u32 placeholder;  // 0: not deduced; 1: "auto"; 2: "decltype(auto)"
+    u32 quals;        // of the placeholder
+    u32 op_count;
+    Tok ops[4];       // the declarator's "*", "&" and "&&", innermost first
+    u32 op_quals[4];  // a pointer's own qualifiers ("* const")
+};
+UC_ASSERT_PLAIN_DATA(WrittenResult);
+
+static WrittenResult written_result(Sema* s, u32 fn) {
+    WrittenResult w = {};
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr) return w;
+    u32 placeholder = 0;
+    u32 quals = 0;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        Kw k = kw_at(s, tok);
+        if (k == Kw::const_) quals |= kQualConst;
+        if (k == Kw::volatile_) quals |= kQualVolatile;
+        if (k == Kw::decltype_ && tok + 3 < sx->spec_end && tok_is(s, tok + 1, Tok::LParen) && kw_at(s, tok + 2) == Kw::auto_ &&
+            tok_is(s, tok + 3, Tok::RParen)) {
+            placeholder = 2;
+            tok += 3;
+        } else if (k == Kw::auto_) {
+            placeholder = 1;
+        } else if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::Less)) {
+            return w;  // inside something else: not a placeholder result
+        }
+    }
+    if (placeholder == 0) return w;
+    // The declarator: operators before the name; and after the parameters, "->" makes the result
+    // the one written there instead.
+    u32 name_tok = s->p->decls.data[fn].tok;
+    u32 depth = 0;
+    for (u32 tok = sx->decl_first; tok < sx->decl_end; ++tok) {
+        if (tok < name_tok) {
+            if (tok_is(s, tok, Tok::Star) || tok_is(s, tok, Tok::Amp) || tok_is(s, tok, Tok::AmpAmp)) {
+                if (w.op_count == 4) return WrittenResult{};
+                w.ops[w.op_count++] = tok_at(s, tok).kind;
+            } else if (kw_at(s, tok) == Kw::const_ && w.op_count != 0) {
+                w.op_quals[w.op_count - 1] |= kQualConst;
+            }
+            continue;
+        }
+        if (tok_is(s, tok, Tok::LParen)) ++depth;
+        if (tok_is(s, tok, Tok::RParen) && depth != 0) --depth;
+        if (depth == 0 && tok_is(s, tok, Tok::Arrow)) return WrittenResult{};
+    }
+    w.placeholder = placeholder;
+    w.quals = quals;
+    return w;
+}
+
+// The written result of a function template's instance: "auto" is "_P" and "decltype(auto)"
+// "_T", returned by value written as a class is, with its qualifiers first ("?A_P").
+static void put_written_result(Mangler* m, const WrittenResult& w) {
+    if (w.op_count == 0) {
+        put(m, '?');
+        put(m, qualifier_code(w.quals));
+    }
+    for (u32 i = w.op_count; i-- > 0;) {
+        if (w.ops[i] == Tok::Star) {
+            put(m, (w.op_quals[i] & kQualConst) && i + 1 < w.op_count ? 'Q' : 'P');
+        } else if (w.ops[i] == Tok::Amp) {
+            put(m, 'A');
+        } else {
+            put(m, '$');
+            put(m, '$');
+            put(m, 'Q');
+        }
+        put(m, 'E');
+        put(m, qualifier_code(i == 0 ? w.quals : w.op_quals[i - 1]));
+    }
+    put(m, '_');
+    put(m, w.placeholder == 1 ? 'P' : 'T');
+}
+
 // A function type after "P6" or the function's kind: calling convention, return type, the
 // parameters and "Z". `special` for a constructor or destructor, which returns nothing: "@".
 // `fn` is the declaration, where there is one: a parameter that is a pointer keeps the
 // qualifiers it is declared with ("T* const p" is "Q"), which the function's type does not hold.
-bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0) {
+bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templated) {
     Sema* s = m->s;
     put(m, 'A');  // __cdecl, the only convention on x64
-    if (special) {
+    WrittenResult deduced = fn != 0 && !special ? written_result(s, fn) : WrittenResult{};
+    if (special || (deduced.placeholder != 0 && !templated)) {
+        // (A function whose result is deduced, "auto f()", and is not a template's: "@" too.)
         put(m, '@');
+    } else if (deduced.placeholder != 0) {
+        put_written_result(m, deduced);
     } else {
         QualType result = canonical(s, ft.a);
         const Type rc = type_of(s, result);
@@ -909,8 +993,11 @@ bool mangle_function(Mangler* m, u32 fn) {
     u32 placed_scope = p->decls.data[placed].scope;
     if ((d.flags | p->decls.data[placed].flags) & kDeclFriend) {
         // A friend declared in a class is a member of the namespace around the class. Not one
-        // of a class template: each specialization of that declares its own.
-        while (p->scopes.data[placed_scope].kind == ScopeKind::Class) {
+        // of a class template: each specialization of that declares its own. (One named with
+        // its class, "friend A::A(const B&);", is that class's member.)
+        u32 writer = p->decls.data[placed].parent;
+        bool named_with_class = writer != 0 && p->decls.data[writer].own_scope != placed_scope && p->decls.data[writer].kind == DeclKind::Class;
+        while (!named_with_class && p->scopes.data[placed_scope].kind == ScopeKind::Class) {
             u32 owner = p->scopes.data[placed_scope].owner;
             if (owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization))) return false;
             placed_scope = p->scopes.data[placed_scope].parent;
@@ -962,7 +1049,7 @@ bool mangle_function(Mangler* m, u32 fn) {
     bool special = d.name == kNameConstructor || d.name == kNameDestructor;
     if (!is_member) {
         put(m, 'Y');
-        return put_function(m, ft, false, tmpl != 0 ? fn : first_declaration(s, fn));
+        return put_function(m, ft, false, tmpl != 0 ? fn : first_declaration(s, fn), tmpl != 0);
     }
     // A member: by its access, and whether it is static or virtual.
     u32 declared = 0;
@@ -972,10 +1059,17 @@ bool mangle_function(Mangler* m, u32 fn) {
         declared = fn;
     } else {
         // A member template defined outside its class: the template's declaration in the class.
+        // (Of several of that name, "f(T)" and "static f(T, int)", the one whose type it has.)
         u32 key = template_key(s, tmpl);
-        for (u32 x = p->decls.data[scope.owner].first_child; x != 0 && declared == 0; x = p->decls.data[x].next) {
+        QualType own = decl_type(s, fn, m->inst);
+        bool typed = own != 0 && !is_unresolved(s, own);
+        bool exact = false;
+        for (u32 x = p->decls.data[scope.owner].first_child; x != 0 && !exact; x = p->decls.data[x].next) {
             const Decl& xd = p->decls.data[x];
             if (xd.kind != DeclKind::FunctionTemplate || xd.name != d.name || xd.target == 0 || template_key(s, x) != key) continue;
+            QualType theirs = typed ? decl_type(s, xd.target, m->inst) : 0;
+            exact = typed && theirs != 0 && !is_unresolved(s, theirs) && canonical(s, theirs) == canonical(s, own);
+            if (declared != 0 && !exact) continue;
             declared = xd.target;
             placed = x;
         }
@@ -983,7 +1077,10 @@ bool mangle_function(Mangler* m, u32 fn) {
     if (declared == 0) return false;
     const DeclSyntax* sx = syntax_or_null(s, declared);
     u32 extra = sx != nullptr ? sx->extra : 0;
-    u8 access = (p->decls.data[declared].reserved | p->decls.data[placed].reserved) & kDeclAccessMask;
+    // The access the class gives it; a definition outside the class has none of its own, or
+    // one that is not the class's ("protected" in the class, defined after a "public:" there).
+    u8 access = p->decls.data[declared].reserved & kDeclAccessMask;
+    if (access == 0) access = p->decls.data[placed].reserved & kDeclAccessMask;
     if (access == 0) return false;
     char code = access == kDeclPrivate ? 'A' : access == kDeclProtected ? 'I' : 'Q';
     bool is_static = (extra & kSyntaxStatic) != 0 || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
@@ -1005,10 +1102,98 @@ bool mangle_function(Mangler* m, u32 fn) {
         if (ft.flags & kTypeRefRValue) put(m, 'H');
         put(m, qualifier_code(((ft.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ft.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u)));
     }
-    return put_function(m, ft, special, declared);
+    return put_function(m, ft, special, declared, tmpl != 0);
 }
 
 }  // namespace
+
+// Whether `tok` .. `end` hold "__declspec(<word>)".
+static bool declspec_in(Sema* s, u32 tok, u32 end, Str word) {
+    for (; tok + 1 < end; ++tok) {
+        if (kw_at(s, tok) != Kw::declspec || !tok_is(s, tok + 1, Tok::LParen)) continue;
+        for (u32 at = tok + 2; at < end && !tok_is(s, at, Tok::RParen); ++at) {
+            const PpToken& t = tok_at(s, at);
+            if (t.kind == Tok::Identifier && str_eq(ident_text(s, t.ident), word)) return true;
+        }
+    }
+    return false;
+}
+
+bool sema_exported_base(Sema* s, u32 inst) {
+    const Parser* p = s->p;
+    if (inst == 0) return false;
+    if (!s->exported_bases_built) {
+        s->exported_bases_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind != DeclKind::Class || d.own_scope == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, x)) continue;
+            if (!sema_declspec(s, x, str_lit("dllexport"))) continue;
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, tag_key(s, x), 0, &why);
+            if (layout == nullptr) continue;
+            for (u32 i = 0; i < layout->base_count; ++i) {
+                const BasePlace base = s->bases.data[layout->first_base + i];
+                if (base.inst != 0) s->exported_bases.push(Entity{base.decl, base.inst});
+            }
+        }
+    }
+    for (u32 i = 0; i < s->exported_bases.count; ++i) {
+        if (s->exported_bases.data[i].inst == inst) return true;
+    }
+    return false;
+}
+
+u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    u32 count = 0;
+    if (cap == 0) return 0;
+    out[count++] = decl;
+    bool is_function = d.kind == DeclKind::Function;
+    QualType type = is_function ? decl_type(s, decl, 0) : 0;
+    if (is_function && (type == 0 || is_unresolved(s, type))) return count;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && count < cap && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (x == decl || o.kind != d.kind || o.scope != d.scope) continue;
+        if (o.flags & (kDeclTemplated | kDeclSpecialization)) continue;
+        if (is_function) {
+            QualType other = decl_type(s, x, 0);
+            if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+            if (d.name == kNameConversion) {
+                QualType a = conversion_target(s, decl, 0);
+                QualType b = conversion_target(s, x, 0);
+                if (a == 0 || b == 0 || canonical(s, a) != canonical(s, b)) continue;
+            }
+        }
+        out[count++] = x;
+    }
+    return count;
+}
+
+bool sema_declspec(Sema* s, u32 decl, Str word) {
+    const Parser* p = s->p;
+    const Decl& first = p->decls.data[decl];
+    // Any declaration of it (a member's in its class too).
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        const DeclSyntax* sx = syntax_or_null(s, all[i]);
+        if (sx != nullptr && declspec_in(s, sx->spec_first, sx->spec_end, word)) return true;
+    }
+    // A member of a class that says it: "class __declspec(dllexport) A".
+    const Scope& scope = p->scopes.data[first.scope];
+    if (scope.kind != ScopeKind::Class || scope.owner == 0) return false;
+    u32 name = p->decls.data[scope.owner].tok;
+    u32 head = name;
+    for (u32 back = 0; head > 0 && back < 32; ++back) {
+        Kw k = kw_at(s, head - 1);
+        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) break;
+        --head;
+    }
+    return head < name && declspec_in(s, head, name, word);
+}
 
 bool variable_is_extern(Sema* s, u32 var) {
     const Parser* p = s->p;
@@ -1379,7 +1564,14 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     u32 first = d.kind == DeclKind::Function ? first_declaration(s, decl) : decl;
     const DeclSyntax* sx = syntax_or_null(s, first);
     bool internal = d.kind == DeclKind::Function && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
-    if ((p->decls.data[first].reserved & kDeclCLinkage) && !internal) {
+    // (A variable declared extern "C" keeps the name where it is defined without saying so.)
+    bool c_linkage = (p->decls.data[first].reserved & kDeclCLinkage) != 0;
+    if (!c_linkage && d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+        u32 all[16] = {};
+        u32 count = sema_redeclarations(s, decl, all, 16);
+        for (u32 i = 0; i < count && !c_linkage; ++i) c_linkage = (p->decls.data[all[i]].reserved & kDeclCLinkage) != 0;
+    }
+    if (c_linkage && !internal) {
         // C linkage: the name itself.
         if (d.name != 0 && d.name < kNameSpecial && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
             put(&m, ident_text(s, d.name));

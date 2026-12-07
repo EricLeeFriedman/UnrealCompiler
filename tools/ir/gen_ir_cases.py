@@ -90,12 +90,42 @@ def signatures(text):
     return found
 
 
-def clang_signatures(clang, folder):
+GLOBAL = re.compile(r'^@"?([^"\s=]+)"?\s*=\s*(.*?)\b(global|constant)\b')
+SHARED = ("linkonce_odr", "weak_odr", "linkonce", "weak", "available_externally")
+
+
+def linkages(text):
+    """Each function and variable the module defines, to how the linker treats it: "internal"
+    (this object file's own), "shared" (every object file that needs it brings one and the
+    linker keeps one), or "strong" (the one definition in the program), and "+dllexport" when
+    the DLL exports it. Two object files that both define a strong one do not link, and one that
+    is missing is missed by every other object file."""
+    found = {}
+    for line in text.split("\n"):
+        m = DEFINE.match(line)
+        if m:
+            name, words = m.group(2), m.group(1).split()
+        else:
+            g = GLOBAL.match(line)
+            if not g or " external " in f" {g.group(2)} " or g.group(2).startswith("extern_weak"):
+                continue
+            name, words = g.group(1), g.group(2).split()
+        if "internal" in words or "private" in words:
+            kind = "internal"
+        elif any(w in SHARED for w in words):
+            kind = "shared"
+        else:
+            kind = "strong"
+        found[name] = kind + ("+dllexport" if "dllexport" in words else "")
+    return found
+
+
+def clang_ir(clang, folder):
     command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-std=c++20", "-w", "-O0", "-S", "-emit-llvm", "-o", "theirs.ll", "main.cpp"]
     built = subprocess.run(command, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
     if built.returncode != 0:
         sys.exit(f"clang could not write its IR:\n{built.stderr}")
-    return signatures(open(os.path.join(folder, "theirs.ll"), encoding="utf-8").read())
+    return open(os.path.join(folder, "theirs.ll"), encoding="utf-8").read()
 
 
 def build_and_run(clang, folder, source, exe, optimize):
@@ -147,7 +177,8 @@ def main():
                 failures += 1
                 print(f"case {case['name']}: " + "\n    ".join(left_out))
                 continue
-            theirs = clang_signatures(args.clang, folder)
+            their_ir = clang_ir(args.clang, folder)
+            theirs = signatures(their_ir)
             for name, shape in signatures(case["expected"]).items():
                 if name not in theirs:
                     continue  # one clang did not need to write: nothing calls it
@@ -155,6 +186,22 @@ def main():
                 if theirs[name] != shape:
                     failures += 1
                     print(f"case {case['name']}: {name} is {' '.join(shape)}; clang's is {' '.join(theirs[name])}")
+            # Linking with other object files: what both define must be linked the same way, and
+            # what clang's alone must define (strong, or exported) must be in ours too.
+            # (A function of a template's instance for a lambda or a class declared in a function
+            # is this object file's own in clang's and kept once in ours: either links, as its
+            # name is the program's only one.)
+            our_links, their_links = linkages(case["expected"]), linkages(their_ir)
+            for name, kind in their_links.items():
+                mine = our_links.get(name)
+                if name.startswith("llvm.") or case["name"].startswith("not_generated") or (mine == "shared" and kind == "internal"):
+                    continue
+                if mine is None and (kind.startswith("strong") or kind.endswith("dllexport")):
+                    failures += 1
+                    print(f"case {case['name']}: clang's object file defines {name} ({kind}); ours does not")
+                elif mine is not None and mine != kind:
+                    failures += 1
+                    print(f"case {case['name']}: {name} is {mine}; clang's is {kind}")
             wanted, error = build_and_run(args.clang, folder, "main.cpp", "theirs.exe", False)
             if wanted is None:
                 sys.exit(f"case {case['name']}: clang could not build or run the case itself:\n{error}")

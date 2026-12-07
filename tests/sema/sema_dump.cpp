@@ -19,6 +19,9 @@
 //       Starts from that image instead, where it was made for the first job's options (every
 //       one but the main file) by this build of the program; otherwise reads every header as
 //       before, and says so.
+//   --pch-obj, with --ir, with both: the prefix's exported functions (dllexport, on them or on
+//       their class) are defined once, in <file>.ll, which --pch-out then writes too, as
+//       clang-cl does in a /Yc PCH's object; the modules made with --pch only declare them.
 //
 // A test tool: it uses stdio, which the compiler itself does not.
 #include "pp_job.h"
@@ -44,6 +47,7 @@ int main(int argc, char** argv) {
     IrOptions ir_options = {};
     const char* pch_out = nullptr;  // precompile the first job's prefix into this file
     const char* pch_in = nullptr;   // start the first job from this precompiled prefix
+    bool pch_obj = false;           // the prefix's exported functions are in its own object
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
             list_path = argv[++i];
@@ -63,6 +67,8 @@ int main(int argc, char** argv) {
             pch_out = argv[++i];
         } else if (strcmp(argv[i], "--pch") == 0 && i + 1 < argc) {
             pch_in = argv[++i];
+        } else if (strcmp(argv[i], "--pch-obj") == 0) {
+            pch_obj = true;
         } else if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
             trace_path = argv[++i];
         } else {
@@ -157,7 +163,29 @@ int main(int argc, char** argv) {
             fprintf(stderr, "sema_dump: cannot precompile %s into %s (errors %u)\n", job.job_path.data, pch_out, parser.error_count + pp.error_count);
             return 1;
         }
-        printf("pch %s parse %.4f pp %.4f tokens %llu\n", pch_out, parse_seconds, pp_seconds, static_cast<unsigned long long>(parser.stats.tokens));
+        printf("pch %s parse %.4f pp %.4f tokens %llu", pch_out, parse_seconds, pp_seconds, static_cast<unsigned long long>(parser.stats.tokens));
+        if (pch_obj && ir) {
+            // Its object: the module of the prefix alone, with only its exported functions.
+            auto t1 = std::chrono::steady_clock::now();
+            SemaOptions options = {};
+            options.default_pack = job.pack;
+            options.mark_defaulted_values = 1;
+            sema_begin(&sema, &parser, options);
+            IrOptions object_options = ir_options;
+            object_options.prefix_decls = parser.decls.count;
+            object_options.pch_object = true;
+            IrStats ir_stats = {};
+            Str text = ir_emit_module(&sema, &out_arena, &trace_arena, &ir_stats, object_options);
+            char out_path[1024] = {};
+            snprintf(out_path, sizeof(out_path), "%s.ll", pch_out);
+            FILE* out = fopen(out_path, "wb");
+            if (!out || fwrite(text.data, 1, text.len, out) != text.len || fclose(out) != 0) {
+                fprintf(stderr, "sema_dump: cannot write %s\n", out_path);
+                return 2;
+            }
+            printf(" sema %.4f functions %u generated %u", seconds_since(t1), ir_stats.functions, ir_stats.generated);
+        }
+        printf("\n");
         return 0;
     }
 
@@ -175,6 +203,7 @@ int main(int argc, char** argv) {
             // From a precompiled prefix (the first job of the first pass only): its image, the
             // main file's tokens after it, and those parsed.
             bool from_pch = false;
+            IrOptions job_ir_options = ir_options;
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;
                 from_pch = pch_read(pch_in, pch_key(job), &torn);
@@ -190,6 +219,7 @@ int main(int argc, char** argv) {
                     for (u64 i = 0; i < job.options.include_dirs.count && dir < pp.search_dirs.count; ++i) pp.search_dirs.data[dir++].name = job.options.include_dirs.data[i];
                     for (u64 i = 0; i < job.options.system_dirs.count && dir < pp.search_dirs.count; ++i) pp.search_dirs.data[dir++].name = job.options.system_dirs.data[i];
                     from_pch = pp_enter_main(&pp, job.options.main_file);
+                    if (pch_obj) job_ir_options.prefix_decls = parser.decls.count;
                 } else {
                     printf("pch %s not for this job or this program: the headers are read\n", pch_in);
                 }
@@ -218,7 +248,7 @@ int main(int argc, char** argv) {
             arena_reset(&out_arena);
             IrStats ir_stats = {};
             Str text = vtables ? sema_dump_vtables(&sema, &out_arena)
-                       : ir ? ir_emit_module(&sema, &out_arena, &trace_arena, &ir_stats, ir_options)
+                       : ir ? ir_emit_module(&sema, &out_arena, &trace_arena, &ir_stats, job_ir_options)
                           : mangle ? sema_dump_mangled(&sema, &out_arena)
                                    : types ? sema_dump_expression_types(&sema, &out_arena) : sema_dump_layouts(&sema, &out_arena);
             double sema_seconds = seconds_since(t1);

@@ -542,6 +542,9 @@ Str sema_dump_vtables(Sema* s, Arena* arena);
 // The mangled name of class type `record` as it is inside other names: "S@N@@". False if it
 // has none yet.
 bool sema_mangle_class(Sema* s, QualType record, Arena* out);
+// The mangled name of type `type` as a type is written inside other names: "H", "PEAH",
+// "UFoo@@". False if it has none yet.
+bool sema_mangle_type(Sema* s, QualType type, Arena* out);
 // The mangled name of an implicitly declared special member of class type `record`: its
 // default, copy or move constructor, copy or move assignment, or destructor (virtual if it
 // overrides a base's). False if it has none yet.

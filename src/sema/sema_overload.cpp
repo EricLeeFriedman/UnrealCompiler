@@ -2268,7 +2268,21 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst) {
         if (chosen == 0) chosen = x;
     }
     *inst = env;
-    return chosen;
+    if (chosen != 0) return chosen;
+    // (Or a base's: "struct TAuto : TID<T> {}" converts as TID<T> does.)
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return 0;
+    for (u32 i = 0; i < base_count; ++i) {
+        if (bases[i].decl == def) continue;
+        u32 base_inst = 0;
+        u32 found_in_base = class_conversion_to(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, &base_inst);
+        if (found_in_base != 0) {
+            *inst = base_inst;
+            return found_in_base;
+        }
+    }
+    return 0;
 }
 
 QualType conversion_target(Sema* s, u32 fn, u32 inst) {

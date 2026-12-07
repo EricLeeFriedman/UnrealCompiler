@@ -1506,6 +1506,19 @@ bool sema_mangle_class(Sema* s, QualType record, Arena* out) {
     return true;
 }
 
+bool sema_mangle_type(Sema* s, QualType type, Arena* out) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    u64 start = out->pos;
+    if (!put_type(&m, canonical(s, type), false) || out->pos == start) {
+        out->pos = start;
+        return false;
+    }
+    return true;
+}
+
 bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Arena* out) {
     if (record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
     const Parser* p = s->p;

@@ -297,7 +297,8 @@ def cmd_pack(args) -> int:
         for extra in ("jobs.json", "results.json", "report.md"):
             if os.path.exists(os.path.join(work, extra)):
                 tar.add(os.path.join(work, extra), arcname=extra)
-        manifest = {"engine_commit": commit, "engine_root": engine, "engine_root_in_archive": drive_path(engine),
+        frontend = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        manifest = {"engine_commit": commit, "frontend_commit": frontend,  # results.json is this commit's "engine_root": engine, "engine_root_in_archive": drive_path(engine),
                     "jobs": len(names), "shipped_files": len(shipped), "shipped_bytes": size, "engine_files": len(from_clone),
                     "made": time.strftime("%Y-%m-%d %H:%M:%S")}
         for name, text in (("manifest.json", json.dumps(manifest, indent=1)), ("engine-files.txt", "\n".join(from_clone) + "\n")):

@@ -2886,14 +2886,18 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates) {
                     // "FVector::operator=(InVec)": the copy assignment the class is given, of an
                     // lvalue of it (or of a class derived from it); the object assigned to is "*this".
+                    // "View::operator=(View(...))": of anything else of the class, its move
+                    // assignment if it is given one.
                     Expr from = type_expr(t, callee.next, depth + 1);
                     if (from.type == 0) return unknown();
                     const Type fc = from.type != 0 ? canonical_type(s, from.type) : Type{};
-                    bool derived = (canonical(s, from.type) & ~kQualMask) == self;
+                    bool same = (canonical(s, from.type) & ~kQualMask) == self;
+                    bool derived = same;
                     Why base_why = Why::None;
                     if (!derived && fc.kind == TypeKind::Record && !is_base_of(s, Entity{qc.a, qc.d}, Entity{fc.a, fc.d}, &derived, &base_why, 0)) derived = false;
-                    if (from.category != kLvalue || !derived) return unknown();
-                    s->callees.put(node_key(t, node), (u64{0xFFFFFFFBu} << 32) | qt_index(self));
+                    bool moves = from.category != kLvalue && same;
+                    if ((from.category != kLvalue && !same) || !derived) return unknown();
+                    s->callees.put(node_key(t, node), (u64{moves && can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
                     return lvalue(self);
                 }
             }
@@ -5980,13 +5984,13 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
     }
     if ((*chosen >> 32) == 0xFFFFFFFEu) return str_lit(" Call@*");
-    if ((*chosen >> 32) == 0xFFFFFFFBu) {
+    if ((*chosen >> 32) == 0xFFFFFFFBu || (*chosen >> 32) == 0xFFFFFFFAu) {
         // "Base::operator=(x)" of the copy assignment the class is given: it takes a const
-        // reference to the class.
+        // reference to the class (the move assignment, a reference to the class).
         u64 from = scratch->pos;
         std::memcpy(arena_push(scratch, 7, 1), " Call@(", 7);
         u64 at = scratch->pos;
-        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 3} | u32{kQualConst}, scratch);
+        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 3} | ((*chosen >> 32) == 0xFFFFFFFBu ? u32{kQualConst} : 0u), scratch);
         *static_cast<char*>(arena_push(scratch, 1, 1)) = ')';
         char* text = reinterpret_cast<char*>(scratch->base);
         for (u64 i = at; i < scratch->pos; ++i) {
@@ -7276,7 +7280,7 @@ bool body_assignment_moves(Typer* t, u32 node) {
 bool body_implicit_assignment(Typer* t, u32 node, QualType* cls) {
     if (t->s->p->nodes.data[node].kind != NodeKind::Call || type_expr(t, node, 0).type == 0) return false;
     const u64* chosen = t->s->callees.find(node_key(t, node));
-    if (chosen == nullptr || (*chosen >> 32) != 0xFFFFFFFBu) return false;
+    if (chosen == nullptr || ((*chosen >> 32) != 0xFFFFFFFBu && (*chosen >> 32) != 0xFFFFFFFAu)) return false;
     *cls = QualType{static_cast<u32>(*chosen) << 3};
     return true;
 }

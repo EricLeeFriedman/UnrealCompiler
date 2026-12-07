@@ -5,8 +5,9 @@ target_include_directories(sema_dump PRIVATE ../pp)
 target_link_libraries(sema_dump PRIVATE uc_sema uc_ir)
 # Loaded at its preferred address, so that a precompiled prefix's pointers into the program (its
 # string literals) are right in the process that reads it back (pch.h).
+# (And with a stack as large as clang's own: generating a deeply nested expression recurses.)
 if(MSVC)
-    target_link_options(sema_dump PRIVATE /DYNAMICBASE:NO)
+    target_link_options(sema_dump PRIVATE /DYNAMICBASE:NO /STACK:33554432)
 else()
     target_link_options(sema_dump PRIVATE -no-pie)
 endif()

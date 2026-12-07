@@ -1490,6 +1490,14 @@ bool names_undeduced(Deduction* d, QualType t, u32 depth) {
         }
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
             return names_undeduced(d, c.a, depth + 1);
+        case TypeKind::Function: {
+            // ("TFunction<void(T&)>": its result and each parameter.)
+            if (names_undeduced(d, c.a, depth + 1)) return true;
+            for (u32 i = 0; i < c.c; ++i) {
+                if (names_undeduced(d, s->type_lists.data[c.b + i], depth + 1)) return true;
+            }
+            return false;
+        }
         case TypeKind::Record: {
             if (c.d == 0) return false;
             const Inst& in = s->insts.data[c.d];
@@ -1528,6 +1536,14 @@ bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth) {
         }
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
             return names_beyond_written(d, c.a, written, depth + 1);
+        case TypeKind::Function: {
+            // ("f<T>(lambda)" for "TFunction<void(T&)>&&": its result and each parameter.)
+            if (names_beyond_written(d, c.a, written, depth + 1)) return true;
+            for (u32 i = 0; i < c.c; ++i) {
+                if (names_beyond_written(d, s->type_lists.data[c.b + i], written, depth + 1)) return true;
+            }
+            return false;
+        }
         case TypeKind::Record: {
             if (c.d == 0) return false;
             const Inst& in = s->insts.data[c.d];
@@ -1560,7 +1576,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams) return -1;
     for (u32 i = 0; i < written_count; ++i) {
-        if (i >= d.count) return -1;
+        // (More arguments written than it has parameters, none of them a pack: not this
+        // template, "GetStructPtr<T, BaseStructT>(...)" beside a "template <typename T>" one.)
+        if (i >= d.count) return 0;
         if (p->decls.data[d.params[i]].flags & kDeclPack) {
             // Arguments written for a parameter pack: all that are left, where the pack is the
             // template's last parameter ("f<A, Ts...>(args)"), or where only packs follow it, which

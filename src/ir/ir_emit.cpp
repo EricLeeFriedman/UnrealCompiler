@@ -12922,21 +12922,24 @@ static void put_image_bytes(Arena* out, const u8* bytes, u64 from, u64 to) {
 // Writes the definition of variable `name` with `linkage` as the constant bytes its
 // initializer `init` gives an object of `type`, if every part of it is a constant. Nothing is
 // written, and false returned, if one is not.
-static bool constant_definition(Emit* e, Str name, const char* linkage, bool comdat, bool is_constant, QualType type, u32 init, u64 size, u32 align) {
+static bool constant_definition(Emit* e, Str name, const char* linkage, bool comdat, bool is_constant, QualType type, u32 var, u32 inst, u64 size, u32 align) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (init == 0 || size == 0 || size > (1u << 22)) return false;
-    NodeKind kind = p->nodes.data[init].kind;
-    if (kind != NodeKind::InitList) return false;
+    u32 init = p->decls.data[var].init;
+    if (size == 0 || size > (1u << 22)) return false;
     ConstImage image = {};
     image.size = size;
     image.bytes = push_array_zero<u8>(e->scratch, size);
     image.address_at.init(e->scratch, 16);
     image.address_of.init(e->scratch, 16);
-    if (!image_value(e, &image, type, init, 0, 0)) {
+    if (init == 0 || p->nodes.data[init].kind != NodeKind::InitList || !image_value(e, &image, type, init, 0, 0)) {
         // (The string literals it wrote stay, unused: LLVM drops them.)
         e->why = nullptr;
-        return false;
+        image.address_at.count = 0;
+        image.address_of.count = 0;
+        // An object a constexpr constructor makes, which the evaluator works out: its bytes.
+        // (Only a const one: one that may be written could be written before it is made.)
+        if (!is_constant || !constant_variable_bytes(s, var, inst, type, image.bytes, size)) return false;
     }
     Arena* out = e->m->out;
     if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
@@ -13036,13 +13039,13 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     body_begin(s, &e->typer, var, inst);
     // One whose initializer is all constants is those bytes, as clang has it: nothing made
     // when the program starts.
-    if (d.init != 0 && !needs_destruction(s, held, 0)) {
+    if (!needs_destruction(s, held, 0)) {
         const Type hc = canonical_type(s, held);
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
         bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
         bool comdat = is_inline;
         const char* linkage = is_inline ? "linkonce_odr dso_local " : linkage_of(s, var, 0, false, &comdat);
-        if (constant_definition(e, name, linkage, comdat, is_constant, held, d.init, size, align)) {
+        if (constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align)) {
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
             return;

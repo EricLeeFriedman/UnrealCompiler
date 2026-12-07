@@ -132,6 +132,8 @@ enum : u8 {
                        // | the instance it is in << 32, and `type` a pointer to its type
     kArgMember = 3,    // ... a pointer to a data member, "&C::m": `value` the member's offset in a C, and
                        // `type` the pointer's type
+    kArgObject = 4,    // ... an object of a class, or an array (a string literal): `value` is where it is in
+                       // Sema::const_cells (a Value's `object`), and `type` its type
 };
 struct TArg {
     ArgKind kind;
@@ -277,12 +279,15 @@ enum : u8 {
 };
 
 // What sema knows about a declaration, or about a declaration in an instance.
+// DeclInfo::reserved of a constant Var.
+enum : u8 { kInfoValueObject = 1 };  // `value` is a Value's object << 32 | its bits, `value_type` its type
+
 struct DeclInfo {
     QualType type;    // Var, Field, Function, Typedef: the declared type. Enum: the underlying type.
     u32 layout;       // Class: its RecordLayout + 1, or 0
     u16 state;
     u8 facts;         // kFact
-    u8 reserved;
+    u8 reserved;      // a constant Var: kInfoValueObject
     Why why;          // Class: why there is no layout. A value: why it is not known.
     Why base_why;     // Class: why its bases are not known
     u32 align;        // Field, Typedef, Class: alignas / __declspec(align) / aligned, in bytes
@@ -325,6 +330,19 @@ struct SemaOptions {
     // comparison that accepts both.
     u32 mark_defaulted_values;
 };
+
+// A value of a constant expression (sema_const.cpp).
+enum : u32 { kValuePersist = 0x80000000u };
+struct Value {
+    u64 bits;
+    u8 width;  // 32 or 64 (smaller types are promoted)
+    bool is_unsigned;
+    QualType type;  // bool, an enum or a character type, where the value has one of those; else 0
+    u32 object;     // not 0 for a pointer into an array or for an object of a class, which the
+                    // evaluator keeps in cells (sema_const.cpp): its first cell + 1, | kValuePersist for
+                    // one in Sema::const_cells. `bits` is then the index of the element or slot.
+};
+UC_ASSERT_PLAIN_DATA(Value);
 
 // While a pack expansion is read once for each element: a parameter pack and its element.
 struct PackSub {
@@ -423,6 +441,8 @@ struct Sema {
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
     Array<Entity> completed;      // classes in an instance whose definition was needed, in order
     Array<PackSub> pack_subs;
+    Array<Value> const_cells;     // objects of classes and arrays that constants hold, past the call that
+                                  //   made them: each a cell holding its length and type, then its slots
     HashMap<u32, u32> trait_ids;  // an identifier to the type trait it names
     u32 depth;                    // instantiations in progress, to stop a runaway
     // Expressions, by Node, once asked about (sema_expr.cpp).

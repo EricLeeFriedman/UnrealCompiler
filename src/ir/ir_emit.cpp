@@ -169,7 +169,8 @@ struct Module {
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
     Array<Str> strings;            // the bytes of the string literals used, each with its zero: "@.str.<index>"
-    Array<u8> string_units;        // for each of them, how many bytes a character is: 1, 2 or 4
+    Array<u8> string_units;        // for each of them, how many bytes a character is: 1, 2 or 4; or for the
+                                   //   bytes of a constant object, 0x80 | its alignment
     Array<QualType> tables;        // the classes whose table of virtual functions the module defines
     Array<QualType> deleters;      // the classes whose destructor for "delete" the module defines
     Array<u64> thunks;             // the deleting destructors with "this" adjusted the module defines: class << 32 | offset
@@ -2217,6 +2218,30 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
     return v;
 }
 
+// The object a constexpr variable named at `node` holds, of class type `type`, where constant
+// evaluation made it: a private constant with its bytes. Empty (and no failure) if it did not.
+Val constant_object(Emit* e, u32 node, QualType type) {
+    Sema* s = e->s;
+    Value known = {};
+    Why why = Why::None;
+    u64 size = 0;
+    u32 align = 0;
+    if (!eval_node(s, node, e->typer.env, &known, &why) || !(known.object & kValuePersist) || known.type == 0) return Val{};
+    if ((canonical(s, known.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask) || !sema_size_align(s, type, &size, &align, &why) || size == 0 || size > (1u << 20)) return Val{};
+    u8* bytes = static_cast<u8*>(arena_push(e->scratch, size, 1));
+    if (!constant_object_bytes(s, known, bytes, size)) return Val{};
+    u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(bytes), size});
+    e->m->string_units.push(static_cast<u8>(0x80 | (align > 64 ? 64 : align)));
+    char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
+    int len = std::snprintf(name, 24, "@.str.%u", index);
+    Val v = {};
+    v.text = Str{name, static_cast<u64>(len)};
+    v.type = type;
+    v.scalar = scalar_of(s, type);
+    v.is_lvalue = true;
+    return v;
+}
+
 Val string_literal(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -2952,6 +2977,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         u32 var_inst = 0;
         if (!body_variable_instance(&e->typer, node, &pattern, &var_inst)) return fail(e, "a variable template's specialization that is not known");
         QualType var_type = decl_type(s, pattern, var_inst);
+        if (var_type != 0 && is_unresolved(s, var_type) && unresolved_why(s, var_type) == Why::Auto && typed.type != 0) var_type = typed.type;  // "auto v = init"
+        if (var_type != 0 && !is_unresolved(s, var_type) && canonical_type(s, var_type).kind == TypeKind::Record && has_specifier(s, pattern, Kw::constexpr_)) {
+            // A constexpr object whose value constant evaluation made: its bytes, as a constant of
+            // this module's own ("TrimmedMemberFunctionName<"&A::F">").
+            Val known = constant_object(e, node, var_type);
+            if (known.text.len != 0 || e->why != nullptr) return known;
+        }
         if (var_type == 0 || is_unresolved(s, var_type) || is_reference(s, var_type)) return fail(e, "a variable template's specialization of this type");
         Scalar var_scalar = scalar_of(s, var_type);
         if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool)) {
@@ -11414,6 +11446,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
     for (u32 i = 0; i < m->strings.count; ++i) {
         Str bytes = m->strings.data[i];
         u32 unit = m->string_units.data[i];
+        u32 align = 1;
+        if (unit & 0x80) {
+            align = unit & 0x7F;
+            unit = 1;
+        }
         if (unit != 1) {
             // Wider characters are written as numbers.
             putf(out, "@.str.%u = private unnamed_addr constant [%llu x i%u] [", i, static_cast<unsigned long long>(bytes.len / unit), unit * 8);
@@ -11434,7 +11471,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats) {
                 putf(out, "\\%02X", c);
             }
         }
-        put(out, str_lit("\", align 1\n\n"));
+        putf(out, "\", align %u\n\n", align);
     }
     for (u32 i = 0; i < m->static_definitions.count; ++i) put(out, m->static_definitions.data[i]);
     if (m->uses_memcpy) put(out, str_lit("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n\n"));

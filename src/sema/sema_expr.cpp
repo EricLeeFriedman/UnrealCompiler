@@ -1756,6 +1756,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 // In an instance, the value it stands for there.
                 TArg arg = {};
                 if (t->body_inst == 0 || !find_binding(s, t->env.inst, decl, &arg) || arg.kind != ArgKind::Value) return unknown();
+                // (An object of a class: the template parameter object, a const lvalue.)
+                if (arg.reserved == kArgObject) return lvalue((canonical(s, arg.type) & ~kQualMask) | kQualConst);
                 if (arg.type == 0) {
                     // A literal written for a function template's parameter carries no type:
                     // the parameter's own, where that is a type and not another parameter.
@@ -1897,6 +1899,8 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     return true;
 }
 
+void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst);
+
 // "v<args>" where v is a variable template: the specialization, by its arguments.
 bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     Sema* s = t->s;
@@ -1924,7 +1928,15 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         u32 pattern = 0;
         u32 var_inst = 0;
         if (!variable_instance(t, n, &pattern, &var_inst)) return unknown();
-        return of_declared(t->s, expr_decl_type(t->s, pattern, var_inst), true);
+        QualType type = expr_decl_type(t->s, pattern, var_inst);
+        if (var_inst != 0 && type != 0 && is_unresolved(t->s, type) && unresolved_why(t->s, type) == Why::Auto) {
+            // "template <...> constexpr auto v = init;": as its initializer is typed in the instance.
+            Typer there = {};
+            typer_begin_inst(t->s, &there, pattern, var_inst);
+            Expr made = auto_variable(&there, pattern, depth + 1);
+            if (made.type != 0 && !is_unresolved(t->s, made.type)) return made;
+        }
+        return of_declared(t->s, type, true);
     }
     if (t->s->p->decls.data[decl].kind == DeclKind::FunctionTemplate && tok_is(t->s, n.tok + 1, Tok::Less) && skip_template_args(t->s, n.tok + 1) != 0) {
         // "f<A>" as a value: the function of the template's instance for those arguments, where

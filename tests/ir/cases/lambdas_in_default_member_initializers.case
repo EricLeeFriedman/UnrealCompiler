@@ -1,0 +1,16 @@
+template <class T> struct Fn;
+template <class R, class... A> struct Fn<R(A...)> {
+  alignas(8) unsigned char buf[16];
+  R (*thunk)(void*, A...);
+  template <class F> static R call(void* o, A... a) { return (*static_cast<F*>(o))(a...); }
+  template <class F> Fn(F&& f) : buf(), thunk(&call<F>) { __builtin_memcpy(buf, &f, sizeof(F)); }
+  R operator()(A... a) { return thunk(buf, a...); }
+};
+struct Streamer {
+  int x;
+  Fn<int(int)> Post = [](int v) { return v + 1; };
+  Fn<int(int)> Other = [this](int v) { return v * 2 + x; };
+  Streamer() : x(3) {}
+  explicit Streamer(int y) : x(y) {}
+};
+int run() { Streamer s; Streamer t(7); return s.Post(4) + s.Other(5) * 10 + t.Other(1) * 1000; }

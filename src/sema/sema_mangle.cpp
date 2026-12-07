@@ -796,9 +796,30 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put_name(m, ident_text(s, fd.name));
                 return put_scope(m, function, 0);
             }
-            if (fd.kind != DeclKind::Function || fd.init == 0) return false;
+            if (fd.kind != DeclKind::Function) return false;
             u32 number = 0;
-            if (!lambda_ordinal(p, fd.init, c.a, &number, 0)) return false;
+            if (fd.init == 0 || !lambda_ordinal(p, fd.init, c.a, &number, 0)) {
+                // In a member's default initializer, "TFunction<void()> F = [] {};", typed for a
+                // constructor that uses it: "<lambda_N>" counted in that initializer, then the
+                // member's name and its class. (Of a class that is not a template's.)
+                u32 owner = p->scopes.data[fd.scope].owner;
+                if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) || c.d != 0) return false;
+                u32 field = 0;
+                for (u32 child = p->decls.data[owner].first_child; child != 0 && field == 0; child = p->decls.data[child].next) {
+                    const Decl& cd = p->decls.data[child];
+                    number = 0;
+                    if (cd.kind == DeclKind::Field && cd.init != 0 && cd.name != 0 && cd.name < kNameSpecial && lambda_ordinal(p, cd.init, c.a, &number, 0)) field = child;
+                }
+                if (field == 0) return false;
+                char text[24] = {};
+                int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
+                char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+                std::memcpy(kept, text, static_cast<u64>(len));
+                put(m, 'V');
+                put_name(m, Str{kept, static_cast<u64>(len)});
+                put_name(m, ident_text(s, p->decls.data[field].name));
+                return put_scope(m, field, 0);
+            }
             char text[24] = {};
             int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
             char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));

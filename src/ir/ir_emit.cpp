@@ -9853,10 +9853,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             }
             Val made = convert(e, object, referred, false);
             if (e->why != nullptr) return;
-            Str slot = temp_slot(e, static_cast<u32>(size), align);
-            store(e, made, slot);
+            Str held_at = temp_slot(e, static_cast<u32>(size), align);
+            store(e, made, held_at);
             object = Val{};
-            object.text = slot;
+            object.text = held_at;
             object.type = referred;
             object.scalar = held;
             object.is_lvalue = true;

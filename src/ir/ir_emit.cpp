@@ -7065,7 +7065,9 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
         }
         QualType base_type = layout_type(s, bl);
         Str at = offset_address(e, to, base.offset);
-        if (first_item == 0) {
+        // (A list of designators, "{ .Member = x }", names members only: each base is made
+        // as with nothing.)
+        if (first_item == 0 || p->nodes.data[first_item].kind == NodeKind::Designator) {
             default_into(e, base_type, at, true, 0);
             continue;
         }

@@ -1557,6 +1557,58 @@ bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth) {
     }
 }
 
+// The default arguments of the template's parameters nothing was deduced for (a pack nothing
+// was deduced for is empty): 1, or 0 where one has none or its substitution fails, -1 where it
+// is not known.
+int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
+    const Parser* p = s->p;
+    for (u32 i = 0; i < d->count; ++i) {
+        if (d->slots[i].kind != ArgKind::None) continue;
+        u32 param = d->params[i];
+        const Decl& pd = p->decls.data[param];
+        if (pd.flags & kDeclPack) {
+            // A pack nothing was deduced for is empty.
+            TArg empty = {};
+            empty.kind = ArgKind::Pack;
+            empty.value = u64{s->targs.count} << 32;
+            d->slots[i] = empty;
+            continue;
+        }
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        u32 temp = temp_inst(s, tmpl, parent, d->slots, i);
+        Env env = {temp, param};
+        if (pd.kind == DeclKind::TemplateTypeParam) {
+            if (sx == nullptr || sx->spec_first == 0) return 0;
+            QualType def = read_type_id(s, sx->spec_first, sx->spec_end, env);
+            if (def == 0) return -1;
+            if (is_unresolved(s, def)) return unresolved_why(s, def) == Why::Substitution ? 0 : -1;
+            d->slots[i] = type_arg(canonical(s, def));
+        } else if (pd.kind == DeclKind::TemplateValueParam) {
+            if (pd.init == 0) return 0;
+            // Its type first: "std::enable_if_t<C, int> = 0" takes the template away if C is false.
+            QualType value_type = decl_type(s, param, temp);
+            if (value_type == 0) return -1;
+            if (is_unresolved(s, value_type)) return unresolved_why(s, value_type) == Why::Substitution ? 0 : -1;
+            Value v = {};
+            Why w = Why::None;
+            if (p->nodes.data[pd.init].kind == NodeKind::Nullptr) {
+                v.width = 64;  // "T* = nullptr": a null pointer is the value 0
+                v.is_unsigned = true;
+            } else if (!eval_node(s, pd.init, env, &v, &w)) {
+                return w == Why::Substitution ? 0 : -1;
+            }
+            TArg value = {};
+            value.kind = ArgKind::Value;
+            value.type = canonical(s, value_type);
+            value.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            d->slots[i] = value;
+        } else {
+            return -1;
+        }
+    }
+    return 1;
+}
+
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
@@ -1837,50 +1889,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     }
     // A parameter nothing was deduced for takes its default argument; one that has none
     // cannot be deduced, and the template does not take the call.
-    for (u32 i = 0; i < d.count; ++i) {
-        if (d.slots[i].kind != ArgKind::None) continue;
-        u32 param = d.params[i];
-        const Decl& pd = p->decls.data[param];
-        if (pd.flags & kDeclPack) {
-            // A pack nothing was deduced for is empty.
-            TArg empty = {};
-            empty.kind = ArgKind::Pack;
-            empty.value = u64{s->targs.count} << 32;
-            d.slots[i] = empty;
-            continue;
-        }
-        const DeclSyntax* sx = syntax_or_null(s, param);
-        u32 temp = temp_inst(s, tmpl, parent, d.slots, i);
-        Env env = {temp, param};
-        if (pd.kind == DeclKind::TemplateTypeParam) {
-            if (sx == nullptr || sx->spec_first == 0) return 0;
-            QualType def = read_type_id(s, sx->spec_first, sx->spec_end, env);
-            if (def == 0) return -1;
-            if (is_unresolved(s, def)) return unresolved_why(s, def) == Why::Substitution ? 0 : -1;
-            d.slots[i] = type_arg(canonical(s, def));
-        } else if (pd.kind == DeclKind::TemplateValueParam) {
-            if (pd.init == 0) return 0;
-            // Its type first: "std::enable_if_t<C, int> = 0" takes the template away if C is false.
-            QualType value_type = decl_type(s, param, temp);
-            if (value_type == 0) return -1;
-            if (is_unresolved(s, value_type)) return unresolved_why(s, value_type) == Why::Substitution ? 0 : -1;
-            Value v = {};
-            Why w = Why::None;
-            if (p->nodes.data[pd.init].kind == NodeKind::Nullptr) {
-                v.width = 64;  // "T* = nullptr": a null pointer is the value 0
-                v.is_unsigned = true;
-            } else if (!eval_node(s, pd.init, env, &v, &w)) {
-                return w == Why::Substitution ? 0 : -1;
-            }
-            TArg value = {};
-            value.kind = ArgKind::Value;
-            value.type = canonical(s, value_type);
-            value.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
-            d.slots[i] = value;
-        } else {
-            return -1;
-        }
-    }
+    if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
     u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
     // Its constraints, with the arguments in place: a parameter written with a concept,
     // "template <C T>", then the requires-clauses.
@@ -1937,9 +1946,8 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         return -1;
     }
     if (!deduce_from_argument(&d, pattern, wanted)) return 0;
-    for (u32 i = 0; i < d.count; ++i) {
-        if (d.slots[i].kind == ArgKind::None) return -1;  // (a default argument: not followed)
-    }
+    // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)
+    if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
     u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
     for (u32 i = 0; i < d.count; ++i) {
         if (!is_constrained_param(s, d.params[i])) continue;
@@ -1951,7 +1959,19 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     if (holds != 1) return holds;
     QualType made = conversion_target(s, fn, inst);
     if (made == 0 || is_unresolved(s, made)) return -1;
-    if ((canonical(s, made) & ~kQualMask) != wanted.type) return 0;
+    // What it gives, a reference to it or not: the class wanted, or (not followed) one derived
+    // from it.
+    const Type mt = canonical_type(s, made);
+    QualType gives = canonical(s, mt.kind == TypeKind::LValueRef || mt.kind == TypeKind::RValueRef ? mt.a : made) & ~kQualMask;
+    if (gives != wanted.type) {
+        const Type gc = type_of(s, gives);
+        const Type wc = type_of(s, wanted.type);
+        bool derived = false;
+        Why base_why = Why::None;
+        if (gc.kind != TypeKind::Record) return 0;
+        if (!is_base_of(s, Entity{wc.a, wc.d}, Entity{gc.a, gc.d}, &derived, &base_why, 0) || derived) return -1;
+        return 0;
+    }
     *inst_out = inst;
     return 1;
 }

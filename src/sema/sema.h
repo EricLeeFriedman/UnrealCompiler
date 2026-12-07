@@ -403,6 +403,8 @@ struct Sema {
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
                                         //   as the generator lays the closure out (| kClosureHasObjects)
+    HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
+                                        //   (plain_class in ir_emit.cpp): asked again for every object made
     HashMap<u64, QualType> closure_results;  // a Lambda node | instance << 32 to what calling it returns;
                                              //   0 while that is worked out or if it is not known
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body

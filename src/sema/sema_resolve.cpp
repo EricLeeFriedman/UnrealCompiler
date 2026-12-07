@@ -1668,7 +1668,12 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (d.kind == DeclKind::Function && result != 0 && is_unresolved(s, result)) {
         // "auto f() { return x; }" and "decltype(auto) f() { ... }": what the body returns.
         const Type ft = type_of(s, result);
-        const Type returned = ft.kind == TypeKind::Function && ft.a != 0 ? type_of(s, ft.a) : Type{};
+        Type returned = ft.kind == TypeKind::Function && ft.a != 0 ? type_of(s, ft.a) : Type{};
+        if (returned.kind == TypeKind::LValueRef || returned.kind == TypeKind::RValueRef) {
+            // "auto&", "const auto&", "auto&&".
+            const Type referred = type_of(s, returned.a);
+            if (referred.kind == TypeKind::Unresolved && static_cast<Why>(referred.a) == Why::Auto) returned = referred;
+        }
         Why why = returned.kind == TypeKind::Unresolved ? static_cast<Why>(returned.a) : Why::None;
         bool as_decltype = why == Why::Decltype && kw_at(s, returned.b) == Kw::decltype_ && tok_is(s, returned.b + 1, Tok::LParen) &&
                            kw_at(s, returned.b + 2) == Kw::auto_ && tok_is(s, returned.b + 3, Tok::RParen);
@@ -1690,7 +1695,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             s->deducing_inst = deep ? 0 : inst;
             s->deducing_type = deep ? 0 : result;
             ++s->deducing_depth;
-            QualType deduced = known ? deduced_return(s, decl, inst, as_decltype) : 0;
+            QualType deduced = known ? deduced_return(s, decl, inst, as_decltype, ft.a) : 0;
             --s->deducing_depth;
             s->deducing_fn = outer_fn;
             s->deducing_inst = outer_inst;

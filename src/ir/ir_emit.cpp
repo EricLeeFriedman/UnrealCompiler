@@ -7099,63 +7099,90 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             item = dn.last;
             }
         }
-        if (index >= layout->field_count) {
-            fail(e, "a list of initializers of this form");
-            return 0;
-        }
-        u32 field = s->field_decls.data[layout->first_field + index];
-        QualType field_type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
-        u64 bits = s->field_offsets.data[layout->first_field + index];
-        bool is_bit_field = false;
-        if (field_type != 0) field_bit_width(s, field, layout->inst, &is_bit_field);
-        if (field_type == 0 || is_unresolved(s, field_type) || (bits % 8 != 0 && !is_bit_field)) {
-            fail(e, "a list of initializers for a member of this kind");
-            return 0;
-        }
-        if (p->nodes.data[item].kind == NodeKind::Pack && canonical_type(s, field_type).kind != TypeKind::Array) {
-            fail(e, "a list of initializers for a class with a pack among them");
-            return 0;
-        }
-        Str address = offset_address(e, to, bits / 8);
-        if (is_reference(s, field_type)) {
-            bind_member(e, field_type, item, address);
-            continue;
-        }
-        if (canonical_type(s, field_type).kind == TypeKind::Record) {
-            if (item == written && takes_elided(e, item, field_type & ~kQualMask)) {
-                next = list_items_into(e, item, address, field_type & ~kQualMask, true);
+        // One member from `from` (`own`: the item as written, not an element of a pack).
+        auto field_from = [&](u32 from, bool own) -> bool {
+            if (index >= layout->field_count) {
+                fail(e, "a list of initializers of this form");
+                return false;
+            }
+            u32 field = s->field_decls.data[layout->first_field + index];
+            QualType field_type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
+            u64 bits = s->field_offsets.data[layout->first_field + index];
+            bool is_bit_field = false;
+            if (field_type != 0) field_bit_width(s, field, layout->inst, &is_bit_field);
+            if (field_type == 0 || is_unresolved(s, field_type) || (bits % 8 != 0 && !is_bit_field)) {
+                fail(e, "a list of initializers for a member of this kind");
+                return false;
+            }
+            if (p->nodes.data[from].kind == NodeKind::Pack && canonical_type(s, field_type).kind != TypeKind::Array) {
+                fail(e, "a list of initializers for a class with a pack among them");
+                return false;
+            }
+            Str address = offset_address(e, to, bits / 8);
+            if (is_reference(s, field_type)) {
+                bind_member(e, field_type, from, address);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Record) {
+                if (own && takes_elided(e, from, field_type & ~kQualMask)) {
+                    next = list_items_into(e, from, address, field_type & ~kQualMask, true);
+                    return true;
+                }
+                object_into(e, from, address, field_type & ~kQualMask);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Array && p->nodes.data[from].kind == NodeKind::InitList) {
+                array_into(e, from, address, field_type);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Array && own) {
+                // An array member with its braces left out: its elements are the items from here
+                // on ("std::array<int, 2> a{1, 2}"). (Not a string, which an array of characters
+                // is made from as a whole.)
+                Expr given = p->nodes.data[from].kind == NodeKind::Pack ? Expr{} : body_expr(&e->typer, from);
+                if (given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Array) {
+                    fail(e, "a list of initializers for an array member from an array");
+                    return false;
+                }
+                next = array_items_into(e, from, address, field_type, true);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Closure) {
+                closure_into(e, from, address, field_type);
+                return true;
+            }
+            Scalar sc = scalar_of(s, field_type);
+            if (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[from].kind == NodeKind::InitList) {
+                fail(e, "a list of initializers for a member that is not a number, a pointer or an object");
+                return false;
+            }
+            Val value = convert(e, rvalue(e, from), field_type & ~kQualMask, false);
+            store_member(e, value, address, layout, field, bits);
+            return true;
+        };
+        if (p->nodes.data[item].kind == NodeKind::Pack && item == written && index < layout->field_count) {
+            // "pattern..." for members that are not an array: a member from the pattern for each
+            // element of the packs it names ("T(Forward<A>(Args)...)" of an aggregate).
+            u32 at_field = s->field_decls.data[layout->first_field + index];
+            QualType at_type = p->decls.data[at_field].kind == DeclKind::Field ? decl_type(s, at_field, layout->inst) : 0;
+            if (at_type != 0 && !is_unresolved(s, at_type) && canonical_type(s, at_type).kind != TypeKind::Array) {
+                PackUse use = {};
+                if (!body_pack_use(&e->typer, item, &use)) {
+                    fail(e, "an initializer that is a pack whose elements are not known");
+                    return 0;
+                }
+                for (u32 k = 0; k < use.count && e->why == nullptr; ++k, ++index) {
+                    u32 before = body_pack_begin(&e->typer, use, k);
+                    bool made = field_from(p->nodes.data[item].first, false);
+                    flush_temps(e);
+                    body_pack_end(&e->typer, use, before);
+                    if (!made) return 0;
+                }
+                --index;  // (the loop's step brings it back)
                 continue;
             }
-            object_into(e, item, address, field_type & ~kQualMask);
-            continue;
         }
-        if (canonical_type(s, field_type).kind == TypeKind::Array && p->nodes.data[item].kind == NodeKind::InitList) {
-            array_into(e, item, address, field_type);
-            continue;
-        }
-        if (canonical_type(s, field_type).kind == TypeKind::Array && item == written) {
-            // An array member with its braces left out: its elements are the items from here
-            // on ("std::array<int, 2> a{1, 2}"). (Not a string, which an array of characters
-            // is made from as a whole.)
-            Expr given = p->nodes.data[item].kind == NodeKind::Pack ? Expr{} : body_expr(&e->typer, item);
-            if (given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Array) {
-                fail(e, "a list of initializers for an array member from an array");
-                return 0;
-            }
-            next = array_items_into(e, item, address, field_type, true);
-            continue;
-        }
-        if (canonical_type(s, field_type).kind == TypeKind::Closure) {
-            closure_into(e, item, address, field_type);
-            continue;
-        }
-        Scalar sc = scalar_of(s, field_type);
-        if (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[item].kind == NodeKind::InitList) {
-            fail(e, "a list of initializers for a member that is not a number, a pointer or an object");
-            return 0;
-        }
-        Val value = convert(e, rvalue(e, item), field_type & ~kQualMask, false);
-        store_member(e, value, address, layout, field, bits);
+        if (!field_from(item, item == written)) return 0;
     }
     // The members the list does not reach have their own initializers, if any.
     // (Not a union's: the one member written is the one it holds.)
@@ -7537,10 +7564,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;
     bool empty_list = false;
+    u32 first = 0;      // the first argument written, where they are a list
+    bool is_list = false;
     if (init != 0) {
         const Node& n = p->nodes.data[init];
-        u32 first = 0;
-        bool is_list = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit;
+        is_list = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit;
         if (is_list) {
             first = empty_pack ? 0 : n.first;
             empty_list = first == 0;
@@ -7609,6 +7637,15 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 return;
             }
         }
+    }
+    if (r.implicit == kImplicitAggregate) {
+        // "T(a, b)" of an aggregate: its members from the arguments, as from "{a, b}".
+        if (!is_list || first == 0) {
+            fail(e, "an aggregate made from parentheses written this way");
+            return;
+        }
+        list_items_into(e, first, to, type & ~kQualMask, false);
+        return;
     }
     if (r.implicit == kImplicitDefault) {
         // No constructor of the class's own: its members' initializers, after zeros if the

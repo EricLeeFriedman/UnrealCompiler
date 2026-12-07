@@ -5537,7 +5537,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
                 put_text(scratch, str_lit("-"));
             } else {
                 OverloadResult r = constructor_for(t, canonical(s, c.a), d.init, false, 0);
-                if (r.kind == Overload::None) {
+                if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
                     put_text(scratch, str_lit("-"));
                 } else if (r.kind == Overload::Chosen) {
                     u64 at = scratch->pos;
@@ -5567,7 +5567,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
         bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
         OverloadResult r = constructor_for(t, type, d.init, direct, 0);
-        if (r.kind == Overload::None) {
+        if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
             put_text(scratch, str_lit("-"));
         } else if (r.kind == Overload::Chosen) {
             if (r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);

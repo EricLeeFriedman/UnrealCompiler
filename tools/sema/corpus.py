@@ -16,6 +16,23 @@ Three steps, each its own command, each writing into --work (bench-results/corpu
     python tools/sema/corpus.py jobs [--per-module 10]
     python tools/sema/corpus.py run [--jobs 8] [--timeout 120]
 
+Two more carry the corpus to a machine without the engine build, MSVC or the Windows SDK (a
+Linux cloud container; docs/cloud-swarm.md):
+
+  pack    (Windows, after jobs and run) sema_dump --deps lists every file each job reads; those
+          files, except the engine's own files that git tracks at the pinned commit, go into
+          corpus-inputs-<engine sha>.tar.gz (split into parts under 1.9 GB) with the job files,
+          predefines, results.json and manifest.json, under --work/pack.
+  unpack  (anywhere) rebuilds a work folder from the archive and an engine clone at the same
+          commit. Files keep their Windows paths, drive X: under <work>/root/X, so
+          run --windows-root <work>/root reads the job files as they are.
+  diff    compares two results.json, job by job.
+
+    python tools/sema/corpus.py pack
+    python3 tools/sema/corpus.py --work /tmp/corpus unpack corpus-inputs-*.tar.gz* --engine ~/UnrealEngine
+    python3 tools/sema/corpus.py --work /tmp/corpus run --sema-dump build/ninja-release/tests/sema/sema_dump --windows-root /tmp/corpus/root
+    python3 tools/sema/corpus.py diff /tmp/corpus/expected-results.json /tmp/corpus/results.json
+
 The compiles read the engine's own Intermediate folder (generated headers, response files), so
 UBT's makefile and the headers it writes must be there: export writes them. Nothing is built.
 """
@@ -121,7 +138,7 @@ NOT_GENERATED = re.compile(r"^; not generated: (\S+): (.*)$", re.M)
 WHERE = re.compile(r"^; not generated: \S+: (.*)\n;   at (.*)$", re.M)
 
 
-def run_one(sema_dump: str, work: str, name: str, timeout: int):
+def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=()):
     jobs_dir = os.path.join(work, "jobs")
     out_dir = os.path.join(work, "out")
     listing = os.path.join(out_dir, name + ".list")
@@ -129,7 +146,7 @@ def run_one(sema_dump: str, work: str, name: str, timeout: int):
         f.write(os.path.join(jobs_dir, name + ".job") + "\t" + os.path.join(out_dir, name) + "\n")
     start = time.time()
     try:
-        r = subprocess.run([sema_dump, "--jobs", listing, "--ir", "--no-debug-info"], capture_output=True, text=True, timeout=timeout, errors="replace")
+        r = subprocess.run([sema_dump, "--jobs", listing, "--ir", "--no-debug-info", *extra], capture_output=True, text=True, timeout=timeout, errors="replace")
     except subprocess.TimeoutExpired:
         return {"name": name, "status": "timeout", "seconds": timeout}
     seconds = time.time() - start
@@ -167,7 +184,8 @@ def cmd_run(args) -> int:
     sema_dump = os.path.abspath(args.sema_dump)
     start = time.time()
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        results = list(pool.map(lambda n: run_one(sema_dump, args.work, n, args.timeout), names))
+        extra = ["--windows-root", os.path.abspath(args.windows_root)] if args.windows_root else []
+        results = list(pool.map(lambda n: run_one(sema_dump, args.work, n, args.timeout, extra), names))
     wall = time.time() - start
     counts = collections.Counter(r["status"] for r in results)
     reasons = collections.Counter(why for r in results for why in r.get("not_generated", []))
@@ -191,6 +209,182 @@ def cmd_run(args) -> int:
     return 0 if counts["crash"] == 0 else 1
 
 
+PART_SIZE = 1900 * 1024 * 1024  # under GitHub's 2 GB limit for a release asset
+PREDEFINES = re.compile(r"^predefines (.*)$", re.M)
+
+
+def drive_path(path: str) -> str:
+    """A Windows path as the archive keeps it: "D:\\a\\b" is "D/a/b"."""
+    path = os.path.normpath(path).replace("\\", "/")
+    if len(path) < 3 or path[1] != ":":
+        raise ValueError(f"not a drive path: {path}")
+    return path[0].upper() + path[2:]
+
+
+def cmd_pack(args) -> int:
+    import tarfile
+    work = os.path.abspath(args.work)
+    names = json.load(open(os.path.join(work, "jobs.json")))["jobs"]
+    if args.engine:
+        engine = os.path.abspath(args.engine)
+    else:
+        import bench
+        engine = str(bench.resolve_engine_root(argparse.Namespace(engine=None), bench.load_config(None)))
+    commit = subprocess.run(["git", "-C", engine, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    # What git tracks, unchanged, comes from the receiver's own clone; the rest is shipped.
+    tracked = set(subprocess.run(["git", "-C", engine, "ls-files", "-z"], capture_output=True, check=True).stdout.decode("utf-8").split("\0"))
+    changed = subprocess.run(["git", "-C", engine, "diff", "--name-only", "-z", "HEAD"], capture_output=True, check=True).stdout.decode("utf-8").split("\0")
+    tracked.difference_update(changed)
+    tracked.discard("")
+    tracked_lower = {t.lower(): t for t in tracked}
+
+    out = os.path.join(work, "pack")
+    deps_dir = os.path.join(out, "deps")
+    os.makedirs(deps_dir, exist_ok=True)
+    sema_dump = os.path.abspath(args.sema_dump)
+
+    def deps_of(name):
+        listing = os.path.join(deps_dir, name + ".list")
+        deps = os.path.join(deps_dir, name + ".deps")
+        with open(listing, "w", encoding="utf-8") as f:
+            f.write(os.path.join(work, "jobs", name + ".job") + "\t" + os.path.join(deps_dir, name) + "\n")
+        try:
+            subprocess.run([sema_dump, "--jobs", listing, "--deps", deps], capture_output=True, timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            pass  # what it read before the limit is listed only if it finished: say so below
+        if not os.path.exists(deps):
+            return name, None
+        return name, open(deps, encoding="utf-8").read().split("\n")
+
+    files = set()
+    missing = []
+    start = time.time()
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        for name, deps in pool.map(deps_of, names):
+            if deps is None:
+                missing.append(name)
+                continue
+            files.update(d for d in deps if d)
+    if missing:
+        print(f"{len(missing)} jobs wrote no list of files (crashed or timed out): {missing[:5]}")
+        return 1
+    print(f"{len(files)} files read by {len(names)} jobs ({time.time() - start:.0f} s)")
+
+    engine_key = drive_path(engine).lower() + "/"
+    from_clone, shipped = [], []
+    for path in sorted(files):
+        key = drive_path(path)
+        rel = key[len(engine_key):] if key.lower().startswith(engine_key) else None
+        if rel is not None and rel.lower() in tracked_lower:
+            from_clone.append(tracked_lower[rel.lower()])
+        else:
+            shipped.append((path, key))
+
+    archive = os.path.join(out, f"corpus-inputs-{commit[:10]}.tar.gz")
+    size = 0
+    with tarfile.open(archive, "w:gz", compresslevel=6) as tar:
+        for path, key in shipped:
+            tar.add(path, arcname="root/" + key, recursive=False)
+            size += os.path.getsize(path)
+        predefines_added = set()
+        for name in names:
+            text = open(os.path.join(work, "jobs", name + ".job"), encoding="utf-8").read()
+            predefines = PREDEFINES.search(text).group(1)
+            if predefines not in predefines_added:
+                predefines_added.add(predefines)
+                tar.add(predefines, arcname="predefines/" + os.path.basename(predefines))
+            tar.add(os.path.join(work, "jobs", name + ".job"), arcname="jobs/" + name + ".job")
+        for extra in ("jobs.json", "results.json", "report.md"):
+            if os.path.exists(os.path.join(work, extra)):
+                tar.add(os.path.join(work, extra), arcname=extra)
+        frontend = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        manifest = {"engine_commit": commit, "frontend_commit": frontend,  # results.json is this commit's "engine_root": engine, "engine_root_in_archive": drive_path(engine),
+                    "jobs": len(names), "shipped_files": len(shipped), "shipped_bytes": size, "engine_files": len(from_clone),
+                    "made": time.strftime("%Y-%m-%d %H:%M:%S")}
+        for name, text in (("manifest.json", json.dumps(manifest, indent=1)), ("engine-files.txt", "\n".join(from_clone) + "\n")):
+            path = os.path.join(out, name)
+            open(path, "w", encoding="utf-8", newline="\n").write(text)
+            tar.add(path, arcname=name)
+    total = os.path.getsize(archive)
+    parts = [archive]
+    if total > PART_SIZE:
+        parts = []
+        with open(archive, "rb") as f:
+            while chunk := f.read(PART_SIZE):
+                parts.append(f"{archive}.part{len(parts):02d}")
+                open(parts[-1], "wb").write(chunk)
+        os.remove(archive)
+    print(f"{len(shipped)} files shipped ({size / 2**20:.0f} MB before compression), {len(from_clone)} taken from the engine clone")
+    print(f"archive: {total / 2**20:.0f} MB in {len(parts)} file(s):")
+    for p in parts:
+        print("  " + p)
+    return 0
+
+
+def cmd_unpack(args) -> int:
+    import shutil
+    import tarfile
+    work = os.path.abspath(args.work)
+    os.makedirs(work, exist_ok=True)
+    parts = sorted(args.archive)
+    if len(parts) > 1 or parts[0].endswith(".part00"):
+        joined = os.path.join(work, "archive.tar.gz")
+        with open(joined, "wb") as out:
+            for p in parts:
+                with open(p, "rb") as f:
+                    shutil.copyfileobj(f, out)
+        parts = [joined]
+    with tarfile.open(parts[0], "r:gz") as tar:
+        tar.extractall(work, filter="data")
+    manifest = json.load(open(os.path.join(work, "manifest.json")))
+    engine = os.path.abspath(args.engine)
+    commit = subprocess.run(["git", "-C", engine, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    if commit != manifest["engine_commit"]:
+        print(f"the engine clone is at {commit}, the corpus was made at {manifest['engine_commit']}")
+        return 1
+    root = os.path.join(work, "root")
+    engine_dest = os.path.join(root, *manifest["engine_root_in_archive"].split("/"))
+    copied = 0
+    for rel in open(os.path.join(work, "engine-files.txt"), encoding="utf-8").read().split("\n"):
+        if not rel:
+            continue
+        dest = os.path.join(engine_dest, *rel.split("/"))
+        if not os.path.exists(dest):
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copy2(os.path.join(engine, *rel.split("/")), dest)
+            copied += 1
+    # The predefines are read by the host, not through the file tree: point at them here.
+    jobs_dir = os.path.join(work, "jobs")
+    for name in os.listdir(jobs_dir):
+        path = os.path.join(jobs_dir, name)
+        text = open(path, encoding="utf-8").read()
+        text = PREDEFINES.sub(lambda m: "predefines " + os.path.join(work, "predefines", m.group(1).replace("\\", "/").split("/")[-1]), text)
+        open(path, "w", encoding="utf-8", newline="\n").write(text)
+    if os.path.exists(os.path.join(work, "results.json")):
+        os.replace(os.path.join(work, "results.json"), os.path.join(work, "expected-results.json"))
+    print(f"unpacked {manifest['jobs']} jobs into {work}: {manifest['shipped_files']} files from the archive, {copied} from the engine clone")
+    print(f"run with: --work {work} run --windows-root {root}")
+    return 0
+
+
+def cmd_diff(args) -> int:
+    before = {r["name"]: r for r in json.load(open(args.before))["results"]}
+    after = {r["name"]: r for r in json.load(open(args.after))["results"]}
+    changed = collections.Counter()
+    for name in sorted(before.keys() & after.keys()):
+        a, b = before[name], after[name]
+        if a["status"] != b["status"] or sorted(a.get("not_generated", [])) != sorted(b.get("not_generated", [])):
+            changed[(a["status"], b["status"])] += 1
+            if a["status"] != b["status"]:
+                print(f"{name}: {a['status']} -> {b['status']}")
+    counts = lambda rs: collections.Counter(r["status"] for r in rs.values())
+    print(f"before: {dict(counts(before))}")
+    print(f"after:  {dict(counts(after))}")
+    print(f"{sum(changed.values())} of {len(before.keys() & after.keys())} jobs differ"
+          + (f"; only in one: {len(before.keys() ^ after.keys())}" if before.keys() ^ after.keys() else ""))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", default=os.path.join(REPO, "bench-results", "corpus"))
@@ -205,7 +399,22 @@ def main() -> int:
     sp.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
     sp.add_argument("--timeout", type=int, default=120)
     sp.add_argument("--only", action="append", default=[])
+    sp.add_argument("--windows-root", help="where an unpacked corpus keeps its drives (off Windows)")
     sp.set_defaults(func=cmd_run)
+    sp = sub.add_parser("pack")
+    sp.add_argument("--sema-dump", default=os.path.join(REPO, "build", "default", "tests", "sema", "Release", "sema_dump.exe"))
+    sp.add_argument("--engine", help="the engine checkout the jobs read (default: bench.json's)")
+    sp.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
+    sp.add_argument("--timeout", type=int, default=300)
+    sp.set_defaults(func=cmd_pack)
+    sp = sub.add_parser("unpack")
+    sp.add_argument("archive", nargs="+", help="the archive, or all its parts")
+    sp.add_argument("--engine", required=True, help="an engine clone at the manifest's commit")
+    sp.set_defaults(func=cmd_unpack)
+    sp = sub.add_parser("diff")
+    sp.add_argument("before")
+    sp.add_argument("after")
+    sp.set_defaults(func=cmd_diff)
     args = parser.parse_args()
     return args.func(args)
 

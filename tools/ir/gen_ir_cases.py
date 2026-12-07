@@ -22,9 +22,10 @@ A function that is not generated is a failure, except in a case whose name start
 
 Off Windows (a Linux cloud container, say) both programs are built for the host instead: see
 retarget(). The modules sema_dump writes are the same on every host, so the file written is too.
-A few cases cannot match there (HOST_DIFFERENCES); Windows still checks those in full.
+A few cases cannot match there (HOST_DIFFERENCES, and more with a clang other than the pinned
+20: OTHER_CLANG_DIFFERENCES); Windows still checks those in full.
 
-    python3 tools/ir/gen_ir_cases.py --sema-dump build/ninja-release/tests/sema/sema_dump
+    python3 tools/ir/gen_ir_cases.py --sema-dump build/ninja-release/tests/sema/sema_dump --clang <llvm 20>/bin/clang++
 """
 import argparse
 import importlib.util
@@ -52,9 +53,15 @@ HOST_TRIPLE = "x86_64-pc-linux-gnu"
 
 
 # Cases that cannot match off Windows, and why. Their failures are printed but not counted, so
-# the file can still be written there; Windows (and CI) still checks them in full.
+# the file can still be written there; Windows still checks them in full.
 HOST_DIFFERENCES = {
-    # Ubuntu's clang 18 mangles and returns some things differently from the pinned clang 20.
+    "variadic_function_definitions_with_va_start": "a Windows va_list is not the host's",
+    "pragmas_that_tell_the_linker": "linker directives for link.exe",
+    "inline_variables_made_when_the_program_starts": "start-up order differs on ELF",
+    "throw: the object made here and the tables that say what may catch it": "throwing needs the Windows runtime",
+}
+# And with a clang other than the pinned 20 (Ubuntu's 18, say), these too.
+OTHER_CLANG_DIFFERENCES = {
     "functions_that_return_auto": "clang 18 mangles a deduced result differently",
     "auto_ref_return_plain_function": "clang 18 mangles a deduced result differently",
     "deduced_results_of_plain_and_member_functions": "clang 18 mangles a deduced result differently",
@@ -63,13 +70,8 @@ HOST_DIFFERENCES = {
     "empty_pack_temporary_construct": "clang 18 returns an empty class differently",
     "function_names_as_strings": "clang 18 spells __FUNCSIG__ differently",
     "function_names_inside_lambdas": "clang 18 spells __FUNCSIG__ differently",
-    # What retargeting cannot carry over.
-    "variadic_function_definitions_with_va_start": "a Windows va_list is not the host's",
-    "new_and_delete_of_types_aligned_more_than_sixteen": "needs the Windows runtime's aligned new",
-    "pragmas_that_tell_the_linker": "linker directives for link.exe",
-    "inline_variables_made_when_the_program_starts": "start-up order differs on ELF",
-    "pointers_to_member_functions": "Windows member-pointer thunks at -O2",
-    "member_function_pointers_of_classes_with_several_bases": "Windows member-pointer thunks at -O2",
+    "pointers_to_member_functions": "clang 18 at -O2",
+    "member_function_pointers_of_classes_with_several_bases": "clang 18 at -O2",
 }
 
 
@@ -90,6 +92,13 @@ UC_SHIM(void, uc_delete, "??3@YAXPEAX@Z", (void* p), { free(p); })
 UC_SHIM(void, uc_delete_sized, "??3@YAXPEAX_K@Z", (void* p, unsigned long long n), { (void)n; free(p); })
 UC_SHIM(void, uc_delete_array, "??_V@YAXPEAX@Z", (void* p), { free(p); })
 UC_SHIM(void, uc_delete_array_sized, "??_V@YAXPEAX_K@Z", (void* p, unsigned long long n), { (void)n; free(p); })
+static void* uc_aligned(unsigned long long n, unsigned long long a) { return aligned_alloc(a, (n + a - 1) / a * a); }
+UC_SHIM(void*, uc_new_aligned, "??2@YAPEAX_KW4align_val_t@std@@@Z", (unsigned long long n, unsigned long long a), { return uc_aligned(n, a); })
+UC_SHIM(void*, uc_new_array_aligned, "??_U@YAPEAX_KW4align_val_t@std@@@Z", (unsigned long long n, unsigned long long a), { return uc_aligned(n, a); })
+UC_SHIM(void, uc_delete_aligned, "??3@YAXPEAXW4align_val_t@std@@@Z", (void* p, unsigned long long a), { (void)a; free(p); })
+UC_SHIM(void, uc_delete_sized_aligned, "??3@YAXPEAX_KW4align_val_t@std@@@Z", (void* p, unsigned long long n, unsigned long long a), { (void)n; (void)a; free(p); })
+UC_SHIM(void, uc_delete_array_aligned, "??_V@YAXPEAXW4align_val_t@std@@@Z", (void* p, unsigned long long a), { (void)a; free(p); })
+UC_SHIM(void, uc_delete_array_sized_aligned, "??_V@YAXPEAX_KW4align_val_t@std@@@Z", (void* p, unsigned long long n, unsigned long long a), { (void)n; (void)a; free(p); })
 void _purecall(void) { abort(); }
 void __std_terminate(void) { abort(); }
 // Function-local statics, as the Windows runtime guards them (one thread here).
@@ -194,10 +203,13 @@ def clang_ir(clang, folder):
     return open(os.path.join(folder, "theirs.ll"), encoding="utf-8").read()
 
 
+KNOWN = {}  # set in main(): what this host and clang cannot match
+
+
 def counted(case):
     """1 for a failure, or 0 for one this host is known to have (printed all the same)."""
-    if os.name != "nt" and case["name"] in HOST_DIFFERENCES:
-        print(f"  (known off Windows: {HOST_DIFFERENCES[case['name']]})")
+    if case["name"] in KNOWN:
+        print(f"  (known here: {KNOWN[case['name']]})")
         return 0
     return 1
 
@@ -217,7 +229,9 @@ def retarget(clang, folder, source, name):
     # become absolute addresses, which a program that is not position independent can hold.
     text = text.replace("ptrtoint (ptr @__ImageBase to i64)", "0")
     text = re.sub(r"= comdat (largest|exactmatch|samesize)$", "= comdat any", text, flags=re.M)  # (ELF has only "any")
-    text = re.sub(r'([@$])"([^"]*)"', lambda m: m.group(1) + '"' + host_name(m.group(2)) + '"', text)
+    # (Type names, %"...", and string constants, c"...", are passed over whole: a string's bytes
+    # may hold '@' and '$' before a quote.)
+    text = re.sub(r'%"[^"]*"|(?<![\w.$])c"[^"]*"|([@$])"([^"]*)"', lambda m: m.group(0) if m.group(1) is None else m.group(1) + '"' + host_name(m.group(2)) + '"', text)
     with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     return ""
@@ -251,6 +265,12 @@ def main():
     parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "ir", "ir_cases.txt"))
     parser.add_argument("--out", default=os.path.join(HERE, "..", "..", "tests", "ir", "ir_cases.inc"))
     args = parser.parse_args()
+    if os.name != "nt":
+        KNOWN.update(HOST_DIFFERENCES)
+        version = subprocess.run([args.clang, "--version"], capture_output=True, text=True).stdout
+        if not re.search(r"clang version 20\.", version):
+            print(f"not the pinned clang 20 ({version.splitlines()[0] if version else args.clang}): a few cases are not compared")
+            KNOWN.update(OTHER_CLANG_DIFFERENCES)
 
     cases = parse_cases(open(args.cases, encoding="utf-8").read())
     work = tempfile.mkdtemp(prefix="uc_ir_")

@@ -169,11 +169,11 @@ inline bool is_file_node(const FileTree* tree, u32 node) {
     return node != 0 && !(tree->nodes.data[node].flags & kFsDirectory);
 }
 
-bool find_include(Pp* pp, Str name, bool angled, u32 search_from, Found* out) {
+bool find_include_node(Pp* pp, Str name, bool angled, u32 search_from, Found* out) {
     FileTree* tree = &pp->session->tree;
     ++pp->stats.include_lookups;
     *out = {};
-    if (path_is_absolute(name)) {
+    if (path_is_absolute(tree, name)) {
         out->node = file_tree_lookup(tree, pp->cwd_node, name);
         return is_file_node(tree, out->node);
     }
@@ -229,6 +229,13 @@ bool find_include(Pp* pp, Str name, bool angled, u32 search_from, Found* out) {
     out->node = entry.node;
     out->dir_index = entry.dir_index + 1;
     out->dir = pp->search_dirs.data[entry.dir_index].name;
+    return true;
+}
+
+// Marks what it finds kFsFound: the files a compile needs, for sema_dump --deps.
+bool find_include(Pp* pp, Str name, bool angled, u32 search_from, Found* out) {
+    if (!find_include_node(pp, name, angled, search_from, out)) return false;
+    pp->session->tree.nodes.data[out->node].flags |= kFsFound;
     return true;
 }
 

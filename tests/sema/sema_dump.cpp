@@ -23,6 +23,11 @@
 //       their class) are defined once, in <file>.ll, which --pch-out then writes too, as
 //       clang-cl does in a /Yc PCH's object; the modules made with --pch only declare them.
 //
+//   --windows-root <dir>: off Windows, read the jobs' paths by Windows rules, with drive X: at
+//       <dir>/X (the corpus inputs unpacked on Linux; docs/cloud-swarm.md).
+//   --deps <file>: when done, <file> gets the path of every file the jobs read or an #include
+//       or __has_include found, one per line (what tools/sema/corpus.py pack ships).
+//
 // A test tool: it uses stdio, which the compiler itself does not.
 #include "pp_job.h"
 #include "pch.h"
@@ -39,6 +44,8 @@ static double seconds_since(std::chrono::steady_clock::time_point t0) {
 int main(int argc, char** argv) {
     const char* list_path = nullptr;
     const char* trace_path = nullptr;
+    const char* windows_root = nullptr;
+    const char* deps_path = nullptr;
     int passes = 1;
     bool types = false;
     bool mangle = false;  // write each function's and variable's mangled name to <output file>.mangled
@@ -69,6 +76,10 @@ int main(int argc, char** argv) {
             pch_in = argv[++i];
         } else if (strcmp(argv[i], "--pch-obj") == 0) {
             pch_obj = true;
+        } else if (strcmp(argv[i], "--windows-root") == 0 && i + 1 < argc) {
+            windows_root = argv[++i];
+        } else if (strcmp(argv[i], "--deps") == 0 && i + 1 < argc) {
+            deps_path = argv[++i];
         } else if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
             trace_path = argv[++i];
         } else {
@@ -98,6 +109,10 @@ int main(int argc, char** argv) {
     Arena& keyword_arena = *push_struct_zero<Arena>(&roots);
     if (!pp_session_init(&session) || !pp_init(&pp, &session) || !arena_init(&keyword_arena, {.reserve_size = megabytes(64), .name = "sema_dump keywords"})) {
         fprintf(stderr, "sema_dump: cannot reserve memory\n");
+        return 2;
+    }
+    if (windows_root != nullptr && !file_tree_set_windows_root(&session.tree, Str{windows_root, strlen(windows_root)})) {
+        fprintf(stderr, "sema_dump: --windows-root %s is too long\n", windows_root);
         return 2;
     }
     keyword_table_init(&keywords, &session, &keyword_arena);
@@ -327,6 +342,24 @@ int main(int argc, char** argv) {
             return 2;
         }
         fwrite(trace_arena.base, 1, trace_arena.pos, out);
+        fclose(out);
+    }
+    if (deps_path != nullptr) {
+        FILE* out = fopen(deps_path, "wb");
+        if (!out) {
+            fprintf(stderr, "sema_dump: cannot write %s\n", deps_path);
+            return 2;
+        }
+        const FileTree* tree = &session.tree;
+        for (u32 node = FileTree::kRoot + 1; node < tree->nodes.count; ++node) {
+            const FsNode& n = tree->nodes.data[node];
+            bool read = n.file != 0 && !(n.flags & kFsVirtual);
+            if (!read && !(n.flags & kFsFound)) continue;
+            u64 mark = arena_pos(&arena);
+            Str path = file_tree_path(tree, &arena, node);
+            fprintf(out, "%.*s\n", static_cast<int>(path.len), path.data);
+            arena_reset_to(&arena, mark);
+        }
         fclose(out);
     }
     return failed;

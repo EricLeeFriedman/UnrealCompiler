@@ -8,7 +8,9 @@
 // A node's index is the file's identity: two spellings of a path (`a/../b.h`, `B.H` on Windows)
 // reach the same node, which is how `#pragma once` recognises a file.
 //
-// Names compare without regard to ASCII case on Windows and exactly elsewhere. `..` is resolved
+// Names compare without regard to ASCII case on Windows and exactly elsewhere, unless the tree
+// is given a Windows root: then Windows rules hold on any host, which is how a Linux machine
+// reads compiles recorded on Windows (docs/cloud-swarm.md). `..` is resolved
 // by name, not through symbolic links. A listing is never refreshed: a file created after its
 // directory was listed is not seen (the compile server will need an invalidation rule for
 // generated headers; a single compile does not).
@@ -25,6 +27,7 @@ enum : u16 {
     kFsDirectory = 1 << 0,
     kFsListed = 1 << 1,   // a directory whose entries are all in the tree
     kFsVirtual = 1 << 2,  // added with file_tree_add; never looked for on disk
+    kFsFound = 1 << 3,    // a file an #include or __has_include found (see file_tree_found)
 };
 
 struct FsNode {
@@ -45,12 +48,20 @@ struct FileTree {
     Array<FsNode> nodes;  // [0] is "no node"
     HashIndex index;
     u64 directories_listed;
+    // Off Windows, Windows rules for paths when set (file_tree_set_windows_root): drive X: is
+    // the host directory <windows_root>/X.
+    u32 windows_root_len;
+    char windows_root[512];
 };
 UC_ASSERT_PLAIN_DATA(FileTree);
 
 // Reserves the tree's arenas. Returns false if the OS refuses. The tree must be all-zero.
 bool file_tree_init(FileTree* tree);
 void file_tree_destroy(FileTree* tree);
+
+// Off Windows: follow Windows rules for paths from now on, with drive X: at `host_dir`/X.
+// Call it before anything is looked up. Returns false if `host_dir` is too long.
+bool file_tree_set_windows_root(FileTree* tree, Str host_dir);
 
 // The entry called `name` in directory `dir`, or 0. Lists the directory if it has not been.
 u32 file_tree_child(FileTree* tree, u32 dir, Str name);
@@ -75,7 +86,7 @@ inline bool file_tree_is_directory(const FileTree* tree, u32 node) {
     return (tree->nodes[node].flags & kFsDirectory) != 0;
 }
 
-// True if `path` is absolute: "/x" everywhere, and "X:/x" or "\x" on Windows.
-bool path_is_absolute(Str path);
+// True if `path` is absolute: "/x" everywhere, and "X:/x" or "\x" under Windows rules.
+bool path_is_absolute(const FileTree* tree, Str path);
 
 }  // namespace uc

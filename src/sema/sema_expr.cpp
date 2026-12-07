@@ -2970,11 +2970,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // "using N::f;" inside a function: the functions it names, beside whatever else the
         // call finds.
         u32 also = 0;
-        // ("std::memset(...)" through "namespace std { using ::memset; }": the functions it names.)
+        // ("std::memset(...)" through "namespace std { using ::memset; }": the functions it names.
+        // So through one that names another such, "namespace acl_impl { using rtm_impl::bit_cast; }"
+        // where rtm_impl has "using std::bit_cast;".)
         for (u32 steps = 0; steps < 4 && p->decls.data[found].kind == DeclKind::UsingDecl && p->decls.data[found].target != 0; ++steps) {
             ScopeKind where = p->scopes.data[p->decls.data[found].scope].kind;
-            if (where == ScopeKind::Namespace && (p->decls.data[p->decls.data[found].target].kind == DeclKind::Function ||
-                                                  p->decls.data[p->decls.data[found].target].kind == DeclKind::FunctionTemplate)) {
+            const Decl& named = p->decls.data[p->decls.data[found].target];
+            if (where == ScopeKind::Namespace && (named.kind == DeclKind::Function || named.kind == DeclKind::FunctionTemplate ||
+                                                  (named.kind == DeclKind::UsingDecl && p->scopes.data[named.scope].kind == ScopeKind::Namespace))) {
                 found = p->decls.data[found].target;
                 continue;
             }
@@ -3587,7 +3590,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             object_quals = qt_quals(canonical(s, oc.a));
             oc = canonical_type(s, oc.a);
         }
-        if (oc.kind != TypeKind::Record) return unknown();
+        if (oc.kind != TypeKind::Record && oc.kind != TypeKind::Closure) return unknown();
         QualType member = canonical(s, mc.a);
         if (type_of(s, member).kind == TypeKind::Function) {
             if (t->called_member != n.first) {
@@ -3861,7 +3864,14 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
             bool simple = co.kind == TypeKind::Builtin || co.kind == TypeKind::Enum || co.kind == TypeKind::Pointer || co.kind == TypeKind::Array;
             if (co.kind == TypeKind::Builtin && co.builtin == Builtin::Void) simple = false;
             Expr converted = {};
-            if (simple && class_scalar_conversion(s, object, false, &converted) == 0) {
+            // (Nothing but a std::nullptr_t converts to one: a class whose one conversion is to
+            // anything else cannot become the other, "p ? *p : nullptr".)
+            int converts = simple ? class_scalar_conversion(s, object, false, &converted) : -1;
+            if (converts == 1 && co.kind == TypeKind::Builtin && co.builtin == Builtin::NullPtr) {
+                const Type to = canonical_type(s, converted.type);
+                if (!(to.kind == TypeKind::Builtin && to.builtin == Builtin::NullPtr)) converts = 0;
+            }
+            if (converts == 0) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 // (With the qualifiers the class operand has: "const T".)
                 if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);

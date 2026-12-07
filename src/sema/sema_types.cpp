@@ -281,6 +281,11 @@ namespace {
 // 1 multiple, 2 virtual; false if the class is not defined.
 bool inheritance_model(Sema* s, QualType cls, u32* model) {
     const Type& c = canonical_type(s, cls);
+    // (A lambda's class has no base: "&F::operator()" of a lambda's F is a function's address.)
+    if (c.kind == TypeKind::Closure) {
+        *model = 0;
+        return true;
+    }
     if (c.kind != TypeKind::Record) return false;
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);

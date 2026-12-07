@@ -1,0 +1,16 @@
+template <class T> struct RemoveRef { using Type = T; };
+template <class T> struct RemoveRef<T&> { using Type = T; };
+template <class C, class... A> int count(int (C::*)(A...) const) { return sizeof...(A); }
+template <class F, class C> int expand(F& f, int (C::*cb)(int) const) { return (f.*cb)(3); }
+template <class F, class C> int expand(F& f, int (C::*cb)(int, int) const) { return (f.*cb)(3, 4); }
+template <class F> int bind(F&& f) {
+  using D = typename RemoveRef<F>::Type;
+  return count(&D::operator()) * 1000 + expand(f, &D::operator());
+}
+inline int go() {
+  int k = 5;
+  auto one = [k](int x) { return x + k; };
+  auto two = [](int x, int y) { return x * y; };
+  return bind(one) + bind(two) * 10000;
+}
+int run() { return go(); }

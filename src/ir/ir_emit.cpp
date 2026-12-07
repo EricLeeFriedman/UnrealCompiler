@@ -187,6 +187,8 @@ struct Module {
     Arena* out;
     Arena* scratch;
     bool debug;                    // with debug information (IrOptions)
+    u32 prefix_decls;              // the precompiled prefix's declarations, whose exported
+    bool pch_object;               //   functions are its object's, which this is (IrOptions)
     Array<Str> debug_files;        // the files the functions with debug information are in
     Array<DebugFn> debug_fns;      // those functions, by the ";dbgfn <index>" line before each one's definition
     Array<DebugVar> debug_vars;    // their parameters and local variables, by a line "  ;var <index>" after each one's slot
@@ -13397,8 +13399,17 @@ static void emit_exported_specials(Module* m, IrStats* stats) {
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (where != ScopeKind::Namespace && where != ScopeKind::Class) continue;
         if (decl_is_dependent(s, decl) || !class_is_exported(s, decl)) continue;
+        if (!m->pch_object && decl < m->prefix_decls) continue;  // (the precompiled prefix's object's)
         export_class_specials(m, type_record(s, tag_key(s, decl), 0), stats, 0);
     }
+}
+
+// Whether function `decl` of `inst` is defined in the precompiled prefix's object and not here:
+// one of the prefix's that is exported (IrOptions::prefix_decls).
+static bool in_pch_object(Module* m, u32 decl, u32 inst) {
+    if (m->pch_object || inst != 0 || decl >= m->prefix_decls) return false;
+    bool comdat = false;
+    return std::strstr(linkage_of(m->s, decl, 0, true, &comdat), "dllexport") != nullptr;
 }
 
 static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
@@ -13416,7 +13427,7 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
     if (why == nullptr) {
         // Defined once, though a call may have named it already.
         u32 index = note_used(m, name, decl, inst, true);
-        if (m->used.data[index].defined) {
+        if (m->used.data[index].defined || in_pch_object(m, decl, inst)) {
             --stats->functions;
             return;
         }
@@ -13546,6 +13557,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->global_init_names.init(scratch, 16);
     m->global_init_keys.init(scratch, 16);
     m->debug = !options.no_debug_info;
+    m->prefix_decls = options.prefix_decls;
+    m->pch_object = options.pch_object;
     m->debug_files.init(scratch, 16);
     m->debug_fns.init(scratch, 256);
     m->debug_vars.init(scratch, 256);
@@ -13586,14 +13599,35 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         bool comdat = false;
         const char* linkage = linkage_of(s, decl, 0, true, &comdat);
         if (linkage[0] != 'd' && linkage[0] != 'w') continue;
+        // (The precompiled prefix's object: only its exported functions, and what they need.)
+        if (m->pch_object && std::strstr(linkage, "dllexport") == nullptr) continue;
         emit_one(m, decl, 0, stats);
     }
     emit_exported_specials(m, stats);
     // The members of the class templates' instances an exported class derives from: exported with
     // it, each one, whether used here or not.
     sema_exported_base(s, 1);
+    // (With a precompiled prefix's object, those an exported class of the prefix derives from
+    // are its; this module is that object if it has no others.)
+    HashMap<u64, u32> prefix_bases = {};
+    prefix_bases.init(scratch, 16);
+    if (m->prefix_decls != 0) {
+        for (u32 x = 1; x < m->prefix_decls && x < p->decls.count; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind != DeclKind::Class || d.own_scope == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, x)) continue;
+            if (!sema_declspec(s, x, str_lit("dllexport"))) continue;
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, tag_key(s, x), 0, &why);
+            if (layout == nullptr) continue;
+            for (u32 i = 0; i < layout->base_count; ++i) {
+                const BasePlace base = s->bases.data[layout->first_base + i];
+                if (base.inst != 0) prefix_bases.find_or_add(base.inst, 1);
+            }
+        }
+    }
     for (u32 i = 0; i < s->exported_bases.count; ++i) {
         Entity base = s->exported_bases.data[i];
+        if ((prefix_bases.find(base.inst) != nullptr) != m->pch_object) continue;
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, base.decl, base.inst, &why);
         if (layout == nullptr) continue;

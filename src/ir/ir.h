@@ -24,6 +24,12 @@ UC_ASSERT_PLAIN_DATA(IrStats);
 // clang-cl's /Z7 has it (see docs/frontend.md).
 struct IrOptions {
     bool no_debug_info;
+    // With a precompiled prefix whose object is linked too: the declarations before this one
+    // (Parser::decls) are the prefix's. Its exported functions (dllexport, on them or their class)
+    // are that object's, as clang-cl puts them in a /Yc PCH's object: the module only declares
+    // them, and with `pch_object` is that object, with only those.
+    u32 prefix_decls;
+    bool pch_object;
 };
 UC_ASSERT_PLAIN_DATA(IrOptions);
 

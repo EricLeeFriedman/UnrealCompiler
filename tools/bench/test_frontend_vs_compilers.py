@@ -63,6 +63,39 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(a["CommandArguments"], '-c "a b.ll"')
         self.assertEqual((a["Id"], a["PrerequisiteActions"], a["ProducedItems"]), (3, [2], [r"D:\o.obj"]))
 
+    def test_frontend_debug_flag(self):
+        import argparse
+        job = {"name": "a", "index": 0}
+        on = argparse.Namespace(sema_dump="sema_dump.exe", no_debug=False)
+        off = argparse.Namespace(sema_dump="sema_dump.exe", no_debug=True)
+        self.assertNotIn("--no-debug-info", fvc.frontend_command(on, Path("w"), job))
+        self.assertEqual(fvc.frontend_command(off, Path("w"), job)[-1], "--no-debug-info")
+
+    def test_our_pch(self):
+        import argparse
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            jobs = []
+            for i, (main, opt) in enumerate([("a.cpp", "x"), ("b.cpp", "y"), ("c.cpp", "x")]):
+                f = root / f"{i}.job"
+                f.write_text(f"define {opt}\nmain {main}\ninclude PCH.h\n", encoding="utf-8")
+                jobs.append({"name": f"{i:03d}_{main}", "index": i, "job_file": str(f), "clang": {"source": main, "exe": "cl", "args": "", "cwd": d, "outputs": []}, "msvc": {"source": main, "exe": "cl", "args": "", "cwd": d, "outputs": []}})
+            self.assertEqual([[j["index"] for j in g] for g in fvc.our_pch_groups(jobs)], [[0, 2], [1]])
+            args = argparse.Namespace(sema_dump="sema_dump.exe", no_debug=False, with_pch=True, clang="clang.exe")
+            pchs = fvc.prepare_our_pch(args, root, jobs)
+            self.assertEqual(len(pchs), 2)
+            self.assertIn("--pch-out", pchs[0]["command"])
+            self.assertEqual(fvc.frontend_command(args, root, jobs[2])[-3:], ["--pch", fvc.windows_path(root / "pch" / "00.pch"), "--pch-obj"])
+            plans = {}
+            fvc.write_plans.__globals__["save"] = lambda work, name, doc: plans.setdefault(name, doc)
+            try:
+                fvc.write_plans(args, root, jobs, {"clang": [], "msvc": []}, pchs)
+            finally:
+                fvc.write_plans.__globals__["save"] = fvc.save
+            ours = {a["Id"]: a for a in plans["plans/ours.json"]["Actions"]}
+            self.assertEqual((ours[0]["PrerequisiteActions"], ours[2]["PrerequisiteActions"], ours[4]["PrerequisiteActions"]), ([6], [8], [6]))
+
     def test_without_debug(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:

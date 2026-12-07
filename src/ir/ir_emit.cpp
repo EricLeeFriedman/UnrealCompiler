@@ -10918,8 +10918,10 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
     const Decl& d = s->p->decls.data[decl];
     // (Of a static variable's lambda: this object file's alone.)
     if (inst != 0 && names_static_closure(s, inst, 0)) return "internal ";
+    // (A specialization written in its class, as MSVC allows, is defined there: inline.)
+    const bool in_class = s->p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == s->p->scopes.data[d.scope].owner;
     if (inst != 0 && is_function && ((d.flags & kDeclSpecialization) || specialized_member_inst(s, decl) == inst) && !declared_inline(s, decl) &&
-        !has_specifier(s, decl, Kw::constexpr_)) {
+        !in_class && !has_specifier(s, decl, Kw::constexpr_)) {
         // A function template's instance the program specializes itself, or a member of a
         // class template's instance that it defines for that instance, is a function like
         // any other: this object file's, unless it is inline.
@@ -13711,14 +13713,21 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (where != ScopeKind::Namespace && where != ScopeKind::Class) continue;
         if (d.kind == DeclKind::Var) continue;
+        // (A member of a class template's instance that the program defines for that instance,
+        // "template <> void C<int>::f() {}", is a function like any other.)
+        u32 member_inst = 0;
         if (where == ScopeKind::Class) {
             // A member of a class that is a template, or inside one or a function, is not one function.
             u32 owner = p->scopes.data[d.scope].owner;
-            if (owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner)) continue;
-            if (d.flags & kDeclFriend) continue;
+            if (owner == 0 || (d.flags & kDeclFriend)) continue;
+            if ((p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner)) {
+                if (d.kind != DeclKind::Function || d.parent == owner || (d.flags & kDeclTemplated)) continue;
+                member_inst = specialized_member_inst(s, decl);
+                if (member_inst == 0) continue;
+            }
         }
         if (d.kind != DeclKind::Function || !has_body(s, decl)) continue;
-        if ((d.flags & (kDeclTemplated | kDeclLocal | kDeclHidden | kDeclLambda)) || decl_is_dependent(s, decl)) continue;
+        if ((d.flags & (kDeclTemplated | kDeclLocal | kDeclHidden | kDeclLambda)) || (member_inst == 0 && decl_is_dependent(s, decl))) continue;
         // A friend defined inside a class template is made anew by each of its specializations.
         bool in_template = false;
         for (u32 up = d.parent; up != 0 && !in_template; up = p->decls.data[up].parent) {
@@ -13726,11 +13735,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             in_template = (p->decls.data[up].flags & (kDeclTemplated | kDeclSpecialization)) != 0 || kind == DeclKind::ClassTemplate ||
                           kind == DeclKind::FunctionTemplate;
         }
-        if (in_template) continue;
+        if (in_template && member_inst == 0) continue;
         // A function template's instance the program specializes itself is that instance, which
         // other object files may call as they may any function, as clang-cl has it.
-        u32 spec_inst = 0;
-        if ((d.flags & kDeclSpecialization) && specialized_template(s, decl, &spec_inst) == 0) continue;
+        u32 spec_inst = member_inst;
+        if (member_inst == 0 && (d.flags & kDeclSpecialization) && specialized_template(s, decl, &spec_inst) == 0) continue;
         // One that other object files cannot call waits until something here calls it.
         bool comdat = false;
         const char* linkage = linkage_of(s, decl, spec_inst, true, &comdat);

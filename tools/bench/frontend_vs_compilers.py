@@ -30,13 +30,16 @@ Four steps, each its own command, each writing JSON into --work (bench-results/f
   report   Writes report.md from the JSON of the steps above.
 
 By default the clang-cl and MSVC numbers are for the compiles alone: their precompiled headers are
-built before (bench.py quick's setup step) and not counted, and their objects carry debug information
-(/Z7) where ours carry none. Ours read every header as text each time. For a comparison of like with
+built before (bench.py quick's setup step) and not counted. All three write CodeView debug
+information (/Z7; ours by default). Ours read every header as text each time. For a comparison of like with
 like, time takes:
   --with-pch   the precompiled headers the 72 compiles use are built in every run, before the
-               compiles that use them, and counted;
-  --no-debug   clang-cl and MSVC write no debug information either: /Z7 and the other debug flags
-               are taken out of copies of their response files (implies --with-pch, as a
+               compiles that use them, and counted: clang-cl's and MSVC's from UBT's actions, and
+               ours with sema_dump --pch-out, one for each set of compiles that share every option
+               but the main file;
+  --no-debug   no toolchain writes debug information: ours is given --no-debug-info, and /Z7 and
+               the other debug flags are taken out of copies of clang-cl's and MSVC's response
+               files (implies --with-pch, as a
                precompiled header must be built as its users are).
 
 Rules for every UBT command (docs/setup.md section 5): -NoXGE -NoSNDBS -NoFASTBuild
@@ -135,7 +138,12 @@ def write_job_lists(work: Path, jobs: List[Dict[str, Any]]) -> None:
 
 
 def frontend_command(args, work: Path, job: Dict[str, Any]) -> List[str]:
-    return [str(Path(args.sema_dump).resolve()), "--jobs", windows_path(our_paths(work, job)["list"]), "--ir"]
+    command = [str(Path(args.sema_dump).resolve()), "--jobs", windows_path(our_paths(work, job)["list"]), "--ir"]
+    if job.get("our_pch"):
+        command += ["--pch", windows_path(job["our_pch"]), "--pch-obj"]
+    if getattr(args, "no_debug", False):
+        command.append("--no-debug-info")  # (ours writes CodeView like /Z7 unless told not to)
+    return command
 
 
 def backend_command(args, work: Path, job: Dict[str, Any], extra: Optional[List[str]] = None) -> List[str]:
@@ -519,6 +527,41 @@ def prepare_like_for_like(args, work: Path, jobs: List[Dict[str, Any]]) -> Dict[
     return pchs
 
 
+def our_pch_groups(jobs: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+    """The jobs that share every option but their main file, in order: each set shares one of our
+    precompiled headers (sema_dump --pch-out makes it from any one job of the set)."""
+    groups: Dict[Tuple[str, ...], List[Dict[str, Any]]] = {}
+    for job in jobs:
+        lines = Path(job["job_file"]).read_text(encoding="utf-8").splitlines()
+        groups.setdefault(tuple(l for l in lines if not l.startswith("main ")), []).append(job)
+    return list(groups.values())
+
+
+def prepare_our_pch(args, work: Path, jobs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """With --with-pch, one precompile action of ours per set of jobs; each job of the set is given
+    the image (job["our_pch"]), which its frontend command then starts from."""
+    if not (args.with_pch or args.no_debug):
+        return []
+    (work / "pch").mkdir(parents=True, exist_ok=True)
+    pchs = []
+    for k, group in enumerate(our_pch_groups(jobs)):
+        image = work / "pch" / f"{k:02d}.pch"
+        for job in group:
+            job["our_pch"] = image
+        # (--ir --pch-obj: the prefix's exported functions go once into <image>.ll, compiled and
+        # linked like any other module, and not into each compile that starts from it.)
+        command = [str(Path(args.sema_dump).resolve()), "--jobs", windows_path(our_paths(work, group[0])["list"]),
+                   "--pch-out", windows_path(image), "--ir", "--pch-obj"]
+        if getattr(args, "no_debug", False):
+            command.append("--no-debug-info")
+        ll = Path(str(image) + ".ll")
+        obj = Path(str(image) + ".obj")
+        backend = [args.clang, *BACKEND_FLAGS, "-c", "-x", "ir", windows_path(ll), "-o", windows_path(obj)]
+        pchs.append({"command": command, "backend": backend, "output": str(image), "ll": str(ll), "obj": str(obj),
+                     "users": [j["name"] for j in group]})
+    return pchs
+
+
 def plan_action(id_: int, command: List[str], cwd: str, status: str, outputs: List[str], prereqs: List[int]) -> Dict[str, Any]:
     """One action in the format UBT's -WriteOutdatedActions writes and -Mode=Execute and ucc-build read."""
     return {"Id": id_, "Type": "Compile", "ArtifactMode": "None", "WorkingDirectory": cwd, "CommandPath": command[0],
@@ -530,7 +573,8 @@ def plan_action(id_: int, command: List[str], cwd: str, status: str, outputs: Li
             "PrerequisiteActions": prereqs, "ProducedItems": outputs, "PrerequisiteItems": []}
 
 
-def write_plans(args, work: Path, jobs: List[Dict[str, Any]], pchs: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> Dict[str, Path]:
+def write_plans(args, work: Path, jobs: List[Dict[str, Any]], pchs: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+                our_pchs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Path]:
     plans = {}
     (work / "plans").mkdir(parents=True, exist_ok=True)
     for t in ("clang", "msvc"):
@@ -546,10 +590,19 @@ def write_plans(args, work: Path, jobs: List[Dict[str, Any]], pchs: Optional[Dic
             actions.append(plan_action(i, command, a["cwd"], ntpath.basename(a["source"]), list(a["outputs"]), prereqs))
         plans[t] = save(work, f"plans/{t}.json", {"Environment": {}, "Actions": actions})
     actions = []
+    first_pch = 2 * len(jobs)
+    for k, pch in enumerate(our_pchs or []):
+        actions.append(plan_action(first_pch + 2 * k, pch["command"], str(REPO), f"PCH {k:02d}", [pch["output"], pch["ll"]], []))
+        b = plan_action(first_pch + 2 * k + 1, pch["backend"], str(REPO), f"PCH {k:02d}.ll", [pch["obj"]], [first_pch + 2 * k])
+        b["PrerequisiteItems"] = [pch["ll"]]
+        actions.append(b)
     for i, job in enumerate(jobs):
         p = our_paths(work, job)
         status = ntpath.basename(job["clang"]["source"])
-        actions.append(plan_action(2 * i, frontend_command(args, work, job), str(REPO), status, [str(p["ll"])], []))
+        prereqs = [first_pch + 2 * k for k, pch in enumerate(our_pchs or []) if job["name"] in pch["users"]]
+        f = plan_action(2 * i, frontend_command(args, work, job), str(REPO), status, [str(p["ll"])], prereqs)
+        f["PrerequisiteItems"] = [pch["output"] for pch in (our_pchs or []) if job["name"] in pch["users"]]
+        actions.append(f)
         b = plan_action(2 * i + 1, backend_command(args, work, job), str(REPO), status + ".ll", [str(p["obj"])], [2 * i])
         b["PrerequisiteItems"] = [str(p["ll"])]
         actions.append(b)
@@ -611,7 +664,14 @@ def cmd_time(args) -> int:
         jobs = [j for j in jobs if j["name"] in keep]
     write_job_lists(work, jobs)
     pchs = prepare_like_for_like(args, work, jobs)
-    plans = write_plans(args, work, jobs, pchs)
+    our_pchs = prepare_our_pch(args, work, jobs)
+    plans = write_plans(args, work, jobs, pchs, our_pchs)
+    for pch in our_pchs:
+        # (The per-file runs use them, built once now; the whole-set runs build them again, counted.)
+        for command in (pch["command"], pch["backend"]):
+            r = run_process(command)
+            if r["exit_code"] != 0:
+                raise SystemExit(f"ours: {pch['output']} did not build:\n{r['output'][-2000:]}")
     for t, actions in pchs.items():
         if actions and args.no_debug:
             # (The per-file runs use them: built once now as their users will be.)
@@ -645,7 +705,7 @@ def cmd_time(args) -> int:
 
     results: Dict[str, Any] = {"jobs": args.jobs, "repeats": args.repeats, "files": [j["name"] for j in jobs],
                                "with_pch": bool(args.with_pch or args.no_debug), "no_debug": bool(args.no_debug),
-                               "pch_actions": {t: len(a) for t, a in pchs.items()},
+                               "pch_actions": {**{t: len(a) for t, a in pchs.items()}, "ours": len(our_pchs)},
                                "complete_only": args.complete_only, "sets": {s: [] for s, _, _ in runs},
                                "per_file": {t: [] for t in TOOLCHAINS}}
     if not args.no_sets:
@@ -746,13 +806,16 @@ def cmd_report(args) -> int:
             lines.append(f"| {name} | " + " | ".join(cells) + " |")
     with_pch = bool(timing and timing.get("with_pch"))
     no_debug = bool(timing and timing.get("no_debug"))
-    pch_rule = ("- clang-cl and MSVC build the precompiled headers the compiles use in every whole-set run, and that time is counted "
-                f"({timing['pch_actions'].get('clang', 0)} and {timing['pch_actions'].get('msvc', 0)} of them); the per-file rows are the compiles alone. "
+    pchs = (timing or {}).get("pch_actions") or {}
+    pch_rule = ("- All three build the precompiled headers the compiles use in every whole-set run, and that time is counted "
+                f"(ours {pchs.get('ours', 0)}, clang-cl {pchs.get('clang', 0)}, MSVC {pchs.get('msvc', 0)}); the per-file rows are the compiles alone, "
+                "the precompiled headers built before. "
                 if with_pch else "- clang-cl and MSVC run the command lines UBT wrote, with their precompiled headers already built (not counted). ")
     lines += ["", "## Rules", "",
-              pch_rule + "Our frontend reads every header as text, every time.",
-              "- No toolchain writes debug information (clang-cl and MSVC run copies of their response files without /Z7)."
-              if no_debug else "- Our objects have no debug information; theirs do (/Z7).",
+              pch_rule + ("Ours is sema_dump --pch-out, one for each set of compiles that share every option but the main file."
+                          if with_pch and pchs.get("ours") else "Our frontend reads every header as text, every time."),
+              "- No toolchain writes debug information (ours runs with --no-debug-info; clang-cl and MSVC run copies of their response files without /Z7)."
+              if no_debug else "- All three write CodeView debug information (/Z7).",
               "- Every set runs once to warm the file cache, uncounted; then the toolchains take turns.",
               "- UBT runs with -NoXGE -NoSNDBS -NoFASTBuild -UBADisableRemote -UBADisableHorde -nocache: nothing leaves this machine.",
               "- ucc-build keeps a history file, so its counted runs start the longest actions first.", ""]
@@ -785,8 +848,8 @@ def main() -> int:
     parser.add_argument("--complete-only", action="store_true", help="only the files whose module is complete")
     parser.add_argument("--no-sets", action="store_true", help="time: skip the whole-set executor runs")
     parser.add_argument("--no-per-file", action="store_true", help="time: skip the per-file runs")
-    parser.add_argument("--with-pch", action="store_true", help="time: build and count clang-cl's and MSVC's precompiled headers in every run")
-    parser.add_argument("--no-debug", action="store_true", help="time: clang-cl and MSVC write no debug information either (implies --with-pch)")
+    parser.add_argument("--with-pch", action="store_true", help="time: build and count every toolchain's precompiled headers in every run, ours included")
+    parser.add_argument("--no-debug", action="store_true", help="time: no toolchain writes debug information (implies --with-pch)")
     args = parser.parse_args()
     args.work = str(Path(args.work).resolve())
     Path(args.work).mkdir(parents=True, exist_ok=True)

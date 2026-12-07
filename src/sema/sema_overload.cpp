@@ -431,6 +431,8 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 if (fpt.kind == TypeKind::Function || !adds) return conv_of(Rank::None);
                 Conv c = conv_of(Rank::Conversion);
                 c.to_void = true;
+                // (To "const void*" from a pointer to what is not const: worse than to "void*".)
+                c.qualifies = fq != tq;
                 return c;
             }
             if (fpt.kind == TypeKind::Record && tpt.kind == TypeKind::Record) {

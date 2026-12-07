@@ -2713,8 +2713,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // "using N::f;" inside a function: the functions it names, beside whatever else the
         // call finds.
         u32 also = 0;
+        // ("std::memset(...)" through "namespace std { using ::memset; }": the functions it names.)
         for (u32 steps = 0; steps < 4 && p->decls.data[found].kind == DeclKind::UsingDecl && p->decls.data[found].target != 0; ++steps) {
             ScopeKind where = p->scopes.data[p->decls.data[found].scope].kind;
+            if (where == ScopeKind::Namespace && (p->decls.data[p->decls.data[found].target].kind == DeclKind::Function ||
+                                                  p->decls.data[p->decls.data[found].target].kind == DeclKind::FunctionTemplate)) {
+                found = p->decls.data[found].target;
+                continue;
+            }
             if (where != ScopeKind::Block && where != ScopeKind::Function) break;
             found = p->decls.data[found].target;
             also = found;
@@ -5239,7 +5245,12 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
         std::memcpy(arena_push(scratch, 7, 1), " Call@(", 7);
         u64 at = scratch->pos;
         u32 index = 0;
-        for (u32 param = lambda.ref; param != 0 && index < lambda.op; param = p->decls.data[param].next, ++index) {
+        // (As many as the call gives: those it leaves to their defaults are not written, as in
+        // clang's.)
+        u32 given = 0;
+        for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next) ++given;
+        u32 shown = lambda_pack_param(s, closure.a) != 0 || given > lambda.op ? u32{lambda.op} : given;
+        for (u32 param = lambda.ref; param != 0 && index < shown; param = p->decls.data[param].next, ++index) {
             if (index != 0) *static_cast<char*>(arena_push(scratch, 1, 1)) = ';';
             QualType type = expr_decl_type(s, param, closure.d);
             if (type == 0 || is_unresolved(s, type)) return str_lit(" Call@?closure");

@@ -1512,10 +1512,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     Deduction d = {};
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams) return -1;
-    // (A list in braces deduces nothing, and what it may be given to is not followed here.)
-    for (u32 i = 0; i < argc; ++i) {
-        if (args[i].is_list) return -1;
-    }
+    // (A list in braces deduces nothing, and what it may be given to is not followed here:
+    // unless every parameter is written, "MakeMemoryView<uint8>({1, 2})".)
+    bool any_list = false;
+    for (u32 i = 0; i < argc; ++i) any_list = any_list || args[i].is_list;
+    if (any_list && written_count < d.count) return -1;
     for (u32 i = 0; i < written_count; ++i) {
         if (i >= d.count) return -1;
         if (p->decls.data[d.params[i]].flags & kDeclPack) {
@@ -1635,7 +1636,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     }
     for (u32 i = 0; i < argc && i < declared; ++i) {
         QualType param = s->type_lists.data[ft.b + i];
-        if (!is_unresolved(s, param)) continue;
+        if (!is_unresolved(s, param) || args[i].is_list) continue;
         if (args[i].type == 0) return -1;
         if (deduce_from_argument(&d, param, args[i])) continue;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's

@@ -1490,6 +1490,14 @@ bool names_undeduced(Deduction* d, QualType t, u32 depth) {
         }
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
             return names_undeduced(d, c.a, depth + 1);
+        case TypeKind::Function: {
+            // ("TFunction<void(T&)>": its result and each parameter.)
+            if (names_undeduced(d, c.a, depth + 1)) return true;
+            for (u32 i = 0; i < c.c; ++i) {
+                if (names_undeduced(d, s->type_lists.data[c.b + i], depth + 1)) return true;
+            }
+            return false;
+        }
         case TypeKind::Record: {
             if (c.d == 0) return false;
             const Inst& in = s->insts.data[c.d];
@@ -1528,6 +1536,14 @@ bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth) {
         }
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
             return names_beyond_written(d, c.a, written, depth + 1);
+        case TypeKind::Function: {
+            // ("f<T>(lambda)" for "TFunction<void(T&)>&&": its result and each parameter.)
+            if (names_beyond_written(d, c.a, written, depth + 1)) return true;
+            for (u32 i = 0; i < c.c; ++i) {
+                if (names_beyond_written(d, s->type_lists.data[c.b + i], written, depth + 1)) return true;
+            }
+            return false;
+        }
         case TypeKind::Record: {
             if (c.d == 0) return false;
             const Inst& in = s->insts.data[c.d];

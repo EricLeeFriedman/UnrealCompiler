@@ -1,0 +1,24 @@
+template <class T> struct Fn;
+template <class R, class... A> struct Fn<R(A...)> {
+  void* object;
+  R (*thunk)(void*, A...);
+  template <class F> static R call(void* o, A... a) { return (*static_cast<F*>(o))(a...); }
+  template <class F> Fn(F&& f) : object(&f), thunk(&call<F>) {}
+  R operator()(A... a) const { return thunk(object, a...); }
+};
+template <class D> struct Common { D result; int calls; };
+struct Res { int v; };
+struct Del { int bound; };
+struct Queue {
+  int total;
+  template <class S> void generic(int kind, Fn<void(S&)>&& work, Fn<void(S&)>&& done) { S s = {}; work(s); done(s); total += kind * 1000 + s.calls; }
+  template <class D> void add(int kind, Fn<void(Common<D>&)>&& work, Fn<void(Common<D>&)>&& done) { generic<Common<D>>(kind, (Fn<void(Common<D>&)>&&)work, (Fn<void(Common<D>&)>&&)done); }
+  template <class DT, class D> void add(int kind, const DT& d, Fn<void(Common<D>&)>&& work) { total += 500000 + d.bound; }
+  template <class D> int one(Fn<D(int)>&& f) { return f(7); }
+  void go(int base) {
+    add<Res>(1, [this, base](Common<Res>& r) { r.result.v = base; r.calls += 1; total += base * 10; }, [](Common<Res>& r) { r.calls += r.result.v * 100; });
+    add<Del, Res>(2, Del{9}, [](Common<Res>& r) { r.calls = 3; });
+    total += one<int>([base](int x) { return x * base; }) * 100000;
+  }
+};
+int run() { Queue q = {}; q.go(4); return q.total; }

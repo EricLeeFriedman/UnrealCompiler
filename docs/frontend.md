@@ -1868,6 +1868,17 @@ is followed only if it names nothing whose type they make (`names_generic`). A c
 captures a copy of another closure that holds objects copies it as that one's captures are
 copied, and ends it with itself.
 
+A class declared `__declspec(dllexport)` exports the special members the program does not
+write, as clang-cl does (`emit_exported_specials`): the default, copy and move constructors and
+the destructor where they are not trivial, and the copy and move assignments whatever they are
+(another library may take their address), each that the class declares implicitly
+([class.copy.ctor] and the rest) or "= default", and that is not deleted, by the rules for an
+implicit one (a member that is a reference or const, or whose own is deleted; a copy beside a
+declared move). Each object file whose translation unit defines the class defines them,
+`weak_odr` in a comdat. A base that is a class template's specialization is exported with the
+class, as MSVC does. Their names are `sema_mangle_special`'s. On the 72 compiles they are the
+same 346 as clang's, with none more.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2584,14 +2595,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 318 |
-| Functions generated in them, all computing what clang's do | 2942 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2638 |
+| Cases | 319 |
+| Functions generated in them, all computing what clang's do | 2980 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2676 |
 
-On the 72 quick-benchmark compiles, 261,503 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 264,846 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). All 261,503 are generated: every one of the 72 compiles
+each compile that uses them). All 264,846 are generated: every one of the 72 compiles
 has every one of its functions generated. LLVM
 accepts all 72 modules (`clang -msse4.2 -c` on each). The count of functions that
 should be defined grows as more are generated, since a function is only asked for by one

@@ -531,6 +531,11 @@ Str sema_dump_vtables(Sema* s, Arena* arena);
 // The mangled name of class type `record` as it is inside other names: "S@N@@". False if it
 // has none yet.
 bool sema_mangle_class(Sema* s, QualType record, Arena* out);
+// The mangled name of an implicitly declared special member of class type `record`: its
+// default, copy or move constructor, copy or move assignment, or destructor (virtual if it
+// overrides a base's). False if it has none yet.
+enum : u32 { kSpecialDefault = 1, kSpecialCopy, kSpecialMove, kSpecialCopyAssign, kSpecialMoveAssign, kSpecialDestructor };
+bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Arena* out);
 
 // The name declaration `decl` (a function or a variable) has in an object file, the Microsoft
 // way, written to `out`. `inst` is the instance it is read in: a class template's

@@ -2236,6 +2236,12 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         }
         return false;
     }
+    if (ident != 0 && written_less != nullptr) {
+        // "a.operator()<T>()": the arguments after the operator's own tokens.
+        u32 after = n.tok + 2;
+        if (tok_is(s, n.tok + 1, Tok::LParen) || tok_is(s, n.tok + 1, Tok::LSquare)) after = n.tok + 3;
+        if (tok_is(s, after, Tok::Less) && skip_template_args(s, after) != 0) *written_less = after;
+    }
     if (ident == 0) {
         if (name.kind != Tok::Identifier || name.reserved != 0) return false;
         // "a.c<T>": for whoever takes the arguments.

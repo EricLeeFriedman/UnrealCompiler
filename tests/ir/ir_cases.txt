@@ -6269,3 +6269,25 @@ struct FInit { int seed; static FInit& Get() { static FInit one{6}; return one; 
 struct __declspec(dllexport) AThing { int k; AThing(const FInit& i = FInit::Get()) : k(i.seed) {} };
 struct __declspec(dllexport) BPlain { int z; BPlain() : z(2) {} };
 int run() { AThing a; BPlain b; return a.k + b.z; }
+
+==== declarations_the_editor_build_writes_that_parsed_wrong
+struct cx { float r, i; constexpr cx(float a, float b) : r(a), i(b) {} };
+constexpr cx operator""if(long double v) noexcept { return cx(0.0f, static_cast<float>(v)); }
+template <class T> struct TArr { int n; struct TIterator { int at; int* n; TIterator(TArr& a) : at(0), n(&a.n) {} explicit operator bool() const { return at < *n; } void operator++() { ++at; } }; typedef int KeyFuncsType; };
+struct H { TArr<int> Regs; };
+struct Base2 { int z; };
+struct Outer { struct : public Base2 { int extra; } Wait; };
+template <class A, class B> struct Op { A a; B b; };
+template <class D> struct Shape { int v; template <class O> Op<D, O> (min)(const Shape<O>& o) const { Op<D, O> r; r.a = v; r.b = o.v; return r; } };
+int run() {
+  H h; h.Regs.n = 3;
+  int count = 0;
+  for (decltype(h.Regs)::TIterator It(h.Regs); It; ++It) ++count;
+  typedef decltype(h.Regs)::KeyFuncsType K;
+  K k = 4;
+  if (enum { Min = 2 }; count > Min) k += 10;
+  Outer o; o.Wait.z = 5; o.Wait.extra = 6;
+  Shape<int> s; s.v = 1;
+  Op<int, int> m = s.min(s);
+  return count + k + o.Wait.z + o.Wait.extra + m.a;
+}

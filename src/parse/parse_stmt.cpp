@@ -25,8 +25,9 @@ bool parse_condition(Parser* p, bool allow_init, u32 parent, bool* has_init) {
             continue;
         }
         bool ok = true;
-        if (at_kw(p, Kw::using_)) {
-            // An alias declaration as the init-statement; it takes its own ";".
+        if (at_kw(p, Kw::using_) || (allow_init && part == 0 && at_kw(p, Kw::enum_))) {
+            // An alias declaration as the init-statement, or an enumeration's ("if (enum { N = 4 };
+            // n < N)"); it takes its own ";".
             if (!parse_declaration_statement(p)) return false;
             node_add(p, parent, p->node);
             *has_init = true;

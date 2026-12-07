@@ -5522,6 +5522,33 @@ struct R { int v; };
 template <class T> int sum(T base, std::initializer_list<R*> l = {}) { int s = base; for (R* r : l) s += r->v; return s; }
 int run() { R a{1}, b{20}; return sum(100, {&a, &b}) + sum(1000); }
 
+==== constexpr_tag_object_without_initializer
+namespace UE {
+inline constexpr struct FAcquireLock final { explicit FAcquireLock() = default; } AcquireLock;
+struct FMutex { int State; FMutex() : State(0) {} explicit FMutex(FAcquireLock) : State(1) {} };
+}
+struct Holder { UE::FMutex Mutex{ UE::AcquireLock }; int x; Holder(int v) : x(v) {} };
+int run() { Holder h(4); UE::FMutex m(UE::AcquireLock); return h.Mutex.State * 10 + h.x + m.State * 100; }
+
+==== init_capture_of_a_closure
+template <class T> T&& Forward(T& x) { return static_cast<T&&>(x); }
+struct Big { int a[4]; Big(int v) { for (int i = 0; i < 4; ++i) a[i] = v + i; } Big(const Big& o) { for (int i = 0; i < 4; ++i) a[i] = o.a[i] + 1; } };
+struct Task {
+  int (*fn)(void*); void* ctx;
+  template <class R> int run(R&& r) {
+    auto wrapped = [Local = Forward<R>(r)](bool go) mutable -> int { return go ? Local() : -1; };
+    return wrapped(true) * 10 + wrapped(false) + 20;
+  }
+};
+int run() {
+  int base = 3;
+  Big b(5);
+  Task t{};
+  int x = t.run([base]() { return base * 2; });
+  int y = t.run([&b]() { return b.a[3]; });
+  return x * 1000 + y;
+}
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

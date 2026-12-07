@@ -6315,3 +6315,33 @@ int run() {
   Op<int, int> m = s.min(s);
   return count + k + o.Wait.z + o.Wait.extra + m.a;
 }
+
+==== tables_of_constants_are_constant_data
+struct FPair { const char* Key; const char* Value; };
+struct FParams { const char* Name; int (*Fn)(); const FPair* Meta; int Count; unsigned long long Size; };
+int Seven() { return 7; }
+struct Statics {
+  static constexpr FPair Meta[] = {{"Category", "Thing"}, {"ToolTip", "A thing"}};
+  static const FParams Params;
+};
+const FParams Statics::Params = {"Name", &Seven, Statics::Meta, 2, sizeof(FPair)};
+static constexpr int Values[] = {1, 2, 3};
+const int Scale = 4;
+int run() { return Statics::Params.Fn() + Statics::Params.Meta[1].Key[1] + Statics::Params.Count + int(Statics::Params.Size) + Values[2] * Scale; }
+
+==== consteval_calls_are_their_values_and_offsetof_is_a_constant
+#define offsetof(t, d) __builtin_offsetof(t, d)
+struct FBase { int a; char b; };
+template <typename T> consteval unsigned long long DataSizeOf() {
+  if constexpr (__is_empty(T)) {
+    return 0;
+  } else {
+    struct Derived : T { char Byte; };
+    constexpr unsigned long long DataSize = offsetof(Derived, Byte);
+    return DataSize;
+  }
+}
+consteval int Twice(int x) { return x * 2; }
+struct FParams { const char* Name; unsigned long long Size; unsigned long long Offset; };
+const FParams Params = {"name", DataSizeOf<FBase>(), offsetof(FBase, b)};
+int run() { return Twice(21) + int(Params.Size) + int(Params.Offset); }

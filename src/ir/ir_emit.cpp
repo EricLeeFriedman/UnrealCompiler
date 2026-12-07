@@ -727,48 +727,6 @@ const RecordLayout* plain_layout(Sema* s, QualType type) {
     return layout != nullptr && plain_class(s, layout, 0) ? layout : nullptr;
 }
 
-// Where field `field` is in an object of `layout`'s class, in bytes: among its own fields,
-// those of its unnamed members, and those of its bases.
-bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u32 depth, u32* bit = nullptr, u32* owner_inst = nullptr) {
-    const Parser* p = s->p;
-    if (depth > 32) return false;
-    for (u32 i = 0; i < layout->field_count; ++i) {
-        u32 decl = s->field_decls.data[layout->first_field + i];
-        u64 bits = s->field_offsets.data[layout->first_field + i];
-        if (decl == field) {
-            *offset = bits / 8;
-            // (`owner_inst`: the instance of the class the field is declared in, a base's
-            // perhaps, which is the one its type is read in.)
-            if (owner_inst != nullptr) *owner_inst = layout->inst;
-            // (`bit`: for a bit-field, how far into that byte it begins.)
-            if (bit != nullptr) {
-                *bit = static_cast<u32>(bits % 8);
-                return true;
-            }
-            return bits % 8 == 0;
-        }
-        if (p->decls.data[decl].kind != DeclKind::Class) continue;
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, decl, layout->inst, &why);
-        u64 within = 0;
-        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1, bit, owner_inst)) {
-            *offset = bits / 8 + within;
-            return bits % 8 == 0;
-        }
-    }
-    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
-        const BasePlace& base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
-        u64 within = 0;
-        if (inner != nullptr && field_place(s, inner, field, &within, depth + 1, bit, owner_inst)) {
-            *offset = base.offset + within;
-            return true;
-        }
-    }
-    return false;
-}
-
 // Where the part of an object of `layout`'s class that is its base `cls` (a definition) begins.
 bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 depth) {
     if (layout->decl == cls) {
@@ -6577,6 +6535,15 @@ Val call_expr(Emit* e, u32 node) {
             }
         }
     }
+    if (has_specifier(s, callee, Kw::consteval_)) {
+        // A call of a consteval function is its value, worked out here: the function is never
+        // generated (as clang has it), unless its value is one we cannot work out yet.
+        QualType type = body_expr(&e->typer, node).type;
+        Scalar scalar = scalar_of(s, type);
+        Value value = {};
+        Why why = Why::None;
+        if ((scalar.kind == kInt || scalar.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why)) return constant(e, type, value.bits);
+    }
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
@@ -10908,7 +10875,9 @@ static bool declared_inline(Sema* s, u32 decl) {
     u32 all[16] = {};
     u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {
-        if (has_specifier(s, all[i], Kw::inline_) || (d.kind == DeclKind::Function && has_specifier(s, all[i], Kw::forceinline))) return true;
+        if (has_specifier(s, all[i], Kw::inline_) || (d.kind == DeclKind::Function && (has_specifier(s, all[i], Kw::forceinline) || has_specifier(s, all[i], Kw::consteval_)))) {
+            return true;
+        }
     }
     return false;
 }
@@ -12380,7 +12349,9 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     u64 start = arena_pos(m->out);
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
-    putf(m->out, "@\"%.*s\" = %sglobal [%u x %s] ", S(name), linkage, c.b, mem_type(sc));
+    // (A const one is a constant, as clang has it: in memory that is not written.)
+    const bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(canonical(s, c.a))) & kQualConst) != 0;
+    putf(m->out, "@\"%.*s\" = %s%s [%u x %s] ", S(name), linkage, is_constant ? "constant" : "global", c.b, mem_type(sc));
     u32 listed = 0;
     if (d.init == 0 || (p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == 0)) {
         put(m->out, str_lit("zeroinitializer"));
@@ -12537,7 +12508,8 @@ void emit_variable(Module* m, u32 var) {
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
     if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
-    putf(m->out, "@\"%.*s\" = %sglobal %s ", S(name), linkage, mem_type(sc));
+    const bool is_constant = (qt_quals(canonical(s, type)) & kQualConst) != 0;
+    putf(m->out, "@\"%.*s\" = %s%s %s ", S(name), linkage, is_constant ? "constant" : "global", mem_type(sc));
     if (sc.kind == kPointer) {
         put(m->out, str_lit("null"));
     } else if (sc.kind == kFloat) {
@@ -12547,6 +12519,261 @@ void emit_variable(Module* m, u32 var) {
     }
     putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", scalar_align(sc));
     m->used.data[index].defined = true;
+}
+
+// ---- constant initializers -------------------------------------------------------------------
+//
+// An object in static storage whose initializer is all constants (UHT's tables: lists of
+// numbers, string literals and the addresses of functions and of other tables) is written as
+// its bytes, as clang writes it, and not made by a function when the program starts: its bytes,
+// and the addresses in them, which the linker fills in.
+
+struct ConstImage {
+    u8* bytes;
+    u64 size;
+    Array<u64> address_at;  // where an address goes, in bytes from the start
+    Array<Str> address_of;  // and what it is the address of: "@.str.3", "@\"name\""
+};
+UC_ASSERT_PLAIN_DATA(ConstImage);
+
+static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth);
+
+// The address `node` writes, for a pointer of type `pointer`: a string literal's, a function's or
+// a variable's ("&X", or an array "X" that becomes the address of its first element). Empty if
+// it is not one of those.
+static Str image_address(Emit* e, u32 node, QualType pointer) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 inner = node;
+    for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+    if (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) {
+        Val v = string_literal(e, inner);
+        if (e->why != nullptr || v.text.len == 0) return Str{};
+        return v.text;
+    }
+    Str named = address_constant(e->m, node, pointer);
+    if (named.len == 0 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Name) {
+        // An array of a namespace or a static member, named where a pointer is wanted.
+        u32 target = p->nodes.data[inner].ref;
+        if (target == 0 || p->decls.data[target].kind != DeclKind::Var || (p->decls.data[target].flags & kDeclTemplated)) return Str{};
+        ScopeKind home = p->scopes.data[p->decls.data[target].scope].kind;
+        bool static_member = home == ScopeKind::Class && has_specifier(s, member_declaration(s, target, 0), Kw::static_) && !decl_is_dependent(s, p->decls.data[target].parent);
+        if (home != ScopeKind::Namespace && !static_member) return Str{};
+        QualType of = decl_type(s, target, 0);
+        if (of == 0 || is_unresolved(s, of) || canonical_type(s, of).kind != TypeKind::Array) return Str{};
+        const Decl& td = p->decls.data[target];
+        if (static_member && td.parent == p->scopes.data[td.scope].owner && td.init != 0 && has_specifier(s, target, Kw::constexpr_) &&
+            !made_at_start(e->m, target, 0, of)) {
+            // (A static member declared constexpr in its class, with its value there: inline,
+            // defined here with the first that names it.)
+            return Str{};
+        }
+        u64 at = arena_pos(e->scratch);
+        if (!sema_mangle(s, target, 0, e->scratch)) return Str{};
+        named = Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+        note_used(e->m, named, target, 0, false);
+    }
+    if (named.len == 0) return Str{};
+    char* text = static_cast<char*>(arena_push(e->scratch, named.len + 3, 1));
+    text[0] = '@';
+    text[1] = '"';
+    std::memcpy(text + 2, named.data, named.len);
+    text[named.len + 2] = '"';
+    return Str{text, named.len + 3};
+}
+
+static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Scalar sc = scalar_of(s, type);
+    if (sc.kind == kNone || sc.kind == kVoid || sc.kind == kFloat || is_reference(s, type)) return false;
+    u32 bytes = sc.kind == kPointer ? 8 : sc.kind == kBool ? 1 : sc.bits / 8;
+    if (bytes == 0 || offset + bytes > image->size) return false;
+    if (p->nodes.data[node].kind == NodeKind::Nullptr) return true;
+    if (sc.kind == kPointer) {
+        Str address = image_address(e, node, type);
+        if (address.len != 0) {
+            image->address_at.push(offset);
+            image->address_of.push(address);
+            return true;
+        }
+        if (e->why != nullptr) return false;
+    }
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_node(s, node, e->typer.env, &value, &why) || value.object != 0) return false;
+    if (sc.kind == kPointer && value.bits != 0) return false;
+    u64 bits = sc.kind == kBool ? (value.bits != 0 ? 1 : 0) : value.bits;
+    for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(bits >> (8 * i));
+    return true;
+}
+
+static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const RecordLayout* found = plain_layout(s, type);
+    if (found == nullptr || (found->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic | kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0) return false;
+    if (needs_destruction(s, type, 0) || offset + found->size > image->size) return false;
+    const RecordLayout layout = *found;
+    u32 scope = p->decls.data[layout.decl].own_scope;
+    if (scope == 0 || p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr) return false;
+    if (p->nodes.data[node].kind != NodeKind::InitList) return false;
+    u32 item = p->nodes.data[node].first;
+    // Bases first, each from a list of its own; then the members in order. What the list leaves
+    // out is zero, where nothing else is said of it.
+    for (u32 b = 0; b < layout.base_count; ++b) {
+        const BasePlace base = s->bases.data[layout.first_base + b];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) return false;
+        QualType base_type = layout_type(s, bl);
+        if (item == 0) {
+            if (!zero_object(s, base_type, 0)) return false;
+            continue;
+        }
+        if (p->nodes.data[item].kind != NodeKind::InitList || !image_record(e, image, base_type, item, offset + base.offset, depth + 1)) return false;
+        item = p->nodes.data[item].next;
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        u32 field = s->field_decls.data[layout.first_field + i];
+        const Decl& fd = p->decls.data[field];
+        if (fd.kind != DeclKind::Field) return false;  // (an unnamed struct or union)
+        bool bit_field = false;
+        field_bit_width(s, field, layout.inst, &bit_field);
+        u64 bits = s->field_offsets.data[layout.first_field + i];
+        QualType field_type = decl_type(s, field, layout.inst);
+        if (bit_field || bits % 8 != 0 || field_type == 0 || is_unresolved(s, field_type)) return false;
+        if (item == 0) {
+            if (fd.init != 0 || !zero_object(s, field_type, 0)) return false;
+            continue;
+        }
+        NodeKind kind = p->nodes.data[item].kind;
+        if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
+        // (A member that is a class or an array takes a list in braces of its own.)
+        Type fc = canonical_type(s, field_type);
+        if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList) return false;
+        if (!image_value(e, image, field_type, item, offset + bits / 8, depth + 1)) return false;
+        item = p->nodes.data[item].next;
+    }
+    return item == 0;
+}
+
+static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (depth > 16 || node == 0) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Record) return image_record(e, image, type, node, offset, depth);
+    if (c.kind == TypeKind::Array) {
+        if ((c.flags & kTypeIncomplete) || p->nodes.data[node].kind != NodeKind::InitList) return false;
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, c.a, &size, &align, &why) || size == 0) return false;
+        bool of_lists = canonical_type(s, c.a).kind == TypeKind::Record || canonical_type(s, c.a).kind == TypeKind::Array;
+        u64 index = 0;
+        for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++index) {
+            NodeKind kind = p->nodes.data[item].kind;
+            if (index >= c.b || kind == NodeKind::Designator || kind == NodeKind::Pack || (of_lists && kind != NodeKind::InitList)) return false;
+            if (!image_value(e, image, c.a, item, offset + index * size, depth + 1)) return false;
+        }
+        // (Elements the list leaves out are zero.)
+        return index == c.b || zero_object(s, c.a, 0);
+    }
+    u32 item = node;
+    // ("{x}" for a number: x.)
+    if (p->nodes.data[item].kind == NodeKind::InitList) {
+        if (p->nodes.data[item].first == 0) return true;
+        if (p->nodes.data[item].first != p->nodes.data[item].last) return false;
+        item = p->nodes.data[item].first;
+    }
+    return image_scalar(e, image, type, item, offset);
+}
+
+// "[n x i8] c"..."" for bytes [from, to) of an image: those that are not plain characters as
+// two hexadecimal digits.
+static void put_image_bytes(Arena* out, const u8* bytes, u64 from, u64 to) {
+    putf(out, "[%llu x i8] c\"", static_cast<unsigned long long>(to - from));
+    for (u64 k = from; k < to; ++k) {
+        u8 ch = bytes[k];
+        if (ch >= 32 && ch < 127 && ch != '"' && ch != '\\') {
+            *static_cast<u8*>(arena_push(out, 1, 1)) = ch;
+        } else {
+            putf(out, "\\%02X", ch);
+        }
+    }
+    put(out, str_lit("\""));
+}
+
+// Writes the definition of variable `name` with `linkage` as the constant bytes its
+// initializer `init` gives an object of `type`, if every part of it is a constant. Nothing is
+// written, and false returned, if one is not.
+static bool constant_definition(Emit* e, Str name, const char* linkage, bool comdat, bool is_constant, QualType type, u32 init, u64 size, u32 align) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (init == 0 || size == 0 || size > (1u << 22)) return false;
+    NodeKind kind = p->nodes.data[init].kind;
+    if (kind != NodeKind::InitList) return false;
+    ConstImage image = {};
+    image.size = size;
+    image.bytes = push_array_zero<u8>(e->scratch, size);
+    image.address_at.init(e->scratch, 16);
+    image.address_of.init(e->scratch, 16);
+    if (!image_value(e, &image, type, init, 0, 0)) {
+        // (The string literals it wrote stay, unused: LLVM drops them.)
+        e->why = nullptr;
+        return false;
+    }
+    Arena* out = e->m->out;
+    if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
+    putf(out, "@\"%.*s\" = %s%s ", S(name), linkage, is_constant ? "constant" : "global");
+    // The bytes between the addresses, in order: "<{ [n x i8] c"...", ptr @x, ... }>".
+    // (Sorted by where they go: the list is short.)
+    for (u32 i = 1; i < image.address_at.count; ++i) {
+        for (u32 j = i; j > 0 && image.address_at.data[j - 1] > image.address_at.data[j]; --j) {
+            u64 at = image.address_at.data[j];
+            image.address_at.data[j] = image.address_at.data[j - 1];
+            image.address_at.data[j - 1] = at;
+            Str of = image.address_of.data[j];
+            image.address_of.data[j] = image.address_of.data[j - 1];
+            image.address_of.data[j - 1] = of;
+        }
+    }
+    if (image.address_at.count == 0) {
+        put_image_bytes(out, image.bytes, 0, size);
+    } else {
+        // The type, then the value.
+        for (u32 pass = 0; pass < 2; ++pass) {
+            put(out, str_lit("<{ "));
+            u64 at = 0;
+            bool first = true;
+            for (u32 i = 0; i <= image.address_at.count; ++i) {
+                u64 next = i < image.address_at.count ? image.address_at.data[i] : size;
+                if (next > at) {
+                    if (!first) put(out, str_lit(", "));
+                    first = false;
+                    if (pass == 0) {
+                        putf(out, "[%llu x i8]", static_cast<unsigned long long>(next - at));
+                    } else {
+                        put_image_bytes(out, image.bytes, at, next);
+                    }
+                }
+                if (i == image.address_at.count) break;
+                if (!first) put(out, str_lit(", "));
+                first = false;
+                put(out, str_lit("ptr"));
+                if (pass == 1) {
+                    put(out, str_lit(" "));
+                    put(out, image.address_of.data[i]);
+                }
+                at = next + 8;
+            }
+            put(out, str_lit(" }>"));
+            if (pass == 0) put(out, str_lit(" "));
+        }
+    }
+    putf(out, "%s, align %u\n\n", comdat ? ", comdat" : "", align);
+    return true;
 }
 
 // A variable of a namespace whose value is computed when the program starts (an object made by
@@ -12593,6 +12820,20 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     e->labels = 1;
     pack_end(s, s->pack_subs.count);
     body_begin(s, &e->typer, var, inst);
+    // One whose initializer is all constants is those bytes, as clang has it: nothing made
+    // when the program starts.
+    if (d.init != 0 && !needs_destruction(s, held, 0)) {
+        const Type hc = canonical_type(s, held);
+        QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
+        bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
+        bool comdat = is_inline;
+        const char* linkage = is_inline ? "linkonce_odr dso_local " : linkage_of(s, var, 0, false, &comdat);
+        if (constant_definition(e, name, linkage, comdat, is_constant, held, d.init, size, align)) {
+            index = note_used(m, name, var, inst, false);
+            m->used.data[index].defined = true;
+            return;
+        }
+    }
     // An inline variable is each object file's that uses it, kept once in the program by its
     // comdat, which keeps the function that makes it too ("??__E" and the variable's name).
     Str init_name = {};

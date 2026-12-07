@@ -1,0 +1,14 @@
+template <class T> T&& fwd(T& t) noexcept { return static_cast<T&&>(t); }
+struct Empty {};
+template <class A, class B> struct Pair : private A {
+  B val;
+  template <class... O> explicit Pair(int, O&&... o) : A(), val(fwd<O>(o)...) {}
+};
+int run() {
+  int seven = 7;
+  Pair<Empty, int*> p(0);
+  Pair<Empty, long> q(0);
+  Pair<Empty, int> r(0, seven);
+  Pair<Empty, double> d(0);
+  return (p.val == nullptr ? 1 : 0) + (int)q.val * 2 + r.val * 10 + (d.val == 0.0 ? 100 : 0);
+}

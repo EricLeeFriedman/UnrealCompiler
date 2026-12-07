@@ -365,6 +365,9 @@ Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands);
 // Returns what body_pack_end is to be given back.
 u32 body_pack_begin(Typer* t, const PackUse& use, u32 index);
 void body_pack_end(Typer* t, const PackUse& use, u32 before);
+// For a lambda with "auto" parameters bound to one call's types: pushes them on Sema::pack_subs
+// for what reads a type or a value that names them; returns how many, to truncate afterwards.
+u32 bind_auto_subs(Typer* t);
 // Function parameter pack `param` in the function's instance `inst`: how many parameters it is
 // (*count), which of the function's parameters its first is (*first), and where the function
 // type's parameter types are in Sema::type_lists (*types). False if that is not known.
@@ -375,9 +378,11 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env);
 // What function `fn`, declared to return "auto" or "decltype(auto)" with no type after "->",
 // returns in `inst`: the type of what its body returns first, as auto has it (an array is a
 // pointer, a reference is what it refers to, qualifiers go) or as decltype has it (a reference
-// for an lvalue). void if it returns nothing. 0 if that is not known: no body here, a body in
-// a template with no arguments, or an expression that is not typed.
-QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype);
+// for an lvalue). With `written` (the return type as declared) "auto&" or "const auto&", a
+// reference to that; with "auto&&", a reference to an lvalue or an rvalue as the value is one.
+// void if it returns nothing. 0 if that is not known: no body here, a body in a template with
+// no arguments, or an expression that is not typed.
+QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written);
 // "Name x(args);" where Name is a class template written with no arguments: the class's
 // arguments, deduced from the constructor's arguments, and the class that makes. Each
 // constructor of the template that is not itself a template is tried: its parameter types

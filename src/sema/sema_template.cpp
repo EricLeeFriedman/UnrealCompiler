@@ -491,11 +491,20 @@ bool deduce_expansion(Deduction* d, const TArg& pattern, const TArg* args, u32 c
         for (u32 k = 0; k < d->count; ++k) {
             if (marks[k]) element->slots[k] = {};
         }
-        ok = deduce_arg(element, pattern, args[j]);
+        // An argument that is itself an expansion, "Us..." (as when ordering two partial
+        // specializations), gives each pack the expansion of what the pattern took from it.
+        bool expansion = args[j].kind == ArgKind::Expansion;
+        ok = deduce_arg(element, pattern, expansion ? s->targs.data[args[j].value] : args[j]);
         for (u32 k = 0; k < d->count && ok; ++k) {
             if (marks[k]) {
-                table[u64{j} * d->count + k] = element->slots[k];
-                if (element->slots[k].kind == ArgKind::None) ok = false;
+                TArg got = element->slots[k];
+                if (got.kind == ArgKind::None) ok = false;
+                if (expansion && ok) {
+                    got.kind = ArgKind::Expansion;
+                    got.value = s->targs.count;
+                    s->targs.push(element->slots[k]);
+                }
+                table[u64{j} * d->count + k] = got;
             } else {
                 d->slots[k] = element->slots[k];
             }
@@ -1184,7 +1193,10 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         if (guided != 0) return guided;
     }
     // (The template's definition, if this declaration of it is not the one.)
-    u32 scope = p->decls.data[cls].own_scope;
+    const TemplateInfo* ti = info_or_null(s, tmpl);
+    u32 defined = ti != nullptr ? ti->definition : 0;
+    if (defined != 0 && p->decls.data[defined].kind == DeclKind::ClassTemplate) defined = p->decls.data[defined].target;
+    u32 scope = p->decls.data[defined != 0 ? defined : cls].own_scope;
     if (scope == 0) return 0;
     const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
     QualType result = 0;
@@ -1192,17 +1204,21 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
     for (u32 x = constructors != nullptr ? *constructors : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
-        if (++steps > 64 || d.kind != DeclKind::Function) return 0;  // a constructor template: not followed
-        QualType written = decl_type_written(s, x);
+        if (++steps > 64 || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) return 0;
+        // (A constructor template, "template <class U> TView(const U* Data, int32 Size)", is a
+        // guide too; one whose parameters do not tell the class's arguments takes none.)
+        u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+        if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return 0;
+        QualType written = decl_type_written(s, fn);
         const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
         if (ft.kind != TypeKind::Function) return 0;
         // How many arguments it needs: up to the last parameter with no default.
         u32 declared = 0;
         u32 needed = 0;
         bool pack = false;
-        for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+        for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
             const Decl& pd = p->decls.data[c];
-            if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].kind != ScopeKind::Function || p->scopes.data[pd.scope].owner != x) continue;
+            if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].kind != ScopeKind::Function || p->scopes.data[pd.scope].owner != fn) continue;
             if (pd.flags & kDeclPack) pack = true;
             ++declared;
             if (pd.init == 0) needed = declared;
@@ -1512,10 +1528,6 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     Deduction d = {};
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams) return -1;
-    // (A list in braces deduces nothing, and what it may be given to is not followed here.)
-    for (u32 i = 0; i < argc; ++i) {
-        if (args[i].is_list) return -1;
-    }
     for (u32 i = 0; i < written_count; ++i) {
         if (i >= d.count) return -1;
         if (p->decls.data[d.params[i]].flags & kDeclPack) {
@@ -1541,6 +1553,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             break;
         }
         if (written[i].kind != ArgKind::Type && written[i].kind != ArgKind::Value && written[i].kind != ArgKind::Template) return -1;
+        // A value for a type parameter or a type for a value parameter: not this template
+        // ("get<0>(t)" and the "template <class T, class... Ts> get(tuple<Ts...>&)" beside it).
+        DeclKind param_kind = p->decls.data[d.params[i]].kind;
+        if ((param_kind == DeclKind::TemplateTypeParam && written[i].kind == ArgKind::Value) ||
+            (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Type)) {
+            return 0;
+        }
         d.slots[i] = written[i];
     }
     // The function's type with the template's own parameters still in it. For a member of a
@@ -1635,7 +1654,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     }
     for (u32 i = 0; i < argc && i < declared; ++i) {
         QualType param = s->type_lists.data[ft.b + i];
+        // (A list in braces is converted to a parameter that names none of the template's
+        // parameters, "std::initializer_list<FRDGResourceRef>"; what else it may be given to,
+        // and deduce, is not followed here.)
         if (!is_unresolved(s, param)) continue;
+        if (args[i].is_list) return -1;
         if (args[i].type == 0) return -1;
         if (deduce_from_argument(&d, param, args[i])) continue;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
@@ -2313,6 +2336,13 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
         const Node& n = p->nodes.data[*node];
         if (w == Why::Dependent && n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam &&
             n.extra == n.tok) {
+            // (Bound to another template's parameter, as an alias's is in a partial
+            // specialization's arguments, "A<N, index_sequence<Seq...>>": that parameter.)
+            TArg bound = {};
+            if (find_binding(s, env.inst, n.ref, &bound) && bound.kind == ArgKind::ValueParam) {
+                *out = bound;
+                return true;
+            }
             out->kind = ArgKind::ValueParam;
             out->value = n.ref;
             return true;
@@ -2439,9 +2469,27 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
                 out->push(one);
             }
         } else {
-            // The packs have no arguments yet: the pattern is kept, for deduction.
+            // The packs have no arguments yet: the pattern is kept, for deduction. A pack that
+            // is bound to another's expansion ("Seq..." given to an alias's "V...") is read as
+            // that pattern, so the expansion names the other's parameters and not this one's.
+            bool forwarded = found != 0 && found <= 8;
+            for (u32 i = 0; i < found && forwarded; ++i) {
+                TArg bound = {};
+                forwarded = find_binding(s, env.inst, packs[i], &bound) && bound.kind == ArgKind::Pack && pack_count(bound) == 1 &&
+                            s->targs.data[pack_first(bound)].kind == ArgKind::Expansion;
+            }
+            for (u32 i = 0; i < found && forwarded; ++i) {
+                TArg bound = {};
+                find_binding(s, env.inst, packs[i], &bound);
+                PackSub sub = {};
+                sub.param = packs[i];
+                sub.arg = s->targs.data[s->targs.data[pack_first(bound)].value];
+                s->pack_subs.push(sub);
+            }
             TArg pattern = {};
-            if (!read_one_arg(s, first, stop, env, &pattern, why)) return false;
+            bool read = read_one_arg(s, first, stop, env, &pattern, why);
+            if (forwarded) pack_end(s, found);
+            if (!read) return false;
             TArg one = {};
             one.kind = ArgKind::Expansion;
             one.value = s->targs.push(pattern);

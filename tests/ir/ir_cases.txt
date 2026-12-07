@@ -5183,6 +5183,345 @@ template <class T> struct Holder { T v; Holder() requires (__is_constructible(T)
 int holder() { Holder<Obj<Info>> h; return h.v.p != nullptr ? 5 : 6; }
 int run() { return (int)use_cont() + holder() * 10 + (__is_constructible(Obj<Info>) ? 100 : 200); }
 
+==== pack_alias_in_partial_specialization
+typedef unsigned long long size_t;
+template <class T, T... V> struct integer_sequence { static constexpr size_t size() { return sizeof...(V); } };
+template <size_t... V> using index_sequence = integer_sequence<size_t, V...>;
+template <size_t N, typename> struct Three { static const int v = 1; };
+template <size_t N, size_t... Seq> struct Three<N, index_sequence<Seq...>> { static const int v = 3 + (int)sizeof...(Seq); };
+template <class... T> struct list {};
+template <class... T> using L = list<T...>;
+template <class, class> struct S { static const int v = 1; };
+template <class A, class... B> struct S<A, L<B...>> { static const int v = 5 + (int)sizeof...(B); };
+template <size_t M> using Single = integer_sequence<size_t, M>;
+template <size_t K, class> struct Four { static const int v = 1; };
+template <size_t K, size_t M> struct Four<K, Single<M>> { static const int v = (int)M; };
+template <size_t, typename...> struct Concat;
+template <size_t N, size_t... Seq> struct Concat<N, index_sequence<Seq...>> { using TType = index_sequence<N, Seq...>; };
+int d() { return Three<1, index_sequence<3, 4>>::v; }
+int e() { return S<int, L<char, int, long>>::v; }
+int f() { return Four<1, Single<7>>::v; }
+int g() { return (int)Concat<1, index_sequence<>>::TType::size() + (int)Concat<1, index_sequence<5, 6>>::TType::size(); }
+int run() { return d() * 1000 + e() * 100 + f() * 10 + g(); }
+
+==== generic_lambda_pack_into_class_template
+template <class... T> struct tup { int n; tup(T... a) : n((int)sizeof...(T) + (0 + ... + a)) {} };
+template <class T> struct traits { using ref = T; static int fwd(int x) { return x; } };
+int a() { auto l = [&](auto&&... v) { return tup<typename traits<decltype(v)>::ref...>(traits<decltype(v)>::fwd(v)...); }; return l().n; }
+int b() { auto l = [&](auto&&... v) { return tup<typename traits<decltype(v)>::ref...>(traits<decltype(v)>::fwd(v)...); }; return l(4, 5).n; }
+int c() { auto l = [&](auto&&... v) { return tup<int>(traits<decltype(v)>::fwd(v)...); }; return l(7).n; }
+template <class... V> int d(V... v) { return tup<V...>(traits<V>::fwd(v)...).n; }
+int run() { return a() * 1000 + b() * 100 + c() * 10 + d(); }
+
+==== generic_lambda_pack_constructor_args
+template <class... T> struct tup { int n; tup(T... a) : n((int)sizeof...(T) + (0 + ... + a)) {} };
+int c() { auto l = [&](auto... v) { return tup<decltype(v)...>(v...); }; return l(1, 2).n; }
+int d() { auto l = [&](auto... v) { return tup<decltype(v)...>(); }; return l().n; }
+template <class... V> int f(V... v) { return tup<V...>(v...).n; }
+int g() { return f(); }
+int h() { auto l = [&](auto... v) { return (int)sizeof...(v); }; return l(); }
+int i() { auto l = [&](auto... v) { return tup<int>(5); }; return l().n; }
+int run() { return c() + d() + g() + h() + i(); }
+
+==== empty_pack_temporary_construct
+template <class T> T&& fwd(T& x) { return static_cast<T&&>(x); }
+template <class... T> struct tup;
+template <> struct tup<> { constexpr tup() noexcept = default; tup(const tup&) = default; template <class A> tup(int, A&&) {} };
+template <class... T> tup<T&&...> fat(T&&... a) { return tup<T&&...>(fwd<T>(a)...); }
+template <class... T> int g(T... a) { tup<> x = tup<>(a...); return 3; }
+int a() { fat(); return 1; }
+int b() { auto x = tup<>(); return 2; }
+int run() { return a() * 100 + b() * 10 + g(); }
+
+==== inherited_constructor_with_pack
+enum EInPlace { InPlace };
+template <class T, int N> struct Arr {
+    T e[N];
+    Arr() = default;
+    template <class... A> explicit Arr(EInPlace, A&&... a) { for (int i = 0; i < N; ++i) e[i] = T(a...); }
+};
+template <class T> class PArr : public Arr<T, 2> { using Base = Arr<T, 2>; public: using Base::Base; };
+struct Scope { Scope* const Parent; int* p = nullptr; PArr<int*> first{InPlace, nullptr}; PArr<int> second{InPlace, 7}; };
+int a() { Scope s{nullptr}; return s.second.e[1] + (s.first.e[0] == nullptr ? 1 : 0); }
+int run() { return a(); }
+
+==== brace_elision_bases_and_arrays
+template <class T, unsigned long long N> struct arr { T e[N]; };
+template <class T> struct arr<T, 0> { struct empty {}; empty e[1]; };
+struct In { int a, b; };
+struct Out { In in; int c; int d[2]; };
+struct Base { int x, y; };
+struct Der : Base { int z; };
+template <class... T> int sum(T... v) { arr<int, sizeof...(T)> a{v...}; int s = 0; for (unsigned long long i = 0; i < sizeof...(T); ++i) s += a.e[i]; return s; }
+template <class... T> int none(T... v) { arr<int, sizeof...(T)> a{v...}; return 1; }
+int a() { arr<int, 3> x{1, 2, 3}; return x.e[0] + x.e[1] * 2 + x.e[2] * 3; }
+int b() { Out o = {1, 2, 3, 4, 5}; return o.in.a + o.in.b * 10 + o.c * 100 + o.d[0] * 1000 + o.d[1] * 10000; }
+int c() { Der d = {7, 8, 9}; return d.x + d.y * 10 + d.z * 100; }
+int d() { arr<int, 4> x{1, 2}; return x.e[0] + x.e[1] + x.e[2] + x.e[3]; }
+int f() { Out o = {{1, 2}, 3, 4}; return o.in.a + o.in.b + o.c + o.d[0] + o.d[1]; }
+int run() { return a() + b() + c() + d() + f() + sum(1, 2, 3) + none(); }
+
+==== ctad_through_constructor_template
+template <class C> struct View { const C* p; int n; View(const C* q, int m) : p(q), n(m) {} template <int N> View(const C (&a)[N]) : p(a), n(N - 1) {} };
+template <class C> View(const C*, int) -> View<C>;
+template <class R> auto mk(const R& r) -> decltype(View(r)) { return View(r); }
+template <class C> auto mk(const C* p, int n) -> decltype(View(p, n)) { return View(p, n); }
+int a(const wchar_t (&s)[3]) { return mk(s, 2).n; }
+int run() { return a(L"ab"); }
+
+==== decltype_construct_in_return_type
+template <class C> struct View { const C* p; int n; View() {} View(const C* q) {} View(const C* q, int m) : p(q), n(m) {} };
+struct V2b { int x; }; template <class C> struct V2 { V2(const C*, int) {} V2() {} };
+template <class C> auto mk(const C* p, int n) -> decltype(View<C>()) { return View<C>(p, n); }
+int a(const wchar_t* s) { return sizeof(mk(s, 2)); }
+int run() { return a(L"ab"); }
+
+==== ctad_overloads_with_templates
+template <class C> struct View {
+    const C* p; int n;
+    View(const C* q, int m) : p(q), n(m) {}
+    template <class O> View(const O* q) : p(0), n(-1) {}
+    template <class O> View(const O* q, int m, int k) : p(0), n(m + k) {}
+    template <class U> View(const C* q, U m, U k) : p(q), n((int)(m * k)) {}
+};
+int a(const wchar_t* s) { return View(s, 2).n; }
+int b(const wchar_t* s) { return View(s, 3L, 4L).n; }
+int run() { return a(L"ab") * 100 + b(L"x"); }
+
+==== ctad_constrained_constructor
+template <class T> struct elem { using type = T; };
+template <class C> struct View {
+    const C* p; int n;
+    constexpr View() = default;
+    View(const C* q, int m) : p(q), n(m) {}
+    template <class O> View(const O* q) : p(0), n(-1) {}
+    template <class R> requires (sizeof(R) > 1000) View(const R& r) : p(0), n(-1) {}
+};
+template <class R> View(R&& r) -> View<typename elem<R>::type>;
+int a(const wchar_t* s) { return View(s, 2).n; }
+int run() { return a(L"ab"); }
+
+==== generic_lambda_auto_return_if_constexpr
+template <class A, class B> struct same { static constexpr bool v = false; };
+template <class A> struct same<A, A> { static constexpr bool v = true; };
+struct Tag {};
+struct P { int x; };
+int a() {
+    auto l = [&](Tag&& t, auto&&... v) -> auto {
+        if constexpr (same<int, char>::v) { return 1.5; }
+        else if constexpr (sizeof...(v) == 0) { return P{7}; }
+        else { return 3; }
+    };
+    return l(Tag()).x;
+}
+int b() {
+    auto l = [&](Tag&& t, auto&&... v) -> auto {
+        if constexpr (sizeof...(v) == 0) { return 1.5; }
+        else { return P{8}; }
+    };
+    return l(Tag(), 1).x;
+}
+int run() { return a() * 10 + b(); }
+
+==== nested_generic_lambdas_forwarding
+template <class T> T&& fwd(T& x) { return static_cast<T&&>(x); }
+struct Tag {};
+int a() { return [&](Tag&& t, auto&&... v) -> auto { return [&](auto&&... w) { return (int)sizeof...(w) + 5; }(fwd<decltype(v)>(v)...); }(Tag()); }
+int b() { return [&](Tag&& t, auto&&... v) -> auto { return [&](auto&&... w) { return (int)sizeof...(w) + 5; }(fwd<decltype(v)>(v)...); }(Tag(), 1, 2); }
+int c() { return [&](auto&&... v) { return [&](auto&&... w) { return (int)sizeof...(w) + 5; }(v...); }(); }
+int run() { return a() * 100 + b() * 10 + c(); }
+
+==== nested_generic_lambdas_pack_args
+template <class T> T&& fwd(T& x) { return static_cast<T&&>(x); }
+struct Tag {};
+int b() { return [&](Tag&& t, auto&&... v) -> auto { return [&](auto&&... w) { return (int)sizeof...(w) + 5; }(v...); }(Tag(), 1, 2); }
+int d() { return [&](auto&&... v) { return [&](auto&&... w) { return (int)sizeof...(w) + 5; }(v...); }(1, 2); }
+int f() { return [&](auto&&... v) { return [&](int x, int y) { return x + y; }(v...); }(1, 2); }
+int g() { return [&](auto&&... v) { return [&](auto x, auto y) { return x + y; }(1, 2); }(1, 2); }
+int run() { return b() * 1000 + d() * 100 + f() * 10 + g(); }
+
+==== tuple_get_by_index
+using size_t = unsigned long long;
+template <class... T> struct tuple;
+template <size_t I, class T> struct tuple_element;
+template <size_t I, class T> using tuple_element_t = typename tuple_element<I, T>::type;
+template <size_t I, class... T> constexpr tuple_element_t<I, tuple<T...>>& get(tuple<T...>& t) noexcept;
+template <size_t I, class... T> constexpr const tuple_element_t<I, tuple<T...>>& get(const tuple<T...>& t) noexcept;
+template <class T, class... R> struct tuple_element<0, tuple<T, R...>> { using type = T; using _Ttype = tuple<T, R...>; };
+template <size_t I, class T, class... R> struct tuple_element<I, tuple<T, R...>> : tuple_element<I - 1, tuple<R...>> {};
+template <> struct tuple<> {};
+template <class T, class... R> struct tuple<T, R...> : tuple<R...> {
+  T first;
+  template <size_t I, class... U> friend constexpr tuple_element_t<I, tuple<U...>>& get(tuple<U...>& t) noexcept;
+  template <size_t I, class... U> friend constexpr const tuple_element_t<I, tuple<U...>>& get(const tuple<U...>& t) noexcept;
+};
+template <size_t I, class... T> constexpr tuple_element_t<I, tuple<T...>>& get(tuple<T...>& t) noexcept {
+  using TT = typename tuple_element<I, tuple<T...>>::_Ttype;
+  return static_cast<TT&>(t).first;
+}
+template <size_t I, class... T> constexpr const tuple_element_t<I, tuple<T...>>& get(const tuple<T...>& t) noexcept {
+  using TT = typename tuple_element<I, tuple<T...>>::_Ttype;
+  return static_cast<const TT&>(t).first;
+}
+int run() {
+  tuple<int, long, char> x;
+  x.first = 3;
+  static_cast<tuple<long, char>&>(x).first = 4;
+  static_cast<tuple<char>&>(x).first = 5;
+  const tuple<int, long, char>& c = x;
+  return get<0>(x) * 100 + get<1>(x) * 10 + get<2>(c);
+}
+
+==== partial_ordering_with_packs
+using size_t = unsigned long long;
+template <class... T> struct tuple {};
+template <size_t I, class T> struct te;
+template <class T, class... R> struct te<0, tuple<T, R...>> { using type = char; };
+template <size_t I, class T, class... R> struct te<I, tuple<T, R...>> { using type = long long; };
+template <size_t I, class T> struct te3;
+template <class T> struct te3<0, tuple<T>> { using type = char; };
+template <size_t I, class T> struct te3<I, tuple<T>> { using type = long long; };
+int run() {
+  return sizeof(te3<0, tuple<int>>::type) * 10 + sizeof(te<0, tuple<int, long>>::type);
+}
+
+==== auto_rvalue_ref_return
+using size_t = unsigned long long;
+namespace std {
+template <class T> T&& move(T& t) { return static_cast<T&&>(t); }
+template <class... T> class tuple;
+template <size_t I, class T> struct tuple_element;
+template <size_t I, class... T> constexpr auto&& _Tuple_get(tuple<T...>&& t) noexcept;
+template <class T, class... R> struct tuple_element<0, tuple<T, R...>> { using type = T; using _Ttype = tuple<T, R...>; };
+template <size_t I, class T, class... R> struct tuple_element<I, tuple<T, R...>> : tuple_element<I - 1, tuple<R...>> {};
+template <class T> struct _Tuple_val { T _Val; };
+template <> class tuple<> {};
+template <class T, class... R> class tuple<T, R...> : private tuple<R...> {
+public:
+  template <size_t I, class... U> friend constexpr auto&& _Tuple_get(tuple<U...>&& t) noexcept;
+  _Tuple_val<T> _Myfirst;
+};
+template <size_t I, class... T> constexpr auto&& _Tuple_get(tuple<T...>&& t) noexcept {
+  using TT = typename tuple_element<I, tuple<T...>>::_Ttype;
+  return static_cast<TT&&>(t)._Myfirst._Val;
+}
+}
+int run() {
+  std::tuple<int, long, char> x;
+  x._Myfirst._Val = 3;
+  return std::_Tuple_get<0>(std::move(x));
+}
+
+==== get_index_beside_get_type
+using size_t = unsigned long long;
+template <class T> T&& move(T& t) { return static_cast<T&&>(t); }
+template <class... T> struct tuple;
+template <size_t I, class T> struct tuple_element;
+template <size_t I, class T> using tuple_element_t = typename tuple_element<I, T>::type;
+template <class T, class... R> struct tuple_element<0, tuple<T, R...>> { using type = T; using _Ttype = tuple<T, R...>; };
+template <size_t I, class T, class... R> struct tuple_element<I, tuple<T, R...>> : tuple_element<I - 1, tuple<R...>> {};
+template <> struct tuple<> {};
+template <class T, class... R> struct tuple<T, R...> : tuple<R...> { T first; };
+template <size_t I, class... T> constexpr tuple_element_t<I, tuple<T...>>& get(tuple<T...>& t) noexcept {
+  using TT = typename tuple_element<I, tuple<T...>>::_Ttype;
+  return static_cast<TT&>(t).first;
+}
+template <size_t I, class... T> constexpr const tuple_element_t<I, tuple<T...>>& get(const tuple<T...>& t) noexcept {
+  using TT = typename tuple_element<I, tuple<T...>>::_Ttype;
+  return static_cast<const TT&>(t).first;
+}
+template <size_t I, class... T> constexpr tuple_element_t<I, tuple<T...>>&& get(tuple<T...>&& t) noexcept {
+  using Ty = tuple_element_t<I, tuple<T...>>;
+  using TT = typename tuple_element<I, tuple<T...>>::_Ttype;
+  return static_cast<Ty&&>(static_cast<TT&>(t).first);
+}
+template <class X, class... T> constexpr X& get(tuple<T...>& t) noexcept;
+int run() {
+  tuple<int, long, char> x;
+  x.first = 3;
+  return get<0>(x);
+}
+
+==== auto_ref_return_function_templates
+template <class... T> struct tup { int v; };
+template <int I, class... T> auto&& g1(tup<T...>&& t) { return static_cast<tup<T...>&&>(t).v; }
+template <int I, class... T> auto&& g2(tup<T...>& t) { return t.v; }
+template <class T> auto&& g3(T&& t) { return static_cast<T&&>(t).v; }
+template <int I, class... T> auto& g4(tup<T...>& t) { return t.v; }
+int run() {
+  tup<int, long> x{3};
+  return g2<0>(x) + g4<0>(x) + g3(static_cast<tup<int,long>&&>(x)) + g1<0>(static_cast<tup<int,long>&&>(x));
+}
+
+==== auto_ref_return_plain_function
+struct S { int v; };
+template <class T> auto g5(T& t) { return t.v; }
+template <class T> auto& g6(T& t) { return t.v; }
+auto& g7(S& t) { return t.v; }
+template <class T> auto g8(T& t) { return 1; }
+int run() {
+  S x{3};
+  return g5(x) + g6(x) + g7(x) + g8(x);
+}
+
+==== empty_pack_in_aggregate_braces
+template <class... T> struct tup;
+template <> struct tup<> {};
+template <class T> struct tup<T> { T v; tup(T x) : v(x) {} };
+template <int... I> struct seq {};
+template <class... T> struct E { int get() const { return 7; } };
+template <int... I> int f(seq<I...>) {
+  tup<E<decltype(I)>...> c{ E<decltype(I)>()... };
+  (void)c;
+  return sizeof...(I);
+}
+template <int... I> int g(seq<I...>) {
+  tup<decltype(I)...> c{ I... };
+  return sizeof(c);
+}
+int run() { return f(seq<>()) + f(seq<1>()) * 10 + g(seq<>()) * 100 + g(seq<5>()) * 1000; }
+
+==== empty_pack_in_class_braces
+template <class... T> struct tup;
+template <> struct tup<> { tup() = default; tup(const tup&) = default; template <class X> tup(X, int) {} };
+template <int... I> struct seq {};
+template <class... T> struct E { };
+template <int... I> int f(seq<I...>) {
+  tup<E<decltype(I)>...> c{ E<decltype(I)>()... };
+  (void)c;
+  return sizeof...(I) + 3;
+}
+int run() { return f(seq<>()); }
+
+==== conversion_to_pointer_beside_bool
+struct B { int v; };
+struct A { B* p; operator bool() const { return p != nullptr; } operator B*() const { return p; } };
+template <int N> struct TA : A {}; struct H { TA<3> a; };
+int take(B* b, int x) { return b->v + x; }
+int run() {
+  B b{40};
+  H h; h.a.p = &b;
+  H* hp = &h;
+  int r = take(hp->a, 2);
+  if (h.a) r += 100;
+  return r;
+}
+
+==== braced_list_to_initializer_list_param
+namespace std {
+using size_t = unsigned long long;
+template <class E> class initializer_list {
+  const E* b; const E* e;
+public:
+  constexpr const E* begin() const noexcept { return b; }
+  constexpr const E* end() const noexcept { return e; }
+  constexpr size_t size() const noexcept { return static_cast<size_t>(e - b); }
+};
+}
+struct R { int v; };
+template <class T> int sum(T base, std::initializer_list<R*> l = {}) { int s = base; for (R* r : l) s += r->v; return s; }
+int run() { R a{1}, b{20}; return sum(100, {&a, &b}) + sum(1000); }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

@@ -1936,9 +1936,10 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
             }
             if (!none) return out;
         }
-        if (!any_declared && !same_class_argument) {
+        if (!any_declared && !inherits && !same_class_argument) {
             // An aggregate, or "T{}" of a class with no constructor of its own: its members are
-            // initialized, no constructor is called.
+            // initialized, no constructor is called. (One that inherits its base's constructors
+            // is not an aggregate.)
             out.kind = Overload::None;
             return out;
         }

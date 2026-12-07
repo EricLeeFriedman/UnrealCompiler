@@ -1692,6 +1692,13 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 name_tok = n.tok + 3;
             u32 decl = name_tok < s->p->toks.count && tok_is(s, n.tok + 1, Tok::Ellipsis) ? s->p->tok_ref.data[name_tok] : 0;
             if (decl != 0 && s->p->decls.data[decl].kind == DeclKind::Param && (s->p->decls.data[decl].flags & kDeclPack)) {
+                // (A lambda's "auto&&... Values", bound for one call: how many it is given.)
+                for (u32 i = s->pack_subs.count; i-- > 0;) {
+                    if (s->pack_subs.data[i].param != decl) continue;
+                    if (s->pack_subs.data[i].arg.kind != ArgKind::Pack) break;
+                    *out = make_value(pack_count(s->pack_subs.data[i].arg), 64, true);
+                    return true;
+                }
                 // sizeof...(args), a function parameter pack: how many parameters it is here.
                 u32 first = 0;
                 u32 count = 0;

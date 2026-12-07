@@ -68,29 +68,29 @@ L0:
 
 $"??0?$Res@$02@@QEAA@XZ" = comdat any
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__EStaticResource@?$State@$03@@2U?$Res@$03@@A@@YAXXZ", ptr @"?StaticResource@?$State@$03@@2U?$Res@$03@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__EStaticResource@?$State@$02@@2U?$Res@$02@@A@@YAXXZ", ptr @"?StaticResource@?$State@$02@@2U?$Res@$02@@A" }]
+@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?StaticResource@?$State@$03@@2U?$Res@$03@@A@@YAXXZ", ptr @"?StaticResource@?$State@$03@@2U?$Res@$03@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?StaticResource@?$State@$02@@2U?$Res@$02@@A@@YAXXZ", ptr @"?StaticResource@?$State@$02@@2U?$Res@$02@@A" }]
 
 @"static.32.0" = internal global i32 5, align 4
 
-define linkonce_odr dso_local void @"??__EStaticResource@?$State@$03@@2U?$Res@$03@@A@@YAXXZ"() comdat {
+define linkonce_odr dso_local void @"??__E?StaticResource@?$State@$03@@2U?$Res@$03@@A@@YAXXZ"() comdat {
 L0:
   %t0 = call ptr @"??0?$Res@$03@@QEAA@XZ"(ptr @"?StaticResource@?$State@$03@@2U?$Res@$03@@A")
   ret void
 }
 
-$"??__EStaticResource@?$State@$03@@2U?$Res@$03@@A@@YAXXZ" = comdat any
+$"??__E?StaticResource@?$State@$03@@2U?$Res@$03@@A@@YAXXZ" = comdat any
 
 $"?StaticResource@?$State@$03@@2U?$Res@$03@@A" = comdat any
 
 @"?StaticResource@?$State@$03@@2U?$Res@$03@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-define linkonce_odr dso_local void @"??__EStaticResource@?$State@$02@@2U?$Res@$02@@A@@YAXXZ"() comdat {
+define linkonce_odr dso_local void @"??__E?StaticResource@?$State@$02@@2U?$Res@$02@@A@@YAXXZ"() comdat {
 L0:
   %t0 = call ptr @"??0?$Res@$02@@QEAA@XZ"(ptr @"?StaticResource@?$State@$02@@2U?$Res@$02@@A")
   ret void
 }
 
-$"??__EStaticResource@?$State@$02@@2U?$Res@$02@@A@@YAXXZ" = comdat any
+$"??__E?StaticResource@?$State@$02@@2U?$Res@$02@@A@@YAXXZ" = comdat any
 
 $"?StaticResource@?$State@$02@@2U?$Res@$02@@A" = comdat any
 

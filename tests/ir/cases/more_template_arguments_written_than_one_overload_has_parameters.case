@@ -1,0 +1,14 @@
+struct S { int v; };
+struct Base { int b; };
+struct Der : Base { int d; };
+template <class T> T* Ptr(const S* s, void* m) { return (T*)m; }
+template <class T, class B> T* Ptr(const S* s, void* m) { return (T*)m; }
+template <class T> const T* Ptr(const S* s, const void* m) { return Ptr<T>(s, const_cast<void*>(m)); }
+template <class T, class B> const T* Ptr(const S* s, const void* m) { return Ptr<T, B>(s, const_cast<void*>(m)); }
+template <class BaseT> struct Inst {
+  S* script; unsigned char* mem;
+  const S* GetScript() const { return script; }
+  const unsigned char* GetMemory() const { return mem; }
+  template <class T = BaseT> const T* GetPtr() const { return Ptr<T, BaseT>(GetScript(), GetMemory()); }
+};
+int run() { Der d = {}; d.d = 7; S s = {}; Inst<Base> i = {&s, (unsigned char*)&d}; return i.GetPtr<Der>()->d; }

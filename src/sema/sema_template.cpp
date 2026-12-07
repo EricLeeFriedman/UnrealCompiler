@@ -1576,7 +1576,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams) return -1;
     for (u32 i = 0; i < written_count; ++i) {
-        if (i >= d.count) return -1;
+        // (More arguments written than it has parameters, none of them a pack: not this
+        // template, "GetStructPtr<T, BaseStructT>(...)" beside a "template <typename T>" one.)
+        if (i >= d.count) return 0;
         if (p->decls.data[d.params[i]].flags & kDeclPack) {
             // Arguments written for a parameter pack: all that are left, where the pack is the
             // template's last parameter ("f<A, Ts...>(args)"), or where only packs follow it, which

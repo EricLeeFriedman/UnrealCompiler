@@ -489,6 +489,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->inst_exprs.init(&s->arena, 1 << 10);
     s->closure_results.init(&s->arena, 1 << 8);
     s->closure_sizes.init(&s->arena, 1 << 6);
+    s->plain_classes.init(&s->arena, 1 << 8);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->outside_defs.init(&s->arena, 1 << 8);

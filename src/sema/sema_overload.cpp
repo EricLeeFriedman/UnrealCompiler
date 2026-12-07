@@ -180,6 +180,62 @@ u32 required_params(Sema* s, u32 fn, u32* count, bool* pack) {
 }
 
 // Whether `arg` can be made into class `to` (a Record type) by one of its constructors.
+// Whether class definition `def` has a using-declaration that inherits a base's constructors:
+// "using Base::Base;", or through a typedef of the base, "using Super::Super;".
+// (*named, if given: the base's name the using-declaration ends in, "TSlotBase" of
+// "using TSlotBase<SlotType>::TSlotBase;", which tells which of several bases it is.)
+bool inherits_constructors(Sema* s, u32 def, u32* named = nullptr) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& u = p->decls.data[child];
+        if (u.kind != DeclKind::UsingDecl) continue;
+        const PpToken& last = tok_at(s, u.tok);
+        if (named != nullptr) *named = last.kind == Tok::Identifier ? last.ident : 0;
+        if (u.flags & kDeclInheriting) return true;
+        if (u.tok >= 2 && last.kind == Tok::Identifier && tok_is(s, u.tok - 1, Tok::ColonColon)) {
+            // "Base::Base", or "TBase<T>::TBase": the name before the template arguments.
+            u32 at = u.tok - 2;
+            if (tok_is(s, at, Tok::Greater)) {
+                u32 depth = 0;
+                for (u32 steps = 0; at > 0 && steps < 256; --at, ++steps) {
+                    if (tok_is(s, at, Tok::Greater)) ++depth;
+                    if (tok_is(s, at, Tok::Less) && --depth == 0) break;
+                }
+                if (at > 0) --at;
+            }
+            const PpToken& before = tok_at(s, at);
+            if (before.kind == Tok::Identifier && before.ident == last.ident) return true;
+        }
+    }
+    return false;
+}
+
+
+// The base whose constructors class definition `from_def` (of `from_env`) inherits: its one base,
+// or of several the one its using-declaration names. False where that is not known.
+bool inherited_base(Sema* s, u32 from_def, u32 from_env, u32* def, u32* env, QualType* self, Why* why) {
+    const Parser* p = s->p;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, from_def, from_env, &bases, &base_count, why) || base_count == 0) return false;
+    u32 which = 0;
+    if (base_count != 1) {
+        u32 named = 0;
+        inherits_constructors(s, from_def, &named);
+        u32 matches = 0;
+        for (u32 i = 0; i < base_count && named != 0; ++i) {
+            if (p->decls.data[bases[i].decl].name == named) {
+                which = i;
+                ++matches;
+            }
+        }
+        if (matches != 1) return false;
+    }
+    if (!class_pattern(s, bases[which].decl, bases[which].inst, def, env, why)) return false;
+    *self = canonical(s, type_record(s, bases[which].decl, bases[which].inst)) & ~kQualMask;
+    return p->decls.data[*def].own_scope != 0;
+}
+
 Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -190,79 +246,104 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
         if (why == Why::Incomplete && to.d == 0 && !(p->decls.data[to.a].flags & (kDeclTemplated | kDeclSpecialization))) return Rank::None;
         return Rank::Unknown;
     }
-    u32 scope = p->decls.data[def].own_scope;
-    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
     bool unknown = false;
     bool any = false;
     u32 steps = 0;
-    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
-        const Decl& d = p->decls.data[x];
-        if (d.scope != scope) continue;
-        if (++steps > 128) return Rank::Unknown;
-        if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->decls.data[d.target].kind == DeclKind::Function && depth < 4) {
-            // A constructor template: with its arguments deduced from the one argument, a
-            // constructor like any other.
-            u32 fn = d.target;
-            bool conditional = explicit_is_conditional(s, fn);
-            if (!conditional && (has_keyword(s, x, Kw::explicit_) || has_keyword(s, fn, Kw::explicit_))) continue;
-            {
-                // (A first parameter of a type the template's parameters are not in, that the
-                // argument does not convert to without another constructor: not this one.
-                // FCbAttachment's "TInPlaceType<FBinaryValue>, ArgTypes&&...".)
-                QualType written = decl_type_written(s, fn);
-                const Type wt = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
-                QualType first = wt.kind == TypeKind::Function && wt.c != 0 ? s->type_lists.data[wt.b] : 0;
-                if (first != 0 && !is_unresolved(s, first) && convert(s, arg, first, false, false, depth + 1).rank == Rank::None) continue;
+    // The constructors of class definition `of` (in `of_env`) that the one argument converts to.
+    // (Of a base whose constructors are inherited, `base_self`: not the ones that copy or move it.)
+    auto scan = [&](u32 of, u32 of_env, QualType base_self) {
+        u32 scope = p->decls.data[of].own_scope;
+        const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+        for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope) continue;
+            if (++steps > 128) {
+                unknown = true;
+                return;
             }
-            u32 made = 0;
-            int deduced = deduce_call(s, x, env, nullptr, 0, &arg, 1, &made);
-            if (deduced == 0) continue;
-            if (conditional) {
-                // "explicit(condition)": asked with the arguments deduced.
-                int is_explicit = deduced == 1 ? explicit_in(s, fn, made) : -1;
-                if (is_explicit == 1) continue;
-                if (is_explicit < 0) {
+            if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->decls.data[d.target].kind == DeclKind::Function && depth < 4) {
+                // A constructor template: with its arguments deduced from the one argument, a
+                // constructor like any other.
+                u32 fn = d.target;
+                bool conditional = explicit_is_conditional(s, fn);
+                if (!conditional && (has_keyword(s, x, Kw::explicit_) || has_keyword(s, fn, Kw::explicit_))) continue;
+                {
+                    // (A first parameter of a type the template's parameters are not in, that the
+                    // argument does not convert to without another constructor: not this one.
+                    // FCbAttachment's "TInPlaceType<FBinaryValue>, ArgTypes&&...".)
+                    QualType written = decl_type_written(s, fn);
+                    const Type wt = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+                    QualType first = wt.kind == TypeKind::Function && wt.c != 0 ? s->type_lists.data[wt.b] : 0;
+                    if (first != 0 && !is_unresolved(s, first) && convert(s, arg, first, false, false, depth + 1).rank == Rank::None) continue;
+                }
+                u32 made = 0;
+                int deduced = deduce_call(s, x, of_env, nullptr, 0, &arg, 1, &made);
+                if (deduced == 0) continue;
+                if (conditional) {
+                    // "explicit(condition)": asked with the arguments deduced.
+                    int is_explicit = deduced == 1 ? explicit_in(s, fn, made) : -1;
+                    if (is_explicit == 1) continue;
+                    if (is_explicit < 0) {
+                        unknown = true;
+                        continue;
+                    }
+                }
+                QualType type = deduced == 1 ? decl_type(s, fn, made) : 0;
+                const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                if (ft.kind != TypeKind::Function || ft.c != 1) {
                     unknown = true;
                     continue;
                 }
+                Conv c = convert(s, arg, s->type_lists.data[ft.b], false, false, depth + 1);
+                if (c.rank == Rank::Unknown) unknown = true;
+                if (c.rank != Rank::None && c.rank != Rank::Unknown) any = true;
+                continue;
             }
-            QualType type = deduced == 1 ? decl_type(s, fn, made) : 0;
-            const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-            if (ft.kind != TypeKind::Function || ft.c != 1) {
+            if (d.kind != DeclKind::Function) {
+                unknown = true;  // a constructor template: what it takes is deduced
+                continue;
+            }
+            if (has_keyword(s, x, Kw::explicit_)) continue;
+            QualType type = decl_type(s, x, of_env);
+            if (type == 0 || is_unresolved(s, type)) {
                 unknown = true;
                 continue;
             }
-            Conv c = convert(s, arg, s->type_lists.data[ft.b], false, false, depth + 1);
+            const Type ft = canonical_type(s, type);
+            u32 count = 0;
+            bool pack = false;
+            u32 needed = required_params(s, x, &count, &pack);
+            if (ft.kind != TypeKind::Function || pack || count != ft.c) {
+                unknown = true;
+                continue;
+            }
+            if (ft.c == 0 || needed > 1) continue;
+            QualType first = s->type_lists.data[ft.b];
+            if (base_self != 0) {
+                const Type ft0 = canonical_type(s, first);
+                if ((ft0.kind == TypeKind::LValueRef || ft0.kind == TypeKind::RValueRef) && (canonical(s, ft0.a) & ~kQualMask) == base_self) continue;
+            }
+            Conv c = convert(s, arg, first, false, false, depth + 1);
             if (c.rank == Rank::Unknown) unknown = true;
             if (c.rank != Rank::None && c.rank != Rank::Unknown) any = true;
-            continue;
         }
-        if (d.kind != DeclKind::Function) {
-            unknown = true;  // a constructor template: what it takes is deduced
-            continue;
-        }
-        if (has_keyword(s, x, Kw::explicit_)) continue;
-        QualType type = decl_type(s, x, env);
-        if (type == 0 || is_unresolved(s, type)) {
+    };
+    scan(def, env, 0);
+    // A using-declaration that inherits a base's constructors: the base's, and its own base's if
+    // it inherits them in turn.
+    u32 from_def = def;
+    u32 from_env = env;
+    for (u32 levels = 0; !unknown && !any && inherits_constructors(s, from_def); ++levels) {
+        u32 base_def = 0;
+        u32 base_env = 0;
+        QualType base_self = 0;
+        if (levels == 8 || !inherited_base(s, from_def, from_env, &base_def, &base_env, &base_self, &why)) {
             unknown = true;
-            continue;
+            break;
         }
-        const Type ft = canonical_type(s, type);
-        u32 count = 0;
-        bool pack = false;
-        u32 needed = required_params(s, x, &count, &pack);
-        if (ft.kind != TypeKind::Function || pack || count != ft.c) {
-            unknown = true;
-            continue;
-        }
-        if (ft.c == 0 || needed > 1) continue;
-        Conv c = convert(s, arg, s->type_lists.data[ft.b], false, false, depth + 1);
-        if (c.rank == Rank::Unknown) unknown = true;
-        if (c.rank != Rank::None && c.rank != Rank::Unknown) any = true;
-    }
-    // A using-declaration that inherits a base's constructors.
-    for (u32 child = p->decls.data[def].first_child; child != 0 && !unknown; child = p->decls.data[child].next) {
-        if (p->decls.data[child].kind == DeclKind::UsingDecl && (p->decls.data[child].flags & kDeclInheriting)) unknown = true;
+        scan(base_def, base_env, base_self);
+        from_def = base_def;
+        from_env = base_env;
     }
     // One constructor that takes it is enough for a conversion by a constructor: if others may
     // too, the conversion is ambiguous, which ranks as one by a constructor all the same
@@ -1855,36 +1936,6 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const
     return out;
 }
 
-// Whether class definition `def` has a using-declaration that inherits a base's constructors:
-// "using Base::Base;", or through a typedef of the base, "using Super::Super;".
-// (*named, if given: the base's name the using-declaration ends in, "TSlotBase" of
-// "using TSlotBase<SlotType>::TSlotBase;", which tells which of several bases it is.)
-static bool inherits_constructors(Sema* s, u32 def, u32* named = nullptr) {
-    const Parser* p = s->p;
-    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
-        const Decl& u = p->decls.data[child];
-        if (u.kind != DeclKind::UsingDecl) continue;
-        const PpToken& last = tok_at(s, u.tok);
-        if (named != nullptr) *named = last.kind == Tok::Identifier ? last.ident : 0;
-        if (u.flags & kDeclInheriting) return true;
-        if (u.tok >= 2 && last.kind == Tok::Identifier && tok_is(s, u.tok - 1, Tok::ColonColon)) {
-            // "Base::Base", or "TBase<T>::TBase": the name before the template arguments.
-            u32 at = u.tok - 2;
-            if (tok_is(s, at, Tok::Greater)) {
-                u32 depth = 0;
-                for (u32 steps = 0; at > 0 && steps < 256; --at, ++steps) {
-                    if (tok_is(s, at, Tok::Greater)) ++depth;
-                    if (tok_is(s, at, Tok::Less) && --depth == 0) break;
-                }
-                if (at > 0) --at;
-            }
-            const PpToken& before = tok_at(s, at);
-            if (before.kind == Tok::Identifier && before.ident == last.ident) return true;
-        }
-    }
-    return false;
-}
-
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
     return constructors_for(s, cls, args, argc, copy_init, braces, false);
 }
@@ -1977,27 +2028,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
         u32 from_def = def;
         u32 from_env = env;
         for (;;) {
-            const BaseSpec* bases = nullptr;
-            u32 base_count = 0;
-            if (levels == kMaxLevels || !class_bases(s, from_def, from_env, &bases, &base_count, &why) || base_count == 0) return out;
-            // (Of several bases, the one the using-declaration names.)
-            u32 which = 0;
-            if (base_count != 1) {
-                u32 named = 0;
-                inherits_constructors(s, from_def, &named);
-                u32 matches = 0;
-                for (u32 i = 0; i < base_count && named != 0; ++i) {
-                    const Decl& bd = p->decls.data[bases[i].decl];
-                    if (bd.name == named) {
-                        which = i;
-                        ++matches;
-                    }
-                }
-                if (matches != 1) return out;
-            }
-            if (!class_pattern(s, bases[which].decl, bases[which].inst, &base_defs[levels], &base_envs[levels], &why)) return out;
-            base_selves[levels] = canonical(s, type_record(s, bases[which].decl, bases[which].inst)) & ~kQualMask;
-            if (p->decls.data[base_defs[levels]].own_scope == 0) return out;
+            if (levels == kMaxLevels || !inherited_base(s, from_def, from_env, &base_defs[levels], &base_envs[levels], &base_selves[levels], &why)) return out;
             from_def = base_defs[levels];
             from_env = base_envs[levels];
             ++levels;

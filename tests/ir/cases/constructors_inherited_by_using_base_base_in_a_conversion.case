@@ -1,0 +1,28 @@
+struct Allocator { void* where; Allocator() : where(nullptr) {} explicit Allocator(int* at) : where(at) {} };
+struct AnyAllocator : Allocator { using Allocator::Allocator; AnyAllocator() {} };
+template <class T> struct List {
+    int count;
+    List() : count(0) {}
+    explicit List(AnyAllocator&&) : count(1) {}
+    List(const List& other) : count(other.count) {}
+};
+struct Wide { long value; Wide() : value(0) {} Wide(long v) : value(v) {} };
+struct Narrow : Wide { using Wide::Wide; };
+template <class B> struct Middle : B { using B::B; };
+struct Deep : Middle<Wide> { using Middle<Wide>::Middle; };
+struct Holder { long held; explicit Holder(Narrow&& n) : held(n.value) {} };
+struct DeepHolder { long held; explicit DeepHolder(Deep&& d) : held(d.value * 10) {} };
+template <class T, class... A> constexpr bool constructible = __is_constructible(T, A...);
+long take(const Narrow& n) { return n.value; }
+int run() {
+    int r = 0;
+    r += constructible<List<int>, bool> ? 1 : 0;
+    r += constructible<List<int>, AnyAllocator> ? 2 : 0;
+    r += constructible<Holder, int> ? 4 : 0;
+    r += constructible<Holder, int*> ? 8 : 0;
+    r += constructible<DeepHolder, short> ? 16 : 0;
+    r += constructible<DeepHolder, const char*> ? 32 : 0;
+    Holder h(7);
+    DeepHolder d(3);
+    return r + (int)h.held * 100 + (int)d.held * 1000 + (int)take(5) * 100000;
+}

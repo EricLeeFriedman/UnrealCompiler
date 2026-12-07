@@ -806,8 +806,12 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     if ((facts & kClassUserCtor) && !(facts & kClassDefaultCtor)) {
                         // No default constructor declared, but perhaps a template that takes no
                         // arguments: "template <class... A> explicit TUniqueObj(A&&...)".
-                        bool chosen = !(facts & kClassDeletedDtor) && resolve_constructor(s, t0 & ~kQualMask, nullptr, 0, false, false).kind == Overload::Chosen;
-                        result = chosen ? (trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown) : Answer::No;
+                        // (No only where every constructor was seen and none takes no arguments, or the
+                        // object could not be ended.)
+                        Overload made = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true).kind;
+                        bool chosen = !(facts & kClassDeletedDtor) && made == Overload::Chosen;
+                        if (chosen) result = trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown;
+                        if ((facts & kClassDeletedDtor) || made == Overload::None) result = Answer::No;
                     } else if (!(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor | kClassUserCtor | kClassReferenceOrConst))) {
                         // No constructor declared and nothing in the way: the implicit one, which
                         // is trivial unless the facts say otherwise.

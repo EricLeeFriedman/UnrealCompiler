@@ -3497,6 +3497,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     e->typer = around;
                     return made;
                 }
+                // (Or one declared "static inline" in the class with a value computed when the
+                // program starts, "inline static const FName TypeName = FName(...)": each object
+                // file that uses the instance's makes it, by a function its comdat keeps, and the
+                // program keeps one.)
+                if (placed && defined_here && d.init != 0 && !is_reference(s, declared) &&
+                    (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_))) {
+                    if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static inline member of a class template's instance that is not made when the program starts");
+                    defined_here = false;
+                }
                 Str member_name = placed && !defined_here && !is_reference(s, declared) ? mangled(e, decl, member_inst) : Str{};
                 if (member_name.len == 0) return fail(e, "a static member of a class template");
                 note_used(e->m, member_name, decl, member_inst, false);
@@ -13204,8 +13213,11 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     // comdat, which keeps the function that makes it too ("??__E" and the variable's name).
     Str init_name = {};
     if (is_inline) {
+        // (A static member's is named by its whole mangled name, as clang names it:
+        // "??__E?TypeName@?$Policy@H@@2VFName@@B@@YAXXZ".)
+        bool member = p->scopes.data[d.scope].kind == ScopeKind::Class;
         u64 name_at = arena_pos(m->scratch);
-        putf(m->scratch, "??__E%.*s@@YAXXZ", static_cast<int>(name.len - 1), name.data + 1);
+        putf(m->scratch, "??__E%.*s@@YAXXZ", static_cast<int>(member ? name.len : name.len - 1), member ? name.data : name.data + 1);
         init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     } else {
         u64 name_at = arena_pos(m->scratch);

@@ -674,7 +674,18 @@ Named read_name(Reader* r, bool* single_param) {
                     }
                     cur = member;
                 } else if (ct.kind == TypeKind::Enum) {
-                    cur = named_none(s, Why::Syntax, first);  // an enumerator: not a type
+                    // An enumerator, not a type; or nothing, if no declaration of the enum
+                    // has one of that name ("E::type", of an enum only declared too).
+                    const Parser* p = s->p;
+                    bool has = false;
+                    const u32* latest = p->names.find((u64{p->decls.data[ct.a].scope} << 32) | p->decls.data[ct.a].name);
+                    for (u32 x = latest != nullptr ? *latest : ct.a, steps = 0; x != 0 && !has && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+                        if (p->decls.data[x].kind != DeclKind::Enum || tag_key(s, x) != tag_key(s, ct.a)) continue;
+                        for (u32 child = p->decls.data[x].first_child; child != 0; child = p->decls.data[child].next) {
+                            if (p->decls.data[child].kind == DeclKind::Enumerator && p->decls.data[child].name == ident) has = true;
+                        }
+                    }
+                    cur = named_none(s, has ? Why::Syntax : Why::Substitution, first);
                 } else {
                     cur = named_none(s, Why::Substitution, first);  // "int::type"
                 }
@@ -1491,8 +1502,17 @@ bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* 
     Reader r = {s, first, end, 0, env, false};
     if (r.pos < end && kw_at(s, r.pos) == Kw::typename_) ++r.pos;
     if (r.pos < end && kw_at(s, r.pos) == Kw::decltype_) {
-        *why = Why::Decltype;
-        return false;
+        // "decltype(x)::m": the class x's type is, its references and qualifiers dropped.
+        bool invalid = false;
+        QualType operand = r.pos + 1 < end && tok_is(s, r.pos + 1, Tok::LParen) && skip_group(s, r.pos + 1, end) == end ? decltype_type(s, r.pos, env, &invalid) : 0;
+        Type c = operand != 0 && !is_unresolved(s, operand) ? canonical_type(s, operand) : Type{};
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+        if (c.kind != TypeKind::Record) {
+            *why = invalid ? Why::Substitution : Why::Decltype;
+            return false;
+        }
+        *type = type_record(s, c.a, c.d);
+        return true;
     }
     bool single = false;
     Named n = read_name(&r, &single);

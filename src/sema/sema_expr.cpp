@@ -3742,6 +3742,8 @@ QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
     if (tn.kind != NodeKind::Type || !read_class_template_name(s, tn.tok, tn.extra, t->env, &key, &owner)) return 0;
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
+    // ("T{a, b}": the list's elements, as the arguments of "T(a, b)" are.)
+    if (first_arg != 0 && p->nodes.data[first_arg].kind == NodeKind::InitList && p->nodes.data[first_arg].next == 0) first_arg = p->nodes.data[first_arg].first;
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) return 0;
         args[argc] = type_expr(t, arg, depth + 1);

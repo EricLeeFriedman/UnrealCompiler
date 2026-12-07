@@ -5787,3 +5787,189 @@ int virtuals() {
   return r;
 }
 int run() { return simple() - virtuals(); }
+
+==== decltype_of_an_expression_as_a_qualifier
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+enum class Mode { A = 1, B = 2 };
+template <class T, Mode M> struct Ref { T* p; static constexpr Mode Kind = M; static constexpr Mode Mode = M; };
+struct Shared { Ref<Shared, Mode::B> AsShared() { Ref<Shared, Mode::B> r; r.p = this; return r; } int v; };
+template <class T, Mode M> struct Holder { T* p; int get() { return p->v + (int)M * 10; } };
+template <class U> int make(U* o) {
+  Holder<U, decltype(o->AsShared())::Mode> h;
+  h.p = o;
+  return h.get();
+}
+template <class U> int make2(U* o) {
+  void* mem = &o->v;
+  new (mem) int(decltype(o->AsShared())::Kind == Mode::B ? 7 : 3);
+  return o->v;
+}
+int run() { Shared s; s.v = 4; return make(&s) * 100 + make2(&s); }
+
+==== requires_expressions_on_enums_only_declared
+template <class A, class B> concept CSame = __is_same(A, B);
+template <class T> constexpr bool H1() { if constexpr (requires { T::bHasState; }) return true; else return false; }
+template <class T> constexpr bool H2() { if constexpr (requires { { T::bHasState } -> CSame<const bool&>; }) return true; else return false; }
+template <class T> constexpr bool H3() { if constexpr (requires { requires CSame<const typename T::StateType, const T>; }) return true; else return false; }
+enum class EFwd : unsigned char;
+struct WithState { static constexpr bool bHasState = true; using StateType = WithState; int v; };
+template <bool B> struct K { char c[B ? 1 : 2]; };
+int run() { return sizeof(K<H1<EFwd>()>) * 1 + sizeof(K<H2<EFwd>()>) * 10 + sizeof(K<H3<EFwd>()>) * 100 + sizeof(K<H1<WithState>()>) * 1000 + sizeof(K<H2<WithState>()>) * 10000 + sizeof(K<H3<WithState>()>) * 100000; }
+
+==== subscript_of_two_operators_with_one_result_type
+template <class T> T&& MoveTemp(T& v) { return static_cast<T&&>(v); }
+struct SWidget { int w; };
+template <class T> struct TRef { T* p; template <class O> TRef(const TRef<O>& o) : p(o.p) {} TRef(T* x) : p(x) {} };
+struct FSlotArguments {
+  int got;
+  FSlotArguments& operator[](TRef<SWidget>&& c) { got = c.p->w * 10 + 1; return *this; }
+  FSlotArguments& operator[](const TRef<SWidget>& c) { got = c.p->w * 10 + 2; return *this; }
+  FSlotArguments& Padding(int a) { got += a; return *this; }
+};
+FSlotArguments Slot() { FSlotArguments s = {}; return s; }
+int run() { SWidget w = {4}; TRef<SWidget> r(&w); FSlotArguments a = Slot(); a.Padding(1)[r]; int x = a.got; return x * 100 + Slot()[TRef<SWidget>(&w)].got; }
+
+==== class_template_arguments_deduced_from_braces
+template <class M> struct TBase { int lock; };
+struct FMode {};
+template <class M> struct TLocked {
+  explicit TLocked(TBase<M>& d) : p(&d) { d.lock++; }
+  TBase<M>* p;
+};
+struct D : TBase<FMode> { int z; };
+int a1() { TBase<FMode> b = {}; auto l = TLocked{b}; return l.p->lock; }
+int a2() { D d = {}; auto l = TLocked{d}; return l.p->lock * 10; }
+int a3() { D d = {}; auto l = TLocked(d); return l.p->lock * 100; }
+int run() { return a1() + a2() + a3(); }
+
+==== placement_new_of_a_constructor_template_given_a_converted_argument
+typedef unsigned long long size_t;
+template <class T> struct TRemoveRef { typedef T Type; };
+template <class T> struct TRemoveRef<T&> { typedef T Type; };
+template <class T> T&& Forward(typename TRemoveRef<T>::Type& v) { return static_cast<T&&>(v); }
+template <bool B, class T, class F> struct TMemFunPtrType;
+template <class T, class R, class... A> struct TMemFunPtrType<false, T, R(A...)> { typedef R (T::*Type)(A...); };
+template <class T, class R, class... A> struct TMemFunPtrType<true, T, R(A...)> { typedef R (T::*Type)(A...) const; };
+enum class ESPMode : unsigned char { NotThreadSafe = 0, ThreadSafe = 1 };
+template <class T, ESPMode M = ESPMode::ThreadSafe> struct TSharedRef;
+template <class T, ESPMode M = ESPMode::ThreadSafe> struct TSharedPtr {
+  T* Object;
+  template <class O> requires (__is_convertible(O*, T*)) TSharedPtr(const TSharedRef<O, M>& r) : Object(r.Object) {}
+};
+template <class T, ESPMode M> struct TSharedRef {
+  static constexpr ESPMode Mode = M;
+  T* Object;
+};
+template <class T> struct TSharedFromThis {
+  T* self;
+  TSharedRef<T> AsShared() { TSharedRef<T> r; r.Object = self; return r; }
+};
+template <class To, class From, ESPMode M> TSharedRef<To, M> StaticCastSharedRef(const TSharedRef<From, M>& r) { TSharedRef<To, M> x; x.Object = static_cast<To*>(r.Object); return x; }
+struct FPriv { char* buf; };
+inline void* operator new(size_t, const FPriv& a) { return a.buf; }
+template <class Sig, class Policy, class... V> struct TCommon { int extra; TCommon() : extra(5) {} };
+template <bool C, class U, ESPMode M, class F, class P, class... V> struct TInst;
+template <bool C, class U, ESPMode M, class R, class... A, class P, class... V>
+struct TInst<C, U, M, R(A...), P, V...> : TCommon<R(A...), P, V...> {
+  using Super = TCommon<R(A...), P, V...>;
+  using FMethodPtr = typename TMemFunPtrType<C, U, R(A..., V...)>::Type;
+  template <class... InV> explicit TInst(const TSharedPtr<U, M>& o, FMethodPtr m, InV&&... v) : Super(Forward<InV>(v)...), Obj(o), Method(m) {}
+  TSharedPtr<U, M> Obj;
+  FMethodPtr Method;
+  R call(A... a) { return (Obj.Object->*Method)(a...); }
+};
+struct FPolicy {};
+template <class Sig, class P = FPolicy> struct TDelegate;
+template <class R, class... A, class P> struct TDelegate<R(A...), P> {
+  using FuncType = R(A...);
+  char storage[64];
+  template <class UserClass, class... VarTypes>
+  static TDelegate CreateSP(UserClass* o, typename TMemFunPtrType<false, UserClass, R(A..., VarTypes...)>::Type f, VarTypes&&... v) {
+    TDelegate Result;
+    new (FPriv{Result.storage}) TInst<false, UserClass, decltype(o->AsShared())::Mode, FuncType, P, VarTypes...>(StaticCastSharedRef<UserClass>(o->AsShared()), f, Forward<VarTypes>(v)...);
+    return Result;
+  }
+  template <class UserClass>
+  R exec(A... a) { return reinterpret_cast<TInst<false, UserClass, ESPMode::ThreadSafe, FuncType, P>*>(storage)->call(a...); }
+};
+struct SWidget : TSharedFromThis<SWidget> { int w; };
+struct SPick : SWidget { int k; int on(int x) { return k + x; } };
+int run() {
+  SPick p = {}; p.self = &p; p.k = 40;
+  TDelegate<int(int)> d = TDelegate<int(int)>::CreateSP(&p, &SPick::on);
+  return d.exec<SPick>(2);
+}
+
+==== const_member_function_pointer_against_overloads
+template <class T> struct TRemoveRef { typedef T Type; };
+template <class T> struct TRemoveRef<T&> { typedef T Type; };
+template <class T> T&& Forward(typename TRemoveRef<T>::Type& v) { return static_cast<T&&>(v); }
+template <bool B, class T, class F> struct TMemFunPtrType;
+template <class T, class R, class... A> struct TMemFunPtrType<false, T, R(A...)> { typedef R (T::*Type)(A...); };
+template <class T, class R, class... A> struct TMemFunPtrType<true, T, R(A...)> { typedef R (T::*Type)(A...) const; };
+template <class Sig> struct TReg;
+template <class R, class... A> struct TReg<R(A...)> {
+  int which;
+  template <class U, class... V> void BindSP(U* o, typename TMemFunPtrType<false, U, R(A..., V...)>::Type f, V&&... v) { which = 1; }
+  template <class U, class... V> void BindSP(const U* o, typename TMemFunPtrType<true, U, R(A..., V...)>::Type f, V&&... v) { which = 2 + (o->*f)(); }
+};
+template <class T> struct TAttribute {
+  TReg<T()> Getter;
+  template <class U, class... V> void Bind(U* o, typename TMemFunPtrType<true, U, T(V...)>::Type m, V&&... v) { Getter.BindSP(o, m, Forward<V>(v)...); }
+};
+struct W { int k; int get() const { return k; } };
+int run() { W w = {7}; TAttribute<int> a; a.Bind(&w, &W::get); return a.Getter.which; }
+
+==== base_initializer_pack_of_one_base
+typedef unsigned int uint32;
+template <class T> struct TRemoveRef { typedef T Type; };
+template <class T> struct TRemoveRef<T&> { typedef T Type; };
+template <class T> T&& Forward(typename TRemoveRef<T>::Type& v) { return static_cast<T&&>(v); }
+template <class T, T... I> struct TIntegerSequence {};
+enum EForwardingConstructor { ForwardingConstructor };
+namespace EAppReturnType { enum Type { No, Yes, Cancel }; }
+template <class T, uint32 Index, uint32 Size> struct TTupleBaseElement {
+  template <class ArgType> constexpr explicit TTupleBaseElement(EForwardingConstructor, ArgType&& Arg) : Value(Forward<ArgType>(Arg)) {}
+  constexpr TTupleBaseElement() : Value() {}
+  TTupleBaseElement(TTupleBaseElement&&) = default;
+  TTupleBaseElement(const TTupleBaseElement&) = default;
+  T Value;
+};
+template <class Indices, class... Types> struct TTupleBase;
+template <uint32... Indices, class... Types>
+struct TTupleBase<TIntegerSequence<uint32, Indices...>, Types...> : TTupleBaseElement<Types, Indices, sizeof...(Types)>... {
+  template <class... ArgTypes>
+  constexpr explicit TTupleBase(EForwardingConstructor, ArgTypes&&... Args) : TTupleBaseElement<Types, Indices, sizeof...(Types)>(ForwardingConstructor, Forward<ArgTypes>(Args))... {}
+};
+int run() {
+  EAppReturnType::Type t = EAppReturnType::Cancel;
+  TTupleBase<TIntegerSequence<uint32, 0>, EAppReturnType::Type> b(ForwardingConstructor, t);
+  TTupleBase<TIntegerSequence<uint32, 0, 1>, int, EAppReturnType::Type> c(ForwardingConstructor, 5, t);
+  return (int)b.Value * 10;
+}
+
+==== placement_new_with_a_deduced_allocation
+typedef unsigned long long size_t;
+struct FAlloc { char buf[64]; };
+template <class M> struct TBase { FAlloc a; int lock; };
+template <class M> struct TLocked;
+template <class M> void* operator new(size_t Size, const TLocked<M>& L);
+struct FMode {};
+struct FPolicy { using FThreadSafetyMode = FMode; using FDelegateExtras = TBase<FMode>; };
+template <class M> struct TLocked {
+  friend void* operator new<M>(size_t Size, const TLocked<M>& L);
+  explicit TLocked(TBase<M>& d) : Alloc(d.a) { d.lock++; }
+  TLocked(const TLocked&) = delete;
+private:
+  FAlloc& Alloc;
+};
+template <class M> void* operator new(size_t Size, const TLocked<M>& L) { return L.Alloc.buf; }
+template <class T, class P> struct Inst { T* o; int y; Inst(T* a, int b) : o(a), y(b) {} };
+template <class Sig, class Policy> struct TReg : Policy::FDelegateExtras {
+  template <class U> int bind(U* u, int v) {
+    Inst<U, Policy>* i = new (TLocked{*this}) Inst<U, Policy>(u, v);
+    return i->y + this->lock * 100;
+  }
+};
+struct User { int k; };
+int run() { TReg<int(), FPolicy> r = {}; User u = {}; return r.bind(&u, 7); }

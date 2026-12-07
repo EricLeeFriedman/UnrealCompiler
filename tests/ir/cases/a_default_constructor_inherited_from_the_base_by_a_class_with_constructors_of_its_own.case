@@ -1,0 +1,7 @@
+struct Base { int v; Base() : v(7) {} Base(int x) : v(x) {} };
+struct Derived : Base { using Base::Base; Derived(const Base& b) : Base(b) {} };
+struct OnlyUsing : Base { using Base::Base; int w = 5; };
+struct Holder { int pad = 1; Derived d; };
+struct Defaulted { int v; Defaulted(int x = 4) : v(x) {} };
+struct FromDefaulted : Defaulted { using Defaulted::Defaulted; FromDefaulted(const char*) : Defaulted(9) {} };
+int run() { Derived a; Holder h; Derived b(3); OnlyUsing o; FromDefaulted f; return a.v + h.d.v * 10 + b.v * 100 + o.v * 1000 + o.w * 10000 + f.v * 100000; }

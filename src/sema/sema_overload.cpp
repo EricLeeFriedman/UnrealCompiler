@@ -2107,9 +2107,10 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
                         (canonical(s, first.a) & ~kQualMask) == base_self) {
                         continue;
                     }
-                    if (needed == 0 && argc == 0) continue;  // nor its default constructor
+                    // (Nor its default constructor where the class is given its own.)
+                    if (needed == 0 && argc == 0 && !any_declared) continue;
                 }
-                if (ft.kind == TypeKind::Function && ft.c == 0) continue;
+                if (ft.kind == TypeKind::Function && ft.c == 0 && !any_declared) continue;
                 for (u32 i = 0; i < set.list.count; ++i) {
                     const Candidate& have = set.list.data[i];
                     if (have.is_template || have.decl == 0) continue;
@@ -2159,6 +2160,15 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     }
     out = choose(&set);
     if (out.kind == Overload::AllReturn) out.kind = Overload::Unknown;  // they all return nothing: which one is the question
+    if (out.kind == Overload::None && !any_declared && !inherits && !braces && !copy_init && argc != 0) {
+        // "T(a, b)" of a class with no constructor of its own that none of the ones it is given
+        // takes: an aggregate's members made from the arguments.
+        out.kind = Overload::Chosen;
+        out.why = kWhyNone;
+        out.implicit = kImplicitAggregate;
+        out.worst = 1;
+        out.value = expr_of_declared(s, nothing, false);
+    }
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);
     return out;

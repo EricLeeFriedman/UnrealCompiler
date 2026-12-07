@@ -1658,7 +1658,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // parameters, "std::initializer_list<FRDGResourceRef>"; what else it may be given to,
         // and deduce, is not followed here.)
         if (!is_unresolved(s, param)) continue;
-        if (args[i].is_list) return -1;
+        // (Unless every parameter is written, "MakeMemoryView<uint8>({1, 2})": nothing is deduced.)
+        if (args[i].is_list) {
+            if (written_count >= d.count) continue;
+            return -1;
+        }
         if (args[i].type == 0) return -1;
         if (deduce_from_argument(&d, param, args[i])) continue;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's

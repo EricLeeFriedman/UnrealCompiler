@@ -783,7 +783,10 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     u32 facts = 0;
                     if (!class_facts(s, element.a, element.d, &facts, why, 0)) break;
                     if ((facts & kClassUserCtor) && !(facts & kClassDefaultCtor)) {
-                        result = Answer::No;
+                        // No default constructor declared, but perhaps a template that takes no
+                        // arguments: "template <class... A> explicit TUniqueObj(A&&...)".
+                        bool chosen = !(facts & kClassDeletedDtor) && resolve_constructor(s, t0 & ~kQualMask, nullptr, 0, false, false).kind == Overload::Chosen;
+                        result = chosen ? (trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown) : Answer::No;
                     } else if (!(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor | kClassUserCtor | kClassReferenceOrConst))) {
                         // No constructor declared and nothing in the way: the implicit one, which
                         // is trivial unless the facts say otherwise.
@@ -793,6 +796,11 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                         result = Answer::No;
                     } else if (trait == Trait::IsConstructible && (facts & kClassDefaultCtor) && !(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor))) {
                         // A default constructor of its own, "T() = default;" among others.
+                        result = Answer::Yes;
+                    }
+                    if (result == Answer::Unknown && trait == Trait::IsConstructible && !(facts & (kClassUnknown | kClassDeletedDtor)) &&
+                        resolve_constructor(s, t0 & ~kQualMask, nullptr, 0, false, false).kind == Overload::Chosen) {
+                        // One chosen for no arguments: a template's, "template <class... A> T(A&&...)".
                         result = Answer::Yes;
                     }
                 }

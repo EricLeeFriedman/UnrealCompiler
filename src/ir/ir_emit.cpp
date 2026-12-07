@@ -877,6 +877,12 @@ Val load(Emit* e, Val lvalue) {
         v.scalar = Scalar{kPointer, 64, false};
         return v;
     }
+    if (c.kind == TypeKind::Function) {
+        // A function used as a value is a pointer to it: its address.
+        v.type = type_pointer(e->s, canonical(e->s, lvalue.type) & ~kQualMask);
+        v.scalar = Scalar{kPointer, 64, false};
+        return v;
+    }
     if (lvalue.scalar.kind == kNone || lvalue.scalar.kind == kVoid) return fail(e, "a value of this type");
     ensure_block(e);
     if (lvalue.bit_width != 0) {

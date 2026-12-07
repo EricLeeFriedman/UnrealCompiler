@@ -5,7 +5,8 @@
 //       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
 //       All jobs run in one session. Prints one line of timing and counts per job, then totals.
 //       With --trace, <file> gets a line for each record that could not be laid out, saying
-//       which member or base stopped it and why.
+//       which member or base stopped it and why. Each job line also gives "pp <s> begin <s>":
+//       the preprocessor's part of parse, and sema_begin's part of sema.
 //
 //       With --types, the layouts are not written: <output file>.types gets each function
 //       body's line with the types of its expressions, and <output file>.typedefs the
@@ -117,6 +118,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             pp_run(&pp);
+            double pp_seconds = seconds_since(t0);
             parser_begin(&parser, &pp);
             bool ok = parse_translation_unit_tokens(&parser);
             double parse_seconds = seconds_since(t0);
@@ -126,6 +128,7 @@ int main(int argc, char** argv) {
             if (trace_path != nullptr && last) options.trace = &trace_arena;
             options.mark_defaulted_values = types ? 0 : 1;
             sema_begin(&sema, &parser, options);
+            double analyse_seconds = seconds_since(t1);
             arena_reset(&out_arena);
             IrStats ir_stats = {};
             Str text = vtables ? sema_dump_vtables(&sema, &out_arena)
@@ -150,6 +153,9 @@ int main(int argc, char** argv) {
                 }
             }
             if (ir) printf(" functions %u generated %u", ir_stats.functions, ir_stats.generated);
+            // Where the time went: the preprocessor's share of parse, and sema_begin's of sema (the
+            // rest of sema is the output, which with --ir is the module and the analysis it asks for).
+            printf(" pp %.4f begin %.4f", pp_seconds, analyse_seconds);
             printf(" errors %u\n", parser.error_count + pp.error_count);
             if (!ok || pp.error_count != 0) failed = 1;
             char out_path[1024] = {};

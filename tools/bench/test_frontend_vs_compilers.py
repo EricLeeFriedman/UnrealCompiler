@@ -1,0 +1,68 @@
+"""Tests for frontend_vs_compilers.py that run anywhere (no engine, compilers or builds needed).
+
+    python -m unittest discover -s tools/bench -p "test_frontend*"
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import frontend_vs_compilers as fvc  # noqa: E402
+
+JOB_LINE = ("job D:/x/000_MallocTBB.cpp.job parse 0.2681 sema 0.0409 records 0 laid_out 0 instances 0 laid_out 0 types 23094 "
+            "functions 1255 generated 1254 pp 0.1595 begin 0.0027 errors 0\n")
+
+TIME_REPORT = """===-------------------------------------------------------------------------===
+                          Pass execution timing report
+===-------------------------------------------------------------------------===
+   0.6719 ( 20.1%)   0.0625 ( 26.7%)   0.7344 ( 20.5%)   0.6422 ( 17.0%)  InstCombinePass
+===-------------------------------------------------------------------------===
+                               Clang time report
+===-------------------------------------------------------------------------===
+  Total Execution Time: 8.2344 seconds (8.3725 wall clock)
+
+   ---User Time---   --System Time--   --User+System--   ---Wall Time---  --- Name ---
+   3.8750 ( 51.6%)   0.2656 ( 37.0%)   4.1406 ( 50.3%)   4.2627 ( 50.9%)  Optimizer
+   3.3281 ( 44.3%)   0.4219 ( 58.7%)   3.7500 ( 45.5%)   3.7745 ( 45.1%)  Machine code generation
+   0.3125 (  4.2%)   0.0312 (  4.3%)   0.3438 (  4.2%)   0.3353 (  4.0%)  Front end
+   7.5156 (100.0%)   0.7188 (100.0%)   8.2344 (100.0%)   8.3725 (100.0%)  Total
+"""
+
+
+class HelperTests(unittest.TestCase):
+    def test_job_line(self):
+        r = fvc.parse_job_line("noise\n" + JOB_LINE)
+        self.assertEqual(r["pp_s"], 0.1595)
+        self.assertEqual(r["parse_s"], round(0.2681 - 0.1595, 4))
+        self.assertEqual(r["sema_ir_s"], 0.0409)
+        self.assertEqual((r["functions"], r["generated"], r["errors"]), (1255, 1254, 0))
+        self.assertIsNone(fvc.parse_job_line("pass 0 parse 1 sema 2\n"))
+
+    def test_time_report(self):
+        self.assertEqual(fvc.parse_time_report(TIME_REPORT), {"optimize_s": 4.2627, "codegen_s": 3.7745, "read_s": 0.3353})
+        self.assertEqual(fvc.parse_time_report("no report"), {})
+
+    def test_obj_key(self):
+        cache = r"D:\r\bench-results\quick-cache\clang\t\Engine\UnrealEditorNU\Development\Core\MallocTBB.cpp.obj"
+        tree = '"../Intermediate/Build/Win64/x64/UnrealEditorNU/Development/Core/MallocTBB.cpp.obj"'
+        self.assertEqual(fvc.obj_key(cache), fvc.obj_key(tree))
+        self.assertEqual(fvc.obj_key(tree), "unrealeditornu/development/core/malloctbb.cpp.obj")
+
+    def test_counted_and_median(self):
+        runs = [{"warmup": True, "exit_code": 0, "wall_s": 9.0}, {"exit_code": 0, "wall_s": 3.0, "missing": 0},
+                {"exit_code": 1, "wall_s": 1.0}, {"exit_code": 0, "wall_s": 5.0, "missing": 0}]
+        self.assertEqual([r["wall_s"] for r in fvc.counted(runs)], [3.0, 5.0])
+        self.assertEqual(fvc.median([3.0, None, 5.0]), 4.0)
+        self.assertIsNone(fvc.median([None]))
+
+    def test_plan_action(self):
+        a = fvc.plan_action(3, [r"C:\bin\tool.exe", "-c", "a b.ll"], r"D:\r", "a.cpp", [r"D:\o.obj"], [2])
+        self.assertEqual(a["CommandPath"], r"C:\bin\tool.exe")
+        self.assertEqual(a["CommandArguments"], '-c "a b.ll"')
+        self.assertEqual((a["Id"], a["PrerequisiteActions"], a["ProducedItems"]), (3, [2], [r"D:\o.obj"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

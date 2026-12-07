@@ -1,0 +1,27 @@
+template <class T> constexpr bool is_empty_v = __is_empty(T);
+template <class T> constexpr bool is_enum_v = __is_enum(T);
+template <class D, class B> concept derived_from = __is_base_of(B, D) && __is_convertible_to(const volatile D*, const volatile B*);
+struct FColumn {};
+struct FEditorDataStorageColumn : FColumn {};
+template <class T> concept THasDyn = is_empty_v<typename T::EditorDataStorage_DynamicColumnTemplate>;
+template <class T> concept TDataColumnType = derived_from<T, FColumn> && !THasDyn<T>;
+template <class T> concept TDynamic = derived_from<T, FColumn> && THasDyn<T>;
+template <class T> concept TEnumType = is_enum_v<T>;
+struct Col final : public FEditorDataStorageColumn { float SizeValue; };
+struct Dyn : FColumn { struct EditorDataStorage_DynamicColumnTemplate {}; int n; };
+enum class Kind { A = 5 };
+struct S {
+  int got;
+  template <TDataColumnType C> void Add(int row, C&& c) { got += row + static_cast<int>(c.SizeValue); }
+  template <TDynamic C> void Add(int row, C&& c) { got += 100 * row; }
+  template <TEnumType E> void Add(int row, E e) { got += 10000 * static_cast<int>(e); }
+};
+int run() {
+  S s = {};
+  Col c;
+  c.SizeValue = 4.0f;
+  s.Add(3, static_cast<Col&&>(c));
+  s.Add(2, Dyn{});
+  s.Add(1, Kind::A);
+  return s.got;
+}

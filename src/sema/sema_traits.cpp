@@ -11,8 +11,6 @@
 
 namespace uc {
 
-namespace {
-
 // Whether function `fn` is declared not to throw: 1 for "noexcept" or "noexcept(true)", 0 for
 // neither (or "noexcept(false)"), -1 for a condition not read here.
 int declared_noexcept(Sema* s, u32 fn) {
@@ -33,6 +31,23 @@ int declared_noexcept(Sema* s, u32 fn) {
     }
     return 0;
 }
+
+u32 noexcept_condition(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr) return 0;
+    u32 tok = p->decls.data[fn].tok;
+    while (tok < sx->decl_end && !tok_is(s, tok, Tok::LParen)) ++tok;
+    u32 after = tok < sx->decl_end ? skip_group(s, tok, sx->decl_end) : 0;
+    for (u32 t = after; t != 0 && t < sx->decl_end; ++t) {
+        if (kw_at(s, t) != Kw::noexcept_) continue;
+        const u32* kept = p->noexcepts.find(t);
+        return kept != nullptr ? *kept : 0;
+    }
+    return 0;
+}
+
+namespace {
 
 enum class Trait : u32 {
     None,
@@ -963,6 +978,27 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     out->width = 32;
     out->type = type_builtin(s, Builtin::Bool);
     return true;
+}
+
+bool ends_trivially(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    if (c.kind == TypeKind::Closure) return false;  // (its captures: not looked into)
+    if (c.kind != TypeKind::Record) return true;
+    u32 facts = 0;
+    Why why = Why::None;
+    return class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassNonTrivialDtor | kClassDeletedDtor));
+}
+
+bool copies_trivially(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return c.kind != TypeKind::Closure && c.kind != TypeKind::Array;
+    u32 facts = 0;
+    Why why = Why::None;
+    return class_facts(s, c.a, c.d, &facts, &why, 0) &&
+           !(facts & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassNonTrivialDtor | kClassDeletedDtor));
 }
 
 }  // namespace uc

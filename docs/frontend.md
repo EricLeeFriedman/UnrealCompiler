@@ -154,14 +154,15 @@ preprocessor's and the parser's memory once they have read that prefix
 - `sema_dump --pch-out FILE` preprocesses the prefix alone (`PpOptions.prefix_only`), parses it,
   and writes the bytes of those arenas.
 - `sema_dump --pch FILE` makes the same arenas in the same order, so they land at the same
-  addresses, and reads the bytes back: every pointer in them is right as it is. It fixes the
+  addresses, and maps the file's bytes there, copy-on-write (`os_map_file_at`): every pointer
+  in them is right as it is, and only the pages a compile touches are read. It fixes the
   two that point outside (the job's options and the search directories' names, whose text is
   the same but in another arena), then enters the main file (`pp_enter_main`), and the parser
   takes the new tokens (`parser_append`).
 
 Nothing is serialised, so there is no format to keep in step with the data structures. The
 price is that the image is only good for the program that wrote it, loaded at the same address
-(sema_dump is linked with `/DYNAMICBASE:NO` for that, since some pointers are to string
+(sema_dump is linked with `/DYNAMICBASE:NO`, or `-no-pie`, for that, since some pointers are to string
 literals), and for the same options but the main file. The header records both, and a file
 that does not match is ignored with a message, and the headers are read as before. Semantic
 analysis is not in the image yet: it starts from the parsed declarations each time.
@@ -173,10 +174,20 @@ the same with and without it, and:
 |---|---|---|---|
 | Without | 15.0 s | 111.5 s | 55.4 s (preprocessing 31.5 s) |
 | Building the 9 images | 1.8 s | 8.3 s | |
-| With | 10.4 s | 79.2 s | 12.0 s (preprocessing 10.6 s) |
+| With, reading the image | 10.4 s | 79.2 s | 12.0 s (preprocessing 10.6 s) |
+| With, mapping the image | 7.9 s | 60.3 s | 3.6 s (preprocessing 1.3 s) |
 
-An image is about 240 MB (2.2 GB for the 9), and reading one back is most of what is left of
-the preprocessing time.
+An image is about 240 MB (2.2 GB for the 9). Reading all of it back was most of the 10.6 s;
+mapping it, a compile reads only what it touches. `sema.pch` checks it end to end on a small
+prefix (`tests/sema/pch_test`); where a sanitizer keeps its own memory at the image's
+addresses (ThreadSanitizer), there is no image and the test is skipped.
+
+Sema in the image as well would save less than it seems: running each compile's sema and
+generation a second time, with every answer already worked out, takes 27.7 s of the 51.6 s, so
+at most 24 s could be saved, and only the prefix's part of that. Semantic analysis also
+assumes the whole translation unit is parsed (each main file completes classes and adds
+definitions the prefix only declares), so answers worked out for the prefix alone could be
+wrong for the compile. Debug information is the larger cost: 33 s of the 51.6 s.
 
 With `--pch-obj` (and `--ir`) on both steps, the prefix's exported functions are defined once,
 as clang-cl does in a /Yc PCH's object: `--pch-out FILE` also writes `FILE.ll`, the module of

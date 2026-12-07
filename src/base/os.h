@@ -17,6 +17,14 @@ void* os_reserve(u64 size);
 // not free.
 void* os_reserve_at(u64 address, u64 size);
 
+// Puts a private, copy-on-write view of `size` bytes of the file at `path`, from `offset`, at
+// the start of the reservation [address, address + reserved) that os_reserve_at made: those
+// bytes then read as the file's, and writing them changes only this process's copy. The rest of
+// the range stays reserved. `offset` and `size` are multiples of 64 KiB, and size <= reserved.
+// Returns false if the file cannot be mapped there; the range may then be neither (*torn).
+// A range with a view in it is not released (os_release) but goes with the process.
+bool os_map_file_at(const char* path, u64 offset, u64 size, u64 address, u64 reserved, bool* torn);
+
 // Backs [p, p+size) with zeroed, readable and writable memory. Both must be page multiples
 // inside one reservation. Returns false if the OS is out of memory (commit limit).
 bool os_commit(void* p, u64 size);

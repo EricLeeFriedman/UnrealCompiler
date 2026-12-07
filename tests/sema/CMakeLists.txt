@@ -7,7 +7,15 @@ target_link_libraries(sema_dump PRIVATE uc_sema uc_ir)
 # string literals) are right in the process that reads it back (pch.h).
 if(MSVC)
     target_link_options(sema_dump PRIVATE /DYNAMICBASE:NO)
+else()
+    target_link_options(sema_dump PRIVATE -no-pie)
 endif()
+
+# Precompiled headers, end to end.
+add_test(NAME sema.pch
+    COMMAND ${CMAKE_COMMAND} -DSEMA_DUMP=$<TARGET_FILE:sema_dump> -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/pch_test
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/pch_test_$<CONFIG> -P ${CMAKE_CURRENT_SOURCE_DIR}/pch_test/pch_test.cmake)
+set_tests_properties(sema.pch PROPERTIES TIMEOUT 120 SKIP_REGULAR_EXPRESSION "SKIPPED:")
 
 # Unit tests for semantic analysis, on the same heap-sealing runner as the base tests.
 add_executable(uc_sema_tests

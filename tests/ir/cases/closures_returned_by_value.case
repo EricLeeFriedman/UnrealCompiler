@@ -1,0 +1,21 @@
+template <class F> constexpr auto Proj(F&& f) { return (F&&)f; }
+template <class F> auto Copy(const F& f) { return f; }
+template <class P> int sortby(P p) { return p(3); }
+struct Holder {
+  int base;
+  template <class F> auto keep(F f) const { return f; }
+};
+inline int go() {
+  int k = 4;
+  long long j = 10;
+  int* p = &k;
+  auto empty = [](int x) { return x + 1; };
+  auto one = [k](int x) { return x * k; };
+  auto three = [k, j, p](int x) { return x * k + static_cast<int>(j) + *p; };
+  Holder h = {2};
+  int r = sortby(Proj(one)) + sortby(Proj(empty)) * 10 + sortby(Proj(three)) * 100;
+  r += Copy(one)(5) * 1000 + Copy(empty)(6) * 10000;
+  r += h.keep(one)(1) * 100000 + h.keep(empty)(1) * 1000000;
+  return r;
+}
+int run() { return go(); }

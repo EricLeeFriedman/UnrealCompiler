@@ -1357,6 +1357,28 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
 
 // `with_this`: the function is a member function that is not static, whose object results
 // always go through the caller's pointer.
+Passing result_passing(Sema* s, QualType type, bool with_this);
+
+// The same, for a module's function: a lambda's closure returned by value ("return (F&&)f;" of
+// Projection) comes back in a register only where it captures nothing, as clang's does (its
+// captures are members that are not public); else through the caller's pointer.
+Passing result_passing(const Module* m, Sema* s, QualType type, bool with_this) {
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Closure) return result_passing(s, type, with_this);
+    Passing pass = param_passing(m, s, type);
+    if (pass.how != kPassCoerced) return pass;
+    const Type c = canonical_type(s, type);
+    bool captures = with_this;
+    for (u32 i = 0; i < m->lambdas.count && !captures; ++i) {
+        const LambdaInfo& info = m->lambdas.data[i];
+        if (info.node == c.a && !info.remote) captures = info.capture_count != 0 || info.this_offset != kNoThis || info.pack_count != 0;
+    }
+    if (captures) {
+        pass.how = kPassAddress;
+        pass.scalar = Scalar{};
+    }
+    return pass;
+}
+
 Passing result_passing(Sema* s, QualType type, bool with_this) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
@@ -4625,7 +4647,7 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
         writer.m = m;
         writer.out = e->scratch;
         u64 text_at = arena_pos(e->scratch);
-        Passing result = result_passing(s, ft.a, false);
+        Passing result = result_passing(m, s, ft.a, false);
         Str result_type = {};
         if (result.how == kPassBad) return fail(e, "a function that returns this type");
         put(e->scratch, str_lit("define internal "));
@@ -4818,7 +4840,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (ft.kind != TypeKind::Function) return fail(e, "a call of something that is not a function");
     Str name = closure != nullptr ? closure->name : is_virtual ? Str{} : mangled(e, callee, callee_inst);
     if (name.len == 0 && !is_virtual) return fail(e, "a call of a function with no mangled name yet");
-    Passing result = result_passing(s, ft.a, closure != nullptr ? closure->with_this : has_object);
+    Passing result = result_passing(e->m, s, ft.a, closure != nullptr ? closure->with_this : has_object);
     if (constructed.len != 0) {
         // A constructor returns the object's address.
         result = Passing{};
@@ -10716,6 +10738,36 @@ void statement_inner(Emit* e, u32 node) {
                 e->terminated = true;
                 return;
             }
+            if (canonical_type(s, e->result).kind == TypeKind::Closure) {
+                // A lambda's closure ("return (F&&)f;"): its bytes, where the caller said or as an
+                // integer. (One that holds objects would be moved, which is not generated yet.)
+                Passing pass = result_passing(e->m, s, e->result, e->this_class != 0);
+                if (closure_with_objects(e->m, s, e->result) != nullptr || (pass.how != kPassAddress && pass.how != kPassCoerced)) {
+                    fail(e, "a function that returns this type");
+                    return;
+                }
+                Val from = expr(e, n.first);
+                if (e->why != nullptr) return;
+                if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, e->result & ~kQualMask)) {
+                    fail(e, "a closure returned from another lambda's");
+                    return;
+                }
+                Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
+                ensure_block(e);
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(into), pass.align, S(from.text), pass.size);
+                leave(e);
+                ensure_block(e);
+                if (pass.how == kPassAddress) {
+                    put(e->out, str_lit("  ret void\n"));
+                } else {
+                    Str bits = temp_name(e);
+                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(bits), reg_type(pass.scalar), S(into), pass.align);
+                    putf(e->out, "  ret %s %.*s\n", reg_type(pass.scalar), S(bits));
+                }
+                e->terminated = true;
+                return;
+            }
             if (canonical_type(s, e->result).kind == TypeKind::Record) {
                 // An object: made where the caller said, or handed back as an integer.
                 Passing pass = result_passing(s, e->result, e->this_class != 0);
@@ -12138,7 +12190,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->typer.lambdas[e->typer.lambda_count++] = info.node;
         e->this_class = info.this_offset != kNoThis ? info.this_class : 0;
         e->result = ft.a;
-        Passing result = result_passing(s, ft.a, e->this_class != 0);
+        Passing result = result_passing(m, s, ft.a, e->this_class != 0);
         if (m->debug) {
             char* lambda_name = static_cast<char*>(arena_push(m->scratch, 24, 1));
             int lambda_len = std::snprintf(lambda_name, 24, "lambda.%u", info.number);
@@ -12357,7 +12409,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
         if (m->debug && !has_nodebug(s, member_declaration(s, fn, inst)) && !has_nodebug(s, fn)) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name, fn, inst);
         putf(e->out, "define %s", linkage);
-        Passing result = result_passing(s, returned, has_this);
+        Passing result = result_passing(e->m, s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;
         if (is_constructor) {
             // A constructor returns the object's address.
@@ -13315,7 +13367,7 @@ void declare_function(Module* m, const Used& used) {
     // One that could not be generated may be here without a call of it having been: its types
     // are then ones a call cannot have, and it needs no declaration.
     if (ft.kind != TypeKind::Function) return;
-    Passing result = result_passing(s, ft.a, has_object);
+    Passing result = result_passing(m, s, ft.a, has_object);
     if (d.name == kNameConstructor) {
         result = Passing{};
         result.how = kPassScalar;
@@ -13553,7 +13605,7 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, u64 adjust) {
     QualType type = decl_type(s, fn, inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic)) return Str{};
-    Passing result = result_passing(s, ft.a, true);
+    Passing result = result_passing(m, s, ft.a, true);
     if (result.how == kPassBad) return Str{};
     u64 name_at = arena_pos(m->scratch);
     put(m->scratch, Str{target.data, access_at});

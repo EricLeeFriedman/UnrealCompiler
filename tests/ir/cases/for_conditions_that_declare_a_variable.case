@@ -1,0 +1,12 @@
+int* next(int* at, int* end) { return at != end ? at : nullptr; }
+int run() {
+  int values[4] = {3, 5, 0, 9};
+  int total = 0;
+  int* at = values;
+  for (int n = 0; int* p = next(at, values + 4); ++n) {
+    total += *p * (n + 1);
+    ++at;
+  }
+  for (int i = 0; int left = 3 - i; ++i) total += left;
+  return total;
+}

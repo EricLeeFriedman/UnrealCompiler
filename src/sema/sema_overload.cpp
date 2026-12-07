@@ -361,6 +361,35 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         // none where no conversion function may be used (the parameter of a constructor that
         // converts), and none to anything but a pointer or a bool (a nullptr_t).
         bool may = user_ok && (t.kind == TypeKind::Pointer || (t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool));
+        if (may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Function) {
+            // To a pointer to a function: one that captures nothing and is not generic, whose
+            // function has that type exactly, converts (through its conversion function); one
+            // that captures something does not.
+            const Parser* p = s->p;
+            const Node& n = p->nodes.data[f.a];
+            if (!tok_is(s, n.tok + 1, Tok::RSquare)) return conv_of(Rank::None);
+            const QualType* result = s->closure_results.find((u64{f.d} << 32) | f.a);
+            QualType params[kMaxCallArgs] = {};
+            u32 count = 0;
+            bool known = result != nullptr && *result != 0 && !is_unresolved(s, *result) && n.op <= kMaxCallArgs;
+            for (u32 param = n.ref; known && param != 0 && count < n.op; param = p->decls.data[param].next) {
+                if (p->decls.data[param].flags & kDeclPack) known = false;
+                QualType type = known ? expr_decl_type(s, param, f.d) : 0;
+                known = known && type != 0 && !is_unresolved(s, type);
+                if (known) params[count++] = canonical(s, type) & ~kQualMask;
+            }
+            if (known) {
+                QualType fn = type_function(s, *result, params, count, 0);
+                if (canonical(s, fn) == canonical(s, t.a)) {
+                    Conv c = conv_of(Rank::User);
+                    return c;
+                }
+                // (Another function type: one that differs in its parameters or result is not
+                // converted to.)
+                const Type pointee = type_of(s, canonical(s, t.a));
+                if (!(pointee.flags & kTypeVariadic)) return conv_of(Rank::None);
+            }
+        }
         Conv c = conv_of(may ? Rank::Unknown : Rank::None);
         c.user_at_best = true;
         return c;

@@ -606,7 +606,7 @@ static QualType inherited_specialization(Sema* s, Env env, u32 tmpl) {
         bool outside = false;
         u32 cls_inst = owner_inst(s, cls, env.inst, &outside);
         if (outside || cls_inst != 0 || decl_is_dependent(s, cls)) return 0;
-        return specialization_among_bases(s, tag_key(s, cls), 0, tmpl, 0);
+        return specialization_among_bases(s, cls, 0, tmpl, 0);
     }
     return 0;
 }

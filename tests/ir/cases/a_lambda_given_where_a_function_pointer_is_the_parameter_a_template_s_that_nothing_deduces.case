@@ -1,0 +1,8 @@
+template <class T> struct Id { using Type = T; };
+template <class T> using Id_T = typename Id<T>::Type;
+template <class R, class... P> struct Del;
+template <class R, class... P> struct Del<R(P...)> {
+  R (*fn)(P...);
+  template <class... V> static Del Create(Id_T<R (*)(P..., V...)> f, V&&... v) { Del d; d.fn = f; return d; }
+};
+int run() { auto d = Del<int()>::Create([]() -> int { return 7; }); auto e = Del<int(int)>::Create([](int x) { return x * 2; }); return d.fn() + e.fn(5); }

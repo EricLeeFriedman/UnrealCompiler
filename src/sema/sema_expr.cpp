@@ -3577,6 +3577,19 @@ QualType node_type(Typer* t, u32 type_node) {
     if (type_node == 0) return 0;
     const Node tn = s->p->nodes.data[type_node];
     if (tn.kind != NodeKind::Type) return 0;
+    if (kw_at(s, tn.tok) == Kw::decltype_ && tok_is(s, tn.tok + 1, Tok::LParen) && skip_group(s, tn.tok + 1, tn.extra) == tn.extra) {
+        // "decltype(x)(v)" in a body: x typed as the body's expressions are (a local, or a
+        // member named by its class, "decltype(FStridedLayout::WordStride)").
+        const u32* kept = s->p->decltypes.find(tn.tok);
+        const Node operand = kept != nullptr && *kept != 0 ? s->p->nodes.data[*kept] : Node{};
+        if (operand.kind == NodeKind::Name && operand.ref != 0) {
+            const Decl& named = s->p->decls.data[operand.ref];
+            if (named.kind == DeclKind::Var || named.kind == DeclKind::Param || named.kind == DeclKind::Field) {
+                QualType declared = expr_decl_type(s, operand.ref, t->body_inst != 0 ? t->env.inst : 0);
+                if (declared != 0 && !is_unresolved(s, declared)) return declared;
+            }
+        }
+    }
     // (In a lambda with "auto" parameters, a type may name them: read with this call's types.)
     u32 pushed = t->auto_count != 0 || t->auto_pack != 0 ? bind_auto_subs(t) : 0;
     QualType type = read_type_id(s, tn.tok, tn.extra, t->env);

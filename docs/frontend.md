@@ -1760,6 +1760,15 @@ std::initializer_list<E> is that constructor given one E made from {a, b}. A usi
 in a function makes the namespace's names as if declared in the namespace around it: a member
 function's class members are found first ("BulkData" the member, not namespace UE::BulkData).
 
+A static local array of objects that need no ending is made the first time through, element
+by element, as a local one is. A union's member that is an object with an initializer is
+made by its constructor ("FSchemaView InnerSchema{NoInit};"). A constexpr call given a pointer
+to member ("P{}", "&S::m") holds its type alone, which deduces the template's arguments;
+reading it is not followed (Unreal's TIsMemberPointerToFunction, in Projection).
+is_constructible of a class with no arguments is yes where it declares a default
+constructor ("T() = default;") that is not deleted. "decltype(x)(v)" in an expression keeps
+its operand, which a local or a member names.
+
 A trailing "-> decltype(...)" is typed for a function in no template too, and one that names a
 member or a parameter alone is its declared type. Its operand holds for a number made from a
 number ("int32(0)") and for a class whose arguments its guides deduce.
@@ -2476,14 +2485,14 @@ parameter, and which parameter is the pointer a result comes back through.
 
 | | |
 |---|---:|
-| Cases | 265 |
-| Functions generated in them, all computing what clang's do | 2541 |
-| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2314 |
+| Cases | 266 |
+| Functions generated in them, all computing what clang's do | 2555 |
+| Signatures the same as in clang's IR (the others are lambdas' functions, which are named differently, and one clang inlines) | 2328 |
 
-On the 72 quick-benchmark compiles, 253,937 functions should be defined: those of namespaces
+On the 72 quick-benchmark compiles, 254,059 functions should be defined: those of namespaces
 and of classes that other object files can call, and the static, inline and instantiated
 ones that something generated calls (most of them the same header functions counted once for
-each compile that uses them). 253,890 are generated: 99.98%. Three of the 72 compiles
+each compile that uses them). 254,014 are generated: 99.98%. Three of the 72 compiles
 (`EntryPoints.cpp`, `MallocTBB.cpp` and `FortniteMainBranchObjectVersion.cpp`) have every one
 of their functions generated. LLVM accepts all 72 modules
 (`clang -msse4.2 -c` on each). What stops the rest, most often first: a call semantic analysis did

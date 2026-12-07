@@ -775,8 +775,24 @@ bool parse_primary(Parser* p) {
             bump(p);
             return parse_functional_cast_tail(p, node_type(p, first));
         case Kw::decltype_: {
+            // (The operand is parsed, and kept for the type: "decltype(x)(v)" in a body.)
+            u32 decltype_tok = p->pos;
             bump(p);
-            if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '(' after decltype");
+            if (!at(p, Tok::LParen)) return fail(p, "expected '(' after decltype");
+            {
+                Mark mark = look_begin(p);
+                bool balanced = skip_balanced(p);
+                look_end(p, mark);
+                if (!balanced) return fail(p, "expected '(' after decltype");
+            }
+            bump(p);
+            {
+                u32 saved = nest_begin(p);
+                bool ok = parse_expression(p);
+                if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(decltype_tok, p->node);
+                nest_end(p, saved);
+                if (!ok || !expect(p, Tok::RParen, "expected ')' after decltype's operand")) return false;
+            }
             if (at(p, Tok::ColonColon)) {
                 bump(p);
                 NameInfo n = {};

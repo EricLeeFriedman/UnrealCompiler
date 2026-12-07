@@ -63,6 +63,14 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(a["CommandArguments"], '-c "a b.ll"')
         self.assertEqual((a["Id"], a["PrerequisiteActions"], a["ProducedItems"]), (3, [2], [r"D:\o.obj"]))
 
+    def test_frontend_debug_flag(self):
+        import argparse
+        job = {"name": "a", "index": 0}
+        on = argparse.Namespace(sema_dump="sema_dump.exe", no_debug=False)
+        off = argparse.Namespace(sema_dump="sema_dump.exe", no_debug=True)
+        self.assertNotIn("--no-debug-info", fvc.frontend_command(on, Path("w"), job))
+        self.assertEqual(fvc.frontend_command(off, Path("w"), job)[-1], "--no-debug-info")
+
     def test_without_debug(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:

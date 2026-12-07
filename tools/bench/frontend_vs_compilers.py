@@ -30,13 +30,14 @@ Four steps, each its own command, each writing JSON into --work (bench-results/f
   report   Writes report.md from the JSON of the steps above.
 
 By default the clang-cl and MSVC numbers are for the compiles alone: their precompiled headers are
-built before (bench.py quick's setup step) and not counted, and their objects carry debug information
-(/Z7) where ours carry none. Ours read every header as text each time. For a comparison of like with
+built before (bench.py quick's setup step) and not counted. All three write CodeView debug
+information (/Z7; ours by default). Ours read every header as text each time. For a comparison of like with
 like, time takes:
   --with-pch   the precompiled headers the 72 compiles use are built in every run, before the
                compiles that use them, and counted;
-  --no-debug   clang-cl and MSVC write no debug information either: /Z7 and the other debug flags
-               are taken out of copies of their response files (implies --with-pch, as a
+  --no-debug   no toolchain writes debug information: ours is given --no-debug-info, and /Z7 and
+               the other debug flags are taken out of copies of clang-cl's and MSVC's response
+               files (implies --with-pch, as a
                precompiled header must be built as its users are).
 
 Rules for every UBT command (docs/setup.md section 5): -NoXGE -NoSNDBS -NoFASTBuild
@@ -135,7 +136,10 @@ def write_job_lists(work: Path, jobs: List[Dict[str, Any]]) -> None:
 
 
 def frontend_command(args, work: Path, job: Dict[str, Any]) -> List[str]:
-    return [str(Path(args.sema_dump).resolve()), "--jobs", windows_path(our_paths(work, job)["list"]), "--ir"]
+    command = [str(Path(args.sema_dump).resolve()), "--jobs", windows_path(our_paths(work, job)["list"]), "--ir"]
+    if getattr(args, "no_debug", False):
+        command.append("--no-debug-info")  # (ours writes CodeView like /Z7 unless told not to)
+    return command
 
 
 def backend_command(args, work: Path, job: Dict[str, Any], extra: Optional[List[str]] = None) -> List[str]:
@@ -751,8 +755,8 @@ def cmd_report(args) -> int:
                 if with_pch else "- clang-cl and MSVC run the command lines UBT wrote, with their precompiled headers already built (not counted). ")
     lines += ["", "## Rules", "",
               pch_rule + "Our frontend reads every header as text, every time.",
-              "- No toolchain writes debug information (clang-cl and MSVC run copies of their response files without /Z7)."
-              if no_debug else "- Our objects have no debug information; theirs do (/Z7).",
+              "- No toolchain writes debug information (ours runs with --no-debug-info; clang-cl and MSVC run copies of their response files without /Z7)."
+              if no_debug else "- All three write CodeView debug information (/Z7).",
               "- Every set runs once to warm the file cache, uncounted; then the toolchains take turns.",
               "- UBT runs with -NoXGE -NoSNDBS -NoFASTBuild -UBADisableRemote -UBADisableHorde -nocache: nothing leaves this machine.",
               "- ucc-build keeps a history file, so its counted runs start the longest actions first.", ""]
@@ -786,7 +790,7 @@ def main() -> int:
     parser.add_argument("--no-sets", action="store_true", help="time: skip the whole-set executor runs")
     parser.add_argument("--no-per-file", action="store_true", help="time: skip the per-file runs")
     parser.add_argument("--with-pch", action="store_true", help="time: build and count clang-cl's and MSVC's precompiled headers in every run")
-    parser.add_argument("--no-debug", action="store_true", help="time: clang-cl and MSVC write no debug information either (implies --with-pch)")
+    parser.add_argument("--no-debug", action="store_true", help="time: no toolchain writes debug information (implies --with-pch)")
     args = parser.parse_args()
     args.work = str(Path(args.work).resolve())
     Path(args.work).mkdir(parents=True, exist_ok=True)

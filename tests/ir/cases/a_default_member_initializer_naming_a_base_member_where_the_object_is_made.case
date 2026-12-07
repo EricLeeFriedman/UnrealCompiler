@@ -1,0 +1,24 @@
+template <class D> struct Test {
+    using DerivedType = D;
+    typedef void (D::*Method)();
+    struct Reg {
+        int line;
+        Reg(const char* name, Method m, int at) : line(at + (m != nullptr ? 1 : 0) + (name[0] == 'g' ? 10 : 0)) {}
+    };
+};
+template <class T, class... A> T* make(A&&... a) { return new T(static_cast<A&&>(a)...); }
+struct Hold { long v; Hold(void (*f)(), long x) : v(f != nullptr ? x : 0) {} };
+struct My : Test<My> {
+    static void sgo() {}
+    void go() {}
+    Reg reg_go{ "go", &DerivedType::go, 100 };
+    int size = sizeof(DerivedType*);
+    Hold hold{ &DerivedType::sgo, 3 };
+};
+int run() {
+    My* m = make<My>();
+    int r = m->reg_go.line + m->size * 1000 + (int)m->hold.v * 100000;
+    delete m;
+    My local;
+    return r + local.reg_go.line * 1000000;
+}

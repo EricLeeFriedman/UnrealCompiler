@@ -7304,6 +7304,8 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
 }
 
+void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualType field_type, TypeKind kind, u64 bits, Str address);
+
 // Member `i` of an object of `layout`'s class at `to`, given no initializer where the object
 // is made: its own initializer if it is declared with one; an object is made as one with
 // nothing written is.
@@ -7387,6 +7389,18 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         return;
     }
     Str address = offset_address(e, to, bits / 8);
+    // The initializer means what it does in the class (in a class template's instance, there:
+    // "Index = kNull"), wherever the object is made: typed there, generated here.
+    Typer around = e->typer;
+    if (fd.init != 0) body_begin(s, &e->typer, field, layout->inst);
+    default_member_from(e, layout, field, field_type, kind, bits, address);
+    e->typer = around;
+}
+
+void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualType field_type, TypeKind kind, u64 bits, Str address) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Decl& fd = p->decls.data[field];
     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
         bind_member(e, field_type, fd.init, address);
     } else if (kind == TypeKind::Record) {
@@ -7423,13 +7437,6 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         if (init == 0) {
             value.scalar = sc;
             value.text = zero_text(s, field_type, sc);
-        } else if (layout->inst != 0) {
-            // In a class template's instance the initializer means what it does there
-            // ("Index = kNull", a constant of the instance): typed there, generated here.
-            Typer around = e->typer;
-            body_begin(s, &e->typer, field, layout->inst);
-            value = convert(e, rvalue(e, init), field_type & ~kQualMask, false);
-            e->typer = around;
         } else {
             value = convert(e, rvalue(e, init), field_type & ~kQualMask, false);
         }

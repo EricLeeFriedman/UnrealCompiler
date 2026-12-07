@@ -2254,6 +2254,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth);
 // cells of its own, as for a call.
 bool eval_member_of(Eval* e, u32 node, Value* out, u32 depth) {
     if (e->cells != nullptr) return eval_member(e, node, out, depth);
+    // (Of an object a call returns, that call keeps it: read as it is.)
+    Why before = e->why;
+    if (eval_member(e, node, out, depth)) return true;
+    e->why = before;
     Sema* s = e->s;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};

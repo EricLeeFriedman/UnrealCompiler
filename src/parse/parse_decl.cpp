@@ -1841,12 +1841,22 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
     }
     for (;;) {
         if (at_binding(p, &ds)) {
+            u32 declarator_tok = p->pos;
             if (!at(p, Tok::LSquare)) bump(p);
             u32 open_tok = p->pos;
             bump(p);
             u32 scope = scope_for_declaration(p, p->scope);
             u32 whole = declare_unnamed(p, DeclKind::Decomposition, 0, open_tok, scope, 0);
             adopt(p, &ds.orphans, whole);
+            if (whole != 0) {
+                // As a variable's declarator would be, with "[" standing for the name:
+                // "const auto& [" has the specifiers "const auto" and the declarator "& [".
+                DeclSyntax* syntax = syntax_of(p, whole);
+                syntax->spec_first = ds.first_tok;
+                syntax->spec_end = ds.end_tok;
+                syntax->decl_first = declarator_tok;
+                syntax->decl_end = open_tok + 1;
+            }
             while (at_ident(p)) {
                 declare(p, DeclKind::Binding, cur(p).ident, p->pos, scope, 0);
                 bump(p);

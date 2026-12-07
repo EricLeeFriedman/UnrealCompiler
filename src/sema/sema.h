@@ -473,6 +473,9 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why);
 // Writes a type as clang prints it in -fdump-record-layouts (C printing rules: "_Bool",
 // "(void)", records with their keyword).
 void sema_print_type(Sema* s, QualType t, Arena* out);
+// The same into out[0, cap): how many characters, cap if it did not fit. (For a caller whose
+// text is on the scratch arena, which printing uses.)
+u32 sema_print_type_to(Sema* s, QualType t, char* out, u32 cap);
 
 // Writes the layout of every record that would be laid out, as clang's
 // -fdump-record-layouts-complete does, and for each one that is not, a line

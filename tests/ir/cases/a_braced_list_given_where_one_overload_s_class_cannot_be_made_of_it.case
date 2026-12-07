@@ -1,0 +1,25 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+template <class K, class V> struct TPair { K Key; V Value; };
+template <class KI, class VI> struct TPairInitializer {
+  KI Key; VI Value;
+  TPairInitializer(KI k, VI v) : Key(k), Value(v) {}
+  template <class K, class V> TPairInitializer(const TPair<K, V>& p) : Key(p.Key), Value(p.Value) {}
+};
+struct Arg { int v; Arg(int x) : v(x) {} Arg(unsigned x) : v(x + 1) {} Arg(double x) : v(2) {} Arg(const char* s) : v(3) {} };
+struct Str { int n; };
+template <class K, class V> struct TMap { int n; TMap() : n(0) {} TMap(std::initializer_list<TPairInitializer<const K&, const V&>> l) : n(100 + l.size()) {} };
+template <class E> struct TArray { int n; TArray() : n(0) {} TArray(const E* p, int c) : n(c) {} TArray(std::initializer_list<E> l) : n((int)l.size() * 10 + l.begin()->v) {} };
+struct F {
+  static int Format(const char* f, const TMap<Str, Arg>& named) { return named.n; }
+  static int Format(const char* f, const TArray<Arg>& ordered) { return ordered.n; }
+};
+int run() { unsigned u = 5; int i = 2; const char* s = "s"; return F::Format("x", {u}) + F::Format("y", {1, 2}) * 1000 + F::Format("z", {i}) * 100 + F::Format("w", {s, u}) * 100000; }

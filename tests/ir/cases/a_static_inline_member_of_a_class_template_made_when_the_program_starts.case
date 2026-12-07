@@ -1,0 +1,11 @@
+struct Name { int v; explicit Name(const char* s) : v(s[0] + s[1]) {} bool operator==(const Name& o) const { return v == o.v; } };
+template <class T> struct TypeName;
+template <> struct TypeName<int> { static const char* Get() { return "in"; } };
+template <> struct TypeName<float> { static const char* Get() { return "fl"; } };
+template <class T> struct Policy {
+  static bool Supports(Name n) { return n == TypeName_; }
+  static int Value() { return TypeName_.v + Count; }
+  inline static const Name TypeName_ = Name(TypeName<T>::Get());
+  inline static int Count = TypeName<T>::Get()[0];
+};
+int run() { return Policy<int>::Value() * 1000 + Policy<float>::Value() + (Policy<int>::Supports(Name("in")) ? 7 : 0) + (Policy<float>::Supports(Name("in")) ? 100000 : 0); }

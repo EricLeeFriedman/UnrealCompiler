@@ -640,6 +640,8 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
 // convert for an argument to a candidate's parameter, remembered: the same few argument types
 // meet the same parameters of the same operators over and over (every operator== there is,
 // for each comparison of a class).
+OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);
+
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (arg.is_list) {
         // A list in braces: an object of the parameter's class, made by a constructor or
@@ -667,7 +669,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         u32 tmpl = rc.d != 0 ? s->insts.data[rc.d].tmpl : 0;
         Str name = tmpl != 0 && s->p->decls.data[tmpl].name != 0 && s->p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, s->p->decls.data[tmpl].name) : Str{};
         bool to_list = name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
-        if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind != TypeKind::Builtin) {
+        if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (Several initializers of one class, for a class that is made of them only by a
             // std::initializer_list<E> constructor: not, where they do not convert to E,
             // "TMap" given a list of FStringFormatArg.)
@@ -722,6 +724,17 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     if (cf.c >= arg.list_count) other = true;
                 }
                 if (list_seen && !list_fits && !other) return conv_of(Rank::None);
+            }
+        }
+        if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
+            // (One initializer, whose type is known: not, where no constructor of the class takes
+            // it in braces, "TMap" of FStringFormatArg given {uint32} beside a TArray of them.
+            // Whether it is an lvalue is not known, so it must fit as neither.)
+            Expr element = expr_of_declared(s, arg.type, false);
+            element.category = kLvalue;
+            if (constructors_for(s, target, &element, 1, false, true, true).kind == Overload::None) {
+                element.category = kPrvalue;
+                if (constructors_for(s, target, &element, 1, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
         Conv c = conv_of(to_list ? Rank::Conversion : Rank::User);
@@ -1874,6 +1887,14 @@ static bool inherits_constructors(Sema* s, u32 def, u32* named = nullptr) {
 }
 
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
+    return constructors_for(s, cls, args, argc, copy_init, braces, false);
+}
+
+namespace {
+
+// resolve_constructor, but with `sure`, None only where the class's constructors were all seen
+// and none can take the arguments (not for an aggregate made member by member from braces).
+OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     out.why = kWhyArgument;
@@ -2021,7 +2042,7 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
             // An aggregate, or "T{}" of a class with no constructor of its own: its members are
             // initialized, no constructor is called. (One that inherits its base's constructors
             // is not an aggregate.)
-            out.kind = Overload::None;
+            out.kind = sure ? Overload::Unknown : Overload::None;
             return out;
         }
     }
@@ -2148,10 +2169,12 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
         out.worst = 1;
         out.value = expr_of_declared(s, nothing, false);
     }
-    if (out.kind == Overload::None) out.kind = Overload::Unknown;       // some constructor is meant: one this did not see
+    if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);
     return out;
 }
+
+}  // namespace
 
 // The conversion function an object of type `object` (a class, with its qualifiers) is made a
 // number or a pointer by: 1 with the function and the instance it is a member in, 0 if the

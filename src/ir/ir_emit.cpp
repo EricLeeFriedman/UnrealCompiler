@@ -1357,6 +1357,28 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
 
 // `with_this`: the function is a member function that is not static, whose object results
 // always go through the caller's pointer.
+Passing result_passing(Sema* s, QualType type, bool with_this);
+
+// The same, for a module's function: a lambda's closure returned by value ("return (F&&)f;" of
+// Projection) comes back in a register only where it captures nothing, as clang's does (its
+// captures are members that are not public); else through the caller's pointer.
+Passing result_passing(const Module* m, Sema* s, QualType type, bool with_this) {
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Closure) return result_passing(s, type, with_this);
+    Passing pass = param_passing(m, s, type);
+    if (pass.how != kPassCoerced) return pass;
+    const Type c = canonical_type(s, type);
+    bool captures = with_this;
+    for (u32 i = 0; i < m->lambdas.count && !captures; ++i) {
+        const LambdaInfo& info = m->lambdas.data[i];
+        if (info.node == c.a && !info.remote) captures = info.capture_count != 0 || info.this_offset != kNoThis || info.pack_count != 0;
+    }
+    if (captures) {
+        pass.how = kPassAddress;
+        pass.scalar = Scalar{};
+    }
+    return pass;
+}
+
 Passing result_passing(Sema* s, QualType type, bool with_this) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
@@ -3497,6 +3519,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     e->typer = around;
                     return made;
                 }
+                // (Or one declared "static inline" in the class with a value computed when the
+                // program starts, "inline static const FName TypeName = FName(...)": each object
+                // file that uses the instance's makes it, by a function its comdat keeps, and the
+                // program keeps one.)
+                if (placed && defined_here && d.init != 0 && !is_reference(s, declared) &&
+                    (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_))) {
+                    if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static inline member of a class template's instance that is not made when the program starts");
+                    defined_here = false;
+                }
                 Str member_name = placed && !defined_here && !is_reference(s, declared) ? mangled(e, decl, member_inst) : Str{};
                 if (member_name.len == 0) return fail(e, "a static member of a class template");
                 note_used(e->m, member_name, decl, member_inst, false);
@@ -4625,7 +4656,7 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
         writer.m = m;
         writer.out = e->scratch;
         u64 text_at = arena_pos(e->scratch);
-        Passing result = result_passing(s, ft.a, false);
+        Passing result = result_passing(m, s, ft.a, false);
         Str result_type = {};
         if (result.how == kPassBad) return fail(e, "a function that returns this type");
         put(e->scratch, str_lit("define internal "));
@@ -4818,7 +4849,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (ft.kind != TypeKind::Function) return fail(e, "a call of something that is not a function");
     Str name = closure != nullptr ? closure->name : is_virtual ? Str{} : mangled(e, callee, callee_inst);
     if (name.len == 0 && !is_virtual) return fail(e, "a call of a function with no mangled name yet");
-    Passing result = result_passing(s, ft.a, closure != nullptr ? closure->with_this : has_object);
+    Passing result = result_passing(e->m, s, ft.a, closure != nullptr ? closure->with_this : has_object);
     if (constructed.len != 0) {
         // A constructor returns the object's address.
         result = Passing{};
@@ -8251,14 +8282,18 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Fold: return fold_expr(e, node);
         case NodeKind::Comma: {
             if (is_overloaded(e, node)) return operator_call(e, node);
-            // (Semantic analysis does not look for an overloaded comma: with an operand that
-            // could have one, nothing is generated, unless the program declares none at all.)
             u32 operands[2] = {n.first, n.last};
+            bool objects = false;
             for (u32 operand : operands) {
                 Expr typed = body_expr(&e->typer, operand);
                 TypeKind kind = typed.type != 0 ? canonical_type(s, typed.type).kind : TypeKind::None;
                 if (kind == TypeKind::None) return fail(e, "a comma with an operand that has no type");
-                if ((kind == TypeKind::Record || kind == TypeKind::Enum) && declares_comma_operator(s)) return fail(e, "a comma with an operand of class or enum type");
+                objects = objects || kind == TypeKind::Record || kind == TypeKind::Enum;
+            }
+            // (With an operand of class or enum type where the program declares an operator
+            // comma, the built-in one only where semantic analysis found no function for it.)
+            if (objects && declares_comma_operator(s) && !body_builtin_comma(&e->typer, node)) {
+                return fail(e, "a comma with an operand of class or enum type");
             }
             expr(e, n.first);
             return expr(e, n.last);
@@ -9849,6 +9884,29 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         }
         Val object = with_address(e, expr(e, init));
         if (e->why != nullptr) return;
+        QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+        if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
+            // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
+            // type referred to made of it, which lives as long as the function, so as long as
+            // the reference.
+            Scalar held = scalar_of(s, referred);
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (held.kind == kNone || held.kind == kVoid || held.kind == kVector || !sema_size_align(s, referred, &size, &align, &why)) {
+                fail(e, "a reference bound to a temporary");
+                return;
+            }
+            Val made = convert(e, object, referred, false);
+            if (e->why != nullptr) return;
+            Str held_at = temp_slot(e, static_cast<u32>(size), align);
+            store(e, made, held_at);
+            object = Val{};
+            object.text = held_at;
+            object.type = referred;
+            object.scalar = held;
+            object.is_lvalue = true;
+        }
         if (!object.is_lvalue) {
             fail(e, "a reference bound to a temporary");
             return;
@@ -10750,6 +10808,36 @@ void statement_inner(Emit* e, u32 node) {
                 leave(e);
                 ensure_block(e);
                 putf(e->out, "  ret ptr %.*s\n", S(bound));
+                e->terminated = true;
+                return;
+            }
+            if (canonical_type(s, e->result).kind == TypeKind::Closure) {
+                // A lambda's closure ("return (F&&)f;"): its bytes, where the caller said or as an
+                // integer. (One that holds objects would be moved, which is not generated yet.)
+                Passing pass = result_passing(e->m, s, e->result, e->this_class != 0);
+                if (closure_with_objects(e->m, s, e->result) != nullptr || (pass.how != kPassAddress && pass.how != kPassCoerced)) {
+                    fail(e, "a function that returns this type");
+                    return;
+                }
+                Val from = expr(e, n.first);
+                if (e->why != nullptr) return;
+                if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, e->result & ~kQualMask)) {
+                    fail(e, "a closure returned from another lambda's");
+                    return;
+                }
+                Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
+                ensure_block(e);
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(into), pass.align, S(from.text), pass.size);
+                leave(e);
+                ensure_block(e);
+                if (pass.how == kPassAddress) {
+                    put(e->out, str_lit("  ret void\n"));
+                } else {
+                    Str bits = temp_name(e);
+                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(bits), reg_type(pass.scalar), S(into), pass.align);
+                    putf(e->out, "  ret %s %.*s\n", reg_type(pass.scalar), S(bits));
+                }
                 e->terminated = true;
                 return;
             }
@@ -12175,7 +12263,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->typer.lambdas[e->typer.lambda_count++] = info.node;
         e->this_class = info.this_offset != kNoThis ? info.this_class : 0;
         e->result = ft.a;
-        Passing result = result_passing(s, ft.a, e->this_class != 0);
+        Passing result = result_passing(m, s, ft.a, e->this_class != 0);
         if (m->debug) {
             char* lambda_name = static_cast<char*>(arena_push(m->scratch, 24, 1));
             int lambda_len = std::snprintf(lambda_name, 24, "lambda.%u", info.number);
@@ -12394,7 +12482,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
         if (m->debug && !has_nodebug(s, member_declaration(s, fn, inst)) && !has_nodebug(s, fn)) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name, fn, inst);
         putf(e->out, "define %s", linkage);
-        Passing result = result_passing(s, returned, has_this);
+        Passing result = result_passing(e->m, s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;
         if (is_constructor) {
             // A constructor returns the object's address.
@@ -13241,8 +13329,11 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     // comdat, which keeps the function that makes it too ("??__E" and the variable's name).
     Str init_name = {};
     if (is_inline) {
+        // (A static member's is named by its whole mangled name, as clang names it:
+        // "??__E?TypeName@?$Policy@H@@2VFName@@B@@YAXXZ".)
+        bool member = p->scopes.data[d.scope].kind == ScopeKind::Class;
         u64 name_at = arena_pos(m->scratch);
-        putf(m->scratch, "??__E%.*s@@YAXXZ", static_cast<int>(name.len - 1), name.data + 1);
+        putf(m->scratch, "??__E%.*s@@YAXXZ", static_cast<int>(member ? name.len : name.len - 1), member ? name.data : name.data + 1);
         init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     } else {
         u64 name_at = arena_pos(m->scratch);
@@ -13352,7 +13443,7 @@ void declare_function(Module* m, const Used& used) {
     // One that could not be generated may be here without a call of it having been: its types
     // are then ones a call cannot have, and it needs no declaration.
     if (ft.kind != TypeKind::Function) return;
-    Passing result = result_passing(s, ft.a, has_object);
+    Passing result = result_passing(m, s, ft.a, has_object);
     if (d.name == kNameConstructor) {
         result = Passing{};
         result.how = kPassScalar;
@@ -13590,7 +13681,7 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, u64 adjust) {
     QualType type = decl_type(s, fn, inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic)) return Str{};
-    Passing result = result_passing(s, ft.a, true);
+    Passing result = result_passing(m, s, ft.a, true);
     if (result.how == kPassBad) return Str{};
     u64 name_at = arena_pos(m->scratch);
     put(m->scratch, Str{target.data, access_at});

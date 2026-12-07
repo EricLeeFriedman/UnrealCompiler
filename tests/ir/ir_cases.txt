@@ -5704,3 +5704,52 @@ int closure(int a) { auto f = [a] { return a; }; return f(); }
 int counted() { static int n = 0; return ++n; }
 int fine(int a) { return a + 1; }
 int run() { return fine(1); }
+
+==== member_function_pointers_of_classes_with_several_bases
+struct MpA { int a; virtual ~MpA() {} int fa() { return a; } };
+struct MpB { int b; int fb() { return b + 100; } };
+struct MpC : MpA, MpB { int c; int fc() { return c; } };
+typedef int (MpC::*MpPM)();
+MpPM pick(int i) { if (i == 0) return &MpC::fc; if (i == 1) return &MpC::fb; return &MpC::fa; }
+int call(MpC* p, MpPM m) { return (p->*m)(); }
+int callr(MpC& o, MpPM m) { return (o.*m)(); }
+bool same(MpPM a, MpPM b) { return a == b; }
+bool isnull(MpPM a) { return !a; }
+MpPM nul() { return nullptr; }
+int simple() {
+  MpC c; c.a = 1; c.b = 2; c.c = 3;
+  MpPM m = pick(1);
+  int r = call(&c, pick(0)) + call(&c, m) * 10 + callr(c, pick(2)) * 1000;
+  r += same(pick(1), m) * 10000 + same(pick(0), m) * 100000 + isnull(nul()) * 1000000 + (m != nullptr) * 10000000;
+  MpPM arr[2] = { &MpC::fc, &MpC::fb };
+  r += (c.*arr[1])() == 102 ? 100000000 : 0;
+  return r;
+}
+struct MvA { int a; virtual int va() { return a + 7; } };
+struct MvB { int b; virtual int vb() { return b + 100; } int fb() { return b + 200; } };
+struct MvC : MvA, MvB { int c; int vb() override { return c + 300; } int fc(int x) { return c + x; } };
+typedef int (MvC::*MvPM)();
+typedef int (MvB::*MvPB)();
+typedef int (MvC::*MvPX)(int);
+MvPM conv(MvPB b) { return b; }
+MvPB back(MvPM m) { return static_cast<MvPB>(m); }
+template <class T, class F> int invoke(T* o, F f) { return (o->*f)(); }
+struct MvHolder { MvPM m; int k; };
+MvHolder make(MvPM m) { MvHolder h; h.m = m; h.k = 5; return h; }
+int virtuals() {
+  MvC c; c.a = 1; c.b = 2; c.c = 3;
+  MvPM v = &MvC::vb;
+  MvPM w = conv(&MvB::fb);
+  MvPB nb = nullptr;
+  int r = (c.*v)() + (c.*w)() * 1000;
+  r += invoke(&c, conv(&MvB::vb)) * 1000000;
+  MvHolder h = make(&MvC::va);
+  r += (c.*h.m)() * 10 % 100 + h.k;
+  r += (conv(nb) == nullptr) ? 0 : 5000000;
+  MvPX x = &MvC::fc;
+  r += (c.*x)(4) * 100000000 / 10000000;
+  MvB* pb = &c;
+  r += (pb->*back(w))() == 202 ? 0 : 1;
+  return r;
+}
+int run() { return simple() - virtuals(); }

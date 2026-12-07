@@ -81,14 +81,25 @@ TEST(arena_init_fails_cleanly_when_reservation_is_impossible) {
 }
 
 TEST(arena_placement_reserves_at_fixed_addresses_in_order) {
-    // Far from the frontend's own base, and from anything the OS places.
-    const u64 base = 0x0000300000000000ull;
+    // Far from the frontend's own base, and from anything the OS places. (Sanitizers keep their
+    // shadow memory at some addresses: ThreadSanitizer's covers the first, so there the second.)
+    const u64 bases[] = {0x0000300000000000ull, 0x0000004000000000ull};
     u32 listed = arena_placed_count();
     Arena a = {};
     Arena b = {};
     Arena c = {};
-    arena_place_begin(base);
-    REQUIRE(arena_init(&a, {.reserve_size = kilobytes(100)}));  // rounded to 128 KiB
+    u64 base = 0;
+    for (u64 candidate : bases) {
+        arena_place_begin(candidate);
+        REQUIRE(arena_init(&a, {.reserve_size = kilobytes(100)}));  // rounded to 128 KiB
+        if (arena_place_end()) {
+            base = candidate;
+            break;
+        }
+        arena_destroy(&a);  // (reserved elsewhere)
+    }
+    REQUIRE(base != 0);
+    arena_place_begin(base + kilobytes(128));
     REQUIRE(arena_init(&b, {.reserve_size = megabytes(1)}));
     CHECK(arena_place_end());
     CHECK_EQ(reinterpret_cast<u64>(a.base), base);

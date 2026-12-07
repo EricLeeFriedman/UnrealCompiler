@@ -6442,3 +6442,33 @@ struct T {
   template <class F> int f(F) const volatile && { return 8; }
 };
 int run() { T t; const T& c = t; return t.f(0) * 1000 + c.f(0) * 100 + T().f(0) * 10; }
+
+==== a union whose member a constructor gives a value to, with another member initialized in the class
+struct FVector3i {
+  union {
+    struct { int X, Y, Z; };
+    int XYZ[3] = { {}, {}, {} };
+  };
+  constexpr FVector3i() : X(0), Y(0), Z(0) {}
+  constexpr FVector3i(int a, int b, int c) : X(a), Y(b), Z(c) {}
+};
+struct FPlain { int V[3] = { {}, {7}, {} }; };
+int run() { FVector3i v(1, 2, 3); FVector3i z; FPlain p; return v.X * 100 + v.Y * 10 + v.Z + z.Y + p.V[1] * 1000; }
+
+==== floating static members from a function that returns a literal
+template <class T> struct TNumericLimits;
+template <> struct TNumericLimits<double> { static constexpr double Max() { return 1.7976931348623158e+308; } static constexpr double Lowest() { return -Max(); } };
+template <class M> struct Tree {
+  static constexpr double DOUBLE_MAX = TNumericLimits<double>::Max();
+  double Near(double MaxDist) const { const double& r = DOUBLE_MAX; return (MaxDist < DOUBLE_MAX) ? MaxDist * MaxDist : r; }
+};
+int run() { Tree<int> t; return int(t.Near(3.0)) + (t.Near(1e300) > 1e307 ? 1 : 0); }
+
+==== lambdas called where they are written, as case values
+namespace std { template <class A, class B> constexpr bool is_same_v = false; template <class A> constexpr bool is_same_v<A, A> = true;
+  template <class T> struct remove_cv { using type = T; }; template <class T> using remove_cv_t = typename remove_cv<T>::type; }
+int a1(char c) { switch (c) { case []() { return 'a'; }(): return 1; default: return 0; } }
+int a2(char c) { switch (c) { case []() -> decltype(auto) { return 'b'; }(): return 1; default: return 0; } }
+int a3(char c) { switch (c) { case []() -> decltype(auto) { if constexpr (true) { return 'c'; } else { return L'c'; } }(): return 1; default: return 0; } }
+template <class T> int a4(T c) { switch (c) { case []() -> decltype(auto) { using U = std::remove_cv_t<T>; if constexpr (std::is_same_v<U, char>) { return 'd'; } else { return L'd'; } }(): return 1; default: return 0; } }
+int run() { return a1('a') + a2('b') + a3('c') + a4('d') + a4(L'd'); }

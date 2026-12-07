@@ -1901,8 +1901,22 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     if (n.first == 0 || e->calls >= 32) return fail(e, Why::Call);
     // ("(std::max)(a, b)": the name in parentheses, as macros keep max from being one.)
     u32 first_arg = p->nodes.data[n.first].next;
-    Node callee = p->nodes.data[n.first];
-    for (u32 steps = 0; steps < 4 && callee.kind == NodeKind::Paren && callee.first != 0; ++steps) callee = p->nodes.data[callee.first];
+    u32 callee_node = n.first;
+    for (u32 steps = 0; steps < 4 && p->nodes.data[callee_node].kind == NodeKind::Paren && p->nodes.data[callee_node].first != 0; ++steps) {
+        callee_node = p->nodes.data[callee_node].first;
+    }
+    const Node callee = p->nodes.data[callee_node];
+    if (callee.kind == NodeKind::Lambda) {
+        // A lambda called where it is written, "[]() { return x; }()" (Unreal's CHARTEXT).
+        Value args[16] = {};
+        u32 argc = 0;
+        for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+            if (argc >= 16 || p->nodes.data[arg].kind == NodeKind::Pack) return fail(e, Why::Call);
+            if (!eval(e, arg, &args[argc], depth + 1)) return false;
+            ++argc;
+        }
+        return call_lambda(e, type_closure(s, callee_node, e->env.inst), args, argc, out, depth);
+    }
     if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) return fail(e, Why::Call);
     u32 found = 0;
     u32 inst = 0;

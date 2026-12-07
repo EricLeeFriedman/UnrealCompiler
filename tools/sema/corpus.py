@@ -118,6 +118,7 @@ def cmd_jobs(args) -> int:
 
 
 NOT_GENERATED = re.compile(r"^; not generated: (\S+): (.*)$", re.M)
+WHERE = re.compile(r"^; not generated: \S+: (.*)\n;   at (.*)$", re.M)
 
 
 def run_one(sema_dump: str, work: str, name: str, timeout: int):
@@ -143,6 +144,7 @@ def run_one(sema_dump: str, work: str, name: str, timeout: int):
         text = open(ll, encoding="utf-8", errors="replace").read()
         reasons = [why for _name, why in NOT_GENERATED.findall(text)]
         result["not_generated_names"] = [name for name, _why in NOT_GENERATED.findall(text)]
+        result["not_generated_at"] = [f"{where} {why}" for why, where in WHERE.findall(text)]
         os.remove(ll)  # (hundreds of them: only what is said of them is kept)
     result["not_generated"] = reasons
     if r.returncode not in (0, 1) or not m:
@@ -175,6 +177,9 @@ def cmd_run(args) -> int:
              f"{counts['crash']} crashed, {counts['timeout']} timed out ({args.timeout} s). Wall {wall:.0f} s at {args.jobs} at a time.", "",
              "## Why functions were not generated", ""]
     lines += [f"- {n} × {why}" for why, n in reasons.most_common(40)]
+    places = collections.Counter(at for r in results for at in set(r.get("not_generated_at", [])))
+    lines += ["", "## Where (the compiles each place stops a function in)", ""]
+    lines += [f"- {n} × {at}" for at, n in places.most_common(40)]
     for status in ("crash", "timeout", "errors"):
         bad = [r for r in results if r["status"] == status]
         if bad:

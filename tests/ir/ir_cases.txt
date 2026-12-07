@@ -6347,3 +6347,15 @@ int run() {
   int k = __builtin_isnan(zero / zero) + __builtin_isinf(1.0 / zero) * 2 + __builtin_isfinite(d) * 4 + __builtin_isnormal(f) * 8 + __builtin_signbit(f) * 16;
   return int(__builtin_strlen(buf)) + __builtin_memcmp(buf, s, 5) + c + k + int(al<big>()) + pick(nullptr);
 }
+
+==== function_templates_that_differ_only_in_their_template_parameters
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> constexpr bool IsSmall = sizeof(T) <= 2;
+struct Store {
+  int base;
+  template <class T, class = typename enable_if<!IsSmall<T>>::type> int Get(T v) const;
+  template <class T, class = typename enable_if<IsSmall<T>>::type, int = 0> int Get(T v) const { return base + int(v) * 100; }
+};
+template <class T, class> int Store::Get(T v) const { return base + int(v); }
+int run() { Store s{1}; return s.Get(5) + s.Get(short(2)); }

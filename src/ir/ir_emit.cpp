@@ -187,6 +187,8 @@ struct Module {
     Arena* out;
     Arena* scratch;
     bool debug;                    // with debug information (IrOptions)
+    u32 fail_tok;                  // where the function being generated failed: the token of the
+                                   //   expression or statement last come to, for the comment
     u32 prefix_decls;              // the precompiled prefix's declarations, whose exported
     bool pch_object;               //   functions are its object's, which this is (IrOptions)
     Array<Str> debug_files;        // the files the functions with debug information are in
@@ -257,6 +259,7 @@ struct Emit {
     u32 case_count;
     u32 indirect[kMaxCallArgs];  // the parameters whose slot holds the address of the object, not the object
     u32 indirect_count;
+    u32 at_tok;            // the token of the expression or statement last come to (Module::fail_tok)
     u32 slot_sizes[1024];  // the temporary slots made so far: "%m<index>", written at the function's start
     u32 slot_aligns[1024]; //   when the body is done
     u32 slot_count;
@@ -349,7 +352,10 @@ void putf(Arena* a, const char* format, ...) {
 }
 
 Val fail(Emit* e, const char* why) {
-    if (e->why == nullptr) e->why = why;
+    if (e->why == nullptr) {
+        e->why = why;
+        if (e->m != nullptr) e->m->fail_tok = e->at_tok;
+    }
     return Val{};
 }
 
@@ -8094,6 +8100,7 @@ Val expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
+    if (n.tok != 0) e->at_tok = n.tok;
     switch (n.kind) {
         case NodeKind::Paren: return n.first != 0 ? expr(e, n.first) : fail(e, "empty parentheses");
         case NodeKind::Extension:
@@ -9910,6 +9917,7 @@ void labels_placed(Emit* e) {
 // an expression or a declaration that is a statement of its own.
 void statement(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
+    if (e->s->p->nodes.data[node].tok != 0) e->at_tok = e->s->p->nodes.data[node].tok;
     NodeKind kind = e->s->p->nodes.data[node].kind;
     u32 alive = e->clean_count;
     bool scoped = kind == NodeKind::Compound || kind == NodeKind::If || kind == NodeKind::Switch || kind == NodeKind::While || kind == NodeKind::Do ||
@@ -13771,6 +13779,7 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
             --stats->functions;
             return;
         }
+        m->fail_tok = 0;
         if (emit_function(m, decl, inst, name, &why)) {
             m->used.data[index].defined = true;
             ++stats->generated;
@@ -13778,7 +13787,15 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
         }
     }
     Str shown = name.len != 0 ? name : d.name != 0 && d.name < kNameSpecial ? ident_text(s, d.name) : str_lit("(a function)");
-    putf(m->out, "; not generated: %.*s: %s\n\n", S(shown), why);
+    putf(m->out, "; not generated: %.*s: %s\n", S(shown), why);
+    // (And where, as far as it is known: the file and line of what was being generated.)
+    if (m->fail_tok != 0) {
+        Str file = {};
+        u32 line = 0;
+        parse_token_place(const_cast<Parser*>(s->p), m->fail_tok, &file, &line);
+        putf(m->out, ";   at %.*s(%u)\n", S(file), line);
+    }
+    put(m->out, str_lit("\n"));
 }
 
 // The text of adjacent plain string literals from `at`, joined ("a" "b" is "ab"), into `scratch`;

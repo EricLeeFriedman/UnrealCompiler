@@ -137,7 +137,7 @@ def main():
                 f.write(f"cwd {folder}\nmain main.cpp\npredefines {os.path.join(folder, 'predefines.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
             with open(jobs, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"{job}\t{ours_path}\n")
-            ran = subprocess.run([os.path.abspath(args.sema_dump), "--jobs", jobs, "--ir"], capture_output=True)
+            ran = subprocess.run([os.path.abspath(args.sema_dump), "--jobs", jobs, "--ir", "--no-debug-info"], capture_output=True)
             if ran.returncode != 0:
                 sys.exit(f"case {case['name']}: sema_dump failed:\n{ran.stdout.decode(errors='replace')}{ran.stderr.decode(errors='replace')}")
             case["expected"] = open(ours_path + ".ll", encoding="utf-8").read()

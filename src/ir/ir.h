@@ -20,12 +20,19 @@ struct IrStats {
 };
 UC_ASSERT_PLAIN_DATA(IrStats);
 
+// How the module is written. Zero is the default: with debug information, CodeView's, as
+// clang-cl's /Z7 has it (see docs/frontend.md).
+struct IrOptions {
+    bool no_debug_info;
+};
+UC_ASSERT_PLAIN_DATA(IrOptions);
+
 // Writes the translation unit's module to `out`: the functions that can be generated, the
 // variables of namespaces, and declarations of what they use from elsewhere. The functions are
 // those of namespaces, outside templates, that other object files can call, and of the ones
 // they cannot (static or inline), those that something generated calls. For each function left
 // out there is a comment, "; not generated: <name>: <what stopped it>". `scratch` is used and
 // left as it was.
-Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats);
+Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options = {});
 
 }  // namespace uc

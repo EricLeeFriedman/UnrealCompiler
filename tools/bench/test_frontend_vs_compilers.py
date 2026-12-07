@@ -86,7 +86,7 @@ class HelperTests(unittest.TestCase):
             pchs = fvc.prepare_our_pch(args, root, jobs)
             self.assertEqual(len(pchs), 2)
             self.assertIn("--pch-out", pchs[0]["command"])
-            self.assertEqual(fvc.frontend_command(args, root, jobs[2])[-2:], ["--pch", fvc.windows_path(root / "pch" / "00.pch")])
+            self.assertEqual(fvc.frontend_command(args, root, jobs[2])[-3:], ["--pch", fvc.windows_path(root / "pch" / "00.pch"), "--pch-obj"])
             plans = {}
             fvc.write_plans.__globals__["save"] = lambda work, name, doc: plans.setdefault(name, doc)
             try:
@@ -94,7 +94,7 @@ class HelperTests(unittest.TestCase):
             finally:
                 fvc.write_plans.__globals__["save"] = fvc.save
             ours = {a["Id"]: a for a in plans["plans/ours.json"]["Actions"]}
-            self.assertEqual((ours[0]["PrerequisiteActions"], ours[2]["PrerequisiteActions"], ours[4]["PrerequisiteActions"]), ([6], [7], [6]))
+            self.assertEqual((ours[0]["PrerequisiteActions"], ours[2]["PrerequisiteActions"], ours[4]["PrerequisiteActions"]), ([6], [8], [6]))
 
     def test_without_debug(self):
         import tempfile

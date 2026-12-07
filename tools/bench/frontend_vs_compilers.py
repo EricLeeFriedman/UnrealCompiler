@@ -140,7 +140,7 @@ def write_job_lists(work: Path, jobs: List[Dict[str, Any]]) -> None:
 def frontend_command(args, work: Path, job: Dict[str, Any]) -> List[str]:
     command = [str(Path(args.sema_dump).resolve()), "--jobs", windows_path(our_paths(work, job)["list"]), "--ir"]
     if job.get("our_pch"):
-        command += ["--pch", windows_path(job["our_pch"])]
+        command += ["--pch", windows_path(job["our_pch"]), "--pch-obj"]
     if getattr(args, "no_debug", False):
         command.append("--no-debug-info")  # (ours writes CodeView like /Z7 unless told not to)
     return command
@@ -548,8 +548,17 @@ def prepare_our_pch(args, work: Path, jobs: List[Dict[str, Any]]) -> List[Dict[s
         image = work / "pch" / f"{k:02d}.pch"
         for job in group:
             job["our_pch"] = image
-        command = [str(Path(args.sema_dump).resolve()), "--jobs", windows_path(our_paths(work, group[0])["list"]), "--pch-out", windows_path(image)]
-        pchs.append({"command": command, "output": str(image), "users": [j["name"] for j in group]})
+        # (--ir --pch-obj: the prefix's exported functions go once into <image>.ll, compiled and
+        # linked like any other module, and not into each compile that starts from it.)
+        command = [str(Path(args.sema_dump).resolve()), "--jobs", windows_path(our_paths(work, group[0])["list"]),
+                   "--pch-out", windows_path(image), "--ir", "--pch-obj"]
+        if getattr(args, "no_debug", False):
+            command.append("--no-debug-info")
+        ll = Path(str(image) + ".ll")
+        obj = Path(str(image) + ".obj")
+        backend = [args.clang, *BACKEND_FLAGS, "-c", "-x", "ir", windows_path(ll), "-o", windows_path(obj)]
+        pchs.append({"command": command, "backend": backend, "output": str(image), "ll": str(ll), "obj": str(obj),
+                     "users": [j["name"] for j in group]})
     return pchs
 
 
@@ -583,11 +592,14 @@ def write_plans(args, work: Path, jobs: List[Dict[str, Any]], pchs: Optional[Dic
     actions = []
     first_pch = 2 * len(jobs)
     for k, pch in enumerate(our_pchs or []):
-        actions.append(plan_action(first_pch + k, pch["command"], str(REPO), f"PCH {k:02d}", [pch["output"]], []))
+        actions.append(plan_action(first_pch + 2 * k, pch["command"], str(REPO), f"PCH {k:02d}", [pch["output"], pch["ll"]], []))
+        b = plan_action(first_pch + 2 * k + 1, pch["backend"], str(REPO), f"PCH {k:02d}.ll", [pch["obj"]], [first_pch + 2 * k])
+        b["PrerequisiteItems"] = [pch["ll"]]
+        actions.append(b)
     for i, job in enumerate(jobs):
         p = our_paths(work, job)
         status = ntpath.basename(job["clang"]["source"])
-        prereqs = [first_pch + k for k, pch in enumerate(our_pchs or []) if job["name"] in pch["users"]]
+        prereqs = [first_pch + 2 * k for k, pch in enumerate(our_pchs or []) if job["name"] in pch["users"]]
         f = plan_action(2 * i, frontend_command(args, work, job), str(REPO), status, [str(p["ll"])], prereqs)
         f["PrerequisiteItems"] = [pch["output"] for pch in (our_pchs or []) if job["name"] in pch["users"]]
         actions.append(f)
@@ -656,9 +668,10 @@ def cmd_time(args) -> int:
     plans = write_plans(args, work, jobs, pchs, our_pchs)
     for pch in our_pchs:
         # (The per-file runs use them, built once now; the whole-set runs build them again, counted.)
-        r = run_process(pch["command"])
-        if r["exit_code"] != 0:
-            raise SystemExit(f"ours: {pch['output']} did not build:\n{r['output'][-2000:]}")
+        for command in (pch["command"], pch["backend"]):
+            r = run_process(command)
+            if r["exit_code"] != 0:
+                raise SystemExit(f"ours: {pch['output']} did not build:\n{r['output'][-2000:]}")
     for t, actions in pchs.items():
         if actions and args.no_debug:
             # (The per-file runs use them: built once now as their users will be.)

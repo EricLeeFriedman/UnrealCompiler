@@ -5605,6 +5605,31 @@ struct Builder { wchar_t buf[4]; const wchar_t* data() const { return buf; } int
 int write_builder() { Writer w = {}; Builder b = {}; w << b; return w.got; }
 int run() { return static_names() + write_builder() * 1000; }
 
+==== assignments_from_braced_lists_and_lambdas_with_template_parameters
+namespace std {
+template <class E> class initializer_list {
+    const E* b; const E* e;
+public:
+    const E* begin() const { return b; }
+    unsigned long long size() const { return (unsigned long long)(e - b); }
+};
+}
+struct Arr {
+    int d[8]; int n;
+    Arr& operator=(std::initializer_list<int> l) { n = 0; for (const int* p = l.begin(); p != l.begin() + l.size(); ++p) d[n++] = *p; return *this; }
+};
+struct Base { int k; Base& operator=(std::initializer_list<int> l) { k = (int)l.size(); return *this; } };
+struct Derived : Base { int extra; };
+struct Pt { int x, y; };
+int assign_lists() { Arr a = {}; a = {4, 5, 6}; Pt p = {}; p = {7, 8}; return a.n * 100 + a.d[2] * 10 + p.y; }
+struct Prop { int off; template <class V> V* Ptr(void* c, int i) const { return (V*)((char*)c + off + i * (int)sizeof(V)); } };
+struct Ref {
+    void* Container; Prop* Property; int Index;
+    template <class V> V* Get() const { return [this]<typename P>(P* p) { return p->template Ptr<V>(Container, Index); }(Property); }
+};
+int template_lambda(int* q) { auto l = []<typename P>(P* p) { return *p + 2; }; return l(q) + []<typename P>(P* p) { return *p + 1; }(q); }
+int run() { int a[4] = {1, 2, 3, 4}; Prop pr = {4}; Ref r = {a, &pr, 1}; int v = 10; return assign_lists() + *r.Get<int>() * 1000 + template_lambda(&v) * 10000; }
+
 ==== not_generated_yet
 struct Pair { int a; int b; };
 struct Made { int a : 3; int b : 5; Made() : a(1), b(2) {} };

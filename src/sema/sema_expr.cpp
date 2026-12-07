@@ -1196,7 +1196,11 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
     bool is_auto = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Kw k = kw_at(s, tok);
-        if (k == Kw::auto_ && !is_auto) {
+        // (Or a template parameter of the lambda's own, "[]<typename T>(T* P)": deduced as
+        // "auto" is, where the parameter's type is that name alone with what "auto" may have.)
+        u32 named = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
+        bool own_param = named != 0 && s->p->decls.data[named].kind == DeclKind::TemplateTypeParam && !(s->p->decls.data[named].flags & kDeclPack);
+        if ((k == Kw::auto_ || own_param) && !is_auto) {
             is_auto = true;
         } else if (k == Kw::const_) {
             quals |= kQualConst;
@@ -1285,7 +1289,10 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
     u32 limit = p->toks.count;
     u32 tok = skip_group(s, n.tok, limit);
     if (tok < limit && tok_is(s, tok, Tok::Less)) {
-        generic = true;  // "[]<class T>(T x)"
+        // "[]<class T>(T x)": a template, unless this call's types are given for its parameters.
+        if (bound == nullptr) generic = true;
+        u32 after = skip_template_args(s, tok);
+        if (after != 0) tok = after;
     }
     if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
     u32 arrow = 0;
@@ -2263,7 +2270,12 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth) {
             if (s->p->decls.data[param].init != 0) break;
             ++required;
         }
-        if (lambda_pack_param(s, c.a) == 0 ? (argc > s->p->nodes.data[c.a].op || argc < required) : argc + 1 < s->p->nodes.data[c.a].op) return unknown();
+        if (lambda_pack_param(s, c.a) == 0 ? (argc > s->p->nodes.data[c.a].op || argc < required) : argc + 1 < s->p->nodes.data[c.a].op) {
+            // (A lambda does not take that many: no call, which a requirement or a
+            // substitution asks about, "can TUniqueFunction<void(A, B)> hold []() {}".)
+            t->invalid = true;
+            return unknown();
+        }
         if (result == nullptr || *result == 0) {
             // One with "auto" parameters, perhaps: what it returns for arguments of these types.
             Expr args[kMaxCallArgs] = {};
@@ -3417,6 +3429,35 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         u32 chosen = 0;
         u32 chosen_inst = 0;
         if (body_function_for(t, right_node, operands[0].type, &chosen, &chosen_inst)) operands[1] = prvalue(canonical(s, operands[0].type) & ~kQualMask);
+    }
+    if (op == Tok::Equal && ca.kind == TypeKind::Record && !t->in_template && right_node != 0 && s->p->nodes.data[right_node].kind == NodeKind::InitList) {
+        // "Array = {1, 2, 3}": the class's operator= that the list makes an argument for
+        // ("operator=(std::initializer_list<T>)", or a copy from an object the list makes).
+        Expr list = prvalue(type_builtin(s, Builtin::Void));
+        list.is_list = true;
+        u32 items = 0;
+        for (u32 item = s->p->nodes.data[right_node].first; item != 0; item = s->p->nodes.data[item].next) {
+            if (items++ != 0 || s->p->nodes.data[item].kind == NodeKind::InitList) continue;
+            Expr one = type_expr(t, item, depth + 1);
+            if (one.type != 0 && !is_unresolved(s, one.type)) list.type = canonical(s, one.type) & ~kQualMask;
+        }
+        list.list_count = static_cast<u8>(items < 255 ? items : 255);
+        Expr pair[2] = {operands[0], list};
+        // (Where the class declares none that takes it, the assignment it is given, below.)
+        OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), pair, 2, false);
+        // (A base's operator= is hidden by the one the class is given: only the class's own.)
+        u32 home = r.kind == Overload::Chosen ? s->p->scopes.data[s->p->decls.data[r.decl].scope].owner : 0;
+        u32 own_def = 0;
+        u32 own_env = 0;
+        Why own_why = Why::None;
+        bool own = home != 0 && (tag_key(s, home) == tag_key(s, ca.a) ||
+                                 (class_pattern(s, ca.a, ca.d, &own_def, &own_env, &own_why) && tag_key(s, home) == tag_key(s, own_def)));
+        if (r.kind == Overload::Chosen && own && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+            judge_chosen(t, r.decl);
+            want_body(s, r.decl, r.inst);
+            note_operator(t, r.decl, r.inst, kWhyNone);
+            return r.value;
+        }
     }
     if (op == Tok::Equal) {
         if (ca.kind == TypeKind::Record) {

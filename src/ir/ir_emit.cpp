@@ -3172,10 +3172,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             const RecordLayout* layout = sc.kind == kNone ? plain_layout(s, declared) : nullptr;
             bool number = sc.kind == kVector || sc.kind == kInt || sc.kind == kFloat || sc.kind == kBool || sc.kind == kPointer;
             bool is_array = canonical_type(s, declared).kind == TypeKind::Array;
-            if (!number && (layout != nullptr || is_array) && d.init != 0 && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
+            if (!number && (layout != nullptr || is_array) && (d.init != 0 || layout != nullptr) && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
                 // An object or an array: the variable itself, which its address and references
                 // name (a constexpr static member is inline: each object file that uses it
                 // defines it). Made when the program starts, with the function that names it.
+                // (An object with no initializer, "inline constexpr struct FTag {...} Tag;", is
+                // made by its default constructor.)
                 if (!made_at_start(e, decl, 0, declared)) return fail(e, "a constant object that is not made when the program starts");
                 Str global = mangled(e, decl, 0);
                 if (global.len == 0) return fail(e, "a variable with no mangled name yet");
@@ -9801,6 +9803,8 @@ Val lambda_expr(Emit* e, u32 node) {
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(referred.text), S(field));
             } else if (cc.kind == TypeKind::Record) {
                 object_into(e, init, field, c.type);
+            } else if (cc.kind == TypeKind::Closure) {
+                closure_into(e, init, field, c.type);  // "[F = Forward<T>(f)]": another closure
             } else if (sc.kind != kNone && sc.kind != kVoid) {
                 Val value = convert(e, rvalue(e, init), c.type, false);
                 store(e, value, field);

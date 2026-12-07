@@ -640,7 +640,6 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
 // convert for an argument to a candidate's parameter, remembered: the same few argument types
 // meet the same parameters of the same operators over and over (every operator== there is,
 // for each comparison of a class).
-OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);
 
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (arg.is_list) {
@@ -1890,8 +1889,6 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
     return constructors_for(s, cls, args, argc, copy_init, braces, false);
 }
 
-namespace {
-
 // resolve_constructor, but with `sure`, None only where the class's constructors were all seen
 // and none can take the arguments (not for an aggregate made member by member from braces).
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {
@@ -2174,8 +2171,6 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     return out;
 }
 
-}  // namespace
-
 // The conversion function an object of type `object` (a class, with its qualifiers) is made a
 // number or a pointer by: 1 with the function and the instance it is a member in, 0 if the
 // class and its bases have none to such a type, -1 if that is not decided. Where the
@@ -2296,7 +2291,7 @@ u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst) {
 }
 
 // The type a conversion function converts to: what is written after "operator".
-u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst) {
+u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too) {
     const Parser* p = s->p;
     const Type fc = canonical_type(s, from);
     if (fc.kind != TypeKind::Record) return 0;
@@ -2311,7 +2306,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst) {
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
-        if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && !has_keyword(s, d.target, Kw::explicit_)) {
+        if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && (explicit_too || !has_keyword(s, d.target, Kw::explicit_))) {
             u32 made = 0;
             if (chosen == 0 && deduce_conversion(s, x, env, to, &made) == 1) {
                 *inst = made;
@@ -2319,7 +2314,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst) {
             }
             continue;
         }
-        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || has_keyword(s, x, Kw::explicit_)) continue;
+        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || (!explicit_too && has_keyword(s, x, Kw::explicit_))) continue;
         QualType target = conversion_target(s, x, env);
         if (target == 0 || is_unresolved(s, target)) return 0;
         Type tc = canonical_type(s, target);
@@ -2338,7 +2333,7 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst) {
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].decl == def) continue;
         u32 base_inst = 0;
-        u32 found_in_base = class_conversion_to(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, &base_inst);
+        u32 found_in_base = class_conversion_to(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, &base_inst, explicit_too);
         if (found_in_base != 0) {
             *inst = base_inst;
             return found_in_base;

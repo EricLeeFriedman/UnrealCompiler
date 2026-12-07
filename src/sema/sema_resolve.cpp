@@ -510,6 +510,9 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                     outside = false;
                 }
                 if (outside) return named_late(s, tok);
+                // (One declared in a lambda with "auto" parameters that names them, "using FType =
+                // typename decltype(Policy)::FType;", is read again while they are bound to a
+                // call's types: see read_decl_type.)
                 QualType under = decl_type(s, decl, owner);
                 if (under == 0) return named_none(s, Why::Syntax, tok);
                 if (type_of(s, under).kind == TypeKind::Unresolved) return named_type(s, under, tok);
@@ -1652,7 +1655,14 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     DeclInfo* info = info_of(s, decl, inst);
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!as_written) {
+    // (A local variable or alias read while a lambda's "auto" parameters are bound for one
+    // call's types (Sema::pack_subs) may name them: what it is for those types is not
+    // remembered as its type, and what is remembered is not used.)
+    bool bound = false;
+    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) && (d.flags & kDeclLocal)) {
+        for (u32 i = 0; i < s->pack_subs.count && !bound; ++i) bound = p->decls.data[s->pack_subs.data[i].param].kind == DeclKind::Param;
+    }
+    if (!as_written && !bound) {
         if (info->state & kInfoTypeDone) return info->type;
         if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
         info->state |= kInfoTypeBusy;
@@ -1795,7 +1805,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             if (deduced != 0 && !is_unresolved(s, deduced)) result = type_function(s, deduced, params, ft.c, static_cast<u16>(ft.flags & ~kTypeUnresolvedPart));
         }
     }
-    if (as_written) return result;
+    if (as_written || bound) return result;
     info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);

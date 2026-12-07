@@ -605,6 +605,9 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
 // class is given without declaring them. Overload::None if no constructor is meant: an
 // aggregate initialized with braces. `braces` for "T{a}" and "T x{a}".
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces);
+// resolve_constructor, but with `sure`, Overload::None only where the class's constructors were
+// all seen and none can take the arguments: an answer, not a gap.
+OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);
 // The constructor that initializes an object of class `type` in the body `t` reads, from what
 // is written at Node `init`: nothing (0), "(a, b)", "{a, b}", or an expression. `direct` for
 // "T x(a)" and "T(a)", not for "T x = a". Overload::None where no constructor is called: an
@@ -644,9 +647,10 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
 // they have none, -1 if there are several or it cannot be told.
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out);
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
-// The conversion function of class `from` (its own, not a base's, and not an explicit one) that
-// gives an object of class `to`, with the instance it is in; 0 if there is none.
-u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst);
+// The conversion function of class `from` (its own, or else a base's; an explicit one only with
+// `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
+// the instance it is in; 0 if there is none.
+u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
 // in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
 // instance, 0 if it does not convert to that, -1 if that is not decided.

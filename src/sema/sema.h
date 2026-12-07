@@ -481,6 +481,10 @@ QualType sema_decl_type(Sema* s, u32 decl);
 const RecordLayout* sema_layout(Sema* s, u32 class_decl, Why* why);
 // The same for a record type, which may be a template's specialization.
 const RecordLayout* sema_type_layout(Sema* s, QualType record, Why* why);
+// The layout of class type `record` if it has been laid out already; null if not, without
+// laying it out (debug information describes in full only the classes the program needed
+// complete, as clang does).
+const RecordLayout* sema_layout_if_done(Sema* s, QualType record);
 
 const Type& type_of(const Sema* s, QualType t);
 inline QualType canonical(const Sema* s, QualType t) { return type_of(s, t).canonical | qt_quals(t); }

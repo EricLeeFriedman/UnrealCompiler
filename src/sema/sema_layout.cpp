@@ -1169,6 +1169,17 @@ const RecordLayout* sema_type_layout(Sema* s, QualType record, Why* why) {
     return layout_of(s, c.a, c.d, why);
 }
 
+const RecordLayout* sema_layout_if_done(Sema* s, QualType record) {
+    const Type c = canonical_type(s, record);
+    if (c.kind != TypeKind::Record) return nullptr;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return nullptr;
+    const DeclInfo* info = info_of(s, def, env);
+    return (info->state & kInfoLayoutDone) && info->layout != 0 ? &s->layouts.data[info->layout - 1] : nullptr;
+}
+
 // ---- tables of virtual functions ---------------------------------------------------------------
 
 // The virtual functions class definition `def` declares, in the order the Microsoft table has

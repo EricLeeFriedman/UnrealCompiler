@@ -2808,6 +2808,13 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (!eval_type_trait(s, node, e->env, out, &why)) return fail(e, why == Why::None ? Why::Trait : why);
             return true;
         }
+        case NodeKind::Noexcept: {
+            // "noexcept(e)": whether e certainly throws nothing, where that is told.
+            int throws = noexcept_operand(s, n.first, e->env);
+            if (throws < 0) return fail(e, Why::Constant);
+            *out = bool_value(s, throws == 0);
+            return true;
+        }
         case NodeKind::NamedCast:
         case NodeKind::CStyleCast:
         case NodeKind::Construct: {

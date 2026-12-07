@@ -797,6 +797,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 } else if (at(p, Tok::Amp) || at(p, Tok::AmpAmp)) {
                     bump(p);
                 } else if (k == Kw::noexcept_) {
+                    u32 noexcept_tok = p->pos;
                     bump(p);
                     if (at(p, Tok::LParen)) {
                         bump(p);
@@ -804,6 +805,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                         u32 saved_scope = p->scope;
                         p->scope = proto;
                         bool ok = parse_constant_expression(p);
+                        if (ok && p->tentative == 0 && p->node != 0) p->noexcepts.put(noexcept_tok, p->node);
                         p->scope = saved_scope;
                         nest_end(p, saved);
                         if (!ok || !expect(p, Tok::RParen, "expected ')' after noexcept's condition")) return false;

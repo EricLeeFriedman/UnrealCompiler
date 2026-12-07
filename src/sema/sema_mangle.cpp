@@ -689,7 +689,8 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             QualType member = canonical(s, c.a);
             const Type mc = type_of(s, member);
             const Type cls = canonical_type(s, c.b);
-            if (cls.kind != TypeKind::Record) return false;
+            // (Of a lambda's class too: "&F::operator()" of a lambda's F.)
+            if (cls.kind != TypeKind::Record && cls.kind != TypeKind::Closure) return false;
             u32 own = is_parameter ? 0 : qt_quals(q);
             put(m, static_cast<char>('P' + ((own & kQualConst) ? 1 : 0) + ((own & kQualVolatile) ? 2 : 0)));
             bool function = mc.kind == TypeKind::Function;

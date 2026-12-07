@@ -661,11 +661,32 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
 }
 
 
+// For an assignment to class `cls` (canonical, no qualifiers) from a value of type `given`:
+// whether that is an object of the class or of a class derived from it (*from that class, 0 for
+// the class itself), and whether it is about to end (*rvalue: not an lvalue reference).
+bool assigned_from(Sema* s, QualType cls, QualType given, QualType* from, bool* rvalue) {
+    const Type g = canonical_type(s, given);
+    *rvalue = g.kind != TypeKind::LValueRef;
+    QualType plain = canonical(s, g.kind == TypeKind::LValueRef || g.kind == TypeKind::RValueRef ? g.a : given) & ~kQualMask;
+    const Type pc = type_of(s, plain);
+    const Type cc = type_of(s, canonical(s, cls) & ~kQualMask);
+    if (pc.kind != TypeKind::Record || cc.kind != TypeKind::Record) return false;
+    *from = 0;
+    if (pc.a == cc.a && pc.d == cc.d) return true;
+    bool derived = false;
+    Why why = Why::None;
+    if (!is_base_of(s, Entity{cc.a, cc.d}, Entity{pc.a, pc.d}, &derived, &why, 0) || !derived) return false;
+    *from = plain;
+    return true;
+}
+
 // Whether an lvalue of class `cls` (canonical, no qualifiers) can be assigned an object of
-// itself: a const lvalue of it, or with `rvalue` one about to end. Answered only where that is
+// itself, or of `source` (0: itself), a class derived from it: a const lvalue of it, or with
+// `rvalue` one about to end. (`object`: what is assigned to is not an lvalue, which only an
+// operator= with no "&" takes: answered only for a class that declares none.) Answered only where that is
 // certain: by the operator= the class declares, or by the one it is given, which is deleted
 // where it declares a move constructor or a member or base cannot be assigned in the same way.
-Answer class_assignable(Sema* s, QualType cls, bool rvalue, u32 depth) {
+Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth) {
     const Parser* p = s->p;
     const Type c = type_of(s, cls);
     u32 def = 0;
@@ -718,12 +739,13 @@ Answer class_assignable(Sema* s, QualType cls, bool rvalue, u32 depth) {
         }
     }
     bool destructor = p->names.find((u64{scope} << 32) | kNameDestructor) != nullptr;
+    if (object && (declares || others)) return Answer::Unknown;
     if (declares) {
         // Overload resolution among what it declares: it is given no other copy or move.
         Expr operands[2] = {};
         operands[0].type = cls;
         operands[0].category = kLvalue;
-        operands[1].type = rvalue ? cls : cls | kQualConst;
+        operands[1].type = (source != 0 ? source : cls) | (rvalue ? 0 : kQualConst);
         operands[1].category = rvalue ? kXvalue : kLvalue;
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
         if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;
@@ -759,7 +781,7 @@ Answer class_assignable(Sema* s, QualType cls, bool rvalue, u32 depth) {
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].is_virtual) return Answer::Unknown;
-        Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, rvalue, depth + 1);
+        Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, 0, rvalue, false, depth + 1);
         if (base == Answer::No) return no;
         if (base == Answer::Unknown) result = Answer::Unknown;
     }
@@ -778,7 +800,7 @@ Answer class_assignable(Sema* s, QualType cls, bool rvalue, u32 depth) {
             if (quals & kQualConst) return Answer::Unknown;  // (only a const operator= of its own)
             QualType inner = whole;
             while (type_of(s, inner).kind == TypeKind::Array) inner = canonical(s, type_of(s, inner).a);
-            Answer a = class_assignable(s, inner & ~kQualMask, rvalue, depth + 1);
+            Answer a = class_assignable(s, inner & ~kQualMask, 0, rvalue, false, depth + 1);
             if (a == Answer::No) return no;
             if (a == Answer::Unknown) result = Answer::Unknown;
             continue;
@@ -1055,6 +1077,13 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
             // Only an lvalue of a scalar type from a scalar is answered.
             if (c0.kind != TypeKind::LValueRef) {
                 if (c0.kind != TypeKind::Record && c0.kind != TypeKind::RValueRef) result = Answer::No;
+                if (c0.kind == TypeKind::Record && trait == Trait::IsAssignable && !(qt_quals(t0) & kQualConst)) {
+                    // A class object that is not an lvalue, from one of its class or a class
+                    // derived from it: by the operator= it is given.
+                    QualType from = 0;
+                    bool rvalue = false;
+                    if (assigned_from(s, t0 & ~kQualMask, types[1], &from, &rvalue)) result = class_assignable(s, canonical(s, t0) & ~kQualMask, from, rvalue, true, 0);
+                }
                 break;
             }
             QualType target = canonical(s, c0.a);
@@ -1063,7 +1092,17 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 // An object from one of its class, where the assignments are the plain ones.
                 const Type from = canonical_type(s, types[1]);
                 const Type from_plain = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical_type(s, from.a) : from;
-                if (from_plain.kind != TypeKind::Record || from_plain.a != tt.a || from_plain.d != tt.d || (qt_quals(target) & kQualConst)) break;
+                if (qt_quals(target) & kQualConst) break;
+                if (from_plain.kind == TypeKind::Record && (from_plain.a != tt.a || from_plain.d != tt.d)) {
+                    // From a class derived from it: by the operator= chosen, or the one it is given.
+                    QualType derived = 0;
+                    bool rvalue = false;
+                    if (trait == Trait::IsAssignable && assigned_from(s, target & ~kQualMask, types[1], &derived, &rvalue)) {
+                        result = class_assignable(s, target & ~kQualMask, derived, rvalue, false, 0);
+                    }
+                    break;
+                }
+                if (from_plain.kind != TypeKind::Record) break;
                 u32 facts = 0;
                 if (!class_facts(s, tt.a, tt.d, &facts, why, 0)) break;
                 u32 other = kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy;
@@ -1072,7 +1111,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 if ((facts & kClassReferenceOrConst) && !(facts & other)) result = Answer::No;
                 // An assignment of its own, or one it is given that is not the plain one: by
                 // the one chosen, or the members and bases it assigns.
-                if (result == Answer::Unknown && trait == Trait::IsAssignable) result = class_assignable(s, target & ~kQualMask, from.kind != TypeKind::LValueRef, 0);
+                if (result == Answer::Unknown && trait == Trait::IsAssignable) result = class_assignable(s, target & ~kQualMask, 0, from.kind != TypeKind::LValueRef, false, 0);
                 break;
             }
             if (qt_quals(target) & kQualConst) {

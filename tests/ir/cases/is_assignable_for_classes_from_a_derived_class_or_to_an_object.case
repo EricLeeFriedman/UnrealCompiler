@@ -1,0 +1,24 @@
+struct Id { int index = -1; };
+template <class T> struct TId : Id { TId() {} explicit TId(int i) : Id{i} {} };
+struct Cap { static TId<Cap> ID; static TId<Cap> Get() { return TId<Cap>(4); } };
+TId<Cap> Cap::ID(3);
+struct Str { char* p; Str& operator=(const Str& o) { p = o.p; return *this; } };
+struct Named { Str s; };
+struct MoreNamed : Named { int extra; };
+struct RefQ { int v; RefQ& operator=(const RefQ&) & { return *this; } };
+struct Moving { Str s; Moving(Moving&&) = default; };
+struct MovingKid : Moving { };
+int run() {
+    int r = 0;
+    r += (__is_assignable(Id, decltype(Cap::ID)) ? 1 : 0) << 0;
+    r += (__is_assignable(Id, decltype(Cap::Get())) ? 1 : 0) << 1;
+    r += (__is_assignable(Id&, const TId<Cap>&) ? 1 : 0) << 2;
+    r += (__is_assignable(Named&, const MoreNamed&) ? 1 : 0) << 3;
+    r += (__is_assignable(Named, MoreNamed) ? 1 : 0) << 4;
+    r += (__is_assignable(Moving&, const MovingKid&) ? 1 : 0) << 5;
+    Id id;
+    id = Cap::ID;
+    int first = id.index;
+    id = Cap::Get();
+    return r + first * 100 + id.index * 1000;
+}

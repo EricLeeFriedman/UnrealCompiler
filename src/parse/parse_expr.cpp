@@ -74,7 +74,8 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
         case Tok::StringLiteral:
             // operator"" _x, or operator""_x where the suffix is part of the string token.
             bump(p);
-            if (at_ident(p)) bump(p);
+            // (The suffix may be a keyword's spelling: operator""if.)
+            if (tk(p) == Tok::Identifier) bump(p);
             out->name = kNameLiteralOperator;
             return true;
         case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Caret:
@@ -247,12 +248,14 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             if (at(p, Tok::Less) && !(out->flags & kNameIsConversion)) {
                 // operator()<T>, or an operator template named with its arguments.
                 u32 found = qualified && !dependent && ctx != 0 ? lookup_member(p, ctx, out->name) : (qualified ? 0 : lookup_unqualified(p, out->name));
-                if (template_keyword || classify(p, found) == NameKind::FuncTemplate) {
-                    if (out->name != kNameOperatorTok + static_cast<u32>(Tok::Less) &&
-                        out->name != kNameOperatorTok + static_cast<u32>(Tok::LessLess)) {
-                        if (!parse_template_args(p)) return false;
-                        out->flags |= kNameHasTemplateArgs;
-                    }
+                // (Not found: a member called after "." or "->", "x.operator()<A>()", whose
+                // class is not looked into here, where what follows reads as arguments.)
+                // (operator< and operator<< followed by '<' are arguments only where the name is
+                // an operator template's: "friend FArchive& operator<< <T>(FArchive&, X&)".)
+                bool less = out->name == kNameOperatorTok + static_cast<u32>(Tok::Less) || out->name == kNameOperatorTok + static_cast<u32>(Tok::LessLess);
+                if (template_keyword || classify(p, found) == NameKind::FuncTemplate || (found == 0 && !less && guess_template_args(p))) {
+                    if (!parse_template_args(p)) return false;
+                    out->flags |= kNameHasTemplateArgs;
                 }
             }
             break;

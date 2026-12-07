@@ -600,6 +600,26 @@ Named read_name(Reader* r, bool* single_param) {
     Named cur = {};
     bool have = false;
     u32 components = 0;
+    if (t < r->end && kw_at(s, t) == Kw::decltype_ && t + 1 < r->end && tok_is(s, t + 1, Tok::LParen)) {
+        // "decltype(x)::Iterator": the members of the class x's type is, its references and
+        // qualifiers dropped.
+        u32 after = skip_group(s, t + 1, r->end);
+        if (after == 0 || after + 1 >= r->end || !tok_is(s, after, Tok::ColonColon)) {
+            r->pos = t;
+            return named_none(s, Why::Syntax, first);
+        }
+        bool invalid = false;
+        QualType operand = decltype_type(s, t, r->env, &invalid);
+        Type c = operand != 0 && !is_unresolved(s, operand) ? canonical_type(s, operand) : Type{};
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+        if (c.kind != TypeKind::Record) {
+            r->pos = after;
+            return named_none(s, invalid ? Why::Substitution : Why::Decltype, first);
+        }
+        cur = named_type(s, type_record(s, c.a, c.d), first);
+        have = true;
+        t = after + 1;
+    }
     while (t < r->end) {
         if (kw_at(s, t) == Kw::template_) ++t;
         if (t >= r->end || !is_name_at(s, t)) {
@@ -897,19 +917,15 @@ QualType read_specifiers(Reader* r) {
                     bool null = after == t + 4 && kw_at(s, t + 2) == Kw::nullptr_;
                     r->pos = after;
                     if (r->pos < r->end && tok_is(s, r->pos, Tok::ColonColon)) {
-                        ++r->pos;
+                        // "decltype(x)::Iterator": a member of x's class.
                         Reader sub = *r;
-                        // The member's name is stepped over: what decltype names is not known.
-                        while (sub.pos < sub.end && (is_name_at(s, sub.pos) || tok_is(s, sub.pos, Tok::ColonColon) || kw_at(s, sub.pos) == Kw::template_)) {
-                            ++sub.pos;
-                            if (sub.pos < sub.end && tok_is(s, sub.pos, Tok::Less)) {
-                                u32 skip = skip_template_args(s, sub.pos);
-                                if (skip == 0 || skip > sub.end) break;
-                                sub.pos = skip;
-                            }
-                        }
+                        sub.pos = t;
+                        bool single = false;
+                        Named member = read_name(&sub, &single);
                         r->pos = sub.pos;
-                        null = false;
+                        named = member.kind == NamedKind::Type || member.kind == NamedKind::None ? member.type : 0;
+                        if (named == 0) named = type_unresolved(s, Why::Decltype, t);
+                        continue;
                     }
                     if (null) {
                         named = type_written(s, type_builtin(s, Builtin::NullPtr), t, after, r->env.inst);

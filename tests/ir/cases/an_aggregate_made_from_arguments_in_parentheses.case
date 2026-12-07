@@ -1,0 +1,35 @@
+inline void* operator new(unsigned long long, void* where) noexcept { return where; }
+struct Rect { long left, top, right, bottom; };
+struct Named { const char* name; int count; double weight = 2.5; };
+struct Base { int b; };
+struct WithBase : Base { int c; };
+struct Inner { int x, y; };
+struct Outer { Inner in; int z; };
+
+int area(Rect r) { return int((r.right - r.left) * (r.bottom - r.top)); }
+template <class T> T&& Fwd(T& t) { return static_cast<T&&>(t); }
+template <class T, class... A> T* Emplace(void* at, A&&... args) { return new (at) T(Fwd<A>(args)...); }
+template <class T, class... A> T Make(A... args) { return T(args...); }
+struct Pair { int first; long second; };
+int run_packs() {
+    char buffer[sizeof(Named)];
+    Named* named = Emplace<Named>(buffer, "z", 6);
+    Pair pair = Make<Pair>(3, 4L);
+    Rect r = Make<Rect>(0L, 0L, 3L, 3L);
+    return named->count + int(named->weight * 2) * 10 + pair.first * 100 + int(pair.second) * 1000 + area(r) * 10000;
+}
+int run() {
+    int a = 1, b = 2;
+    Rect rects[2] = {};
+    Rect r(a, b, a + 3, b + 4);
+    rects[1] = Rect(0, 0, 2L, 3);
+    Named n("x", 3);
+    Named* p = new Named("y", 4, 1.0);
+    WithBase w(Base{5}, 6);
+    Outer o(Inner{7, 8});
+    char buffer[sizeof(Rect)];
+    Rect* placed = new (buffer) Rect(1, 1, 2, 2);
+    int result = area(r) + area(rects[1]) * 100 + n.count * 1000 + int(n.weight * 2) * 10000 + p->count * 100000 + w.b + w.c + o.in.x + o.in.y + o.z + area(*placed);
+    delete p;
+    return result + run_packs() % 1000;
+}

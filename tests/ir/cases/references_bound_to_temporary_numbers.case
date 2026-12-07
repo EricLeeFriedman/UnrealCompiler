@@ -1,0 +1,24 @@
+template <class F, class... A> auto Invoke(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+struct Gap { unsigned long long at; int len; };
+unsigned long long AtOf(const Gap& g) { return g.at; }
+template <class T, class P> int lower(const T* first, int num, const unsigned long long& value, P proj) {
+  int start = 0, size = num;
+  while (size > 0) {
+    int left = size % 2; size /= 2;
+    int check = start + size;
+    auto&& v = Invoke(proj, first[check]);
+    start = v < value ? check + left : start;
+  }
+  return start;
+}
+inline int go() {
+  Gap g[5] = {{1, 0}, {3, 0}, {5, 0}, {7, 0}, {9, 0}};
+  const double& d = 2;
+  int&& i = 40;
+  i += 2;
+  const long long& w = g[1].len + 6;
+  float f = 1.5f;
+  auto&& h = f * 2;
+  return lower(g, 5, 6, AtOf) + lower(g, 5, 4, [](const Gap& x) { return x.at; }) * 10 + static_cast<int>(d) * 100 + i * 1000 + static_cast<int>(w) * 100000 + static_cast<int>(h) * 1000000;
+}
+int run() { return go(); }

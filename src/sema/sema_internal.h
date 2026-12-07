@@ -496,6 +496,9 @@ u32 body_arrow_function(Sema* s, QualType cls, u32* inst);
 // capture list declares, "[x = init]".
 // Why the Call at `node` is not resolved to a function (a kWhy), or kWhyNone if nothing says.
 u32 body_call_why(Typer* t, u32 node);
+// Whether semantic analysis found no operator function for the comma at `node`, whose
+// operands are of class or enum type: the built-in comma is meant.
+bool body_builtin_comma(Typer* t, u32 node);
 u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 // The specialization of a variable template the Name at `node` names, "v<args>": the
 // variable's declaration and its instance. False if it is not one, or is not known.
@@ -563,7 +566,10 @@ struct OverloadResult {
 };
 UC_ASSERT_PLAIN_DATA(OverloadResult);
 
-enum : u8 { kImplicitNone, kImplicitDefault, kImplicitCopy, kImplicitMove };
+// The constructors a class has without declaring them. kImplicitAggregate is no constructor at
+// all: "T(a, b)" of an aggregate makes its members from the arguments in order, as "T{a, b}"
+// would (C++20), where no constructor takes them.
+enum : u8 { kImplicitNone, kImplicitDefault, kImplicitCopy, kImplicitMove, kImplicitAggregate };
 
 // Why overload resolution chose no function.
 enum : u8 {

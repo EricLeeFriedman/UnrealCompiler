@@ -1357,6 +1357,28 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
 
 // `with_this`: the function is a member function that is not static, whose object results
 // always go through the caller's pointer.
+Passing result_passing(Sema* s, QualType type, bool with_this);
+
+// The same, for a module's function: a lambda's closure returned by value ("return (F&&)f;" of
+// Projection) comes back in a register only where it captures nothing, as clang's does (its
+// captures are members that are not public); else through the caller's pointer.
+Passing result_passing(const Module* m, Sema* s, QualType type, bool with_this) {
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Closure) return result_passing(s, type, with_this);
+    Passing pass = param_passing(m, s, type);
+    if (pass.how != kPassCoerced) return pass;
+    const Type c = canonical_type(s, type);
+    bool captures = with_this;
+    for (u32 i = 0; i < m->lambdas.count && !captures; ++i) {
+        const LambdaInfo& info = m->lambdas.data[i];
+        if (info.node == c.a && !info.remote) captures = info.capture_count != 0 || info.this_offset != kNoThis || info.pack_count != 0;
+    }
+    if (captures) {
+        pass.how = kPassAddress;
+        pass.scalar = Scalar{};
+    }
+    return pass;
+}
+
 Passing result_passing(Sema* s, QualType type, bool with_this) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
@@ -4634,7 +4656,7 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
         writer.m = m;
         writer.out = e->scratch;
         u64 text_at = arena_pos(e->scratch);
-        Passing result = result_passing(s, ft.a, false);
+        Passing result = result_passing(m, s, ft.a, false);
         Str result_type = {};
         if (result.how == kPassBad) return fail(e, "a function that returns this type");
         put(e->scratch, str_lit("define internal "));
@@ -4827,7 +4849,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (ft.kind != TypeKind::Function) return fail(e, "a call of something that is not a function");
     Str name = closure != nullptr ? closure->name : is_virtual ? Str{} : mangled(e, callee, callee_inst);
     if (name.len == 0 && !is_virtual) return fail(e, "a call of a function with no mangled name yet");
-    Passing result = result_passing(s, ft.a, closure != nullptr ? closure->with_this : has_object);
+    Passing result = result_passing(e->m, s, ft.a, closure != nullptr ? closure->with_this : has_object);
     if (constructed.len != 0) {
         // A constructor returns the object's address.
         result = Passing{};
@@ -7108,63 +7130,90 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             item = dn.last;
             }
         }
-        if (index >= layout->field_count) {
-            fail(e, "a list of initializers of this form");
-            return 0;
-        }
-        u32 field = s->field_decls.data[layout->first_field + index];
-        QualType field_type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
-        u64 bits = s->field_offsets.data[layout->first_field + index];
-        bool is_bit_field = false;
-        if (field_type != 0) field_bit_width(s, field, layout->inst, &is_bit_field);
-        if (field_type == 0 || is_unresolved(s, field_type) || (bits % 8 != 0 && !is_bit_field)) {
-            fail(e, "a list of initializers for a member of this kind");
-            return 0;
-        }
-        if (p->nodes.data[item].kind == NodeKind::Pack && canonical_type(s, field_type).kind != TypeKind::Array) {
-            fail(e, "a list of initializers for a class with a pack among them");
-            return 0;
-        }
-        Str address = offset_address(e, to, bits / 8);
-        if (is_reference(s, field_type)) {
-            bind_member(e, field_type, item, address);
-            continue;
-        }
-        if (canonical_type(s, field_type).kind == TypeKind::Record) {
-            if (item == written && takes_elided(e, item, field_type & ~kQualMask)) {
-                next = list_items_into(e, item, address, field_type & ~kQualMask, true);
+        // One member from `from` (`own`: the item as written, not an element of a pack).
+        auto field_from = [&](u32 from, bool own) -> bool {
+            if (index >= layout->field_count) {
+                fail(e, "a list of initializers of this form");
+                return false;
+            }
+            u32 field = s->field_decls.data[layout->first_field + index];
+            QualType field_type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
+            u64 bits = s->field_offsets.data[layout->first_field + index];
+            bool is_bit_field = false;
+            if (field_type != 0) field_bit_width(s, field, layout->inst, &is_bit_field);
+            if (field_type == 0 || is_unresolved(s, field_type) || (bits % 8 != 0 && !is_bit_field)) {
+                fail(e, "a list of initializers for a member of this kind");
+                return false;
+            }
+            if (p->nodes.data[from].kind == NodeKind::Pack && canonical_type(s, field_type).kind != TypeKind::Array) {
+                fail(e, "a list of initializers for a class with a pack among them");
+                return false;
+            }
+            Str address = offset_address(e, to, bits / 8);
+            if (is_reference(s, field_type)) {
+                bind_member(e, field_type, from, address);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Record) {
+                if (own && takes_elided(e, from, field_type & ~kQualMask)) {
+                    next = list_items_into(e, from, address, field_type & ~kQualMask, true);
+                    return true;
+                }
+                object_into(e, from, address, field_type & ~kQualMask);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Array && p->nodes.data[from].kind == NodeKind::InitList) {
+                array_into(e, from, address, field_type);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Array && own) {
+                // An array member with its braces left out: its elements are the items from here
+                // on ("std::array<int, 2> a{1, 2}"). (Not a string, which an array of characters
+                // is made from as a whole.)
+                Expr given = p->nodes.data[from].kind == NodeKind::Pack ? Expr{} : body_expr(&e->typer, from);
+                if (given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Array) {
+                    fail(e, "a list of initializers for an array member from an array");
+                    return false;
+                }
+                next = array_items_into(e, from, address, field_type, true);
+                return true;
+            }
+            if (canonical_type(s, field_type).kind == TypeKind::Closure) {
+                closure_into(e, from, address, field_type);
+                return true;
+            }
+            Scalar sc = scalar_of(s, field_type);
+            if (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[from].kind == NodeKind::InitList) {
+                fail(e, "a list of initializers for a member that is not a number, a pointer or an object");
+                return false;
+            }
+            Val value = convert(e, rvalue(e, from), field_type & ~kQualMask, false);
+            store_member(e, value, address, layout, field, bits);
+            return true;
+        };
+        if (p->nodes.data[item].kind == NodeKind::Pack && item == written && index < layout->field_count) {
+            // "pattern..." for members that are not an array: a member from the pattern for each
+            // element of the packs it names ("T(Forward<A>(Args)...)" of an aggregate).
+            u32 at_field = s->field_decls.data[layout->first_field + index];
+            QualType at_type = p->decls.data[at_field].kind == DeclKind::Field ? decl_type(s, at_field, layout->inst) : 0;
+            if (at_type != 0 && !is_unresolved(s, at_type) && canonical_type(s, at_type).kind != TypeKind::Array) {
+                PackUse use = {};
+                if (!body_pack_use(&e->typer, item, &use)) {
+                    fail(e, "an initializer that is a pack whose elements are not known");
+                    return 0;
+                }
+                for (u32 k = 0; k < use.count && e->why == nullptr; ++k, ++index) {
+                    u32 before = body_pack_begin(&e->typer, use, k);
+                    bool made = field_from(p->nodes.data[item].first, false);
+                    flush_temps(e);
+                    body_pack_end(&e->typer, use, before);
+                    if (!made) return 0;
+                }
+                --index;  // (the loop's step brings it back)
                 continue;
             }
-            object_into(e, item, address, field_type & ~kQualMask);
-            continue;
         }
-        if (canonical_type(s, field_type).kind == TypeKind::Array && p->nodes.data[item].kind == NodeKind::InitList) {
-            array_into(e, item, address, field_type);
-            continue;
-        }
-        if (canonical_type(s, field_type).kind == TypeKind::Array && item == written) {
-            // An array member with its braces left out: its elements are the items from here
-            // on ("std::array<int, 2> a{1, 2}"). (Not a string, which an array of characters
-            // is made from as a whole.)
-            Expr given = p->nodes.data[item].kind == NodeKind::Pack ? Expr{} : body_expr(&e->typer, item);
-            if (given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Array) {
-                fail(e, "a list of initializers for an array member from an array");
-                return 0;
-            }
-            next = array_items_into(e, item, address, field_type, true);
-            continue;
-        }
-        if (canonical_type(s, field_type).kind == TypeKind::Closure) {
-            closure_into(e, item, address, field_type);
-            continue;
-        }
-        Scalar sc = scalar_of(s, field_type);
-        if (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[item].kind == NodeKind::InitList) {
-            fail(e, "a list of initializers for a member that is not a number, a pointer or an object");
-            return 0;
-        }
-        Val value = convert(e, rvalue(e, item), field_type & ~kQualMask, false);
-        store_member(e, value, address, layout, field, bits);
+        if (!field_from(item, item == written)) return 0;
     }
     // The members the list does not reach have their own initializers, if any.
     // (Not a union's: the one member written is the one it holds.)
@@ -7546,10 +7595,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;
     bool empty_list = false;
+    u32 first = 0;      // the first argument written, where they are a list
+    bool is_list = false;
     if (init != 0) {
         const Node& n = p->nodes.data[init];
-        u32 first = 0;
-        bool is_list = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit;
+        is_list = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit;
         if (is_list) {
             first = empty_pack ? 0 : n.first;
             empty_list = first == 0;
@@ -7618,6 +7668,15 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 return;
             }
         }
+    }
+    if (r.implicit == kImplicitAggregate) {
+        // "T(a, b)" of an aggregate: its members from the arguments, as from "{a, b}".
+        if (!is_list || first == 0) {
+            fail(e, "an aggregate made from parentheses written this way");
+            return;
+        }
+        list_items_into(e, first, to, type & ~kQualMask, false);
+        return;
     }
     if (r.implicit == kImplicitDefault) {
         // No constructor of the class's own: its members' initializers, after zeros if the
@@ -8223,14 +8282,18 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Fold: return fold_expr(e, node);
         case NodeKind::Comma: {
             if (is_overloaded(e, node)) return operator_call(e, node);
-            // (Semantic analysis does not look for an overloaded comma: with an operand that
-            // could have one, nothing is generated, unless the program declares none at all.)
             u32 operands[2] = {n.first, n.last};
+            bool objects = false;
             for (u32 operand : operands) {
                 Expr typed = body_expr(&e->typer, operand);
                 TypeKind kind = typed.type != 0 ? canonical_type(s, typed.type).kind : TypeKind::None;
                 if (kind == TypeKind::None) return fail(e, "a comma with an operand that has no type");
-                if ((kind == TypeKind::Record || kind == TypeKind::Enum) && declares_comma_operator(s)) return fail(e, "a comma with an operand of class or enum type");
+                objects = objects || kind == TypeKind::Record || kind == TypeKind::Enum;
+            }
+            // (With an operand of class or enum type where the program declares an operator
+            // comma, the built-in one only where semantic analysis found no function for it.)
+            if (objects && declares_comma_operator(s) && !body_builtin_comma(&e->typer, node)) {
+                return fail(e, "a comma with an operand of class or enum type");
             }
             expr(e, n.first);
             return expr(e, n.last);
@@ -9821,6 +9884,29 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         }
         Val object = with_address(e, expr(e, init));
         if (e->why != nullptr) return;
+        QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+        if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
+            // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
+            // type referred to made of it, which lives as long as the function, so as long as
+            // the reference.
+            Scalar held = scalar_of(s, referred);
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (held.kind == kNone || held.kind == kVoid || held.kind == kVector || !sema_size_align(s, referred, &size, &align, &why)) {
+                fail(e, "a reference bound to a temporary");
+                return;
+            }
+            Val made = convert(e, object, referred, false);
+            if (e->why != nullptr) return;
+            Str held_at = temp_slot(e, static_cast<u32>(size), align);
+            store(e, made, held_at);
+            object = Val{};
+            object.text = held_at;
+            object.type = referred;
+            object.scalar = held;
+            object.is_lvalue = true;
+        }
         if (!object.is_lvalue) {
             fail(e, "a reference bound to a temporary");
             return;
@@ -10722,6 +10808,36 @@ void statement_inner(Emit* e, u32 node) {
                 leave(e);
                 ensure_block(e);
                 putf(e->out, "  ret ptr %.*s\n", S(bound));
+                e->terminated = true;
+                return;
+            }
+            if (canonical_type(s, e->result).kind == TypeKind::Closure) {
+                // A lambda's closure ("return (F&&)f;"): its bytes, where the caller said or as an
+                // integer. (One that holds objects would be moved, which is not generated yet.)
+                Passing pass = result_passing(e->m, s, e->result, e->this_class != 0);
+                if (closure_with_objects(e->m, s, e->result) != nullptr || (pass.how != kPassAddress && pass.how != kPassCoerced)) {
+                    fail(e, "a function that returns this type");
+                    return;
+                }
+                Val from = expr(e, n.first);
+                if (e->why != nullptr) return;
+                if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, e->result & ~kQualMask)) {
+                    fail(e, "a closure returned from another lambda's");
+                    return;
+                }
+                Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
+                ensure_block(e);
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(into), pass.align, S(from.text), pass.size);
+                leave(e);
+                ensure_block(e);
+                if (pass.how == kPassAddress) {
+                    put(e->out, str_lit("  ret void\n"));
+                } else {
+                    Str bits = temp_name(e);
+                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(bits), reg_type(pass.scalar), S(into), pass.align);
+                    putf(e->out, "  ret %s %.*s\n", reg_type(pass.scalar), S(bits));
+                }
                 e->terminated = true;
                 return;
             }
@@ -12147,7 +12263,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->typer.lambdas[e->typer.lambda_count++] = info.node;
         e->this_class = info.this_offset != kNoThis ? info.this_class : 0;
         e->result = ft.a;
-        Passing result = result_passing(s, ft.a, e->this_class != 0);
+        Passing result = result_passing(m, s, ft.a, e->this_class != 0);
         if (m->debug) {
             char* lambda_name = static_cast<char*>(arena_push(m->scratch, 24, 1));
             int lambda_len = std::snprintf(lambda_name, 24, "lambda.%u", info.number);
@@ -12366,7 +12482,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
         if (m->debug && !has_nodebug(s, member_declaration(s, fn, inst)) && !has_nodebug(s, fn)) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name, fn, inst);
         putf(e->out, "define %s", linkage);
-        Passing result = result_passing(s, returned, has_this);
+        Passing result = result_passing(e->m, s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;
         if (is_constructor) {
             // A constructor returns the object's address.
@@ -13327,7 +13443,7 @@ void declare_function(Module* m, const Used& used) {
     // One that could not be generated may be here without a call of it having been: its types
     // are then ones a call cannot have, and it needs no declaration.
     if (ft.kind != TypeKind::Function) return;
-    Passing result = result_passing(s, ft.a, has_object);
+    Passing result = result_passing(m, s, ft.a, has_object);
     if (d.name == kNameConstructor) {
         result = Passing{};
         result.how = kPassScalar;
@@ -13565,7 +13681,7 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, u64 adjust) {
     QualType type = decl_type(s, fn, inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic)) return Str{};
-    Passing result = result_passing(s, ft.a, true);
+    Passing result = result_passing(m, s, ft.a, true);
     if (result.how == kPassBad) return Str{};
     u64 name_at = arena_pos(m->scratch);
     put(m->scratch, Str{target.data, access_at});

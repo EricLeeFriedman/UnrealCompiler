@@ -6429,3 +6429,16 @@ constexpr FAgg A1{};
 struct FCount { int n; FCount() : n(9) {} };
 const FCount Counted;
 int run() { return NONE.Id + DEF.Id + D1.a + D1.b + int(D1.c) + D1.pad[1] + A1.a + A1.b + Counted.n + (&NullOpt != nullptr); }
+
+==== member_function_templates_overloaded_by_qualifiers_after_their_parameters
+struct T {
+  template <class F> int f(F) & { return 1; }
+  template <class F> int f(F) const & { return 2; }
+  template <class F> int f(F) volatile & { return 3; }
+  template <class F> int f(F) const volatile & { return 4; }
+  template <class F> int f(F) && { return 5; }
+  template <class F> int f(F) const && { return 6; }
+  template <class F> int f(F) volatile && { return 7; }
+  template <class F> int f(F) const volatile && { return 8; }
+};
+int run() { T t; const T& c = t; return t.f(0) * 1000 + c.f(0) * 100 + T().f(0) * 10; }

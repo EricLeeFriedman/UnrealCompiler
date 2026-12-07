@@ -1432,6 +1432,10 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     const Type at = a_type != 0 ? type_of(s, type_of(s, a_type).canonical) : Type{};
     const Type bt = b_type != 0 ? type_of(s, type_of(s, b_type).canonical) : Type{};
     if (at.kind != TypeKind::Function || bt.kind != TypeKind::Function || at.c != bt.c) return false;
+    // (Member function templates that differ in "const", "volatile", "&" or "&&" after their
+    // parameters are overloads, not one template declared twice.)
+    const u16 qualifiers = kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
+    if ((at.flags & qualifiers) != (bt.flags & qualifiers)) return false;
     Deduction da = {};
     Deduction db = {};
     deduction_begin(s, &da, a);

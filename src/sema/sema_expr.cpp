@@ -3590,7 +3590,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             object_quals = qt_quals(canonical(s, oc.a));
             oc = canonical_type(s, oc.a);
         }
-        if (oc.kind != TypeKind::Record) return unknown();
+        if (oc.kind != TypeKind::Record && oc.kind != TypeKind::Closure) return unknown();
         QualType member = canonical(s, mc.a);
         if (type_of(s, member).kind == TypeKind::Function) {
             if (t->called_member != n.first) {

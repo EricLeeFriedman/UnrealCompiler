@@ -656,8 +656,8 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
 
 // An id-expression: an enumerator, a constant variable, a template value parameter, or a
 // variable template's specialization.
-// The value of concept `decl` for the arguments. A concept with a parameter pack, or with
-// other than one argument for each parameter, is not followed.
+// The value of concept `decl` for the arguments. A parameter pack is followed only as the last
+// parameter, which takes the arguments after the others ("CHasFactoryFunction<T, A, B>").
 bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -665,10 +665,28 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
     if (init == 0) return fail(e, Why::Constraint);
     u32 params[64];  // plain-data-ok: template_params fills `count`
     u32 count = template_params(s, decl, params, 64);
-    if (count != arg_count) return fail(e, Why::Constraint);
-    for (u32 i = 0; i < count; ++i) {
+    bool ends_in_pack = count != 0 && (p->decls.data[params[count - 1]].flags & kDeclPack);
+    u32 fixed = ends_in_pack ? count - 1 : count;
+    if (ends_in_pack ? arg_count < fixed : count != arg_count) return fail(e, Why::Constraint);
+    for (u32 i = 0; i < fixed; ++i) {
         if (p->decls.data[params[i]].flags & kDeclPack) return fail(e, Why::Constraint);
         if (args[i].kind != ArgKind::Type && args[i].kind != ArgKind::Value) return fail(e, Why::Constraint);
+    }
+    TArg given[64] = {};
+    if (ends_in_pack) {
+        for (u32 i = 0; i < fixed; ++i) given[i] = args[i];
+        if (arg_count == count && args[fixed].kind == ArgKind::Pack) {
+            given[fixed] = args[fixed];  // (the pack as a whole, "C<T, Args...>" with Args known)
+        } else {
+            for (u32 i = fixed; i < arg_count; ++i) {
+                if (args[i].kind != ArgKind::Type && args[i].kind != ArgKind::Value) return fail(e, Why::Constraint);
+            }
+            given[fixed].kind = ArgKind::Pack;
+            given[fixed].value = (u64{s->targs.count} << 32) | (arg_count - fixed);
+            for (u32 i = fixed; i < arg_count; ++i) s->targs.push(args[i]);
+        }
+        args = given;
+        arg_count = count;
     }
     u32 inst = function_template_inst(s, decl, 0, args, arg_count);
     Why inner = Why::None;

@@ -1,0 +1,8 @@
+struct Y { Y(void*) {} };
+struct Z { template <class... A> Z(A&&...) {} };
+struct W { W(int = 0) {} };
+template <class D, class A> struct CT { static constexpr bool V = __is_constructible(D, A); };
+template <class D> struct CD { static constexpr bool V = __is_constructible(D); };
+template <class T, class... A> int has_make() { if constexpr (requires(A&&... a) { T::Make(static_cast<A&&>(a)...); }) return 1; else return 2; }
+struct M { static int Make(int) { return 0; } };
+int run() { return has_make<M, int>() * 10000 + has_make<Y, int>() * 100000 + (CT<Y, int>::V ? 1 : 2) + (CD<Y>::V ? 10 : 20) + (CD<Z>::V ? 100 : 200) + (CD<W>::V ? 1000 : 2000); }

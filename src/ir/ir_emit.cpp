@@ -3199,6 +3199,28 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     }
     Scalar held = scalar_of(s, type);
     if (held.kind != kPointer && held.kind != kPair) return fail(e, "a pointer to a member function of a class with a virtual base");
+    const Type owner_class = canonical_type(s, mc.b);
+    if (owner_class.kind == TypeKind::Closure) {
+        // "&F::operator()" of a lambda's F: the lambda's function, which takes the closure's
+        // address first as a member function takes "this". (Where it returns an object, how
+        // that comes back may differ between the two: not generated.)
+        const Type called = canonical_type(s, mc.a);
+        TypeKind result_kind = canonical_type(s, called.a).kind;
+        if (result_kind == TypeKind::Record || result_kind == TypeKind::Closure) return fail(e, "a pointer to a lambda's function that returns an object");
+        const LambdaInfo* info = nullptr;
+        for (u32 i = 0; i < m->lambdas.count && info == nullptr; ++i) {
+            const LambdaInfo& one = m->lambdas.data[i];
+            if (one.node == owner_class.a && one.inst == owner_class.d && !one.generic && !one.remote) info = &one;
+        }
+        if (info == nullptr || !info->emitted) return fail(e, "a pointer to the function of a lambda written elsewhere");
+        char* text = static_cast<char*>(arena_push(e->scratch, 32, 1));
+        int len = std::snprintf(text, 32, "@\"lambda.%u\"", info->number);
+        Val made = {};
+        made.text = Str{text, static_cast<u64>(len)};
+        made.type = type;
+        made.scalar = Scalar{kPointer, 64, false};
+        return made;
+    }
     u32 named = p->nodes.data[node].first;
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
     u32 decl = 0;
@@ -6617,7 +6639,10 @@ Val call_expr(Emit* e, u32 node) {
                     // a declaration that is not its definition.)
                     u64 offset = 0;
                     bool down = false;
-                    if (!class_offset(s, canonical(s, object_class) & ~kQualMask, canonical(s, mc.b) & ~kQualMask, &offset, &down) || down) {
+                    // (A lambda's closure has no base: the pointer is to its own function.)
+                    bool same_closure = canonical_type(s, mc.b).kind == TypeKind::Closure &&
+                                        (canonical(s, object_class) & ~kQualMask) == (canonical(s, mc.b) & ~kQualMask);
+                    if (!same_closure && (!class_offset(s, canonical(s, object_class) & ~kQualMask, canonical(s, mc.b) & ~kQualMask, &offset, &down) || down)) {
                         return fail(e, "a call through a pointer to a member of a base whose place is not known");
                     }
                     Val function = rvalue(e, right);
@@ -7046,7 +7071,9 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
         }
         QualType base_type = layout_type(s, bl);
         Str at = offset_address(e, to, base.offset);
-        if (first_item == 0) {
+        // (A list of designators, "{ .Member = x }", names members only: each base is made
+        // as with nothing.)
+        if (first_item == 0 || p->nodes.data[first_item].kind == NodeKind::Designator) {
             default_into(e, base_type, at, true, 0);
             continue;
         }

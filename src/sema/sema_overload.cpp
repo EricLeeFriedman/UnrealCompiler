@@ -640,7 +640,6 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
 // convert for an argument to a candidate's parameter, remembered: the same few argument types
 // meet the same parameters of the same operators over and over (every operator== there is,
 // for each comparison of a class).
-OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);
 
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (arg.is_list) {
@@ -1890,8 +1889,6 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
     return constructors_for(s, cls, args, argc, copy_init, braces, false);
 }
 
-namespace {
-
 // resolve_constructor, but with `sure`, None only where the class's constructors were all seen
 // and none can take the arguments (not for an aggregate made member by member from braces).
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {
@@ -2173,8 +2170,6 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     temp_end(temp);
     return out;
 }
-
-}  // namespace
 
 // The conversion function an object of type `object` (a class, with its qualifiers) is made a
 // number or a pointer by: 1 with the function and the instance it is a member in, 0 if the

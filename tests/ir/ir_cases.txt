@@ -5548,6 +5548,25 @@ int run() {
   int y = t.run([&b]() { return b.a[3]; });
   return x * 1000 + y;
 }
+==== functions_through_namespace_using_declarations_void_pointers_and_written_lists
+namespace std {
+template <class E> class initializer_list {
+    const E* b; const E* e;
+public:
+    const E* begin() const { return b; }
+    unsigned long long size() const { return (unsigned long long)(e - b); }
+};
+}
+extern "C" void* fill_bytes(void* d, int c, unsigned long long n) { unsigned char* p = (unsigned char*)d; for (unsigned long long i = 0; i < n; ++i) p[i] = (unsigned char)c; return d; }
+namespace std { using ::fill_bytes; }
+int through_using() { unsigned char b[4] = {}; std::fill_bytes(b, 7, 3); return b[0] + b[2] * 10 + b[3] * 100; }
+int view(void* d, unsigned long long n) { return 1; }
+int view(const void* d, unsigned long long n) { return 2; }
+int pick_void() { unsigned char x = 1; const unsigned char y = 2; return view(&x, 1) * 10 + view(&y, 1); }
+template <class T> struct Identity { using Type = T; };
+template <class T> int count_of(std::initializer_list<typename Identity<T>::Type> l) { int s = 0; for (const T* p = l.begin(); p != l.begin() + l.size(); ++p) s += (int)*p; return s + (int)sizeof(T) * 100; }
+int written_list() { return count_of<unsigned char>({1, 2, 3}) + count_of<int>({5}); }
+int run() { return through_using() + pick_void() * 1000 + written_list() * 7; }
 
 ==== not_generated_yet
 struct Pair { int a; int b; };

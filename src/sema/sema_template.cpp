@@ -331,7 +331,13 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             u32 temp = temp_inst(s, ti->key, parent, bound, count);
             Value v = {};
             Why w = Why::None;
-            if (!eval_node(s, pd.init, Env{temp, param}, &v, &w)) {
+            bool evaluated = eval_node(s, pd.init, Env{temp, param}, &v, &w);
+            TArg object = {};
+            if ((!evaluated || v.object != 0) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
+                // An object of a class, "V Id = V{3}".
+                return convert_arg(s, ti->key, parent, param, bound, count, object, out, why);
+            }
+            if (!evaluated) {
                 const Node& n0 = p->nodes.data[pd.init];
                 if (w == Why::Dependent && n0.kind == NodeKind::Name && n0.ref != 0 && p->decls.data[n0.ref].kind == DeclKind::TemplateValueParam) {
                     *out = {};
@@ -2673,6 +2679,8 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             if (v.type == 0) out->reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
             return true;
         }
+        // An object of a class made here, "V{3}": kept in Sema::const_cells.
+        if (w != Why::Dependent && object_value_arg(s, *node, env, out)) return true;
         const Node& n = p->nodes.data[*node];
         if (w == Why::Dependent && n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam &&
             n.extra == n.tok) {

@@ -14660,6 +14660,7 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
         name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
     } else {
         why = "a function with no mangled name yet";
+        m->fail_tok = d.tok;  // (where it is declared)
     }
     if (why == nullptr) {
         // Defined once, though a call may have named it already.

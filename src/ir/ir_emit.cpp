@@ -3172,6 +3172,8 @@ bool made_at_start(Emit* e, u32 pattern, u32 var_inst, QualType type) { return m
 // The value of the expression at `node` where one of `target` is wanted: as rvalue, but the
 // name of several functions, which has no type of its own, is the one of them `target` points
 // to ("int (*p)(int) = f;").
+Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type);
+
 Val rvalue_for(Emit* e, u32 node, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -3229,6 +3231,12 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
             }
             return object.is_lvalue ? load(e, object) : object;
         }
+    }
+    if (e->why == nullptr && typed.type == 0 && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::MemberPointer &&
+        body_member_function_for(&e->typer, node, target, &decl, &inst)) {
+        // "&C::f" of several member functions of C: the one of the function type the pointer
+        // to a member is of, as a pointer of that type.
+        return member_function_value(e, decl, inst, canonical(s, target) & ~kQualMask);
     }
     if (e->why != nullptr || typed.type != 0 || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
     if (home_scope(p, decl).kind != ScopeKind::Namespace) {
@@ -3323,6 +3331,17 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !body_name(&e->typer, named, &decl, &inst) || p->decls.data[decl].kind != DeclKind::Function) {
         return fail(e, "a pointer to a member function that is not named");
     }
+    return member_function_value(e, decl, inst, type);
+}
+
+// A pointer of type `type` to member function `decl` (of instance `inst`): see member_pointer_value.
+Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Module* m = e->m;
+    const Type mc = canonical_type(s, type);
+    Scalar held = scalar_of(s, type);
+    if (held.kind != kPointer && held.kind != kPair) return fail(e, "a pointer to a member function of a class with a virtual base");
     u32 declared = member_declaration(s, decl, inst);
     bool unknown = false;
     bool is_virtual = (function_facts(s, declared, class_instance(s, inst), &unknown) & kFactVirtual) != 0;

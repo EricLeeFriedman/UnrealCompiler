@@ -1,0 +1,13 @@
+struct S { int n = 1; };
+struct Key { Key(const char*) {} };
+struct T {
+  T() {}
+  T(const T&) = default;
+  T(T&& o) {}
+  __declspec(dllimport) explicit T(S&& s);
+  T(int a, const Key& k, const Key& k2, unsigned f = 0) {}
+};
+struct View { const char* p; View(const S&) : p("") {} };
+static int M(View v, int f) { return 1; }
+static int M(const T& t, int f) { return 2; }
+int run() { return M(S(), 3); }

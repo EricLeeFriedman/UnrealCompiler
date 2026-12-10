@@ -98,6 +98,15 @@ bool has_keyword(Sema* s, u32 decl, Kw kw) {
     if (sx == nullptr) return false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Tok kind = tok_at(s, tok).kind;
+        // (Past "__declspec(dllimport)", "__attribute__((...))" and "alignas(...)":
+        // "CORE_API explicit FText(FString&&)".)
+        Kw before = tok > sx->spec_first ? kw_at(s, tok - 1) : Kw::none;
+        if (kind == Tok::LParen && (before == Kw::declspec || before == Kw::attribute || before == Kw::alignas_)) {
+            u32 after = skip_group(s, tok, sx->spec_end);
+            if (after <= tok) return false;
+            tok = after - 1;
+            continue;
+        }
         if (kind == Tok::Less || kind == Tok::LParen) return false;
         if (kw_at(s, tok) == kw) return true;
     }

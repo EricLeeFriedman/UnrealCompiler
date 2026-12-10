@@ -1489,9 +1489,29 @@ struct Passing {
 };
 UC_ASSERT_PLAIN_DATA(Passing);
 
+// Whether `type` is a pointer to a data member of a class not defined here ("int
+// FIncomplete::*", what TObjectPtr's comparisons with NULL take). The MSVC ABI makes it the
+// form that fits any class, three 32-bit numbers: 12 bytes, null being {0, 0, -1}.
+bool member_data_of_incomplete(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::MemberPointer || canonical_type(s, c.a).kind == TypeKind::Function) return false;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    return canonical_type(s, c.b).kind == TypeKind::Record && !sema_size_align(s, c.b, &size, &align, &why);
+}
+
 Passing param_passing(Sema* s, QualType type) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
+    if (member_data_of_incomplete(s, type)) {
+        // (Of 12 bytes: by the address of a copy.)
+        pass.how = kPassAddress;
+        pass.size = 12;
+        pass.align = 4;
+        return pass;
+    }
     if (canonical_type(s, type).kind == TypeKind::Record) {
         const RecordLayout* layout = plain_layout(s, type);
         if (layout == nullptr || layout->size == 0) return pass;
@@ -4017,6 +4037,18 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Scalar sc = scalar_of(s, declared);
             if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
         }
+        // (A static member declared "inline" in its class with its value there, which is not a
+        // constant known here, "inline static const FName GroupName = "Transform";": each object
+        // file that uses it makes it, by a function its comdat keeps, and the program keeps one.)
+        if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, decl, Kw::inline_) &&
+            !has_specifier(s, decl, Kw::constexpr_) && !is_reference(s, declared)) {
+            Value value = {};
+            Why why = Why::None;
+            Scalar sc = scalar_of(s, declared);
+            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            if (!made_at_start(e, decl, 0, declared)) return fail(e, "a static inline member that is not made when the program starts");
+            kept = true;
+        }
         // (An array is const where its elements are.)
         QualType innermost = canonical(s, declared);
         for (u32 steps = 0; steps < 8 && canonical_type(s, innermost).kind == TypeKind::Array; ++steps) innermost = canonical(s, canonical_type(s, innermost).a);
@@ -5600,7 +5632,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             } else {
                 // An object: a copy of it, which is the callee's own.
                 Str copy = temp_slot(e, pass.size, pass.align);
-                if (pass.scalar.kind == kPair) {
+                if (member_data_of_incomplete(s, param)) {
+                    // (A pointer to a data member of a class not defined here: only null, "NULL"
+                    // or "nullptr", is followed.)
+                    Value zero = {};
+                    Why zero_why = Why::None;
+                    bool null = given == nullptr && (p->nodes.data[arg].kind == NodeKind::Nullptr || (eval_node(s, arg, e->typer.env, &zero, &zero_why) && zero.bits == 0));
+                    if (!null) return fail(e, "a pointer to a member of a class not defined here that is not null");
+                    ensure_block(e);
+                    putf(e->out, "  store { i32, i32, i32 } { i32 0, i32 0, i32 -1 }, ptr %.*s, align 4\n", S(copy));
+                } else if (pass.scalar.kind == kPair) {
                     // (A pointer to a member function of 16 bytes: its value, stored there.)
                     Val value = given == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given[at].is_lvalue ? load(e, given[at]) : given[at];
                     store(e, convert(e, value, param & ~kQualMask, false), copy);
@@ -12275,7 +12316,8 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
 
 // How a function or a variable is seen from other object files.
 // Whether an instance's arguments name the closure of a lambda written in the initializer of
-// a variable declared static: a type another object file may name too for another lambda.
+// a variable declared static, or an enum with no name: a type another object file may name too
+// for another.
 bool names_static_closure(Sema* s, u32 inst, u32 depth) {
     for (u32 i = inst; i != 0 && depth < 4; i = s->insts.data[i].parent) {
         const Inst& in = s->insts.data[i];
@@ -12293,6 +12335,8 @@ bool names_static_closure(Sema* s, u32 inst, u32 depth) {
                 const u64* site = s->lambda_functions.find(c.a);
                 u32 owner = site != nullptr ? static_cast<u32>(*site & 0xFFFFFFFFu) : 0;
                 if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var && has_specifier(s, owner, Kw::static_)) return true;
+            } else if (c.kind == TypeKind::Enum && s->p->decls.data[c.a].name == 0 && !(s->p->decls.data[c.a].flags & kDeclTypedefName)) {
+                return true;  // (an enum with no name, which another object file names alike for another: clang's too)
             } else if (c.kind == TypeKind::Record && c.d != 0 && names_static_closure(s, c.d, depth + 1)) {
                 return true;
             }

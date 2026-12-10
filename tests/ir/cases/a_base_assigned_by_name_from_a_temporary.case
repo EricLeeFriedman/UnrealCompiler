@@ -1,0 +1,34 @@
+struct Counted {
+  int v;
+  int moves;
+  Counted() : v(0), moves(0) {}
+  Counted(int x) : v(x), moves(0) {}
+  Counted(const Counted& o) : v(o.v), moves(0) {}
+  Counted& operator=(const Counted& o) { v = o.v; moves = 0; return *this; }
+  Counted& operator=(Counted&& o) { v = o.v; moves = o.moves + 1; o.v = -1; return *this; }
+};
+struct View {
+  int a;
+  Counted c;
+  View() : a(0) {}
+  View(int x) : a(x), c(x * 2) {}
+};
+template <class V> struct Buf : public V {
+  int keep;
+  explicit Buf(int x) : keep(x) {
+    if (x > 0) V::operator=(V(x + 1));
+  }
+};
+struct Plain { int a; int b; };
+struct Holder : Plain {
+  void set() { Plain::operator=(Plain{4, 5}); }
+};
+int run() {
+  Buf<View> b(3);
+  View lv(9);
+  Buf<View> d(0);
+  d.c = lv.c;
+  Holder h;
+  h.set();
+  return b.a + b.c.v * 10 + b.c.moves * 100 + d.c.v * 1000 + d.c.moves * 10000 + lv.c.v * 100000 + h.a + h.b;
+}

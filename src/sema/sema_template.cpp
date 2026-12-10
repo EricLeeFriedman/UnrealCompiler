@@ -1926,6 +1926,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
                 }
             }
+            // (Given to a pointer, a template's parameter itself, or a specialization of a class
+            // template that is not std::initializer_list: nothing is deduced from the list,
+            // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)
+            u32 list_tmpl = lt.kind == TypeKind::Record && lt.d != 0 ? s->insts.data[lt.d].tmpl : 0;
+            bool not_a_list = lt.kind == TypeKind::Pointer || lt.kind == TypeKind::Param ||
+                              (list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial &&
+                               !str_eq(ident_text(s, p->decls.data[list_tmpl].name), str_lit("initializer_list")));
+            if (not_a_list) continue;
             return -1;
         }
         if (args[i].type == 0) return -1;

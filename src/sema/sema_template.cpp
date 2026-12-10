@@ -197,6 +197,9 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     // A function's address for a parameter that is a pointer to a function, a data member's for
     // one that is a pointer to a member: as given.
     if ((in.reserved == kArgFunction && ct.kind == TypeKind::Pointer) || (in.reserved == kArgMember && ct.kind == TypeKind::MemberPointer)) return true;
+    // A member function's for a parameter that is a pointer to a member function of that type
+    // (of another type, convert_arg tells the arguments do not fit).
+    if (in.reserved == kArgFunction && ct.kind == TypeKind::MemberPointer) return true;
     // The null pointer, "nullptr", for a parameter that is a pointer: that pointer's null.
     if ((ct.kind == TypeKind::Pointer || ct.kind == TypeKind::MemberPointer) && in.reserved == 0 && in.type != 0) {
         const Type& given = canonical_type(s, in.type);
@@ -286,6 +289,12 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 TArg made = {};
                 *out = record != 0 && object_arg(s, record, in, &made) ? made : dependent_arg(Why::Constant);
                 return true;
+            }
+            if (in.reserved == kArgFunction && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::MemberPointer &&
+                (canonical(s, type) & ~kQualMask) != (canonical(s, in.type) & ~kQualMask)) {
+                // A member function of another type than the parameter's pointer to a member.
+                *why = Why::Substitution;
+                return false;
             }
             if (!convert_value(s, type, in, out)) *out = dependent_arg(Why::Constant);
             return true;
@@ -1928,6 +1937,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 bool to_specialization = type_of(s, wanted_class).kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                                          s->insts.data[type_of(s, wanted_class).d].tmpl != 0;
                 if (to_specialization && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum || given.kind == TypeKind::Pointer)) return 0;
+                // (Nor a pointer to a pointer from a pointer to what is not a pointer: "T**"
+                // given an "int*".)
+                bool to_pointer = type_of(s, wanted_class).kind == TypeKind::Pointer;
+                if (to_pointer && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum || given.kind == TypeKind::Record)) return 0;
             }
             if (type_of(s, wanted_class).kind == TypeKind::Record && given.kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                 s->insts.data[type_of(s, wanted_class).d].tmpl != 0) {

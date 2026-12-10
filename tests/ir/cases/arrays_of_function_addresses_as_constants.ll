@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?Singletons@@3QBQ6APEAUObj@@H@ZB" = dso_local constant [2 x ptr] [ptr @"?MakeA@@YAPEAUObj@@H@Z", ptr @"?MakeB@@YAPEAUObj@@H@Z"], align 8
+@"?Singletons@@3QBQ6APEAUObj@@H@ZB" = internal constant [2 x ptr] [ptr @"?MakeA@@YAPEAUObj@@H@Z", ptr @"?MakeB@@YAPEAUObj@@H@Z"], align 8
 
 define dso_local ptr @"?MakeB@@YAPEAUObj@@H@Z"(i32 %a0) {
 L0:

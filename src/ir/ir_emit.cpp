@@ -3505,7 +3505,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // One that stands for a function here ("template <auto Fn>" given a function's name):
         // that function's address.
         TArg given = {};
-        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction) {
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction &&
+            canonical_type(s, given.type).kind == TypeKind::Pointer) {
             const Type pointer = canonical_type(s, given.type);
             return function_address(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), canonical(s, pointer.a) & ~kQualMask);
         }
@@ -11662,7 +11663,14 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
             return "linkonce_odr dso_local ";
         }
         QualType type = decl_type(s, decl, 0);
-        if (type != 0 && !is_unresolved(s, type) && (qt_quals(canonical(s, type)) & kQualConst) && !variable_is_extern(s, decl)) return "internal ";
+        // (An array is const where its elements are.)
+        u32 quals = type != 0 && !is_unresolved(s, type) ? qt_quals(canonical(s, type)) : 0;
+        QualType at = type;
+        for (u32 steps = 0; quals == 0 && at != 0 && !is_unresolved(s, at) && canonical_type(s, at).kind == TypeKind::Array && steps < 8; ++steps) {
+            at = canonical_type(s, at).a;
+            quals = qt_quals(canonical(s, at));
+        }
+        if ((quals & kQualConst) && !variable_is_extern(s, decl)) return "internal ";
     }
     if (is_function && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;
@@ -13144,6 +13152,15 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     const bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(canonical(s, c.a))) & kQualConst) != 0;
     putf(m->out, "@\"%.*s\" = %s%s [%u x %s] ", S(name), linkage, is_constant ? "constant" : "global", c.b, mem_type(sc));
     u32 listed = 0;
+    // (Characters from a string literal, "constexpr TCHAR Prefix[] = TEXT("TArray<")" or
+    // "= {"abc"}": its bytes, as a variable whose value is computed is defined where it is a
+    // constant.)
+    u32 only = d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == p->nodes.data[d.init].last ? p->nodes.data[d.init].first : d.init;
+    if (only != 0 && p->nodes.data[only].kind == NodeKind::String) {
+        arena_reset_to(m->out, start);
+        emit_global_made(m, var, type, 0);
+        return;
+    }
     if (d.init == 0 || (p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == 0)) {
         put(m->out, str_lit("zeroinitializer"));
     } else if (p->nodes.data[d.init].kind == NodeKind::InitList) {
@@ -13489,7 +13506,28 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Record) return image_record(e, image, type, node, offset, depth);
     if (c.kind == TypeKind::Array) {
-        if ((c.flags & kTypeIncomplete) || p->nodes.data[node].kind != NodeKind::InitList) return false;
+        if (c.flags & kTypeIncomplete) return false;
+        // An array of characters from a string literal, "= TEXT("TArray<")" or "= {"abc"}": its
+        // characters, and zeros after them if the array is longer.
+        u32 literal = node;
+        if (p->nodes.data[literal].kind == NodeKind::InitList && p->nodes.data[literal].first != 0 && p->nodes.data[literal].first == p->nodes.data[literal].last) {
+            literal = p->nodes.data[literal].first;
+        }
+        Scalar element = scalar_of(s, c.a);
+        if (p->nodes.data[literal].kind == NodeKind::String && element.kind == kInt) {
+            Val chars = string_literal(e, literal);
+            const u32* known = e->m->string_of_node.find(u64{literal});
+            if (e->why != nullptr || chars.text.len == 0 || known == nullptr || *known == 0) return false;
+            Str bytes = e->m->strings.data[*known - 1];
+            if (e->m->string_units.data[*known - 1] * 8u != element.bits) return false;
+            u64 whole = static_cast<u64>(c.b) * (element.bits / 8);
+            // (The zero that ends the literal is left out where the array is just long enough
+            // for its characters.)
+            if (bytes.len > whole + element.bits / 8) return false;
+            std::memcpy(image->bytes + offset, bytes.data, bytes.len < whole ? bytes.len : whole);
+            return true;
+        }
+        if (p->nodes.data[node].kind != NodeKind::InitList) return false;
         u64 size = 0;
         u32 align = 0;
         Why why = Why::None;
@@ -13544,7 +13582,9 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     image.address_of.init(e->scratch, 16);
     // (A list of initializers, or one value of a number or a pointer: = L"0000".)
     Scalar held = scalar_of(s, type);
-    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || (held.kind != kNone && held.kind != kVoid && held.kind != kVector));
+    // (Or a string literal, for an array of characters: = TEXT("TArray<").)
+    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
+                                (held.kind != kNone && held.kind != kVoid && held.kind != kVector));
     if (!listed || !image_value(e, &image, type, init, 0, 0)) {
         // (The string literals it wrote stay, unused: LLVM drops them.)
         e->why = nullptr;

@@ -1022,7 +1022,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             if (fn == nullptr || *fn == 0) return false;
             u32 function = static_cast<u32>(*fn & 0xFFFFFFFFu);
             const Decl& fd = p->decls.data[function];
-            if (fd.kind == DeclKind::Var && fd.init != 0 && (*fn >> 32) == 0) {
+            if (fd.kind == DeclKind::Var && fd.init != 0) {
                 // In a variable of a namespace's initializer: "<lambda_N>" counted in that
                 // initializer, then the variable's name and where it is.
                 u32 number = 0;

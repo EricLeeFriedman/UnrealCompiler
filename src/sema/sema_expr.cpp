@@ -4882,6 +4882,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     (site_scope.kind == ScopeKind::Namespace || static_member) && t->body_inst == 0) {
                     function = t->function;
                 }
+                if (function == 0 && inside != 0) {
+                    // (A lambda in the body of one in such an initializer: named, as that one is,
+                    // with the variable, counted through its whole initializer.)
+                    const u64* outer = s->lambda_functions.find(inside);
+                    if (outer != nullptr && p->decls.data[static_cast<u32>(*outer & 0xFFFFFFFFu)].kind == DeclKind::Var) function = static_cast<u32>(*outer & 0xFFFFFFFFu);
+                }
                 if (function != 0) s->lambda_functions.put(node, function | (inside << 32));
             }
             if (t->auto_count != 0 && t->auto_pack == 0) {

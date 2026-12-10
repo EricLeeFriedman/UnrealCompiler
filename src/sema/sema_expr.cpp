@@ -2252,7 +2252,12 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             QualType type = 0;
             bool is_namespace = false;
             Why why = Why::None;
-            if (!read_qualifier(s, n.extra, end - 1, t->env, &type, &is_namespace, &why)) {
+            // (In a lambda with "auto" parameters or template parameters of its own, the
+            // qualifier may name them, "TTransform<T>::AreScale3DsEqual": read with this call's types.)
+            u32 pushed = (t->auto_count != 0 || t->auto_pack != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
+            bool qualified = read_qualifier(s, n.extra, end - 1, t->env, &type, &is_namespace, &why);
+            if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
+            if (!qualified) {
                 if (why == Why::Substitution) t->invalid = true;
                 return false;
             }

@@ -1,0 +1,11 @@
+struct Str { int* p; Str() : p(0) {} Str(const Str& o) : p(o.p) {} ~Str() {} };
+template <class T> struct Arr { T* d; int n; Arr() : d(0), n(3) {} ~Arr() {} };
+struct Conn {
+  struct Workspaces {
+    struct Workspace { Str Id; Str Root; bool Allow; };
+    Arr<Workspace> Workspaces;
+  };
+  int get();
+};
+int Conn::get() { Workspaces Result; return Result.Workspaces.n; }
+int run() { Conn c; return c.get(); }

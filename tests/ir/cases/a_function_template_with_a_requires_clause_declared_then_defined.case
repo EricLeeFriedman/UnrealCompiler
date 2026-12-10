@@ -1,0 +1,27 @@
+namespace std {
+template <class T> struct is_integral { static constexpr bool value = false; };
+template <> struct is_integral<int> { static constexpr bool value = true; };
+template <> struct is_integral<long long> { static constexpr bool value = true; };
+template <class T> constexpr bool is_integral_v = is_integral<T>::value;
+template <class T> constexpr bool is_floating_point_v = false;
+}
+namespace Core { template <bool B> concept BoolIdentity = B; }
+#define REQUIRES(...) > requires (!!(__VA_ARGS__)) && Core::BoolIdentity<true
+template <class T> struct Optional { T v; bool set; };
+struct Obj { int n; };
+template <typename ValueType>
+void Encode(Obj& o, const Optional<ValueType>& v);
+template <typename N REQUIRES(std::is_integral_v<N> || std::is_floating_point_v<N>)>
+void Encode(Obj& o, const Optional<N>& v);
+template <typename M REQUIRES(std::is_integral_v<M> || std::is_floating_point_v<M>)>
+void Encode(Obj& o, const Optional<M>& v) { if (v.set) o.n += (int)v.v; }
+template <typename T> requires (sizeof(T) == 4) int Size(T) { return 4; }
+template <typename T> requires (sizeof(T) == 8) int Size(T) { return 8; }
+int run() {
+  Obj o = {1};
+  Optional<int> v = {7, true};
+  Encode(o, v);
+  Optional<long long> w = {20, true};
+  Encode(o, w);
+  return o.n + Size(1) + Size(2ll);
+}

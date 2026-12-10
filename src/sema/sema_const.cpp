@@ -2682,10 +2682,10 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
             return true;
         case NodeKind::Nullptr:
-            // A null pointer is the value 0 ("TProcHandle<HANDLE, nullptr>").
-            *out = {};
-            out->width = 64;
-            out->is_unsigned = true;
+            // The null pointer: no object, address 0. (Not "__null", which is a number.)
+            if (kw_at(s, n.tok) != Kw::nullptr_) return fail(e, Why::Constant);
+            *out = make_value(0, 64, true);
+            out->type = type_builtin(s, Builtin::NullPtr);
             return true;
         case NodeKind::Paren: return eval(e, n.first, out, depth + 1);
         case NodeKind::Member: {

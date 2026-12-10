@@ -1,32 +1,30 @@
-typedef void* HANDLE;
-template <typename T, T InvalidHandleValue> struct TProcHandle {
-  typedef T HandleType;
-  constexpr TProcHandle() : Handle(InvalidHandleValue) {}
-  explicit TProcHandle(T Other) : Handle(Other) {}
-  bool IsValid() const { return Handle != InvalidHandleValue; }
-  T Get() const { return Handle; }
-protected:
-  T Handle;
+template <typename T, T Invalid>
+struct Handle {
+  constexpr Handle() : value(Invalid) {}
+  explicit Handle(T v) : value(v) {}
+  bool valid() const { return value != Invalid; }
+  T value;
 };
-struct FProcHandle : public TProcHandle<HANDLE, nullptr> {
-  constexpr FProcHandle() : TProcHandle() {}
-  explicit FProcHandle(HandleType Other) : TProcHandle(Other) {}
+struct ProcHandle : Handle<void*, nullptr> {
+  constexpr ProcHandle() : Handle() {}
+  explicit ProcHandle(void* v) : Handle(v) {}
 };
-template <int* P = nullptr> struct Maybe {
-  int get() const { return P == nullptr ? -1 : *P; }
+template <int* P> int read_or(int fallback) { return P != nullptr ? *P : fallback; }
+struct Manager {
+  ProcHandle handle;
+  unsigned id = 0;
+  void start(void* h);
+  bool running() const { return handle.valid(); }
 };
-struct Launcher {
-  FProcHandle handle;
-  int runs;
-  Launcher() : runs(0) {}
-  ~Launcher() { runs = -1; }
-};
+void Manager::start(void* h) {
+  handle = ProcHandle(h);
+  id = 3;
+}
 int run() {
   int x = 5;
-  Launcher l;
-  FProcHandle empty;
-  FProcHandle some(&x);
-  Maybe<> m;
-  Maybe<nullptr> n;
-  return empty.IsValid() + some.IsValid() * 10 + (some.Get() == &x) * 100 + l.handle.IsValid() * 1000 + (m.get() + n.get()) * 10000;
+  Manager m;
+  int r = m.running() ? 1 : 0;
+  m.start(&x);
+  r += m.running() ? 10 : 0;
+  return r + static_cast<int>(m.id) * 100 + read_or<nullptr>(7) * 1000;
 }

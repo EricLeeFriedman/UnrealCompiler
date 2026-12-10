@@ -1,0 +1,16 @@
+template <class T> struct Id { using type = T; };
+template <class T> struct Range {
+  using P = typename Id<T>::type;
+  T lo, hi;
+  Range() : lo(), hi() {}
+  explicit Range(P a, P b) : lo(a), hi(b) {}
+};
+struct Animated;
+Animated make(double a, double b);
+struct Animated : Range<double> {
+  int frames;
+  Animated(double a, double b) : Range(a, b), frames(7) {}
+};
+Animated make(double a, double b) { return Animated(a, b); }
+double width(Range<double> r) { return r.hi - r.lo; }
+int run() { return static_cast<int>(width(Range(make(1.5, 4.0))) * 10); }

@@ -1320,7 +1320,11 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
                 const BaseSpec* bases = nullptr;
                 u32 base_count = 0;
                 Why why = Why::None;
-                if (!class_bases(s, at.decl, at.inst, &bases, &base_count, &why)) break;
+                // (The class's definition, where the type names a declaration before it.)
+                u32 def = 0;
+                u32 env = 0;
+                if (!class_pattern(s, at.decl, at.inst, &def, &env, &why)) break;
+                if (!class_bases(s, def, env, &bases, &base_count, &why)) break;
                 for (u32 i = 0; i < base_count; ++i) {
                     u32 inst = bases[i].inst;
                     if (inst != 0 && s->insts.data[inst].tmpl != 0 && template_key(s, s->insts.data[inst].tmpl) == template_key(s, tmpl)) {
@@ -1344,6 +1348,24 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
         for (u32 g = latest != nullptr ? *latest : 0, count = 0; g != 0 && count < 64; g = p->decls.data[g].prev_named, ++count) {
             const Decl& gd = p->decls.data[g];
+            if (gd.kind == DeclKind::Function && gd.target == td.name && gd.scope == td.scope) {
+                // "TColumn(TWeakObjectPtr<const UScriptStruct>) -> TColumn<void>;": a guide that is
+                // not a template takes arguments that convert to its parameters.
+                QualType type = decl_type(s, g, 0);
+                const Type ft = type != 0 && !is_unresolved(s, type) ? type_of(s, type_of(s, type).canonical) : Type{};
+                if (ft.kind != TypeKind::Function || canonical_type(s, ft.a).kind != TypeKind::Record) return 0;
+                if (ft.c != argc || (ft.flags & kTypeVariadic)) continue;
+                bool converts = true;
+                for (u32 i = 0; i < argc && converts; ++i) {
+                    if (args[i].type == 0) return 0;
+                    converts = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
+                }
+                if (!converts) continue;
+                QualType made = canonical(s, ft.a) & ~kQualMask;
+                if (guided != 0 && made != guided) return 0;
+                guided = made;
+                continue;
+            }
             if (gd.kind != DeclKind::FunctionTemplate || gd.target != td.name || gd.scope != td.scope) continue;
             u32 inst = 0;
             int deduced = deduce_call(s, g, 0, nullptr, 0, args, argc, &inst);
@@ -1408,18 +1430,56 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
                 continue;
             }
         }
-        if (pack || declared != ft.c) return 0;
-        if (argc < needed || argc > ft.c) continue;
+        if (declared != ft.c) return 0;
+        // "Combo(const Vs&... v)": a last parameter that is a pack of one of the class's packs
+        // takes every argument left, each against its pattern.
+        QualType expansion = pack ? canonical(s, s->type_lists.data[ft.b + ft.c - 1]) : 0;
+        if (pack && type_of(s, expansion).kind != TypeKind::PackExpansion) return 0;
+        u32 fixed = pack ? ft.c - 1 : ft.c;
+        if (pack && needed > fixed) needed = fixed;
+        if (argc < needed || (!pack && argc > ft.c)) continue;
         Deduction deduction = {};
         deduction_begin(s, &deduction, tmpl);
         if (deduction.count == 0 || deduction.count >= kMaxParams) return 0;
         deduction.class_params = true;
         bool fits = true;
-        for (u32 i = 0; i < argc && fits; ++i) {
+        for (u32 i = 0; i < argc && i < fixed && fits; ++i) {
             QualType param = s->type_lists.data[ft.b + i];
             if (args[i].type == 0) return 0;
             if (!is_unresolved(s, param)) continue;  // (whether the argument converts is the constructor's to say, once chosen)
             fits = deduce_from_argument(&deduction, param, args[i]);
+        }
+        if (pack && fits) {
+            // (As deduce_call deduces a function's pack; "Vs&&" of the class's own is not a
+            // forwarding reference, and takes no lvalue.)
+            QualType pattern = canonical(s, type_of(s, expansion).a);
+            const Type pt = type_of(s, pattern);
+            bool is_ref = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
+            bool rvalue_ref = pt.kind == TypeKind::RValueRef;
+            pattern = is_ref ? canonical(s, pt.a) : pattern & ~kQualMask;
+            u32 rest = argc > fixed ? argc - fixed : 0;
+            Temp temp = temp_begin(&s->scratch);
+            TArg* list = push_array_zero<TArg>(&s->scratch, rest + 1);
+            for (u32 k = 0; k < rest && fits; ++k) {
+                const Expr& arg = args[fixed + k];
+                if (arg.type == 0) {
+                    temp_end(temp);
+                    return 0;
+                }
+                if (rvalue_ref && arg.category == kLvalue) fits = false;
+                QualType from = canonical(s, arg.type);
+                if (is_ref) {
+                    from |= qt_quals(pattern);
+                } else {
+                    const Type at = type_of(s, from);
+                    if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
+                    if (at.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
+                    from &= ~kQualMask;
+                }
+                list[k] = type_arg(from);
+            }
+            if (fits) fits = deduce_expansion(&deduction, type_arg(pattern), list, rest);
+            temp_end(temp);
         }
         // (Parameters the arguments do not tell take their defaults: "TLess()" for
         // "template <typename T = void> struct TLess".)
@@ -1430,7 +1490,18 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         }
         for (u32 i = 0; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind != ArgKind::None;
         if (!fits) continue;
-        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        QualType made = 0;
+        if (pack) {
+            // (The arguments as they would be written, the pack's elements in its place.)
+            Temp temp = temp_begin(&s->scratch);
+            Array<TArg> flat = {};
+            flat.init(&s->scratch, 8);
+            flatten_args(s, deduction.slots, deduction.count, &flat);
+            made = apply_template(s, tmpl, parent, flat.data, flat.count, tok);
+            temp_end(temp);
+        } else {
+            made = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        }
         if (made == 0 || is_unresolved(s, made)) return 0;
         if (result != 0 && canonical(s, result) != canonical(s, made)) return 0;
         result = made;
@@ -1475,6 +1546,7 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
     const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
     for (u32 g = latest != nullptr ? *latest : 0, count = 0; g != 0; g = p->decls.data[g].prev_named) {
         const Decl& gd = p->decls.data[g];
+        if (gd.kind == DeclKind::Function && gd.target == td.name && gd.scope == td.scope) return false;  // (not judged)
         if (gd.kind != DeclKind::FunctionTemplate || gd.target != td.name || gd.scope != td.scope) continue;
         if (++count > 64) return false;
         u32 inst = 0;

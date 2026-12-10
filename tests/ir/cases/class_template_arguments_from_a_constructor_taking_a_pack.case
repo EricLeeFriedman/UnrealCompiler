@@ -1,0 +1,19 @@
+template <class... Ts> struct Count { static constexpr int value = sizeof...(Ts); };
+struct A { int v; };
+struct B { int w; };
+template <class... Vs> struct Combo {
+  int how;
+  int total;
+  Combo(const Vs&... v) : how(1), total((0 + ... + v.get())) {}
+  Combo(Vs&&... v) : how(2), total((0 + ... + v.get())) {}
+  int size() const { return Count<Vs...>::value; }
+};
+struct GA { int x; int get() const { return x; } };
+struct GB { int y; int get() const { return y * 10; } };
+int run() {
+  GA a{3};
+  Combo one(a);
+  Combo two(GA{4}, GB{5});
+  Combo three(a, GB{1}, a);
+  return one.how * 1000 + one.total + two.how * 100000 + two.total * 10 + three.size() * 1000000 + three.how * 10000000;
+}

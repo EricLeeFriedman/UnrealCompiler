@@ -1,0 +1,8 @@
+struct Info { int code; Info(int c) : code(c) {} };
+struct Base { int code; int id; protected: Base() : code(0), id(0) {} Base(Info i, int d) : code(i.code), id(d) {} };
+template <class T, int Id = 0> struct Col final : Base { Col() : Base(T::info(), Id) {} };
+template <> struct Col<void> final : Base { explicit Col(Info i) : Base(i, 9) {} };
+Col(Info) -> Col<void>;
+struct Typed { static Info info() { return Info(4); } };
+int sum(Base a, Base b) { return a.code * 1000 + a.id * 100 + b.code * 10 + b.id; }
+int run() { return sum(Col(Info(7)), Col<Typed, 2>()); }

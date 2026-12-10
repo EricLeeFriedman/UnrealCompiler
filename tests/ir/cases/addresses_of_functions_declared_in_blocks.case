@@ -1,0 +1,12 @@
+int other() { return 7; }
+int twice(int x) { return x * 2; }
+template <class F> int call(F f) { return f(); }
+struct W { int (*fn)(); W& Static(int (*f)()) { fn = f; return *this; } };
+int run() {
+    extern int other();
+    extern int twice(int);
+    W w = {};
+    w.Static(&other);
+    int (*t)(int) = twice;
+    return call(&other) + w.fn() * 10 + t(4) * 100;
+}

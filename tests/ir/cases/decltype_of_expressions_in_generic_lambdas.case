@@ -1,0 +1,16 @@
+template <class T> constexpr unsigned GetNumWords(unsigned n) { return (sizeof(T) / 4) * n; }
+struct Id { unsigned a, b; };
+struct Big { unsigned a, b, c; };
+unsigned go(const Id* ids, const Big* bigs) {
+    auto Append = [](const auto* Data, unsigned Num) { return GetNumWords<decltype(*Data)>(Num); };
+    return Append(ids, 3) + Append(bigs, 5) * 100;
+}
+unsigned go2(const Big* bigs) {
+    auto Count = [](const auto* Data, unsigned Num) { using T = decltype(Data[0]); return GetNumWords<T>(Num) + GetNumWords<decltype(Data->c)>(1); };
+    return Count(bigs, 2);
+}
+int run() {
+    Id ids[1] = {};
+    Big bigs[1] = {};
+    return static_cast<int>(go(ids, bigs) + go2(bigs) * 10000);
+}

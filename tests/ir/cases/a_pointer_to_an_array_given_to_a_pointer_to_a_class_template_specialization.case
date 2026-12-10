@@ -1,0 +1,6 @@
+template <class E, class A> struct TArray { E* d; };
+template <class E, class A> static char (&Resolve(const volatile TArray<E, A>*))[2];
+static char (&Resolve(...))[1];
+template <class T> constexpr bool IsArr = sizeof(Resolve((T*)nullptr)) == 2;
+static_assert(!IsArr<const char[6]>, "");
+int run() { return IsArr<const char[6]> ? 1 : 2; }

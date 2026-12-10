@@ -1,0 +1,13 @@
+typedef float Vec4 __attribute__((__vector_size__(16), __aligned__(16)));
+struct Scalar {
+  Vec4 v;
+  Scalar() {}
+  Scalar(const Scalar& o) : v(o.v) {}
+  explicit Scalar(const float& f) { v[0] = f; v[1] = f; }
+  explicit Scalar(Vec4 r) : v(r) {}
+};
+static float make(float a, float b) {
+  Scalar s = Scalar(a * b);
+  return s.v[1];
+}
+int run() { return (int)make(2.0f, 3.5f); }

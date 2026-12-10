@@ -1,0 +1,40 @@
+template <class T> T&& Forward(T& t) { return static_cast<T&&>(t); }
+template <class T> struct remove_ref { typedef T type; };
+template <class T> struct remove_ref<T&> { typedef T type; };
+template <class T> typename remove_ref<T>::type&& Move(T&& t) { return static_cast<typename remove_ref<T>::type&&>(t); }
+int log_ = 0;
+struct Name {
+    int* p;
+    Name() : p(nullptr) {}
+    explicit Name(int v) : p(new int(v)) {}
+    Name(const Name& o) : p(o.p ? new int(*o.p + 1) : nullptr) { log_ += 1; }
+    Name(Name&& o) : p(o.p) { o.p = nullptr; log_ += 10; }
+    Name& operator=(const Name& o) { delete p; p = o.p ? new int(*o.p + 1) : nullptr; log_ += 100; return *this; }
+    Name& operator=(Name&& o) { delete p; p = o.p; o.p = nullptr; log_ += 1000; return *this; }
+    ~Name() { delete p; }
+    int get() const { return p ? *p : -1; }
+};
+template <class... Types> struct Tuple;
+template <class K, class V> struct Tuple<K, V> {
+    K Key;
+    V Value;
+    template <class A, class B> Tuple(A&& a, B&& b) : Key(Forward<A>(a)), Value(Forward<B>(b)) {}
+    Tuple() : Key(), Value() {}
+    Tuple(Tuple&&) = default;
+    Tuple(const Tuple&) = default;
+    Tuple& operator=(Tuple&&) = default;
+    Tuple& operator=(const Tuple&) = default;
+    template <class... O> Tuple& operator=(const Tuple<O...>& o) { Key = o.Key; Value = o.Value; return *this; }
+    template <class... O> Tuple& operator=(Tuple<O...>&& o) { Key = Move(o.Key); Value = o.Value; return *this; }
+};
+template <class E> int best(int n) {
+    Tuple<E, unsigned> Most;
+    for (int i = 1; i <= n; ++i) {
+        E Entry(i * 10);
+        unsigned Count = static_cast<unsigned>(i);
+        if (Count >= Most.Value) Most = {Entry, Count};
+    }
+    return Most.Key.get() * 100 + static_cast<int>(Most.Value);
+}
+int ints(int a, unsigned b) { Tuple<int, unsigned> M; M = {a, b}; return M.Key + static_cast<int>(M.Value); }
+int run() { int r = best<Name>(3); return r + ints(4, 5) * 100000 + log_ % 97; }

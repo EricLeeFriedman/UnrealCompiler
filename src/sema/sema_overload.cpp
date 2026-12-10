@@ -713,6 +713,9 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         }
         case TypeKind::Array:
         case TypeKind::Function: return conv_of(Rank::None);
+        // A vector of numbers ("__m128"): not from a number, an enum or a pointer. (From another
+        // vector the same size, a conversion clang allows of some: not judged.)
+        case TypeKind::Vector: return conv_of(f.kind == TypeKind::Vector ? Rank::Unknown : Rank::None);
         default: return conv_of(Rank::Unknown);
     }
 }
@@ -1428,11 +1431,13 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     }
     // The object a member function is called on.
     bool takes_object = is_member_function(s, fn) && !is_static_member(s, fn) && p->decls.data[fn].name != kNameConstructor;
-    if (takes_object) {
-        if (object == nullptr || object->type == 0) {
-            set->list.push(c);
-            return;
-        }
+    if (takes_object && (object == nullptr || object->type == 0)) {
+        // No object, "FChannel::Toggle(Name, b)" outside the class: a contrived one, which is
+        // not judged here; but an argument the function cannot take still rules it out (beside
+        // a static member that takes them).
+        c.conv[c.conv_count++] = conv_of(Rank::Unknown);
+        c.has_object = true;
+    } else if (takes_object) {
         u32 oq = qt_quals(canonical(s, object->type));
         u32 fq = ((ft.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ft.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
         bool lvalue = object->category == kLvalue;
@@ -2158,6 +2163,40 @@ const char* overload_why_name(u8 why) {
     }
 }
 
+namespace {
+
+// With no operand of a class, an operator function is a candidate only if it takes an operand
+// of an enumeration as that enumeration or a reference to it ([over.match.oper]/3):
+// operator+(const FbxString&, int), brought in by "using namespace fbxsdk;", is none for
+// "A::Shift + B::StartShift". (A template not deduced yet is kept.)
+void keep_enum_operators(Set* set, const Expr* operands, u32 count) {
+    Sema* s = set->s;
+    u32 kept = 0;
+    for (u32 i = 0; i < set->list.count; ++i) {
+        const Candidate& c = set->list.data[i];
+        QualType function = c.decl != 0 ? decl_type(s, c.decl, c.inst) : 0;
+        bool keep = true;
+        if (function != 0 && !is_unresolved(s, function) && canonical_type(s, function).kind == TypeKind::Function) {
+            const Type ft = canonical_type(s, function);
+            keep = false;
+            for (u32 k = 0; k < count && k < ft.c && !keep; ++k) {
+                // (A reversed candidate was given the operands swapped.)
+                u32 operand = c.reversed && count == 2 ? 1 - k : k;
+                QualType enumeration = canonical(s, operands[operand].type) & ~kQualMask;
+                if (type_of(s, enumeration).kind != TypeKind::Enum) continue;
+                Type pt = canonical_type(s, s->type_lists.data[ft.b + k]);
+                QualType param = canonical(s, s->type_lists.data[ft.b + k]);
+                if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = canonical(s, pt.a);
+                keep = (param & ~kQualMask) == enumeration;
+            }
+        }
+        if (keep) set->list.data[kept++] = c;
+    }
+    set->list.count = kept;
+}
+
+}  // namespace
+
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
@@ -2196,6 +2235,9 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
         add_member_candidates(&set, name, &swapped[0], swapped + 1, 1, true);
         add_nonmember_candidates(&set, function, name, swapped, 2, true);
     }
+    bool any_class = false;
+    for (u32 i = 0; i < count; ++i) any_class = any_class || canonical_type(s, operands[i].type).kind == TypeKind::Record;
+    if (!any_class) keep_enum_operators(&set, operands, count);
     out = choose(&set);
     temp_end(temp);
     // Not an answer that is unknown inside a concept's question, where depth can cut one short.

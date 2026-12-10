@@ -4247,6 +4247,35 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
     return true;
 }
 
+// Whether every operator= class `self` declares that is no template takes the class itself (by
+// reference or by value), and it declares one.
+static bool only_self_assignments(Sema* s, QualType self) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* assigns = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
+    bool any = false;
+    for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind == DeclKind::FunctionTemplate || (d.flags & kDeclTemplated)) continue;
+        if (++steps > 64 || d.kind != DeclKind::Function) return false;
+        QualType assign_type = expr_decl_type(s, x, env);
+        if (assign_type == 0 || is_unresolved(s, assign_type)) return false;
+        const Type at = canonical_type(s, assign_type);
+        if (at.kind != TypeKind::Function || at.c != 1) return false;
+        QualType taken = canonical(s, s->type_lists.data[at.b]);
+        const Type tc = type_of(s, taken);
+        if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) taken = canonical(s, tc.a);
+        if ((taken & ~kQualMask) != (canonical(s, self) & ~kQualMask)) return false;
+        any = true;
+    }
+    return any;
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -4296,6 +4325,20 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         bool templates = false;
         QualType self = canonical(s, operands[0].type) & ~kQualMask;
         if (r.kind == Overload::None && assignment_members(s, self, &declares, &can_move, &templates) && !declares && templates) return lvalue(self);
+        // (A class whose every operator= that is no template takes the class itself, where the
+        // list's conversion to it is not judged: each takes an object the list makes, a
+        // temporary, so the one an rvalue of the class is given wins, "Pair = {Entry, N}" by
+        // TTuple's operator=(TTuple&&).)
+        if (r.kind == Overload::Unknown && r.why == kWhyConversion && only_self_assignments(s, self)) {
+            Expr made[2] = {operands[0], prvalue(self)};
+            OverloadResult by_object = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), made, 2, false);
+            if (by_object.kind == Overload::Chosen && !(s->p->decls.data[by_object.decl].flags & kDeclTemplated)) {
+                judge_chosen(t, by_object.decl);
+                want_body(s, by_object.decl, by_object.inst);
+                note_operator(t, by_object.decl, by_object.inst, kWhyNone);
+                return by_object.value;
+            }
+        }
     }
     if (op == Tok::Equal) {
         if (ca.kind == TypeKind::Record) {
@@ -6098,6 +6141,23 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         typer_begin_inst(s, &t, fn, env.inst);
     } else {
         typer_begin(s, &t, fn);
+    }
+    if (t.auto_count == 0) {
+        // In a lambda with "auto" parameters, read for one call's types (bind_auto_subs): those
+        // parameters are declared as that call has them, "decltype(*Data)".
+        u64 variant = 0;
+        for (u32 i = 0; i < s->pack_subs.count && t.auto_count < 8; ++i) {
+            const PackSub& sub = s->pack_subs.data[i];
+            if (sub.arg.kind != ArgKind::Type || sub.arg.type == 0 || p->decls.data[sub.param].kind != DeclKind::Param) continue;
+            // (A parameter of a lambda written in the function.)
+            u32 owner = p->decls.data[sub.param].parent;
+            for (u32 steps = 0; owner != 0 && owner != fn && steps < 64; ++steps) owner = p->decls.data[owner].parent;
+            if (owner != fn) continue;
+            t.auto_params[t.auto_count] = sub.param;
+            t.auto_types[t.auto_count++] = sub.arg.type;
+            variant = hash_u64(variant ^ canonical(s, sub.arg.type) ^ (u64{sub.param} << 32));
+        }
+        if (t.auto_count != 0) t.variant = hash_u64(variant ^ 0xD6E8FEB86659FD93ull) | 1;
     }
     ++s->unevaluated;
     const Node n = p->nodes.data[*kept];

@@ -1,0 +1,4 @@
+struct V { const char* p; int n; };
+struct N { int v; N(V s) : v(s.n) {} N(const N& o) : v(o.v + 100) {} };
+static N Get() { static const N X((N(V{"a", 3}))); return X; }
+int run() { N a((N(V{"b", 4}))); return Get().v + a.v * 1000; }

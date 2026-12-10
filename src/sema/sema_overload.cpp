@@ -2587,6 +2587,10 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* f
     u32 to_bool_inst = 0;
     bool several = false;
     bool templates = false;
+    u32 own = 0;
+    u32 own_inst = 0;
+    QualType own_type = 0;
+    bool own_several = false;
     QualType bool_type = type_builtin(s, Builtin::Bool);
     for (u32 next = 0; next < count; ++next) {
         u32 def = 0;
@@ -2635,6 +2639,17 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* f
                 to_bool = x;
                 to_bool_inst = env;
             }
+            // (Of the object's own constness only, for an object that is not const: those bind
+            // the object better than any "const" one, "operator T*()" before "operator const T*()
+            // const".)
+            if (!is_const && !(ft.flags & kTypeConst)) {
+                if (own != 0 && plain != own_type) own_several = true;
+                if (own == 0) {
+                    own = x;
+                    own_inst = env;
+                    own_type = plain;
+                }
+            }
             if (chosen != 0 && plain != chosen_type) several = true;
             // (Of "operator T() const&" and "operator T() &&", the first: what an object that
             // is named converts by.)
@@ -2659,6 +2674,11 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* f
         return 1;
     }
     if (chosen == 0) return templates ? -1 : 0;
+    if (several && !templates && own != 0 && !own_several) {
+        *fn = own;
+        *inst = own_inst;
+        return 1;
+    }
     if (several || templates) return -1;
     *fn = chosen;
     *inst = chosen_inst;

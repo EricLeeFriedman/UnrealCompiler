@@ -532,16 +532,16 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
             return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::IsTrivial:
             if (!copyable || !trivial_default) return Answer::No;
-            return unknown || (facts & kClassDeletedDefault) ? Answer::Unknown : Answer::Yes;
+            return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::IsStandardLayout:
             if (facts & kClassNotStandardLayout) return Answer::No;
             return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::IsPod:
             if (!copyable || !trivial_default || (facts & kClassNotStandardLayout)) return Answer::No;
-            return unknown || (facts & kClassDeletedDefault) ? Answer::Unknown : Answer::Yes;
+            return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::HasTrivialConstructor:
             if (!trivial_default) return Answer::No;
-            return unknown || (facts & kClassDeletedDefault) ? Answer::Unknown : Answer::Yes;
+            return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::HasTrivialCopy:
             if (facts & kClassNonTrivialCopy) return Answer::No;
             return unknown ? Answer::Unknown : Answer::Yes;

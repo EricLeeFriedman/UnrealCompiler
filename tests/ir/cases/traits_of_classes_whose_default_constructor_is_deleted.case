@@ -1,0 +1,15 @@
+struct Payload { Payload() = delete; Payload(int k, unsigned i) : kind(k), index(i) {} int kind; unsigned index; };
+struct Holds { Payload p; };
+struct Derived : Payload { using Payload::Payload; };
+struct Plain { Plain() = delete; int x; };
+struct NoDefault { NoDefault(int) {} int x; };
+struct HoldsNoDefault { NoDefault n; };
+template <class T, bool = __is_pod(T)> struct Pass { static int how(const T&) { return 1; } };
+template <class T> struct Pass<T, false> { static int how(const T&) { return 2; } };
+int run() {
+  Payload p(3, 4);
+  int traits = __is_pod(Payload) + __is_trivial(Payload) * 2 + __has_trivial_constructor(Payload) * 4 + __is_pod(Holds) * 8 +
+               __is_trivial(Derived) * 16 + __is_pod(Plain) * 32 + __is_trivial(NoDefault) * 64 + __is_trivial(HoldsNoDefault) * 128 +
+               __has_trivial_constructor(HoldsNoDefault) * 256;
+  return traits + Pass<Payload>::how(p) * 1000 + Pass<NoDefault>::how(NoDefault(1)) * 10000 + p.kind * 100000;
+}

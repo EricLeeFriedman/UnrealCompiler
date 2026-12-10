@@ -1,0 +1,21 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+struct FName { int id; FName(int i) : id(i) {} FName(const char* s) : id(s[0]) {} };
+struct FString { const char* p; FString(const char* s) : p(s) {} };
+struct Def {
+    struct Info;
+    Def(const FName n, const FString f, const bool m = true) : name(n), fn(f), count(0), mut(m) {}
+    Def(const FName n, const FString f, const FName c, const FString cf, const bool m = true) : name(n), fn(f), count(1), mut(m) {}
+    Def(const FName n, const FString f, std::initializer_list<Info> l, const bool m = true);
+    FName name; FString fn;
+    struct Info { FName ctx; FString count; };
+    int count; bool mut;
+};
+Def::Def(const FName n, const FString f, std::initializer_list<Info> l, const bool m) : name(n), fn(f), count(0), mut(m) { for (const Info& i : l) count += i.ctx.id; }
+struct Arr { int total; void Add(Def&& d) { total += d.count + (d.mut ? 1000 : 0); } void Add(const Def& d) { total += d.count; } };
+int run() {
+    Arr a{0}; FName V(3);
+    a.Add({"N", "R", false});
+    a.Add({"P", "R", V, "C", false});
+    a.Add({"UV", "R", {{V, "C"}, {FName(5), "D"}}, false});
+    return a.total;
+}

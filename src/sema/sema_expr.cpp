@@ -1589,7 +1589,9 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
         // (Or a template parameter of the lambda's own, "[]<typename T>(T* P)": deduced as
         // "auto" is, where the parameter's type is that name alone with what "auto" may have.)
         u32 named = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
-        bool own_param = named != 0 && s->p->decls.data[named].kind == DeclKind::TemplateTypeParam && !(s->p->decls.data[named].flags & kDeclPack);
+        // (A pack of its own for a parameter pack, "[]<typename... TArgs>(TArgs&&... InArgs)".)
+        bool own_param = named != 0 && s->p->decls.data[named].kind == DeclKind::TemplateTypeParam &&
+                         (!(s->p->decls.data[named].flags & kDeclPack) || (s->p->decls.data[param].flags & kDeclPack));
         if ((k == Kw::auto_ || own_param) && !is_auto) {
             is_auto = true;
         } else if (k == Kw::const_) {
@@ -1687,6 +1689,7 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
     if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
     u32 arrow = 0;
     u32 body_tok = 0;
+    u32 clause = 0;  // a requires-clause after the parameters: where the type after "->" ends
     for (u32 steps = 0; tok < limit && steps < 256; ++tok, ++steps) {
         Tok kind = tok_at(s, tok).kind;
         if (kind == Tok::LBrace) {
@@ -1694,17 +1697,20 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
             break;
         }
         if (kind == Tok::Arrow && arrow == 0) arrow = tok;
+        if (kw_at(s, tok) == Kw::requires_ && clause == 0) clause = tok;
         if (kind == Tok::LParen || kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
         if (kind == Tok::Less) {
             u32 after = skip_template_args(s, tok);
             if (after != 0) tok = after - 1;
         }
     }
+    // (The return type stops at the clause: "-> R& requires C<T> {".)
+    u32 type_end = clause > arrow && arrow != 0 ? clause : body_tok;
     // "-> auto" is what the body returns, as with nothing written; "-> decltype(auto)" is the
     // type of what it returns as decltype has it, a reference for an lvalue.
-    bool arrow_auto = arrow != 0 && kw_at(s, arrow + 1) == Kw::auto_ && arrow + 2 == body_tok;
+    bool arrow_auto = arrow != 0 && kw_at(s, arrow + 1) == Kw::auto_ && arrow + 2 == type_end;
     bool decltype_auto = arrow != 0 && kw_at(s, arrow + 1) == Kw::decltype_ && tok_is(s, arrow + 2, Tok::LParen) && kw_at(s, arrow + 3) == Kw::auto_ &&
-                         tok_is(s, arrow + 4, Tok::RParen) && arrow + 5 == body_tok;
+                         tok_is(s, arrow + 4, Tok::RParen) && arrow + 5 == type_end;
     // "-> const auto&", "-> auto&", "-> auto&&", "-> auto*": what the body returns, as a
     // variable declared so would be.
     u32 auto_quals = 0;
@@ -1712,22 +1718,22 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
     bool auto_form = false;
     if (arrow != 0 && body_tok != 0 && !arrow_auto && !decltype_auto) {
         u32 k = arrow + 1;
-        if (k < body_tok && kw_at(s, k) == Kw::const_) {
+        if (k < type_end && kw_at(s, k) == Kw::const_) {
             auto_quals |= kQualConst;
             ++k;
         }
-        if (k < body_tok && kw_at(s, k) == Kw::auto_) {
+        if (k < type_end && kw_at(s, k) == Kw::auto_) {
             ++k;
-            if (k < body_tok && kw_at(s, k) == Kw::const_) {
+            if (k < type_end && kw_at(s, k) == Kw::const_) {
                 auto_quals |= kQualConst;
                 ++k;
             }
-            Tok op = k < body_tok ? tok_at(s, k).kind : Tok::None;
+            Tok op = k < type_end ? tok_at(s, k).kind : Tok::None;
             if (op == Tok::Amp || op == Tok::AmpAmp || op == Tok::Star) {
                 auto_op = op;
                 ++k;
             }
-            auto_form = k == body_tok;
+            auto_form = k == type_end;
         }
     }
     if (!generic && arrow != 0 && body_tok != 0 && !arrow_auto && !decltype_auto && !auto_form) {
@@ -1739,7 +1745,7 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
             bind_auto_params(&probe, lambda, bound, variant, bound_count);
             pushed = bind_auto_subs(&probe);
         }
-        QualType written = read_type_id(s, arrow + 1, body_tok, t->env);
+        QualType written = read_type_id(s, arrow + 1, type_end, t->env);
         s->pack_subs.truncate(s->pack_subs.count - pushed);
         if (written != 0 && !is_unresolved(s, written)) result = written;
     } else if (!generic && body_tok != 0 && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
@@ -6920,16 +6926,17 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                     param = canonical(s, pc.a);
                     pc = type_of(s, param);
                 }
-                if (argc == 1 && pc.kind == TypeKind::Record && pc.d != 0) {
+                if (pc.kind == TypeKind::Record && pc.d != 0) {
                     // "T({a, b})" by the constructor that takes a std::initializer_list: as "T{a, b}"
-                    // makes it, if every element is something an element is made from.
+                    // makes it, if every element is something an element is made from. (Or one
+                    // of several arguments, "T{N, F, {{V, C}, {U, D}}}": the list it is given.)
                     const Inst& in = s->insts.data[pc.d];
                     u32 tmpl = in.tmpl;
                     Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
                     if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) {
                         const TArg element = in.arg_count == 1 ? s->targs.data[in.first_arg] : TArg{};
                         if (element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return unknown_result;
-                        for (u32 item = p->nodes.data[list_nodes[0]].first; item != 0; item = p->nodes.data[item].next) {
+                        for (u32 item = p->nodes.data[list_nodes[i]].first; item != 0; item = p->nodes.data[item].next) {
                             if (p->nodes.data[item].kind == NodeKind::Pack) {
                                 // ("{ C::StaticStruct()... }": each element of the pack.)
                                 PackUse use = {};
@@ -6951,6 +6958,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                             Expr one = p->nodes.data[item].kind == NodeKind::InitList ? Expr{} : type_expr(t, item, depth + 1);
                             if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
                         }
+                        if (argc != 1) continue;
                         r.list_element = element.type;
                         return r;
                     }

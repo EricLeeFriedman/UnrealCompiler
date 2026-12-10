@@ -1,0 +1,22 @@
+template <class C> struct Tr {};
+template <class C> struct Al {};
+template <class E, class T = Tr<E>, class A = Al<E>> struct Str { E d[8]; int n; };
+using string = Str<char>;
+template <class E, class T, class A> Str<E, T, A> operator+(const E* const l, const Str<E, T, A>& r) { Str<E, T, A> s = r; s.n += l[0]; return s; }
+template <class E, class T, class A> Str<E, T, A> operator+(const E l, const Str<E, T, A>& r) { Str<E, T, A> s = r; s.n += l * 5; return s; }
+template <class E, class T, class A> Str<E, T, A> operator+(const E l, Str<E, T, A>&& r) { Str<E, T, A> s = r; s.n += l * 7; return s; }
+struct N { int i; };
+struct P { N Key; union { int VI; unsigned VU; float VF; }; };
+int take(const P& p) { return p.Key.i * 100 + p.VI; }
+int run() {
+    string n{};
+    const char* p = "a";
+    string t = p + n;
+    string v = 'b' + n;
+    string w = 'c' + string{};
+    N k{3};
+    P a = P({k, {7}});
+    P b{k, {9}};
+    P c{k};
+    return (t.n + v.n + w.n) % 1000 + take(a) * 1000 + take(b) * 1000000 + c.VI;
+}

@@ -1,0 +1,23 @@
+enum class Flags : unsigned { None = 0, A = 1, B = 4, C = 16 };
+constexpr Flags& operator|=(Flags& l, Flags r) { return l = (Flags)((unsigned)l | (unsigned)r); }
+constexpr unsigned& add_into(unsigned& total, unsigned n) { return total = total + n; }
+constexpr void set_to(unsigned& out, unsigned v) { out = v; }
+constexpr void step(const int*& p) { ++p; }
+struct Adder {
+  unsigned by;
+  constexpr void apply(unsigned& o) const { o += by; }
+};
+constexpr Flags gather(bool b) {
+  Flags r = Flags::None;
+  r |= Flags::A;
+  if (b) r |= Flags::C;
+  return r;
+}
+constexpr unsigned sum() { unsigned t = 2; add_into(t, 3); add_into(t, 10); return t; }
+constexpr unsigned set() { unsigned t = 1; set_to(t, 40); return t; }
+constexpr int second() { const int a[3] = {5, 6, 7}; const int* p = a; step(p); step(p); return *p; }
+constexpr unsigned added() { unsigned t = 1; Adder x{100}; x.apply(t); x.apply(t); return t; }
+int run() {
+  enum : unsigned { kG = (unsigned)gather(true), kH = (unsigned)gather(false), kS = sum(), kT = set(), kP = second(), kA = added() };
+  return static_cast<int>(kG + kH * 100 + kS * 1000 + kT * 100000 + kP * 10000000 + kA);
+}

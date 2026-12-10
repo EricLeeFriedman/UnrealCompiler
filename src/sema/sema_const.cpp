@@ -2500,8 +2500,19 @@ bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
     return ok;
 }
 
+// Whether a parameter of type `pt` is a reference the function may write a number or pointer
+// through ("void set(unsigned& out)"): its argument's place is given what it holds at the end.
+bool writes_through(Sema* s, QualType pt) {
+    if (pt == 0 || is_unresolved(s, pt)) return false;
+    const Type ct = canonical_type(s, pt);
+    if (ct.kind != TypeKind::LValueRef || is_unresolved(s, ct.a)) return false;
+    QualType held = canonical(s, ct.a);
+    return (held & kQualConst) == 0 && type_of(s, held).kind != TypeKind::Record;
+}
+
 // Constexpr function `chosen`, of type `fn_type`, run in instance `body_inst` on the arguments'
-// values, for object `this_value` if it is a member function called on one.
+// values, for object `this_value` if it is a member function called on one. An argument for a
+// parameter that writes_through is left holding the parameter's value at the end.
 bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -2547,6 +2558,12 @@ bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* a
     Eval inner = {s, Env{body_inst, chosen}, Why::None, &frame, e->calls + 1, cells, this_value};
     Value result = {};
     Flow flow = exec(&inner, fd.init, &result, depth + 1);
+    // (A function that gives nothing may end without a return.)
+    bool gives_void = !is_unresolved(s, ft.a) && canonical_type(s, ft.a).kind == TypeKind::Builtin && canonical_type(s, ft.a).builtin == Builtin::Void;
+    if (flow == Flow::Next && gives_void) flow = Flow::Return;
+    for (u32 i = 0; flow == Flow::Return && i < argc && i < ft.c && i < frame.count; ++i) {
+        if (writes_through(s, s->type_lists.data[ft.b + i])) args[i] = frame.values[i];
+    }
     // This call's arrays are gone; an object it returns is moved down to where they started.
     bool kept = flow == Flow::Return && keep_result(&inner, &result, cells_before);
     if (!kept) cells->count = cells_before;
@@ -2555,7 +2572,7 @@ bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* a
     if (!kept) return fail(e, Why::Call);
     // As the return type holds it. (A reference returned, "const T& Max(const T&, const T&)",
     // is read: its value is what a constant needs of it.)
-    if (result.object == 0 && !is_unresolved(s, ft.a)) {
+    if (result.object == 0 && !is_unresolved(s, ft.a) && !gives_void) {
         const Type rc = canonical_type(s, ft.a);
         QualType held = rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef ? rc.a : ft.a;
         bool ok = false;
@@ -2634,9 +2651,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     }
     // The arguments' values.
     Value args[16];  // plain-data-ok: filled below up to `argc`
+    u32 arg_nodes[16];  // plain-data-ok: filled below up to `argc`
     u32 argc = 0;
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc >= 16 || p->nodes.data[arg].kind == NodeKind::Pack) return fail(e, Why::Call);
+        arg_nodes[argc] = arg;
         if (const Node an = p->nodes.data[arg]; an.kind == NodeKind::Unary && static_cast<Tok>(an.op) == Tok::Amp) {
             QualType held = expression_type(e, arg, depth + 1);
             if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::MemberPointer) {
@@ -2790,7 +2809,20 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     }
     temp_end(args_temp);
     if (chosen == 0 || ambiguous || !is_constexpr_function(s, chosen)) return fail(e, Why::Call);
-    return run_function(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
+    Value given[16];  // plain-data-ok: copied below up to `argc`
+    for (u32 i = 0; i < argc; ++i) given[i] = args[i];
+    if (!run_function(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth)) return false;
+    // What the function wrote through a reference, into the argument's place.
+    const Type ft = canonical_type(s, fn_type);
+    for (u32 i = 0; i < argc && i < ft.c; ++i) {
+        if (!writes_through(s, s->type_lists.data[ft.b + i]) || is_record_value(s, given[i])) continue;
+        const Value& now = args[i];
+        if (now.bits == given[i].bits && now.width == given[i].width && now.object == given[i].object) continue;
+        Value* place = place_of(e, arg_nodes[i], depth + 1);
+        if (place == nullptr || is_persistent_slot(s, place)) return fail(e, Why::Call);
+        *place = now.object != 0 ? now : stored_as(*place, now);
+    }
+    return true;
 }
 
 // A string literal of plain characters, as an argument of a constexpr call: an array of its

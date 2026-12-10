@@ -7062,6 +7062,32 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
     return true;
 }
 
+// A lambda's parameter pack whose type expands a template parameter pack of the function it is
+// written in, "[](ArgsType... Args)": the type of each of its parameters, as `env` has that
+// pack. False if it names no such pack, or that pack has no argument there.
+static bool lambda_pack_types(Sema* s, u32 param, Env env, QualType* out, u32 cap, u32* count) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr || env.inst == 0) return false;
+    u32 ellipsis = 0;
+    for (u32 tok = sx->spec_first; tok < sx->decl_end && ellipsis == 0; ++tok) {
+        if (tok_is(s, tok, Tok::Ellipsis)) ellipsis = tok;
+    }
+    if (ellipsis <= sx->spec_first) return false;
+    u32 packs[8] = {};
+    u32 found = 0;
+    u32 n = 0;
+    if (!find_packs(s, sx->spec_first, ellipsis, env, packs, 8, &found, &n) || found == 0 || n > cap) return false;
+    for (u32 i = 0; i < n; ++i) {
+        pack_begin(s, packs, found, env, i);
+        QualType type = read_type_id(s, sx->spec_first, ellipsis, env);
+        pack_end(s, found);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        out[i] = type;
+    }
+    *count = n;
+    return true;
+}
+
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -7102,6 +7128,14 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         if (param == pack) {
             // "auto&&... Values": one parameter for each argument left, as declared.
             generic = true;
+            QualType expanded[kMaxCallArgs] = {};
+            u32 expanded_count = 0;
+            if (lambda_pack_types(s, param, there.env, expanded, kMaxCallArgs, &expanded_count)) {
+                // ("ArgsType... Args": the types the enclosing template's pack has.)
+                if (count + expanded_count != argc) return 0;
+                for (u32 k = 0; k < expanded_count; ++k) params[count++] = expanded[k];
+                break;
+            }
             for (; count < argc; ++count) {
                 params[count] = auto_param_type(s, param, args[count]);
                 if (params[count] == 0) return 0;

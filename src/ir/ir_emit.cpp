@@ -1386,6 +1386,71 @@ Passing result_passing(const Module* m, Sema* s, QualType type, bool with_this) 
     return pass;
 }
 
+// Whether the implicit copy assignment of objects of `type`, as a member, is trivial and not
+// deleted (clang's hasSimpleCopyAssignment, which its Microsoft ABI asks of a class returned in
+// a register): not a reference or a const object, not a lambda's closure that has a capture,
+// and for a class, one whose copy assignment is not declared, or declared "= default", and is
+// not taken away by a move, and whose bases and members are such.
+bool copy_assignment_simple(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (qt_quals(canonical(s, type)) & kQualConst) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return copy_assignment_simple(s, c.a, depth + 1);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return false;
+    if (c.kind == TypeKind::Closure) {
+        // ("[]" alone: its copy assignment is defaulted; any capture, even "[=]", deletes it.)
+        u32 open = p->nodes.data[c.a].tok;
+        return tok_is(s, open, Tok::LSquare) && tok_is(s, open + 1, Tok::RSquare);
+    }
+    if (c.kind != TypeKind::Record) return true;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, type, &why);
+    if (layout == nullptr) return false;
+    QualType self = canonical(s, type) & ~kQualMask;
+    u32 scope = p->decls.data[layout->decl].own_scope;
+    bool copy_declared = false;
+    bool move_declared = false;
+    u32 names[2] = {kNameOperatorTok + static_cast<u32>(Tok::Equal), kNameConstructor};
+    for (u32 n = 0; n < 2; ++n) {
+        const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | names[n]) : nullptr;
+        for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || d.kind != DeclKind::Function) continue;
+            QualType ft = decl_type(s, x, layout->inst);
+            if (ft == 0 || is_unresolved(s, ft)) return false;
+            const Type fc = canonical_type(s, ft);
+            if (fc.kind != TypeKind::Function || fc.c == 0) continue;
+            const Type first = canonical_type(s, s->type_lists.data[fc.b]);
+            bool rref = first.kind == TypeKind::RValueRef;
+            QualType named = first.kind == TypeKind::LValueRef || rref ? canonical(s, first.a) & ~kQualMask : canonical(s, s->type_lists.data[fc.b]) & ~kQualMask;
+            if (named != self || fc.c != 1) continue;
+            if (n == 1) {
+                if (rref) move_declared = true;  // (a move constructor takes the copy assignment away)
+                continue;
+            }
+            if (rref) {
+                move_declared = true;
+                continue;
+            }
+            copy_declared = true;
+            const DeclSyntax* sx = syntax_or_null(s, x);
+            if (sx == nullptr || !(sx->extra & kSyntaxDefaulted)) return false;
+        }
+    }
+    if (move_declared && !copy_declared) return false;
+    for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Field) continue;
+        if (!copy_assignment_simple(s, decl_type(s, child, layout->inst), depth + 1)) return false;
+    }
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        if (!copy_assignment_simple(s, type_record(s, tag_key(s, base.decl), base.inst), depth + 1)) return false;
+    }
+    return true;
+}
+
 Passing result_passing(Sema* s, QualType type, bool with_this) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
@@ -1402,14 +1467,22 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
     }
     pass = param_passing(s, type);
     if (pass.how != kPassCoerced) return pass;
-    // In a register only if the class is an aggregate as C++14 had it: no base, and no member
-    // that is not public.
+    // In a register only if the class is an aggregate as C++14 had it, as clang's Microsoft ABI
+    // has it (isTrivialForMSVC): no base, no member that is not public, no constructor the
+    // program provides (one "= default" or "= delete" where it is declared is not), no
+    // constructor template, and a copy assignment that is simple.
     const RecordLayout* layout = plain_layout(s, type);
-    bool aggregate = !with_this && layout->base_count == 0 && !(layout->flags & kLayoutUserCtorDtor);
+    bool aggregate = !with_this && layout->base_count == 0;
     for (u32 child = s->p->decls.data[layout->decl].first_child; child != 0 && aggregate; child = s->p->decls.data[child].next) {
         const Decl& d = s->p->decls.data[child];
         if (d.kind == DeclKind::Field && (d.reserved & kDeclAccessMask) != kDeclPublic) aggregate = false;
+        if (d.name != kNameConstructor || (d.flags & kDeclFriend)) continue;
+        if (d.kind == DeclKind::FunctionTemplate) aggregate = false;
+        if (d.kind != DeclKind::Function) continue;
+        const DeclSyntax* sx = syntax_or_null(s, child);
+        if (sx == nullptr || !(sx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) aggregate = false;
     }
+    if (aggregate) aggregate = copy_assignment_simple(s, canonical(s, type) & ~kQualMask, 0);
     if (!aggregate) {
         pass.how = kPassAddress;
         pass.scalar = Scalar{};

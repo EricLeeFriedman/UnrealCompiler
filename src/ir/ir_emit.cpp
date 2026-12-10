@@ -5750,7 +5750,7 @@ Val through_conversion_to(Emit* e, Val object, QualType to) {
 }
 
 // What the member function `fn` of the object `object`, which takes no arguments and returns
-// `target`, a number or a pointer or a reference to one, gives when called.
+// `target`, a number or a pointer or a reference to one, or a class object, gives when called.
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -5760,7 +5760,10 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     Scalar sc = scalar_of(s, value_type);
     // (A reference to an object is that object: an operator-> may return one, for its own operator->.)
     bool refers_to_object = by_reference && sc.kind == kNone && canonical_type(s, value_type).kind == TypeKind::Record;
-    if ((sc.kind == kNone && !refers_to_object) || sc.kind == kVoid) return fail(e, "a value of this type");
+    // An object returned by value (an operator-> returning a wrapper that has its own, as
+    // TArrowWrapper does): made in a temporary, which is that object.
+    bool makes_object = !by_reference && sc.kind == kNone && canonical_type(s, value_type).kind == TypeKind::Record;
+    if ((sc.kind == kNone && !refers_to_object && !makes_object) || sc.kind == kVoid) return fail(e, "a value of this type");
     bool unknown = false;
     if ((function_facts(s, fn, inst, &unknown) & kFactVirtual) != 0 || unknown) return fail(e, "a conversion function that may be virtual");
     // The function may be a base's: it is given that part of the object.
@@ -5786,6 +5789,27 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
         bool added = false;
         e->m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
         if (added) e->m->wanted.push(Entity{definition, inst});
+    }
+    if (makes_object) {
+        Passing result = result_passing(e->m, s, target, true);
+        if (result.how != kPassAddress && result.how != kPassCoerced) return fail(e, "a value of this type");
+        Str made = temp_slot(e, result.size, result.align);
+        if (e->why != nullptr) return Val{};
+        push_temp(e, made, value_type & ~kQualMask);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Val v = {};
+        v.type = value_type & ~kQualMask;
+        v.is_lvalue = true;
+        if (result.how == kPassAddress) {
+            putf(e->out, "  call void @\"%.*s\"(ptr %.*s, ptr sret([%u x i8]) align %u %.*s)\n", S(name), S(self), result.size, result.align, S(made));
+        } else {
+            Str bits = temp_name(e);
+            putf(e->out, "  %.*s = call %s @\"%.*s\"(ptr %.*s)\n", S(bits), reg_type(result.scalar), S(name), S(self));
+            putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", reg_type(result.scalar), S(bits), S(made), result.align);
+        }
+        v.text = made;
+        return v;
     }
     ensure_block(e);
     Val v = {};

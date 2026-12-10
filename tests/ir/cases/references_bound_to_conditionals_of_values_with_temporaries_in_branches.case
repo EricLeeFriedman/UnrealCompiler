@@ -1,0 +1,17 @@
+int log_ = 0;
+struct S { int v; S(int x) : v(x) {} S(const S& o) : v(o.v) {} ~S() { log_ = log_ * 10 + v % 10; } };
+S Name(const S& s) { return S(s.v + 1); }
+S Join(const S& a, const S& b) { return S(a.v * 10 + b.v); }
+int run() {
+    bool c = log_ == 0;
+    int r = 0;
+    {
+        const S& n = c ? Name(S(3)) : Join(S(1), S(2));
+        r = n.v * 1000 + log_;
+    }
+    {
+        const S& m = !c ? Name(S(3)) : Join(S(1), S(2));
+        r += m.v * 100000;
+    }
+    return r + log_ % 1000;
+}

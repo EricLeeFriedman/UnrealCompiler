@@ -11944,6 +11944,31 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
+        // (Bound to an lvalue, "T& r = c ? *p : Make(Default());": no temporary is bound to it,
+        // and the expression's temporaries end with it, [class.temporary].)
+        if (body_expr(&e->typer, init).category == kLvalue) {
+            flush_temps(e);
+            return;
+        }
+        // (Bound to one temporary, the value of "c ? F(G()) : H()": that one lives as long as the
+        // reference, and the others, made in one branch or the other, end with the expression.)
+        for (u32 i = 0; i < e->temp_count; ++i) {
+            if (!str_eq(e->temp_at[i], object.text) || e->temp_flag[i].len != 0) continue;
+            bool others_flagged = false;
+            for (u32 k = 0; k < e->temp_count; ++k) others_flagged = others_flagged || (k != i && e->temp_flag[k].len != 0);
+            if (!others_flagged) break;
+            Str kept_at = e->temp_at[i];
+            QualType kept_type = e->temp_type[i];
+            for (u32 k = i + 1; k < e->temp_count; ++k) {
+                e->temp_at[k - 1] = e->temp_at[k];
+                e->temp_type[k - 1] = e->temp_type[k];
+                e->temp_flag[k - 1] = e->temp_flag[k];
+            }
+            --e->temp_count;
+            flush_temps(e);
+            push_clean(e, kept_at, kept_type);
+            return;
+        }
         // A temporary a reference is bound to lives as long as the reference.
         for (u32 i = 0; i < e->temp_count; ++i) {
             if (e->temp_flag[i].len != 0) {

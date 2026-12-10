@@ -761,6 +761,91 @@ bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 d
     return false;
 }
 
+// The virtual bases of `layout`'s class in the order clang's CXXRecordDecl::vbases() has them:
+// for each direct base, its own virtual bases, then the base itself if it is virtual. Each
+// class once, as its layout. False if the bases are not known or there are more than `cap`.
+bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** out, u32* count, u32 cap, u32 depth) {
+    if (depth > 32) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, layout->decl, layout->inst, &def, &env, &why)) return false;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec b = bases[i];
+        const RecordLayout* inner = layout_of(s, b.decl, b.inst, &why);
+        if (inner == nullptr) return false;
+        const RecordLayout* own[16] = {};
+        u32 own_count = 0;
+        if (inner->vbase_count != 0 && !collect_vbases(s, inner, own, &own_count, 16, depth + 1)) return false;
+        if (b.is_virtual) {
+            if (own_count == 16) return false;
+            own[own_count++] = inner;
+        }
+        for (u32 k = 0; k < own_count; ++k) {
+            bool have = false;
+            for (u32 j = 0; j < *count && !have; ++j) have = out[j] == own[k];
+            if (have) continue;
+            if (*count == cap) return false;
+            out[(*count)++] = own[k];
+        }
+    }
+    return true;
+}
+
+// The entry of virtual base `vbase` in the vbtable of an object of `layout`'s class, as clang
+// numbers them: 0 is the vbptr's own place, then those of the base the vbptr is shared with,
+// then the rest in vbases() order. False if that cannot be told.
+bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth) {
+    if (depth > 32) return false;
+    const RecordLayout* order[32] = {};
+    u32 count = 0;
+    if (layout->shared_vbptr_base.decl != 0) {
+        Why why = Why::None;
+        const RecordLayout* shared = layout_of(s, layout->shared_vbptr_base.decl, layout->shared_vbptr_base.inst, &why);
+        if (shared == nullptr || !collect_vbases(s, shared, order, &count, 32, 0)) return false;
+        // (The shared base's own numbering, which this class keeps: worked out the same way.)
+        for (u32 i = 0; i < count; ++i) {
+            if (order[i] == vbase) return vbtable_index(s, shared, vbase, index, depth + 1);
+        }
+    }
+    const RecordLayout* all[32] = {};
+    u32 all_count = 0;
+    if (!collect_vbases(s, layout, all, &all_count, 32, 0)) return false;
+    u32 next = 1 + count;
+    for (u32 i = 0; i < all_count; ++i) {
+        bool before = false;
+        for (u32 j = 0; j < count && !before; ++j) before = order[j] == all[i];
+        if (before) continue;
+        if (all[i] == vbase) {
+            *index = next;
+            return true;
+        }
+        ++next;
+    }
+    return false;
+}
+
+// Where in an object of `layout`'s class the part of class `cls` (itself or a base, found the
+// way base_place finds one) is, when that part is in one of its virtual bases: the virtual
+// base, its vbtable entry, and the part's offset within it.
+bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayout* target, const RecordLayout** vbase, u32* index, u64* within) {
+    if (layout->vbase_count == 0 || !(layout->flags & kLayoutVbptr)) return false;
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner == nullptr) continue;
+        bool found = target != nullptr ? base_layout_place(s, inner, target, within, 0) : base_place(s, inner, cls, within, 0);
+        if (!found) continue;
+        *vbase = inner;
+        return vbtable_index(s, layout, inner, index, 0);
+    }
+    return false;
+}
+
 // The same for the base that is laid out as `target`: that instance of its template.
 // Whether an object of `layout`'s class has a part of `target`'s class (itself or a base)
 // `offset` bytes in.
@@ -1116,6 +1201,8 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
 }
 
 bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 depth);
+bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayout* target, const RecordLayout** vbase, u32* index, u64* within);
+Str virtual_base_address(Emit* e, Str object, u32 vbptr_offset, u32 index);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 Str offset_address(Emit* e, Str address, u64 offset);
 
@@ -1386,6 +1473,71 @@ Passing result_passing(const Module* m, Sema* s, QualType type, bool with_this) 
     return pass;
 }
 
+// Whether the implicit copy assignment of objects of `type`, as a member, is trivial and not
+// deleted (clang's hasSimpleCopyAssignment, which its Microsoft ABI asks of a class returned in
+// a register): not a reference or a const object, not a lambda's closure that has a capture,
+// and for a class, one whose copy assignment is not declared, or declared "= default", and is
+// not taken away by a move, and whose bases and members are such.
+bool copy_assignment_simple(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    if (qt_quals(canonical(s, type)) & kQualConst) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return copy_assignment_simple(s, c.a, depth + 1);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return false;
+    if (c.kind == TypeKind::Closure) {
+        // ("[]" alone: its copy assignment is defaulted; any capture, even "[=]", deletes it.)
+        u32 open = p->nodes.data[c.a].tok;
+        return tok_is(s, open, Tok::LSquare) && tok_is(s, open + 1, Tok::RSquare);
+    }
+    if (c.kind != TypeKind::Record) return true;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, type, &why);
+    if (layout == nullptr) return false;
+    QualType self = canonical(s, type) & ~kQualMask;
+    u32 scope = p->decls.data[layout->decl].own_scope;
+    bool copy_declared = false;
+    bool move_declared = false;
+    u32 names[2] = {kNameOperatorTok + static_cast<u32>(Tok::Equal), kNameConstructor};
+    for (u32 n = 0; n < 2; ++n) {
+        const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | names[n]) : nullptr;
+        for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || d.kind != DeclKind::Function) continue;
+            QualType ft = decl_type(s, x, layout->inst);
+            if (ft == 0 || is_unresolved(s, ft)) return false;
+            const Type fc = canonical_type(s, ft);
+            if (fc.kind != TypeKind::Function || fc.c == 0) continue;
+            const Type first = canonical_type(s, s->type_lists.data[fc.b]);
+            bool rref = first.kind == TypeKind::RValueRef;
+            QualType named = first.kind == TypeKind::LValueRef || rref ? canonical(s, first.a) & ~kQualMask : canonical(s, s->type_lists.data[fc.b]) & ~kQualMask;
+            if (named != self || fc.c != 1) continue;
+            if (n == 1) {
+                if (rref) move_declared = true;  // (a move constructor takes the copy assignment away)
+                continue;
+            }
+            if (rref) {
+                move_declared = true;
+                continue;
+            }
+            copy_declared = true;
+            const DeclSyntax* sx = syntax_or_null(s, x);
+            if (sx == nullptr || !(sx->extra & kSyntaxDefaulted)) return false;
+        }
+    }
+    if (move_declared && !copy_declared) return false;
+    for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Field) continue;
+        if (!copy_assignment_simple(s, decl_type(s, child, layout->inst), depth + 1)) return false;
+    }
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        if (!copy_assignment_simple(s, type_record(s, tag_key(s, base.decl), base.inst), depth + 1)) return false;
+    }
+    return true;
+}
+
 Passing result_passing(Sema* s, QualType type, bool with_this) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
@@ -1402,14 +1554,22 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
     }
     pass = param_passing(s, type);
     if (pass.how != kPassCoerced) return pass;
-    // In a register only if the class is an aggregate as C++14 had it: no base, and no member
-    // that is not public.
+    // In a register only if the class is an aggregate as C++14 had it, as clang's Microsoft ABI
+    // has it (isTrivialForMSVC): no base, no member that is not public, no constructor the
+    // program provides (one "= default" or "= delete" where it is declared is not), no
+    // constructor template, and a copy assignment that is simple.
     const RecordLayout* layout = plain_layout(s, type);
-    bool aggregate = !with_this && layout->base_count == 0 && !(layout->flags & kLayoutUserCtorDtor);
+    bool aggregate = !with_this && layout->base_count == 0;
     for (u32 child = s->p->decls.data[layout->decl].first_child; child != 0 && aggregate; child = s->p->decls.data[child].next) {
         const Decl& d = s->p->decls.data[child];
         if (d.kind == DeclKind::Field && (d.reserved & kDeclAccessMask) != kDeclPublic) aggregate = false;
+        if (d.name != kNameConstructor || (d.flags & kDeclFriend)) continue;
+        if (d.kind == DeclKind::FunctionTemplate) aggregate = false;
+        if (d.kind != DeclKind::Function) continue;
+        const DeclSyntax* sx = syntax_or_null(s, child);
+        if (sx == nullptr || !(sx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) aggregate = false;
     }
+    if (aggregate) aggregate = copy_assignment_simple(s, canonical(s, type) & ~kQualMask, 0);
     if (!aggregate) {
         pass.how = kPassAddress;
         pass.scalar = Scalar{};
@@ -3345,7 +3505,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // One that stands for a function here ("template <auto Fn>" given a function's name):
         // that function's address.
         TArg given = {};
-        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction) {
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction &&
+            canonical_type(s, given.type).kind == TypeKind::Pointer) {
             const Type pointer = canonical_type(s, given.type);
             return function_address(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), canonical(s, pointer.a) & ~kQualMask);
         }
@@ -4933,6 +5094,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             u32 owner_instance = class_instance(s, callee_inst);
             const RecordLayout* owner_layout = owner_instance != 0 ? sema_type_layout(s, type_record(s, tag_key(s, home.owner), owner_instance), &why) : nullptr;
             bool placed = layout != nullptr && (owner_layout != nullptr ? base_layout_place(s, layout, owner_layout, &offset, 0) : base_place(s, layout, home.owner, &offset, 0));
+            if (!placed && layout != nullptr) {
+                // In a virtual base: its place is read from the object's vbtable, at the entry
+                // for that base, from where the vbptr is.
+                const RecordLayout* vbase = nullptr;
+                u32 index = 0;
+                if (vbase_place(s, layout, home.owner, owner_layout, &vbase, &index, &offset)) {
+                    object = virtual_base_address(e, object, layout->vbptr_offset, index);
+                    placed = true;
+                }
+            }
             if (!placed) {
                 return fail(e, "a call of a member function of a base whose place is not known");
             }
@@ -5329,8 +5500,16 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, object.type, &why);
     u64 offset = 0;
-    if (layout == nullptr || !base_place(s, layout, home_scope(p, fn).owner, &offset, 0)) return fail(e, "a conversion function of a base whose place is not known");
-    Str self = offset_address(e, object.text, offset);
+    if (layout == nullptr) return fail(e, "a conversion function of a base whose place is not known");
+    Str self = object.text;
+    if (!base_place(s, layout, home_scope(p, fn).owner, &offset, 0)) {
+        // In a virtual base ("if (stream)", basic_ios's operator bool): found through the vbtable.
+        const RecordLayout* vbase = nullptr;
+        u32 index = 0;
+        if (!vbase_place(s, layout, home_scope(p, fn).owner, nullptr, &vbase, &index, &offset)) return fail(e, "a conversion function of a base whose place is not known");
+        self = virtual_base_address(e, self, layout->vbptr_offset, index);
+    }
+    self = offset_address(e, self, offset);
     Str name = mangled(e, fn, inst);
     if (name.len == 0) return fail(e, "a call of a function with no mangled name yet");
     note_used(e->m, name, fn, inst, true);
@@ -5373,6 +5552,24 @@ void use_intrinsic(Emit* e, const char* declaration) {
 // The compiler's own functions on vectors: a shuffle is LLVM's shufflevector with the places
 // worked out from the immediate, a square root its intrinsic, a comparison an element-wise
 // comparison widened to all-ones and zero elements.
+// The address of the virtual base whose vbtable entry is `index`, in the object at `object`
+// whose vbptr is `vbptr_offset` bytes in.
+Str virtual_base_address(Emit* e, Str object, u32 vbptr_offset, u32 index) {
+    Str vbptr_at = offset_address(e, object, vbptr_offset);
+    ensure_block(e);
+    Str table = temp_name(e);
+    Str entry = temp_name(e);
+    Str value = temp_name(e);
+    Str wide = temp_name(e);
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(table), S(vbptr_at));
+    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %u\n", S(entry), S(table), index * 4);
+    putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(value), S(entry));
+    putf(e->out, "  %.*s = sext i32 %.*s to i64\n", S(wide), S(value));
+    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(made), S(vbptr_at), S(wide));
+    return made;
+}
+
 Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, u32 callee, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -11541,7 +11738,14 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
             return "linkonce_odr dso_local ";
         }
         QualType type = decl_type(s, decl, 0);
-        if (type != 0 && !is_unresolved(s, type) && (qt_quals(canonical(s, type)) & kQualConst) && !variable_is_extern(s, decl)) return "internal ";
+        // (An array is const where its elements are.)
+        u32 quals = type != 0 && !is_unresolved(s, type) ? qt_quals(canonical(s, type)) : 0;
+        QualType at = type;
+        for (u32 steps = 0; quals == 0 && at != 0 && !is_unresolved(s, at) && canonical_type(s, at).kind == TypeKind::Array && steps < 8; ++steps) {
+            at = canonical_type(s, at).a;
+            quals = qt_quals(canonical(s, at));
+        }
+        if ((quals & kQualConst) && !variable_is_extern(s, decl)) return "internal ";
     }
     if (is_function && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;
@@ -13023,6 +13227,15 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     const bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(canonical(s, c.a))) & kQualConst) != 0;
     putf(m->out, "@\"%.*s\" = %s%s [%u x %s] ", S(name), linkage, is_constant ? "constant" : "global", c.b, mem_type(sc));
     u32 listed = 0;
+    // (Characters from a string literal, "constexpr TCHAR Prefix[] = TEXT("TArray<")" or
+    // "= {"abc"}": its bytes, as a variable whose value is computed is defined where it is a
+    // constant.)
+    u32 only = d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == p->nodes.data[d.init].last ? p->nodes.data[d.init].first : d.init;
+    if (only != 0 && p->nodes.data[only].kind == NodeKind::String) {
+        arena_reset_to(m->out, start);
+        emit_global_made(m, var, type, 0);
+        return;
+    }
     if (d.init == 0 || (p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == 0)) {
         put(m->out, str_lit("zeroinitializer"));
     } else if (p->nodes.data[d.init].kind == NodeKind::InitList) {
@@ -13368,7 +13581,28 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Record) return image_record(e, image, type, node, offset, depth);
     if (c.kind == TypeKind::Array) {
-        if ((c.flags & kTypeIncomplete) || p->nodes.data[node].kind != NodeKind::InitList) return false;
+        if (c.flags & kTypeIncomplete) return false;
+        // An array of characters from a string literal, "= TEXT("TArray<")" or "= {"abc"}": its
+        // characters, and zeros after them if the array is longer.
+        u32 literal = node;
+        if (p->nodes.data[literal].kind == NodeKind::InitList && p->nodes.data[literal].first != 0 && p->nodes.data[literal].first == p->nodes.data[literal].last) {
+            literal = p->nodes.data[literal].first;
+        }
+        Scalar element = scalar_of(s, c.a);
+        if (p->nodes.data[literal].kind == NodeKind::String && element.kind == kInt) {
+            Val chars = string_literal(e, literal);
+            const u32* known = e->m->string_of_node.find(u64{literal});
+            if (e->why != nullptr || chars.text.len == 0 || known == nullptr || *known == 0) return false;
+            Str bytes = e->m->strings.data[*known - 1];
+            if (e->m->string_units.data[*known - 1] * 8u != element.bits) return false;
+            u64 whole = static_cast<u64>(c.b) * (element.bits / 8);
+            // (The zero that ends the literal is left out where the array is just long enough
+            // for its characters.)
+            if (bytes.len > whole + element.bits / 8) return false;
+            std::memcpy(image->bytes + offset, bytes.data, bytes.len < whole ? bytes.len : whole);
+            return true;
+        }
+        if (p->nodes.data[node].kind != NodeKind::InitList) return false;
         u64 size = 0;
         u32 align = 0;
         Why why = Why::None;
@@ -13423,7 +13657,9 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     image.address_of.init(e->scratch, 16);
     // (A list of initializers, or one value of a number or a pointer: = L"0000".)
     Scalar held = scalar_of(s, type);
-    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || (held.kind != kNone && held.kind != kVoid && held.kind != kVector));
+    // (Or a string literal, for an array of characters: = TEXT("TArray<").)
+    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
+                                (held.kind != kNone && held.kind != kVoid && held.kind != kVector));
     if (!listed || !image_value(e, &image, type, init, 0, 0)) {
         // (The string literals it wrote stay, unused: LLVM drops them.)
         e->why = nullptr;
@@ -14754,6 +14990,7 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
         name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
     } else {
         why = "a function with no mangled name yet";
+        m->fail_tok = d.tok;  // (where it is declared)
     }
     if (why == nullptr) {
         // Defined once, though a call may have named it already.

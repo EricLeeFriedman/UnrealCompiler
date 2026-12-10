@@ -2870,6 +2870,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         case NodeKind::Bool:
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
             return true;
+        case NodeKind::Nullptr:
+            // The null pointer: no object, address 0. (Not "__null", which is a number.)
+            if (kw_at(s, n.tok) != Kw::nullptr_) return fail(e, Why::Constant);
+            *out = make_value(0, 64, true);
+            out->type = type_builtin(s, Builtin::NullPtr);
+            return true;
         case NodeKind::Paren: return eval(e, n.first, out, depth + 1);
         case NodeKind::Member: {
             // "Object.Member" of a static data member or an enumerator: its value, whatever the
@@ -3469,17 +3475,11 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
         out->value = static_cast<u64>(offset);
         return true;
     }
-    if (d.kind == DeclKind::Function && !(d.flags & kDeclSpecialization)) {
+    if (d.kind == DeclKind::Function && !(d.flags & kDeclSpecialization) && (p->scopes.data[d.scope].kind != ScopeKind::Class || is_static_member(s, decl))) {
         // "&T::Create" of a static member function, found through a parameter's class
         // ("Helper<F*, &T::Create>"): its address, where it is the only one of that name.
-        const Scope& scope = p->scopes.data[d.scope];
-        bool is_static = true;
-        if (scope.kind == ScopeKind::Class) {
-            const DeclSyntax* sx = syntax_or_null(s, member_declaration(s, decl, inst));
-            is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
-        }
         QualType type = decl_type(s, decl, inst);
-        if (!is_static || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
         for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
@@ -3493,6 +3493,41 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
         out->kind = ArgKind::Value;
         out->reserved = kArgFunction;
         out->type = type_pointer(s, canonical(s, type) & ~kQualMask);
+        out->value = (u64{inst} << 32) | decl;
+        return true;
+    }
+    if (d.kind == DeclKind::Function && address_of && n.extra != 0 && n.extra != n.tok && p->scopes.data[d.scope].kind == ScopeKind::Class &&
+        !(d.flags & (kDeclTemplated | kDeclSpecialization)) && !is_static_member(s, decl)) {
+        // "&C::f" of a member function that is not virtual, the only one of that name in its
+        // class, of a class with one line of bases: a pointer to it is the function's address.
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (x == decl || p->decls.data[x].scope != d.scope) continue;
+            if (++steps > 8 || p->decls.data[x].kind != DeclKind::Function) return false;
+            // (Declared again, with the same type, is the same function.)
+            QualType again = decl_type(s, x, inst);
+            QualType type = decl_type(s, decl, inst);
+            if (again == 0 || type == 0 || is_unresolved(s, again) || is_unresolved(s, type) || canonical(s, again) != canonical(s, type)) return false;
+        }
+        u32 owner = p->scopes.data[d.scope].owner;
+        if (owner == 0) return false;
+        bool outside = false;
+        u32 owner_instance = owner_inst(s, decl, inst, &outside);
+        if (outside) return false;
+        bool unknown = false;
+        if ((function_facts(s, decl, owner_instance, &unknown) & kFactVirtual) || unknown) return false;
+        QualType type = decl_type(s, decl, inst);
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
+        QualType cls = type_record(s, tag_key(s, owner), owner_instance);
+        QualType pointer = type_member_pointer(s, canonical(s, type) & ~kQualMask, canonical(s, cls) & ~kQualMask);
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, pointer, &size, &align, &why) || size != 8) return false;
+        *out = {};
+        out->kind = ArgKind::Value;
+        out->reserved = kArgFunction;
+        out->type = pointer;
         out->value = (u64{inst} << 32) | decl;
         return true;
     }

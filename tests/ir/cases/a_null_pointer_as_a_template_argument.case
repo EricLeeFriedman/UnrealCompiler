@@ -1,0 +1,30 @@
+template <typename T, T Invalid>
+struct Handle {
+  constexpr Handle() : value(Invalid) {}
+  explicit Handle(T v) : value(v) {}
+  bool valid() const { return value != Invalid; }
+  T value;
+};
+struct ProcHandle : Handle<void*, nullptr> {
+  constexpr ProcHandle() : Handle() {}
+  explicit ProcHandle(void* v) : Handle(v) {}
+};
+template <int* P> int read_or(int fallback) { return P != nullptr ? *P : fallback; }
+struct Manager {
+  ProcHandle handle;
+  unsigned id = 0;
+  void start(void* h);
+  bool running() const { return handle.valid(); }
+};
+void Manager::start(void* h) {
+  handle = ProcHandle(h);
+  id = 3;
+}
+int run() {
+  int x = 5;
+  Manager m;
+  int r = m.running() ? 1 : 0;
+  m.start(&x);
+  r += m.running() ? 10 : 0;
+  return r + static_cast<int>(m.id) * 100 + read_or<nullptr>(7) * 1000;
+}

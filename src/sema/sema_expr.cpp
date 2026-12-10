@@ -5294,7 +5294,21 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return prvalue(type);
         }
         case NodeKind::Sizeof:
-        case NodeKind::Alignof:
+        case NodeKind::Alignof: {
+            // (Of a type the arguments do not fit, "decltype(sizeof(typename T::Custom))": no
+            // type, as substitution fails.)
+            const Node operand = n.first != 0 ? p->nodes.data[n.first] : Node{};
+            if (operand.kind == NodeKind::Type) {
+                u32 pushed = t->auto_count != 0 || t->auto_pack != 0 ? bind_auto_subs(t) : 0;
+                QualType of = read_type_id(s, operand.tok, operand.extra, t->env);
+                if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
+                if (of != 0 && is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution) {
+                    t->invalid = true;
+                    return unknown();
+                }
+            }
+            return prvalue(type_builtin(s, Builtin::ULongLong));
+        }
         case NodeKind::SizeofPack: return prvalue(type_builtin(s, Builtin::ULongLong));
         case NodeKind::Typeid: {
             // "__uuidof(T)": the GUID T is declared with, an object of type "const _GUID" (the
@@ -6626,17 +6640,16 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
     for (u32 i = 0; i < n; ++i) {
         if (p->decls.data[params[i]].kind != DeclKind::TemplateTypeParam || (p->decls.data[params[i]].flags & kDeclPack)) return -1;
     }
-    // The expressions: the operand of the "decltype" its return type is written with.
+    // The expressions: the operand of the "decltype" its return type is written with (or a
+    // type written out, "-> typename T::PublicMetaData").
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return -1;
-    u32 operand = 0;
-    for (u32 tok = sx->decl_first; tok + 1 < sx->decl_end && operand == 0; ++tok) {
+    for (u32 tok = sx->decl_first; tok + 1 < sx->decl_end; ++tok) {
         if (!tok_is(s, tok, Tok::Arrow) || kw_at(s, tok + 1) != Kw::decltype_) continue;
         const u32* kept = p->decltypes.find(tok + 1);
         if (kept == nullptr || *kept == 0) return -1;
-        operand = *kept;
+        break;
     }
-    if (operand == 0) return -1;
     u32 inst = function_template_inst(s, tmpl, env, args, count);
     if (inst == 0) return -1;
     // The placeholders: a parameter whose type cannot be formed is a failure of its own.

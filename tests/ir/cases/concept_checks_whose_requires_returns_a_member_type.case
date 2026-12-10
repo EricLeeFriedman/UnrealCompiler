@@ -1,0 +1,18 @@
+namespace UE::Core::Private
+{
+	template <typename Concept, typename... Ts>
+	static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+	template <typename Concept, typename... Ts>
+	static char (&ModelsResolve(...))[1];
+}
+template <typename Concept, typename... Args>
+constexpr bool TModels_V = sizeof(UE::Core::Private::ModelsResolve<Concept, Args...>(0)) == 2;
+template <typename... M> struct Meta { static constexpr int Num = sizeof...(M); };
+struct CPub { template <typename T> auto Requires() -> typename T::PublicMetaData; };
+struct IT { using MetaDataType = Meta<>; };
+struct BoolT : IT { struct BM { char a; }; using MetaDataType = Meta<BM>; };
+struct VarT : IT { using MetaDataType = Meta<int>; using PublicMetaData = Meta<>; };
+template <typename P, bool B = TModels_V<CPub, P>> struct GetPub;
+template <typename P> struct GetPub<P, true> { using Type = typename P::PublicMetaData; };
+template <typename P> struct GetPub<P, false> { using Type = typename P::MetaDataType; };
+int run() { return (TModels_V<CPub, BoolT> ? 1 : 0) + (TModels_V<CPub, VarT> ? 10 : 0) + GetPub<BoolT>::Type::Num * 100 + GetPub<VarT>::Type::Num * 1000 + 5000; }

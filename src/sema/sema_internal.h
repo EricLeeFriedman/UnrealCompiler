@@ -138,6 +138,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
 enum : u32 { kDeduceAddress = 0xFFFFFFFFu };
 // The most arguments a call or an initializer may have and still be resolved.
 enum : u32 { kMaxCallArgs = 32 };
+enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as deep as a body is typed
 // Which of two function templates is the more specialized for a call with `argc` arguments, by
 // whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`
 // is, 0 if neither or both. For templates outside every class template. `swap`: of two
@@ -313,7 +314,7 @@ struct Typer {
     u32 cls;            // the class the function is a member of: its definition, or 0
     u32 cls_inst;
     bool is_const;      // a const member function
-    u32 lambdas[8];     // the Lambda nodes the expression is in the body of, outermost first
+    u32 lambdas[kMaxLambdaDepth];  // the Lambda nodes the expression is in the body of, outermost first
     u32 lambda_count;
     u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
@@ -460,6 +461,12 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
 // (also for a class with constructor templates only, or with deduction guides of its own,
 // which are not followed). `tok` is where the name is written.
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok);
+// The template parameters `params` of a lambda's own ("[]<typename C>(Base<C>& Line)"),
+// deduced from a parameter of type `pattern` given `arg` (or, with arg null, given a parameter
+// of type `given`), as a function template's are: into `slots`, which keep what other
+// parameters told. False if they do not fit.
+bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots);
+
 // Whether deducing the class template's arguments from these certainly fails: no deduction guide
 // written for it, and no constructor, deduces them all.
 bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc);

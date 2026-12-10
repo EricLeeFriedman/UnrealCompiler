@@ -1281,6 +1281,22 @@ u32 param_constraint_word(const Sema* s, u32 param) {
 
 int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent);
 
+bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots) {
+    if (count == 0 || count > kMaxParams) return false;
+    Deduction d = {};
+    d.s = s;
+    d.count = count;
+    d.depth = param_depth(s, params[0]);
+    for (u32 i = 0; i < count; ++i) {
+        d.params[i] = params[i];
+        d.slots[i] = slots[i];
+    }
+    bool ok = arg != nullptr ? deduce_from_argument(&d, pattern, *arg) : deduce_type(&d, pattern, given, 0);
+    if (!ok) return false;
+    for (u32 i = 0; i < count; ++i) slots[i] = d.slots[i];
+    return true;
+}
+
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;

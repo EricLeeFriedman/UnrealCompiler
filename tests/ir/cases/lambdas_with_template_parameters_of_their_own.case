@@ -1,0 +1,19 @@
+// A lambda with a template parameter list: its parameters deduced from each call's
+// arguments, a class derived from the one named included, and named in its body and in the
+// type it returns.
+template<typename C> struct Base { C c; Base& Append(C x) { c = static_cast<C>(c + x); return *this; } };
+template<typename C, int N> struct WithBuf : Base<C> { C buf[N]; };
+int use(Base<char>& b) { return b.c; }
+int run() {
+    int v = 3;
+    auto F = [v]<typename C>(Base<C>& line) -> Base<C>& { line.Append((C)v); return line; };
+    auto G = [v]<typename C>(C* at) -> C { C x = (C)v; return x + *at; };
+    auto H = []<typename K, typename V>(const K& k, V* out) { *out = static_cast<V>(k); return sizeof(V); };
+    WithBuf<char, 8> l = {};
+    Base<short> s = {};
+    char c = 1;
+    long long got = 0;
+    int r = use(F(l));
+    F(s).Append(4);
+    return r + s.c + G(&c) + static_cast<int>(H(7, &got)) + static_cast<int>(got);
+}

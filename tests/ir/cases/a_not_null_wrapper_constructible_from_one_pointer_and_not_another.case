@@ -1,0 +1,24 @@
+template <class T, class... A> constexpr bool is_constructible_v = __is_constructible(T, A...);
+template <class T> struct decay { using type = T; };
+template <class T> struct decay<T&> { using type = T; };
+template <class T> struct decay<const T> { using type = T; };
+template <class T> using decay_t = typename decay<T>::type;
+template <class T> struct NN;
+template <class T> constexpr bool IsNN = false;
+template <class T> constexpr bool IsNN<NN<T>> = true;
+template <class... A> constexpr bool IsNNParam = false;
+template <class A> constexpr bool IsNNParam<A> = IsNN<A>;
+template <class T, class... A> constexpr bool Implicit = __is_convertible(A..., T);
+template <class T> struct NN {
+  T Val;
+  NN() = delete;
+  NN(decltype(nullptr)) = delete;
+  template <class... A> requires (is_constructible_v<T, A...> && !IsNNParam<decay_t<A>...>)
+  explicit(!Implicit<T, A...>) NN(A&&... a) : Val((A&&)a...) {}
+  NN(NN&&) = default;
+  NN(const NN&) = default;
+};
+struct A1 { int a; }; struct B1 { int b; };
+static int R(NN<const A1*> x) { return 1; }
+static int R(NN<const B1*> x) { return 2; }
+int run() { A1 a{3}; const A1* p = &a; return R(p); }

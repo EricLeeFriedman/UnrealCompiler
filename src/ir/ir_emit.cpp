@@ -275,14 +275,14 @@ struct Emit {
     u32 break_to[64];      // by loop or switch, innermost last
     u32 continue_to[64];   // kNoLabel in a switch outside every loop
     u32 loop_depth;
-    u32 case_nodes[256];   // the Case and Default nodes of the switches being generated, innermost last
-    u32 case_labels[256];
+    u32 case_nodes[1024];   // the Case and Default nodes of the switches being generated, innermost last
+    u32 case_labels[1024];
     u32 case_count;
     u32 indirect[kMaxCallArgs];  // the parameters whose slot holds the address of the object, not the object
     u32 indirect_count;
     u32 at_tok;            // the token of the expression or statement last come to (Module::fail_tok)
-    u32 slot_sizes[1024];  // the temporary slots made so far: "%m<index>", written at the function's start
-    u32 slot_aligns[1024]; //   when the body is done
+    u32 slot_sizes[4096];  // the temporary slots made so far: "%m<index>", written at the function's start
+    u32 slot_aligns[4096]; //   when the body is done
     u32 slot_count;
     Str into;              // set for one call: where its result, an object, is to be made
     Str list_backing;      // set for one std::initializer_list: the static variable it is the value
@@ -1805,7 +1805,7 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
 // A slot for a temporary of `size` bytes: its name. The slots are written at the function's
 // start once the body is done.
 Str temp_slot(Emit* e, u32 size, u32 align) {
-    if (e->slot_count == 1024) {
+    if (e->slot_count == 4096) {
         fail(e, "a function with this many temporaries");
         return Str{};
     }
@@ -8980,10 +8980,13 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         // "m(T(a, b))" and "T x(T(a, b))" where T is the class: the object is the one
         // "T(a, b)" makes, as after "=".
         const Node& n = p->nodes.data[init];
-        if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) && n.first != 0 && n.first == n.last && p->nodes.data[n.first].kind == NodeKind::Construct) {
-            Expr made = body_expr(&e->typer, n.first);
+        // (Also "T x((T(a, b)))", with parentheses around it.)
+        u32 only = (n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) && n.first != 0 && n.first == n.last ? n.first : 0;
+        for (u32 steps = 0; only != 0 && steps < 8 && p->nodes.data[only].kind == NodeKind::Paren; ++steps) only = p->nodes.data[only].first;
+        if (only != 0 && p->nodes.data[only].kind == NodeKind::Construct) {
+            Expr made = body_expr(&e->typer, only);
             if (made.type != 0 && made.category == kPrvalue && canonical(s, made.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
-                init = n.first;
+                init = only;
                 direct = false;
             }
         }
@@ -9814,7 +9817,14 @@ Val expr(Emit* e, u32 node) {
                 u32 bytes_align = 0;
                 if (inside.type != 0 && sema_size_align(s, inside.type, &bytes, &bytes_align, &why)) return constant(e, typed.type, bytes);
             }
-            if (eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            {
+                // (In a lambda with "auto" parameters or template parameters of its own, a type
+                // that names them is read with this call's types: "sizeof(V)".)
+                u32 pushed = e->typer.auto_count != 0 && e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
+                bool evaluated = eval_node(s, node, e->typer.env, &value, &why);
+                s->pack_subs.truncate(s->pack_subs.count - pushed);
+                if (evaluated) return constant(e, typed.type, value.bits);
+            }
             // Of an expression the evaluator does not follow (a string literal): its type's size.
             Expr operand = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type ? body_expr(&e->typer, n.first) : Expr{};
             u64 size = 0;
@@ -12754,7 +12764,7 @@ void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, u32 depth) 
         return;
     }
     if (n.kind == NodeKind::Case || n.kind == NodeKind::Default) {
-        if (e->case_count == 256) {
+        if (e->case_count == 1024) {
             fail(e, "a switch with this many cases");
             return;
         }
@@ -14051,7 +14061,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     }
     if (!placed) {
         fail(e, "a lambda with auto parameters written where that is not followed");
-    } else if (e->typer.lambda_count == 8) {
+    } else if (e->typer.lambda_count == kMaxLambdaDepth) {
         fail(e, "lambdas nested this deep");
     } else {
         e->typer.lambdas[e->typer.lambda_count++] = info.node;

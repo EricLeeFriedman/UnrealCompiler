@@ -3595,6 +3595,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         Why known_why = Why::None;
         Scalar known_scalar = scalar_of(s, typed.type);
         if ((known_scalar.kind == kInt || known_scalar.kind == kBool) && eval_node(s, node, e->typer.env, &known, &known_why)) return constant_expr(e, node, typed.type);
+        // ("using N::v;" in a namespace or a block: the variable it names.)
+        for (u32 steps = 0; steps < 8 && p->decls.data[named].kind == DeclKind::UsingDecl && p->decls.data[named].target != 0; ++steps) {
+            named = p->decls.data[named].target;
+        }
+        DeclKind named_kind = p->decls.data[named].kind;
+        if (named != decl && (named_kind == DeclKind::Var || named_kind == DeclKind::Enumerator)) return declared_expr(e, node, named);
     }
     if (d.kind == DeclKind::VarTemplate) {
         // "v<args>": the variable template's specialization, a variable every object file

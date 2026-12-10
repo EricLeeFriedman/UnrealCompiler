@@ -7237,12 +7237,19 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                         field_bit_width(s, member, inner->inst, &bits_field);
                         u64 outer_bits = s->field_offsets.data[layout->first_field + index];
                         u64 inner_bits = s->field_offsets.data[inner->first_field + k];
-                        if (sc.kind == kNone || sc.kind == kVoid || bits_field || outer_bits % 8 != 0 || inner_bits % 8 != 0 || p->nodes.data[dn.last].kind == NodeKind::InitList) {
+                        // (Or an object, ".Statement = { .Cursor = c }": made from what is written.)
+                        bool object = sc.kind == kNone && member_type != 0 && !is_unresolved(s, member_type) && canonical_type(s, member_type).kind == TypeKind::Record;
+                        if ((!object && (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[dn.last].kind == NodeKind::InitList)) || bits_field || outer_bits % 8 != 0 ||
+                            inner_bits % 8 != 0) {
                             fail(e, "a list of initializers for a member of this kind");
                             return 0;
                         }
-                        Val value = convert(e, rvalue(e, dn.last), member_type & ~kQualMask, false);
-                        store(e, value, offset_address(e, to, (outer_bits + inner_bits) / 8));
+                        if (object) {
+                            object_into(e, dn.last, offset_address(e, to, (outer_bits + inner_bits) / 8), member_type & ~kQualMask);
+                        } else {
+                            Val value = convert(e, rvalue(e, dn.last), member_type & ~kQualMask, false);
+                            store(e, value, offset_address(e, to, (outer_bits + inner_bits) / 8));
+                        }
                         inner_done = true;
                     }
                     if (inner_done) break;
@@ -7705,7 +7712,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             fail(e, "an object with no initializer and no constructor");
             return;
         }
-        if (empty_pack) {
+        // (Or "{}" for a class with virtual functions and no constructor of its own, which is no
+        // aggregate: zeros, then what its constructor given without declaring it does.)
+        const Node& braces = p->nodes.data[init];
+        bool polymorphic = (plain_layout(s, type)->flags & kLayoutPolymorphic) && plain_layout(s, type)->vbase_count == 0;
+        if (empty_pack || (polymorphic && braces.kind == NodeKind::InitList && braces.first == 0)) {
             default_into(e, type, to, true, 0);
             return;
         }
@@ -7937,6 +7948,8 @@ void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 co
     QualType declared = decl_type(s, r.decl, r.inst);
     const Type ft = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
     QualType list = ft.kind == TypeKind::Function && ft.c != 0 ? canonical(s, s->type_lists.data[ft.b]) & ~kQualMask : 0;
+    // (Taken by reference, "const std::initializer_list<T>&": the list made is what it refers to.)
+    if (list != 0 && is_reference(s, list)) list = canonical(s, canonical_type(s, list).a) & ~kQualMask;
     Str made = temp_slot(e, 16, 8);
     if (e->why != nullptr) return;
     initializer_list_into(e, list, element, nodes, count, made);

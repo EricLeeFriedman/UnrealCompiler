@@ -1148,7 +1148,9 @@ QualType auto_list_variable(Typer* t, u32 decl) {
     const Parser* p = s->p;
     u32 init = p->decls.data[decl].init;
     Tok op = Tok::None;
-    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && simple_declarator(s, decl, &op) && op == Tok::None) {
+    // ("auto x{a};" without "=" is an x of a's type, [dcl.type.auto.deduct].)
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && simple_declarator(s, decl, &op) && op == Tok::None &&
+        p->nodes.data[init].tok != 0 && tok_is(s, p->nodes.data[init].tok - 1, Tok::Equal)) {
         u32 first = p->nodes.data[init].first;
         Expr one = {};
         if (p->nodes.data[first].kind == NodeKind::Pack) {
@@ -7581,6 +7583,8 @@ void body_begin(Sema* s, Typer* t, u32 function, u32 inst) {
 }
 
 void body_begin_variable(Sema* s, Typer* t, u32 variable) { typer_begin(s, t, variable); }
+
+void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst) { typer_begin_inst(s, t, variable, inst); }
 
 u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
     const DeclSyntax* sx = syntax_or_null(s, field);

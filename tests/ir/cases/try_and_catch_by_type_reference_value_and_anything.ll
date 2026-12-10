@@ -378,6 +378,7 @@ define linkonce_odr dso_local void @"??1Bad@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
+  store ptr @"??_7Bad@@6B@", ptr %this, align 8
   call void @"??1Error@@UEAA@XZ"(ptr %this)
   ret void
 }

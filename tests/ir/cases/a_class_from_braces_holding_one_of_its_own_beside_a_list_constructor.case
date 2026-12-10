@@ -1,0 +1,23 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+template <class T> T&& move_it(T& t) { return static_cast<T&&>(t); }
+struct Text {
+  int how;
+  int size;
+  Text(const char* s) : how(1), size(0) { while (s[size]) ++size; }
+  Text(std::initializer_list<char> l) : how(2), size(static_cast<int>(l.size())) {}
+  Text(const Text& o) : how(3), size(o.size) {}
+  Text(Text&& o) : how(4), size(o.size) {}
+};
+struct Error {
+  Error(const Text& t, int c) : message{t}, code{c} {}
+  Error(Text&& t, int c) : message{move_it(t)}, code{c} {}
+  Text message;
+  int code;
+};
+int run() {
+  Text a("hello");
+  Error copied(a, 1);
+  Error moved(Text("hi"), 2);
+  Text listed{'x', 'y', 'z'};
+  return copied.message.how * 100000 + copied.message.size * 10000 + moved.message.how * 1000 + moved.message.size * 100 + listed.how * 10 + listed.size;
+}

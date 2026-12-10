@@ -2566,7 +2566,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             // not, the others are looked at as for parentheses; which of several constructors
             // from lists, or one that is a template, is not followed.)
             out.why = kWhyList;
-            if (list_constructors != 1 || list_constructor == 0 || same_class_argument) return out;
+            if (list_constructors != 1 || list_constructor == 0) return out;
             bool all = true;
             bool none = false;
             for (u32 i = 0; i < argc; ++i) {

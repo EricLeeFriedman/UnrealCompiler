@@ -1262,7 +1262,9 @@ static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 
     const RecordLayout* layout = depth < 64 ? layout_of(s, class_decl, inst, &why) : nullptr;
     if (layout == nullptr) return false;
     if (!(layout->flags & kLayoutPolymorphic)) return true;
-    if (layout->vbase_count != 0) return false;
+    // (With virtual bases, a class whose functions are all in its virtual bases' tables has no
+    // table at its start.)
+    if (layout->vbase_count != 0 && layout->primary_base.decl == 0 && !(layout->flags & kLayoutOwnVfptr)) return false;
     u32 def = layout->decl;
     u32 env = layout->inst;
     Entity primary = layout->primary_base;
@@ -1294,7 +1296,11 @@ static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 
                 out->data[k] = VSlot{def, env, kSlotDestructor, {}};
                 replaced = true;
             }
-            if (!replaced) out->push(VSlot{def, env, kSlotDestructor, {}});
+            // (One that overrides a virtual base's destructor has its slot in that base's table.)
+            Array<Entity> overridden = {};
+            overridden.init(&s->scratch);
+            if (!replaced && layout->vbase_count != 0) find_overridden(s, def, env, Entity{fn, env}, &overridden, &unknown, 0);
+            if (!replaced && overridden.count == 0) out->push(VSlot{def, env, kSlotDestructor, {}});
             continue;
         }
         VSlot slot = {fn, env, static_cast<u8>(pure ? kSlotPure : kSlotFunction), {}};
@@ -1342,44 +1348,343 @@ bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index) {
     return found;
 }
 
+// The tables in the part of an object of the class that is not its virtual bases, `at` bytes
+// into the whole object.
+static bool nv_vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTableAt>* out, u32 depth) {
+    Why why = Why::None;
+    const RecordLayout* found = depth < 64 ? layout_of(s, class_decl, inst, &why) : nullptr;
+    if (found == nullptr) return false;
+    const RecordLayout layout = *found;
+    if (!(layout.flags & kLayoutPolymorphic)) return true;
+    // The table at its start: its primary base's (and that one's other tables), or its own.
+    if (layout.primary_base.decl != 0) {
+        if (!nv_vtables_of(s, layout.primary_base.decl, layout.primary_base.inst, at, out, depth + 1)) return false;
+    } else if (layout.vbase_count == 0 || (layout.flags & kLayoutOwnVfptr)) {
+        out->push(VTableAt{at, 0, 0, {}});
+    }
+    // Then each other base's, where that base is.
+    for (u32 i = 0; i + layout.vbase_count < layout.base_count; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        if (base.decl == layout.primary_base.decl && base.inst == layout.primary_base.inst && base.offset == 0) continue;
+        if (!nv_vtables_of(s, base.decl, base.inst, at + base.offset, out, depth + 1)) return false;
+    }
+    return true;
+}
+
 static bool vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTableAt>* out, u32 depth) {
     Why why = Why::None;
     const RecordLayout* found = depth < 64 ? layout_of(s, class_decl, inst, &why) : nullptr;
     if (found == nullptr) return false;
     const RecordLayout layout = *found;
     if (!(layout.flags & kLayoutPolymorphic)) return true;
-    if (layout.vbase_count != 0) return false;
-    // The table at its start: its primary base's (and that one's other tables), or its own.
-    if (layout.primary_base.decl != 0) {
-        if (!vtables_of(s, layout.primary_base.decl, layout.primary_base.inst, at, out, depth + 1)) return false;
-    } else {
-        out->push(VTableAt{at, layout.decl, layout.inst});
-    }
-    // Then each other base's, where that base is.
-    for (u32 i = 0; i < layout.base_count; ++i) {
+    if (!nv_vtables_of(s, class_decl, inst, at, out, depth)) return false;
+    // Then each virtual base's, where the whole object has it.
+    for (u32 i = layout.base_count - layout.vbase_count; i < layout.base_count; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
-        if (base.decl == layout.primary_base.decl && base.inst == layout.primary_base.inst && base.offset == 0) continue;
-        if (!vtables_of(s, base.decl, base.inst, at + base.offset, out, depth + 1)) return false;
+        if (!nv_vtables_of(s, base.decl, base.inst, at + base.offset, out, depth + 1)) return false;
     }
     return true;
 }
 
-bool sema_vtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out) { return vtables_of(s, class_decl, inst, 0, out, 0); }
+// ---- the names of the tables ----
+//
+// Microsoft tells a class's tables apart in their names by bases on the way to each pointer
+// (MicrosoftVTableContext::computeVTablePaths): each class's pointers are its own, if it has
+// one, then those of its bases in order (a virtual base's once); a pointer whose path of names
+// is the same as another's is extended by the next base out, until none are the same.
+
+struct VPtrPath {
+    u64 nv_offset;      // from the start of the innermost virtual base it is in, or of the object
+    Entity vbases[8];   // the virtual bases it is in, innermost first
+    u32 vbase_count;
+    u32 path_len;
+    Entity path[3];     // the classes of its name
+    Entity next;        // the base its path is extended by if that is ambiguous
+    Entity introducer;  // the class whose own pointer it is
+};
+UC_ASSERT_PLAIN_DATA(VPtrPath);
+
+static bool vptr_paths(Sema* s, u32 class_decl, u32 inst, bool vb, Array<VPtrPath>* out, u32 depth) {
+    Why why = Why::None;
+    const RecordLayout* found = depth < 32 ? layout_of(s, class_decl, inst, &why) : nullptr;
+    if (found == nullptr) return false;
+    const RecordLayout layout = *found;
+    Entity self = {layout.decl, layout.inst};
+    u32 start = out->count;
+    bool own = vb ? (layout.flags & kLayoutVbptr) && layout.shared_vbptr_base.decl == 0 : (layout.flags & kLayoutOwnVfptr) != 0;
+    if (own) {
+        VPtrPath mine = {};
+        mine.next = self;
+        mine.introducer = self;
+        out->push(mine);
+    }
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_pattern(s, layout.decl, layout.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    Entity seen[64] = {};
+    u32 seen_count = 0;
+    auto was_seen = [&](Entity x) {
+        for (u32 i = 0; i < seen_count; ++i) {
+            if (same_entity(seen[i], x)) return true;
+        }
+        return false;
+    };
+    for (u32 b = 0; b < count; ++b) {
+        const BaseSpec spec = bases[b];
+        const RecordLayout* bl = layout_of(s, spec.decl, spec.inst, &why);
+        if (bl == nullptr) return false;
+        const RecordLayout base = *bl;
+        Entity be = {base.decl, base.inst};
+        if (spec.is_virtual && was_seen(be)) continue;
+        if ((base.flags & kLayoutPolymorphic) || base.vbase_count != 0) {
+            u64 base_offset = 0;
+            bool placed = spec.is_virtual;
+            for (u32 i = 0; i + layout.vbase_count < layout.base_count && !placed; ++i) {
+                const BasePlace bp = s->bases.data[layout.first_base + i];
+                const RecordLayout* pl = layout_of(s, bp.decl, bp.inst, &why);
+                if (pl == nullptr || pl->decl != base.decl || pl->inst != base.inst) continue;
+                base_offset = bp.offset;
+                placed = true;
+            }
+            if (!placed) return false;
+            u32 from = out->count;
+            if (!vptr_paths(s, base.decl, base.inst, vb, out, depth + 1)) return false;
+            u32 kept = from;
+            for (u32 k = from; k < out->count; ++k) {
+                VPtrPath path = out->data[k];
+                bool shared = false;
+                for (u32 v = 0; v < path.vbase_count && !shared; ++v) shared = was_seen(path.vbases[v]);
+                if (shared) continue;
+                if (path.path_len == 0 || !same_entity(path.path[path.path_len - 1], be)) path.next = be;
+                if (spec.is_virtual) {
+                    if (path.vbase_count == 8) return false;
+                    path.vbases[path.vbase_count++] = be;
+                } else if (path.vbase_count == 0) {
+                    path.nv_offset += base_offset;
+                }
+                out->data[kept++] = path;
+            }
+            out->count = kept;
+        }
+        if (spec.is_virtual && seen_count < 64) seen[seen_count++] = be;
+        // (Past a base, its virtual bases are seen too.)
+        for (u32 i = base.base_count - base.vbase_count; i < base.base_count && seen_count < 64; ++i) {
+            const BasePlace& vbp = s->bases.data[base.first_base + i];
+            const RecordLayout* vl = layout_of(s, vbp.decl, vbp.inst, &why);
+            if (vl != nullptr && !was_seen(Entity{vl->decl, vl->inst})) seen[seen_count++] = Entity{vl->decl, vl->inst};
+        }
+    }
+    // Ambiguous names extended until there are none.
+    for (u32 round = 0; round < 8; ++round) {
+        bool changed = false;
+        bool ambiguous[256] = {};
+        u32 n = out->count - start;
+        if (n > 256) return false;
+        for (u32 i = 0; i < n; ++i) {
+            for (u32 j = i + 1; j < n; ++j) {
+                const VPtrPath& a = out->data[start + i];
+                const VPtrPath& c = out->data[start + j];
+                bool same = a.path_len == c.path_len;
+                for (u32 k = 0; k < a.path_len && same; ++k) same = same_entity(a.path[k], c.path[k]);
+                if (same) ambiguous[i] = ambiguous[j] = true;
+            }
+        }
+        for (u32 i = 0; i < n; ++i) {
+            VPtrPath& a = out->data[start + i];
+            if (!ambiguous[i] || a.next.decl == 0) continue;
+            if (a.path_len == 3) return false;
+            a.path[a.path_len++] = a.next;
+            a.next = Entity{};
+            changed = true;
+        }
+        if (!changed) break;
+    }
+    return true;
+}
+
+// The pointers of a whole object of the class, each where it is in it, named.
+static bool named_pointers(Sema* s, u32 class_decl, u32 inst, bool vb, Array<VTableAt>* out) {
+    Why why = Why::None;
+    const RecordLayout* found = layout_of(s, class_decl, inst, &why);
+    if (found == nullptr) return false;
+    const RecordLayout layout = *found;
+    Temp temp = temp_begin(&s->scratch);
+    Array<VPtrPath> paths = {};
+    paths.init(&s->scratch);
+    bool ok = vptr_paths(s, class_decl, inst, vb, &paths, 0);
+    Array<VTableAt> made = {};
+    made.init(&s->scratch);
+    for (u32 i = 0; i < paths.count && ok; ++i) {
+        const VPtrPath path = paths.data[i];
+        u64 offset = path.nv_offset;
+        if (path.vbase_count != 0) {
+            bool placed = false;
+            for (u32 k = layout.base_count - layout.vbase_count; k < layout.base_count && !placed; ++k) {
+                const BasePlace bp = s->bases.data[layout.first_base + k];
+                const RecordLayout* pl = layout_of(s, bp.decl, bp.inst, &why);
+                if (pl == nullptr || pl->decl != path.vbases[0].decl || pl->inst != path.vbases[0].inst) continue;
+                offset += bp.offset;
+                placed = true;
+            }
+            ok = placed;
+        }
+        if (vb && ok) {
+            const RecordLayout* il = layout_of(s, path.introducer.decl, path.introducer.inst, &why);
+            ok = il != nullptr;
+            if (ok) offset += il->vbptr_offset;
+        }
+        VTableAt at = {offset, path.path_len, 0, {}};
+        for (u32 k = 0; k < path.path_len && ok; ++k) {
+            // (Named as the class's type is: a specialization by its template's name.)
+            const RecordLayout* nl = layout_of(s, path.path[k].decl, path.path[k].inst, &why);
+            ok = nl != nullptr;
+            if (ok) at.path[k] = Entity{nl->name_decl != 0 ? nl->name_decl : nl->decl, nl->inst};
+        }
+        made.push(at);
+    }
+    // (Copied out once the scratch work is over: `out` may be on the same arena.)
+    VTableAt copies[64] = {};
+    u32 copy_count = ok && made.count <= 64 ? made.count : 0;
+    ok = ok && made.count <= 64;
+    for (u32 i = 0; i < copy_count; ++i) copies[i] = made.data[i];
+    temp_end(temp);
+    for (u32 i = 0; i < copy_count; ++i) out->push(copies[i]);
+    return ok;
+}
+
+bool sema_vtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out) {
+    u32 start = out->count;
+    if (!vtables_of(s, class_decl, inst, 0, out, 0)) return false;
+    if (out->count - start <= 1) return true;
+    // (Several: each named as its pointer is.)
+    VTableAt named[64] = {};
+    u32 count = 0;
+    {
+        Temp temp = temp_begin(&s->scratch);
+        Array<VTableAt> list = {};
+        list.init(&s->scratch);
+        bool ok = named_pointers(s, class_decl, inst, false, &list) && list.count <= 64;
+        for (u32 i = 0; ok && i < list.count; ++i) named[count++] = list.data[i];
+        temp_end(temp);
+        if (!ok) return false;
+    }
+    for (u32 t = start; t < out->count; ++t) {
+        bool matched = false;
+        for (u32 i = 0; i < count && !matched; ++i) {
+            if (named[i].offset != out->data[t].offset) continue;
+            out->data[t] = named[i];
+            matched = true;
+        }
+        if (!matched) return false;
+    }
+    return true;
+}
+
+bool sema_vbtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out) { return named_pointers(s, class_decl, inst, true, out); }
+
+static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth);
+
+// Whether the class of `layout` is `target`'s or derived from it.
+static bool derives_from(Sema* s, const RecordLayout* layout, const RecordLayout* target, u32 depth) {
+    if (layout == target) return true;
+    if (depth > 64) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner != nullptr && derives_from(s, inner, target, depth + 1)) return true;
+    }
+    return false;
+}
+
+// The class's own overriders in place of what they override in `out`, and its destructor in
+// place of the destructor.
+static bool apply_overriders(Sema* s, u32 def, u32 env, VSlot* slots, u32 count) {
+    const Parser* p = s->p;
+    bool unknown = false;
+    for (u32 i = 0; i < count; ++i) {
+        if (slots[i].kind == kSlotDestructor) slots[i] = VSlot{def, env, kSlotDestructor, {}};
+    }
+    Temp temp = temp_begin(&s->scratch);
+    Array<u32> virtuals = {};
+    virtuals.init(&s->scratch);
+    ordered_virtuals(s, def, env, &virtuals, &unknown);
+    for (u32 i = 0; i < virtuals.count; ++i) {
+        u32 fn = virtuals.data[i];
+        if (p->decls.data[fn].name == kNameDestructor) continue;
+        const DeclSyntax* sx = syntax_or_null(s, fn);
+        bool pure = sx != nullptr && (sx->extra & kSyntaxPure) != 0;
+        VSlot slot = {fn, env, static_cast<u8>(pure ? kSlotPure : kSlotFunction), {}};
+        Array<Entity> overridden = {};
+        overridden.init(&s->scratch);
+        find_overridden(s, def, env, Entity{fn, env}, &overridden, &unknown, 0);
+        for (Entity o : overridden) {
+            for (u32 k = 0; k < count; ++k) {
+                if (slots[k].kind != kSlotDestructor && slots[k].decl == o.decl && slots[k].inst == o.inst) slots[k] = slot;
+            }
+        }
+    }
+    temp_end(temp);
+    return !unknown;
+}
+
+// The table `offset` bytes into virtual base `vbase` (outside its own virtual bases) of an object
+// of `layout`'s class: the base's own, with what the class and the bases between override in it.
+// Where bases on two ways to it override different slots, each overrider is kept.
+static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u64 offset, Array<VSlot>* out, u32 depth) {
+    if (depth > 64) return false;
+    if (layout == vbase) return vtable_at(s, vbase->decl, vbase->inst, offset, out, depth + 1);
+    const RecordLayout copy = *layout;
+    u32 start = out->count;
+    if (!vtable_at(s, vbase->decl, vbase->inst, offset, out, depth + 1)) return false;
+    u32 count = out->count - start;
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr || bl == vbase || !derives_from(s, bl, vbase, 0)) continue;
+        Temp temp = temp_begin(&s->scratch);
+        Array<VSlot> theirs = {};
+        theirs.init(&s->scratch);
+        bool ok = vbase_vtable(s, bl, vbase, offset, &theirs, depth + 1) && theirs.count == count;
+        Array<VSlot> plain = {};
+        plain.init(&s->scratch);
+        ok = ok && vtable_at(s, vbase->decl, vbase->inst, offset, &plain, depth + 1) && plain.count == count;
+        for (u32 k = 0; k < count && ok; ++k) {
+            const VSlot a = theirs.data[k];
+            const VSlot b = plain.data[k];
+            if (a.decl != b.decl || a.inst != b.inst || a.kind != b.kind) out->data[start + k] = a;
+        }
+        temp_end(temp);
+        if (!ok) return false;
+    }
+    return apply_overriders(s, copy.decl, copy.inst, out->data + start, count);
+}
 
 static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth) {
     const Parser* p = s->p;
     if (offset == 0) return vtable_of(s, class_decl, inst, out, depth);
     Why why = Why::None;
     const RecordLayout* found = depth < 64 ? layout_of(s, class_decl, inst, &why) : nullptr;
-    if (found == nullptr || found->vbase_count != 0) return false;
+    if (found == nullptr) return false;
     const RecordLayout layout = *found;
+    for (u32 i = layout.base_count - layout.vbase_count; i < layout.base_count; ++i) {
+        // In a virtual base: that base's table, as the class and its bases override it.
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr || base.offset > offset || offset - base.offset >= bl->nv_size) continue;
+        return vbase_vtable(s, found, bl, offset - base.offset, out, depth + 1);
+    }
     // The base the table is in: the one that has a table that far into it.
     bool placed = false;
-    for (u32 i = 0; i < layout.base_count && !placed; ++i) {
+    for (u32 i = 0; i + layout.vbase_count < layout.base_count && !placed; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
         if (base.offset > offset) continue;
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || offset - base.offset >= bl->size) continue;
+        // (Not in the base's virtual bases: those are elsewhere in this object.)
+        if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || offset - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
         u32 before = out->count;
         if (vtable_at(s, base.decl, base.inst, offset - base.offset, out, depth + 1)) {
             placed = true;

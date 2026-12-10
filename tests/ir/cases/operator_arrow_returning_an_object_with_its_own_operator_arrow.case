@@ -1,0 +1,28 @@
+struct View { const char* p; int n; };
+template <class K, class V> struct Pair { K Key; V Value; Pair(K k, V v) : Key(k), Value(v) {} };
+template <class T> struct ArrowWrapper { T Val; ArrowWrapper(const T& v) : Val(v) {} T* operator->() { return &Val; } };
+struct It {
+    View k; int* v;
+    Pair<View, int&> operator*() const { return Pair<View, int&>(k, *v); }
+    ArrowWrapper<Pair<View, int&>> operator->() const { return ArrowWrapper<Pair<View, int&>>(**this); }
+};
+struct Small { int* q; int* operator->() { return q; } };
+struct Outer { int* q; Small operator->() const { Small s = {q}; return s; } };
+struct Box { int a; int b; };
+struct BoxPtr { Box* q; int* hits; ~BoxPtr() { ++*hits; } Box* operator->() { return q; } };
+struct BoxHolder { Box* q; int* hits; BoxPtr operator->() const { return BoxPtr{q, hits}; } };
+
+int run() {
+    int x = 5;
+    It it = {{"a", 1}, &x};
+    View k = it->Key;
+    int& r = it->Value;
+    r += 1;
+    int y = 7;
+    Outer o = {&y};
+    int hits = 0;
+    Box b = {2, 3};
+    BoxHolder h = {&b, &hits};
+    int sum = h->a + h->b;
+    return k.n + x + *o.operator->().operator->() + sum * 10 + hits * 100;
+}

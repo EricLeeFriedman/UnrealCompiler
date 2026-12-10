@@ -1,0 +1,5 @@
+namespace H { bool Check(const int& f, bool force = false, bool show = true, int* out = nullptr); }
+namespace H { bool Check(const int& f, bool force, bool show, int* out) { return f > 0 && !force && show && out == nullptr; } }
+struct S { static int Scale(int a, int by = 3); };
+int S::Scale(int a, int by) { return a * by; }
+int run() { int x = 2; return (H::Check(x) ? 1 : 0) + S::Scale(5) * 10; }

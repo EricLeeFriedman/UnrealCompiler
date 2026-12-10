@@ -1,0 +1,30 @@
+struct Name { int id; bool operator==(const Name& o) const { return id == o.id; } };
+struct Base { short tag; bool operator==(const Base&) const = default; };
+struct Key : Base {
+  Name name;
+  int values[3];
+  float scale;
+  bool on;
+  const char* text;
+  bool operator==(const Key&) const = default;
+};
+struct Pair { int a, b; friend bool operator==(const Pair&, const Pair&) = default; };
+struct Vec4 { int x, y, z, w; Vec4& operator=(Vec4&&) = default; Vec4& operator=(const Vec4&) = default; };
+int run() {
+  const char* t = "t";
+  Key k1 = {}; k1.tag = 2; k1.name.id = 3; k1.values[2] = 4; k1.scale = 1.5f; k1.on = true; k1.text = t;
+  Key k2 = k1;
+  int r = (k1 == k2) ? 1 : 0;
+  k2.values[2] = 5;
+  r += (k1 == k2) ? 0 : 2;
+  k2 = k1; k2.tag = 9;
+  r += (k1 != k2) ? 4 : 0;
+  Pair p = {1, 2}, q = {1, 2};
+  r += (p == q) ? 8 : 0;
+  Vec4 a = {1, 2, 3, 4}, b = {};
+  b.operator=(static_cast<Vec4&&>(a));
+  Vec4 c = {};
+  c.operator=(b);
+  r += c.w * 100;
+  return r;
+}

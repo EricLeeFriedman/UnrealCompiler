@@ -1,0 +1,15 @@
+// As VulkanPipeline's "c ? MoveTemp(AddToCrash) : TUniqueFunction<...>([](...) {})": the
+// lambda's object is made into the class.
+struct One { int operator()() const { return 1; } };
+struct Box {
+  int v;
+  template <class F> Box(F f) : v(f()) {}
+};
+int use(Box b) { return b.v; }
+int run() {
+  int k = 6;
+  auto l = [k] { return k * 2; };
+  int a = use(true ? static_cast<decltype(l)&&>(l) : Box(One{}));
+  int b = use(false ? static_cast<decltype(l)&&>(l) : Box(One{}));
+  return a + b * 100;
+}

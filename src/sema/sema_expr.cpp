@@ -4475,6 +4475,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
                 // TObjectPtr, which is made from the null pointer constant instead.)
                 converts = 0;
             }
+            // (A lambda's object, which converts to no class: "c ? MoveTemp(Lambda) : TUniqueFunction<...>(...)"
+            // is a TUniqueFunction made from it.)
+            if (co.kind == TypeKind::Closure) converts = 0;
             if (converts == 0) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 // (With the qualifiers the class operand has: "const T".)

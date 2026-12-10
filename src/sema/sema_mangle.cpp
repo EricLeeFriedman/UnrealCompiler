@@ -552,6 +552,25 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
     return true;
 }
 
+// Whether a lambda's call operator is one whose name is followed (one not mutable), and where
+// "-> T" is written in it: `arrow` (0 for none, or for "-> auto").
+static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow) {
+    u32 limit = s->p->toks.count;
+    u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, limit);
+    if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
+    for (u32 steps = 0; tok < limit && steps < 256; ++tok, ++steps) {
+        const PpToken& t = tok_at(s, tok);
+        if (t.kind == Tok::LBrace) {
+            if (*arrow != 0 && kw_at(s, *arrow + 1) == Kw::auto_ && *arrow + 2 == tok) *arrow = 0;
+            return true;
+        }
+        if (kw_of(t) == Kw::mutable_) return false;
+        if (t.kind == Tok::Arrow && *arrow == 0) *arrow = tok;
+        if (t.kind == Tok::LParen || t.kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
+    }
+    return false;
+}
+
 // What follows the name of a class declared in a function: "?", a number and "?", and the
 // function's whole name. `cls` is the class, `inst` the instance it is in.
 bool put_local_home(Mangler* m, u32 cls, u32 inst) {
@@ -565,10 +584,12 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
     }
     if (sc > 1 && p->scopes.data[sc].reserved == kScopeOfLambda) {
         // In a lambda's body: its call operator is the function, "??R<lambda_0>@?0??f@@YAHXZ@"
-        // and then its type, as clang writes it for one that takes nothing and is not mutable:
-        // "QEBA?A?<auto>@@XZ". (The class and the lambda are this file's own.)
+        // and then its type, as clang writes it for one that is not mutable: "QEBA?A?<auto>@@"
+        // (or "QEBA@" for a result written), its parameters, and "Z" ("XZ" for none). (The
+        // class and the lambda are this file's own.)
         const u32* lambda = p->lambda_scopes.find(sc);
-        if (lambda == nullptr || p->nodes.data[*lambda].op != 0) return false;
+        u32 arrow = 0;
+        if (lambda == nullptr || !lambda_call_shape(s, *lambda, &arrow)) return false;
         u32 number = 0;
         for (u32 x = 1; x <= cls; ++x) {
             const Decl& other = p->decls.data[x];
@@ -580,13 +601,42 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         put(m, '?');
         put_number(m, static_cast<i64>(number) + 1);
         put(m, str_lit("???R"));
+        // (The function's name is numbered apart from what is around it.)
+        Mangler outer = *m;
+        m->name_count = 0;
+        m->type_count = 0;
         u64 at = m->out->pos;
         if (!put_type(m, type_closure(s, *lambda, inst), false) || m->out->pos <= at + 1) return false;
         // (The class's name without the "V" that makes it a type.)
         char* text = reinterpret_cast<char*>(m->out->base) + at;
         std::memmove(text, text + 1, m->out->pos - at - 1);
         --m->out->pos;
-        put(m, str_lit("QEBA?A?<auto>@@XZ"));
+        // (What it returns, when written, is "@" as clang has it.)
+        put(m, arrow == 0 ? str_lit("QEBA?A?<auto>@@") : str_lit("QEBA@"));
+        const Node& ln = p->nodes.data[*lambda];
+        u32 param = ln.ref;
+        for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
+            QualType type = param != 0 ? decl_type(s, param, inst) : 0;
+            if (type == 0 || is_unresolved(s, type)) return false;  // (one "auto": a generic lambda)
+            // A type written before, of more than one character, is written by its place.
+            QualType key = canonical(s, type);
+            bool seen = false;
+            for (u32 k = 0; k < m->type_count && !seen; ++k) {
+                if (m->types[k] == key) {
+                    put(m, static_cast<char>('0' + k));
+                    seen = true;
+                }
+            }
+            if (seen) continue;
+            u64 before = m->out->pos;
+            if (!put_type(m, key, true)) return false;
+            if (m->out->pos - before > 1 && m->type_count < 10) m->types[m->type_count++] = key;
+        }
+        put(m, ln.op == 0 ? str_lit("XZ") : str_lit("@Z"));
+        m->name_count = outer.name_count;
+        m->type_count = outer.type_count;
+        for (u32 i = 0; i < outer.name_count; ++i) m->names[i] = outer.names[i];
+        for (u32 i = 0; i < outer.type_count; ++i) m->types[i] = outer.types[i];
         return true;
     }
     u32 function = sc > 1 ? p->scopes.data[sc].owner : 0;

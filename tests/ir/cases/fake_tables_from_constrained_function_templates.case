@@ -1,0 +1,30 @@
+template <class T> struct Traits { enum { WithA = 1, WithB = 0 }; };
+struct Other {};
+template <> struct Traits<Other> { enum { WithA = 0, WithB = 1 }; };
+template <class T> requires (!!Traits<T>::WithA) int Pick(int x) { return x + 1; }
+template <class T> requires (!!Traits<T>::WithB) int Pick(int x) { return x * 10; }
+template <class T> int Twice(int x) { return x * 2; }
+enum class Flags : unsigned { None = 0, P = 1, W = 2 };
+template <typename E> constexpr E RemoveLowest(E e) { return (E)((unsigned)e & ((unsigned)e - 1)); }
+template <typename E> constexpr E Lowest(E e) { return (E)((unsigned)e & (0u - (unsigned)e)); }
+template <class T, Flags F> struct Handler;
+template <class T> struct Handler<T, Flags::P> { static constexpr int (*Value)(int) = &Pick<T>; };
+template <class T> struct Handler<T, Flags::W> { static constexpr int (*Value)(int) = &Twice<T>; };
+template <auto F> struct Holder { static constexpr int kind = 5; static int call(int x) { return F(x); } };
+struct Header { unsigned flags; int count; };
+template <auto... Fs> struct Table : Header { int kinds; };
+template <> struct Table<> : Header {};
+template <class T, auto... Fs> inline constexpr const Table<Fs...> Instance = { { 7u, (int)sizeof...(Fs) }, (Holder<Fs>::kind + ... + 0) };
+template <class T> inline constexpr const Table<> Instance<T> = { { 9u, 0 } };
+template <class T, Flags F, auto... Fs> struct ForType : ForType<T, RemoveLowest(F), Fs..., Handler<T, Lowest(F)>::Value> {};
+template <class T, auto... Fs> struct ForType<T, Flags::None, Fs...> { static constexpr const Header* Value = &Instance<T, Fs...>; };
+struct Mine {};
+int run() {
+  const Header* none = ForType<Mine, Flags::None>::Value;
+  const Header* one = ForType<Mine, Flags::P>::Value;
+  const Header* both = ForType<Other, Flags(3)>::Value;
+  const auto* t1 = static_cast<const Table<&Pick<Mine>>*>(one);
+  const auto* t2 = static_cast<const Table<&Pick<Other>, &Twice<Other>>*>(both);
+  return none->flags + none->count * 10 + one->count * 100 + both->count * 1000 + t1->kinds * 10000 + t2->kinds * 100000 +
+         Holder<&Pick<Mine>>::call(1) + Holder<&Pick<Other>>::call(2) * 1000000 + Holder<Handler<Other, Flags::W>::Value>::call(3);
+}

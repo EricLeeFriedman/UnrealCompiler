@@ -499,9 +499,11 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
             put(m, str_from_cstr(code));
         }
     }
-    // A function template's arguments are those of its own parameters.
-    u32 first = is_function ? in.first_bind : in.first_arg;
-    u32 count = is_function ? in.bind_count : in.arg_count;
+    // A function template's arguments are those of its own parameters. (A variable
+    // template's are its own too where a partial specialization is chosen, which binds others.)
+    bool own = is_function && !(in.tmpl != 0 && s->p->decls.data[in.tmpl].kind == DeclKind::VarTemplate);
+    u32 first = own ? in.first_bind : in.first_arg;
+    u32 count = own ? in.bind_count : in.arg_count;
     // (Its parameters, in order: an argument is written by how its parameter is declared.)
     u32 param = in.tmpl != 0 ? s->p->decls.data[in.tmpl].first_child : 0;
     for (u32 i = 0; i < count && ok; ++i) {
@@ -1983,6 +1985,12 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     // (A member function defined for one instance of its class template, "template <> void
     // C<int>::f() {}", is that instance's member like any other.)
     bool for_instance = d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && inst != 0 && specialized_member_inst(s, decl) == inst;
+    // (So is a variable template's specialization chosen for an instance, "template <class T>
+    // constexpr X v<T*> = ...": named as the template's instance.)
+    if (d.kind == DeclKind::Var && (d.flags & kDeclSpecialization) && inst != 0 && s->insts.data[inst].pattern == decl && s->insts.data[inst].tmpl != 0 &&
+        p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::VarTemplate) {
+        for_instance = true;
+    }
     if ((d.flags & kDeclSpecialization) && !for_instance) return false;
     // (A function declared in a block is the namespace's: named as that one.)
     bool local_function = d.kind == DeclKind::Function && (d.flags & kDeclLocal) && !(d.flags & (kDeclLambda | kDeclHidden | kDeclTemplated));

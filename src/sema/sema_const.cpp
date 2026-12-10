@@ -3713,27 +3713,51 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         return true;
     }
     if (d.kind == DeclKind::FunctionTemplate && tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) {
-        // "f<A>": the function of the instance the arguments make, where the template is the
-        // only one of that name (declared again, it is the same template).
+        // "f<A>": the function of the instance the arguments make. Of the templates of that name
+        // ("requires A" one, "requires B" another), the one that takes the arguments; one
+        // declared again gives a function of the same type, the same function.
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-        u32 key = template_key(s, decl);
-        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
-            if (p->decls.data[x].scope != d.scope) continue;
-            if (p->decls.data[x].kind != DeclKind::FunctionTemplate || template_key(s, x) != key || ++steps > 8) return false;
-        }
         Temp temp = temp_begin(&s->scratch);
         Array<TArg> written = {};
         written.init(&s->scratch, 8);
         Why why = Why::None;
-        u32 made = 0;
         bool ok = read_template_args(s, n.tok + 1, env, &written, &why);
         for (u32 i = 0; ok && i < written.count; ++i) ok = !arg_is_dependent(s, written.data[i]);
         // (Given to a pointer to a function of `target`'s type: deduced from that too.)
         Expr to = {};
         to.type = target;
-        ok = ok && deduce_call(s, decl, inst, written.data, written.count, target != 0 ? &to : nullptr, kDeduceAddress, &made) == 1;
+        u32 made = 0;
+        u32 fn = 0;
+        QualType made_type = 0;
+        u32 steps = 0;
+        for (u32 x = latest != nullptr ? *latest : decl; ok && x != 0; x = latest != nullptr ? p->decls.data[x].prev_named : 0) {
+            if (p->decls.data[x].scope != d.scope) continue;
+            if (p->decls.data[x].kind != DeclKind::FunctionTemplate || ++steps > 16) {
+                ok = false;
+                break;
+            }
+            u32 one = 0;
+            int r = deduce_call(s, x, inst, written.data, written.count, target != 0 ? &to : nullptr, kDeduceAddress, &one);
+            if (r < 0) ok = false;
+            u32 target_fn = p->decls.data[x].target;
+            if (r != 1 || !ok || target_fn == 0) continue;
+            QualType type = decl_type(s, target_fn, one);
+            if (type == 0 || is_unresolved(s, type)) {
+                ok = false;
+                break;
+            }
+            type = canonical(s, type) & ~kQualMask;
+            // (Two functions: not chosen here. Two with bodies are two templates, one perhaps
+            // more constrained than the other.)
+            if (made != 0 && (type != made_type || (p->decls.data[fn].init != 0 && p->decls.data[target_fn].init != 0))) ok = false;
+            // (Of one declared again, the declaration with the body.)
+            if (made == 0 || p->decls.data[fn].init == 0) {
+                made = one;
+                fn = target_fn;
+                made_type = type;
+            }
+        }
         temp_end(temp);
-        u32 fn = d.target;
         if (!ok || fn == 0 || made == 0) return false;
         QualType type = decl_type(s, fn, made);
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;

@@ -2318,6 +2318,16 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             TypeKind wanted_kind = type_of(s, wanted).kind;
             TypeKind given_kind = canonical_type(s, args[i].type).kind;
             if (wanted_kind == TypeKind::Record && given_kind != TypeKind::Record) return 0;
+            // (Nor a pointer to a member of a type written out from one to a member of another:
+            // "FText C::*" given an "FString FColumn::*".)
+            if (wanted_kind == TypeKind::MemberPointer && given_kind == TypeKind::MemberPointer) {
+                QualType member = type_of(s, wanted).a;
+                QualType given_member = canonical_type(s, args[i].type).a;
+                if (member != 0 && given_member != 0 && !is_unresolved(s, member) && !names_deducible(s, member, 0) &&
+                    canonical_type(s, member).kind != TypeKind::Function && (canonical(s, member) & ~kQualMask) != (canonical(s, given_member) & ~kQualMask)) {
+                    return 0;
+                }
+            }
             // (Nor an array's element and bound from what is not an array: "T (&)[N]" given an object.)
             if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind != TypeKind::Array) return 0;
             // (Nor from an object of a class that neither is a specialization of that

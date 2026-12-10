@@ -1,0 +1,21 @@
+namespace std { template <class T> T&& declval() noexcept; }
+struct View {
+  const char* p; int n;
+  View(const char* s, int len) : p(s), n(len) {}
+  bool Eq(View o) const { if (n != o.n) return false; for (int i = 0; i < n; ++i) if (p[i] != o.p[i]) return false; return true; }
+};
+struct Str {
+  char buf[8]; int n;
+  operator View() const { return View(buf, n); }
+};
+struct Other {};
+template <class From, class To>
+concept ConvertibleTo = requires { static_cast<To>(std::declval<From>()); };
+template <class R> requires ConvertibleTo<R&, View> bool Equals(View v, R& r) { return v.Eq(static_cast<View>(r)); }
+template <class R> requires (!ConvertibleTo<R&, View>) bool Equals(View, R&) { return false; }
+int run() {
+  Str s = {{'a', 'b', 'c'}, 3};
+  Other o;
+  View v("abc", 3);
+  return (Equals(v, s) ? 1 : 0) + (Equals(v, o) ? 10 : 0) + (ConvertibleTo<Str&, View> ? 100 : 0);
+}

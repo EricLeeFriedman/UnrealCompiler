@@ -3398,7 +3398,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             // (A number or a pointer from "{}": a zero.)
             if (args[i].list_count == 0 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
             // (A number or a pointer from one initializer: that one converted, as judged.)
-            if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer)) continue;
+            if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
             OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, written_args[i].node, false, depth + 1) : OverloadResult{};
             made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
         }
@@ -3673,6 +3673,10 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         if (other.kind == Overload::AllReturn) note_operator(t, 0, 0, kWhyAmbiguous);
         if (other.kind != Overload::None) return prvalue(type_builtin(s, Builtin::Bool));
     }
+    // With no class operand, where no candidate takes any operand exactly or by a promotion, the
+    // built-in operator beats them all ("e == kNoMatching" of an unscoped enum, beside
+    // operator==(const bool_t&, bool) and its kin, each through a constructor).
+    if (!any_class && possible == 1 && r.kind != Overload::None && r.kind != Overload::Chosen && r.all_far) return builtin;
     switch (r.kind) {
         case Overload::None:
             // No operator function, and no built-in operator takes the operands either.
@@ -4990,6 +4994,14 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             bool is_static = n.kind == NodeKind::CStyleCast || kw_at(s, n.tok) == Kw::static_cast_;
             QualType target = node_type(t, n.first);
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record && expr_converts(s, from, target) == 1) return 1;
+            // To a class: as "T t(e)" would make it, by a constructor chosen for the value
+            // ("static_cast<TStringView>(declval<FString&>())", UE::CConvertibleTo's test).
+            // (None takes it, where every constructor was seen: ill-formed.)
+            if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) {
+                Overload made = constructors_for(s, canonical(s, target) & ~kQualMask, &from, 1, false, false, true).kind;
+                if (made == Overload::Chosen) return 1;
+                if (made == Overload::None) return 0;
+            }
             return -1;
         }
         case NodeKind::Construct: {
@@ -5051,6 +5063,12 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (node_type(t, n.first) == 0) return 1;
             const Type fc = canonical_type(s, from.type);
             const Type tc = canonical_type(s, to.type);
+            // (A class from one value, "FStringView(s)": by a constructor chosen for it.)
+            if (tc.kind == TypeKind::Record) {
+                Overload made = constructors_for(s, canonical(s, to.type) & ~kQualMask, &from, 1, false, false, true).kind;
+                if (made == Overload::Chosen) return 1;
+                if (made == Overload::None) return 0;
+            }
             bool numbers = fc.kind == TypeKind::Builtin && tc.kind == TypeKind::Builtin && fc.builtin > Builtin::Void && fc.builtin < Builtin::NullPtr && tc.builtin > Builtin::Void && tc.builtin < Builtin::NullPtr;
             return numbers || (canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask) ? 1 : -1;
         }

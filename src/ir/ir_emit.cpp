@@ -3590,6 +3590,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         u32 named_inst = class_instance(s, e->inst);
         through_using(s, &named, &named_inst);
         if (named != decl && p->decls.data[named].kind == DeclKind::Field) return declared_expr(e, node, named);
+        // (An enumerator of the base's, "Derived::Rows" for "using Base::Rows;": its value.)
+        Value known = {};
+        Why known_why = Why::None;
+        Scalar known_scalar = scalar_of(s, typed.type);
+        if ((known_scalar.kind == kInt || known_scalar.kind == kBool) && eval_node(s, node, e->typer.env, &known, &known_why)) return constant_expr(e, node, typed.type);
     }
     if (d.kind == DeclKind::VarTemplate) {
         // "v<args>": the variable template's specialization, a variable every object file
@@ -5512,6 +5517,14 @@ Val through_conversion_to(Emit* e, Val object, QualType to) {
     if (e->why != nullptr) return Val{};
     u32 inst = 0;
     u32 fn = scalar_of(s, to).kind != kBool ? class_scalar_function(s, object.type, false, &inst) : 0;
+    if (fn == 0 && scalar_of(s, to).kind != kBool) {
+        // (Of several, the one to that very type, callable on the object: "(byte*) Bitmap"
+        // beside "operator const T*() const".)
+        u32 exact = class_conversion_to(s, object.type, to, &inst, true);
+        QualType type = exact != 0 ? decl_type(s, exact, inst) : 0;
+        bool const_object = (qt_quals(canonical(s, object.type)) & kQualConst) != 0;
+        if (type != 0 && !is_unresolved(s, type) && (!const_object || (canonical_type(s, type).flags & kTypeConst))) fn = exact;
+    }
     if (fn == 0) return through_conversion(e, object, true);
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }

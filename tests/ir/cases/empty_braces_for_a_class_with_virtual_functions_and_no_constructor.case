@@ -1,0 +1,5 @@
+struct B { int b = 1; virtual ~B() {} virtual int get() const { return b; } };
+struct I : B { virtual ~I() { f = -1; } int get() const override { return b + 10; } float f = 0.5f; bool k = false; };
+struct O { int x = 2; I in = {}; I other{}; };
+int use(const B& b) { return b.get(); }
+int run() { O o; I local = {}; I l2{}; return o.x + o.in.b + (int)(o.in.f * 2) + o.other.b + local.b + l2.get() + use(o.in) + o.in.k; }

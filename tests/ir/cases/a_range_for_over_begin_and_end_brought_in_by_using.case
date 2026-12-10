@@ -1,0 +1,40 @@
+struct Sentinel {};
+template <typename T> class TIter;
+class Field {
+public:
+    Field() : p(nullptr), n(0) {}
+    Field(const int* a, int c) : p(a), n(c) {}
+    bool HasValue() const { return n > 0; }
+    int Get() const { return *p; }
+    inline TIter<Field> begin() const;
+    Sentinel end() const { return Sentinel(); }
+protected:
+    const int* p;
+    int n;
+    template <typename> friend class TIter;
+};
+template <typename FieldType>
+class TIter : public FieldType {
+public:
+    explicit TIter(FieldType f) : FieldType(f) {}
+    TIter& operator++() { ++this->p; --this->n; return *this; }
+    FieldType& operator*() { return *this; }
+    template <typename O> bool operator!=(const TIter<O>& o) const { return this->p != o.p; }
+    bool operator!=(const Sentinel&) const { return FieldType::HasValue(); }
+};
+inline TIter<Field> Field::begin() const { return TIter<Field>(*this); }
+struct Pad { long long a = 7; };
+class ArrayView : protected Pad, protected Field {
+public:
+    ArrayView(const int* a, int c) : Field(a, c) {}
+    using Field::begin;
+    using Field::end;
+};
+int run() {
+    int data[] = {1, 2, 3};
+    ArrayView v(data, 3);
+    int s = 0;
+    for (Field f : v) s += f.Get();
+    for (const Field& g : v) s += g.Get() * 10;
+    return s;
+}

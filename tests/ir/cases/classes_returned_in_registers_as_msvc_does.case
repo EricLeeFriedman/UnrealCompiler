@@ -1,0 +1,37 @@
+struct A1 { A1() = default; int x; };
+struct A2 { ~A2() = default; int x; };
+struct A3 { A3& operator=(const A3&) = default; int x; };
+struct A4 { A4& operator=(const A4&) = delete; int x; };
+struct A5 { A5& operator=(const A5& o) { x = o.x + 1; return *this; } int x; };
+struct A6 { A6(A6&&) = default; A6() = default; int x; };
+struct A7 { A7& operator=(A7&&) = default; int x; };
+struct A8 { template <class T> A8(T t) : x(t) {} int x; };
+struct A9 { A4 inner; };
+struct A10 { A5 inner; };
+struct A11 { int& r; };
+struct A12 { const int c; };
+struct A13 { A12 in[1]; };
+struct A14 { A14(const A14&) = default; A14() = default; int x; };
+template <class F> struct Holder { F f; };
+template <class F> Holder<F> hold(F f) { return Holder<F>{f}; }
+A1 f1(int v) { A1 a; a.x = v; return a; }
+A2 f2(int v) { return A2{v}; }
+A3 f3(int v) { return A3{v}; }
+A4 f4(int v) { return A4{v}; }
+A5 f5(int v) { return A5{v}; }
+A6 f6(int v) { A6 a; a.x = v; return a; }
+A7 f7(int v) { return A7{v}; }
+A8 f8(int v) { return A8(v); }
+A9 f9(int v) { return A9{{v}}; }
+A10 f10(int v) { return A10{{v}}; }
+A11 f11(int& v) { return A11{v}; }
+A12 f12(int v) { return A12{v}; }
+A13 f13(int v) { return A13{{{v}}}; }
+A14 f14(int v) { A14 a; a.x = v; return a; }
+int with_capture(int k) { auto l = [k](int a) { return a + k; }; return hold(l).f(1); }
+int without_capture() { auto m = [](int a) { return a * 2; }; return hold(m).f(2); }
+int run() {
+  int k = 3;
+  return f1(1).x + f2(2).x + f3(3).x + f4(4).x + f5(5).x + f6(6).x + f7(7).x + f8(8).x + f9(9).inner.x + f10(10).inner.x +
+         f11(k).r + f12(12).c + f13(13).in[0].c + f14(14).x + with_capture(k) * 100 + without_capture() * 1000;
+}

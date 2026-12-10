@@ -1,0 +1,50 @@
+void* operator new[](unsigned long long n);
+void operator delete[](void* p) noexcept;
+void operator delete[](void* p, unsigned long long n) noexcept;
+int g_ended = 0;
+int g_made = 0;
+struct Counted {
+  int a;
+  Counted() : a(++g_made) {}
+  ~Counted() { g_ended += a; }
+};
+struct Defaulted {
+  int a = 7;
+  int b;
+};
+struct Plain {
+  int a;
+  int b;
+};
+struct Holder {
+  Counted c;
+  int x;
+};
+struct Box {
+  Holder hs[2];
+  int y;
+  Box() : y(1) {}
+};
+int run(int n) {
+  Counted* p = new Counted[n];
+  int first = p[0].a + p[n - 1].a * 10;
+  delete[] p;
+  Defaulted* d = new Defaulted[3];
+  int seven = d[2].a;
+  delete[] d;
+  Plain* z = new Plain[4]();
+  int zero = z[3].b;
+  delete[] z;
+  Holder* h = new Holder[2];
+  int held = h[1].c.a;
+  delete[] h;
+  Counted* none = nullptr;
+  delete[] none;
+  int boxed = 0;
+  {
+    Box b;
+    boxed = b.hs[1].c.a;
+  }
+  return first + seven * 100 + zero + held * 1000 + g_ended * 10000 + boxed * 1000000;
+}
+int run() { return run(3); }

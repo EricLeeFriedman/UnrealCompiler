@@ -1,0 +1,16 @@
+struct D { int v; };
+struct S { int s; };
+template <class T> struct Kind { static constexpr int value = 1; };
+template <class T> struct Kind<const T&> { static constexpr int value = 2; };
+template <class T> struct Kind<T&> { static constexpr int value = 3; };
+template <class... T> int make(T&&... args) { int k = 0; ((k = k * 10 + Kind<T>::value), ...); return k; }
+struct C {
+  template <class... T> int go(T&&... args) { return (int)sizeof...(T) * 1000 + (args.v + ...); }
+};
+int run() {
+  D d{1};
+  const S s{2};
+  int t = 3;
+  C c;
+  return make<const D&>(d, s, t) + make<const D&, int>(d, 4, t) * 100 + c.go<const D&>(d, D{5}) * 10000;
+}

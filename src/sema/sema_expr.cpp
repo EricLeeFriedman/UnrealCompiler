@@ -804,12 +804,31 @@ QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type) {
         // One element for each clause, where each clause is one element: not if braces are
         // left out around an element that is itself an array or a class.
         TypeKind kind = element.kind;
-        if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer) {
+        // (Nor for a class that declares a constructor, which is no aggregate: each clause
+        // makes one, "FAnsiStringView Names[] = {"a", "b"};".)
+        bool whole = false;
+        u32 def = 0;
+        u32 def_env = 0;
+        Why def_why = Why::None;
+        if (kind == TypeKind::Record && class_pattern(s, element.a, element.d, &def, &def_env, &def_why)) {
+            u32 scope = p->decls.data[def].own_scope;
+            whole = scope != 0 && p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr;
+        }
+        if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer && !whole) {
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 // ("T(x)" is one element too, and "T(xs)..." one for each.)
                 u32 clause = child;
                 if (p->nodes.data[clause].kind == NodeKind::Pack && p->nodes.data[clause].first != 0) clause = p->nodes.data[clause].first;
                 NodeKind k = p->nodes.data[clause].kind;
+                // (And a variable of the class, "SkPoint pts[] = {p0, p1};".)
+                u32 named = k == NodeKind::Name ? p->nodes.data[clause].ref : 0;
+                DeclKind named_kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
+                if ((named_kind == DeclKind::Var || named_kind == DeclKind::Param) && !(p->decls.data[named].flags & kDeclPack)) {
+                    QualType held = decl_type(s, named, inst);
+                    TypeKind held_kind = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::Builtin;
+                    if (held_kind == TypeKind::LValueRef || held_kind == TypeKind::RValueRef) held = canonical_type(s, held).a;
+                    if (held != 0 && !is_unresolved(s, held) && (canonical(s, held) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) continue;
+                }
                 if (k != NodeKind::InitList && k != NodeKind::Construct) return type;
             }
         }
@@ -1001,7 +1020,13 @@ QualType auto_list_variable(Typer* t, u32 decl) {
                 arg.kind = ArgKind::Type;
                 arg.type = element;
                 QualType list = apply_template(s, template_key(s, tmpl), 0, &arg, 1, p->decls.data[decl].tok);
-                if (list != 0 && !is_unresolved(s, list)) return list;
+                // ("const auto x = {...}" is a const list.)
+                u32 quals = 0;
+                const DeclSyntax* sx = syntax_or_null(s, decl);
+                for (u32 tok = sx != nullptr ? sx->spec_first : 0; tok < (sx != nullptr ? sx->spec_end : 0); ++tok) {
+                    if (kw_at(s, tok) == Kw::const_ || kw_at(s, tok) == Kw::constexpr_) quals = kQualConst;
+                }
+                if (list != 0 && !is_unresolved(s, list)) return list | quals;
             }
         }
     }
@@ -2205,11 +2230,38 @@ Expr call_result(Sema* s, u32 fn, u32 inst) {
 // The result of calling the member operator `name` (operator[], operator(), operator->) of a
 // class object with `argc` arguments. Those are always members, so the class's own say.
 // `call`, if not 0, is the Call node this is the meaning of: the function is noted for it.
+// A member function found as a using-declaration alone in its class ("using
+// Super::operator->;"): the base's functions of that name, *decl and *inst made those.
+static void base_functions_of_using(Sema* s, u32* decl, u32* inst) {
+    const Parser* p = s->p;
+    for (u32 steps = 0; steps < 8; ++steps) {
+        const Decl& d = p->decls.data[*decl];
+        if (d.kind != DeclKind::UsingDecl || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner == 0) return;
+        for (u32 x = d.prev_named; x != 0; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].scope == d.scope && p->decls.data[x].name == d.name) return;  // (with functions of its own)
+        }
+        const BaseSpec* bases = nullptr;
+        u32 count = 0;
+        Why why = Why::None;
+        if (!class_bases(s, p->scopes.data[d.scope].owner, *inst, &bases, &count, &why)) return;
+        u32 found = 0;
+        u32 found_inst = 0;
+        Found in_base = Found::No;
+        for (u32 i = 0; i < count && in_base == Found::No; ++i) {
+            in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &found, &found_inst, &why, 0);
+        }
+        if (in_base != Found::Yes) return;
+        *decl = found;
+        *inst = found_inst;
+    }
+}
+
 Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u64 call = 0) {
     u32 found = 0;
     u32 inst = 0;
     Why why = Why::None;
     if (lookup_in_class(s, cls.decl, cls.inst, name, &found, &inst, &why, 0) != Found::Yes) return unknown();
+    base_functions_of_using(s, &found, &inst);
     bool certain = false;
     u32 fn = pick_function(s, found, inst, argc, quals, &certain);
     if (fn == 0) return unknown();
@@ -4385,7 +4437,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // (The function it is written in: a variable's initializer is typed as the
                 // variable's, a nested lambda's body as the function's.)
                 u32 function = t->function;
-                if (p->decls.data[function].kind != DeclKind::Function) {
+                if (p->decls.data[function].kind == DeclKind::Field) {
+                    // (A member's default initializer typed for a constructor the class does not
+                    // declare: the member, which its lambda's name is in.)
+                } else if (p->decls.data[function].kind != DeclKind::Function) {
                     u32 sc = p->decls.data[function].scope;
                     function = 0;
                     for (u32 steps = 0; sc != 0 && function == 0 && steps < 256; ++steps, sc = p->scopes.data[sc].parent) {
@@ -6590,7 +6645,7 @@ Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
 
 // The member function `word` ("begin", "end") of the class the range `over` is, called with no
 // arguments: what it gives.
-static bool range_member(Sema* s, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
+static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
     const Type c = canonical_type(s, over.type);
     StrId id = {};
     if (c.kind != TypeKind::Record || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
@@ -6599,7 +6654,17 @@ static bool range_member(Sema* s, const Expr& over, Str word, u32* fn, u32* inst
     if (lookup_in_class(s, c.a, c.d, id.value, &found, inst, &why, 0) != Found::Yes) return false;
     bool certain = false;
     *fn = pick_function(s, found, *inst, 0, qt_quals(canonical(s, over.type)), &certain);
-    if (*fn == 0 || !certain) return false;
+    if (*fn == 0 || !certain) {
+        // (Not one plain function: "using FCbFieldView::begin;", or several, as a call
+        // "r.begin()" decides.)
+        OverloadResult r = resolve_call(s, function, found, id.value, *inst, &over, nullptr, 0, false, nullptr, 0);
+        if (r.kind != Overload::Chosen || r.value.type == 0) return false;
+        *fn = r.decl;
+        *inst = r.inst;
+        want_body(s, r.decl, r.inst);
+        *result = r.value;
+        return true;
+    }
     want_body(s, *fn, *inst);
     *result = call_result(s, *fn, *inst);
     return result->type != 0;
@@ -6838,8 +6903,8 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
             !range_free(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
             return false;
         }
-    } else if (!range_member(s, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first) ||
-               !range_member(s, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
+    } else if (!range_member(s, t->function, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first) ||
+               !range_member(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
         return false;
     }
     out->iterator = canonical(s, first.type) & ~kQualMask;
@@ -6980,6 +7045,7 @@ u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
     u32 found = 0;
     Why why = Why::None;
     if (lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, inst, &why, 0) != Found::Yes) return 0;
+    base_functions_of_using(s, &found, inst);
     bool certain = false;
     u32 fn = pick_function(s, found, *inst, 0, qt_quals(canonical(s, cls)), &certain);
     if (fn == 0 || !certain) return 0;
@@ -7135,6 +7201,32 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
     return true;
 }
 
+// A lambda's parameter pack whose type expands a template parameter pack of the function it is
+// written in, "[](ArgsType... Args)": the type of each of its parameters, as `env` has that
+// pack. False if it names no such pack, or that pack has no argument there.
+static bool lambda_pack_types(Sema* s, u32 param, Env env, QualType* out, u32 cap, u32* count) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr || env.inst == 0) return false;
+    u32 ellipsis = 0;
+    for (u32 tok = sx->spec_first; tok < sx->decl_end && ellipsis == 0; ++tok) {
+        if (tok_is(s, tok, Tok::Ellipsis)) ellipsis = tok;
+    }
+    if (ellipsis <= sx->spec_first) return false;
+    u32 packs[8] = {};
+    u32 found = 0;
+    u32 n = 0;
+    if (!find_packs(s, sx->spec_first, ellipsis, env, packs, 8, &found, &n) || found == 0 || n > cap) return false;
+    for (u32 i = 0; i < n; ++i) {
+        pack_begin(s, packs, found, env, i);
+        QualType type = read_type_id(s, sx->spec_first, ellipsis, env);
+        pack_end(s, found);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        out[i] = type;
+    }
+    *count = n;
+    return true;
+}
+
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -7175,6 +7267,14 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         if (param == pack) {
             // "auto&&... Values": one parameter for each argument left, as declared.
             generic = true;
+            QualType expanded[kMaxCallArgs] = {};
+            u32 expanded_count = 0;
+            if (lambda_pack_types(s, param, there.env, expanded, kMaxCallArgs, &expanded_count)) {
+                // ("ArgsType... Args": the types the enclosing template's pack has.)
+                if (count + expanded_count != argc) return 0;
+                for (u32 k = 0; k < expanded_count; ++k) params[count++] = expanded[k];
+                break;
+            }
             for (; count < argc; ++count) {
                 params[count] = auto_param_type(s, param, args[count]);
                 if (params[count] == 0) return 0;

@@ -1,0 +1,26 @@
+typedef void* HANDLE;
+template <typename T, T InvalidHandleValue>
+struct TProcHandle {
+    typedef T HandleType;
+    constexpr TProcHandle() : Handle(InvalidHandleValue) {}
+    explicit TProcHandle(T Other) : Handle(Other) {}
+    bool IsValid() const { return Handle != InvalidHandleValue; }
+protected:
+    T Handle;
+};
+struct FProcHandle;
+struct FProcHandle : public TProcHandle<HANDLE, nullptr> {
+    constexpr FProcHandle() : TProcHandle() {}
+    explicit FProcHandle(HandleType Other) : TProcHandle(Other) {}
+};
+template <void* P> struct TQ { void* Handle; bool IsValid() const { return Handle != P; } };
+struct Proc { static FProcHandle Create(int x); };
+FProcHandle Proc::Create(int x) { static int held = 0; return FProcHandle(x ? (HANDLE)&held : nullptr); }
+int run() {
+    FProcHandle h = Proc::Create(1);
+    FProcHandle g;
+    FProcHandle n = Proc::Create(0);
+    TQ<nullptr> q;
+    q.Handle = &q;
+    return h.IsValid() * 1 + g.IsValid() * 2 + n.IsValid() * 4 + q.IsValid() * 8;
+}

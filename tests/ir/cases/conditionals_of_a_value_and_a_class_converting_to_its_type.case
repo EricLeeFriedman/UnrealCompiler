@@ -1,0 +1,15 @@
+typedef float V __attribute__((__vector_size__(16)));
+typedef double D __attribute__((__vector_size__(16)));
+struct QD { D x; D y; };
+struct Ident {
+    operator V() const { V v = {0, 0, 0, 1}; return v; }
+    operator QD() const { QD q = {}; return q; }
+};
+inline Ident ident() { return Ident(); }
+struct W { V get() const { V v = {1, 2, 3, 4}; return v; } };
+struct Count { int n; operator int() const { return n; } };
+
+int pick(bool c, const W& w) { const V r = c ? w.get() : ident(); return (int)r[3] + (int)r[0] * 10; }
+int count(bool c, int x) { Count k = {x * 2}; return c ? x : k; }
+
+int run() { W w = {}; return pick(true, w) + pick(false, w) * 100 + count(true, 3) * 1000 + count(false, 4) * 10000; }

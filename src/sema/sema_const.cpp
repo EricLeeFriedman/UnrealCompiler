@@ -3095,6 +3095,14 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (child == 0) return fail(e, Why::Constant);
             const Node c = s->p->nodes.data[child];
             QualType type = c.kind == NodeKind::Type ? read_type_id(s, c.tok, c.extra, e->env) : expression_type(e, child, depth + 1);
+            const Node named = c.kind == NodeKind::Paren && c.first != 0 ? s->p->nodes.data[c.first] : c;
+            if (type == 0 && named.kind == NodeKind::Name && named.extra < named.tok && kw_at(s, named.extra) == Kw::decltype_) {
+                // A type the parser read as a qualified name, from its first token to its last:
+                // "sizeof(decltype(Segments)::SizeType)".
+                u32 end = named.tok + 1;
+                if (end < s->p->toks.count && tok_is(s, end, Tok::Less)) end = skip_template_args(s, end);
+                if (end != 0) type = read_type_id(s, named.extra, end, e->env);
+            }
             if (type == 0 && c.kind != NodeKind::Type) {
                 // Any other expression: typed as one of a function's body is.
                 bool invalid = false;

@@ -1727,7 +1727,7 @@ local of a lambda in a variable's initializer types its decltype where that init
 An operator== declared "= default" ("bool operator==(const X&) const = default;", or a friend
 taking two) is generated where it is used: the bases, then the members, compared in order, each
 class by the operator== chosen for it, an array element by element, a number or pointer by its
-value, and false at the first that differs. A copy or move assignment declared "= default" and
+value (a bit-field by its bits alone), and false at the first that differs. A copy or move assignment declared "= default" and
 called by its name ("a.operator=(MoveTemp(b))") assigns the bases and members as an implicit
 one does. A call that leaves arguments to their defaults finds them in any declaration of the
 function, as where a header's declaration gives them and the call finds the definition.
@@ -2055,7 +2055,9 @@ not deduced from an object or a number (a null pointer is any pointer).
 packs it names goes to the bases of that name in their order, each typed and generated with
 the packs standing for that element (`body_initializer_packs`). `TTuple`'s elements are such
 bases. A reference or a pointer to a base finds the base that is that very instance where
-several bases are instances of one template.
+several bases are instances of one template. Where the packs have no elements (a delegate with no
+parameters: `TDelegateWrapperParms<void(), TIntegerSequence<uint32>>`) the initializer makes
+nothing and names nothing.
 
 "C<int>" as an expression is a bool, the concept's value. "object.f()" in a constant
 expression, where f is a constexpr member function that reads nothing of the object, is
@@ -2408,8 +2410,10 @@ make what is so far the right operand, are not generated yet.
 
 goto: a label is a block. A goto back to a label ends what was declared since, as a break
 does, if the statement the label is in is still open; a goto forward is followed where the
-same objects are alive at the label as at the goto. One into a statement, or forward out of
-the scope of an object with a destructor, is not.
+same objects are alive at the label as at the goto (as many, and the last made the same one),
+into a statement too ("goto L; ... else { L: ... }", into a loop's body), since a local's slot
+is made where the function begins. One forward out of the scope of an object with a
+destructor, or past the declaration of one, is not.
 
 A template argument that is a function's name ("Release<DeleteThis>()", for "template <auto
 DeleteFn>") is a value whose TArg says so (kArgFunction): the function's declaration, with a

@@ -1,0 +1,26 @@
+template <class T> T&& decl();
+template <class F, class... A> auto Inv(F&& f, A&&... a) -> decltype(f(static_cast<A&&>(a)...)) { return f(static_cast<A&&>(a)...); }
+template <class F, class... A> auto Try(F&& f, A&&... a) -> decltype(f(static_cast<A&&>(a)...)) { return f(static_cast<A&&>(a)...); }
+int Try(...) { return 7; }
+
+struct B {
+    template <class F, decltype(Inv(decl<F>(), decl<void*>()))* = nullptr> static int Take(void* p, F&& f);
+    template <class F, decltype(Inv(decl<F>(), decl<void*>(), decl<unsigned long long>()))* = nullptr> static int Take(void* p, F&& f);
+    static int Only(...) { return 30; }
+    template <class F, decltype(Inv(decl<F>(), decl<void*>(), decl<unsigned long long>()))* = nullptr> static int Only(void* p, F&& f) { return 40; }
+};
+template <class F, decltype(Inv(decl<F>(), decl<void*>()))*> int B::Take(void* p, F&& f) { f(p); return 1; }
+template <class F, decltype(Inv(decl<F>(), decl<void*>(), decl<unsigned long long>()))*> int B::Take(void* p, F&& f) { f(p, 8ull); return 2; }
+
+int g;
+struct M {
+    static void Free(void* x) { ++*static_cast<int*>(x); }
+    static void Free2(void* x, unsigned long long n) { *static_cast<int*>(x) += static_cast<int>(n); }
+};
+int run() {
+    int r = B::Take(&g, M::Free);
+    r += B::Take(&g, M::Free2) * 10;
+    r += B::Only(&g, M::Free) + B::Only(&g, M::Free2);
+    r += Try(M::Free, &g, 1ull);
+    return r * 100 + g;
+}

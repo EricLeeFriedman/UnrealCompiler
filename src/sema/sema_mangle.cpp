@@ -52,6 +52,64 @@ void put_name(Mangler* m, Str name) {
 
 bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 
+// The name clang gives a class with no name that a declaration after it is declared with,
+// "struct { ... } ParallelSetup;" in a class: "<unnamed-type-ParallelSetup>". Empty if there
+// is none.
+Str unnamed_type_name(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[cls];
+    if (d.name != 0 || d.kind != DeclKind::Class || (d.flags & (kDeclLocal | kDeclTemplated | kDeclTypedefName))) return Str{};
+    // (A class's member only: one in a namespace has no linkage, nor what is declared with it,
+    // which are this file's alone, internal, as is not followed here.)
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class) return Str{};
+    QualType own = canonical(s, type_record(s, cls, 0)) & ~kQualMask;
+    for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var) continue;
+        if (xd.name == 0 || xd.name >= kNameSpecial) continue;
+        QualType type = decl_type(s, x, 0);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        // (Of it, or an array of it or a pointer to it: "struct { ... } Table[4];".)
+        Type tc = canonical_type(s, type);
+        while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
+        if (tc.kind != TypeKind::Record || (canonical(s, type_record(s, tc.a, tc.d)) & ~kQualMask) != own) continue;
+        Str var = ident_text(s, xd.name);
+        u64 length = 14 + var.len + 1;
+        char* text = static_cast<char*>(arena_push(&s->arena, length, 1));
+        std::memcpy(text, "<unnamed-type-", 14);
+        std::memcpy(text + 14, var.data, var.len);
+        text[14 + var.len] = '>';
+        return Str{text, length};
+    }
+    // An anonymous union or struct, "union { struct { ... } Video; };": "<unnamed-type-$S" and
+    // which of the class's anonymous ones it is, from 1. (Clang counts them in the order it
+    // names them, through the file: the same where they are the first named, and such a
+    // name is used only in this file's functions that are inline.)
+    u32 owner = p->scopes.data[d.scope].owner;
+    u32 number = 0;
+    for (u32 x = owner != 0 ? p->decls.data[owner].first_child : 0; x != 0; x = p->decls.data[x].next) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Class || xd.name != 0 || (xd.flags & kDeclTypedefName)) continue;
+        bool declared = false;
+        for (u32 y = xd.next, steps = 0; y != 0 && steps < 64 && !declared; y = p->decls.data[y].next, ++steps) {
+            const Decl& yd = p->decls.data[y];
+            if (yd.kind != DeclKind::Field || yd.name == 0) continue;
+            QualType type = decl_type(s, y, 0);
+            if (type == 0 || is_unresolved(s, type)) continue;
+            Type tc = canonical_type(s, type);
+            while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
+            declared = tc.kind == TypeKind::Record && (canonical(s, type_record(s, tc.a, tc.d)) & ~kQualMask) == (canonical(s, type_record(s, x, 0)) & ~kQualMask);
+        }
+        if (declared) continue;
+        ++number;
+        if (x == cls) break;
+    }
+    if (number == 0) return Str{};
+    char* text = static_cast<char*>(arena_push(&s->arena, 32, 1));
+    int len = std::snprintf(text, 32, "<unnamed-type-$S%u>", number);
+    return Str{text, static_cast<u64>(len)};
+}
+
 // The names of scope `sc` and those around it, innermost first, and the "@" that ends them.
 // `inst` is the instance they are read in: a class template among the scopes is then the
 // specialization that instance is of, named with its arguments. False for anything inside a
@@ -76,6 +134,14 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             put(m, str_lit("?A0x"));
             for (u32 i = 0; i < 8; ++i) put(m, "0123456789ABCDEF"[(digits >> (28 - 4 * i)) & 15]);
             put(m, '@');
+            sc = owner.scope;
+            continue;
+        }
+        if (owner.name == 0 && scope.kind == ScopeKind::Class) {
+            // A class with no name, named by what is declared with it.
+            Str unnamed = unnamed_type_name(s, scope.owner);
+            if (unnamed.len == 0) return false;
+            put_name(m, unnamed);
             sc = owner.scope;
             continue;
         }
@@ -364,8 +430,9 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put(m, '$');
                 return put_object_value(m, arg.type, slots, length, &at, true, 0);
             }
-            if (vt.kind == TypeKind::Pointer && arg.value == 0) {
-                // A null pointer, as "std::enable_if_t<...>* = nullptr" is given: zero.
+            if ((vt.kind == TypeKind::Pointer && arg.value == 0) || (vt.kind == TypeKind::Builtin && vt.builtin == Builtin::NullPtr && !m->auto_value)) {
+                // A null pointer, as "std::enable_if_t<...>* = nullptr" is given, or the
+                // std::nullptr_t one is ("enable_if_t<..., std::nullptr_t> = nullptr"): zero.
                 put(m, str_lit("$0A@"));
                 return true;
             }
@@ -391,6 +458,13 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             u32 tmpl = static_cast<u32>(arg.value);
             u32 around = static_cast<u32>(arg.value >> 32);
             const Decl& td = p->decls.data[tmpl];
+            if (td.kind == DeclKind::AliasTemplate && td.name != 0 && td.name < kNameSpecial) {
+                // An alias template: "$$Y" and its name ("TSceneUniformBufferMemberRegistration"
+                // given to TExtensibleUniformBuffer), as clang writes it.
+                put(m, str_lit("$$Y"));
+                put_name(m, ident_text(s, td.name));
+                return put_scope(m, tmpl, around);
+            }
             if (td.kind != DeclKind::ClassTemplate || td.target == 0 || td.name == 0 || td.name >= kNameSpecial) return false;
             const char* key = sema_class_keyword(s, td.target);
             put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
@@ -877,6 +951,15 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put_name(m, unnamed);
                 return put_scope(m, c.a, 0);
             }
+            if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {
+                // A class with no name that a declaration after it is declared with.
+                Str named = unnamed_type_name(s, c.a);
+                if (named.len == 0) return false;
+                const char* key = sema_class_keyword(s, c.a);
+                put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
+                put_name(m, named);
+                return put_scope(m, c.a, 0);
+            }
             if (own_name == 0 || own_name >= kNameSpecial) return false;
             if (d.flags & kDeclLocal) {
                 // A class declared in a function: its name, "?", a number and "?", and the
@@ -955,16 +1038,59 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             }
             if (fd.kind != DeclKind::Function && fd.kind != DeclKind::Field) return false;
             u32 number = 0;
+            if (fd.kind == DeclKind::Function) {
+                // In a default argument ("TFunctionRef<void(F&)> Handle = [](F&) {}"), typed in
+                // the declaration that writes it. Of a class's member, clang's
+                // "<lambda_P_N>": P counts the parameters from the last, N the lambdas in that
+                // default from 1. Of another function, "<lambda_N>" with N counted through all
+                // its defaults from 0 (clang counts those through the whole file; such a name
+                // is this file's alone).
+                u32 params = 0;
+                for (u32 child = fd.first_child; child != 0; child = p->decls.data[child].next) params += p->decls.data[child].kind == DeclKind::Param;
+                u32 index = 0;
+                u32 before = 0;
+                bool found = false;
+                u32 in_param = 0;
+                for (u32 child = fd.first_child; child != 0 && !found; child = p->decls.data[child].next) {
+                    const Decl& pd = p->decls.data[child];
+                    if (pd.kind != DeclKind::Param) continue;
+                    in_param = 0;
+                    if (pd.init != 0) found = lambda_ordinal(p, pd.init, c.a, &in_param, 0);
+                    if (!found) {
+                        before += in_param;
+                        ++index;
+                    }
+                }
+                if (found) {
+                    bool member = p->scopes.data[fd.scope].kind == ScopeKind::Class || (fd.parent != 0 && p->decls.data[fd.parent].kind == DeclKind::FunctionTemplate && p->scopes.data[p->decls.data[fd.parent].scope].kind == ScopeKind::Class);
+                    char text[32] = {};
+                    int len = member ? std::snprintf(text, sizeof(text), "<lambda_%u_%u>", params - index, in_param)
+                                     : std::snprintf(text, sizeof(text), "<lambda_%u>", before + in_param - 1);
+                    char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+                    std::memcpy(kept, text, static_cast<u64>(len));
+                    put(m, 'V');
+                    put_name(m, Str{kept, static_cast<u64>(len)});
+                    put(m, str_lit("?0?"));
+                    u32 outer = m->inst;
+                    m->inst = c.d;
+                    bool ok = mangle_function(m, function);
+                    m->inst = outer;
+                    if (!ok) return false;
+                    put(m, '@');
+                    return true;
+                }
+            }
             if (fd.kind == DeclKind::Field || fd.init == 0 || !lambda_ordinal(p, fd.init, c.a, &number, 0)) {
                 // In a member's default initializer, "TFunction<void()> F = [] {};", typed for a
                 // constructor that uses it: "<lambda_N>" counted in that initializer, then the
                 // member's name and its class. (Of a class that is not a template's.)
                 u32 owner = p->scopes.data[fd.scope].owner;
                 if (fd.kind == DeclKind::Field) owner = p->scopes.data[fd.scope].kind == ScopeKind::Class ? owner : 0;
-                if (owner != 0 && p->decls.data[owner].kind == DeclKind::Class && (p->decls.data[owner].flags & kDeclTemplated) &&
+                if (owner != 0 && p->decls.data[owner].kind == DeclKind::Class && ((p->decls.data[owner].flags & kDeclTemplated) || decl_is_dependent(s, owner)) &&
                     !(p->decls.data[owner].flags & kDeclSpecialization) && c.d != 0) {
-                    // (Of a class template's: "<lambda_N>" counted through the initializers of
-                    // all its members, then the class's instance, as clang names it.)
+                    // (Of a class template's, or of a class inside one, TMeshAABBTree3<M>'s
+                    // FTreeTraversal: "<lambda_N>" counted through the initializers of all its
+                    // members, then the class in its instance, as clang names it.)
                     number = 0;
                     bool found = false;
                     for (u32 child = p->decls.data[owner].first_child; child != 0 && !found; child = p->decls.data[child].next) {

@@ -1,0 +1,25 @@
+static void Add(int* p) { *p += 1; }
+static void Sub(int* p) { *p -= 10; }
+typedef void (*F)(int*);
+void call(F f, int* p) { f(p); }
+
+struct T { int v; };
+template <class X> struct Ptr {
+    X* p;
+    Ptr() : p(nullptr) {}
+    Ptr(decltype(nullptr)) : p(nullptr) {}
+    template <class U> Ptr(U* q) : p(q) {}
+    operator X*() const { return p; }
+};
+struct Holder { Ptr<T> a; };
+T* get(Holder& h, bool c) { return c ? h.a : 0; }
+
+int run() {
+    int x = 100;
+    call(true ? Add : Sub, &x);
+    (x > 100 ? Sub : Add)(&x);
+    T t = {7};
+    Holder h;
+    h.a = &t;
+    return x + get(h, true)->v * 1000 + (get(h, false) == nullptr ? 10000 : 0);
+}

@@ -4855,6 +4855,18 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     u64 offset = 0;
     bool down = false;
     if (from == target || (canonical_type(s, from).kind == TypeKind::Record && class_offset(s, from, target, &offset, &down) && !down)) return Str{};
+    if (canonical_type(s, from).kind == TypeKind::Record) {
+        // A base the place of which is not known (a virtual base): bound as it is, not copied
+        // into a temporary, whose copy constructor would take it again.
+        const Type fc = canonical_type(s, from);
+        const Type tc = canonical_type(s, target);
+        bool derived = false;
+        Why why = Why::None;
+        if (is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) && derived) {
+            fail(e, "a reference bound to a base whose place is not known");
+            return Str{};
+        }
+    }
     const RecordLayout* layout = plain_layout(s, target);
     if (layout == nullptr) {
         fail(e, "an object of a class that is not plain");

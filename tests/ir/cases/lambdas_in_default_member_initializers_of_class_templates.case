@@ -1,0 +1,14 @@
+template <class F> struct Fn { F* p; template <class L> Fn(L l) : p(nullptr) { (void)l; } bool ok() const { return p == nullptr; } };
+template <class T> struct Solid {
+    Fn<bool()> CancelF = []() { return false; };
+    Fn<int()> Other = []() { return 1; };
+    T v;
+    Solid(T x) : v(x) {}
+};
+struct Plain {
+    Fn<bool()> CancelF = []() { return false; };
+    Fn<int()> Other = []() { return 1; };
+};
+namespace N { template <class T> struct S2 { Fn<bool()> C = []() { return true; }; S2() {} }; }
+
+int run() { Solid<int> s(3); Plain p; N::S2<char> q; return s.v + s.CancelF.ok() + p.Other.ok() + q.C.ok(); }

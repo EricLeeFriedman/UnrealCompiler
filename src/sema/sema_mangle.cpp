@@ -868,6 +868,25 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 // member's name and its class. (Of a class that is not a template's.)
                 u32 owner = p->scopes.data[fd.scope].owner;
                 if (fd.kind == DeclKind::Field) owner = p->scopes.data[fd.scope].kind == ScopeKind::Class ? owner : 0;
+                if (owner != 0 && p->decls.data[owner].kind == DeclKind::Class && (p->decls.data[owner].flags & kDeclTemplated) &&
+                    !(p->decls.data[owner].flags & kDeclSpecialization) && c.d != 0) {
+                    // (Of a class template's: "<lambda_N>" counted through the initializers of
+                    // all its members, then the class's instance, as clang names it.)
+                    number = 0;
+                    bool found = false;
+                    for (u32 child = p->decls.data[owner].first_child; child != 0 && !found; child = p->decls.data[child].next) {
+                        const Decl& cd = p->decls.data[child];
+                        if (cd.kind == DeclKind::Field && cd.init != 0) found = lambda_ordinal(p, cd.init, c.a, &number, 0);
+                    }
+                    if (!found) return false;
+                    char text[24] = {};
+                    int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
+                    char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+                    std::memcpy(kept, text, static_cast<u64>(len));
+                    put(m, 'V');
+                    put_name(m, Str{kept, static_cast<u64>(len)});
+                    return put_scopes(m, p->decls.data[owner].own_scope, c.d);
+                }
                 if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) || c.d != 0) return false;
                 u32 field = 0;
                 for (u32 child = p->decls.data[owner].first_child; child != 0 && field == 0; child = p->decls.data[child].next) {

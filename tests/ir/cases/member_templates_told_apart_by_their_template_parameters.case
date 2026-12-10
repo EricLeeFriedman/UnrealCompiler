@@ -1,0 +1,15 @@
+template <class T> concept Col = __is_class(T);
+template <class T> concept En = __is_enum(T);
+template <class T> concept Num = __is_arithmetic(T);
+struct Q {
+  template <En E> int All();
+  template <Col... Ts> int All();
+  template <Num N> int All();
+  template <class T, int K> int All();
+};
+template <Col... Ts> int Q::All() { return 1 + (int)sizeof...(Ts); }
+template <class T, int K> int Q::All() { return K; }
+template <En E> int Q::All() { return 100; }
+template <Num N> int Q::All() { return 7000; }
+struct A {}; struct B {}; enum class EE : char { X };
+int run() { Q q; return q.All<A, B>() + q.All<A>() * 10 + q.All<EE>() * 100 + q.All<int>() + q.All<A, 5>() * 1000000; }

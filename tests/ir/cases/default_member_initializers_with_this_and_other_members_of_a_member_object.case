@@ -1,0 +1,17 @@
+template <class T> struct Reg { T* p; Reg(T* q) : p(q) {} };
+struct Id { unsigned long long id = Invalid; static constexpr unsigned long long Invalid = 7; };
+struct Inner { int a = 3; int b = a * 2; Reg<Inner> self = Reg<Inner>(this); };
+struct Outer { long pad[3]; Inner inner; Outer() : pad{1, 2, 3} {} };
+struct Thing { int v = 4; Reg<Thing> reg = Reg<Thing>(static_cast<Thing*>(this)); Id id; };
+template <class T> T* make() { return new T(); }
+int run() {
+    Thing* t = make<Thing>();
+    int r = (t->reg.p == t ? 1 : 0) + (int)t->id.id * 10 + t->v * 100;
+    delete t;
+    Outer o;
+    r += (o.inner.self.p == &o.inner ? 1000 : 0) + o.inner.b * 10000;
+    Inner* i = make<Inner>();
+    r += (i->self.p == i ? 100000 : 0);
+    delete i;
+    return r;
+}

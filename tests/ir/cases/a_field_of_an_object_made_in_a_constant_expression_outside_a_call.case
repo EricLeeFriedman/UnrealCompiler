@@ -1,0 +1,23 @@
+template <class T, class V = void> struct HasAssign { bool value = false; };
+template <class T> struct HasAssign<T, decltype(&T::Assign, void())> { bool value = true; };
+struct WithAssign { int held; void Assign(int v) { held = v; } };
+struct Plain { int held; };
+struct Pair { int a = 3; int b = a * 2; constexpr Pair() {} constexpr Pair(int x) : a(x) {} };
+template <class T> int store(T& t) {
+    if constexpr (HasAssign<T>().value) {
+        t.Assign(7);
+        return 1;
+    } else {
+        t.held = 9;
+        return 2;
+    }
+}
+int run() {
+    WithAssign w = {};
+    Plain p = {};
+    int r = store(w) * 10 + store(p);
+    if constexpr (Pair().b == 6) r += 100;
+    if constexpr (Pair{5}.b == 10) r += 1000;
+    if constexpr (Pair(4).a == 4) r += 10000;
+    return r + w.held * 100000 + p.held * 1000000;
+}

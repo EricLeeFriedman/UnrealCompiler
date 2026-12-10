@@ -8828,6 +8828,12 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             }
             u32 field = s->field_decls.data[layout->first_field + index];
             QualType field_type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
+            if (p->decls.data[field].kind == DeclKind::Class && p->decls.data[field].name == 0) {
+                // An unnamed union or struct in the class, "{ Name, {0} }": an object of its type.
+                Why inner_why = Why::None;
+                const RecordLayout* inner = layout_of(s, field, layout->inst, &inner_why);
+                if (inner != nullptr) field_type = layout_type(s, inner);
+            }
             u64 bits = s->field_offsets.data[layout->first_field + index];
             bool is_bit_field = false;
             if (field_type != 0) field_bit_width(s, field, layout->inst, &is_bit_field);

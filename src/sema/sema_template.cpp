@@ -2240,6 +2240,37 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 return 0;
             }
         }
+        if (written_count == 0) {
+            // (Some of the parameters it names not deduced yet, but one that is, or a type
+            // written in it, is not what the argument has in its place: "const basic_string<E, T,
+            // A>&" given a std::string, after "const E" took a "const char*". No call.)
+            QualType wanted = canonical(s, param);
+            const Type wt = type_of(s, wanted);
+            if (wt.kind == TypeKind::LValueRef || wt.kind == TypeKind::RValueRef) wanted = canonical(s, wt.a);
+            const Type want = type_of(s, wanted);
+            const Type given = canonical_type(s, args[i].type);
+            if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
+                s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0 &&
+                s->insts.data[want.d].arg_count == s->insts.data[given.d].arg_count) {
+                const Inst& wi = s->insts.data[want.d];
+                const Inst& gi = s->insts.data[given.d];
+                for (u32 k = 0; k < wi.arg_count; ++k) {
+                    const TArg wa = s->targs.data[wi.first_arg + k];
+                    const TArg ga = s->targs.data[gi.first_arg + k];
+                    if (wa.kind != ArgKind::Type || ga.kind != ArgKind::Type || wa.type == 0 || ga.type == 0 || is_unresolved(s, ga.type)) continue;
+                    QualType written_arg = canonical(s, wa.type);
+                    const Type named = type_of(s, written_arg);
+                    QualType known = 0;
+                    if (named.kind == TypeKind::Param && qt_quals(written_arg) == 0) {
+                        int slot = slot_of(&d, named.a);
+                        if (slot >= 0 && d.slots[slot].kind == ArgKind::Type && d.slots[slot].type != 0 && !is_unresolved(s, d.slots[slot].type)) known = d.slots[slot].type;
+                    } else if (!is_unresolved(s, written_arg)) {
+                        known = written_arg;
+                    }
+                    if (known != 0 && canonical(s, known) != canonical(s, ga.type)) return 0;
+                }
+            }
+        }
         {
             // A reference to a less qualified type than the argument's, "TArray<T, A>&&" given a
             // const TArray: deduction fails, if it would succeed but for the qualifiers.

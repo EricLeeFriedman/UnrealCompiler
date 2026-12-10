@@ -535,6 +535,10 @@ bool takes_own_class(Sema* s, u32 fn, u32 inst, QualType self) {
 // say.
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
     const Parser* p = s->p;
+    // (Found plain before: still plain. One found not plain is asked again, as a closure among
+    // its members may be laid out since.)
+    u64 key = (u64{layout->inst} << 32) | layout->decl;
+    if (s->plain_classes.find(key) != nullptr) return true;
     if (layout->flags & kLayoutVbptr) return false;
     if (layout->vbase_count != 0 || depth > 32) return false;
     if (layout->flags & kLayoutPolymorphic) {
@@ -616,6 +620,7 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
         const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
         if (inner == nullptr || !plain_class(s, inner, depth + 1)) return false;
     }
+    s->plain_classes.put(key, 1);
     return true;
 }
 
@@ -6584,7 +6589,10 @@ Val call_expr(Emit* e, u32 node) {
         if (e->why != nullptr) return Val{};
         if (!from.is_lvalue || !class_offset(s, from.type & ~kQualMask, assigned, &from_offset, &down) || down) return fail(e, "an assignment by name from something else");
         Str source = offset_address(e, from.text, from_offset);
+        // (Anything else of the class is moved, where the class is given an operator= that moves.)
+        e->moving = body_assignment_moves(&e->typer, node);
         copy_object(e, to, source, assigned, true, 0);
+        e->moving = false;
         Val v = {};
         v.text = to;
         v.type = assigned;

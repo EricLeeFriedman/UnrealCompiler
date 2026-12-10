@@ -2886,14 +2886,18 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates) {
                     // "FVector::operator=(InVec)": the copy assignment the class is given, of an
                     // lvalue of it (or of a class derived from it); the object assigned to is "*this".
+                    // "View::operator=(View(...))": of anything else of the class, its move
+                    // assignment if it is given one.
                     Expr from = type_expr(t, callee.next, depth + 1);
                     if (from.type == 0) return unknown();
                     const Type fc = from.type != 0 ? canonical_type(s, from.type) : Type{};
-                    bool derived = (canonical(s, from.type) & ~kQualMask) == self;
+                    bool same = (canonical(s, from.type) & ~kQualMask) == self;
+                    bool derived = same;
                     Why base_why = Why::None;
                     if (!derived && fc.kind == TypeKind::Record && !is_base_of(s, Entity{qc.a, qc.d}, Entity{fc.a, fc.d}, &derived, &base_why, 0)) derived = false;
-                    if (from.category != kLvalue || !derived) return unknown();
-                    s->callees.put(node_key(t, node), (u64{0xFFFFFFFBu} << 32) | qt_index(self));
+                    bool moves = from.category != kLvalue && same;
+                    if ((from.category != kLvalue && !same) || !derived) return unknown();
+                    s->callees.put(node_key(t, node), (u64{moves && can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
                     return lvalue(self);
                 }
             }
@@ -4868,12 +4872,16 @@ static bool encloses(const Parser* p, u32 outer, u32 inner) {
 // names it can use. If the operand is ill-formed with them, *invalid: the template does not
 // take the call. The typer is set up by hand: it reads a function's type to begin, and this
 // is the function's type.
-static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand, bool* invalid) {
+// A typer for an expression written in function `fn`'s own declaration after its parameters
+// (its trailing return type, its noexcept condition), at `tok`: the parameters are named there,
+// and "this" in a member. False if that is not followed.
+static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
     const Parser* p = s->p;
     // (The template itself: the operand depends on its parameters. A function in no template
     // is typed as it is.)
-    if (env.inst == 0 && decl_is_dependent(s, fn)) return 0;
-    Typer t = {};
+    if (env.inst == 0 && decl_is_dependent(s, fn)) return false;
+    Typer& t = *out;
+    t = {};
     t.s = s;
     t.env = Env{env.inst, fn};
     t.function = fn;
@@ -4886,7 +4894,7 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend) && !is_static) {
         bool outside = false;
         u32 cls_inst = owner_inst(s, fn, env.inst, &outside);
-        if (outside) return 0;
+        if (outside) return false;
         t.cls = scope.owner;
         t.cls_inst = cls_inst;
         // "f(...) const -> decltype(...)": the qualifier is between the parameters and the arrow.
@@ -4905,8 +4913,15 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
             t.this_known = true;
             t.this_type = type_record(s, tag_key(s, t.cls), cls_inst);
         }
-        if (!t.this_known) return 0;
+        if (!t.this_known) return false;
     }
+    return true;
+}
+
+static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand, bool* invalid) {
+    const Parser* p = s->p;
+    Typer t = {};
+    if (!head_typer(s, tok, fn, env, &t)) return 0;
     ++s->unevaluated;
     QualType out = 0;
     int holds = expr_valid(&t, operand, 0);
@@ -4930,6 +4945,272 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
     }
     --s->unevaluated;
     return out;
+}
+
+// ---- "noexcept(e)" ------------------------------------------------------------------------
+
+// Whether a lambda is declared noexcept: 1, 0 where it is not, -1 for a condition.
+static int lambda_noexcept(Sema* s, u32 lambda) {
+    const Parser* p = s->p;
+    const Node& ln = p->nodes.data[lambda];
+    if (ln.last == 0) return -1;
+    u32 body = p->nodes.data[ln.last].tok;
+    // (Between the parameters and the body: "mutable", "constexpr", attributes, "-> R".)
+    u32 tok = ln.tok;
+    if (tok_is(s, tok, Tok::LSquare)) tok = skip_group(s, tok, body);
+    if (tok == 0) return -1;
+    if (tok < body && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, body);
+    if (tok == 0) return -1;
+    for (; tok < body; ++tok) {
+        if (tok_is(s, tok, Tok::Arrow)) return 0;  // (no noexcept after the return type)
+        if (kw_at(s, tok) != Kw::noexcept_) continue;
+        if (!tok_is(s, tok + 1, Tok::LParen)) return 1;
+        if (tok_is(s, tok + 3, Tok::RParen) && kw_at(s, tok + 2) == Kw::true_) return 1;
+        if (tok_is(s, tok + 3, Tok::RParen) && kw_at(s, tok + 2) == Kw::false_) return 0;
+        return -1;
+    }
+    return 0;
+}
+
+// Whether calling function `fn` (in `inst`) may throw, by its exception specification: 0 if it
+// certainly does not, 1 if it may, -1 if not told.
+static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function) return -1;
+    // (Destructors, deallocation functions and special members declared "= default" are
+    // noexcept without saying so, or as their members' are: not followed.)
+    if (d.name == kNameDestructor || d.name == kNameOperatorDelete || d.name == kNameOperatorDeleteArray) return -1;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr) return -1;
+    for (u32 tok = sx->decl_first; tok + 1 < sx->decl_end + 2 && tok + 1 < s->p->toks.count; ++tok) {
+        if (tok >= sx->decl_end) break;
+        if (tok_is(s, tok, Tok::Equal) && kw_at(s, tok + 1) == Kw::default_) return -1;
+    }
+    int declared = declared_noexcept(s, fn);
+    if (declared == 1) return 0;
+    if (declared == 0) return 1;
+    // "noexcept(condition)": the condition, in that instance.
+    u32 condition = noexcept_condition(s, fn);
+    if (condition == 0 || depth > 8 || s->unevaluated > 8) return -1;
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
+    return value.bits != 0 ? 0 : 1;
+}
+
+// Whether evaluating the expression at `node`, typed by `t`, may throw: 0 if it certainly does
+// not, 1 if it certainly may (something in it may throw and is evaluated), -1 if not told.
+static int expression_throws(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 64) return -1;
+    const Node n = p->nodes.data[node];
+    // (A result of a class that is ended at the end of the expression: by its destructor.)
+    Expr typed = type_expr(t, node, 0);
+    if (typed.type == 0 || is_unresolved(s, typed.type)) return -1;
+    if (typed.category == kPrvalue && !ends_trivially(s, typed.type)) return -1;
+    int result = 0;
+    auto child = [&](u32 c) {
+        if (result == 1) return;
+        int r = expression_throws(t, c, depth + 1);
+        if (r == 1 || (r == -1 && result == 0)) result = r;
+    };
+    auto callee_of = [&](u32* fn, u32* inst) -> int {
+        // 1 with the function a call or an operator means, 0 for a built-in operator, -1 if
+        // not told. A lambda's object called: *fn is the Lambda node, *inst ~0u.
+        const u64* chosen = s->callees.find(node_key(t, node));
+        if (chosen == nullptr) return 0;
+        u32 high = static_cast<u32>(*chosen >> 32);
+        if (high == 0xFFFFFFFDu) {
+            const Type c = s->types.data[static_cast<u32>(*chosen)];
+            if (c.kind != TypeKind::Closure) return -1;
+            *fn = c.a;
+            *inst = ~0u;
+            return 1;
+        }
+        if (high >= 0xFFFFFFF0u) return -1;
+        *fn = static_cast<u32>(*chosen);
+        *inst = high;
+        return 1;
+    };
+    switch (n.kind) {
+        case NodeKind::Number:
+        case NodeKind::Char:
+        case NodeKind::String:
+        case NodeKind::Bool:
+        case NodeKind::Nullptr:
+        case NodeKind::This:
+        case NodeKind::Name:
+        case NodeKind::Sizeof:
+        case NodeKind::SizeofPack:
+        case NodeKind::Alignof:
+        case NodeKind::Noexcept:
+        case NodeKind::TypeTrait:
+            return 0;
+        case NodeKind::Throw: return 1;
+        case NodeKind::Paren:
+        case NodeKind::Comma:
+        case NodeKind::Conditional:
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) child(c);
+            return result;
+        case NodeKind::Member:
+            // (The object; the member's name itself is nothing evaluated. Through an object's
+            // operator->, a call: not followed.)
+            if (n.op == static_cast<u16>(Tok::Arrow)) {
+                Expr object = n.first != 0 ? type_expr(t, n.first, 0) : Expr{};
+                if (object.type == 0 || canonical_type(s, object.type).kind != TypeKind::Pointer) return -1;
+            }
+            child(n.first);
+            return result;
+        case NodeKind::Unary:
+        case NodeKind::Postfix:
+        case NodeKind::Binary:
+        case NodeKind::Assign:
+        case NodeKind::Subscript: {
+            u32 fn = 0;
+            u32 inst = 0;
+            int found = callee_of(&fn, &inst);
+            if (found < 0) return -1;
+            // (A built-in operator only where no operand could have an operator function of its
+            // own: the table names no function for some that do, a class's copy assignment.)
+            if (found == 0) {
+                for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+                    Expr operand = type_expr(t, c, 0);
+                    if (operand.type == 0) return -1;
+                    Type oc = canonical_type(s, operand.type);
+                    if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
+                    if (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure || oc.kind == TypeKind::Enum) return -1;
+                }
+            }
+            if (found == 1) {
+                if (inst == ~0u) return -1;
+                int r = function_throws(s, fn, inst, depth);
+                if (r == 1) return 1;
+                if (r < 0) result = -1;
+            }
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) child(c);
+            return result;
+        }
+        case NodeKind::NamedCast:
+        case NodeKind::CStyleCast: {
+            // To a reference, a pointer or a number, of a value that is not a class: no call.
+            if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return -1;
+            // (A class made by the cast is made by a constructor: not followed.)
+            Type to = canonical_type(s, typed.type);
+            if (typed.category == kPrvalue && (to.kind == TypeKind::Record || to.kind == TypeKind::Closure)) return -1;
+            u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            Expr from = operand != 0 ? type_expr(t, operand, 0) : Expr{};
+            if (from.type == 0) return -1;
+            Type fc = canonical_type(s, from.type);
+            if (fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef) fc = canonical_type(s, fc.a);
+            bool to_reference = typed.category != kPrvalue;
+            if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Closure) && !to_reference) return -1;  // a conversion function
+            child(operand);
+            return result;
+        }
+        case NodeKind::Call: {
+            u32 fn = 0;
+            u32 inst = 0;
+            int found = callee_of(&fn, &inst);
+            if (found != 1) return -1;
+            QualType fn_type = 0;
+            if (inst == ~0u) {
+                int declared = lambda_noexcept(s, fn);
+                if (declared == 0) return 1;
+                if (declared < 0) result = -1;
+            } else {
+                int r = function_throws(s, fn, inst, depth);
+                if (r == 1) return 1;
+                if (r < 0) result = -1;
+                fn_type = expr_decl_type(s, fn, inst);
+            }
+            // The arguments, each made into its parameter: a class given by value, or made
+            // from something else, is made by a constructor (not followed).
+            const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+            u32 index = 0;
+            // (One argument: false if what making its parameter does is not told.)
+            auto argument = [&](u32 arg) -> bool {
+                Expr given = type_expr(t, arg, 0);
+                if (given.type == 0) return false;
+                Type gc = canonical_type(s, given.type);
+                if (gc.kind == TypeKind::LValueRef || gc.kind == TypeKind::RValueRef) gc = canonical_type(s, gc.a);
+                bool given_class = gc.kind == TypeKind::Record || gc.kind == TypeKind::Closure;
+                QualType param = ft.kind == TypeKind::Function && index < ft.c ? s->type_lists.data[ft.b + index] : 0;
+                ++index;
+                if (param == 0) {
+                    // (A lambda's parameters, or "...": a class there is not followed.)
+                    if (given_class) return false;
+                } else {
+                    Type pc = canonical_type(s, param);
+                    bool by_reference = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef;
+                    if (by_reference) pc = canonical_type(s, pc.a);
+                    bool param_class = pc.kind == TypeKind::Record || pc.kind == TypeKind::Closure;
+                    if (param_class != given_class) return false;
+                    if (param_class && (pc.a != gc.a || pc.d != gc.d || pc.kind != gc.kind)) return false;  // (a base, or a conversion)
+                    // (A class by value: copied or moved from the argument, unless the argument is
+                    // a value of it already, which is the parameter itself.)
+                    if (param_class && !by_reference && given.category != kPrvalue && !copies_trivially(s, param)) return false;
+                }
+                child(arg);
+                return true;
+            };
+            for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
+                if (p->nodes.data[arg].kind != NodeKind::Pack) {
+                    if (!argument(arg)) return -1;
+                    continue;
+                }
+                // ("f(args...)": each element of the pack.)
+                PackUse use = {};
+                if (!body_pack_use(t, arg, &use)) return -1;
+                for (u32 k = 0; k < use.count; ++k) {
+                    u32 before = body_pack_begin(t, use, k);
+                    bool told = argument(p->nodes.data[arg].first);
+                    body_pack_end(t, use, before);
+                    if (!told) return -1;
+                }
+            }
+            // The callee: an object or a pointer, evaluated too.
+            const Node& callee = p->nodes.data[n.first];
+            if (callee.kind == NodeKind::Member) child(callee.first);
+            if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) child(n.first);
+            return result;
+        }
+        default:
+            return -1;
+    }
+}
+
+int noexcept_operand(Sema* s, u32 operand, Env env) {
+    const Parser* p = s->p;
+    if (operand == 0 || s->unevaluated > 8) return -1;
+    u32 fn = env.of;
+    while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
+    Typer t = {};
+    u32 tok = p->nodes.data[operand].tok;
+    const DeclSyntax* sx = fn != 0 ? syntax_or_null(s, fn) : nullptr;
+    if (fn == 0) {
+        // In no function: a variable template's or a static member's initializer, a class
+        // template's base, in an instance.
+        if (env.inst == 0 || env.of == 0) return -1;
+        t.s = s;
+        t.env = env;
+        t.function = env.of;
+        t.body_inst = env.inst;
+        t.judging = true;
+    } else if (sx != nullptr && tok >= sx->spec_first && tok < sx->decl_end) {
+        // In the function's own declaration: its noexcept condition or its trailing return type.
+        if (!head_typer(s, tok, fn, env, &t)) return -1;
+    } else if (env.inst != 0) {
+        typer_begin_inst(s, &t, fn, env.inst);
+    } else {
+        if (decl_is_dependent(s, fn)) return -1;
+        typer_begin(s, &t, fn);
+    }
+    ++s->unevaluated;
+    int r = expression_throws(&t, operand, 0);
+    --s->unevaluated;
+    return r;
 }
 
 QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid) {
@@ -5703,13 +5984,13 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
     }
     if ((*chosen >> 32) == 0xFFFFFFFEu) return str_lit(" Call@*");
-    if ((*chosen >> 32) == 0xFFFFFFFBu) {
+    if ((*chosen >> 32) == 0xFFFFFFFBu || (*chosen >> 32) == 0xFFFFFFFAu) {
         // "Base::operator=(x)" of the copy assignment the class is given: it takes a const
-        // reference to the class.
+        // reference to the class (the move assignment, a reference to the class).
         u64 from = scratch->pos;
         std::memcpy(arena_push(scratch, 7, 1), " Call@(", 7);
         u64 at = scratch->pos;
-        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 3} | u32{kQualConst}, scratch);
+        sema_print_type(s, QualType{static_cast<u32>(*chosen) << 3} | ((*chosen >> 32) == 0xFFFFFFFBu ? u32{kQualConst} : 0u), scratch);
         *static_cast<char*>(arena_push(scratch, 1, 1)) = ')';
         char* text = reinterpret_cast<char*>(scratch->base);
         for (u64 i = at; i < scratch->pos; ++i) {
@@ -6437,6 +6718,15 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
         bool rvalue = around.kind == TypeKind::RValueRef && e.category != kLvalue;
         return type_reference(s, type | qt_quals(around.a), rvalue);
     }
+    if (around.kind == TypeKind::Pointer) {
+        // "auto*" and "const auto*": a pointer the value decays to, what it points at qualified as written.
+        QualType decayed = c.kind == TypeKind::Array      ? type_pointer(s, c.a)
+                           : c.kind == TypeKind::Function ? type_pointer(s, type & ~kQualMask)
+                                                          : type & ~kQualMask;
+        const Type d = type_of(s, decayed);
+        if (d.kind != TypeKind::Pointer) return 0;
+        return type_pointer(s, canonical(s, d.a) | qt_quals(around.a));
+    }
     if (as_decltype) {
         // (A name or a member not in parentheses is its declared type, which is not worked out here.)
         NodeKind returned = p->nodes.data[value].kind;
@@ -6990,7 +7280,7 @@ bool body_assignment_moves(Typer* t, u32 node) {
 bool body_implicit_assignment(Typer* t, u32 node, QualType* cls) {
     if (t->s->p->nodes.data[node].kind != NodeKind::Call || type_expr(t, node, 0).type == 0) return false;
     const u64* chosen = t->s->callees.find(node_key(t, node));
-    if (chosen == nullptr || (*chosen >> 32) != 0xFFFFFFFBu) return false;
+    if (chosen == nullptr || ((*chosen >> 32) != 0xFFFFFFFBu && (*chosen >> 32) != 0xFFFFFFFAu)) return false;
     *cls = QualType{static_cast<u32>(*chosen) << 3};
     return true;
 }

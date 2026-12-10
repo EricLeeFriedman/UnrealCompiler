@@ -206,6 +206,20 @@ bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// "noexcept(e)": 1 if evaluating `operand` certainly throws nothing, 0 if it may throw, -1 if
+// that is not told here. Read where `env` is, as a decltype's operand is.
+int noexcept_operand(Sema* s, u32 operand, Env env);
+// A function's exception specification: 1 for "noexcept" and "noexcept(true)", 0 for none (or
+// "noexcept(false)"), -1 for a condition (see noexcept_condition).
+int declared_noexcept(Sema* s, u32 fn);
+// The Node of the condition of `fn`'s "noexcept(condition)", or 0.
+u32 noexcept_condition(Sema* s, u32 fn);
+// Whether ending an object of type `type` certainly throws nothing and calls nothing that
+// could: not a class, or a class whose destructor is trivial. False where not told.
+bool ends_trivially(Sema* s, QualType type);
+// Whether an object of type `type` is copied and moved by the plain copy (no constructor that
+// could throw), and ended trivially. False where not told.
+bool copies_trivially(Sema* s, QualType type);
 // A template argument that is the address of a function template's instance, "&f<A>", or a
 // constant holding one: *out a Value with kArgFunction. False if the node is neither.
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);

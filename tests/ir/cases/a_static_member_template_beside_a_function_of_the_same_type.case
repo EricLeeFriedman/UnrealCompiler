@@ -1,0 +1,14 @@
+// FModuleManager's way: "IModuleInterface& LoadModuleChecked(FName)" and a static member
+// template of the same name and type. The template's function is its own declaration, static.
+struct I { int x; };
+struct M {
+  I& Load(int n);
+  template <typename T> static T& Load(int n) { static T t; t.x += n; return t; }
+};
+I& M::Load(int n) { static I other; other.x = n * 100; return other; }
+struct Mod : I { int Start() { return M::Load<I>(3).x + M::Load<I>(4).x; } };
+int run() {
+  Mod m = {};
+  M manager = {};
+  return m.Start() + manager.Load(5).x;
+}

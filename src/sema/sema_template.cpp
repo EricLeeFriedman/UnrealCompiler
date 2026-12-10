@@ -455,6 +455,8 @@ struct Deduction {
     bool collapse;           // "T&&" takes an lvalue reference, T being that reference: from the
                              //   type a function's address is given to, as reference collapsing
                              //   makes "T&&" of an lvalue reference
+    bool class_params;       // the parameters are a class template's, deduced from its constructors:
+                             //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
 };
 
 int slot_of(Deduction* d, u32 param) {
@@ -1132,7 +1134,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         pattern = canonical(s, pt.a);
         const Type inner = type_of(s, pattern);
         // "T&&" with T the template's own: an lvalue argument makes T a reference to it.
-        bool forwarding = pt.kind == TypeKind::RValueRef && inner.kind == TypeKind::Param && qt_quals(pattern) == 0 && slot_of(d, inner.a) >= 0;
+        bool forwarding = pt.kind == TypeKind::RValueRef && inner.kind == TypeKind::Param && qt_quals(pattern) == 0 && slot_of(d, inner.a) >= 0 && !d->class_params;
         if (forwarding && arg.category == kLvalue) from = type_reference(s, from, false);
         // A reference to a more qualified type binds too.
         if (!forwarding) from |= qt_quals(pattern);
@@ -1305,6 +1307,33 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
     if (argc == 1 && args[0].type != 0) {
         const Type only = canonical_type(s, args[0].type);
         if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl != 0 && template_key(s, s->insts.data[only.d].tmpl) == template_key(s, tmpl)) return canonical(s, args[0].type) & ~kQualMask;
+        // (Or of a class derived from one specialization of it, "TRange(GetViewRange())" of an
+        // FAnimatedRange: the copy's guide takes it as that base, [over.match.class.deduct].)
+        if (only.kind == TypeKind::Record) {
+            Entity stack[32] = {};
+            u32 count = 0;
+            stack[count++] = Entity{only.a, only.d};
+            QualType found = 0;
+            bool several = false;
+            for (u32 steps = 0; count != 0 && steps < 64; ++steps) {
+                Entity at = stack[--count];
+                const BaseSpec* bases = nullptr;
+                u32 base_count = 0;
+                Why why = Why::None;
+                if (!class_bases(s, at.decl, at.inst, &bases, &base_count, &why)) break;
+                for (u32 i = 0; i < base_count; ++i) {
+                    u32 inst = bases[i].inst;
+                    if (inst != 0 && s->insts.data[inst].tmpl != 0 && template_key(s, s->insts.data[inst].tmpl) == template_key(s, tmpl)) {
+                        QualType base = canonical(s, type_record(s, bases[i].decl, inst)) & ~kQualMask;
+                        if (found != 0 && found != base) several = true;
+                        found = base;
+                    } else if (count < 32) {
+                        stack[count++] = Entity{bases[i].decl, inst};
+                    }
+                }
+            }
+            if (found != 0 && !several) return found;
+        }
     }
     // The deduction guides written for it, in its scope ("TStringView(R&&) -> TStringView<...>"):
     // each a function template whose result is the class it makes. (Two that take the
@@ -1369,11 +1398,22 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
             ++declared;
             if (pd.init == 0) needed = declared;
         }
+        if (pack && argc != 0 && ft.c >= 2) {
+            // (A constructor template taking a pack after a first parameter of a class or an enum the
+            // first argument does not convert to, "TOptional(EInPlace, ArgTypes&&...)": not this guide.)
+            QualType first = s->type_lists.data[ft.b];
+            TypeKind first_kind = !is_unresolved(s, first) ? canonical_type(s, first).kind : TypeKind::Param;
+            if ((first_kind == TypeKind::Record || first_kind == TypeKind::Enum) && args[0].type != 0 && !is_unresolved(s, args[0].type) &&
+                expr_converts(s, args[0], first) == 0) {
+                continue;
+            }
+        }
         if (pack || declared != ft.c) return 0;
         if (argc < needed || argc > ft.c) continue;
         Deduction deduction = {};
         deduction_begin(s, &deduction, tmpl);
         if (deduction.count == 0 || deduction.count >= kMaxParams) return 0;
+        deduction.class_params = true;
         bool fits = true;
         for (u32 i = 0; i < argc && fits; ++i) {
             QualType param = s->type_lists.data[ft.b + i];
@@ -2163,6 +2203,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // or a "const float*".)
             QualType wanted_class = wanted;
             Type given = canonical_type(s, args[i].type);
+            // (An array given to a pointer by value is a pointer to its first element: "const TQuat<T>*"
+            // given a "double[4]".)
+            bool by_value = wt.kind != TypeKind::LValueRef && wt.kind != TypeKind::RValueRef;
+            if (by_value && wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Array) {
+                given = canonical_type(s, type_pointer(s, given.a));
+                given_kind = TypeKind::Pointer;
+            }
             if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) {
                 wanted_class = canonical(s, type_of(s, wanted).a);
                 given = canonical_type(s, given.a);

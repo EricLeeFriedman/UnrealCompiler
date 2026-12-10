@@ -1,0 +1,21 @@
+template <class ItemType> class List {
+public:
+  int n;
+  virtual int GetItems() const { return n; }
+  virtual ~List() {}
+};
+template <class ItemType> class TreeV : public List<ItemType> {
+public:
+  int GetItems() const override { return 100; }
+};
+// As SSkeletonTree's "this->SListView<ItemType>::GetItems()": that class's function, not the override.
+template <class ItemType> class Sk : public TreeV<ItemType> {
+public:
+  int Count() { return this->List<ItemType>::GetItems() + this->GetItems() * 10; }
+};
+struct Item { int v; };
+int run() {
+  Sk<Item*> t;
+  t.n = 4;
+  return t.Count();
+}

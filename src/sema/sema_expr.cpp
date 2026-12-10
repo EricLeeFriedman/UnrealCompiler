@@ -2703,7 +2703,23 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // "this->_Base::fetch_add(x)": the member as the class the qualifier names has it (a
         // base of the object's class). Only a qualifier of names, "A::B::".
         u32 start = n.tok - 1;
-        while (start >= 2 && tok_is(s, start, Tok::ColonColon) && tok_at(s, start - 1).kind == Tok::Identifier) start -= 2;
+        for (u32 steps = 0; steps < 16 && start >= 2 && tok_is(s, start, Tok::ColonColon); ++steps) {
+            if (tok_at(s, start - 1).kind == Tok::Identifier) {
+                start -= 2;
+                continue;
+            }
+            // ("this->SListView<ItemType>::GetItems()": a template's name and its arguments.)
+            if (!tok_is(s, start - 1, Tok::Greater)) break;
+            u32 at = start - 1;
+            int depth_angle = 0;
+            for (u32 limit = 0; at > 0 && limit < 256; --at, ++limit) {
+                if (tok_is(s, at, Tok::Greater)) ++depth_angle;
+                if (tok_is(s, at, Tok::GreaterGreater)) depth_angle += 2;
+                if (tok_is(s, at, Tok::Less) && --depth_angle == 0) break;
+            }
+            if (depth_angle != 0 || at < 2 || tok_at(s, at - 1).kind != Tok::Identifier || skip_template_args(s, at) != start) break;
+            start = at - 2;
+        }
         ++start;
         if (start >= n.tok - 1 || !(tok_is(s, start - 1, Tok::Arrow) || tok_is(s, start - 1, Tok::Period))) return false;
         if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
@@ -4475,6 +4491,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
                 // TObjectPtr, which is made from the null pointer constant instead.)
                 converts = 0;
             }
+            // (A lambda's object, which converts to no class: "c ? MoveTemp(Lambda) : TUniqueFunction<...>(...)"
+            // is a TUniqueFunction made from it.)
+            if (co.kind == TypeKind::Closure) converts = 0;
             if (converts == 0) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 // (With the qualifiers the class operand has: "const T".)
@@ -4492,8 +4511,23 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
             // the other, if only one of them is.
             bool derived = false;
             Why why = Why::None;
-            if (!is_base_of(s, Entity{ca.a, ca.d}, Entity{cb.a, cb.d}, &derived, &why, 0) || derived) return unknown();
-            if (!is_base_of(s, Entity{cb.a, cb.d}, Entity{ca.a, ca.d}, &derived, &why, 0) || derived) return unknown();
+            if (!is_base_of(s, Entity{ca.a, ca.d}, Entity{cb.a, cb.d}, &derived, &why, 0)) return unknown();
+            bool b_derived = derived;
+            if (!is_base_of(s, Entity{cb.a, cb.d}, Entity{ca.a, ca.d}, &derived, &why, 0)) return unknown();
+            bool a_derived = derived;
+            if (a_derived || b_derived) {
+                // One class a base of the other: the derived operand becomes the base, [expr.cond]/4.
+                // Of two lvalues an lvalue (of two xvalues an xvalue), else a value of the base, if
+                // the base is at least as qualified. ("b ? Id : MakeNullPtr()", the null type derived
+                // from the ID.)
+                QualType base = a_derived ? tb : ta;
+                QualType from = a_derived ? ta : tb;
+                if ((qt_quals(from) & ~qt_quals(base) & (kQualConst | kQualVolatile)) != 0) return unknown();
+                if (a.category == kLvalue && b.category == kLvalue) return lvalue(base);
+                Expr out = prvalue(base);
+                if (a.category == kXvalue && b.category == kXvalue) out.category = kXvalue;
+                return out;
+            }
             OverloadResult to_a = resolve_constructor(s, ta & ~kQualMask, &b, 1, true, false);
             OverloadResult to_b = resolve_constructor(s, tb & ~kQualMask, &a, 1, true, false);
             bool not_a = to_a.kind == Overload::None || (to_a.kind == Overload::Unknown && to_a.why == kWhyNoCandidate);

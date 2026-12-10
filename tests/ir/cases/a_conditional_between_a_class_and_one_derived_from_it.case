@@ -1,0 +1,29 @@
+struct ID {
+  int v;
+  ID() : v(0) {}
+  ID(const ID& o) : v(o.v) {}
+};
+// As Slate's list of a curve editor's tree IDs: the null type derived from the ID, made from one.
+struct Nullable : ID {
+  int extra;
+  Nullable(decltype(nullptr)) : extra(7) {}
+  Nullable(ID o) : ID(o), extra(9) {}
+};
+Nullable MakeNull() { return nullptr; }
+int pick(bool b, const ID& x) {
+  Nullable s = b ? x : MakeNull();
+  return s.v + s.extra * 10;
+}
+struct Base { int a; };
+struct Derived : Base { int b; };
+int& choose(bool c, Base& x, Derived& y) { return (c ? x : y).a; }
+int run() {
+  ID id;
+  id.v = 4;
+  Base x = {1};
+  Derived y;
+  y.a = 2;
+  y.b = 3;
+  choose(false, x, y) = 5;
+  return pick(true, id) + pick(false, id) * 100 + y.a * 10000 + x.a * 100000;
+}

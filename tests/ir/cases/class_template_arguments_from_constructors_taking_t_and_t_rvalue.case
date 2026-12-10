@@ -1,0 +1,19 @@
+enum EInPlace { InPlace };
+// As TOptional: "T&&" of the class's own parameter is not a forwarding reference when the
+// class's arguments are deduced, and the in-place constructor's pack takes no int.
+template <class T> struct Opt {
+  T v;
+  int how;
+  constexpr Opt(const T& x) : v(x), how(1) {}
+  constexpr Opt(T&& x) : v(static_cast<T&&>(x)), how(2) {}
+  template <class... A> explicit constexpr Opt(EInPlace, A&&... a) : v(a...), how(3) {}
+};
+template <class T> int size_of(const Opt<T>&) { return static_cast<int>(sizeof(T)); }
+int run() {
+  int e = 3;
+  long long big = 5;
+  auto a = Opt{e};
+  auto b = Opt(e + 1);
+  auto c = Opt{big};
+  return a.v + a.how * 10 + b.v * 100 + b.how * 1000 + size_of(c) * 10000 + static_cast<int>(c.v) * 100000;
+}

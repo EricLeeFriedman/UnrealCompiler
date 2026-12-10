@@ -185,6 +185,14 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     // A function's address for a parameter that is a pointer to a function, a data member's for
     // one that is a pointer to a member: as given.
     if ((in.reserved == kArgFunction && ct.kind == TypeKind::Pointer) || (in.reserved == kArgMember && ct.kind == TypeKind::MemberPointer)) return true;
+    // The null pointer, "nullptr", for a parameter that is a pointer: that pointer's null.
+    if ((ct.kind == TypeKind::Pointer || ct.kind == TypeKind::MemberPointer) && in.reserved == 0 && in.type != 0) {
+        const Type& given = canonical_type(s, in.type);
+        if (!(given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr)) return false;
+        out->type = type_of(s, param_type).canonical;
+        out->value = 0;
+        return true;
+    }
     if (ct.kind == TypeKind::Builtin) {
         if (ct.builtin == Builtin::Bool) {
             bits = bits != 0 ? 1 : 0;
@@ -1662,6 +1670,15 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             return 0;
         }
         d.slots[i] = written[i];
+        if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && written[i].type != 0 && param_kind == DeclKind::TemplateValueParam) {
+            // "f<nullptr>()": the null pointer of the parameter's type.
+            const Type& given = canonical_type(s, written[i].type);
+            if (given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr) {
+                QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
+                TArg converted = {};
+                if (type != 0 && !is_unresolved(s, type) && convert_value(s, type, written[i], &converted)) d.slots[i] = converted;
+            }
+        }
         if (written[i].reserved == kArgObject && param_kind == DeclKind::TemplateValueParam) {
             // An object for a parameter of class type: the class's object made from it.
             QualType record = class_param_type(s, d.params[i], value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i], parent);

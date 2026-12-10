@@ -759,6 +759,91 @@ bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 d
     return false;
 }
 
+// The virtual bases of `layout`'s class in the order clang's CXXRecordDecl::vbases() has them:
+// for each direct base, its own virtual bases, then the base itself if it is virtual. Each
+// class once, as its layout. False if the bases are not known or there are more than `cap`.
+bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** out, u32* count, u32 cap, u32 depth) {
+    if (depth > 32) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, layout->decl, layout->inst, &def, &env, &why)) return false;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec b = bases[i];
+        const RecordLayout* inner = layout_of(s, b.decl, b.inst, &why);
+        if (inner == nullptr) return false;
+        const RecordLayout* own[16] = {};
+        u32 own_count = 0;
+        if (inner->vbase_count != 0 && !collect_vbases(s, inner, own, &own_count, 16, depth + 1)) return false;
+        if (b.is_virtual) {
+            if (own_count == 16) return false;
+            own[own_count++] = inner;
+        }
+        for (u32 k = 0; k < own_count; ++k) {
+            bool have = false;
+            for (u32 j = 0; j < *count && !have; ++j) have = out[j] == own[k];
+            if (have) continue;
+            if (*count == cap) return false;
+            out[(*count)++] = own[k];
+        }
+    }
+    return true;
+}
+
+// The entry of virtual base `vbase` in the vbtable of an object of `layout`'s class, as clang
+// numbers them: 0 is the vbptr's own place, then those of the base the vbptr is shared with,
+// then the rest in vbases() order. False if that cannot be told.
+bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth) {
+    if (depth > 32) return false;
+    const RecordLayout* order[32] = {};
+    u32 count = 0;
+    if (layout->shared_vbptr_base.decl != 0) {
+        Why why = Why::None;
+        const RecordLayout* shared = layout_of(s, layout->shared_vbptr_base.decl, layout->shared_vbptr_base.inst, &why);
+        if (shared == nullptr || !collect_vbases(s, shared, order, &count, 32, 0)) return false;
+        // (The shared base's own numbering, which this class keeps: worked out the same way.)
+        for (u32 i = 0; i < count; ++i) {
+            if (order[i] == vbase) return vbtable_index(s, shared, vbase, index, depth + 1);
+        }
+    }
+    const RecordLayout* all[32] = {};
+    u32 all_count = 0;
+    if (!collect_vbases(s, layout, all, &all_count, 32, 0)) return false;
+    u32 next = 1 + count;
+    for (u32 i = 0; i < all_count; ++i) {
+        bool before = false;
+        for (u32 j = 0; j < count && !before; ++j) before = order[j] == all[i];
+        if (before) continue;
+        if (all[i] == vbase) {
+            *index = next;
+            return true;
+        }
+        ++next;
+    }
+    return false;
+}
+
+// Where in an object of `layout`'s class the part of class `cls` (itself or a base, found the
+// way base_place finds one) is, when that part is in one of its virtual bases: the virtual
+// base, its vbtable entry, and the part's offset within it.
+bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayout* target, const RecordLayout** vbase, u32* index, u64* within) {
+    if (layout->vbase_count == 0 || !(layout->flags & kLayoutVbptr)) return false;
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner == nullptr) continue;
+        bool found = target != nullptr ? base_layout_place(s, inner, target, within, 0) : base_place(s, inner, cls, within, 0);
+        if (!found) continue;
+        *vbase = inner;
+        return vbtable_index(s, layout, inner, index, 0);
+    }
+    return false;
+}
+
 // The same for the base that is laid out as `target`: that instance of its template.
 // Whether an object of `layout`'s class has a part of `target`'s class (itself or a base)
 // `offset` bytes in.
@@ -1114,6 +1199,7 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
 }
 
 bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 depth);
+Str virtual_base_address(Emit* e, Str object, u32 vbptr_offset, u32 index);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 Str offset_address(Emit* e, Str address, u64 offset);
 
@@ -4856,6 +4942,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             u32 owner_instance = class_instance(s, callee_inst);
             const RecordLayout* owner_layout = owner_instance != 0 ? sema_type_layout(s, type_record(s, tag_key(s, home.owner), owner_instance), &why) : nullptr;
             bool placed = layout != nullptr && (owner_layout != nullptr ? base_layout_place(s, layout, owner_layout, &offset, 0) : base_place(s, layout, home.owner, &offset, 0));
+            if (!placed && layout != nullptr) {
+                // In a virtual base: its place is read from the object's vbtable, at the entry
+                // for that base, from where the vbptr is.
+                const RecordLayout* vbase = nullptr;
+                u32 index = 0;
+                if (vbase_place(s, layout, home.owner, owner_layout, &vbase, &index, &offset)) {
+                    object = virtual_base_address(e, object, layout->vbptr_offset, index);
+                    placed = true;
+                }
+            }
             if (!placed) {
                 return fail(e, "a call of a member function of a base whose place is not known");
             }
@@ -5296,6 +5392,24 @@ void use_intrinsic(Emit* e, const char* declaration) {
 // The compiler's own functions on vectors: a shuffle is LLVM's shufflevector with the places
 // worked out from the immediate, a square root its intrinsic, a comparison an element-wise
 // comparison widened to all-ones and zero elements.
+// The address of the virtual base whose vbtable entry is `index`, in the object at `object`
+// whose vbptr is `vbptr_offset` bytes in.
+Str virtual_base_address(Emit* e, Str object, u32 vbptr_offset, u32 index) {
+    Str vbptr_at = offset_address(e, object, vbptr_offset);
+    ensure_block(e);
+    Str table = temp_name(e);
+    Str entry = temp_name(e);
+    Str value = temp_name(e);
+    Str wide = temp_name(e);
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(table), S(vbptr_at));
+    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %u\n", S(entry), S(table), index * 4);
+    putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(value), S(entry));
+    putf(e->out, "  %.*s = sext i32 %.*s to i64\n", S(wide), S(value));
+    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(made), S(vbptr_at), S(wide));
+    return made;
+}
+
 Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, u32 callee, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;

@@ -1434,6 +1434,11 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         c.has_object = true;
     }
     bool maybe = (c.is_template && !deduced) || (c.has_object && c.conv[0].rank == Rank::Unknown);
+    // (A template whose arguments are not deduced: a parameter whose type names none of them,
+    // in the instance of the class it is a member of, takes its argument as any function's
+    // does, or not at all: "basic_string(const _Elem*, const _Alloc&)" beside a uint32.)
+    QualType owned = c.is_template && !deduced && owner_inst != 0 ? expr_decl_type(s, fn, owner_inst) : 0;
+    const Type ot2 = owned != 0 ? type_of(s, type_of(s, owned).canonical) : Type{};
     for (u32 i = 0; i < argc; ++i) {
         Conv conv = conv_of(Rank::Ellipsis);
         if (i < ft.c) {
@@ -1442,7 +1447,9 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
                 if (template_param_rejects(s, param, args[i])) {
                     return;
                 }
-                conv = conv_of(Rank::Unknown);
+                QualType known = !is_unresolved(s, param) ? param : ot2.kind == TypeKind::Function && ot2.c == ft.c ? s->type_lists.data[ot2.b + i] : 0;
+                if (known != 0 && is_unresolved(s, known)) known = 0;
+                conv = known != 0 && !args[i].is_list ? (set->no_user ? convert(s, args[i], known, false, false, 0) : convert_argument(s, args[i], known)) : conv_of(Rank::Unknown);
             } else {
                 conv = set->no_user ? convert(s, args[i], param, false, false, 0) : convert_argument(s, args[i], param);
             }

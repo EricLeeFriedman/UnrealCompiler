@@ -57,14 +57,26 @@ u32 param_depth(Sema* s, u32 param) {
     if ((pos >> 16) != 0) return (pos >> 16) - 1;
     const Parser* p = s->p;
     u32 depth = 0;
-    for (u32 sc = p->scopes.data[p->decls.data[param].scope].parent; sc > 1; sc = p->scopes.data[sc].parent) {
+    u32 heads = p->decls.data[param].scope;
+    u32 owner = p->scopes.data[heads].owner;
+    u32 home = owner != 0 ? p->decls.data[owner].scope : 0;
+    bool through_home = false;
+    for (u32 sc = p->scopes.data[heads].parent; sc > 1; sc = p->scopes.data[sc].parent) {
         const Scope& scope = p->scopes.data[sc];
+        through_home |= sc == home;
         if (scope.kind == ScopeKind::TemplateParams) {
             ++depth;
         } else if (scope.kind == ScopeKind::Class && scope.owner != 0) {
             // An explicit specialization is a level with no parameters.
             if ((p->decls.data[scope.owner].flags & kDeclSpecialization) && !has_own_params(s, scope.owner)) ++depth;
         }
+    }
+    // A member template defined outside a class the program specializes itself,
+    // "template <class U> void A<int>::f(U)": that class is a level too, which no head names.
+    for (u32 sc = home; !through_home && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent) {
+        u32 cls = p->scopes.data[sc].owner;
+        if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || has_own_params(s, cls)) break;
+        ++depth;
     }
     s->param_pos.data[param] = (pos & 0xFFFF) | ((depth + 1) << 16);
     return depth;
@@ -1681,9 +1693,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // Arguments written for a parameter pack: all that are left, where the pack is the
             // template's last parameter ("f<A, Ts...>(args)"), or where only packs follow it, which
             // the call deduces ("template <class... Es, class... Ts> f(Ts&&...)", MakeTupleImpl).
-            // (For one followed by others, how many of them are the pack's is not followed.)
-            for (u32 k = i + 1; k < d.count; ++k) {
-                if (!(p->decls.data[d.params[k]].flags & kDeclPack)) return -1;
+            // (Or followed by others, which then are all deduced: a pack takes every argument
+            // written from its place on, "shuffle<1, 0>(v)" for "template <int... Ix, int N,
+            // typename T>". Where what is written is not all of the pack's kind, that is not
+            // followed.)
+            bool others = false;
+            for (u32 k = i + 1; k < d.count; ++k) others |= !(p->decls.data[d.params[k]].flags & kDeclPack);
+            if (others) {
+                DeclKind pack_kind = p->decls.data[d.params[i]].kind;
+                for (u32 k = i; k < written_count; ++k) {
+                    bool fits = (pack_kind == DeclKind::TemplateTypeParam && written[k].kind == ArgKind::Type) ||
+                                (pack_kind == DeclKind::TemplateValueParam && written[k].kind == ArgKind::Value && written[k].reserved == 0);
+                    if (!fits) return -1;
+                }
             }
             if (i + 1 == written_count && written[i].kind == ArgKind::Pack) {
                 d.slots[i] = written[i];
@@ -1703,8 +1725,21 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // A value for a type parameter or a type for a value parameter: not this template
         // ("get<0>(t)" and the "template <class T, class... Ts> get(tuple<Ts...>&)" beside it).
         DeclKind param_kind = p->decls.data[d.params[i]].kind;
+        // (Likewise a class or a value for a template template parameter, and a template
+        // for any other: "makeScoped<T, TCreator, TDestroyer>" beside a "template <class T,
+        // template <class...> class TCreatorTemplate, ...>" one.)
         if ((param_kind == DeclKind::TemplateTypeParam && written[i].kind == ArgKind::Value) ||
-            (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Type)) {
+            (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Type) ||
+            (param_kind == DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Value) ||
+            (param_kind != DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Template)) {
+            return 0;
+        }
+        if (param_kind == DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Type) {
+            // (A class template's own name inside it stands for the template too, there as a
+            // specialization that depends on its parameters: left unanswered.)
+            const Type wt = written[i].type != 0 && !is_unresolved(s, written[i].type) ? canonical_type(s, written[i].type) : Type{};
+            if (wt.kind == TypeKind::None) return -1;
+            if (wt.kind == TypeKind::Record && wt.d != 0 && (s->insts.data[wt.d].flags & (kInstDependent | kInstRaw))) return -1;
             return 0;
         }
         d.slots[i] = written[i];
@@ -2507,11 +2542,21 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             }
             const Node& fn_node = p->nodes.data[named];
             u32 fn = fn_node.kind == NodeKind::Name ? fn_node.ref : 0;
+            // (Or a static member of a class template's instance, named alone in that instance:
+            // "Release<StaticDestroyMixin>()" in TRefCountingMixin<T>.)
+            u32 owner = 0;
             if (fn != 0 && p->decls.data[fn].kind == DeclKind::Function && !(p->decls.data[fn].flags & (kDeclTemplated | kDeclSpecialization)) &&
-                !decl_is_dependent(s, fn)) {
+                decl_is_dependent(s, fn) && fn_node.extra == fn_node.tok && env.inst != 0 && p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class) {
+                bool outside = false;
+                owner = owner_inst(s, fn, env.inst, &outside);
+                if (outside || (s->insts.data[owner].flags & (kInstDependent | kInstRaw))) owner = 0;
+                if (owner == 0) fn = 0;
+            }
+            if (fn != 0 && p->decls.data[fn].kind == DeclKind::Function && !(p->decls.data[fn].flags & (kDeclTemplated | kDeclSpecialization)) &&
+                (owner != 0 || !decl_is_dependent(s, fn))) {
                 const Decl& fd = p->decls.data[fn];
                 bool alone = true;
-                QualType type = decl_type(s, fn, 0);
+                QualType type = decl_type(s, fn, owner);
                 const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
                 for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && alone; x = p->decls.data[x].prev_named) {
                     const Decl& other = p->decls.data[x];
@@ -2519,7 +2564,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                     if (++steps > 16 || (other.kind != DeclKind::Function && other.kind != DeclKind::FunctionTemplate)) alone = false;
                     if (alone && other.kind == DeclKind::FunctionTemplate) alone = false;
                     // (Declared again, with the same type, is the same function.)
-                    QualType again = alone ? decl_type(s, x, 0) : 0;
+                    QualType again = alone ? decl_type(s, x, owner) : 0;
                     if (alone && (again == 0 || type == 0 || is_unresolved(s, again) || is_unresolved(s, type) || canonical(s, again) != canonical(s, type))) alone = false;
                 }
                 bool is_member = p->scopes.data[fd.scope].kind == ScopeKind::Class;
@@ -2532,7 +2577,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                     out->kind = ArgKind::Value;
                     out->reserved = kArgFunction;
                     out->type = type_pointer(s, canonical(s, type) & ~kQualMask);
-                    out->value = fn;
+                    out->value = (u64{owner} << 32) | fn;
                     return true;
                 }
             }
@@ -2918,6 +2963,12 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
                     for (u32 k = 0; k < written; ++k) least += s->targs.data[(pa.value >> 32) + k].kind != ArgKind::Expansion;
                     if (has < least || (least == written && has != written)) return true;
                     continue;
+                }
+                // (Two numbers, "Vec<1, T>" given a Vec<2, float>: where both are small and not
+                // negative, however each was typed, they are the same number only if equal.)
+                if (pa.kind == ArgKind::Value && ga.kind == ArgKind::Value && pa.reserved == 0 && ga.reserved == 0 && pa.value < (u64{1} << 31) &&
+                    ga.value < (u64{1} << 31) && pa.value != ga.value) {
+                    return true;
                 }
                 if (pa.kind != ArgKind::Type || ga.kind != ArgKind::Type) continue;
                 // (Qualifiers apart: "const T" is deduced from a const type.)

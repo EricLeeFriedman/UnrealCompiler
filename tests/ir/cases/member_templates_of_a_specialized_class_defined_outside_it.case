@@ -1,0 +1,14 @@
+template <int...> struct Seq {};
+template <typename S, typename... T> struct Builder;
+template <> struct Builder<Seq<>> {
+    int base;
+    template <typename U> int Append(U&& x);
+    template <typename U, typename V> int Add(U u, V v);
+};
+template <typename U> int Builder<Seq<>>::Append(U&& x) { return base + x; }
+template <typename U, typename V> inline int Builder<Seq<>>::Add(U u, V v) { return base * 100 + static_cast<int>(u) + static_cast<int>(v); }
+int run() {
+    Builder<Seq<>> b = {7};
+    int three = 3;
+    return b.Append(three) + b.Append(2.5f > 1 ? 10 : 0) * 10 + b.Add(1, 2.0) * 1000;
+}

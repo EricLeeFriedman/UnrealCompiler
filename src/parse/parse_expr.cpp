@@ -113,6 +113,22 @@ bool guess_template_args(Parser* p) {
 
 }  // namespace
 
+// Whether a name in the tokens from `first` to `end` (template arguments, parsed) is a template
+// parameter's.
+static bool args_depend(const Parser* p, u32 first, u32 end) {
+    for (u32 t = first; t < end; ++t) {
+        u32 ref = p->tok_ref.data[t];
+        if (ref == 0) {
+            // (A name nothing was found for may be a parameter's, of a template not known yet.)
+            if (is_ident(p->toks.data[t])) return true;
+            continue;
+        }
+        DeclKind kind = p->decls.data[ref].kind;
+        if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+    }
+    return false;
+}
+
 bool parse_template_args(Parser* p) {
     u32 open = p->pos;
     if (!expect(p, Tok::Less, "expected '<'")) return false;
@@ -332,6 +348,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
         }
 
         bool has_args = false;
+        u32 args_first = 0;
         if (at(p, Tok::Less)) {
             bool take = false;
             switch (kind) {
@@ -371,6 +388,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     break;
             }
             if (take) {
+                args_first = p->pos;
                 if (!parse_template_args(p)) return false;
                 has_args = true;
                 if (kind == NameKind::ClassTemplate) {
@@ -391,7 +409,9 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 next_ctx = qualifier_scope(p, decl, &dep);
             }
             if (has_args) {
+                // (Arguments that name no template parameter, "A<int>::": see claim_heads.)
                 ++out->template_qualifiers;
+                if (!args_depend(p, args_first, p->pos)) ++out->fixed_qualifiers;
                 through_template = true;
             }
             if (next_ctx == 0) {

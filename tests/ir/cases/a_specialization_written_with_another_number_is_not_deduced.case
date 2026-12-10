@@ -1,0 +1,17 @@
+template <int N, typename T> struct Vec { Vec<N / 2, T> lo, hi; };
+template <typename T> struct Vec<1, T> { T val; };
+template <typename T> static inline Vec<1, T> operator*(const Vec<1, T>& x, const Vec<1, T>& y) { return {x.val * y.val}; }
+template <int N, typename T> static inline Vec<N, T> join(const Vec<N / 2, T>& a, const Vec<N / 2, T>& b) { Vec<N, T> v; v.lo = a; v.hi = b; return v; }
+template <int N, typename T> static inline Vec<N, T> operator*(const Vec<N, T>& x, const Vec<N, T>& y) { return join<N, T>(x.lo * y.lo, x.hi * y.hi); }
+template <unsigned N> struct Bits { unsigned v; };
+template <unsigned N> int width(const Bits<N>&) { return int(N); }
+template <class X> int width(const X&) { return -1; }
+template <unsigned N> int pick(const Bits<N>& b, const Bits<4>&) { return int(N) + int(b.v); }
+template <unsigned N, class X> int pick(const Bits<N>& b, const X&) { return -int(N) - int(b.v); }
+int run() {
+    Vec<4, float> a{{{1}, {2}}, {{3}, {4}}}, b{{{5}, {6}}, {{7}, {8}}};
+    Vec<4, float> c = a * b;
+    Bits<4> four{2};
+    Bits<5> five{1};
+    return int(c.lo.lo.val + c.lo.hi.val + c.hi.lo.val + c.hi.hi.val) + width(four) + pick(four, four) + pick(four, five) * 10;
+}

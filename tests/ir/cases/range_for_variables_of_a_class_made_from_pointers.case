@@ -1,0 +1,5 @@
+struct A { int v; };
+struct W { A* p; int tag; W(A* x) : p(x), tag(7) {} W(const W& o) : p(o.p), tag(o.tag + 1) {} };
+struct It { A* arr; int i; A* operator*() const { return arr + i; } It& operator++() { ++i; return *this; } bool operator!=(const It& o) const { return i != o.i; } };
+struct Range { A* arr; int n; friend It begin(const Range& r) { return It{r.arr, 0}; } friend It end(const Range& r) { return It{r.arr, r.n}; } };
+int run() { A xs[3] = {{1}, {2}, {3}}; int s = 0; for (const W w : Range{xs, 3}) s += w.p->v * w.tag; return s; }

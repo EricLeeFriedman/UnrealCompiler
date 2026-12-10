@@ -1,0 +1,13 @@
+int log_ = 0;
+struct Attr { int v; Attr() : v(1) {} Attr(const Attr& o) : v(o.v) {} ~Attr() { log_ = log_ * 10 + v; } };
+struct Sec { int id; };
+struct Menu { Sec secs[2]; int n; Sec& Add(int id, const Attr& a = Attr()) { secs[n].id = id + a.v; return secs[n++]; } };
+int run() {
+    Menu m{}; Sec other{9};
+    Sec* p = nullptr;
+    Sec& a = p ? *p : m.Add(5);
+    int before = log_;
+    p = &other;
+    Sec& b = p ? *p : m.Add(7);
+    return a.id * 1000 + b.id * 10 + before * 100000 + log_;
+}

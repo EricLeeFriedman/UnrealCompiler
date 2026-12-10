@@ -11944,6 +11944,28 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
+        // (Bound to an lvalue, "T& r = c ? *p : Make(Default());": no temporary is bound to it,
+        // and the expression's temporaries end with it, [class.temporary].)
+        if (body_expr(&e->typer, init).category == kLvalue) {
+            flush_temps(e);
+            return;
+        }
+        // (Bound to one temporary, the value of "F(G())" or "c ? F(G()) : H()": that one lives as
+        // long as the reference, and the others end with the expression, made or not.)
+        for (u32 i = 0; i < e->temp_count; ++i) {
+            if (!str_eq(e->temp_at[i], object.text) || e->temp_flag[i].len != 0) continue;
+            Str kept_at = e->temp_at[i];
+            QualType kept_type = e->temp_type[i];
+            for (u32 k = i + 1; k < e->temp_count; ++k) {
+                e->temp_at[k - 1] = e->temp_at[k];
+                e->temp_type[k - 1] = e->temp_type[k];
+                e->temp_flag[k - 1] = e->temp_flag[k];
+            }
+            --e->temp_count;
+            flush_temps(e);
+            push_clean(e, kept_at, kept_type);
+            return;
+        }
         // A temporary a reference is bound to lives as long as the reference.
         for (u32 i = 0; i < e->temp_count; ++i) {
             if (e->temp_flag[i].len != 0) {
@@ -12329,12 +12351,34 @@ void range_for_statement(Emit* e, u32 node) {
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(address), S(slot));
+            } else if (element.scalar.kind != kNone && element.scalar.kind != kVoid && canonical_type(s, element.type).kind != TypeKind::Record &&
+                       (canonical_type(s, var_type).kind == TypeKind::RValueRef || (qt_quals(canonical(s, held)) & kQualConst))) {
+                // A number or a pointer "*it" returns, "for (const auto& Index : Indices)": the
+                // reference is bound to a temporary of it, for the one pass.
+                QualType referred = canonical(s, held) & ~kQualMask;
+                u64 size = 0;
+                u32 align = 0;
+                Why size_why = Why::None;
+                if (!sema_size_align(s, referred, &size, &align, &size_why) || size == 0) {
+                    fail(e, "a range-based for's reference to a value that is not an object");
+                    return;
+                }
+                Val value = convert(e, element, referred, false);
+                if (e->why != nullptr) return;
+                Str temporary = temp_slot(e, static_cast<u32>(size), align);
+                store(e, value, temporary);
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(temporary), S(slot));
             } else {
                 fail(e, "a range-based for's reference to a value that is not an object");
                 return;
             }
         } else if (is_class) {
-            if (!element.is_lvalue || plain_layout(s, held) == nullptr) {
+            // (A number or a pointer "*it" returns, "for (TWeakObjectPtr<AActor> A : FActorRange(W))":
+            // given to the constructor chosen for it, below.)
+            bool scalar_value = !element.is_lvalue && element.scalar.kind != kNone && element.scalar.kind != kVoid &&
+                                canonical_type(s, element.type).kind != TypeKind::Record;
+            if ((!element.is_lvalue && !scalar_value) || plain_layout(s, held) == nullptr) {
                 fail(e, "a range-based for's variable of a class, from this");
                 return;
             }
@@ -12347,7 +12391,7 @@ void range_for_statement(Emit* e, u32 node) {
                 // chosen for it, "for (FMemberUnpacked m : Word.Members)".
                 Expr given = {};
                 given.type = rf.element.type;
-                given.category = kLvalue;
+                given.category = scalar_value ? kPrvalue : kLvalue;
                 // (Or what the element's conversion function to the class returns, where no
                 // constructor takes the element but through that: [over.match.copy].)
                 u32 converter_inst = 0;
@@ -13842,11 +13886,8 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         const Decl& d = p->decls.data[decl];
         const Node& ln = p->nodes.data[lambda];
         u32 body_tok = p->nodes.data[ln.last].tok;
-        if (d.kind == DeclKind::Binding && (d.flags & kDeclLocal) && d.tok < ln.tok) {
-            fail(e, "a lambda that captures a structured binding");
-            return;
-        }
-        if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return;
+        // (A structured binding is captured as a reference to what it names would be, C++20.)
+        if (d.kind != DeclKind::Var && d.kind != DeclKind::Param && !(d.kind == DeclKind::Binding && (d.flags & kDeclLocal))) return;
         bool is_init = d.kind == DeclKind::Var && d.tok > ln.tok && d.tok < body_tok && body_is_init_capture(s, decl);
         if (!is_init) {
             if (d.tok >= body_tok && d.kind == DeclKind::Var && d.init != 0 && body_is_init_capture(s, decl)) {

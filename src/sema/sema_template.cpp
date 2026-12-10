@@ -1523,7 +1523,11 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     deduction_begin(s, &db, b);
     if (da.count != db.count) return false;
     for (u32 i = 0; i < da.count; ++i) {
-        if (is_constrained_param(s, da.params[i]) || is_constrained_param(s, db.params[i])) return false;
+        // (Each constrained alike, "template <_Standard_unsigned_integral _Ty>" declared and
+        // then defined: one template, where the concept's names are the same.)
+        u32 wa = param_constraint_word(s, da.params[i]);
+        u32 wb = param_constraint_word(s, db.params[i]);
+        if (wa != wb || wa == ~0u) return false;
     }
     if (at.c == 0) return true;
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;

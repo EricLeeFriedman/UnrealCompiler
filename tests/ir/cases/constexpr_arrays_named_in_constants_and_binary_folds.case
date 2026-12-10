@@ -1,0 +1,20 @@
+typedef unsigned long long SIZE_T;
+constexpr int G[] = {4, 5};
+constexpr int Padded[4] = {1, 2};
+constexpr int at(const int* p) { return *p; }
+constexpr int at2(const int* p) { ++p; return *p; }
+template <int N> int pick() { return N; }
+template <class T> constexpr SIZE_T Sz = sizeof(T);
+template <class... Vs> int product(Vs&&...) { constexpr SIZE_T N = (1 * ... * (Sz<Vs>)); return pick<(int)N>(); }
+template <class... Vs> int minus_right(Vs&&...) { return pick<(int)(Sz<Vs> - ... - 100)>(); }
+template <class... Vs> int minus_left(Vs&&...) { return pick<(int)(100 - ... - Sz<Vs>)>(); }
+template <class... Vs> int any_big(Vs&&...) { if constexpr ((false || ... || (Sz<Vs> > 4))) return 1; else return 0; }
+template <class... Vs> int all_big(Vs&&...) { if constexpr (((Sz<Vs> > 4) && ... && true)) return 1; else return 0; }
+template <class... Ts> int second() { constexpr SIZE_T S[] = { Sz<Ts>... }; return pick<(int)S[1]>(); }
+int run() {
+  constexpr int L[] = {6, 7};
+  int x = 0; char c = 0; double d = 0;
+  int r = pick<G[1]>() + pick<at(G)>() * 10 + pick<at2(G)>() * 100 + pick<at(L)>() * 1000 + pick<Padded[3]>() * 10000;
+  r += product(x, c, d) * 100000;
+  return r + minus_right(x, c) * 7 + minus_left(x, c) * 11 + any_big(x, c) * 13 + any_big(x, d) * 17 + all_big(d, x) * 19 + second<char, short>() * 23;
+}

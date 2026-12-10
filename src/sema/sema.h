@@ -362,6 +362,8 @@ struct ClosureBind {
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 
+enum : u32 { kMaxReturnsDeducing = 256 };
+
 struct Sema {
     Parser* p;
     SemaOptions options;
@@ -408,6 +410,11 @@ struct Sema {
                                         //   (plain_class in ir_emit.cpp): asked again for every object made
     HashMap<u64, QualType> closure_results;  // a Lambda node | instance << 32 to what calling it returns;
                                              //   0 while that is worked out or if it is not known
+    // The functions whose "auto" return type is being worked out, innermost last: deduction makes
+    // a new instance for each call, so one that calls itself in another instance is told by
+    // these (deduced_return).
+    Entity returns_deducing[kMaxReturnsDeducing];
+    u32 returns_deducing_count;
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u64, u32> outside_defs;     // a class's scope << 32 | a name to the latest function or function

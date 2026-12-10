@@ -1,0 +1,17 @@
+// The static member's type is read in its class's instance, Consts<double>, not in the function
+// template's, whose own parameter is also named T.
+template <typename T> struct TVec {
+  T x;
+  TVec operator-(const TVec& o) const { TVec r = {x - o.x}; return r; }
+  template <typename F> TVec operator*(F f) const { TVec r = {x * f}; return r; }
+};
+template <typename T> struct Consts { static inline const TVec<T> One = {1.5}; };
+using FVec = TVec<double>;
+using FConsts = Consts<double>;
+template <typename T> double f(T t) {
+  FVec b = {t * 0.25};
+  FVec d = FConsts::One - b;
+  FVec e = FConsts::One * 2.f;
+  return d.x + e.x * 10;
+}
+int run() { return static_cast<int>(f(3) * 100); }

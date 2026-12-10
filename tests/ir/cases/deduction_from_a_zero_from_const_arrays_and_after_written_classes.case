@@ -1,0 +1,18 @@
+typedef long long int64;
+template<class T> constexpr T Clamp(const T X, const T MinValue, const T MaxValue) { return X < MinValue ? MinValue : X > MaxValue ? MaxValue : X; }
+constexpr float Clamp(const float X, const float Min, const float Max) { return Clamp<float>(X, Min, Max); }
+constexpr int64 Clamp(const int64 X, const int Min, const int Max) { return Clamp<int64>(X, Min, Max); }
+int64 frames(int64 n, int64 e) { return Clamp((n - e), 0, n); }
+template<class T> void Copy(T& d, const T& s) { __builtin_memcpy(&d, &s, sizeof(T)); }
+void* Copy(void* d, const void* s, unsigned long long n);
+double copied(double a) {
+    const double M[] = { a, 2, 3, 4 };
+    double LU[4];
+    Copy(LU, M);
+    return LU[0] + LU[3];
+}
+template<class T, class A> struct Pair { T* data; int num; };
+struct Component { int b; };
+template<class T, class Alloc> int count_of(Pair<T*, Alloc>& out) { return out.num + 1; }
+int written_then_deduced() { Pair<Component*, int> list = {nullptr, 4}; return count_of<Component>(list); }
+int run() { return static_cast<int>(frames(10, 3) + frames(10, 30) + copied(1)) + written_then_deduced(); }

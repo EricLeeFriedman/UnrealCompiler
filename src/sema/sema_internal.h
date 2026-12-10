@@ -133,6 +133,8 @@ u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 
 struct Expr;
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst);
 // For deduce_call's `argc`: the function's address is taken with its arguments written, "&f<A>".
+// deduce_call's argc where a function's address is taken: nothing is deduced from a call. With
+// args, args[0].type is the function type the address is given to, which deduces too.
 enum : u32 { kDeduceAddress = 0xFFFFFFFFu };
 // The most arguments a call or an initializer may have and still be resolved.
 enum : u32 { kMaxCallArgs = 32 };
@@ -170,6 +172,17 @@ bool find_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* fo
 // Makes element `index` of each of those packs what the pack's name stands for, until pack_end.
 void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index);
 void pack_end(Sema* s, u32 found);
+// The elements of packs being expanded, put aside while another declaration's initializer is
+// read: it is not in that expansion, and expands the packs it names itself. packs_aside_end puts
+// them back.
+struct PacksAside {
+    Temp temp;
+    PackSub* subs;
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(PacksAside);
+PacksAside packs_aside_begin(Sema* s);
+void packs_aside_end(Sema* s, const PacksAside& aside);
 
 inline const TArg* inst_args(const Sema* s, u32 inst) { return s->targs.data + s->insts.data[inst].first_arg; }
 inline u32 pack_first(const TArg& a) { return static_cast<u32>(a.value >> 32); }
@@ -230,6 +243,9 @@ bool copies_trivially(Sema* s, QualType type);
 // A template argument that is the address of a function template's instance, "&f<A>", of a
 // member function, "&C::f", or a constant holding one: *out a Value with kArgFunction. False if the node is neither.
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);
+// function_address_arg, for an address given to a pointer to a function of type `target`: a
+// template's arguments not written are deduced from it.
+bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth);
 // The value as a number of the given integer type's width and sign.
 Value value_convert(const Sema* s, Value v, QualType to);
 // The value of an enumerator or constant variable in an instance.
@@ -372,6 +388,7 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.
 bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array);
+bool body_uuidof(Typer* t, u32 node, u8* guid);
 // A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
 // it names, each for the base that element makes: the packs, as body_pack_use gives them.
 // False if the initializer is not followed by "...", or its packs have no arguments here.
@@ -633,6 +650,13 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
 // resolve_constructor, but with `sure`, Overload::None only where the class's constructors were
 // all seen and none can take the arguments: an answer, not a gap.
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);
+// "T x = a", where a is an object of a class that neither is T nor derives from it
+// ([over.match.copy]): whether a makes the object itself, by its class's conversion function
+// to T, because no constructor of T takes a by standard conversions alone. The constructors
+// that take it through a conversion function are not candidates then.
+// ("TIoStatusOr<uint64> f() { return FIoStatusBuilder(...) << Text; }": the builder's
+// "operator TIoStatusOr<T>()", not TIoStatusOr(FIoStatus) through its "operator FIoStatus()".)
+bool converts_itself(Sema* s, QualType cls, const Expr& arg);
 // The constructor that initializes an object of class `type` in the body `t` reads, from what
 // is written at Node `init`: nothing (0), "(a, b)", "{a, b}", or an expression. `direct` for
 // "T x(a)" and "T(a)", not for "T x = a". Overload::None where no constructor is called: an
@@ -641,6 +665,8 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth);
 int class_list_value_inits(Sema* s, QualType cls);
 int class_value_inits(Sema* s, QualType cls);
+// The first token of the expression at `node`.
+u32 first_token(const Parser* p, u32 node, u32 depth);
 int constructor_usable(Sema* s, const OverloadResult& r);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified

@@ -7894,7 +7894,15 @@ Val new_expr(Emit* e, u32 node) {
         value.scalar = sc;
         value.text = zero_text(s, made, sc);
     } else {
-        value = convert(e, rvalue(e, in.first), made, false);
+        // (An object of a class: direct-initialization, an explicit conversion function to the
+        // type too, "new bool(SharedPtr)".)
+        Val given = expr(e, in.first);
+        if (e->why == nullptr && given.is_lvalue && given.scalar.kind == kNone && canonical_type(s, given.type).kind == TypeKind::Record) {
+            given = through_conversion_to(e, given, made);
+        } else if (given.is_lvalue) {
+            given = load(e, given);
+        }
+        value = convert(e, given, made, false);
     }
     store(e, value, v.text);
     return v;

@@ -1049,6 +1049,13 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     Expr scalar = {};
                     if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 0) {
                         result = Answer::No;
+                    } else if (trait == Trait::IsConstructible && object.type != 0 && class_scalar_conversion(s, object, false, &scalar) == 0) {
+                        // (None that converts implicitly: an explicit one is used only where it
+                        // gives the type itself, [over.match.conv]; "explicit operator bool" makes
+                        // a bool, never a float.)
+                        u32 converter_inst = 0;
+                        QualType class_type = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
+                        result = answer(class_conversion_to(s, class_type, types[0], &converter_inst, true) != 0);
                     } else if (trait == Trait::IsConstructible && converts(s, types[1], types[0], why) == Answer::Yes) {
                         result = Answer::Yes;
                     }
@@ -1066,6 +1073,11 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 }
                 break;
             }
+            if (count >= 3 && c0.kind != TypeKind::Array && (is_ref || element.kind != TypeKind::Record)) {
+                // A number, a pointer, an enum or a reference from several arguments: never.
+                result = Answer::No;
+                break;
+            }
             if (count >= 3 && count <= 9 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible)) {
                 // A class from several arguments: yes if one of its constructors is chosen
                 // for values of those types, no if every constructor was seen and none takes them. Without
@@ -1081,6 +1093,8 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 // (None where every constructor was seen and none takes them, or the one chosen
                 // is deleted or not public: no.)
                 Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, true);
+                // (Two constructors that take them alike, surely: none is chosen.)
+                if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
                 if (usable == Answer::No) result = Answer::No;
                 if (usable == Answer::Yes && trait == Trait::IsConstructible) result = Answer::Yes;
                 if (usable != Answer::Yes) break;
@@ -1112,6 +1126,8 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     // (None where every constructor was seen and none takes it, or the one chosen
                     // is deleted or not public: no.)
                     Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, true);
+                    // (Two constructors that take it alike, surely: none is chosen.)
+                    if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
                     // (A copy or move the class does not declare is taken as usable: a member's
                     // deleted copy may be one a requires-clause rules out, TOptional's.)
                     if (usable == Answer::Yes && class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor))) {

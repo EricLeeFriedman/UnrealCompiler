@@ -1,0 +1,15 @@
+struct Settings { int rate; };
+struct Trigger { int frame; explicit Trigger(const Settings& s, bool b) : frame(b ? s.rate : 0) {} explicit Trigger(const Settings& s, int f) : frame(f + s.rate) {} Trigger(const Settings& s) : frame(s.rate) {} };
+struct Time { double t; Time() : t(0) {} explicit Time(double d) : t(d) {} explicit Time(float f) : t(f) {} Time(const Time& o) : t(o.t) {} };
+struct Ptr { int* p; explicit operator bool() const { return p != nullptr; } };
+struct Handle { int v; explicit operator int() const { return v; } };
+template <class A, class... B> int test() { if constexpr (__is_constructible(A, B...)) return 1; else return 2; }
+inline void* operator new(unsigned long long, void* at) noexcept { return at; }
+template <class T, class A> T made_from(const A& a) { T storage = T(); ::new (&storage) T(a); return storage; }
+int run() {
+  int r = test<Trigger, const Settings&, float>() + test<Trigger, const Settings&, int>() * 10 + test<float, const Settings&, int>() * 100;
+  r += test<bool, Ptr>() * 1000 + test<float, Ptr>() * 10000 + test<int, const Handle&>() * 100000 + test<long, Handle>() * 1000000;
+  r += test<Time, bool>() * 0 + (test<Time, bool>() == 2 ? 7 : 0) + (test<Time, float>() == 1 ? 70 : 0);
+  int x = 3; Ptr p = {&x}; Handle h = {4};
+  return r + made_from<bool>(p) * 10000000 + made_from<int>(h) * 100000000;
+}

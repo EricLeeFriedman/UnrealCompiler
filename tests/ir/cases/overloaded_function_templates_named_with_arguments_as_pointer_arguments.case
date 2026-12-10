@@ -1,0 +1,19 @@
+struct Info { int a; };
+struct Meta { int b; };
+typedef int (*Fn)(const Info&);
+struct Action {
+  Fn reg; Fn unreg; int named;
+  Action(Fn r, Fn u) : reg(r), unreg(u), named(0) {}
+  template <unsigned long long N> Action(Fn r, Fn u, const char (&name)[N]) : Action(r, u) { named = static_cast<int>(N); }
+};
+template <class T, class C = void> int Reg(const Meta& m, const Info& i) { return m.b + i.a; }
+template <class T, class C = void> int Reg(const Meta& m) { return m.b; }
+template <class T, class C = void> int Reg(const Info& i) { return i.a * 2 + sizeof(T); }
+int Unreg(const Meta&, const Info&);
+template <class T> int Unreg(const Meta&, const Info&) { return 0; }
+template <class T> int Unreg(const Info& i) { return i.a + 100; }
+int pick(Fn f, int x) { Info i = {x}; return f(i); }
+int pick(Fn f, const char*) { Info i = {7}; return f(i) + 1000; }
+struct Node { int pad[3]; };
+static Action Registered((Reg<Node, void>), (Unreg<Node>), "Node");
+int run() { Info i = {5}; return Registered.reg(i) + Registered.unreg(i) * 10 + Registered.named * 10000 + pick(Reg<Node>, 3) * 100000 + pick(&Unreg<Node>, "x"); }

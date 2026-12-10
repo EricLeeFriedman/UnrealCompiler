@@ -1,0 +1,7 @@
+struct Ch {
+  bool on = false;
+  bool Toggle(bool b, const char** why = nullptr) { on = b; return true; }
+  static bool Toggle(const char* name, bool b) { return name[0] == 'a' && b; }
+};
+static bool Flip(const char* n, bool b) { char buf[8] = {n[0], 0}; return Ch::Toggle(buf, b); }
+int run() { return Flip("abc", true) + Flip("xyz", true) * 10; }

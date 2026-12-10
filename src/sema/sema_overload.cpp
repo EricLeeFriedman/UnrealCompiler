@@ -1388,11 +1388,13 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     }
     // The object a member function is called on.
     bool takes_object = is_member_function(s, fn) && !is_static_member(s, fn) && p->decls.data[fn].name != kNameConstructor;
-    if (takes_object) {
-        if (object == nullptr || object->type == 0) {
-            set->list.push(c);
-            return;
-        }
+    if (takes_object && (object == nullptr || object->type == 0)) {
+        // No object, "FChannel::Toggle(Name, b)" outside the class: a contrived one, which is
+        // not judged here; but an argument the function cannot take still rules it out (beside
+        // a static member that takes them).
+        c.conv[c.conv_count++] = conv_of(Rank::Unknown);
+        c.has_object = true;
+    } else if (takes_object) {
         u32 oq = qt_quals(canonical(s, object->type));
         u32 fq = ((ft.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ft.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
         bool lvalue = object->category == kLvalue;

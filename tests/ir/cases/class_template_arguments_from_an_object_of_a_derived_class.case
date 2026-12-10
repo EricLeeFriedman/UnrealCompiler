@@ -1,0 +1,16 @@
+template <class T> struct Range {
+  T lo, hi;
+  Range() : lo(), hi() {}
+  explicit Range(T a, T b) : lo(a), hi(b) {}
+  T size() const { return hi - lo; }
+};
+// As Sequencer's "TRange(GetViewRange())" of an FAnimatedRange: a copy of the base.
+struct Animated : Range<double> {
+  int frames;
+  Animated() : Range(1.0, 4.5), frames(3) {}
+};
+Animated view() { return Animated(); }
+int run() {
+  auto r = Range(view());
+  return static_cast<int>(r.size() * 10) + static_cast<int>(sizeof(r)) * 100;
+}

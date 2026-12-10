@@ -1307,6 +1307,33 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
     if (argc == 1 && args[0].type != 0) {
         const Type only = canonical_type(s, args[0].type);
         if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl != 0 && template_key(s, s->insts.data[only.d].tmpl) == template_key(s, tmpl)) return canonical(s, args[0].type) & ~kQualMask;
+        // (Or of a class derived from one specialization of it, "TRange(GetViewRange())" of an
+        // FAnimatedRange: the copy's guide takes it as that base, [over.match.class.deduct].)
+        if (only.kind == TypeKind::Record) {
+            Entity stack[32] = {};
+            u32 count = 0;
+            stack[count++] = Entity{only.a, only.d};
+            QualType found = 0;
+            bool several = false;
+            for (u32 steps = 0; count != 0 && steps < 64; ++steps) {
+                Entity at = stack[--count];
+                const BaseSpec* bases = nullptr;
+                u32 base_count = 0;
+                Why why = Why::None;
+                if (!class_bases(s, at.decl, at.inst, &bases, &base_count, &why)) break;
+                for (u32 i = 0; i < base_count; ++i) {
+                    u32 inst = bases[i].inst;
+                    if (inst != 0 && s->insts.data[inst].tmpl != 0 && template_key(s, s->insts.data[inst].tmpl) == template_key(s, tmpl)) {
+                        QualType base = canonical(s, type_record(s, bases[i].decl, inst)) & ~kQualMask;
+                        if (found != 0 && found != base) several = true;
+                        found = base;
+                    } else if (count < 32) {
+                        stack[count++] = Entity{bases[i].decl, inst};
+                    }
+                }
+            }
+            if (found != 0 && !several) return found;
+        }
     }
     // The deduction guides written for it, in its scope ("TStringView(R&&) -> TStringView<...>"):
     // each a function template whose result is the class it makes. (Two that take the

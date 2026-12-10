@@ -1201,6 +1201,7 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
 }
 
 bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 depth);
+bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayout* target, const RecordLayout** vbase, u32* index, u64* within);
 Str virtual_base_address(Emit* e, Str object, u32 vbptr_offset, u32 index);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 Str offset_address(Emit* e, Str address, u64 offset);
@@ -5351,8 +5352,16 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, object.type, &why);
     u64 offset = 0;
-    if (layout == nullptr || !base_place(s, layout, home_scope(p, fn).owner, &offset, 0)) return fail(e, "a conversion function of a base whose place is not known");
-    Str self = offset_address(e, object.text, offset);
+    if (layout == nullptr) return fail(e, "a conversion function of a base whose place is not known");
+    Str self = object.text;
+    if (!base_place(s, layout, home_scope(p, fn).owner, &offset, 0)) {
+        // In a virtual base ("if (stream)", basic_ios's operator bool): found through the vbtable.
+        const RecordLayout* vbase = nullptr;
+        u32 index = 0;
+        if (!vbase_place(s, layout, home_scope(p, fn).owner, nullptr, &vbase, &index, &offset)) return fail(e, "a conversion function of a base whose place is not known");
+        self = virtual_base_address(e, self, layout->vbptr_offset, index);
+    }
+    self = offset_address(e, self, offset);
     Str name = mangled(e, fn, inst);
     if (name.len == 0) return fail(e, "a call of a function with no mangled name yet");
     note_used(e->m, name, fn, inst, true);

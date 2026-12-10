@@ -1,4 +1,4 @@
-struct Root { int width; int get() const { return width; } };
+struct Root { int width; int get() const { return width; } explicit operator bool() const { return width > 4; } };
 struct Stream : virtual Root { int own; };
 struct Left : virtual Root { int l; };
 struct Both : Stream, Left { int b; };
@@ -9,6 +9,7 @@ struct Deep : virtual Other, virtual Outer { int z; };
 int width_of(const Stream& s) { return s.get(); }
 int width_of_both(Both& b) { return b.get(); }
 int peek_of(Deep* d) { return d->peek(); }
+int good(const Stream& s) { return s ? 1 : 2; }
 // No object of these classes is made here: an object's bytes are written by hand instead, a
 // vbptr at its start and a vbtable whose entries each lead to a different number, so that the
 // entry read shows in the answer.
@@ -24,5 +25,6 @@ int run() {
   int r = width_of(*reinterpret_cast<const Stream*>(raw));
   r += width_of_both(*reinterpret_cast<Both*>(raw)) * 100;
   r += peek_of(reinterpret_cast<Deep*>(raw)) * 10000;
+  r += good(*reinterpret_cast<const Stream*>(raw)) * 1000000;
   return r;
 }

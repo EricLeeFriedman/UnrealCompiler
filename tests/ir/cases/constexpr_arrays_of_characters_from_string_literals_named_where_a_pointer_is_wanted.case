@@ -1,0 +1,6 @@
+namespace U { constexpr wchar_t Prefix[] = L"TArray<"; constexpr char Longer[12] = "abc"; constexpr char Braced[] = {"de"}; constexpr char16_t Wide[] = u"\u00e9t\u00e9"; }
+struct FOp { static constexpr wchar_t Name[] = L"QueryAchievementDefinitions"; };
+struct FOther { static constexpr char Name[] = "Other\n"; };
+template <class C> int len(const C* s) { int n = 0; while (s[n]) ++n; return n; }
+template <class Op> int get() { return len(Op::Name); }
+int run() { return get<FOp>() + get<FOther>() * 100 + len(U::Prefix) * 1000 + len(U::Longer) * 10000 + len(U::Braced) * 100000 + len(U::Wide) * 1000000 + U::Longer[11]; }

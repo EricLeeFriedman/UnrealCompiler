@@ -1,0 +1,19 @@
+template <class T> struct Cr { T* operator()() const { return new T(); } };
+template <class T> struct De { void operator()(T* p) const { delete p; } };
+template <class T> struct DC { using type = Cr<T>; };
+template <class T> struct DD { using type = De<T>; };
+template <class T, class D> struct SP { T* p; explicit SP(T* q) : p(q) {} SP(SP&& o) : p(o.p) { o.p = nullptr; } ~SP() { if (p) D{}(p); } };
+template <class T, class C, class D, typename... A, typename B = T>
+SP<B, D> mk(A&&... a) { return SP<B, D>{C{}(static_cast<A&&>(a)...)}; }
+template <class T, template <class...> class CT, template <class...> class DT, typename... A>
+SP<T, DT<T>> mk(A&&... a) { return mk<T, CT<T>, DT<T>>(static_cast<A&&>(a)...); }
+template <class T, typename... A>
+SP<T, typename DD<T>::type> mk(A&&... a) { using C = typename DC<T>::type; using D = typename DD<T>::type; return mk<T, C, D>(static_cast<A&&>(a)...); }
+struct S { int v = 5; };
+template <template <class...> class TT> int arity() { return 1; }
+template <class X> int arity() { return 2; }
+int run() {
+    auto p = mk<S>();
+    auto q = mk<S, Cr, De>();
+    return p.p->v + q.p->v * 10 + arity<Cr>() * 100 + arity<S>() * 1000;
+}

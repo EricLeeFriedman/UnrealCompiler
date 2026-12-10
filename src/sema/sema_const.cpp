@@ -2494,11 +2494,16 @@ bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* a
     const Decl fd = p->decls.data[chosen];
     // Arguments as the parameters' types hold them.
     const Type ft = canonical_type(s, fn_type);
-    for (u32 i = 0; i < argc; ++i) {
+    for (u32 i = 0; i < argc && i < ft.c; ++i) {
         QualType pt = s->type_lists.data[ft.b + i];
         if (is_unresolved(s, pt) || args[i].object != 0 || args[i].width == 0) continue;
         const Type ct = canonical_type(s, pt);
         QualType target = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef ? ct.a : pt;
+        // (nullptr for a pointer stays the null pointer it is.)
+        if (ct.kind == TypeKind::Pointer && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Builtin &&
+            canonical_type(s, args[i].type).builtin == Builtin::NullPtr) {
+            continue;
+        }
         bool ok = false;
         Value converted = convert_to(s, args[i], target, &ok);
         if (!ok) return fail(e, Why::Call);
@@ -2669,6 +2674,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     QualType fn_type = 0;
     bool ambiguous = false;
     u32 best_exact = 0;
+    bool chosen_by_ellipsis = false;
     u32 scope = p->decls.data[found].scope;
     u32 steps = 0;
     for (u32 x = found; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
@@ -2686,8 +2692,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             ++params;
             if (p->decls.data[c].flags & kDeclPack) pack = true;
         }
-        // Default arguments are not filled in: the counts must agree.
-        if (pack || argc != params) continue;
+        // Default arguments are not filled in: the counts must agree. (A C variadic function,
+        // "Test(...)", takes any more there are: what it is given there it cannot read.)
+        if (pack || argc < params) continue;
         // The instance the body is read in: for a template, one that holds the arguments
         // written in the call. A template parameter that is deduced has none there, and a
         // function parameter declared with it keeps the value it is given.
@@ -2710,10 +2717,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         QualType type = decl_type(s, fn, candidate_inst);
         const Type ft = type != 0 ? canonical_type(s, type) : Type{};
-        if (ft.kind != TypeKind::Function || ft.c != argc) continue;
+        if (ft.kind != TypeKind::Function || ft.c > argc || (ft.c != argc && !(ft.flags & kTypeVariadic)) || ft.c != params) continue;
         bool viable = true;
         u32 exact = 0;  // arguments of a floating type that are the parameter's own
-        for (u32 i = 0; i < argc && viable; ++i) {
+        for (u32 i = 0; i < ft.c && viable; ++i) {
             QualType pt = canonical(s, s->type_lists.data[ft.b + i]);
             Type ct = type_of(s, pt);
             if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) ct = canonical_type(s, ct.a);
@@ -2727,6 +2734,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                     viable = is_record_value(s, args[i]) && (canonical(s, args[i].type) & ~kQualMask) == held;
                 }
                 continue;
+            }
+            if (ct.kind == TypeKind::Pointer && args[i].object == 0 && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Builtin &&
+                canonical_type(s, args[i].type).builtin == Builtin::NullPtr) {
+                continue;  // (nullptr, for a pointer: "TestHasDefaultConfig<T>(nullptr)")
             }
             if (args[i].object != 0 || ct.kind == TypeKind::Pointer || ct.kind == TypeKind::Array) {
                 // A pointer into a local array, for a parameter that is a pointer.
@@ -2751,6 +2762,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         if (!viable) continue;
         if (p->decls.data[fn].init == 0) continue;  // declared here, defined elsewhere or not at all: not followed
+        // (A match by "..." is worse than any other, [over.ics.rank]/2.)
+        bool by_ellipsis = ft.c != argc;
+        if (chosen != 0 && by_ellipsis && !chosen_by_ellipsis) continue;
+        if (chosen != 0 && !by_ellipsis && chosen_by_ellipsis) chosen = 0;
+        chosen_by_ellipsis = by_ellipsis;
         if (chosen != 0 && exact < best_exact) continue;
         ambiguous = chosen != 0 && exact == best_exact;
         best_exact = exact;

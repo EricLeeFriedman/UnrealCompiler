@@ -1,0 +1,27 @@
+template <bool B, class T = void> struct TEnableIf { typedef T Type; };
+template <class T> struct TEnableIf<false, T> {};
+struct Cfg { int x; };
+// Iris's serializer builder: whether a class has a member, from which of two overloads a call
+// with nullptr picks, in an enumerator; then a function chosen by that.
+template <class Impl> struct Builder {
+  template <typename T> struct FTypeCheck {};
+  template <typename U> static constexpr bool TestHasDefaultConfig(FTypeCheck<decltype(&U::DefaultConfig)>*) { return true; }
+  template <typename> static constexpr bool TestHasDefaultConfig(...) { return false; }
+  enum : unsigned { HasDefaultConfig = TestHasDefaultConfig<Impl>(nullptr) };
+  template <typename T = void, typename U = typename TEnableIf<HasDefaultConfig, T>::Type, bool V = true>
+  static const Cfg* GetDefaultConfig() { return &Impl::DefaultConfig; }
+  template <typename T = void, typename U = typename TEnableIf<!(HasDefaultConfig), T>::Type, char V = 0>
+  static constexpr Cfg* GetDefaultConfig() { return nullptr; }
+};
+struct WithConfig { static const Cfg DefaultConfig; };
+const Cfg WithConfig::DefaultConfig = {3};
+struct WithoutConfig {};
+template <typename U> constexpr int Pick(int*) { return 7; }
+template <typename U> constexpr int Pick(...) { return 9; }
+enum : unsigned { Picked = Pick<int>(nullptr), PickedOther = Pick<int>(1.5) };
+const Cfg* with() { return Builder<WithConfig>::GetDefaultConfig(); }
+const Cfg* without() { return Builder<WithoutConfig>::GetDefaultConfig(); }
+int run() {
+  return static_cast<int>(Builder<WithConfig>::HasDefaultConfig + Builder<WithoutConfig>::HasDefaultConfig * 10) + with()->x * 100 + (without() == nullptr ? 1000 : 0) +
+         static_cast<int>(Picked) * 10000 + static_cast<int>(PickedOther) * 100000;
+}

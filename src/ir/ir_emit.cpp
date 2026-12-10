@@ -1418,9 +1418,29 @@ struct Passing {
 };
 UC_ASSERT_PLAIN_DATA(Passing);
 
+// Whether `type` is a pointer to a data member of a class not defined here ("int
+// FIncomplete::*", what TObjectPtr's comparisons with NULL take). The MSVC ABI makes it the
+// form that fits any class, three 32-bit numbers: 12 bytes, null being {0, 0, -1}.
+bool member_data_of_incomplete(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::MemberPointer || canonical_type(s, c.a).kind == TypeKind::Function) return false;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    return canonical_type(s, c.b).kind == TypeKind::Record && !sema_size_align(s, c.b, &size, &align, &why);
+}
+
 Passing param_passing(Sema* s, QualType type) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
+    if (member_data_of_incomplete(s, type)) {
+        // (Of 12 bytes: by the address of a copy.)
+        pass.how = kPassAddress;
+        pass.size = 12;
+        pass.align = 4;
+        return pass;
+    }
     if (canonical_type(s, type).kind == TypeKind::Record) {
         const RecordLayout* layout = plain_layout(s, type);
         if (layout == nullptr || layout->size == 0) return pass;
@@ -2734,6 +2754,40 @@ Val string_literal(Emit* e, u32 node) {
     return call_given(e, node, fn, inst, typed.type, operands, 2, into);
 }
 
+// "__uuidof(T)": the GUID T's class is declared with, as clang-cl has it: a constant of the
+// module's own, one for the program, "_GUID_" and its digits in lower case.
+Val uuid_expr(Emit* e, u32 node) {
+    Module* m = e->m;
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0) return fail(e, "a __uuidof or typeid with no type");
+    u8 g[16] = {};
+    if (!body_uuidof(&e->typer, node, g)) return fail(e, "a __uuidof of a class with no uuid declared");
+    char* name = static_cast<char*>(arena_push(e->scratch, 48, 1));
+    int len = std::snprintf(name, 48, "_GUID_%02x%02x%02x%02x_%02x%02x_%02x%02x_%02x%02x_%02x%02x%02x%02x%02x%02x", g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8],
+                            g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+    Str guid = Str{name, static_cast<u64>(len)};
+    u32 index = note_used(m, guid, 0, 0, false);
+    if (!m->used.data[index].defined) {
+        m->used.data[index].defined = true;
+        u32 data1 = (u32{g[0]} << 24) | (u32{g[1]} << 16) | (u32{g[2]} << 8) | g[3];
+        u32 data2 = (u32{g[4]} << 8) | g[5];
+        u32 data3 = (u32{g[6]} << 8) | g[7];
+        u64 at = arena_pos(m->scratch);
+        putf(m->scratch, "$%.*s = comdat any\n\n@%.*s = linkonce_odr dso_local constant { i32, i16, i16, [8 x i8] } { i32 %d, i16 %d, i16 %d, [8 x i8] c\"", S(guid), S(guid),
+             static_cast<int>(data1), static_cast<int>(static_cast<i16>(data2)), static_cast<int>(static_cast<i16>(data3)));
+        for (u32 i = 8; i < 16; ++i) putf(m->scratch, "\\%02X", g[i]);
+        put(m->scratch, str_lit("\" }, comdat\n\n"));
+        m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+    }
+    char* text = static_cast<char*>(arena_push(e->scratch, 48, 1));
+    int text_len = std::snprintf(text, 48, "@%.*s", S(guid));
+    Val v = {};
+    v.text = Str{text, static_cast<u64>(text_len)};
+    v.type = typed.type;
+    v.is_lvalue = true;
+    return v;
+}
+
 // Notes that the module uses `name`, and returns its place in Module::used.
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
     u32* at = m->used_index.find_or_add(hash_str(name), 0);
@@ -3903,6 +3957,18 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
             if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
+        }
+        // (A static member declared "inline" in its class with its value there, which is not a
+        // constant known here, "inline static const FName GroupName = "Transform";": each object
+        // file that uses it makes it, by a function its comdat keeps, and the program keeps one.)
+        if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, decl, Kw::inline_) &&
+            !has_specifier(s, decl, Kw::constexpr_) && !is_reference(s, declared)) {
+            Value value = {};
+            Why why = Why::None;
+            Scalar sc = scalar_of(s, declared);
+            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            if (!made_at_start(e, decl, 0, declared)) return fail(e, "a static inline member that is not made when the program starts");
+            kept = true;
         }
         // (An array is const where its elements are.)
         QualType innermost = canonical(s, declared);
@@ -5487,7 +5553,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             } else {
                 // An object: a copy of it, which is the callee's own.
                 Str copy = temp_slot(e, pass.size, pass.align);
-                if (pass.scalar.kind == kPair) {
+                if (member_data_of_incomplete(s, param)) {
+                    // (A pointer to a data member of a class not defined here: only null, "NULL"
+                    // or "nullptr", is followed.)
+                    Value zero = {};
+                    Why zero_why = Why::None;
+                    bool null = given == nullptr && (p->nodes.data[arg].kind == NodeKind::Nullptr || (eval_node(s, arg, e->typer.env, &zero, &zero_why) && zero.bits == 0));
+                    if (!null) return fail(e, "a pointer to a member of a class not defined here that is not null");
+                    ensure_block(e);
+                    putf(e->out, "  store { i32, i32, i32 } { i32 0, i32 0, i32 -1 }, ptr %.*s, align 4\n", S(copy));
+                } else if (pass.scalar.kind == kPair) {
                     // (A pointer to a member function of 16 bytes: its value, stored there.)
                     Val value = given == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given[at].is_lvalue ? load(e, given[at]) : given[at];
                     store(e, convert(e, value, param & ~kQualMask, false), copy);
@@ -6149,6 +6224,26 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         bool is_inf = str_eq(name, str_lit("__builtin_huge_val")) || str_eq(name, str_lit("__builtin_huge_valf")) || str_eq(name, str_lit("__builtin_inf")) ||
                       str_eq(name, str_lit("__builtin_inff"));
         bool is_nan = str_eq(name, str_lit("__builtin_nan")) || str_eq(name, str_lit("__builtin_nanf"));
+        bool signaling = str_eq(name, str_lit("__builtin_nans")) || str_eq(name, str_lit("__builtin_nansf"));
+        if (signaling && argc == 1) {
+            // The signaling NaN with the payload written in decimal ("1", as <limits> has it),
+            // which LLVM writes as a double: a float's payload is 29 bits up.
+            const Node& text = p->nodes.data[args[0]];
+            Str spelled = text.kind == NodeKind::String ? pp_spelling(p->pp, e->scratch, p->toks.data[text.tok]) : Str{};
+            u64 payload = 0;
+            bool ok = spelled.len > 2 && spelled.len < 12;
+            for (u64 i = 1; ok && i + 1 < spelled.len; ++i) {
+                ok = spelled.data[i] >= '0' && spelled.data[i] <= '9';
+                payload = payload * 10 + static_cast<u64>(spelled.data[i] - '0');
+            }
+            bool f32 = v.scalar.kind == kFloat && v.scalar.bits == 32;
+            if (!ok || payload == 0 || payload >= (f32 ? (1ull << 22) : (1ull << 51)) || v.scalar.kind != kFloat) return fail(e, "a NaN with this payload");
+            u64 bits = 0x7FF0000000000000ull | (f32 ? payload << 29 : payload);
+            char* hex = static_cast<char*>(arena_push(e->scratch, 24, 1));
+            int len = std::snprintf(hex, 24, "0x%016llX", static_cast<unsigned long long>(bits));
+            v.text = Str{hex, static_cast<u64>(len)};
+            return v;
+        }
         if ((is_inf && argc == 0) || (is_nan && argc == 1)) {
             if (is_nan) {
                 // (Only an empty string or "0": other payloads are not followed.)
@@ -6504,7 +6599,52 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         v.text = Str{text, static_cast<u64>(len)};
         return v;
     }
-    if (str_eq(name, str_lit("__builtin_assume")) && argc == 1) {
+    if (str_eq(name, str_lit("__builtin_char_memchr")) && argc == 3) {
+        // memchr, the C library's.
+        Val where = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        Str c = to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 32, true}, false);
+        if (e->why != nullptr) return Val{};
+        Str count = to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 64, false}, false);
+        if (e->why != nullptr) return Val{};
+        use_intrinsic(e, "ptr @memchr(ptr, i32, i64)");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @memchr(ptr %.*s, i32 %.*s, i64 %.*s)\n", S(v.text), S(where.text), S(c), S(count));
+        return v;
+    }
+    if ((str_eq(name, str_lit("__builtin_add_overflow")) || str_eq(name, str_lit("__builtin_sub_overflow")) || str_eq(name, str_lit("__builtin_mul_overflow"))) && argc == 3) {
+        // "a op b" stored through the third argument, and whether it did not fit: LLVM's
+        // op.with.overflow, when the operands are of the type the result is stored as.
+        const Type to = canonical_type(s, body_expr(&e->typer, args[2]).type);
+        QualType held = to.kind == TypeKind::Pointer ? canonical(s, to.a) & ~kQualMask : 0;
+        Scalar sc = held != 0 ? scalar_of(s, held) : Scalar{};
+        if (sc.kind != kInt || sc.bits < 8) return fail(e, "an arithmetic with overflow of these types");
+        for (u32 k = 0; k < 2; ++k) {
+            QualType operand = canonical(s, body_expr(&e->typer, args[k]).type) & ~kQualMask;
+            if (operand != held) return fail(e, "an arithmetic with overflow of these types");
+        }
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        Val b = rvalue(e, args[1]);
+        if (e->why != nullptr) return Val{};
+        Val out = rvalue(e, args[2]);
+        if (e->why != nullptr) return Val{};
+        const char* op = name.data[10] == 'a' ? "add" : name.data[10] == 's' ? "sub" : "mul";
+        const char* ty = reg_type(sc);
+        char declaration[96] = {};  // plain-data-ok: snprintf fills it
+        std::snprintf(declaration, sizeof(declaration), "{ %s, i1 } @llvm.%c%s.with.overflow.%s(%s, %s)", ty, sc.is_signed ? 's' : 'u', op, ty, ty, ty);
+        use_intrinsic(e, declaration);
+        ensure_block(e);
+        Str pair = temp_name(e);
+        Str sum = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call { %s, i1 } @llvm.%c%s.with.overflow.%s(%s %.*s, %s %.*s)\n", S(pair), ty, sc.is_signed ? 's' : 'u', op, ty, ty, S(a.text), ty, S(b.text));
+        putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n  store %s %.*s, ptr %.*s, align %u\n", S(sum), ty, S(pair), ty, S(sum), S(out.text), scalar_align(sc));
+        putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 1\n", S(v.text), ty, S(pair));
+        return v;
+    }
+    if ((str_eq(name, str_lit("__builtin_assume")) || str_eq(name, str_lit("__assume"))) && argc == 1) {
         // What the program promises is true: nothing is made of it, and it is not evaluated.
         return v;
     }
@@ -9098,6 +9238,7 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::NamedCast: return cast_expr(e, node);
         case NodeKind::Subscript: return subscript_expr(e, node);
         case NodeKind::String: return string_literal(e, node);
+        case NodeKind::Typeid: return uuid_expr(e, node);
         case NodeKind::Member: return member_expr(e, node);
         case NodeKind::This: {
             Expr typed = body_expr(&e->typer, node);
@@ -12117,7 +12258,8 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
 
 // How a function or a variable is seen from other object files.
 // Whether an instance's arguments name the closure of a lambda written in the initializer of
-// a variable declared static: a type another object file may name too for another lambda.
+// a variable declared static, or an enum with no name: a type another object file may name too
+// for another.
 bool names_static_closure(Sema* s, u32 inst, u32 depth) {
     for (u32 i = inst; i != 0 && depth < 4; i = s->insts.data[i].parent) {
         const Inst& in = s->insts.data[i];
@@ -12135,6 +12277,8 @@ bool names_static_closure(Sema* s, u32 inst, u32 depth) {
                 const u64* site = s->lambda_functions.find(c.a);
                 u32 owner = site != nullptr ? static_cast<u32>(*site & 0xFFFFFFFFu) : 0;
                 if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var && has_specifier(s, owner, Kw::static_)) return true;
+            } else if (c.kind == TypeKind::Enum && s->p->decls.data[c.a].name == 0 && !(s->p->decls.data[c.a].flags & kDeclTypedefName)) {
+                return true;  // (an enum with no name, which another object file names alike for another: clang's too)
             } else if (c.kind == TypeKind::Record && c.d != 0 && names_static_closure(s, c.d, depth + 1)) {
                 return true;
             }

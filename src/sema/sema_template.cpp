@@ -467,6 +467,9 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
         *have = arg;
         return true;
     }
+    // (A type written for the parameter, "f<C>(x)", may be as written, not its canonical form:
+    // the same type all the same.)
+    if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && have->type != arg.type) return canonical(d->s, have->type) == canonical(d->s, arg.type);
     return args_equal(d->s, have, 1, &arg, 1);
 }
 
@@ -606,9 +609,11 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
         case TypeKind::Param: {
             int slot = slot_of(d, pt.a);
             if (slot < 0) return true;  // someone else's parameter: nothing to deduce here
-            if ((pq & ~aq) != 0 && at.kind == TypeKind::Array) {
+            if (pq != 0 && at.kind == TypeKind::Array) {
                 // An array's qualifiers are its elements': "const T" takes an array of const
-                // elements, and T is then the array of elements without it.
+                // elements, and T is then the array of elements without it (whether the
+                // qualifier is written on the array as well or not: "const T&" given a
+                // "const double M[4]" makes T double[4]).
                 QualType element = canonical(s, at.a);
                 u32 all = aq | qt_quals(element);
                 if ((pq & ~all) != 0) return false;
@@ -989,6 +994,17 @@ bool at_least_as_specialized(Sema* s, const Match& a, const Match& b) {
     return ok;
 }
 
+// Whether a partial specialization's arguments are written with "noexcept" in them.
+bool spec_written_noexcept(Sema* s, u32 spec) {
+    u32 less = s->p->decls.data[spec].tok + 1;
+    if (!tok_is(s, less, Tok::Less)) return false;
+    u32 end = template_args_end(s, less);
+    for (u32 tok = less + 1; tok < end; ++tok) {
+        if (kw_at(s, tok) == Kw::noexcept_) return true;
+    }
+    return false;
+}
+
 // Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
 // select: 0 with Found::Yes if it is the template's own definition.
 Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, Why* why) {
@@ -1040,6 +1056,10 @@ Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args,
             bool defined = (p->decls.data[matches[i].spec].flags & kDeclDefinition) != 0 || p->decls.data[matches[i].spec].init != 0;
             bool best_defined = (p->decls.data[matches[best].spec].flags & kDeclDefinition) != 0 || p->decls.data[matches[best].spec].init != 0;
             if (defined && !best_defined) best = i;
+            // (Or two that differ only in "noexcept" on a function type in their arguments,
+            // "G<R(A...)>" and "G<R(A...) noexcept>", which the types here do not tell apart:
+            // the one without, as an argument is a function type that is not noexcept.)
+            if (defined == best_defined && spec_written_noexcept(s, matches[best].spec) && !spec_written_noexcept(s, matches[i].spec)) best = i;
         }
     }
     *chosen = matches[best];
@@ -1965,6 +1985,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
                 }
             }
+            // (Given to a pointer, a template's parameter itself, or a specialization of a class
+            // template that is not std::initializer_list: nothing is deduced from the list,
+            // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)
+            u32 list_tmpl = lt.kind == TypeKind::Record && lt.d != 0 ? s->insts.data[lt.d].tmpl : 0;
+            bool not_a_list = lt.kind == TypeKind::Pointer || lt.kind == TypeKind::Param ||
+                              (list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial &&
+                               !str_eq(ident_text(s, p->decls.data[list_tmpl].name), str_lit("initializer_list")));
+            if (not_a_list) continue;
             return -1;
         }
         if (args[i].type == 0) return -1;
@@ -1989,7 +2017,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type want = type_of(s, wanted);
             // (Or the parameter is the template's parameter itself, "const T", deduced as another
             // type from an argument before: "Clamp(int, int, EnumValue)".)
-            if (want.kind == TypeKind::Param && args[i].type != 0 && !args[i].is_null) return 0;
+            if (want.kind == TypeKind::Param && args[i].type != 0) return 0;
             if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
                 s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0) {
                 return 0;

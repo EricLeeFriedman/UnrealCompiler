@@ -1,0 +1,16 @@
+#define NULL 0
+namespace UE { namespace Core { namespace Private { struct FIncomplete; } } }
+template <class T> struct TObjectPtr {
+    T* p;
+    bool operator==(int UE::Core::Private::FIncomplete::*) const { return p == nullptr; }
+    bool operator!=(int UE::Core::Private::FIncomplete::*) const { return p != nullptr; }
+    friend bool operator==(int UE::Core::Private::FIncomplete::*, const TObjectPtr& r) { return r.p == nullptr; }
+};
+struct E { int x; };
+struct Holder { TObjectPtr<E> Enum; };
+int run() {
+    E e = {1};
+    Holder a = {{&e}};
+    Holder b = {{nullptr}};
+    return (a.Enum == NULL) + (b.Enum == NULL) * 2 + (a.Enum != NULL) * 4 + (NULL == b.Enum) * 8 + (b.Enum == nullptr) * 16;
+}

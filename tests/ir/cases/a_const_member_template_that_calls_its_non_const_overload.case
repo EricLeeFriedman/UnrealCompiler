@@ -1,0 +1,7 @@
+struct S {
+  int v;
+  template <int N> auto& Get() & { return v; }
+  template <int N> auto&& Get() && { return static_cast<int&&>(Get<N>()); }
+  template <int N> const auto& Get() const& { return const_cast<S&>(*this).Get<N>(); }
+};
+int run() { S s = {5}; const S& c = s; int&& m = static_cast<S&&>(s).Get<1>(); return c.Get<0>() + s.Get<2>() * 10 + m * 100; }

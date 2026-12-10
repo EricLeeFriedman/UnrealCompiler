@@ -190,7 +190,7 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
 
 // One template argument: a type as it is, with "$$C" and its qualifiers before one that has
 // them; a value as "$0" and the number. A pack's arguments one after another, "$$V" if it has
-// none.
+// none (an empty pack of values, "$S", is written by the caller, which knows the parameter).
 bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
     Sema* s = m->s;
     if (depth > 8) return false;
@@ -362,7 +362,13 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
             const DeclSyntax* sx = syntax_or_null(s, param);
             for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !m->auto_value; ++tok) m->auto_value = kw_at(s, tok) == Kw::auto_;
         }
-        ok = put_template_arg(m, s->targs.data[first + i], 0);
+        const TArg& arg = s->targs.data[first + i];
+        if (arg.kind == ArgKind::Pack && static_cast<u32>(arg.value) == 0 && param != 0 && s->p->decls.data[param].kind == DeclKind::TemplateValueParam) {
+            // An empty pack of values is "$S" ("$$V" is one of types or templates).
+            put(m, str_lit("$S"));
+        } else {
+            ok = put_template_arg(m, arg, 0);
+        }
         if (param != 0) param = s->p->decls.data[param].next;
     }
     m->auto_value = outer.auto_value;

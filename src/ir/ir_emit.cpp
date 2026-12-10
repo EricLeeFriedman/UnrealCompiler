@@ -12358,8 +12358,8 @@ void range_for_statement(Emit* e, u32 node) {
                 QualType referred = canonical(s, held) & ~kQualMask;
                 u64 size = 0;
                 u32 align = 0;
-                Why why = Why::None;
-                if (!sema_size_align(s, referred, &size, &align, &why) || size == 0) {
+                Why size_why = Why::None;
+                if (!sema_size_align(s, referred, &size, &align, &size_why) || size == 0) {
                     fail(e, "a range-based for's reference to a value that is not an object");
                     return;
                 }

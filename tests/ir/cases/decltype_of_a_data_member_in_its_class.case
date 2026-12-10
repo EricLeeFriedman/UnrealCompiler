@@ -1,0 +1,15 @@
+struct pollfd { unsigned long long fd; short events; short revents; };
+struct FPollFd : public pollfd {
+    static const short PollIn = 1;
+    FPollFd(unsigned long long s, short e) { fd = FdType(s); events = EventType(e); revents = EventType(0); }
+    bool HasRecv() const { return !!(revents & EventType(PollIn)); }
+    using FdType = decltype(fd);
+    using EventType = decltype(events);
+};
+
+struct B2 {
+    short events;
+    using EventType = decltype(events);
+    short f() const { return EventType(3) + events; }
+};
+int run() { FPollFd p(1, 3); B2 b = {4}; return p.HasRecv() * 100 + b.f(); }

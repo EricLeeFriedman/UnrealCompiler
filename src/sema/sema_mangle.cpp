@@ -191,6 +191,69 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
 // One template argument: a type as it is, with "$$C" and its qualifiers before one that has
 // them; a value as "$0" and the number. A pack's arguments one after another, "$$V" if it has
 // none (an empty pack of values, "$S", is written by the caller, which knows the parameter).
+// An object of a class given as a template argument, from its slots in Sema::const_cells,
+// as clang writes it: "2", the class, each base and member in turn, "@" ("$2UV@@H02@@" for
+// "V{3}"). A member of a scalar type has its type before "0" and the number; an element of an
+// array does not, and has "@" after it ("3D0GB@@0A@@@" for char[2] "a"). False for what this
+// does not write: a union, a pointer, a floating-point number, a bit-field.
+bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length, u32* at, bool with_type, u32 depth) {
+    Sema* s = m->s;
+    if (depth > 16) return false;
+    const Type c = canonical_type(s, type);
+    switch (c.kind) {
+        case TypeKind::Builtin:
+        case TypeKind::Enum: {
+            if (*at >= length) return false;
+            const Value v = slots[(*at)++];
+            if (v.object != 0) return false;
+            bool is_bool = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool;
+            if (c.kind == TypeKind::Builtin && !is_bool && !builtin_is_integer(c.builtin)) return false;
+            if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+            put(m, '0');
+            if (is_bool) {
+                put_number(m, v.bits != 0 ? 1 : 0);
+            } else if (v.is_unsigned || v.width == 64) {
+                if (v.is_unsigned && (v.bits >> 63) != 0) return false;
+                put_number(m, static_cast<i64>(v.bits));
+            } else {
+                put_number(m, value_signed(v));
+            }
+            return true;
+        }
+        case TypeKind::Array: {
+            if (c.flags & kTypeIncomplete) return false;
+            put(m, '3');
+            if (!put_type(m, canonical(s, c.a) & ~kQualMask, false)) return false;
+            for (u32 i = 0; i < c.b; ++i) {
+                if (!put_object_value(m, c.a, slots, length, at, false, depth + 1)) return false;
+                put(m, '@');
+            }
+            put(m, '@');
+            return true;
+        }
+        case TypeKind::Record: {
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+            if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr | kLayoutUnion))) return false;
+            put(m, '2');
+            if (!put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+            for (u32 i = 0; i < layout->base_count; ++i) {
+                const BasePlace b = s->bases.data[layout->first_base + i];
+                if (!put_object_value(m, type_record(s, b.decl, b.inst), slots, length, at, true, depth + 1)) return false;
+            }
+            if (layout->field_count == 0 && layout->base_count == 0) ++*at;  // (an empty class's one slot)
+            for (u32 i = 0; i < layout->field_count; ++i) {
+                u32 field = s->field_decls.data[layout->first_field + i];
+                if (s->field_offsets.data[layout->first_field + i] % 8 != 0) return false;
+                if (!put_object_value(m, decl_type(s, field, layout->inst), slots, length, at, true, depth + 1)) return false;
+            }
+            put(m, '@');
+            return true;
+        }
+        default: return false;
+    }
+}
+
 bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
     Sema* s = m->s;
     if (depth > 8) return false;
@@ -291,6 +354,15 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put(m, '0');
                 put_number(m, static_cast<i64>(arg.value));
                 return true;
+            }
+            if (arg.reserved == kArgObject && vt.kind == TypeKind::Record) {
+                // An object of a class: "$" and its value.
+                u32 length = 0;
+                const Value* slots = constant_object_slots(s, static_cast<u32>(arg.value), &length);
+                if (slots == nullptr) return false;
+                u32 at = 0;
+                put(m, '$');
+                return put_object_value(m, arg.type, slots, length, &at, true, 0);
             }
             if (vt.kind == TypeKind::Pointer && arg.value == 0) {
                 // A null pointer, as "std::enable_if_t<...>* = nullptr" is given: zero.
@@ -889,6 +961,25 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 // member's name and its class. (Of a class that is not a template's.)
                 u32 owner = p->scopes.data[fd.scope].owner;
                 if (fd.kind == DeclKind::Field) owner = p->scopes.data[fd.scope].kind == ScopeKind::Class ? owner : 0;
+                if (owner != 0 && p->decls.data[owner].kind == DeclKind::Class && (p->decls.data[owner].flags & kDeclTemplated) &&
+                    !(p->decls.data[owner].flags & kDeclSpecialization) && c.d != 0) {
+                    // (Of a class template's: "<lambda_N>" counted through the initializers of
+                    // all its members, then the class's instance, as clang names it.)
+                    number = 0;
+                    bool found = false;
+                    for (u32 child = p->decls.data[owner].first_child; child != 0 && !found; child = p->decls.data[child].next) {
+                        const Decl& cd = p->decls.data[child];
+                        if (cd.kind == DeclKind::Field && cd.init != 0) found = lambda_ordinal(p, cd.init, c.a, &number, 0);
+                    }
+                    if (!found) return false;
+                    char text[24] = {};
+                    int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
+                    char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+                    std::memcpy(kept, text, static_cast<u64>(len));
+                    put(m, 'V');
+                    put_name(m, Str{kept, static_cast<u64>(len)});
+                    return put_scopes(m, p->decls.data[owner].own_scope, c.d);
+                }
                 if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) || c.d != 0) return false;
                 u32 field = 0;
                 for (u32 child = p->decls.data[owner].first_child; child != 0 && field == 0; child = p->decls.data[child].next) {
@@ -1636,6 +1727,38 @@ bool sema_mangle_class(Sema* s, QualType record, Arena* out) {
     u8* text = out->base + start;
     std::memmove(text, text + 1, out->pos - start - 1);
     --out->pos;
+    return true;
+}
+
+bool sema_mangle_table(Sema* s, QualType record, const Entity* path, u32 path_len, bool vbtable, Arena* out) {
+    if (record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record || path_len > 4) return false;
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    u64 start = out->pos;
+    put(&m, vbtable ? str_lit("??_8") : str_lit("??_7"));
+    // Each class as a type is its key's letter and then its name: the letters are taken out
+    // once all is written (the names remembered for back-references point into the text).
+    u64 letters[5] = {};
+    u32 letter_count = 0;
+    letters[letter_count++] = out->pos;
+    bool ok = put_type(&m, canonical(s, record) & ~kQualMask, false);
+    if (ok) put(&m, vbtable ? str_lit("7B") : str_lit("6B"));
+    for (u32 i = 0; i < path_len && ok; ++i) {
+        QualType named = type_record(s, tag_key(s, path[i].decl), path[i].inst);
+        ok = named != 0 && !is_unresolved(s, named) && canonical_type(s, named).kind == TypeKind::Record;
+        letters[letter_count++] = out->pos;
+        ok = ok && put_type(&m, canonical(s, named) & ~kQualMask, false);
+    }
+    if (ok) put(&m, '@');
+    if (!ok) {
+        out->pos = start;
+        return false;
+    }
+    for (u32 i = letter_count; i-- > 0;) {
+        std::memmove(out->base + letters[i], out->base + letters[i] + 1, out->pos - letters[i] - 1);
+        --out->pos;
+    }
     return true;
 }
 

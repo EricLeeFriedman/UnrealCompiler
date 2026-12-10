@@ -1,0 +1,15 @@
+template <class... T> using void_t = void;
+template <class T> T&& declval();
+struct false_type { static constexpr bool value = false; }; struct true_type { static constexpr bool value = true; };
+template <class T, class = void> struct is_alloc : false_type {};
+template <class T> struct is_alloc<T, void_t<typename T::value_type, decltype(declval<T&>().deallocate(declval<T&>().allocate(1ull), 1ull))>> : true_type {};
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class E> struct alloc { using value_type = E; alloc() {} template <class O> alloc(const alloc<O>&) {} E* allocate(unsigned long long n) { return nullptr; } void deallocate(E*, unsigned long long) {} };
+template <class E, class A = alloc<E>> struct str {
+  int n;
+  str(const E* p, unsigned long long c) : n((int)c) {}
+  template <class A2 = A, typename enable_if<is_alloc<A2>::value, int>::type = 0>
+  str(const E* p, const A& a) : n(-1) {}
+};
+int run() { const char* p = "abc"; unsigned s = 3; return str<char>(p, s).n; }

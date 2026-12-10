@@ -1,0 +1,12 @@
+template <class C> struct SB { int n = 0; };
+template <class C, int N> struct SBN : SB<C> {};
+template <class C, class R>
+SB<C>& operator<<(SB<C>& b, R&& r) { b.n += 100; return b; }
+namespace M {
+template <class T> struct V3 {
+  T x;
+  template <class C> friend SB<C>& operator<<(SB<C>& b, const V3& v) { b.n += v.x; return b; }
+  int Put() const { SBN<char, 8> b; b << *this; return b.n; }
+};
+}
+int run() { M::V3<int> v{7}; SBN<char, 2> o; o << 5; return v.Put() + o.n; }

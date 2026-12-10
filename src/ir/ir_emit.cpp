@@ -7939,7 +7939,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                         if (object) {
                             object_into(e, dn.last, offset_address(e, to, (outer_bits + inner_bits) / 8), member_type & ~kQualMask);
                         } else {
-                            Val value = convert(e, rvalue(e, dn.last), member_type & ~kQualMask, false);
+                            Val value = convert(e, rvalue_for(e, dn.last, member_type & ~kQualMask), member_type & ~kQualMask, false);
                             store(e, value, offset_address(e, to, (outer_bits + inner_bits) / 8));
                         }
                         inner_done = true;
@@ -8010,7 +8010,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 fail(e, "a list of initializers for a member that is not a number, a pointer or an object");
                 return false;
             }
-            Val value = convert(e, rvalue(e, from), field_type & ~kQualMask, false);
+            Val value = convert(e, rvalue_for(e, from, field_type & ~kQualMask), field_type & ~kQualMask, false);
             store_member(e, value, address, layout, field, bits);
             return true;
         };

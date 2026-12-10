@@ -1418,9 +1418,29 @@ struct Passing {
 };
 UC_ASSERT_PLAIN_DATA(Passing);
 
+// Whether `type` is a pointer to a data member of a class not defined here ("int
+// FIncomplete::*", what TObjectPtr's comparisons with NULL take). The MSVC ABI makes it the
+// form that fits any class, three 32-bit numbers: 12 bytes, null being {0, 0, -1}.
+bool member_data_of_incomplete(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::MemberPointer || canonical_type(s, c.a).kind == TypeKind::Function) return false;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    return canonical_type(s, c.b).kind == TypeKind::Record && !sema_size_align(s, c.b, &size, &align, &why);
+}
+
 Passing param_passing(Sema* s, QualType type) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
+    if (member_data_of_incomplete(s, type)) {
+        // (Of 12 bytes: by the address of a copy.)
+        pass.how = kPassAddress;
+        pass.size = 12;
+        pass.align = 4;
+        return pass;
+    }
     if (canonical_type(s, type).kind == TypeKind::Record) {
         const RecordLayout* layout = plain_layout(s, type);
         if (layout == nullptr || layout->size == 0) return pass;
@@ -5449,7 +5469,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             } else {
                 // An object: a copy of it, which is the callee's own.
                 Str copy = temp_slot(e, pass.size, pass.align);
-                if (pass.scalar.kind == kPair) {
+                if (member_data_of_incomplete(s, param)) {
+                    // (A pointer to a data member of a class not defined here: only null, "NULL"
+                    // or "nullptr", is followed.)
+                    Value zero = {};
+                    Why zero_why = Why::None;
+                    bool null = given == nullptr && (p->nodes.data[arg].kind == NodeKind::Nullptr || (eval_node(s, arg, e->typer.env, &zero, &zero_why) && zero.bits == 0));
+                    if (!null) return fail(e, "a pointer to a member of a class not defined here that is not null");
+                    ensure_block(e);
+                    putf(e->out, "  store { i32, i32, i32 } { i32 0, i32 0, i32 -1 }, ptr %.*s, align 4\n", S(copy));
+                } else if (pass.scalar.kind == kPair) {
                     // (A pointer to a member function of 16 bytes: its value, stored there.)
                     Val value = given == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given[at].is_lvalue ? load(e, given[at]) : given[at];
                     store(e, convert(e, value, param & ~kQualMask, false), copy);

@@ -4258,7 +4258,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
             const Expr& other = first ? b : a;
             const Type co = first ? cb : ca;
             QualType cls = (first ? ta : tb) & ~kQualMask;
-            bool simple = co.kind == TypeKind::Builtin || co.kind == TypeKind::Enum || co.kind == TypeKind::Pointer || co.kind == TypeKind::Array;
+            bool simple = co.kind == TypeKind::Builtin || co.kind == TypeKind::Enum || co.kind == TypeKind::Pointer || co.kind == TypeKind::Array || co.kind == TypeKind::Vector;
             if (co.kind == TypeKind::Builtin && co.builtin == Builtin::Void) simple = false;
             Expr converted = {};
             // (Nothing but a std::nullptr_t converts to one: a class whose one conversion is to
@@ -4272,6 +4272,13 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 // (With the qualifiers the class operand has: "const T".)
                 if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
+            } else if (converts == 1 && converted.type != 0 && (canonical(s, converted.type) & ~kQualMask) == (canonical(s, other.type) & ~kQualMask)) {
+                // The class converts to the other's very type, and is not made from it: a
+                // value of that type ("c ? v : rtm::quat_identity()", whose class converts to
+                // the vector quatf).
+                OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                bool not_made = r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate);
+                if (not_made) return prvalue(canonical(s, other.type) & ~kQualMask);
             }
         } else if ((ta & ~kQualMask) != (tb & ~kQualMask)) {
             // Two classes, neither a base of the other: a value of the one that is made from

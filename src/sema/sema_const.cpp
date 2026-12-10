@@ -929,15 +929,24 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 if (!decl_value_any(s, decl, inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
                 return true;
             }
-            case DeclKind::UsingDecl:
+            case DeclKind::UsingDecl: {
+                // "using Base::Rows;" where the base depends on the class's arguments: the base's
+                // member in this instance, looked up among the instance's bases.
+                u32 named = decl;
+                u32 named_inst = inst;
+                through_using(s, &named, &named_inst);
+                if (named != decl) {
+                    decl = value_decl(s, named);
+                    inst = named_inst;
+                    continue;
+                }
                 if (d.target == 0) return fail(e, Why::Dependent);
                 decl = value_decl(s, d.target);
-                {
-                    bool outside = false;
-                    inst = owner_inst(s, decl, inst, &outside);
-                    if (outside) return fail(e, Why::Template);
-                }
+                bool outside = false;
+                inst = owner_inst(s, decl, inst, &outside);
+                if (outside) return fail(e, Why::Template);
                 continue;
+            }
             case DeclKind::VarTemplate: {
                 u32 less = name_tok + 1;
                 if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return fail(e, Why::Constant);

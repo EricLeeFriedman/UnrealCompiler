@@ -129,6 +129,13 @@ bool explicit_is_conditional(Sema* s, u32 fn) {
 // it is not a base, -2 if that cannot be told.
 int base_distance(Sema* s, Entity derived, Entity base, u32 depth) {
     if (derived.decl == base.decl && derived.inst == base.inst) return 0;
+    // (One class by two of its declarations: a base named where only "struct FElementID;" was
+    // seen, and a member function's class, its definition.)
+    const Parser* p = s->p;
+    if (derived.inst == base.inst && derived.decl != 0 && base.decl != 0 && p->decls.data[derived.decl].name == p->decls.data[base.decl].name &&
+        p->decls.data[derived.decl].scope == p->decls.data[base.decl].scope && tag_key(s, derived.decl) == tag_key(s, base.decl)) {
+        return 0;
+    }
     if (depth > 32) return -2;
     u32 def = 0;
     u32 env = 0;

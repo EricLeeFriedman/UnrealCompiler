@@ -66,14 +66,27 @@ bool same_args(Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
 
 // Whether `other`, a function with a body, is a definition of `fn`: its type in `inst` is
 // `fn`'s. *type is `fn`'s type there, read once.
-// How many template parameters function template `tmpl` declares.
-static u32 template_param_count(const Parser* p, u32 tmpl) {
-    u32 count = 0;
-    for (u32 child = p->decls.data[tmpl].first_child; child != 0; child = p->decls.data[child].next) {
-        DeclKind kind = p->decls.data[child].kind;
-        if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) ++count;
+static bool is_template_param_kind(DeclKind kind) {
+    return kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam;
+}
+
+// Whether function templates `a` and `b` declare alike template parameters: as many, each of
+// the same kind, a pack in both or neither, and with the same concept constraining it.
+static bool same_template_params(const Sema* s, u32 a, u32 b) {
+    const Parser* p = s->p;
+    u32 x = p->decls.data[a].first_child;
+    u32 y = p->decls.data[b].first_child;
+    for (;;) {
+        while (x != 0 && !is_template_param_kind(p->decls.data[x].kind)) x = p->decls.data[x].next;
+        while (y != 0 && !is_template_param_kind(p->decls.data[y].kind)) y = p->decls.data[y].next;
+        if (x == 0 || y == 0) return x == y;
+        const Decl& dx = p->decls.data[x];
+        const Decl& dy = p->decls.data[y];
+        if (dx.kind != dy.kind || (dx.flags & kDeclPack) != (dy.flags & kDeclPack)) return false;
+        if (param_constraint_word(s, x) != param_constraint_word(s, y)) return false;
+        x = dx.next;
+        y = dy.next;
     }
-    return count;
 }
 
 bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
@@ -87,7 +100,7 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     u32 fn_tmpl = p->decls.data[fn].parent;
     u32 other_tmpl = p->decls.data[other].parent;
     if (fn_tmpl != 0 && other_tmpl != 0 && p->decls.data[fn_tmpl].kind == DeclKind::FunctionTemplate && p->decls.data[other_tmpl].kind == DeclKind::FunctionTemplate &&
-        template_param_count(p, fn_tmpl) != template_param_count(p, other_tmpl)) {
+        !same_template_params(s, fn_tmpl, other_tmpl)) {
         return false;
     }
     if (*type == 0) *type = decl_type(s, fn, inst);

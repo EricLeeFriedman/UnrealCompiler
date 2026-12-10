@@ -2300,6 +2300,72 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     return ok;
 }
 
+// "f<A>" naming function templates (`decl` and `inst` what lookup found): the function of
+// each template's instance for those arguments, where its arguments are all known from them
+// ([over.over]: no more is deduced from a target). The templates of that name: one declared
+// again, with its definition, is one template; several, "requires (A) f" and "requires (B) f",
+// or overloads, are each tried. *none: the arguments were read and no template takes them.
+// False if the name is not that or the arguments are not read.
+static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u32* fns, u32* insts, u32* count, bool* none) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    *count = 0;
+    *none = false;
+    if (decl == 0 || (p->decls.data[decl].kind != DeclKind::FunctionTemplate && p->decls.data[decl].kind != DeclKind::Function) || !tok_is(s, n.tok + 1, Tok::Less) ||
+        skip_template_args(s, n.tok + 1) == 0) {
+        return false;
+    }
+    const Decl& d = p->decls.data[decl];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> written = {};
+    written.init(&s->scratch, 8);
+    Why why = Why::None;
+    bool read = read_body_template_args(t, n.tok + 1, &written, &why);
+    bool any = false;
+    bool ok = read;
+    QualType types[4] = {};
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : decl; ok && x != 0; x = latest != nullptr ? p->decls.data[x].prev_named : 0) {
+        if (p->decls.data[x].scope != d.scope) continue;
+        // (Functions that are not templates' beside them are not named with arguments.)
+        if (p->decls.data[x].kind == DeclKind::Function) continue;
+        if (p->decls.data[x].kind != DeclKind::FunctionTemplate || ++steps > 16) {
+            ok = false;
+            break;
+        }
+        u32 one = 0;
+        int r = deduce_call(s, x, inst, written.data, written.count, nullptr, kDeduceAddress, &one);
+        if (r != 0) any = true;
+        if (r != 1 || p->decls.data[x].target == 0) continue;
+        QualType type = expr_decl_type(s, p->decls.data[x].target, one);
+        if (type == 0 || is_unresolved(s, type)) {
+            ok = false;
+            break;
+        }
+        type = canonical(s, type) & ~kQualMask;
+        // (One declared again, with its definition, is one template: its earliest declaration
+        // is kept, which those after it are named by.)
+        u32 at = *count;
+        for (u32 i = 0; i < *count; ++i) {
+            if (types[i] == type) at = i;
+        }
+        if (at == *count) {
+            if (*count == 4) {
+                ok = false;
+                break;
+            }
+            ++*count;
+        }
+        types[at] = type;
+        fns[at] = p->decls.data[x].target;
+        insts[at] = one;
+    }
+    temp_end(temp);
+    *none = ok && !any;
+    return ok;
+}
+
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 decl = 0;
     u32 inst = 0;
@@ -2321,52 +2387,21 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     }
     if (t->s->p->decls.data[decl].kind == DeclKind::FunctionTemplate && tok_is(t->s, n.tok + 1, Tok::Less) && skip_template_args(t->s, n.tok + 1) != 0) {
         // "f<A>" as a value: the function of the template's instance for those arguments, where
-        // the template is the only declaration of that name there.
+        // one template of that name takes them.
         Sema* s = t->s;
-        const Parser* p = s->p;
-        const Decl& d = p->decls.data[decl];
-        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-        // The templates of that name: one declared again, with its definition, is one template;
-        // several, "requires (A) f" and "requires (B) f", are each tried with the arguments.
-        enum : u32 { kCap = 4 };
-        u32 tmpls[kCap] = {};
-        u32 tmpl_count = 0;
-        for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
-            if (p->decls.data[x].scope != d.scope) continue;
-            if (p->decls.data[x].kind != DeclKind::FunctionTemplate) return unknown();
-            u32 key = template_key(s, x);
-            bool seen = false;
-            for (u32 i = 0; i < tmpl_count; ++i) seen = seen || tmpls[i] == key;
-            if (seen) continue;
-            if (tmpl_count == kCap) return unknown();
-            tmpls[tmpl_count++] = key;
-        }
-        if (tmpl_count == 0) tmpls[tmpl_count++] = decl;
-        Temp temp = temp_begin(&s->scratch);
-        Array<TArg> written = {};
-        written.init(&s->scratch, 8);
-        Why why = Why::None;
-        bool read = read_body_template_args(t, n.tok + 1, &written, &why);
-        u32 made = 0;
-        u32 fn = 0;
+        u32 fns[4] = {};
+        u32 insts[4] = {};
         u32 taking = 0;
-        bool none = read;
-        for (u32 i = 0; read && i < tmpl_count; ++i) {
-            u32 one = 0;
-            int r = deduce_call(s, tmpls[i], inst, written.data, written.count, nullptr, kDeduceAddress, &one);
-            if (r != 0) none = false;
-            if (r != 1) continue;
-            ++taking;
-            made = one;
-            fn = p->decls.data[tmpls[i]].target;
-        }
-        temp_end(temp);
+        bool none = false;
+        if (!template_id_functions(t, n, decl, inst, fns, insts, &taking, &none)) return unknown();
         if (none && t->judging) {
             // (No template of that name takes the arguments, its constraints not holding: the
             // expression is ill-formed, which a requires-expression asks.)
             t->invalid = true;
             return unknown();
         }
+        u32 fn = fns[0];
+        u32 made = insts[0];
         if (taking != 1 || fn == 0) return unknown();
         QualType type = expr_decl_type(s, fn, made);
         if (type == 0 || is_unresolved(s, type)) return unknown();
@@ -3316,10 +3351,19 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     // Whether argument i names functions several go by: see below, where it is given a type.
     auto names_overloads = [&](u32 i) -> bool {
         u32 named = written_args[i].use == 0 ? written_args[i].node : 0;
+        while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
         if (named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp)) named = p->nodes.data[named].first;
+        while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
         u32 fns[8] = {};
         u32 count = 0;
-        return named != 0 && p->nodes.data[named].kind == NodeKind::Name && function_overloads(s, p->nodes.data[named].ref, fns, &count);
+        if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return false;
+        if (function_overloads(s, p->nodes.data[named].ref, fns, &count)) return true;
+        // (Or "f<A>" of several function templates.)
+        u32 tmpl = 0;
+        u32 tmpl_inst = 0;
+        u32 insts[4] = {};
+        bool none = false;
+        return resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) && template_id_functions(t, p->nodes.data[named], tmpl, tmpl_inst, fns, insts, &count, &none) && count > 1;
     };
     u32 found = 0;
     u32 inst = 0;
@@ -3585,12 +3629,15 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     QualType set_pointers[8] = {};
     u32 set_count = 0;
     u32 set_inst = 0;
+    u32 set_insts[8] = {};
     for (; at < listed; ++at) {
         args[at] = arg_type(at);
         if (args[at].type != 0) continue;
         u32 named = written_args[at].use == 0 ? written_args[at].node : 0;
+        while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
         bool address = named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp);
         if (address) named = p->nodes.data[named].first;
+        while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
         if (set_at != ~0u || named == 0 || p->nodes.data[named].kind != NodeKind::Name) return by_count;
         if (function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count)) {
             for (u32 i = 0; i < set_count; ++i) {
@@ -3598,6 +3645,22 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 if (fn_type == 0 || is_unresolved(s, fn_type)) return by_count;
                 set_pointers[i] = type_pointer(s, canonical(s, fn_type) & ~kQualMask);
             }
+        } else if (u32 tmpl = 0, tmpl_inst = 0; tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) && resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst)) {
+            // (Or "f<A>" of several function templates, each taking those arguments,
+            // "Action(Head, (Register<FNode, void>), ...)".)
+            bool none = false;
+            u32 found_fns[4] = {};
+            u32 found_insts[4] = {};
+            u32 found_count = 0;
+            if (!template_id_functions(t, p->nodes.data[named], tmpl, tmpl_inst, found_fns, found_insts, &found_count, &none) || found_count < 2) return by_count;
+            for (u32 i = 0; i < found_count; ++i) {
+                QualType fn_type = expr_decl_type(s, found_fns[i], found_insts[i]);
+                if (fn_type == 0 || is_unresolved(s, fn_type)) return by_count;
+                set_fns[i] = found_fns[i];
+                set_insts[i] = found_insts[i];
+                set_pointers[i] = type_pointer(s, canonical(s, fn_type) & ~kQualMask);
+            }
+            set_count = found_count;
         } else {
             // (Or "&C::f" of several member functions of C, "CreateSP(this, &FEd::Reimport)".)
             const Node& nn = p->nodes.data[named];
@@ -3606,6 +3669,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 !member_overloads(s, member, set_inst, set_fns, set_pointers, &set_count)) {
                 return by_count;
             }
+            for (u32 i = 0; i < set_count; ++i) set_insts[i] = set_inst;
         }
         set_at = at;
         set_name = named;
@@ -3670,7 +3734,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         if (fits != 1) return by_count;
         args[set_at] = prvalue(set_pointers[picked_at]);
-        note_callee(s, node_key(t, set_name), picked, set_inst);
+        note_callee(s, node_key(t, set_name), picked, set_insts[picked_at]);
         judge_chosen(t, picked);
     }
     if (r.kind == Overload::None) t->invalid = true;
@@ -6458,6 +6522,42 @@ static bool construct_has_list(const Parser* p, u32 node) {
 // `init`: nothing (0), "(a, b)", "{a, b}", or an expression after "=". `direct` for "T x(a)"
 // and "T(a)", not for "T x = a". Overload::None where no constructor is called: an aggregate's
 // braces, or a value of the class that the object simply is ("T x = f();").
+// An argument that names functions several go by, a namespace's plain functions or "f<A>" of
+// several function templates (through parentheses and "&"): each function, the instance it is
+// in and the type of a pointer to it, with the name's node. False if it is not that.
+static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, u32* insts, QualType* pointers, u32* count) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 named = node;
+    while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+    if (named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp)) named = p->nodes.data[named].first;
+    while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return false;
+    *count = 0;
+    u32 plain[8] = {};
+    u32 plain_count = 0;
+    if (function_overloads(s, p->nodes.data[named].ref, plain, &plain_count)) {
+        for (u32 i = 0; i < plain_count && i < 4; ++i) {
+            fns[i] = plain[i];
+            insts[i] = 0;
+        }
+        if (plain_count > 4) return false;
+        *count = plain_count;
+    } else {
+        u32 tmpl = 0;
+        u32 tmpl_inst = 0;
+        bool none = false;
+        if (!resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) || !template_id_functions(t, p->nodes.data[named], tmpl, tmpl_inst, fns, insts, count, &none) || *count < 2) return false;
+    }
+    for (u32 i = 0; i < *count; ++i) {
+        QualType fn_type = expr_decl_type(s, fns[i], insts[i]);
+        if (fn_type == 0 || is_unresolved(s, fn_type)) return false;
+        pointers[i] = type_pointer(s, canonical(s, fn_type) & ~kQualMask);
+    }
+    *named_out = named;
+    return true;
+}
+
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -6544,6 +6644,18 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         }
         u32 list_nodes[kMaxCallArgs] = {};  // for each argument that is a list in braces, its node
         bool any_list = false;
+        // (Arguments may name functions several go by, "Action(Head, (Register<FNode, void>),
+        // (Unregister<FNode>))": the constructor chosen for pointers to them picks them, [over.over].)
+        struct FunctionSet {
+            u32 at;
+            u32 name;
+            u32 fns[4];
+            u32 insts[4];
+            QualType pointers[4];
+            u32 count;
+        };
+        FunctionSet sets[3] = {};
+        u32 set_total = 0;
         for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
             NodeKind kind = p->nodes.data[arg].kind;
             if (kind == NodeKind::Designator) return none;
@@ -6560,7 +6672,56 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 any_list = true;
                 continue;
             }
+            if (kind != NodeKind::Pack && set_total < 3 && argc < kMaxCallArgs && type_expr(t, arg, depth + 1).type == 0) {
+                FunctionSet& set = sets[set_total];
+                if (argument_function_set(t, arg, &set.name, set.fns, set.insts, set.pointers, &set.count)) {
+                    set.at = argc;
+                    ++set_total;
+                    args[argc++] = prvalue(set.pointers[0]);
+                    continue;
+                }
+            }
             if (!typed_arguments(t, arg, args, &argc, depth)) return unknown_result;
+        }
+        if (set_total != 0) {
+            // Each choice of one function from each in turn, as pointers to them: the one whose
+            // pointers are exactly what the constructor chosen for them takes.
+            if (any_list) return unknown_result;
+            u32 combos = 1;
+            for (u32 k = 0; k < set_total; ++k) combos *= sets[k].count;
+            OverloadResult picked_result = {};
+            u32 fits = 0;
+            u32 picked = 0;
+            for (u32 combo = 0; combo < combos; ++combo) {
+                u32 rest = combo;
+                for (u32 k = 0; k < set_total; ++k) {
+                    args[sets[k].at] = prvalue(sets[k].pointers[rest % sets[k].count]);
+                    rest /= sets[k].count;
+                }
+                OverloadResult tried = resolve_constructor(s, type, args, argc, copy_init, braces);
+                // (Nothing taking these pointers: another choice.)
+                if (tried.kind == Overload::Unknown && tried.why == kWhyNoCandidate) continue;
+                if (tried.kind == Overload::Unknown) return tried;
+                if (tried.kind != Overload::Chosen || tried.implicit != kImplicitNone) continue;
+                QualType chosen_type = decl_type(s, tried.decl, tried.inst);
+                const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+                bool exact = ct.kind == TypeKind::Function;
+                for (u32 k = 0; k < set_total && exact; ++k) {
+                    exact = sets[k].at < ct.c && (canonical(s, s->type_lists.data[ct.b + sets[k].at]) & ~kQualMask) == canonical(s, args[sets[k].at].type);
+                }
+                if (!exact) continue;
+                ++fits;
+                picked = combo;
+                picked_result = tried;
+            }
+            if (fits != 1) return unknown_result;
+            for (u32 k = 0; k < set_total; ++k) {
+                u32 i = picked % sets[k].count;
+                picked /= sets[k].count;
+                note_callee(s, node_key(t, sets[k].name), sets[k].fns[i], sets[k].insts[i]);
+                judge_chosen(t, sets[k].fns[i]);
+            }
+            return picked_result;
         }
         if (any_list && braces && plain_aggregate(s, self)) {
             // "T{a, b, {c, d}}" for an aggregate: each initializer makes the member in its place,
@@ -8323,6 +8484,22 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
     }
     // (The name may be found as a template of that name: the functions beside it are looked at.)
     if (found == 0 || (p->decls.data[found].kind != DeclKind::Function && p->decls.data[found].kind != DeclKind::FunctionTemplate)) return false;
+    u32 fns[4] = {};
+    u32 insts[4] = {};
+    u32 count = 0;
+    bool none = false;
+    if (template_id_functions(t, n, found, found_inst, fns, insts, &count, &none)) {
+        // "f<A>" of several templates: the instance whose function is of the type wanted.
+        u32 matched = 0;
+        for (u32 i = 0; i < count; ++i) {
+            QualType type = expr_decl_type(s, fns[i], insts[i]);
+            if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & ~kQualMask) != wanted) continue;
+            ++matched;
+            *decl = fns[i];
+            *inst = insts[i];
+        }
+        return matched == 1;
+    }
     const Decl& d = p->decls.data[found];
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {

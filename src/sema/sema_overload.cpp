@@ -681,7 +681,12 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 c.qualifies = true;
                 return c;
             }
-            // Pointers to functions that differ in noexcept, to arrays that differ: not judged.
+            // Pointers to functions of different types: none. (noexcept is no part of a function
+            // type here, so they differ in more than that.)
+            if (fpt.kind == TypeKind::Function && tpt.kind == TypeKind::Function && !(fpt.flags & kTypeUnresolvedPart) && !(tpt.flags & kTypeUnresolvedPart)) {
+                return conv_of(Rank::None);
+            }
+            // Pointers to arrays that differ: not judged.
             if (fpt.kind == tpt.kind && (fpt.kind == TypeKind::Function || fpt.kind == TypeKind::Array)) {
                 return conv_of(Rank::Unknown);
             }

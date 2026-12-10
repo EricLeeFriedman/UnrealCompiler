@@ -89,6 +89,13 @@ static bool same_template_params(const Sema* s, u32 a, u32 b) {
     }
 }
 
+// Whether declaration `param` is a parameter of function `fn` itself.
+static bool own_param(const Parser* p, u32 param, u32 fn) {
+    const Decl& d = p->decls.data[param];
+    const Scope& sc = p->scopes.data[d.scope];
+    return d.kind == DeclKind::Param && sc.kind == ScopeKind::Function && sc.owner == fn;
+}
+
 bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     const Parser* p = s->p;
     if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
@@ -109,11 +116,13 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
         if (w == Why::Cycle || w == Why::Auto || w == Why::Decltype) {
             // What it returns is what its body returns, which is what is being asked for:
             // the two are told to be one by their parameters, and by "const" after them.
+            // (Their own parameters: not those of a lambda in the body, which are children of
+            // the function too.)
             u32 a = p->decls.data[fn].first_child;
             u32 b = p->decls.data[other].first_child;
             for (;;) {
-                while (a != 0 && p->decls.data[a].kind != DeclKind::Param) a = p->decls.data[a].next;
-                while (b != 0 && p->decls.data[b].kind != DeclKind::Param) b = p->decls.data[b].next;
+                while (a != 0 && !own_param(p, a, fn)) a = p->decls.data[a].next;
+                while (b != 0 && !own_param(p, b, other)) b = p->decls.data[b].next;
                 if (a == 0 || b == 0) break;
                 QualType ta = decl_type(s, a, inst);
                 QualType tb = decl_type(s, b, inst);

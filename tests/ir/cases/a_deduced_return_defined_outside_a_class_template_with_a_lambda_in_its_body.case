@@ -1,0 +1,15 @@
+template <class T> struct Future {
+  T value;
+  template <typename F> auto Then(F c);
+  template <typename F> auto Next(F c);
+  auto Bumped();
+};
+template <class T> template <typename F> auto Future<T>::Then(F c) { return c(value); }
+template <class T> template <typename F> auto Future<T>::Next(F c) {
+  return this->Then([c](T v) mutable { return c(v) + 1; });
+}
+template <class T> auto Future<T>::Bumped() { return [](T s) { return s * 3; }(value); }
+int run() {
+  Future<int> f = {4};
+  return f.Next([](int v) { return v * 2; }) + f.Bumped() * 100;
+}

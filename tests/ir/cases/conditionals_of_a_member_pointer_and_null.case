@@ -1,0 +1,34 @@
+struct A {
+    int v;
+    int w;
+    typedef A this_type;
+    void fn() const {}
+    typedef void (this_type::*bt)() const;
+    operator bt() const { return (v != 0) ? &this_type::fn : 0; }
+    bool operator!() const { return !(v != 0); }
+};
+struct B {
+    int code;
+    bool IsError() const { return code != 0; }
+    typedef bool (B::*BooleanType)() const;
+    operator BooleanType() const { return !IsError() ? &B::IsError : nullptr; }
+};
+int pick(A& a, bool second) {
+    int A::*m = second ? &A::w : 0;
+    int A::*n = second ? 0 : &A::v;
+    return (m ? a.*m : -1) + (n ? a.*n : -10);
+}
+
+int run() {
+    A yes = {3, 4};
+    A no = {0, 5};
+    B fine = {0};
+    B bad = {2};
+    int r = 0;
+    if (yes) r += 1;
+    if (no) r += 2;
+    if (!no) r += 4;
+    if (fine) r += 8;
+    if (bad) r += 16;
+    return r + pick(yes, true) * 100 + pick(no, false) * 1000;
+}

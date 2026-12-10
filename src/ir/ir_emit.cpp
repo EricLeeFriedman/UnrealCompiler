@@ -4699,6 +4699,21 @@ Val assign_expr(Emit* e, u32 node) {
                     return left;
                 }
             }
+            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && s->p->nodes.data[n.last].kind == NodeKind::InitList) {
+                // ("x = {a, b}": a temporary of the class made from the list, moved from.)
+                Str made = temp_slot(e, layout->size, layout->align);
+                if (e->why != nullptr) return Val{};
+                construct_into(e, to.type & ~kQualMask, n.last, true, made);
+                if (e->why != nullptr) return Val{};
+                push_temp(e, made, to.type & ~kQualMask);
+                Val left = expr(e, n.first);
+                if (e->why != nullptr) return Val{};
+                if (!left.is_lvalue) return fail(e, "an assignment to this");
+                e->moving = true;
+                copy_bytes(e, left.text, made, layout, true);
+                e->moving = false;
+                return left;
+            }
             if (moves && (layout == nullptr || !bytes_class(s, layout, 0))) return fail(e, "a move assignment that is defaulted, of a class that is not plain bytes");
         }
     }

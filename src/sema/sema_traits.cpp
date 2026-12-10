@@ -1094,9 +1094,8 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     // (None where every constructor was seen and none takes it, or the one chosen
                     // is deleted or not public: no.)
                     Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, true);
-                    // (A copy or a move the class does not declare: not told where one may be
-                    // deleted.)
-                    u32 in_way = kClassUnknown | kClassDeletedDtor | (chosen.implicit != kImplicitNone ? kClassDeletedCopy : 0u);
+                    // (A copy the class does not declare: not told where a member's is deleted.)
+                    u32 in_way = kClassUnknown | kClassDeletedDtor | (chosen.implicit == kImplicitCopy ? kClassDeletedCopy : 0u);
                     if (usable == Answer::Yes && class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & in_way)) {
                         result = Answer::Yes;
                     }

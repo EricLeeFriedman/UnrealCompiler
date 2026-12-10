@@ -2113,6 +2113,17 @@ OverloadResult choose(Set* set) {
             return out;
         }
     }
+    if (maybe == 0 && viable > 1) {
+        out.surely_ambiguous = true;
+        for (const Candidate& c : set->list) {
+            if (c.state != kViable) continue;
+            if (c.is_template || c.tmpl != 0 || c.reversed || c.implicit != kImplicitNone || c.inherited || c.decl == 0) out.surely_ambiguous = false;
+            for (u32 i = 0; i < c.conv_count; ++i) {
+                Rank rank = c.conv[i].rank;
+                if (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion) out.surely_ambiguous = false;
+            }
+        }
+    }
     // Whichever is chosen: do they all return the same type?
     QualType result = 0;
     for (const Candidate& c : set->list) {

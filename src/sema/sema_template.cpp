@@ -1797,8 +1797,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // they are what is written, and each argument is converted to its parameter.)
         const Type named = type_of(s, pattern);
         int pack_slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
-        bool as_written = written_count != 0 && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack &&
-                          pack_count(d.slots[pack_slot]) == rest;
+        bool pack_written = written_count != 0 && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack;
+        bool as_written = pack_written && pack_count(d.slots[pack_slot]) == rest;
+        // (More elements written than arguments are left for them, "f<A>(row)" of "template <class...
+        // Cs> f(int, const Cs&... cs)": each one written is a parameter with no argument. Not this
+        // template.)
+        if (pack_written && pack_count(d.slots[pack_slot]) > rest) return 0;
         Temp temp = temp_begin(&s->scratch);
         TArg* list = push_array_zero<TArg>(&s->scratch, rest + 1);
         bool typed = true;
@@ -2932,6 +2936,10 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
                     continue;
                 }
                 if (pa.kind != ArgKind::Type || ga.kind != ArgKind::Type) continue;
+                // (A class template's argument is the type itself: "TObjectPtr<const U>" is no
+                // TObjectPtr<UClass>, whose argument is not const.)
+                QualType pa_type = canonical(s, pa.type);
+                if (type_of(s, pa_type).kind == TypeKind::Param && !is_unresolved(s, ga.type) && (qt_quals(pa_type) & ~qt_quals(canonical(s, ga.type))) != 0) return true;
                 // (Qualifiers apart: "const T" is deduced from a const type.)
                 if (certainly_differs(s, pa.type, ga.type, depth + 1)) return true;
             }

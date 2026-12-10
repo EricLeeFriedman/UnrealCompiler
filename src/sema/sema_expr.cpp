@@ -4336,7 +4336,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // (The function it is written in: a variable's initializer is typed as the
                 // variable's, a nested lambda's body as the function's.)
                 u32 function = t->function;
-                if (p->decls.data[function].kind != DeclKind::Function) {
+                if (p->decls.data[function].kind == DeclKind::Field) {
+                    // (A member's default initializer typed for a constructor the class does not
+                    // declare: the member, which its lambda's name is in.)
+                } else if (p->decls.data[function].kind != DeclKind::Function) {
                     u32 sc = p->decls.data[function].scope;
                     function = 0;
                     for (u32 steps = 0; sc != 0 && function == 0 && steps < 256; ++steps, sc = p->scopes.data[sc].parent) {

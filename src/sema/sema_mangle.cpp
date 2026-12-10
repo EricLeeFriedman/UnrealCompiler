@@ -797,13 +797,14 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put_name(m, ident_text(s, fd.name));
                 return put_scope(m, function, 0);
             }
-            if (fd.kind != DeclKind::Function) return false;
+            if (fd.kind != DeclKind::Function && fd.kind != DeclKind::Field) return false;
             u32 number = 0;
-            if (fd.init == 0 || !lambda_ordinal(p, fd.init, c.a, &number, 0)) {
+            if (fd.kind == DeclKind::Field || fd.init == 0 || !lambda_ordinal(p, fd.init, c.a, &number, 0)) {
                 // In a member's default initializer, "TFunction<void()> F = [] {};", typed for a
                 // constructor that uses it: "<lambda_N>" counted in that initializer, then the
                 // member's name and its class. (Of a class that is not a template's.)
                 u32 owner = p->scopes.data[fd.scope].owner;
+                if (fd.kind == DeclKind::Field) owner = p->scopes.data[fd.scope].kind == ScopeKind::Class ? owner : 0;
                 if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) || c.d != 0) return false;
                 u32 field = 0;
                 for (u32 child = p->decls.data[owner].first_child; child != 0 && field == 0; child = p->decls.data[child].next) {

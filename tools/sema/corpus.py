@@ -136,6 +136,9 @@ def cmd_jobs(args) -> int:
 
 NOT_GENERATED = re.compile(r"^; not generated: (\S+): (.*)$", re.M)
 WHERE = re.compile(r"^; not generated: \S+: (.*)\n;   at (.*)$", re.M)
+# A variable whose initializer was not generated: it is left undefined, so the object file
+# would not link. ("; not generated: the initializer of <name>", with ": <reason>" if known.)
+NOT_INITIALIZED = re.compile(r"^; not generated: the initializer of (\S+?)(?:: (.*))?$", re.M)
 
 
 def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=()):
@@ -162,6 +165,9 @@ def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=()):
         reasons = [why for _name, why in NOT_GENERATED.findall(text)]
         result["not_generated_names"] = [name for name, _why in NOT_GENERATED.findall(text)]
         result["not_generated_at"] = [f"{where} {why}" for why, where in WHERE.findall(text)]
+        for var, why in NOT_INITIALIZED.findall(text):
+            reasons.append("the initializer of a variable: " + (why or "not a constant"))
+            result["not_generated_names"].append(var)
         os.remove(ll)  # (hundreds of them: only what is said of them is kept)
     result["not_generated"] = reasons
     if r.returncode not in (0, 1) or not m:

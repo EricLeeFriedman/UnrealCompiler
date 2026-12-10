@@ -5705,6 +5705,37 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             // Past the parameters of a function that takes any number: the default promotions.
             if (!(ft.flags & kTypeVariadic)) return fail(e, "a call with more arguments than parameters");
             if (given != nullptr) return fail(e, "a call with more arguments than parameters");
+            Expr typed = body_expr(&e->typer, arg);
+            if (typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Record) {
+                // An object: a copy of its bytes (MSVC copies it bit for bit, whatever its copy
+                // constructor), in a register if it is of 1, 2, 4 or 8 bytes, else the copy's
+                // address.
+                QualType held = canonical(s, typed.type) & ~kQualMask;
+                const RecordLayout* layout = plain_layout(s, held);
+                if (layout == nullptr || layout->size == 0) return fail(e, "an object of this class given to \"...\"");
+                Val from = with_address(e, expr(e, arg));
+                if (e->why != nullptr) return Val{};
+                if (!from.is_lvalue) return fail(e, "an object given to \"...\" that is not in memory");
+                Str copy = temp_slot(e, layout->size, layout->align);
+                if (e->why != nullptr) return Val{};
+                ensure_block(e);
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout->align, S(copy), layout->align,
+                     S(from.text), layout->size);
+                Val v = {};
+                if (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) {
+                    v.scalar = Scalar{kInt, static_cast<u8>(layout->size * 8), false};
+                    v.text = temp_name(e);
+                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(v.text), reg_type(v.scalar), S(copy), layout->align);
+                } else {
+                    v.scalar = Scalar{kPointer, 64, false};
+                    v.text = copy;
+                }
+                args[argc] = v;
+                if (is_element) body_pack_end(&e->typer, uses[all_use[at] - 1], pack_before);
+                ++argc;
+                continue;
+            }
             Val v = rvalue(e, arg);
             Scalar sc = v.scalar.kind == kFloat ? Scalar{kFloat, 64, false} : promoted(v.scalar);
             v.text = to_scalar(e, v, sc, false);
@@ -15008,8 +15039,10 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
 void declare_function(Module* m, const Used& used) {
     Sema* s = m->s;
     QualType type = decl_type(s, used.decl, used.inst);
-    const Type ft = canonical_type(s, type);
+    Type ft = canonical_type(s, type);
     const Decl& d = s->p->decls.data[used.decl];
+    // A conversion function's type has no result: it returns what it converts to.
+    if (ft.kind == TypeKind::Function && d.name == kNameConversion) ft.a = conversion_target(s, used.decl, used.inst);
     bool has_object = false;
     if (home_scope(s->p, used.decl).kind == ScopeKind::Class) {
         has_object = !(has_specifier(s, member_declaration(s, used.decl, used.inst), Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||

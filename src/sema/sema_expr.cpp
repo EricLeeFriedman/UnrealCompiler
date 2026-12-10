@@ -2703,7 +2703,23 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // "this->_Base::fetch_add(x)": the member as the class the qualifier names has it (a
         // base of the object's class). Only a qualifier of names, "A::B::".
         u32 start = n.tok - 1;
-        while (start >= 2 && tok_is(s, start, Tok::ColonColon) && tok_at(s, start - 1).kind == Tok::Identifier) start -= 2;
+        for (u32 steps = 0; steps < 16 && start >= 2 && tok_is(s, start, Tok::ColonColon); ++steps) {
+            if (tok_at(s, start - 1).kind == Tok::Identifier) {
+                start -= 2;
+                continue;
+            }
+            // ("this->SListView<ItemType>::GetItems()": a template's name and its arguments.)
+            if (!tok_is(s, start - 1, Tok::Greater)) break;
+            u32 at = start - 1;
+            int depth_angle = 0;
+            for (u32 limit = 0; at > 0 && limit < 256; --at, ++limit) {
+                if (tok_is(s, at, Tok::Greater)) ++depth_angle;
+                if (tok_is(s, at, Tok::GreaterGreater)) depth_angle += 2;
+                if (tok_is(s, at, Tok::Less) && --depth_angle == 0) break;
+            }
+            if (depth_angle != 0 || at < 2 || tok_at(s, at - 1).kind != Tok::Identifier || skip_template_args(s, at) != start) break;
+            start = at - 2;
+        }
         ++start;
         if (start >= n.tok - 1 || !(tok_is(s, start - 1, Tok::Arrow) || tok_is(s, start - 1, Tok::Period))) return false;
         if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;

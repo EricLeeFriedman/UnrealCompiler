@@ -1196,6 +1196,22 @@ QualType auto_list_variable(Typer* t, u32 decl) {
     return 0;
 }
 
+namespace {
+static Expr list_argument(Typer* t, u32 node, u32 depth);
+}  // namespace
+
+// "T{a, b}" with a class template T: the arguments a constructor that takes a
+// std::initializer_list deduces from the list, its elements all of one type. 0 if none does.
+static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, u32 tok, u32 depth) {
+    Expr list = list_argument(t, list_node, depth);
+    if (!list.list_uniform || list.type == 0) return 0;
+    // (One element of the class's own specialization is a copy of it, which the elements
+    // as arguments say.)
+    const Type element = canonical_type(t->s, list.type);
+    if (list.list_count == 1 && element.kind == TypeKind::Record) return 0;
+    return deduce_class_arguments(t->s, key, owner, &list, 1, tok);
+}
+
 QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -1212,6 +1228,14 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
     const Node in = p->nodes.data[d.init];
+    bool outside = false;
+    u32 owner = owner_inst(s, named, t->env.inst, &outside);
+    if (outside) return 0;
+    if (d.init != 0 && in.kind == NodeKind::InitList && in.first != 0) {
+        // "TArray A{X::StaticStruct()}": first as the list, which a constructor that takes a
+        // std::initializer_list deduces from, [over.match.class.deduct].
+        if (QualType listed = list_deduced_class(t, template_key(s, named), owner, d.init, name_tok, depth); listed != 0) return listed;
+    }
     if (d.init != 0 && (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList)) {
         for (u32 arg = in.first; arg != 0; arg = p->nodes.data[arg].next) {
             if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, depth)) return 0;
@@ -1220,9 +1244,6 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
         args[0] = type_expr(t, d.init, depth + 1);
         if (args[argc++].type == 0) return 0;
     }
-    bool outside = false;
-    u32 owner = owner_inst(s, named, t->env.inst, &outside);
-    if (outside) return 0;
     return deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok);
 }
 
@@ -4782,8 +4803,14 @@ QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
     if (tn.kind != NodeKind::Type || !read_class_template_name(s, tn.tok, tn.extra, t->env, &key, &owner)) return 0;
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
-    // ("T{a, b}": the list's elements, as the arguments of "T(a, b)" are.)
-    if (first_arg != 0 && p->nodes.data[first_arg].kind == NodeKind::InitList && p->nodes.data[first_arg].next == 0) first_arg = p->nodes.data[first_arg].first;
+    // ("T{a, b}": first as the list, for a constructor that takes a std::initializer_list; then
+    // the list's elements, as the arguments of "T(a, b)" are.)
+    if (first_arg != 0 && p->nodes.data[first_arg].kind == NodeKind::InitList && p->nodes.data[first_arg].next == 0) {
+        if (p->nodes.data[first_arg].first != 0) {
+            if (QualType listed = list_deduced_class(t, key, owner, first_arg, tn.tok, depth); listed != 0) return listed;
+        }
+        first_arg = p->nodes.data[first_arg].first;
+    }
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) return 0;
         args[argc] = type_expr(t, arg, depth + 1);

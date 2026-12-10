@@ -1446,6 +1446,27 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         for (u32 i = 0; i < argc && i < fixed && fits; ++i) {
             QualType param = s->type_lists.data[ft.b + i];
             if (args[i].type == 0) return 0;
+            if (args[i].is_list) {
+                // A list in braces, its elements all of one type: deduces only through a
+                // "std::initializer_list<E>" (by value or by const reference), E from each
+                // element, [temp.deduct.call]/1.
+                QualType held = canonical(s, param);
+                const Type ht = type_of(s, held);
+                if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
+                const Type lt = type_of(s, held);
+                fits = false;
+                if (args[i].list_uniform && lt.kind == TypeKind::Record && lt.d != 0) {
+                    const Inst& li = s->insts.data[lt.d];
+                    const Decl& ld = p->decls.data[li.tmpl];
+                    Str lname = li.tmpl != 0 && ld.name != 0 && ld.name < kNameSpecial ? ident_text(s, ld.name) : Str{};
+                    if (str_eq(lname, str_lit("initializer_list")) && li.arg_count == 1 && s->targs.data[li.first_arg].kind == ArgKind::Type) {
+                        Expr element = expr_of_declared(s, args[i].type, false);
+                        element.category = kLvalue;
+                        fits = deduce_from_argument(&deduction, s->targs.data[li.first_arg].type, element);
+                    }
+                }
+                continue;
+            }
             if (!is_unresolved(s, param)) continue;  // (whether the argument converts is the constructor's to say, once chosen)
             fits = deduce_from_argument(&deduction, param, args[i]);
         }

@@ -11950,13 +11950,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             flush_temps(e);
             return;
         }
-        // (Bound to one temporary, the value of "c ? F(G()) : H()": that one lives as long as the
-        // reference, and the others, made in one branch or the other, end with the expression.)
+        // (Bound to one temporary, the value of "F(G())" or "c ? F(G()) : H()": that one lives as
+        // long as the reference, and the others end with the expression, made or not.)
         for (u32 i = 0; i < e->temp_count; ++i) {
             if (!str_eq(e->temp_at[i], object.text) || e->temp_flag[i].len != 0) continue;
-            bool others_flagged = false;
-            for (u32 k = 0; k < e->temp_count; ++k) others_flagged = others_flagged || (k != i && e->temp_flag[k].len != 0);
-            if (!others_flagged) break;
             Str kept_at = e->temp_at[i];
             QualType kept_type = e->temp_type[i];
             for (u32 k = i + 1; k < e->temp_count; ++k) {

@@ -1,0 +1,19 @@
+template <bool B> concept Holds = B;
+struct Base {}; struct Derived : Base {}; struct Other {};
+template <class T> struct Ptr {
+  T* p;
+  int Same(const Ptr& o) const { return p == o.p ? 1 : 2; }
+  template <typename O> requires (requires { ((T*)nullptr == (O*)nullptr); })
+  int Same(const Ptr<O>& o) const { return p == o.p ? 10 : 20; }
+  template <typename O> requires (!(requires { ((T*)nullptr == (O*)nullptr); })) && Holds<true>
+  int Same(const Ptr<O>&) const { return 30; }
+};
+template <typename O> requires (requires { O(); }) int make(O*) { return 100; }
+int make(void*) { return 200; }
+struct NoDefault { NoDefault(int) {} };
+int run() {
+  Derived d; Base b; Other o;
+  Ptr<Derived> pd = {&d}; Ptr<Base> pb = {&b}; Ptr<Other> po = {&o};
+  NoDefault n(1);
+  return pd.Same(pd) + pb.Same(pd) + pb.Same(po) + make(&d) + make(&n) * 10;
+}

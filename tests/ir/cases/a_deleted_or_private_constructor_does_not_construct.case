@@ -1,0 +1,30 @@
+struct NoDefault { NoDefault(int) {} };
+struct Hidden { private: Hidden(); };
+struct Deleted { Deleted() = delete; };
+struct Fine { int x; };
+struct FromDouble { FromDouble(int) = delete; FromDouble(double) {} };
+struct Pair { private: Pair(int, int); public: Pair(int, double); };
+struct NoPair { NoPair(int, int) = delete; };
+struct Picky { template <class T> Picky(T) = delete; Picky(double) {} };
+template <class T> constexpr bool makes_empty = requires { T(); };
+template <class T> constexpr bool makes_pair = requires { T(1, 2); };
+template <class T> int pick() { if constexpr (requires { T(); }) return 1; else return 2; }
+int run() {
+  int bits = 0;
+  bits |= __is_constructible(NoDefault) << 0;
+  bits |= __is_constructible(Hidden) << 1;
+  bits |= __is_constructible(Deleted) << 2;
+  bits |= __is_constructible(Fine) << 3;
+  bits |= __is_constructible(FromDouble, int) << 4;
+  bits |= __is_constructible(FromDouble, double) << 5;
+  bits |= __is_constructible(Pair, int, int) << 6;
+  bits |= __is_constructible(Pair, int, double) << 7;
+  bits |= __is_constructible(NoPair, int, int) << 8;
+  bits |= __is_constructible(Picky, int) << 9;
+  bits |= __is_constructible(Picky, double) << 10;
+  bits |= makes_empty<NoDefault> << 11;
+  bits |= makes_empty<Deleted> << 12;
+  bits |= makes_empty<Fine> << 13;
+  bits |= makes_pair<NoPair> << 14;
+  return bits + pick<Deleted>() * 100000 + pick<Fine>() * 1000000;
+}

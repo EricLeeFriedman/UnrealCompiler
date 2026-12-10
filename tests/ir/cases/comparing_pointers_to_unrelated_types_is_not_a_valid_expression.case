@@ -1,0 +1,9 @@
+struct Base {}; struct Derived : Base {}; struct Other {};
+template <class T, class O> constexpr bool cmp = requires { ((T*)nullptr == (O*)nullptr); };
+template <class T, class O> constexpr bool less = requires (T* a, O* b) { a < b; };
+template <class T, class O> int same(T* a, O* b) { if constexpr (requires { a == b; }) return a == b ? 1 : 2; else return 3; }
+int run() {
+  Derived d; Other o; int i = 0; float f = 0;
+  int bits = cmp<Base, Other> | cmp<Base, Derived> << 1 | less<Base, Other> << 2 | cmp<int, float> << 3 | cmp<int, const int> << 4 | cmp<int, void> << 5;
+  return bits + same(&d, &o) * 100 + same((Base*)&d, &d) * 1000 + same(&i, &f) * 10000;
+}

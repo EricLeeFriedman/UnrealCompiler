@@ -1813,7 +1813,10 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         if (a.reversed || b.reversed) return 0;
         if (a.has_object != b.has_object) return 0;
         // (Members of a class template's instance: only two templates of the one class.)
-        if ((a.tmpl_of_instance || b.tmpl_of_instance) && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
+        // A friend template defined in a class template, beside a template of a namespace: the
+        // class template's own parameters in the friend's are taken as types of their own.
+        bool friend_beside_free = a.tmpl_of_instance != b.tmpl_of_instance && !a.has_object;
+        if ((a.tmpl_of_instance || b.tmpl_of_instance) && !friend_beside_free && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
         int order = function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
         if (order != 0) return order;
         // (Alike but that one is constrained and the other is not: the constrained one.)

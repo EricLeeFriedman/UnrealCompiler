@@ -1,0 +1,27 @@
+typedef struct _GUID { unsigned long Data1; unsigned short Data2; unsigned short Data3; unsigned char Data4[8]; } GUID;
+typedef GUID IID;
+struct __declspec(uuid("00000000-0000-0000-C000-000000000046")) __declspec(novtable) IUnknown {
+    virtual long __stdcall QueryInterface(const IID& riid, void** ppvObject) = 0;
+    template<class Q> long __stdcall QueryInterface(Q** pp) { return QueryInterface(__uuidof(Q), (void**)pp); }
+};
+struct __declspec(uuid("a5d6c4ab-1234-4bcd-9e0f-0123456789AB")) IThing : IUnknown { virtual int f() = 0; };
+class __declspec(uuid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")) Enumerator;
+template<typename T> void** IID_PPV_ARGS_Helper(T** pp) { return reinterpret_cast<void**>(pp); }
+#define IID_PPV_ARGS(ppType) __uuidof(**(ppType)), IID_PPV_ARGS_Helper(ppType)
+struct Thing : IThing {
+    long __stdcall QueryInterface(const IID& riid, void** out) override {
+        *out = this;
+        return static_cast<long>(riid.Data1 & 0xFF) + riid.Data4[7];
+    }
+    int f() override { return 3; }
+};
+long get(IUnknown* u, IThing** out) { return u->QueryInterface(IID_PPV_ARGS(out)); }
+long get2(IUnknown* u, IThing** out) { return u->QueryInterface(out); }
+const GUID& enumerator() { return __uuidof(Enumerator); }
+int run() {
+    Thing t;
+    IThing* found = nullptr;
+    long a = get(&t, &found);
+    long b = get2(&t, &found);
+    return static_cast<int>(a + b) + found->f() + static_cast<int>(enumerator().Data2 & 0xF) + __uuidof(IUnknown).Data4[0];
+}

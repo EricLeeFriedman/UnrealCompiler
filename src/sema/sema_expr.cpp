@@ -780,9 +780,19 @@ bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* arr
     return true;
 }
 
-static u32 first_token(const Parser* p, u32 node, u32 depth);
 
+static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type);
+
+// (Asked where a pack is expanded, one element at a time: the initializer is not in that
+// expansion, and expands the packs it names itself, "T Sizes[] = { TSize<Vs>... }".)
 QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type) {
+    PacksAside aside = packs_aside_begin(s);
+    QualType result = array_from_initializer_inner(s, decl, inst, type);
+    packs_aside_end(s, aside);
+    return result;
+}
+
+static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type) {
     const Parser* p = s->p;
     u32 init = p->decls.data[decl].init;
     if (init == 0 || type == 0 || is_unresolved(s, type)) return type;
@@ -1600,7 +1610,7 @@ bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32*
 }
 
 // The first token of the expression at `node`: the least of its nodes' tokens.
-static u32 first_token(const Parser* p, u32 node, u32 depth) {
+u32 first_token(const Parser* p, u32 node, u32 depth) {
     if (node == 0 || depth > 64) return ~0u;
     const Node& n = p->nodes.data[node];
     u32 least = n.tok;
@@ -1613,14 +1623,57 @@ static u32 first_token(const Parser* p, u32 node, u32 depth) {
     return least;
 }
 
-bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out);
+// Token ranges [first, end) that a pack's pattern leaves to expansions of their own: a
+// "pattern..." or a fold inside it, whose packs are not the outer pattern's
+// ("{ (f<Indices>(ts...), 0)... }" expands Indices, and each element expands ts).
+struct InnerExpansions {
+    u32 first[8];
+    u32 end[8];
+    u32 count;
+    bool overflow;
+};
+UC_ASSERT_PLAIN_DATA(InnerExpansions);
+
+static void inner_expansions(Sema* s, u32 node, InnerExpansions* out, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 64) return;
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& c = p->nodes.data[child];
+        u32 end = 0;
+        if (c.kind == NodeKind::Pack && c.first != 0) end = c.tok + 1;
+        if (c.kind == NodeKind::Fold) {
+            u32 close = skip_group(s, c.tok, p->toks.count);
+            if (close == 0) {
+                out->overflow = true;
+                return;
+            }
+            end = close + 1;
+        }
+        if (end == 0) {
+            inner_expansions(s, child, out, depth + 1);
+            continue;
+        }
+        if (out->count == 8) {
+            out->overflow = true;
+            return;
+        }
+        out->first[out->count] = first_token(p, child, 0);
+        out->end[out->count] = end;
+        ++out->count;
+    }
+}
+
+bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner);
 
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
     const Parser* p = t->s->p;
     const Node n = p->nodes.data[pack_node];
     *out = {};
     if (n.kind != NodeKind::Pack || n.first == 0) return false;
-    return pack_use_between(t, first_token(p, n.first, 0), n.tok, out);
+    InnerExpansions inner = {};
+    inner_expansions(t->s, pack_node, &inner, 0);
+    if (inner.overflow) return false;
+    return pack_use_between(t, first_token(p, n.first, 0), n.tok, out, &inner);
 }
 
 bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
@@ -1634,12 +1687,12 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     if (n.first == n.last) {
         out->pattern = n.first;
         out->left = tok_is(s, n.tok + 1, Tok::Ellipsis);
-        return pack_use_between(t, n.tok + 1, close, &out->use);
+        return pack_use_between(t, n.tok + 1, close, &out->use, nullptr);
     }
     // Two operands: the one that names a pack is the pattern.
     u32 second = first_token(p, n.last, 0);
     if (second <= n.tok + 1 || second >= close) return false;
-    if (pack_use_between(t, n.tok + 1, second, &out->use)) {
+    if (pack_use_between(t, n.tok + 1, second, &out->use, nullptr)) {
         out->pattern = n.first;
         out->first = n.last;
         return true;
@@ -1647,24 +1700,56 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     out->pattern = n.last;
     out->first = n.first;
     out->left = true;
-    return pack_use_between(t, second, close, &out->use);
+    return pack_use_between(t, second, close, &out->use, nullptr);
 }
 
-// The packs named by the tokens from `first` up to `end`, as body_pack_use gives them.
-bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out) {
+// The packs named by the tokens from `first` up to `end`, as body_pack_use gives them, but for
+// those in `inner` (if given).
+bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner) {
     Sema* s = t->s;
     const Parser* p = s->p;
     *out = {};
     if (first >= end) return false;
-    for (u32 tok = first; tok < end; ++tok) {
-        const PpToken& word = tok_at(s, tok);
-        if (word.kind != Tok::Identifier || word.reserved != 0) continue;
-        u32 decl = p->tok_ref.data[tok];
-        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
-        if (out->param != 0 && out->param != decl) return false;
-        out->param = decl;
+    // The ranges of tokens read: [first, end) without the inner expansions, in order.
+    u32 from[9];  // plain-data-ok: `ranges` fills them
+    u32 to[9];    // plain-data-ok: `ranges` fills them
+    u32 ranges = 0;
+    u32 next = first;
+    for (u32 i = 0; inner != nullptr && i < inner->count; ++i) {
+        if (inner->first[i] < next || inner->end[i] > end) return false;
+        from[ranges] = next;
+        to[ranges++] = inner->first[i];
+        next = inner->end[i];
     }
-    bool named = find_packs(s, first, end, t->env, out->packs, 8, &out->found, &out->count);
+    from[ranges] = next;
+    to[ranges++] = end;
+    for (u32 r = 0; r < ranges; ++r) {
+        for (u32 tok = from[r]; tok < to[r]; ++tok) {
+            const PpToken& word = tok_at(s, tok);
+            if (word.kind != Tok::Identifier || word.reserved != 0) continue;
+            u32 decl = p->tok_ref.data[tok];
+            if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
+            if (out->param != 0 && out->param != decl) return false;
+            out->param = decl;
+        }
+    }
+    bool named = true;
+    for (u32 r = 0; r < ranges; ++r) {
+        u32 packs[8];  // plain-data-ok: find_packs fills `found` of them
+        u32 found = 0;
+        u32 count = 0;
+        if (find_packs(s, from[r], to[r], t->env, packs, 8, &found, &count)) {
+            if (out->found != 0 && count != out->count) named = false;
+            out->count = count;
+        } else if (found != 0) {
+            named = false;
+        }
+        for (u32 i = 0; i < found; ++i) {
+            bool seen = false;
+            for (u32 k = 0; k < out->found; ++k) seen = seen || out->packs[k] == packs[i];
+            if (!seen && out->found < 8) out->packs[out->found++] = packs[i];
+        }
+    }
     if (!named && out->found != 0) return false;  // a pack with no argument here
     if (out->param != 0 && out->param == t->auto_pack) {
         // (A lambda's "auto&&... Values", bound for this call.)
@@ -2629,6 +2714,10 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_va_end", Builtin::Void},
         {"__builtin_unreachable", Builtin::Void}, {"__builtin_expect", Builtin::Long},
         {"__builtin_assume", Builtin::Void},      {"_mm_prefetch", Builtin::Void},
+        {"__assume", Builtin::Void},
+        {"__builtin_nans", Builtin::Double},      {"__builtin_nansf", Builtin::Float},
+        {"__builtin_add_overflow", Builtin::Bool}, {"__builtin_sub_overflow", Builtin::Bool},
+        {"__builtin_mul_overflow", Builtin::Bool},
         {"__builtin_rotateleft32", Builtin::UInt}, {"__builtin_rotateright32", Builtin::UInt},
         {"__builtin_rotateleft64", Builtin::ULongLong}, {"__builtin_rotateright64", Builtin::ULongLong},
         {"__builtin_popcount", Builtin::Int},     {"__builtin_popcountll", Builtin::Int},
@@ -2665,6 +2754,8 @@ Expr builtin_call(Sema* s, u32 tok) {
     }
     // (They return the destination.)
     if (str_eq(text, str_lit("__builtin_memcpy")) || str_eq(text, str_lit("__builtin_memmove"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    // (It returns where the character is, in the string it is given.)
+    if (str_eq(text, str_lit("__builtin_char_memchr"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst));
     // Where the call is written: the file's name, and the line.
     if (str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FUNCTION")) || str_eq(text, str_lit("__builtin_FUNCSIG"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst));
@@ -2960,6 +3051,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
         if (items++ == 0) {
             if (type != 0) list.type = type;
+            list.list_category = one.category;
         } else if (type == 0 || type != list.type) {
             uniform = false;
         }
@@ -4612,6 +4704,20 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Sizeof:
         case NodeKind::Alignof:
         case NodeKind::SizeofPack: return prvalue(type_builtin(s, Builtin::ULongLong));
+        case NodeKind::Typeid: {
+            // "__uuidof(T)": the GUID T is declared with, an object of type "const _GUID" (the
+            // global struct guiddef.h declares). typeid is not typed: Unreal builds without RTTI.
+            if (kw_at(s, n.tok) != Kw::uuidof) return unknown();
+            StrId guid_name = {};
+            if (!strtab_find(&p->pp->session->idents, str_lit("_GUID"), &guid_name)) return unknown();
+            const u32* found = p->names.find((u64{1} << 32) | guid_name.value);
+            u32 guid = found != nullptr ? *found : 0;
+            while (guid != 0 && p->decls.data[guid].kind != DeclKind::Class) guid = p->decls.data[guid].prev_named;
+            if (guid == 0) return unknown();
+            QualType type = type_record(s, guid, 0);
+            if (type == 0) return unknown();
+            return lvalue(type | kQualConst);
+        }
         case NodeKind::Builtin: {
             Kw k = kw_at(s, n.tok);
             if (k == Kw::builtin_offsetof) return prvalue(type_builtin(s, Builtin::ULongLong));
@@ -5614,6 +5720,17 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     // The function it is written in: its parameters and locals are what the operand names.
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
+    if (fn == 0 && env.of != 0 && (p->decls.data[env.of].flags & kDeclLocal)) {
+        // A local of a lambda in a variable's initializer ("static FAutoConsoleCommand Cmd(...,
+        // [](...) { UE_LOGF(...); })", whose static record's type is decltype(Format)): read
+        // where that initializer is, as the lambda's body is.
+        for (u32 x = p->decls.data[env.of].parent, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].parent, ++steps) {
+            if (p->decls.data[x].kind == DeclKind::Var && !(p->decls.data[x].flags & kDeclLocal)) {
+                fn = x;
+                break;
+            }
+        }
+    }
     // (Before a function template's declaration, in its parameters or the requires-clause
     // after them: the function's own parameters are not named there, and its type is not made yet.)
     const DeclSyntax* head = fn != 0 ? syntax_or_null(s, fn) : nullptr;
@@ -6031,7 +6148,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             }
             args[argc++] = value;
             copy_init = !direct;
-            if (copy_init) return through_conversion(s, type, resolve_constructor(s, type, args, argc, true, false));
+            if (copy_init) {
+                OverloadResult r = resolve_constructor(s, type, args, argc, true, false);
+                if (r.kind == Overload::Unknown && converts_itself(s, type, args[0])) return none;
+                return through_conversion(s, type, r);
+            }
         }
         u32 list_nodes[kMaxCallArgs] = {};  // for each argument that is a list in braces, its node
         bool any_list = false;
@@ -6072,6 +6193,12 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 }
                 return r;
             }
+            if (argc == 1 && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove)) {
+                // "T({x})" by the copy or the move the class is given without declaring it: the
+                // list must make a T ("FAssetCategoryPath({EAssetCategoryPaths::Basic})").
+                OverloadResult how = constructor_for(t, self, list_nodes[0], false, depth + 1);
+                return how.kind == Overload::Chosen || how.kind == Overload::None ? r : unknown_result;
+            }
             if (ft.kind != TypeKind::Function || r.list_element != 0) return unknown_result;
             for (u32 i = 0; i < argc; ++i) {
                 if (!args[i].is_list) continue;
@@ -6091,6 +6218,18 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                         const TArg element = in.arg_count == 1 ? s->targs.data[in.first_arg] : TArg{};
                         if (element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return unknown_result;
                         for (u32 item = p->nodes.data[list_nodes[0]].first; item != 0; item = p->nodes.data[item].next) {
+                            if (p->nodes.data[item].kind == NodeKind::Pack) {
+                                // ("{ C::StaticStruct()... }": each element of the pack.)
+                                PackUse use = {};
+                                if (!body_pack_use(t, item, &use)) return unknown_result;
+                                for (u32 k = 0; k < use.count; ++k) {
+                                    u32 before = body_pack_begin(t, use, k);
+                                    Expr one = type_expr(t, p->nodes.data[item].first, depth + 1);
+                                    body_pack_end(t, use, before);
+                                    if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
+                                }
+                                continue;
+                            }
                             Expr one = p->nodes.data[item].kind == NodeKind::InitList ? Expr{} : type_expr(t, item, depth + 1);
                             if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
                         }
@@ -6731,6 +6870,73 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
 
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
 
+// "__uuidof(x)": the 16 bytes of the GUID x's class is declared with ("__declspec(uuid("..."))"
+// on any declaration of it), x a type or an expression, through pointers, references and
+// arrays. False if it has none or the operand has no type here.
+bool body_uuidof(Typer* t, u32 node, u8* guid) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[node];
+    if (n.kind != NodeKind::Typeid || kw_at(s, n.tok) != Kw::uuidof || n.first == 0) return false;
+    QualType type = p->nodes.data[n.first].kind == NodeKind::Type ? node_type(t, n.first) : type_expr(t, n.first, 0).type;
+    for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && steps < 8; ++steps) {
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Pointer && c.kind != TypeKind::LValueRef && c.kind != TypeKind::RValueRef && c.kind != TypeKind::Array) break;
+        type = c.a;
+    }
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
+    u32 cls = canonical_type(s, type).a;
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, cls, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        // The tokens between "struct" (or class, union) and the name.
+        u32 name = p->decls.data[all[i]].tok;
+        u32 head = name;
+        for (u32 back = 0; head > 0 && back < 64; ++back) {
+            Kw k = kw_at(s, head - 1);
+            if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) break;
+            --head;
+        }
+        for (u32 tok = head; tok + 4 < name; ++tok) {
+            const PpToken& word = tok_at(s, tok);
+            if (word.kind != Tok::Identifier || !str_eq(ident_text(s, word.ident), str_lit("uuid")) || !tok_is(s, tok + 1, Tok::LParen) ||
+                tok_at(s, tok + 2).kind != Tok::StringLiteral) {
+                continue;
+            }
+            Temp temp = temp_begin(&s->scratch);
+            Str text = pp_spelling(p->pp, &s->scratch, tok_at(s, tok + 2));
+            // "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", maybe in braces.
+            u64 at = 1;
+            u64 end = text.len - 1;
+            if (end > at && text.data[at] == '{' && text.data[end - 1] == '}') {
+                ++at;
+                --end;
+            }
+            u32 digits = 0;
+            bool ok = end - at == 36;
+            u8 bytes[16] = {};
+            for (u64 k = at; k < end && ok; ++k) {
+                char c = text.data[k];
+                u64 place = k - at;
+                if (place == 8 || place == 13 || place == 18 || place == 23) {
+                    ok = c == '-';
+                    continue;
+                }
+                u32 v = c >= '0' && c <= '9' ? static_cast<u32>(c - '0') : c >= 'a' && c <= 'f' ? static_cast<u32>(c - 'a' + 10) : c >= 'A' && c <= 'F' ? static_cast<u32>(c - 'A' + 10) : 16u;
+                if (v == 16) ok = false;
+                bytes[digits / 2] = static_cast<u8>(bytes[digits / 2] | (digits % 2 == 0 ? v << 4 : v));
+                ++digits;
+            }
+            temp_end(temp);
+            if (!ok || digits != 32) return false;
+            std::memcpy(guid, bytes, 16);
+            return true;
+        }
+    }
+    return false;
+}
+
+
 // The member function `word` ("begin", "end") of the class the range `over` is, called with no
 // arguments: what it gives.
 static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
@@ -7036,8 +7242,26 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     // (a function that calls itself before its first return).
     u64 key = hash_u64((u64{inst} << 32) | fn) ^ 0xD1B54A32D192ED03ull;
     if (const QualType* known = s->closure_results.find(key)) return *known;
+    // (The same function in an instance with the same arguments, being worked out further out:
+    // "const auto& Get() const& { return const_cast<T&>(*this).Get<N>(); }", whose call
+    // deduction looks at again. Not known here, and not kept.)
+    for (u32 i = 0; i < s->returns_deducing_count; ++i) {
+        const Entity& outer = s->returns_deducing[i];
+        if (outer.decl != fn || inst == 0 || outer.inst == 0) continue;
+        const Inst& a = s->insts.data[outer.inst];
+        const Inst& b = s->insts.data[inst];
+        if (a.tmpl == b.tmpl && a.parent == b.parent && a.bind_count == b.bind_count && a.arg_count == b.arg_count &&
+            same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count) &&
+            same_args(s, s->targs.data + a.first_arg, a.arg_count, s->targs.data + b.first_arg, b.arg_count)) {
+            return 0;
+        }
+    }
+    // (Deeper than is kept: worked out as before, unwatched.)
+    bool kept = s->returns_deducing_count < kMaxReturnsDeducing;
+    if (kept) s->returns_deducing[s->returns_deducing_count++] = Entity{fn, inst};
     s->closure_results.put(key, 0);
     QualType result = deduce_return(s, fn, inst, as_decltype, written);
+    if (kept) --s->returns_deducing_count;
     s->closure_results.put(key, result);
     return result;
 }

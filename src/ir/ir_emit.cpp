@@ -2754,6 +2754,40 @@ Val string_literal(Emit* e, u32 node) {
     return call_given(e, node, fn, inst, typed.type, operands, 2, into);
 }
 
+// "__uuidof(T)": the GUID T's class is declared with, as clang-cl has it: a constant of the
+// module's own, one for the program, "_GUID_" and its digits in lower case.
+Val uuid_expr(Emit* e, u32 node) {
+    Module* m = e->m;
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0) return fail(e, "a __uuidof or typeid with no type");
+    u8 g[16] = {};
+    if (!body_uuidof(&e->typer, node, g)) return fail(e, "a __uuidof of a class with no uuid declared");
+    char* name = static_cast<char*>(arena_push(e->scratch, 48, 1));
+    int len = std::snprintf(name, 48, "_GUID_%02x%02x%02x%02x_%02x%02x_%02x%02x_%02x%02x_%02x%02x%02x%02x%02x%02x", g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8],
+                            g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+    Str guid = Str{name, static_cast<u64>(len)};
+    u32 index = note_used(m, guid, 0, 0, false);
+    if (!m->used.data[index].defined) {
+        m->used.data[index].defined = true;
+        u32 data1 = (u32{g[0]} << 24) | (u32{g[1]} << 16) | (u32{g[2]} << 8) | g[3];
+        u32 data2 = (u32{g[4]} << 8) | g[5];
+        u32 data3 = (u32{g[6]} << 8) | g[7];
+        u64 at = arena_pos(m->scratch);
+        putf(m->scratch, "$%.*s = comdat any\n\n@%.*s = linkonce_odr dso_local constant { i32, i16, i16, [8 x i8] } { i32 %d, i16 %d, i16 %d, [8 x i8] c\"", S(guid), S(guid),
+             static_cast<int>(data1), static_cast<int>(static_cast<i16>(data2)), static_cast<int>(static_cast<i16>(data3)));
+        for (u32 i = 8; i < 16; ++i) putf(m->scratch, "\\%02X", g[i]);
+        put(m->scratch, str_lit("\" }, comdat\n\n"));
+        m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+    }
+    char* text = static_cast<char*>(arena_push(e->scratch, 48, 1));
+    int text_len = std::snprintf(text, 48, "@%.*s", S(guid));
+    Val v = {};
+    v.text = Str{text, static_cast<u64>(text_len)};
+    v.type = typed.type;
+    v.is_lvalue = true;
+    return v;
+}
+
 // Notes that the module uses `name`, and returns its place in Module::used.
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
     u32* at = m->used_index.find_or_add(hash_str(name), 0);
@@ -3301,6 +3335,7 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
 }
 
 void emit_global_made(Module* m, u32 var, QualType type, u32 inst);
+Str address_constant(Module* m, u32 node, QualType pointer);
 
 // A variable template's specialization that is an object made when the program starts, by a
 // function its comdat keeps ("??__E" and its name): defined now, its text kept with the static
@@ -3674,6 +3709,19 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         }
         if (var_type == 0 || is_unresolved(s, var_type) || is_reference(s, var_type)) return fail(e, "a variable template's specialization of this type");
         Scalar var_scalar = scalar_of(s, var_type);
+        const Type var_c = canonical_type(s, var_type);
+        if (var_c.kind == TypeKind::Pointer && canonical_type(s, var_c.a).kind == TypeKind::Function && (qt_quals(canonical(s, var_type)) & kQualConst) &&
+            p->decls.data[pattern].init != 0 && p->nodes.data[p->decls.data[pattern].init].kind != NodeKind::InitList) {
+            // A constant that is a function's address, "template <int N> static constexpr F*
+            // Ptr = &f<N>;", read: that address.
+            TArg given = {};
+            if (function_address_to(s, p->decls.data[pattern].init, Env{var_inst, pattern}, canonical(s, var_c.a) & ~kQualMask, &given, 0) && given.reserved == kArgFunction &&
+                canonical_type(s, given.type).kind == TypeKind::Pointer) {
+                Val address = function_address(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), canonical(s, canonical_type(s, given.type).a) & ~kQualMask);
+                address.is_lvalue = false;
+                return address;
+            }
+        }
         if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool)) {
             // A constant whose value is known where it is named is that value ("TIsX_V<T>").
             Value known = {};
@@ -3760,13 +3808,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         if (e->pack_captured && is_reference(s, element)) element = canonical_type(s, element).a;
         return local_value(e, e->pack_first_slot + at - 1, element);
     }
-    QualType declared = declared_type(e, decl);
-    if ((declared == 0 || is_unresolved(s, declared)) && d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class) {
-        // A static member of a class template's instance: its type is read in that instance.
+    QualType declared = 0;
+    if (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        // A static member of a class template's instance: its type is read in that instance,
+        // not in the function's ("FVector::OneVector" in a function template whose own
+        // parameter is also named T).
         u32 named = 0;
         u32 member_inst = 0;
         if (static_member_named(e, node, &named, &member_inst) && named == decl && member_inst != 0) declared = decl_type(s, decl, member_inst);
     }
+    if (declared == 0 || is_unresolved(s, declared)) declared = declared_type(e, decl);
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a variable with no type");
     Val v = {};
     v.is_lvalue = true;
@@ -3905,7 +3956,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
         }
         // (An array is const where its elements are.)
         QualType innermost = canonical(s, declared);
@@ -3931,7 +3982,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
             // A value semantic analysis does not work out (a vector or an object, as the
             // constants of Unreal's math are): what a constexpr variable's initializer
             // computes is computed here, typed where the variable is declared. LLVM folds it.
@@ -3963,7 +4014,18 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // "static const float DPI = 96.0f;", which the evaluator does not follow for being
             // a floating number.)
             bool plain_constant = number && sc.kind == kFloat && d.init != 0 && plain_init && literal_arithmetic(p, d.init, 0);
-            if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !(has_specifier(s, decl, Kw::constexpr_) || plain_constant) ||
+            // (A const pointer that is not constexpr, whose initializer is plainly an address: a
+            // string literal, "const TCHAR* const X = TEXT("...")", or "&Y". Such a variable has
+            // no name of its own in the module: its initializer is computed where it is read.)
+            bool plain_address = false;
+            if (number && sc.kind == kPointer && d.init != 0 && plain_init) {
+                u32 inner = d.init;
+                for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+                u64 at = arena_pos(e->scratch);
+                plain_address = (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) || address_constant(e->m, d.init, declared).len != 0;
+                arena_reset_to(e->scratch, at);
+            }
+            if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !(has_specifier(s, decl, Kw::constexpr_) || plain_constant || plain_address) ||
                 decl_is_dependent(s, decl) || e->initializers >= 4) {
                 return fail(e, "an expression that should be a constant and has no value here");
             }
@@ -5404,6 +5466,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             bool to_function = is_reference(s, param) && canonical_type(s, canonical_type(s, param).a).kind == TypeKind::Function;
             Str converted = {};
             if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
+                // "f({x})" with x of the referred class itself: the reference is bound to x, as
+                // "f(x)" binds it, with no temporary between ([dcl.init.list]/3.9).
+                u32 only = p->nodes.data[arg].first;
+                if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList && p->nodes.data[only].kind != NodeKind::Designator) {
+                    Expr element = body_expr(&e->typer, only);
+                    QualType referred = canonical_type(s, param).a & ~kQualMask;
+                    if (element.type != 0 && !is_unresolved(s, element.type) && canonical_type(s, element.type).kind == TypeKind::Record && (canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) arg = only;
+                }
+            }
+            if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
                 // "f({a, b})" for a reference to a class: a temporary of the class made from the list.
                 QualType made_type = canonical_type(s, param).a & ~kQualMask;
                 Scalar made_scalar = scalar_of(s, made_type);
@@ -6140,6 +6212,26 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         bool is_inf = str_eq(name, str_lit("__builtin_huge_val")) || str_eq(name, str_lit("__builtin_huge_valf")) || str_eq(name, str_lit("__builtin_inf")) ||
                       str_eq(name, str_lit("__builtin_inff"));
         bool is_nan = str_eq(name, str_lit("__builtin_nan")) || str_eq(name, str_lit("__builtin_nanf"));
+        bool signaling = str_eq(name, str_lit("__builtin_nans")) || str_eq(name, str_lit("__builtin_nansf"));
+        if (signaling && argc == 1) {
+            // The signaling NaN with the payload written in decimal ("1", as <limits> has it),
+            // which LLVM writes as a double: a float's payload is 29 bits up.
+            const Node& text = p->nodes.data[args[0]];
+            Str spelled = text.kind == NodeKind::String ? pp_spelling(p->pp, e->scratch, p->toks.data[text.tok]) : Str{};
+            u64 payload = 0;
+            bool ok = spelled.len > 2 && spelled.len < 12;
+            for (u64 i = 1; ok && i + 1 < spelled.len; ++i) {
+                ok = spelled.data[i] >= '0' && spelled.data[i] <= '9';
+                payload = payload * 10 + static_cast<u64>(spelled.data[i] - '0');
+            }
+            bool f32 = v.scalar.kind == kFloat && v.scalar.bits == 32;
+            if (!ok || payload == 0 || payload >= (f32 ? (1ull << 22) : (1ull << 51)) || v.scalar.kind != kFloat) return fail(e, "a NaN with this payload");
+            u64 bits = 0x7FF0000000000000ull | (f32 ? payload << 29 : payload);
+            char* hex = static_cast<char*>(arena_push(e->scratch, 24, 1));
+            int len = std::snprintf(hex, 24, "0x%016llX", static_cast<unsigned long long>(bits));
+            v.text = Str{hex, static_cast<u64>(len)};
+            return v;
+        }
         if ((is_inf && argc == 0) || (is_nan && argc == 1)) {
             if (is_nan) {
                 // (Only an empty string or "0": other payloads are not followed.)
@@ -6495,7 +6587,52 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         v.text = Str{text, static_cast<u64>(len)};
         return v;
     }
-    if (str_eq(name, str_lit("__builtin_assume")) && argc == 1) {
+    if (str_eq(name, str_lit("__builtin_char_memchr")) && argc == 3) {
+        // memchr, the C library's.
+        Val where = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        Str c = to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 32, true}, false);
+        if (e->why != nullptr) return Val{};
+        Str count = to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 64, false}, false);
+        if (e->why != nullptr) return Val{};
+        use_intrinsic(e, "ptr @memchr(ptr, i32, i64)");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @memchr(ptr %.*s, i32 %.*s, i64 %.*s)\n", S(v.text), S(where.text), S(c), S(count));
+        return v;
+    }
+    if ((str_eq(name, str_lit("__builtin_add_overflow")) || str_eq(name, str_lit("__builtin_sub_overflow")) || str_eq(name, str_lit("__builtin_mul_overflow"))) && argc == 3) {
+        // "a op b" stored through the third argument, and whether it did not fit: LLVM's
+        // op.with.overflow, when the operands are of the type the result is stored as.
+        const Type to = canonical_type(s, body_expr(&e->typer, args[2]).type);
+        QualType held = to.kind == TypeKind::Pointer ? canonical(s, to.a) & ~kQualMask : 0;
+        Scalar sc = held != 0 ? scalar_of(s, held) : Scalar{};
+        if (sc.kind != kInt || sc.bits < 8) return fail(e, "an arithmetic with overflow of these types");
+        for (u32 k = 0; k < 2; ++k) {
+            QualType operand = canonical(s, body_expr(&e->typer, args[k]).type) & ~kQualMask;
+            if (operand != held) return fail(e, "an arithmetic with overflow of these types");
+        }
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        Val b = rvalue(e, args[1]);
+        if (e->why != nullptr) return Val{};
+        Val out = rvalue(e, args[2]);
+        if (e->why != nullptr) return Val{};
+        const char* op = name.data[10] == 'a' ? "add" : name.data[10] == 's' ? "sub" : "mul";
+        const char* ty = reg_type(sc);
+        char declaration[96] = {};  // plain-data-ok: snprintf fills it
+        std::snprintf(declaration, sizeof(declaration), "{ %s, i1 } @llvm.%c%s.with.overflow.%s(%s, %s)", ty, sc.is_signed ? 's' : 'u', op, ty, ty, ty);
+        use_intrinsic(e, declaration);
+        ensure_block(e);
+        Str pair = temp_name(e);
+        Str sum = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call { %s, i1 } @llvm.%c%s.with.overflow.%s(%s %.*s, %s %.*s)\n", S(pair), ty, sc.is_signed ? 's' : 'u', op, ty, ty, S(a.text), ty, S(b.text));
+        putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n  store %s %.*s, ptr %.*s, align %u\n", S(sum), ty, S(pair), ty, S(sum), S(out.text), scalar_align(sc));
+        putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 1\n", S(v.text), ty, S(pair));
+        return v;
+    }
+    if ((str_eq(name, str_lit("__builtin_assume")) || str_eq(name, str_lit("__assume"))) && argc == 1) {
         // What the program promises is true: nothing is made of it, and it is not evaluated.
         return v;
     }
@@ -8320,7 +8457,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             Expr made = body_expr(&e->typer, init);
             if (made.type != 0 && (canonical(s, made.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
                 u32 inner = n.first != 0 ? p->nodes.data[n.first].next : 0;
-                if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0) {
+                if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0 && p->toks.data[n.tok].kind != Tok::LParen) {
                     construct_into(e, type, inner, true, to);
                     return;
                 }
@@ -8403,9 +8540,20 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             fail(e, "a copy from something that is not one expression");
             return;
         }
+        // ("T({x})" with x a T: x is what is copied, [dcl.init.list]/3.9.)
+        u32 from = args[0];
+        const Node& braces = p->nodes.data[from];
+        if (braces.kind == NodeKind::InitList && braces.first != 0 && p->nodes.data[braces.first].next == 0 && p->nodes.data[braces.first].kind != NodeKind::InitList &&
+            p->nodes.data[braces.first].kind != NodeKind::Designator) {
+            Expr element = body_expr(&e->typer, braces.first);
+            if (element.type != 0 && !is_unresolved(s, element.type) && canonical_type(s, element.type).kind == TypeKind::Record &&
+                (canonical(s, element.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
+                from = braces.first;
+            }
+        }
         // (A move: each member that is an object by its class's own constructor that moves, if it has one.)
         e->move_value = r.implicit == kImplicitMove;
-        value_into(e, args[0], to, type);
+        value_into(e, from, to, type);
         e->move_value = false;
         return;
     }
@@ -9065,6 +9213,7 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::NamedCast: return cast_expr(e, node);
         case NodeKind::Subscript: return subscript_expr(e, node);
         case NodeKind::String: return string_literal(e, node);
+        case NodeKind::Typeid: return uuid_expr(e, node);
         case NodeKind::Member: return member_expr(e, node);
         case NodeKind::This: {
             Expr typed = body_expr(&e->typer, node);
@@ -9119,7 +9268,8 @@ Val expr(Emit* e, u32 node) {
             {
                 // "T(a, b)" and "T{a, b}": the type, then the arguments or the list.
                 u32 after = n.first != 0 ? p->nodes.data[n.first].next : 0;
-                bool list = after != 0 && p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0;
+                // ("T({a, b})" is not "T{a, b}": the list is the one argument of a constructor.)
+                bool list = after != 0 && p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0 && p->toks.data[n.tok].kind != Tok::LParen;
                 if (list) {
                     construct_into(e, typed.type & ~kQualMask, after, true, v.text);
                 } else {
@@ -10647,9 +10797,41 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             fail(e, "a reference with no initializer");
             return;
         }
+        QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+        {
+            // An object of a class that neither is the one referred to nor derives from it, and
+            // gives none by a conversion function that returns a reference: a temporary of the
+            // class referred to, made from it as "T t = x;" would make it, which lives as long
+            // as the reference ("const TSharedPtr<T>& P = Refs[i];" of a TSharedRef<T>).
+            const Type rt = canonical_type(s, type);
+            u32 referred_quals = qt_quals(canonical(s, rt.a));
+            bool takes_temporary = rt.kind == TypeKind::RValueRef || ((referred_quals & kQualConst) && !(referred_quals & kQualVolatile));
+            Expr given = takes_temporary ? body_expr(&e->typer, init) : Expr{};
+            QualType from = given.type != 0 && !is_unresolved(s, given.type) ? canonical(s, given.type) & ~kQualMask : 0;
+            u64 offset = 0;
+            bool down = false;
+            u32 converter_inst = 0;
+            if (from != 0 && from != referred && canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
+                !(class_offset(s, from, referred, &offset, &down) && !down) && class_conversion_to(s, from, referred, &converter_inst, false) == 0) {
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!sema_size_align(s, referred, &size, &align, &why)) {
+                    fail(e, "a reference bound to a temporary of a class whose size is not known");
+                    return;
+                }
+                Str held_at = temp_slot(e, static_cast<u32>(size), align);
+                construct_into(e, referred, init, false, held_at);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
+                flush_temps(e);  // (the full expression's other temporaries end with it)
+                push_clean(e, held_at, referred);
+                return;
+            }
+        }
         Val object = with_address(e, expr(e, init));
         if (e->why != nullptr) return;
-        QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
             // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
             // type referred to made of it, which lives as long as the function, so as long as
@@ -13657,7 +13839,31 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     const Decl& d = p->decls.data[var];
     const Type c = canonical_type(s, type);
     Scalar sc = scalar_of(s, c.a);
-    if ((sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer) || c.b == 0 || c.b > 4096) return;
+    if (c.b == 0) return;
+    if ((sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer) || c.b > 4096) {
+        // An array of floating numbers, of objects or of arrays ("static const float Mono[] =
+        // {...}", "const FVector Corners[8] = {...}"): its bytes where its initializer is all
+        // constants, else made when the program starts; zero bytes where it has none.
+        if (has_specifier(s, var, Kw::extern_) && d.init == 0) return;
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (d.init == 0 && zero_object(s, type, 0) && sema_size_align(s, type, &size, &align, &why) && size != 0) {
+            u64 at = arena_pos(m->scratch);
+            if (!sema_mangle(s, var, 0, m->scratch)) return;
+            Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+            u32 index = note_used(m, name, var, 0, false);
+            if (m->used.data[index].defined) return;
+            bool comdat = false;
+            const char* linkage = linkage_of(s, var, 0, false, &comdat);
+            if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+            putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "", align);
+            m->used.data[index].defined = true;
+            return;
+        }
+        emit_global_made(m, var, type, 0);
+        return;
+    }
     u64 mark = arena_pos(m->scratch);
     if (!sema_mangle(s, var, 0, m->scratch)) return;
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
@@ -13707,14 +13913,16 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         // (Elements the list leaves out are zero.)
         for (u32 i = listed; ok && i < c.b; ++i) putf(m->out, "%s%s %s", i != 0 ? ", " : "", mem_type(sc), sc.kind == kPointer ? "null" : "0");
         if (!ok) {
+            // (Elements of other kinds, string literals among them: written as the object's
+            // bytes where they are constants, else made when the program starts.)
             arena_reset_to(m->out, start);
-            putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+            emit_global_made(m, var, type, 0);
             return;
         }
         put(m->out, str_lit("]"));
     } else {
         arena_reset_to(m->out, start);
-        putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+        emit_global_made(m, var, type, 0);
         return;
     }
     putf(m->out, ", align %u\n\n", scalar_align(sc));
@@ -13839,9 +14047,11 @@ void emit_variable(Module* m, u32 var) {
             // (A null pointer: nothing to evaluate.)
         } else if (is_literal && float_text(s, m->scratch, p->nodes.data[literal].tok, sc.bits, negative, &floating)) {
             // (Written below.)
-        } else if (sc.kind == kFloat || !eval_node(s, value_node, Env{0, var}, &value, &why)) {
-            // A value that is not a constant: computed when the program starts.
-            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+        } else if (sc.kind == kFloat || !eval_node(s, value_node, Env{0, var}, &value, &why) || value.object != 0) {
+            // A value that is not a constant, or an address the evaluator keeps as one into an
+            // object of its own (a string literal's): computed when the program starts, or
+            // written as a constant there if it is one.
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member) {
                 emit_global_made(m, var, type);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
@@ -13850,7 +14060,13 @@ void emit_variable(Module* m, u32 var) {
         }
         bits = sc.bits == 64 || sc.kind == kPointer ? value.bits : value.bits & ((1ull << sc.bits) - 1);
         if (sc.kind == kPointer && bits != 0) {
-            putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+            // An address ("const TCHAR* const X = TEXT("...")", "&Y"): written as a constant
+            // where it is one, else computed when the program starts.
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member) {
+                emit_global_made(m, var, type);
+            } else {
+                putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+            }
             return;
         }
     }
@@ -14344,6 +14560,17 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         if ((in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last) init = in.first;
         Val value = convert(e, rvalue(e, init), held, false);
         store(e, value, place);
+    } else if (canonical_type(s, held).kind == TypeKind::Array && canonical_type(s, canonical_type(s, held).a).kind == TypeKind::Record &&
+               canonical_type(s, held).b <= 256) {
+        // An array of objects with no initializer ("FString GSplashScreenFileNames[N];"): each
+        // made by its default constructor, in order.
+        const Type hc = canonical_type(s, held);
+        QualType element = hc.a & ~kQualMask;
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why element_why = Why::None;
+        if (!sema_size_align(s, element, &element_size, &element_align, &element_why)) fail(e, "a variable with no initializer");
+        for (u32 i = 0; i < hc.b && e->why == nullptr; ++i) construct_into(e, element, 0, false, offset_address(e, place, i * element_size));
     } else {
         fail(e, "a variable with no initializer");
     }

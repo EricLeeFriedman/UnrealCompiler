@@ -25,7 +25,15 @@ L0:
   ret i32 %t3
 }
 
-; not generated: ?owned@@YAHUOwner@@@Z: a parameter of this type
+define dso_local i32 @"?owned@@YAHUOwner@@@Z"(ptr %a0) {
+L0:
+  %v34 = alloca ptr, align 8
+  store ptr %a0, ptr %v34, align 8
+  %t0 = load ptr, ptr %v34, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  ret i32 %t2
+}
 
 define dso_local ptr @"?text@@YAPEB_WXZ"() {
 L0:

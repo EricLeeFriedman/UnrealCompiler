@@ -1,0 +1,32 @@
+void* operator new(unsigned long long, void* p) noexcept { return p; }
+struct alignas(8) Payload {
+  virtual ~Payload() {}
+  virtual int Kind() const { return 1; }
+};
+template <class T> struct TypedPayload : Payload {
+  unsigned char Ptr[];
+  int Kind() const override { return (int)sizeof(T); }
+};
+struct Header {
+  int count;
+  int values[];
+};
+struct Holder {
+  Header h;
+};
+int sum(const Header* h) {
+  int total = 0;
+  for (int i = 0; i < h->count; ++i) total += h->values[i];
+  return total;
+}
+int run() {
+  alignas(8) unsigned char buf[32] = {};
+  Payload* p = new (buf) TypedPayload<long long>;
+  int kind = p->Kind();
+  p->~Payload();
+  alignas(4) int storage[4] = {3, 10, 20, 30};
+  Header* h = (Header*)storage;
+  Holder copy = {};
+  copy.h.count = h->count;
+  return kind * 1000 + sum(h) + (int)sizeof(Header) * 100 + copy.h.count * 10000 + (int)sizeof(TypedPayload<int>) * 100000;
+}

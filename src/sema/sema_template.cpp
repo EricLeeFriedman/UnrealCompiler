@@ -185,6 +185,12 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     // A function's address for a parameter that is a pointer to a function, a data member's for
     // one that is a pointer to a member: as given.
     if ((in.reserved == kArgFunction && ct.kind == TypeKind::Pointer) || (in.reserved == kArgMember && ct.kind == TypeKind::MemberPointer)) return true;
+    if (ct.kind == TypeKind::Pointer && in.reserved == 0 && bits == 0) {
+        // A null pointer ("TProcHandle<HANDLE, nullptr>"): the value 0 of that type.
+        out->type = type_of(s, param_type).canonical;
+        out->reserved2 = 0;
+        return true;
+    }
     if (ct.kind == TypeKind::Builtin) {
         if (ct.builtin == Builtin::Bool) {
             bits = bits != 0 ? 1 : 0;

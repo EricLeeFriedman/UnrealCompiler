@@ -1,0 +1,32 @@
+typedef void* HANDLE;
+template <typename T, T InvalidHandleValue> struct TProcHandle {
+  typedef T HandleType;
+  constexpr TProcHandle() : Handle(InvalidHandleValue) {}
+  explicit TProcHandle(T Other) : Handle(Other) {}
+  bool IsValid() const { return Handle != InvalidHandleValue; }
+  T Get() const { return Handle; }
+protected:
+  T Handle;
+};
+struct FProcHandle : public TProcHandle<HANDLE, nullptr> {
+  constexpr FProcHandle() : TProcHandle() {}
+  explicit FProcHandle(HandleType Other) : TProcHandle(Other) {}
+};
+template <int* P = nullptr> struct Maybe {
+  int get() const { return P == nullptr ? -1 : *P; }
+};
+struct Launcher {
+  FProcHandle handle;
+  int runs;
+  Launcher() : runs(0) {}
+  ~Launcher() { runs = -1; }
+};
+int run() {
+  int x = 5;
+  Launcher l;
+  FProcHandle empty;
+  FProcHandle some(&x);
+  Maybe<> m;
+  Maybe<nullptr> n;
+  return empty.IsValid() + some.IsValid() * 10 + (some.Get() == &x) * 100 + l.handle.IsValid() * 1000 + (m.get() + n.get()) * 10000;
+}

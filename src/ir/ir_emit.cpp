@@ -604,6 +604,11 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
             if (bit_width == 0 || (bits.kind != kInt && bits.kind != kBool) || (bits.kind == kInt && bit_width > bits.bits)) return false;
         }
         bool reference = member != 0 && !is_unresolved(s, member) && is_reference(s, member);
+        if (!reference && member != 0 && !is_unresolved(s, member)) {
+            // ("T Ptr[];" last: no bytes of the object's own, its elements after it.)
+            const Type mc = canonical_type(s, member);
+            if (mc.kind == TypeKind::Array && (mc.flags & kTypeIncomplete)) member = mc.a;
+        }
         if (!reference && !plain_type(s, member, depth + 1)) return false;
     }
     for (u32 i = 0; i < layout->field_count; ++i) {

@@ -2656,6 +2656,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         case NodeKind::Bool:
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
             return true;
+        case NodeKind::Nullptr:
+            // A null pointer is the value 0 ("TProcHandle<HANDLE, nullptr>").
+            *out = {};
+            out->width = 64;
+            out->is_unsigned = true;
+            return true;
         case NodeKind::Paren: return eval(e, n.first, out, depth + 1);
         case NodeKind::Member: {
             // "Object.Member" of a static data member or an enumerator: its value, whatever the

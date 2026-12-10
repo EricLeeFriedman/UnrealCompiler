@@ -1,0 +1,8 @@
+template <class F> int call(F f) { return f(); }
+struct Cmd { int v; Cmd(int x) : v(x) {} };
+struct Reg { static Cmd c4; static int n; };
+Cmd Reg::c4(call([] { return 4; }));
+int Reg::n = call([] { return 5; }) + call([] { return 6; });
+namespace N { struct In { static Cmd c; }; Cmd In::c(call([] { return 7; })); }
+
+int run() { return Reg::c4.v + Reg::n * 10 + N::In::c.v * 1000; }

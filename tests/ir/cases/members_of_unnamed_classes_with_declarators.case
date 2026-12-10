@@ -1,0 +1,6 @@
+struct B {
+    struct { int bias; int Get(int p) const { return p - bias; } } Setup;
+    struct { int k; int Twice() const { return k * 2; } } A, Bb;
+    int run() { return Setup.Get(3) + A.Twice() + Bb.Twice(); }
+};
+int run() { B b = {{1}, {2}, {3}}; return b.run(); }

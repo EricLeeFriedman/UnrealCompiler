@@ -5589,6 +5589,14 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     const RecordLayout* layout = sc.kind == kNone ? plain_layout(s, typed.type) : nullptr;
     // (Of two arrays that are lvalues, one of them.)
     bool one_of_two_arrays = is_lvalue && canonical_type(s, typed.type).kind == TypeKind::Array;
+    // (Of two functions, "c ? AddFunc : SubtractFunc", one of them: its address, the value a
+    // function's name is.)
+    bool one_of_two_functions = is_lvalue && canonical_type(s, typed.type).kind == TypeKind::Function;
+    if (one_of_two_functions) {
+        is_lvalue = false;
+        typed.type = type_pointer(s, canonical(s, typed.type) & ~kQualMask);
+        sc = Scalar{kPointer, 64, false};
+    }
     if (sc.kind == kNone && layout == nullptr && !one_of_two_arrays) return fail(e, "a conditional of this type");
     Str made = {};
     if (layout != nullptr && !is_lvalue) made = into.len != 0 ? into : temp_slot(e, layout->size, layout->align);
@@ -8547,7 +8555,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                         if (object) {
                             object_into(e, dn.last, offset_address(e, to, (outer_bits + inner_bits) / 8), member_type & ~kQualMask);
                         } else {
-                            Val value = convert(e, rvalue(e, dn.last), member_type & ~kQualMask, false);
+                            Val value = convert(e, rvalue_for(e, dn.last, member_type & ~kQualMask), member_type & ~kQualMask, false);
                             store(e, value, offset_address(e, to, (outer_bits + inner_bits) / 8));
                         }
                         inner_done = true;

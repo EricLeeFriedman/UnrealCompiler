@@ -70,9 +70,64 @@ static bool is_template_param_kind(DeclKind kind) {
     return kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam;
 }
 
+// The position among template `tmpl`'s parameters of the one the identifier `ident` names, from
+// 1; 0 if none does.
+static u32 template_param_position(const Sema* s, u32 tmpl, u32 ident) {
+    const Parser* p = s->p;
+    u32 at = 0;
+    for (u32 c = p->decls.data[tmpl].first_child; c != 0; c = p->decls.data[c].next) {
+        if (!is_template_param_kind(p->decls.data[c].kind)) continue;
+        ++at;
+        if (p->decls.data[c].name == ident) return at;
+    }
+    return 0;
+}
+
+// Whether tokens [a, a_end) of template `ta` and [b, b_end) of template `tb` are written alike,
+// a name of a template parameter of each standing for its position: "decltype(Invoke(declval<F>(),
+// declval<void*>()))" is written alike in a declaration and a definition that call the parameter
+// differently. The tokens `skip_a` and `skip_b` (the parameters' own names) are left out.
+static bool same_written(Sema* s, u32 ta, u32 a, u32 a_end, u32 skip_a, u32 tb, u32 b, u32 b_end, u32 skip_b) {
+    for (;;) {
+        if (a == skip_a && a < a_end) ++a;
+        if (b == skip_b && b < b_end) ++b;
+        if (a >= a_end && b >= b_end) return true;
+        if (a >= a_end || b >= b_end) {
+            // ("is_ctx<C>>": the ">" that ends the type was half of a ">>", which the parser
+            // split, leaving the other half's token after the type's. Alike if the other's
+            // last token is that ">".)
+            u32 rest = a >= a_end ? b : a;
+            u32 rest_end = a >= a_end ? b_end : a_end;
+            Tok after = tok_at(s, a >= a_end ? a_end : b_end).kind;
+            return rest + 1 == rest_end && tok_at(s, rest).kind == Tok::Greater && (after == Tok::Greater || after == Tok::GreaterEqual || after == Tok::GreaterGreater);
+        }
+        const PpToken& x = tok_at(s, a);
+        const PpToken& y = tok_at(s, b);
+        if (x.kind != y.kind) return false;
+        if (x.kind == Tok::Identifier) {
+            u32 px = template_param_position(s, ta, x.ident);
+            u32 py = template_param_position(s, tb, y.ident);
+            if (px != py || (px == 0 && x.ident != y.ident)) return false;
+        } else if (x.ident != y.ident) {
+            return false;
+        } else if (x.kind == Tok::Number && s->p->pp != nullptr) {
+            Temp temp = temp_begin(&s->scratch);
+            bool same = str_eq(pp_spelling(s->p->pp, &s->scratch, x), pp_spelling(s->p->pp, &s->scratch, y));
+            temp_end(temp);
+            if (!same) return false;
+        }
+        ++a;
+        ++b;
+    }
+}
+
+}  // namespace
+
 // Whether function templates `a` and `b` declare alike template parameters: as many, each of
-// the same kind, a pack in both or neither, and with the same concept constraining it.
-static bool same_template_params(const Sema* s, u32 a, u32 b) {
+// the same kind, a pack in both or neither, with the same concept constraining it, and for a
+// value parameter, with its type written alike ("decltype(Invoke(declval<F>(), declval<void*>()))*"
+// beside "...declval<uint64>()))*", FSharedBuffer::TakeOwnership's two).
+bool same_template_params(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;
     u32 x = p->decls.data[a].first_child;
     u32 y = p->decls.data[b].first_child;
@@ -84,10 +139,31 @@ static bool same_template_params(const Sema* s, u32 a, u32 b) {
         const Decl& dy = p->decls.data[y];
         if (dx.kind != dy.kind || (dx.flags & kDeclPack) != (dy.flags & kDeclPack)) return false;
         if (param_constraint_word(s, x) != param_constraint_word(s, y)) return false;
+        if (dx.kind == DeclKind::TemplateValueParam) {
+            const DeclSyntax* sx = syntax_or_null(s, x);
+            const DeclSyntax* sy = syntax_or_null(s, y);
+            // (Of types that do not depend on the template's parameters, the types: a definition
+            // outside the class may name the class's enum by its class,
+            // "FScratchBuffer::ERequiresTrivialDestructor". Others as they are written.)
+            bool plain = sx != nullptr && sy != nullptr && sx->spec_end != 0 && sy->spec_end != 0 && sx->decl_first == sx->decl_end - (dx.name != 0 ? 1 : 0) &&
+                         sy->decl_first == sy->decl_end - (dy.name != 0 ? 1 : 0);
+            QualType tx = plain ? read_type_id(s, sx->spec_first, sx->spec_end, Env{0, x}) : 0;
+            QualType ty = plain ? read_type_id(s, sy->spec_first, sy->spec_end, Env{0, y}) : 0;
+            if (tx != 0 && ty != 0 && !is_unresolved(s, tx) && !is_unresolved(s, ty)) {
+                if ((canonical(s, tx) & ~kQualMask) != (canonical(s, ty) & ~kQualMask)) return false;
+            } else if (sx != nullptr && sy != nullptr && sx->spec_end != 0 && sy->spec_end != 0) {
+                u32 name_x = dx.name != 0 ? dx.tok : ~0u;
+                u32 name_y = dy.name != 0 ? dy.tok : ~0u;
+                if (!same_written(s, a, sx->spec_first, sx->spec_end, ~0u, b, sy->spec_first, sy->spec_end, ~0u)) return false;
+                if (!same_written(s, a, sx->decl_first, sx->decl_end, name_x, b, sy->decl_first, sy->decl_end, name_y)) return false;
+            }
+        }
         x = dx.next;
         y = dy.next;
     }
 }
+
+namespace {
 
 bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     const Parser* p = s->p;
@@ -2762,14 +2838,20 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth) {
         }
         return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick;
     }
-    // A function, or a pointer to one: what the type says it returns. The arguments are not
-    // looked at: there is nothing to choose between.
+    // A function, or a pointer to one: what the type says it returns. The arguments' types
+    // are not looked at: there is nothing to choose between. Their number is: a function type
+    // has no defaults, so one that takes another number is no call, which a substitution asks
+    // about ("decltype(f(a, b))" in Invoke, for an f that takes one).
     QualType function = canonical(s, object.type);
     if (c.kind == TypeKind::Pointer) {
         function = canonical(s, c.a);
         c = type_of(s, function);
     }
     if (c.kind != TypeKind::Function) return unknown();
+    if (argc < c.c || (argc > c.c && !(c.flags & kTypeVariadic))) {
+        t->invalid = true;
+        return unknown();
+    }
     if (call != 0) s->callees.put(call, (u64{0xFFFFFFFCu} << 32) | qt_index(function));
     return of_declared(s, c.a, false);
 }
@@ -4297,7 +4379,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
             const Expr& other = first ? b : a;
             const Type co = first ? cb : ca;
             QualType cls = (first ? ta : tb) & ~kQualMask;
-            bool simple = co.kind == TypeKind::Builtin || co.kind == TypeKind::Enum || co.kind == TypeKind::Pointer || co.kind == TypeKind::Array;
+            bool simple = co.kind == TypeKind::Builtin || co.kind == TypeKind::Enum || co.kind == TypeKind::Pointer || co.kind == TypeKind::Array || co.kind == TypeKind::Vector;
             if (co.kind == TypeKind::Builtin && co.builtin == Builtin::Void) simple = false;
             Expr converted = {};
             // (Nothing but a std::nullptr_t converts to one: a class whose one conversion is to
@@ -4307,10 +4389,23 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
                 const Type to = canonical_type(s, converted.type);
                 if (!(to.kind == TypeKind::Builtin && to.builtin == Builtin::NullPtr)) converts = 0;
             }
+            if (converts == 1 && other.is_null && co.kind == TypeKind::Builtin && co.builtin != Builtin::NullPtr && converted.type != 0 &&
+                canonical_type(s, converted.type).kind == TypeKind::Pointer) {
+                // (A pointer does not become the integer 0 is: "c ? Obj.TreeAsset : NULL" of a
+                // TObjectPtr, which is made from the null pointer constant instead.)
+                converts = 0;
+            }
             if (converts == 0) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 // (With the qualifiers the class operand has: "const T".)
                 if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
+            } else if (converts == 1 && converted.type != 0 && (canonical(s, converted.type) & ~kQualMask) == (canonical(s, other.type) & ~kQualMask)) {
+                // The class converts to the other's very type, and is not made from it: a
+                // value of that type ("c ? v : rtm::quat_identity()", whose class converts to
+                // the vector quatf).
+                OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                bool not_made = r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate);
+                if (not_made) return prvalue(canonical(s, other.type) & ~kQualMask);
             }
         } else if ((ta & ~kQualMask) != (tb & ~kQualMask)) {
             // Two classes, neither a base of the other: a value of the one that is made from
@@ -4664,8 +4759,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // closure is an argument of is then this file's alone, which the generator says.)
                 const Decl& site = p->decls.data[t->function];
                 const DeclSyntax* site_sx = site.kind == DeclKind::Var ? syntax_or_null(s, t->function) : nullptr;
+                // (Or a static data member's definition outside its class, "Cmd Reg::C(...)",
+                // of a class that is not a template's.)
+                const Scope& site_scope = p->scopes.data[site.scope];
+                bool static_member = site_scope.kind == ScopeKind::Class && site_scope.owner != 0 && site.parent != site_scope.owner &&
+                                     !(p->decls.data[site_scope.owner].flags & kDeclTemplated) && !decl_is_dependent(s, site_scope.owner);
                 if (function == 0 && inside == 0 && site_sx != nullptr && !(site.flags & (kDeclLocal | kDeclTemplated)) &&
-                    p->scopes.data[site.scope].kind == ScopeKind::Namespace && t->body_inst == 0) {
+                    (site_scope.kind == ScopeKind::Namespace || static_member) && t->body_inst == 0) {
                     function = t->function;
                 }
                 if (function != 0) s->lambda_functions.put(node, function | (inside << 32));
@@ -4902,6 +5002,14 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
 // FPakFile::FindLocationFromIndex). The parameters are compared only if `compare` (in a
 // template, a member template's own parameters are other declarations in each).
 bool same_parameters(Sema* s, u32 function, u32 member, u32 inst, bool compare) {
+    // ("const" after its parameters, read from what is written: its type may depend on a
+    // member template's parameters, TStringView<C>::PrivateEquals(const OtherCharType*, ...).)
+    const DeclSyntax* sx = syntax_or_null(s, function);
+    for (u32 tok = sx != nullptr ? sx->decl_end : 0, steps = 0; sx != nullptr && tok > sx->decl_first && steps < 8; ++steps) {
+        --tok;
+        if (tok_is(s, tok, Tok::RParen)) break;
+        if (kw_at(s, tok) == Kw::const_) return false;
+    }
     QualType own = expr_decl_type(s, function, inst);
     QualType other = expr_decl_type(s, member, inst);
     if (own == 0 || other == 0 || is_unresolved(s, own) || is_unresolved(s, other)) return true;

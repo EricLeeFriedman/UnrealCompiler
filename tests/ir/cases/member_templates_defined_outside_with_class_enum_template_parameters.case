@@ -1,0 +1,8 @@
+template <class T> struct View { T* p; int n; };
+struct Buf {
+    enum class E { No, Yes };
+    template <typename T, E R = E::Yes> View<T> Alloc(int n);
+    char mem[64];
+};
+template <typename T, Buf::E R> View<T> Buf::Alloc(int n) { return View<T>{reinterpret_cast<T*>(mem), n}; }
+int run() { Buf b = {}; return b.Alloc<long long>(3).n; }

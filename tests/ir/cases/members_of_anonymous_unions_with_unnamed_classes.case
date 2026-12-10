@@ -1,0 +1,7 @@
+template <class T> void Zero(T& t) { char* p = (char*)&t; for (unsigned i = 0; i < sizeof(T); ++i) p[i] = 0; }
+struct P {
+    int type;
+    union { struct { int w; int h; } Video; struct { int c; } Audio; };
+    P(int t) : type(t) { if (t) Zero(Video); else Zero(Audio); }
+};
+int run() { P p(1); return p.Video.w + p.type; }

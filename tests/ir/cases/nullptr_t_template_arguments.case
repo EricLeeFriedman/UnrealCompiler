@@ -1,0 +1,23 @@
+namespace std {
+typedef decltype(nullptr) nullptr_t;
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { typedef T type; };
+}
+template <class T> struct ctx { typedef int settings_type; int k; };
+struct my : ctx<int> {};
+template <class T> using is_ctx = typename std::enable_if<sizeof(typename T::settings_type) != 0, std::nullptr_t>::type;
+
+template <class C, is_ctx<C> = nullptr> int calc(C& c, int x);
+template <class C, is_ctx<C> = nullptr> int calc(C& c, int x, int y);
+template <class C, is_ctx<C>> int calc(C& c, int x) { return x + c.k; }
+template <class C, is_ctx<C>> int calc(C& c, int x, int y) { return x * y + c.k; }
+template <class A, class B, is_ctx<A> = nullptr, is_ctx<B> = nullptr> int both(A& a, B& b);
+template <class A, class B, is_ctx<A>, is_ctx<B>> int both(A& a, B& b) { return a.k - b.k; }
+
+int run() {
+    my m;
+    m.k = 10;
+    my n;
+    n.k = 3;
+    return calc(m, 4) + calc(m, 2, 3) * 100 + both(m, n) * 10000;
+}

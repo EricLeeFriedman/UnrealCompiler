@@ -155,6 +155,8 @@ int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc);
 // deducible from the other's, and no constraint on either. Two that a call finds both viable
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
+// Whether function templates `a` and `b` declare alike template parameters (sema_expr.cpp).
+bool same_template_params(Sema* s, u32 a, u32 b);
 // The value of a variable template's specialization.
 bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, Value* out, Why* why);
 // The specialization of the variable template `tmpl` for the arguments: the variable's

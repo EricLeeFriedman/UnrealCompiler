@@ -1,0 +1,10 @@
+typedef unsigned long long size_t;
+struct Mem { void* user; void* (*alloc)(size_t, void*); int (*twice)(int); };
+struct Two { struct Inner { int (*f)(int); } in; int k; };
+int g;
+int run() {
+    static Mem m = { .user = nullptr, .alloc = [](size_t n, void*) -> void* { return &g; }, .twice = [](int x) { return x * 2; } };
+    Mem l = { nullptr, [](size_t n, void*) -> void* { return nullptr; }, [](int x) { return x * 3; } };
+    Two t = { .in = { .f = [](int x) { return x + 7; } }, .k = 1 };
+    return m.twice(2) + l.twice(1) * 10 + (m.alloc(1, nullptr) == &g ? 100 : 0) + t.in.f(1) * 1000 + (l.alloc(0, nullptr) == nullptr ? 100000 : 0);
+}

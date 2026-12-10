@@ -52,6 +52,38 @@ void put_name(Mangler* m, Str name) {
 
 bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 
+// The name clang gives a class with no name that a declaration after it is declared with,
+// "struct { ... } ParallelSetup;" in a class: "<unnamed-type-ParallelSetup>". Empty if there
+// is none.
+Str unnamed_type_name(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[cls];
+    if (d.name != 0 || d.kind != DeclKind::Class || (d.flags & (kDeclLocal | kDeclTemplated | kDeclTypedefName))) return Str{};
+    // (A class's member only: one in a namespace has no linkage, nor what is declared with it,
+    // which are this file's alone, internal, as is not followed here.)
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class) return Str{};
+    QualType own = canonical(s, type_record(s, cls, 0)) & ~kQualMask;
+    for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var) continue;
+        if (xd.name == 0 || xd.name >= kNameSpecial) continue;
+        QualType type = decl_type(s, x, 0);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        // (Of it, or an array of it or a pointer to it: "struct { ... } Table[4];".)
+        Type tc = canonical_type(s, type);
+        while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
+        if (tc.kind != TypeKind::Record || (canonical(s, type_record(s, tc.a, tc.d)) & ~kQualMask) != own) continue;
+        Str var = ident_text(s, xd.name);
+        u64 length = 14 + var.len + 1;
+        char* text = static_cast<char*>(arena_push(&s->arena, length, 1));
+        std::memcpy(text, "<unnamed-type-", 14);
+        std::memcpy(text + 14, var.data, var.len);
+        text[14 + var.len] = '>';
+        return Str{text, length};
+    }
+    return Str{};
+}
+
 // The names of scope `sc` and those around it, innermost first, and the "@" that ends them.
 // `inst` is the instance they are read in: a class template among the scopes is then the
 // specialization that instance is of, named with its arguments. False for anything inside a
@@ -76,6 +108,14 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             put(m, str_lit("?A0x"));
             for (u32 i = 0; i < 8; ++i) put(m, "0123456789ABCDEF"[(digits >> (28 - 4 * i)) & 15]);
             put(m, '@');
+            sc = owner.scope;
+            continue;
+        }
+        if (owner.name == 0 && scope.kind == ScopeKind::Class) {
+            // A class with no name, named by what is declared with it.
+            Str unnamed = unnamed_type_name(s, scope.owner);
+            if (unnamed.len == 0) return false;
+            put_name(m, unnamed);
             sc = owner.scope;
             continue;
         }
@@ -876,6 +916,15 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 unnamed = Str{text, 15 + enumerator.len};
                 put(m, str_lit("W4"));
                 put_name(m, unnamed);
+                return put_scope(m, c.a, 0);
+            }
+            if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {
+                // A class with no name that a declaration after it is declared with.
+                Str named = unnamed_type_name(s, c.a);
+                if (named.len == 0) return false;
+                const char* key = sema_class_keyword(s, c.a);
+                put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
+                put_name(m, named);
                 return put_scope(m, c.a, 0);
             }
             if (own_name == 0 || own_name >= kNameSpecial) return false;

@@ -2821,6 +2821,7 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
 void array_into(Emit* e, u32 list, Str to, QualType type);
 Val operator_call(Emit* e, u32 node);
 void prepare_lambdas(Emit* e, u32 node, u32 depth);
+bool closures_wanted(Emit* e, QualType type);
 Val conditional_made(Emit* e, u32 node, Str into);
 void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to);
 Val rvalue_for(Emit* e, u32 node, QualType target);
@@ -5943,6 +5944,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         result.how = kPassScalar;
         result.scalar = Scalar{kPointer, 64, false};
     }
+    if (result.how == kPassBad && closures_wanted(e, ft.a)) result = result_passing(e->m, s, ft.a, closure != nullptr ? closure->with_this : has_object);
     if (result.how == kPassBad) return fail(e, "a call of a function that returns this type");
     // The arguments, each as its parameter's type.
     Val args[kMaxCallArgs] = {};
@@ -6170,6 +6172,37 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             // Past the parameters of a function that takes any number: the default promotions.
             if (!(ft.flags & kTypeVariadic)) return fail(e, "a call with more arguments than parameters");
             if (given != nullptr) return fail(e, "a call with more arguments than parameters");
+            Expr extra = body_expr(&e->typer, arg);
+            if (extra.type != 0 && !is_unresolved(s, extra.type) && canonical_type(s, extra.type).kind == TypeKind::Record) {
+                // An object: a copy of its bytes (MSVC copies it bit for bit, whatever its copy
+                // constructor), in a register if it is of 1, 2, 4 or 8 bytes, else the copy's
+                // address.
+                QualType held = canonical(s, extra.type) & ~kQualMask;
+                const RecordLayout* layout = plain_layout(s, held);
+                if (layout == nullptr || layout->size == 0) return fail(e, "an object of this class given to \"...\"");
+                Val from = with_address(e, expr(e, arg));
+                if (e->why != nullptr) return Val{};
+                if (!from.is_lvalue) return fail(e, "an object given to \"...\" that is not in memory");
+                Str copy = temp_slot(e, layout->size, layout->align);
+                if (e->why != nullptr) return Val{};
+                ensure_block(e);
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", layout->align, S(copy), layout->align,
+                     S(from.text), layout->size);
+                Val v = {};
+                if (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) {
+                    v.scalar = Scalar{kInt, static_cast<u8>(layout->size * 8), false};
+                    v.text = temp_name(e);
+                    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(v.text), reg_type(v.scalar), S(copy), layout->align);
+                } else {
+                    v.scalar = Scalar{kPointer, 64, false};
+                    v.text = copy;
+                }
+                args[argc] = v;
+                if (is_element) body_pack_end(&e->typer, uses[all_use[at] - 1], pack_before);
+                ++argc;
+                continue;
+            }
             Val v = rvalue(e, arg);
             Scalar sc = v.scalar.kind == kFloat ? Scalar{kFloat, 64, false} : promoted(v.scalar);
             v.text = to_scalar(e, v, sc, false);
@@ -9625,7 +9658,31 @@ Val cast_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a cast with no type");
-    if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return fail(e, "dynamic_cast");
+    if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) {
+        // To the class itself or one of its bases, which needs no type information: the same
+        // as static_cast ("*dynamic_cast<const IMeshMergeUtilities*>(&Utilities)"). A cast down
+        // or across asks the object's type at run time, which Unreal builds without.
+        Expr operand = n.last != 0 ? body_expr(&e->typer, n.last) : Expr{};
+        if (operand.type == 0) return fail(e, "dynamic_cast");
+        QualType from = canonical(s, operand.type) & ~kQualMask;
+        QualType to = canonical(s, typed.type) & ~kQualMask;
+        const Type tc = canonical_type(s, to);
+        if (tc.kind == TypeKind::Pointer) {
+            const Type fc = canonical_type(s, from);
+            if (fc.kind != TypeKind::Pointer) return fail(e, "dynamic_cast");
+            from = canonical(s, fc.a) & ~kQualMask;
+            to = canonical(s, tc.a) & ~kQualMask;
+        }
+        bool up = from == to;
+        if (!up && canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
+            const Type fr = canonical_type(s, from);
+            const Type tr = canonical_type(s, to);
+            bool derived = false;
+            Why why = Why::None;
+            up = is_base_of(s, Entity{tr.a, tr.d}, Entity{fr.a, fr.d}, &derived, &why, 0) && derived;
+        }
+        if (!up) return fail(e, "dynamic_cast to a class that is not a base, which asks the type at run time");
+    }
     if (n.last == 0 || n.last == n.first) return fail(e, "a cast without an operand");
     if (scalar_of(s, typed.type).kind == kVoid) {
         // "(void)x": x is worked out, whatever it is, and nothing is made of it.
@@ -13763,6 +13820,21 @@ void prepare_lambdas(Emit* e, u32 node, u32 depth) {
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) prepare_lambdas(e, child, depth + 1);
 }
 
+// Whether class `type` could not be laid out only for want of the closures of the lambdas
+// written in the function, "Proxy<T, (lambda)>" returned by a call the lambda is an argument
+// of: those laid out, true, and it may be asked again.
+bool closures_wanted(Emit* e, QualType type) {
+    Sema* s = e->s;
+    if (e->lambdas_prepared || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    u64 size = 0;
+    u32 align = 0;
+    if (sema_size_align(s, type, &size, &align, &why) || why != Why::Closure) return false;
+    e->lambdas_prepared = true;
+    prepare_lambdas(e, e->body, 0);
+    return e->why == nullptr;
+}
+
 // Where the local variable or parameter `decl` is, in the function being generated.
 Str local_address(Emit* e, u32 decl) {
     Sema* s = e->s;
@@ -15594,8 +15666,10 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
 void declare_function(Module* m, const Used& used) {
     Sema* s = m->s;
     QualType type = decl_type(s, used.decl, used.inst);
-    const Type ft = canonical_type(s, type);
+    Type ft = canonical_type(s, type);
     const Decl& d = s->p->decls.data[used.decl];
+    // A conversion function's type has no result: it returns what it converts to.
+    if (ft.kind == TypeKind::Function && d.name == kNameConversion) ft.a = conversion_target(s, used.decl, used.inst);
     bool has_object = false;
     if (home_scope(s->p, used.decl).kind == ScopeKind::Class) {
         has_object = !(has_specifier(s, member_declaration(s, used.decl, used.inst), Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||

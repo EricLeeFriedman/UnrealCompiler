@@ -1,0 +1,17 @@
+enum class Chroma : unsigned char { Gray, Color };
+enum Material { Scalar, Vector };
+inline int components(Material m) { return m == Scalar ? 1 : 4; }
+inline int components(int n) { return n * 100; }
+namespace Media { inline int components(Chroma c) { return c == Chroma::Gray ? 2 : 3; } inline int components(long n) { return 7; } }
+namespace Media::Encoder { inline int step() { return 9; } }
+struct Encoder { int request(Chroma c, Material m) const; };
+int Encoder::request(Chroma c, Material m) const {
+  {
+    using namespace Media;
+    if (components(c) == 0) return -1;
+  }
+  int closed = components(5L);  // (the directive's block is closed: components(int))
+  using namespace Media;
+  return components(c) * 10 + components(m) + closed * 1000 + components(5L) * 100000;
+}
+int run() { Encoder e = {}; return e.request(Chroma::Color, Vector); }

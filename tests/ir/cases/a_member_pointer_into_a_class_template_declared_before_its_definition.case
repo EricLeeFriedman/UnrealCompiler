@@ -1,0 +1,14 @@
+template <typename T> class Row;
+template <typename T> struct Traits { static constexpr bool Ok = true; };
+template <typename T> class Row {
+public:
+  T value;
+  bool IsSelected() const { return value > 2; }
+  int Twice() { return value * 2; }
+};
+template <class U> int call(const U* o, bool (U::*f)() const) { return (o->*f)() ? 1 : 2; }
+int apply(Row<int>* o, int (Row<int>::*f)()) { return (o->*f)(); }
+int run() {
+  Row<int> r = {3};
+  return call(&r, &Row<int>::IsSelected) + call<Row<int>>(&r, &Row<int>::IsSelected) * 10 + apply(&r, &Row<int>::Twice) * 100;
+}

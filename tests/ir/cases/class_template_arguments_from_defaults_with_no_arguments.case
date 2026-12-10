@@ -1,0 +1,13 @@
+template <typename T = void> struct Less { bool operator()(const T& a, const T& b) const { return a < b; } };
+template <> struct Less<void> { template <typename T, typename U> bool operator()(T&& a, U&& b) const { return a < b; } };
+template <typename T = int, int N = 3> struct Box { T v[N]; };
+template <typename T = long> struct Counted { T n; Counted() : n(5) {} Counted(T x) : n(x) {} };
+template <typename P> int sort_pair(int a, int b, P less) { return less(b, a) ? b * 10 + a : a * 10 + b; }
+int run() {
+  Less l;
+  Box b{};
+  Counted c;
+  Counted d(7);
+  return sort_pair(4, 2, Less()) + (l(1.5, 2) ? 100 : 0) + static_cast<int>(sizeof(b.v)) * 1000 + Box().v[2] +
+         static_cast<int>(c.n + d.n) * 10000 + static_cast<int>(sizeof(c.n)) * 100000;
+}

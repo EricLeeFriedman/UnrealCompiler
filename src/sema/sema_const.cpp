@@ -2656,6 +2656,11 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         case NodeKind::Bool:
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
             return true;
+        case NodeKind::Nullptr:
+            // A null pointer: zero, of type nullptr_t ("template <void* P>" given "nullptr").
+            *out = make_value(0, 64, true);
+            out->type = type_builtin(s, Builtin::NullPtr);
+            return true;
         case NodeKind::Paren: return eval(e, n.first, out, depth + 1);
         case NodeKind::Member: {
             // "Object.Member" of a static data member or an enumerator: its value, whatever the

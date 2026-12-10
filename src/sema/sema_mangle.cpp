@@ -1482,7 +1482,7 @@ bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened
 
 }  // namespace
 
-bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, Arena* out) {
+bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     if (d.name == 0 || d.name >= kNameSpecial) return false;
@@ -1503,7 +1503,7 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, Arena* out) {
     put_number(&m, static_cast<i64>(scope) + 1);
     put(&m, '?');
     bool ok = mangle_function(&m, fn);
-    QualType type = ok ? decl_type(s, var, inst) : 0;
+    if (ok && type == 0) type = decl_type(s, var, inst);
     ok = ok && type != 0 && !is_unresolved(s, type);
     if (ok) {
         QualType q = canonical(s, type);

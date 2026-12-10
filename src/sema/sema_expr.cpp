@@ -791,7 +791,17 @@ QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type) {
         // One element for each clause, where each clause is one element: not if braces are
         // left out around an element that is itself an array or a class.
         TypeKind kind = element.kind;
-        if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer) {
+        // (Nor for a class that declares a constructor, which is no aggregate: each clause
+        // makes one, "FAnsiStringView Names[] = {"a", "b"};".)
+        bool whole = false;
+        u32 def = 0;
+        u32 def_env = 0;
+        Why def_why = Why::None;
+        if (kind == TypeKind::Record && class_pattern(s, element.a, element.d, &def, &def_env, &def_why)) {
+            u32 scope = p->decls.data[def].own_scope;
+            whole = scope != 0 && p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr;
+        }
+        if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer && !whole) {
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 // ("T(x)" is one element too, and "T(xs)..." one for each.)
                 u32 clause = child;
@@ -988,7 +998,13 @@ QualType auto_list_variable(Typer* t, u32 decl) {
                 arg.kind = ArgKind::Type;
                 arg.type = element;
                 QualType list = apply_template(s, template_key(s, tmpl), 0, &arg, 1, p->decls.data[decl].tok);
-                if (list != 0 && !is_unresolved(s, list)) return list;
+                // ("const auto x = {...}" is a const list.)
+                u32 quals = 0;
+                const DeclSyntax* sx = syntax_or_null(s, decl);
+                for (u32 tok = sx != nullptr ? sx->spec_first : 0; tok < (sx != nullptr ? sx->spec_end : 0); ++tok) {
+                    if (kw_at(s, tok) == Kw::const_ || kw_at(s, tok) == Kw::constexpr_) quals = kQualConst;
+                }
+                if (list != 0 && !is_unresolved(s, list)) return list | quals;
             }
         }
     }

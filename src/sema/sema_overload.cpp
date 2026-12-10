@@ -1758,6 +1758,33 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth) {
 // The functions named `name` that are not members: those unqualified lookup finds from
 // function `from` (the nearest namespace around it that declares the name, classes being
 // passed over as the rule for operators has it), and those in the namespaces of the arguments.
+// The namespaces using-directives in function `from`'s body name, written before token
+// `before` in a block that is still open there, appended to `out`: how many. None where the
+// call's token is not known.
+static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
+    const Parser* p = s->p;
+    if (s->local_directives == 0) {
+        s->local_directives = 1;
+        for (u32 x = 1; x < p->decls.count && s->local_directives == 1; ++x) {
+            if (p->decls.data[x].kind == DeclKind::UsingDirective && (p->decls.data[x].flags & kDeclLocal)) s->local_directives = 2;
+        }
+    }
+    if (s->local_directives != 2 || from == 0 || before == 0) return 0;
+    u32 count = 0;
+    for (u32 c = p->decls.data[from].first_child; c != 0 && count < cap; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if (d.kind != DeclKind::UsingDirective || d.target == 0 || d.tok >= before) continue;
+        // (Not one in a block closed before the call.)
+        int depth = 0;
+        for (u32 tok = d.tok; tok < before && depth >= 0; ++tok) {
+            if (tok_is(s, tok, Tok::LBrace)) ++depth;
+            if (tok_is(s, tok, Tok::RBrace)) --depth;
+        }
+        if (depth >= 0) out[count++] = d.target;
+    }
+    return count;
+}
+
 void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u32 argc, bool reversed) {
     Sema* s = set->s;
     const Parser* p = s->p;
@@ -1767,6 +1794,8 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     set->friend_classes = assoc.classes;
     u32 seen[96] = {};
     u32 seen_count = 0;
+    u32 local[16] = {};
+    u32 local_count = block_directives(s, from, set->before, local, 16);
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
     for (u32 sc = from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
@@ -1774,6 +1803,13 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
         u32 level[32] = {};
         u32 level_count = 0;
         linked_scopes(p, sc, level, &level_count, 32);
+        // (A using-directive in the function's body: the namespace's names are as if declared
+        // in the nearest namespace around both the function and it.)
+        for (u32 i = 0; i < local_count; ++i) {
+            u32 around = local[i];
+            while (around != 0 && around != sc) around = p->scopes.data[around].parent;
+            if (around == sc) linked_scopes(p, local[i], level, &level_count, 32);
+        }
         bool any = false;
         for (u32 i = 0; i < level_count; ++i) {
             const u32* found = p->names.find((u64{level[i]} << 32) | name);

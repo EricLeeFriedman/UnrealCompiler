@@ -1258,6 +1258,8 @@ u32 param_constraint_word(const Sema* s, u32 param) {
     return word.kind == Tok::Identifier ? word.ident : ~0u;
 }
 
+int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent);
+
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
@@ -1342,16 +1344,31 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
             if (!is_unresolved(s, param)) continue;  // (whether the argument converts is the constructor's to say, once chosen)
             fits = deduce_from_argument(&deduction, param, args[i]);
         }
-        // (Parameters left after those deduced take their defaults, "template <class T, class P =
-        // FProvider> class TStrongObjectPtr" made from a T*. None before them may be left.)
-        u32 deduced = 0;
-        while (deduced < deduction.count && deduction.slots[deduced].kind != ArgKind::None) ++deduced;
-        for (u32 i = deduced; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind == ArgKind::None;
-        if (!fits || deduced == 0) continue;
-        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduced, tok);
+        // (Parameters the arguments do not tell take their defaults: "TLess()" for
+        // "template <typename T = void> struct TLess".)
+        if (fits) {
+            int defaults = deduce_defaults(s, &deduction, tmpl, parent);
+            if (defaults < 0) return 0;
+            fits = defaults != 0;
+        }
+        for (u32 i = 0; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind != ArgKind::None;
+        if (!fits) continue;
+        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
         if (made == 0 || is_unresolved(s, made)) return 0;
         if (result != 0 && canonical(s, result) != canonical(s, made)) return 0;
         result = made;
+    }
+    if (result == 0 && argc == 0 && steps == 0) {
+        // No constructor declared: the one the class is given, which takes nothing, is a guide
+        // whose parameters all take their defaults ("TLess()", "Box{}").
+        Deduction deduction = {};
+        deduction_begin(s, &deduction, tmpl);
+        if (deduction.count == 0 || deduction.count >= kMaxParams || deduce_defaults(s, &deduction, tmpl, parent) != 1) return 0;
+        for (u32 i = 0; i < deduction.count; ++i) {
+            if (deduction.slots[i].kind == ArgKind::None) return 0;
+        }
+        result = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        if (result == 0 || is_unresolved(s, result)) return 0;
     }
     return result;
 }

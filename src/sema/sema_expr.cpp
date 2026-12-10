@@ -1048,8 +1048,9 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     const Decl d = p->decls.data[decl];
-    if (sx == nullptr || d.init == 0 || depth > 48 || sx->spec_end <= sx->spec_first) return 0;
-    // The last of the specifiers is the template's name, with nothing after it.
+    if (sx == nullptr || d.kind != DeclKind::Var || depth > 48 || sx->spec_end <= sx->spec_first) return 0;
+    // The last of the specifiers is the template's name, with nothing after it. (With no
+    // initializer, "TLess Less;": deduced from no arguments.)
     u32 name_tok = sx->spec_end - 1;
     u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
     if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) return 0;
@@ -1058,11 +1059,11 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
     const Node in = p->nodes.data[d.init];
-    if (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) {
+    if (d.init != 0 && (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList)) {
         for (u32 arg = in.first; arg != 0; arg = p->nodes.data[arg].next) {
             if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, depth)) return 0;
         }
-    } else {
+    } else if (d.init != 0) {
         args[0] = type_expr(t, d.init, depth + 1);
         if (args[argc++].type == 0) return 0;
     }

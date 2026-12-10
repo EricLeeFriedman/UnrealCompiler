@@ -10666,16 +10666,49 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                 u64 element_size = 0;
                 u32 align = 0;
                 Why why = Why::None;
-                if (layout == nullptr || !sema_size_align(s, type, &size, &align, &why) || !sema_size_align(s, element, &element_size, &align, &why) || element_size == 0 ||
-                    size / element_size > 64) {
+                if (layout == nullptr || !sema_size_align(s, type, &size, &align, &why) || !sema_size_align(s, element, &element_size, &align, &why) || element_size == 0) {
                     fail(e, "an array of objects that have a constructor or members with initializers");
                     return;
                 }
                 char* array_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
                 int array_len = std::snprintf(array_text, 16, "%%v%u", decl);
                 Str array = Str{array_text, static_cast<u64>(array_len)};
-                for (u64 i = 0; i < size / element_size && e->why == nullptr; ++i) {
-                    construct_into(e, element & ~kQualMask, 0, true, offset_address(e, array, i * element_size));
+                u64 count = size / element_size;
+                if (count <= 64) {
+                    for (u64 i = 0; i < count && e->why == nullptr; ++i) {
+                        construct_into(e, element & ~kQualMask, 0, true, offset_address(e, array, i * element_size));
+                    }
+                } else {
+                    // (A longer one in a loop, its index counting up: "FString KeyNames[256]".)
+                    Str index = temp_slot(e, 8, 8);
+                    if (e->why != nullptr) return;
+                    ensure_block(e);
+                    putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
+                    u32 head = e->labels++;
+                    u32 body = e->labels++;
+                    u32 done = e->labels++;
+                    branch(e, head);
+                    begin_block(e, head);
+                    Str at = temp_name(e);
+                    Str more = temp_name(e);
+                    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
+                    putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(more), S(at), static_cast<unsigned long long>(count));
+                    branch_if(e, more, body, done);
+                    begin_block(e, body);
+                    Str bytes = temp_name(e);
+                    Str place = temp_name(e);
+                    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(at), static_cast<unsigned long long>(element_size));
+                    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(place), S(array), S(bytes));
+                    construct_into(e, element & ~kQualMask, 0, true, place);
+                    if (e->why != nullptr) return;
+                    ensure_block(e);
+                    Str again = temp_name(e);
+                    Str next = temp_name(e);
+                    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(again), S(index));
+                    putf(e->out, "  %.*s = add i64 %.*s, 1\n", S(next), S(again));
+                    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
+                    branch(e, head);
+                    begin_block(e, done);
                 }
             }
         }

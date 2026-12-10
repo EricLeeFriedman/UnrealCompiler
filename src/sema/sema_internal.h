@@ -140,6 +140,10 @@ enum : u32 { kMaxCallArgs = 32 };
 // whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`
 // is, 0 if neither or both. For templates outside every class template.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc);
+// Of two function templates alike but for their constraints, where only one has any: -1 if it
+// is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
+// have constraints (which subsumes which is not worked out).
+int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc);
 // Whether function templates `a` and `b` look like two declarations of one template: in one
 // scope, with as many template parameters and function parameters, each one's parameter types
 // deducible from the other's, and no constraint on either. Two that a call finds both viable

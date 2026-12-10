@@ -1448,6 +1448,31 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }
 
+int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {
+    const Parser* p = s->p;
+    u32 a_fn = p->decls.data[a].target;
+    u32 b_fn = p->decls.data[b].target;
+    if (a_fn == 0 || b_fn == 0) return 0;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    if (da.count != db.count) return 0;
+    bool a_constrained = leading_requires(s, a_fn) != 0 || trailing_requires(s, a_fn) != 0;
+    bool b_constrained = leading_requires(s, b_fn) != 0 || trailing_requires(s, b_fn) != 0;
+    for (u32 i = 0; i < da.count; ++i) {
+        // (Template heads alike but for their constraints: parameters of the same kinds.)
+        const Decl& x = p->decls.data[da.params[i]];
+        const Decl& y = p->decls.data[db.params[i]];
+        if (x.kind != y.kind || (x.flags & kDeclPack) != (y.flags & kDeclPack)) return 0;
+        a_constrained = a_constrained || is_constrained_param(s, da.params[i]);
+        b_constrained = b_constrained || is_constrained_param(s, db.params[i]);
+    }
+    if (a_constrained == b_constrained) return 0;
+    if (!deducible_from(s, a, b, argc) || !deducible_from(s, b, a, argc) || reference_qualifier_order(s, a, b, argc) != 0) return 0;
+    return a_constrained ? -1 : 1;
+}
+
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc) {
     bool a_from_b = deducible_from(s, a, b, argc);  // b is at least as specialized as a
     bool b_from_a = deducible_from(s, b, a, argc);

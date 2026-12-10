@@ -1687,6 +1687,9 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         if ((a.tmpl_of_instance || b.tmpl_of_instance) && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
         int order = function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
         if (order != 0) return order;
+        // (Alike but that one is constrained and the other is not: the constrained one.)
+        order = function_template_constraint_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
+        if (order != 0) return order;
         // (Of two that take the call alike, one whose parameters end in a pack, given nothing for
         // it, is the less specialized: "Logf(const F&)" before "Logf(const F&, Types...)".)
         bool a_pack = function_ends_in_pack(s, a.tmpl);

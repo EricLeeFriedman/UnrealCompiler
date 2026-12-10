@@ -2871,6 +2871,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             // "f({a, b})": the list has no type; the function chosen says what it makes.
             Expr list = prvalue(type_builtin(s, Builtin::Void));
             list.is_list = true;
+            bool uniform = true;
             u32 items = 0;
             // (The first initializer's type stands for the list's elements where an
             // initializer_list constructor is judged: one element that cannot be its element type
@@ -2880,20 +2881,36 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     // ("{ Columns::StaticStruct()... }": an initializer for each element of the pack.)
                     PackUse use = {};
                     if (!body_pack_use(t, item, &use)) return Expr{};
-                    if (items == 0 && use.count != 0) {
-                        u32 before = body_pack_begin(t, use, 0);
+                    for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < 16)); ++k) {
+                        u32 before = body_pack_begin(t, use, k);
                         Expr one = type_expr(t, p->nodes.data[item].first, depth + 1);
                         body_pack_end(t, use, before);
-                        if (one.type != 0 && !is_unresolved(s, one.type)) list.type = canonical(s, one.type) & ~kQualMask;
+                        QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
+                        if (items + k == 0) {
+                            if (type != 0) list.type = type;
+                        } else if (type == 0 || type != list.type) {
+                            uniform = false;
+                        }
                     }
+                    if (use.count > 16) uniform = false;
                     items += use.count;
                     continue;
                 }
-                if (items++ != 0 || p->nodes.data[item].kind == NodeKind::InitList) continue;
+                if (p->nodes.data[item].kind == NodeKind::InitList) {
+                    uniform = false;
+                    ++items;
+                    continue;
+                }
                 Expr one = type_expr(t, item, depth + 1);
-                if (one.type != 0 && !is_unresolved(s, one.type)) list.type = canonical(s, one.type) & ~kQualMask;
+                QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
+                if (items++ == 0) {
+                    if (type != 0) list.type = type;
+                } else if (type == 0 || type != list.type) {
+                    uniform = false;
+                }
             }
             list.list_count = static_cast<u8>(items < 255 ? items : 255);
+            list.list_uniform = uniform && items != 0 && canonical_type(s, list.type).builtin != Builtin::Void;
             any_list = true;
             return list;
         }
@@ -3252,6 +3269,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             if (list_name.len == 16 && std::memcmp(list_name.data, "initializer_list", 16) == 0) continue;
             // (A number or a pointer from "{}": a zero.)
             if (args[i].list_count == 0 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
+            // (A number or a pointer from one initializer: that one converted, as judged.)
+            if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer)) continue;
             OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, written_args[i].node, false, depth + 1) : OverloadResult{};
             made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
         }

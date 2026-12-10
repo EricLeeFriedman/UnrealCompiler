@@ -1,0 +1,28 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+struct U { int v; };
+struct Name { int n; Name(const char* s) : n(1) {} Name(int a, int b) : n(a + b) {} };
+struct Desc { const U* T; Name Id; };
+struct Enum { int n; Enum(int a, long b) : n(a) {} };
+template <class E> struct View { const E* p; int n; View(std::initializer_list<E> l) : p(l.begin()), n((int)l.size()) {} };
+struct Q {
+  int All(const U* t) { return t->v; }
+  int All(View<const U*> v) { return 10 * v.n + v.p[1]->v; }
+  int All(const Desc& d) { return 100; }
+  int All(const Enum& e) { return 1000; }
+  int All(const Name& e) { return 10000; }
+};
+template <class... T> int pack(Q& q, T*... t) { return q.All({t...}); }
+int run() {
+  U a{1}, b{2}, c{3};
+  Q q;
+  return q.All({&a, &b}) + q.All({&c}) * 100 + pack(q, &a, &b, &c) * 1000;
+}

@@ -260,6 +260,7 @@ struct Expr {
     bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
                    // makes an object of whatever class the parameter is, if that class can be made of it
     u8 list_count; // how many initializers such a list has, 255 for more
+    bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 
@@ -646,6 +647,9 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const
 bool names_deducible(Sema* s, QualType t, u32 depth);
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
+// Whether class `record` is an aggregate with no bases, virtuals or user constructors, whose
+// members are all fields.
+bool plain_aggregate(Sema* s, QualType record);
 // The type "decltype(operand)" names, for the "decltype" at token `tok` read in `env`: from the
 // expression typer, where it is written inside a function and its operand has a type there.
 // 0 if not. *invalid if it is a function template's trailing return type and the operand is

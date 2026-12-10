@@ -4219,6 +4219,25 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                     }
                 }
                 if (builtin_better && !function_better) return builtin;
+                // (And one that takes an operand of a class exactly, where the built-in operator
+                // would need a conversion function for it, and takes each other as well as the
+                // built-in operator would: the function, "Ptr == Other" of two TComPtr by the
+                // member operator==(T*), the other converted by its operator T*() for both.)
+                if (function_better && !builtin_better) {
+                    bool exact_class = false;
+                    for (u32 i = 0; i < count; ++i) {
+                        if (canonical_type(s, operands[i].type).kind == TypeKind::Record && !((r.user_operands >> i) & 1u)) exact_class = true;
+                    }
+                    bool others_classes = true;
+                    for (u32 i = 0; i < count; ++i) {
+                        if (canonical_type(s, operands[i].type).kind != TypeKind::Record) others_classes = false;
+                    }
+                    if (exact_class && others_classes) {
+                        want_body(s, r.decl, r.inst);
+                        note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
+                        return r.value;
+                    }
+                }
             }
             note_operator(t, 0, 0, kWhyConversion);  // the function or the built-in operator: not decided
             return same_result(s, r.value, builtin) ? r.value : unknown();

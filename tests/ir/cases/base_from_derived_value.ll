@@ -195,8 +195,6 @@ define linkonce_odr dso_local ptr @"??Z@YAAEAUD2@@AEAU0@AEBU0@@Z"(ptr %a0, ptr %
 L0:
   %m0 = alloca [8 x i8], align 4
   %m1 = alloca [8 x i8], align 4
-  %m2 = alloca [8 x i8], align 4
-  %m3 = alloca [8 x i8], align 4
   %v35 = alloca ptr, align 8
   %v36 = alloca ptr, align 8
   store ptr %a0, ptr %v35, align 8
@@ -213,16 +211,13 @@ L0:
   %t9 = getelementptr inbounds i8, ptr %t8, i64 4
   %t10 = load float, ptr %t9, align 4
   %t11 = fsub float %t7, %t10
-  %t12 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %m3, float %t4, float %t11)
-  %t13 = load i64, ptr %m3, align 4
-  %t14 = call ptr @"??0D2@@QEAA@UV2@@@Z"(ptr %m2, i64 %t13)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %m2, i64 8, i1 false)
-  %t15 = load i64, ptr %m1, align 4
-  %t16 = call ptr @"??0D2@@QEAA@UV2@@@Z"(ptr %m0, i64 %t15)
-  %t17 = load ptr, ptr %v35, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t17, ptr align 4 %m0, i64 8, i1 false)
-  %t18 = load ptr, ptr %v35, align 8
-  ret ptr %t18
+  %t12 = call ptr @"??0V2@@QEAA@MM@Z"(ptr %m1, float %t4, float %t11)
+  %t13 = load i64, ptr %m1, align 4
+  %t14 = call ptr @"??0D2@@QEAA@UV2@@@Z"(ptr %m0, i64 %t13)
+  %t15 = load ptr, ptr %v35, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t15, ptr align 4 %m0, i64 8, i1 false)
+  %t16 = load ptr, ptr %v35, align 8
+  ret ptr %t16
 }
 
 $"??Z@YAAEAUD2@@AEAU0@AEBU0@@Z" = comdat any

@@ -8233,6 +8233,19 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             }
         }
     }
+    // "T(T(a))" after "=" makes nothing itself: the inner expression's value is the object,
+    // as semantic analysis has it.
+    for (u32 steps = 0; init != 0 && !direct && steps < 8 && p->nodes.data[init].kind == NodeKind::Construct; ++steps) {
+        u32 only = p->nodes.data[init].first != 0 ? p->nodes.data[p->nodes.data[init].first].next : 0;
+        if (only == 0 || p->nodes.data[only].next != 0 || p->nodes.data[only].kind != NodeKind::Construct) break;
+        Expr outer = body_expr(&e->typer, init);
+        Expr inner = body_expr(&e->typer, only);
+        if (outer.type == 0 || inner.type == 0 || inner.category != kPrvalue || (canonical(s, inner.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask) ||
+            (canonical(s, outer.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
+            break;
+        }
+        init = only;
+    }
     // "m(args...)" and "T x{args...}" where the pack has nothing here: "m()", "T x{}".
     bool empty_pack = false;
     if (init != 0) {

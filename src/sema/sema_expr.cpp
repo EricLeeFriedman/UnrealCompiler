@@ -3864,6 +3864,25 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                 note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
                 return r.value;
             }
+            // Each operand not of a class made into the function's parameter by a constructor,
+            // and each of a class through a conversion function either way: the built-in
+            // operator, which takes the one exactly or by a standard conversion, is the better
+            // ("quat_get_x(q) * y" beside operator*(float, const FTimespan&)).
+            if (possible == 1) {
+                bool builtin_better = false;
+                bool function_better = false;
+                for (u32 i = 0; i < count; ++i) {
+                    bool user = (r.user_operands >> i) & 1u;
+                    if (canonical_type(s, operands[i].type).kind == TypeKind::Record) {
+                        if (!user) function_better = true;
+                    } else if (user) {
+                        builtin_better = true;
+                    } else {
+                        function_better = true;  // (both standard: not told here)
+                    }
+                }
+                if (builtin_better && !function_better) return builtin;
+            }
             note_operator(t, 0, 0, kWhyConversion);  // the function or the built-in operator: not decided
             return same_result(s, r.value, builtin) ? r.value : unknown();
         case Overload::AllReturn:

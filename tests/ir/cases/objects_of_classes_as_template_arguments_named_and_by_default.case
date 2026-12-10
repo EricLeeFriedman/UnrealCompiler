@@ -1,0 +1,35 @@
+// A template parameter of a class type: given an object written as the argument ("V{3}"),
+// taking its default ("TVariantName<0>()"), and choosing a partial specialization by it.
+template <int N>
+struct TVariantName {
+    static constexpr int Size = N;
+    char Name[N > 1 ? (N - 1) : 1];
+    constexpr TVariantName() requires (N == 0) = default;
+};
+struct Base { int x; protected: Base() = default; explicit Base(int v) : x(v) {} };
+template<typename T, TVariantName Id = TVariantName<0>()>
+struct TColumn final : public Base { explicit TColumn() : Base(T::Get()) {} };
+template<typename T, TVariantName Id> requires (decltype(Id)::Size > 0)
+struct TColumn<T, Id> final : public Base { explicit TColumn() : Base(2) {} };
+struct Conditions { Conditions(Base b) : v(b.x) {} int v; };
+struct A { static int Get() { return 5; } };
+int reg(int row, Conditions c) { return row + c.v; }
+int column() { return reg(1, TColumn<A>()); }
+
+struct V { int n; };
+struct W { char c[3]; bool b; };
+struct E {};
+struct N { V v; E e; };
+struct M { unsigned u; long long ll; signed char s; };
+template<V Id> int f() { return 1; }
+template<W Id> int g() { return 2; }
+template<E Id> int h() { return 3; }
+template<N Id> int j() { return 4; }
+template<M Id> int k() { return 5; }
+template<typename T, V Id = V{7}> struct Holder { T t; };
+template<typename T, V Id> int held(Holder<T, Id>) { return 6; }
+int run() {
+    Holder<int> held_one = {};
+    return f<V{3}>() + f<V{-2}>() + f<V{}>() + g<W{{'a', 0, 0}, true}>() + h<E{}>() + j<N{}>() + j<N{{4}, {}}>() +
+           k<M{2, 3, -1}>() + held(held_one);
+}

@@ -1,0 +1,14 @@
+struct FKey {
+  constexpr FKey() = default;
+  FKey(int InKey) { Key = (unsigned short)InKey; }
+  constexpr FKey(unsigned short InKey) : Key(InKey) {}
+  constexpr FKey(unsigned char InKey) = delete;
+  constexpr operator int() const { return Key; }
+  constexpr operator unsigned short() const { return Key; }
+  constexpr operator unsigned char() const = delete;
+private:
+  unsigned short Key = static_cast<unsigned short>(-1);
+};
+inline constexpr FKey InvalidKey = FKey();
+struct Sel { int Id; bool b; Sel() : Id(InvalidKey), b(false) {} void Reset() { Id = InvalidKey; } };
+int run() { Sel s; int a = InvalidKey; s.Reset(); return s.Id + a; }

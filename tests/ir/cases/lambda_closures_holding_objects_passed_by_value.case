@@ -1,0 +1,7 @@
+int ended = 0;
+struct H { int v; H(int x) : v(x) {} ~H() { ++ended; } };
+struct K { int v; K(int x) : v(x) {} K(const K& o) : v(o.v + 1) {} ~K() { ended += 100; } };
+template <class F> int call(F f) { return f(); }
+int with_h() { H h(3); return call([h] { return h.v; }); }
+int with_k() { K k(5); return call([k] { return k.v; }); }
+int run() { int a = with_h(); int b = with_k(); return a + b * 10 + ended * 1000; }

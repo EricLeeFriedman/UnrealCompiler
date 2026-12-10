@@ -12,6 +12,8 @@ int from_stream(const Stream& s) { return width(s); }
 int from_both(Both& b) { return width(b); }
 int from_deep(Deep& d) { return inner(d); }
 int bound(Stream& s) { Root& r = s; return r.width; }
+int member(Both* b) { return b->width + b->own; }
+int deep_member(const Deep& d) { return d.x * 2 + d.w; }
 // No object of these classes is made here: an object's bytes are written by hand instead, a
 // vbptr at its start and a vbtable whose entries each lead to a different number, so that the
 // entry read shows in the answer.
@@ -28,5 +30,7 @@ int run() {
   r += from_both(*reinterpret_cast<Both*>(raw)) * 100;
   r += from_deep(*reinterpret_cast<Deep*>(raw)) * 10000;
   r += bound(*reinterpret_cast<Stream*>(raw)) * 1000000;
+  r += member(reinterpret_cast<Both*>(raw)) * 3;
+  r += deep_member(*reinterpret_cast<const Deep*>(raw)) * 7;
   return r;
 }

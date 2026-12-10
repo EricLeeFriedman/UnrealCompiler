@@ -2273,7 +2273,21 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     u64 offset = 0;
     u32 bit = 0;
     u32 owner_inst = 0;
-    if (layout == nullptr || !field_place(s, layout, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) return fail(e, "a member whose place is not known");
+    if (layout == nullptr) return fail(e, "a member whose place is not known");
+    if (!field_place(s, layout, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) {
+        // A member of a virtual base: that base is found through the object's vbtable.
+        bool found = false;
+        for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && !found && (layout->flags & kLayoutVbptr); ++i) {
+            const BasePlace& base = s->bases.data[layout->first_base + i];
+            const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+            u32 index = 0;
+            if (inner == nullptr || !field_place(s, inner, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) continue;
+            if (!vbtable_index(s, layout, inner, &index, 0)) break;
+            address = virtual_base_address(e, address, layout->vbptr_offset, index);
+            found = true;
+        }
+        if (!found) return fail(e, "a member whose place is not known");
+    }
     if (bit_width != 0) {
         // A bit-field: some of the bits of the bytes from there. (They never reach past the
         // unit of the declared type the field is in, so 64 bits hold them.)

@@ -4778,6 +4778,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     return type_expr(t, node, 0).type != 0 ? 1 : -1;
                 }
             }
+            if (operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList && p->nodes.data[operand].first == 0) {
+                // "TEqualTo<>{}": a class value-initialized, where it can be.
+                QualType target = node_type(t, n.first);
+                if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) return class_list_value_inits(s, target);
+            }
             if (operand == 0 || p->nodes.data[operand].next != 0 || p->nodes.data[operand].kind == NodeKind::InitList) return -1;
             int inner = expr_valid(t, operand, depth + 1);
             if (inner <= 0) return inner;

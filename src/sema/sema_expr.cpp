@@ -3363,6 +3363,8 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     list.is_list = true;
     bool uniform = true;
     u32 items = 0;
+    QualType elems[8] = {};
+    u32 recorded = 0;
     // (The first initializer's type stands for the list's elements where an
     // initializer_list constructor is judged: one element that cannot be its element type
     // is enough to rule it out.)
@@ -3399,6 +3401,11 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.list_lists = 0;
         Expr one = type_expr(t, item, depth + 1);
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
+        if (recorded == items && recorded < 8 && type != 0 && !one.is_null && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
+            canonical_type(s, type).builtin != Builtin::Void) {
+            QualType held = canonical(s, one.type);
+            elems[recorded++] = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
+        }
         if (items++ == 0) {
             if (type != 0) list.type = type;
             list.list_category = one.category;
@@ -3408,6 +3415,11 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
     list.list_uniform = uniform && items != 0 && canonical_type(s, list.type).builtin != Builtin::Void;
+    if (items >= 2 && items <= 8 && recorded == items) {
+        // (Each initializer's type, for judging a constructor of a parameter's class.)
+        list.list_elems = s->type_lists.count + 1;
+        for (u32 i = 0; i < recorded; ++i) s->type_lists.push(elems[i]);
+    }
     return list;
 }
 

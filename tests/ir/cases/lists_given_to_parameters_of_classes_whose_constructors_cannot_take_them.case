@@ -1,0 +1,21 @@
+class FArchive;
+struct Str {
+    int n;
+    Str() = default;
+    Str(Str&&) = default;
+    Str(const Str&) = default;
+    Str(const Str& o, int slack) : n(o.n + slack) {}
+    Str(Str&& o, int slack) : n(o.n + slack) {}
+    Str(const char* s) : n(1) {}
+    Str(int len, const char* s) : n(len) {}
+    Str(const char* s, int slack) : n(slack) {}
+};
+template <class K, class V> struct Tup { K Key; V Value; template <class A, class B> Tup(A&& a, B&& b) : Key(a), Value(b) {} };
+struct Map {
+    int got;
+    void Add(const Str& k) { got = 1; }
+    void Add(Str&& k) { got = 2; }
+    void Add(const Tup<Str, FArchive*>& p) { got = 3; }
+    void Add(Tup<Str, FArchive*>&& p) { got = 4; }
+};
+int run() { Map m{0}; const Str s{}; FArchive* a = nullptr; m.Add({s, a}); return m.got; }

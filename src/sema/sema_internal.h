@@ -295,6 +295,10 @@ struct Expr {
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
                         // + 1 (255 for more); 0 if they are not all lists
+    u32 list_elems;     // of a list of a few initializers none of which is a list, a pack or a null
+                        // pointer constant: where their types start in Sema::type_lists, + 1, each
+                        // a reference for one that is not a prvalue (an lvalue's "T&", an xvalue's
+                        // "T&&"); 0 if not recorded
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 

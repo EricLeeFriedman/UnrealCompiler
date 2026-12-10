@@ -18,6 +18,8 @@ namespace uc {
 
 static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* fn, u32* inst);
 
+static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only);
+
 namespace {
 
 enum class Rank : u8 {
@@ -1045,6 +1047,15 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             }
         }
         if (!to_list && arg.list_count > 1 && !list_may_make(s, target, arg.list_count, arg.list_lists >= 3 && arg.list_lists < 255)) return conv_of(Rank::None);
+        if (!to_list && arg.list_count > 1 && arg.list_elems != 0) {
+            // (Initializers whose types are known, of a class none of whose constructors can take
+            // them: "Add({Key, Value})" is not "Add(const FString&)", whose class has no
+            // constructor from an FString and a pointer.)
+            Expr elems[8] = {};
+            for (u32 i = 0; i < arg.list_count; ++i) elems[i] = expr_of_declared(s, s->type_lists.data[arg.list_elems - 1 + i], false);
+            OverloadResult made = constructors_in(s, target & ~kQualMask, elems, arg.list_count, true, true, true, false);
+            if (made.kind == Overload::None) return conv_of(Rank::None);
+        }
         if (!to_list && arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u)) return conv_of(Rank::None);
         if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (Several initializers of one class, for a class that is made of them only by a

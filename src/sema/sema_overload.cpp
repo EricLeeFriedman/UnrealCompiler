@@ -742,6 +742,25 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             c.rref = tc.kind == TypeKind::RValueRef;
             return c;
         }
+        // (Of one, "{x}", it is the conversion of x itself, [over.ics.list]: "ReadOnly({
+        // T::StaticStruct()})" given a "const UScriptStruct*" beside a TConstArrayView of them.
+        // An integer might be a null pointer constant, which its type does not tell: to a
+        // pointer it is judged only where it is known not to be one.)
+        if (arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) &&
+            (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
+            const Type element_type = canonical_type(s, arg.type);
+            bool maybe_null = (target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer ||
+                               (target_kind == TypeKind::Builtin && type_of(s, target).builtin == Builtin::NullPtr)) &&
+                              element_type.kind == TypeKind::Builtin && builtin_is_integer(element_type.builtin) && !arg.list_not_null;
+            if (element_type.kind != TypeKind::Builtin || (element_type.builtin != Builtin::Void && !maybe_null)) {
+                Conv c = convert(s, expr_of_declared(s, arg.type, false), target, true, false, 0);
+                c.is_ref = is_ref;
+                c.rref = tc.kind == TypeKind::RValueRef;
+                c.ref_quals = is_ref ? static_cast<u8>(qt_quals(target)) : 0;
+                c.perfect = false;
+                return c;
+            }
+        }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a
         // class made from it by one. (Its elements are checked once the function is chosen.)
@@ -1213,6 +1232,9 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         Entity owner = Entity{p->decls.data[fn].parent, owner_inst};
         if (owner.decl != 0 && p->decls.data[owner.decl].kind == DeclKind::FunctionTemplate) owner.decl = p->decls.data[owner.decl].parent;
         if (set->using_depth != 0) owner = set->using_class;
+        // (The class as its type names it: its first declaration, which is not its definition
+        // where "struct FElementID;" comes first.)
+        if (owner.decl != 0 && owner.inst == 0) owner.decl = tag_key(s, owner.decl);
         if (ot.kind == TypeKind::Record && owner.decl != 0 && !(ot.a == owner.decl && ot.d == owner.inst)) {
             int distance = base_distance(s, Entity{ot.a, ot.d}, owner, 0);
             if (distance > 0) {
@@ -1704,6 +1726,17 @@ OverloadResult choose(Set* set) {
         viable += c.state == kViable;
         maybe += c.state == kMaybe;
         if (c.state == kMaybe && out.why != kWhyTemplate) out.why = c.is_template && c.inst == 0 ? kWhyTemplate : kWhyConversion;
+    }
+    // (Whether every candidate is far: the built-in operator, which takes operands that are not
+    // classes exactly or by a promotion, beats each then.)
+    out.all_far = true;
+    for (const Candidate& c : set->list) {
+        if (c.state != kViable && c.state != kMaybe) continue;
+        if (c.conv_count == 0 || (c.state == kMaybe && c.is_template)) out.all_far = false;
+        for (u32 i = 0; i < c.conv_count; ++i) {
+            Rank rank = c.conv[i].rank;
+            if (rank == Rank::Exact || rank == Rank::Promotion || (rank == Rank::Unknown && !c.conv[i].user_at_best)) out.all_far = false;
+        }
     }
     if (viable == 0 && maybe == 0) {
         out.kind = Overload::None;

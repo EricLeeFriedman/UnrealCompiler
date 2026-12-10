@@ -1,0 +1,22 @@
+struct Id;
+struct Id {
+  int v;
+  Id() : v(-1) {}
+  Id(const int x) : v(x) {}
+  operator int() const { return v; }
+  bool operator==(const Id& o) const { return v == o.v; }
+  bool operator==(const int o) const { return v == o * 2; }
+  bool operator!=(const Id& o) const { return v != o.v; }
+  bool operator!=(const int o) const { return v != o; }
+};
+struct VertexId : Id {
+  VertexId() {}
+  VertexId(const Id e) : Id(e.v) {}
+  VertexId(const int x) : Id(x) {}
+};
+template <class K> struct Funcs { static bool matches(const K& a, const K& b) { return a == b; } };
+int run() {
+  VertexId a(3);
+  VertexId b(3);
+  return Funcs<VertexId>::matches(a, b) ? 1 : 0;
+}

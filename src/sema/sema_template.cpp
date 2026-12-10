@@ -2819,14 +2819,25 @@ static int models_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* o
 // down to something that differs in kind. "TArray<T*, A>" is not "TArray<FVector, B>";
 // "TVector<double, d>" is not "TVector<float, 3>". Inside a specialization's arguments the
 // types must be the very ones (no base stands for a class there).
-bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
+// `exact`: inside a specialization's arguments, where the qualifiers must be the very ones too
+// ("TArray<V*, A>&" given a TArray<const V*>): a type that is not a template parameter, written
+// with other qualifiers than the given type's, differs, and so does one written with a
+// qualifier the given type lacks.
+static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, bool exact) {
     if (depth > 6 || pattern == 0 || given == 0 || is_unresolved(s, given)) return false;
     const Type pc = type_of(s, canonical(s, pattern));
     const Type gc = canonical_type(s, given);
+    if (exact) {
+        u32 pq = qt_quals(canonical(s, pattern)) & (kQualConst | kQualVolatile);
+        u32 gq = qt_quals(canonical(s, given)) & (kQualConst | kQualVolatile);
+        if ((pq & ~gq) != 0) return true;
+        bool concrete = pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Enum || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::Record;
+        if (pq != gq && concrete) return true;
+    }
     switch (pc.kind) {
         case TypeKind::Pointer:
             if (gc.kind != TypeKind::Pointer) return true;
-            return certainly_differs(s, pc.a, gc.a, depth + 1);
+            return differs_in(s, pc.a, gc.a, depth + 1, exact);
         case TypeKind::Builtin:
             return gc.kind != TypeKind::Builtin || gc.builtin != pc.builtin;
         case TypeKind::Enum:
@@ -2865,13 +2876,16 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
                     continue;
                 }
                 if (pa.kind != ArgKind::Type || ga.kind != ArgKind::Type) continue;
-                // (Qualifiers apart: "const T" is deduced from a const type.)
-                if (certainly_differs(s, pa.type, ga.type, depth + 1)) return true;
+                if (differs_in(s, pa.type, ga.type, depth + 1, true)) return true;
             }
             return false;
         }
         default: return false;
     }
+}
+
+bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
+    return differs_in(s, pattern, given, depth, false);
 }
 
 // The standard library's std::is_invocable_v<F, Args...> and std::is_invocable_r_v<R, F,

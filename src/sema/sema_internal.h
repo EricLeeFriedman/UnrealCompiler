@@ -255,6 +255,7 @@ struct Expr {
     bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
                    // makes an object of whatever class the parameter is, if that class can be made of it
     u8 list_count; // how many initializers such a list has, 255 for more
+    bool list_not_null;  // such a list's first initializer is known not to be the literal 0 or nullptr
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 
@@ -574,6 +575,7 @@ struct OverloadResult {
     u8 why;       // not Chosen: kWhy, what stood in the way
     bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
     bool far;       // Chosen: no argument fits exactly or by a promotion
+    bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;

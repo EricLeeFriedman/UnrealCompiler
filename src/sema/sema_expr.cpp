@@ -4277,6 +4277,12 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
                 const Type to = canonical_type(s, converted.type);
                 if (!(to.kind == TypeKind::Builtin && to.builtin == Builtin::NullPtr)) converts = 0;
             }
+            if (converts == 1 && other.is_null && co.kind == TypeKind::Builtin && co.builtin != Builtin::NullPtr && converted.type != 0 &&
+                canonical_type(s, converted.type).kind == TypeKind::Pointer) {
+                // (A pointer does not become the integer 0 is: "c ? Obj.TreeAsset : NULL" of a
+                // TObjectPtr, which is made from the null pointer constant instead.)
+                converts = 0;
+            }
             if (converts == 0) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 // (With the qualifiers the class operand has: "const T".)

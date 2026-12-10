@@ -247,6 +247,8 @@ struct Emit {
     u32 fn;
     u32 inst;              // the instance the function is generated in, or 0
     QualType this_class;   // in a member function that is not static: the class "this" points to; else 0
+    Str this_at;           // while a default member initializer is made: the object, which "this" is
+                           //   there (this_class its class); empty elsewhere
     QualType result;       // what the function returns
     u32 temps;
     u32 labels;
@@ -2063,6 +2065,7 @@ Val rvalue_for(Emit* e, u32 node, QualType target);
 
 // The value of "this".
 Str this_pointer(Emit* e) {
+    if (e->this_at.len != 0) return e->this_at;
     if (e->this_class == 0) {
         fail(e, "this outside a member function");
         return Str{};
@@ -7420,6 +7423,8 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
 }
 
+void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualType field_type, TypeKind kind, u64 bits, Str address);
+
 // Member `i` of an object of `layout`'s class at `to`, given no initializer where the object
 // is made: its own initializer if it is declared with one; an object is made as one with
 // nothing written is.
@@ -7503,6 +7508,27 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         return;
     }
     Str address = offset_address(e, to, bits / 8);
+    // The initializer means what it does in the class (in a class template's instance, there:
+    // "Index = kNull"), wherever the object is made: typed there, generated here.
+    // ("this" there is the object made, wherever that is.)
+    Typer around = e->typer;
+    QualType this_before = e->this_class;
+    Str at_before = e->this_at;
+    if (fd.init != 0) {
+        body_begin(s, &e->typer, field, layout->inst);
+        e->this_class = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
+        e->this_at = to;
+    }
+    default_member_from(e, layout, field, field_type, kind, bits, address);
+    e->typer = around;
+    e->this_class = this_before;
+    e->this_at = at_before;
+}
+
+void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualType field_type, TypeKind kind, u64 bits, Str address) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Decl& fd = p->decls.data[field];
     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
         bind_member(e, field_type, fd.init, address);
     } else if (kind == TypeKind::Record) {
@@ -7539,13 +7565,6 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         if (init == 0) {
             value.scalar = sc;
             value.text = zero_text(s, field_type, sc);
-        } else if (layout->inst != 0) {
-            // In a class template's instance the initializer means what it does there
-            // ("Index = kNull", a constant of the instance): typed there, generated here.
-            Typer around = e->typer;
-            body_begin(s, &e->typer, field, layout->inst);
-            value = convert(e, rvalue(e, init), field_type & ~kQualMask, false);
-            e->typer = around;
         } else {
             value = convert(e, rvalue(e, init), field_type & ~kQualMask, false);
         }

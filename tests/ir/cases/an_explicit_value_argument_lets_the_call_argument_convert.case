@@ -1,0 +1,18 @@
+template <typename T, int N = 1> struct Ref { T* pixels; int width; };
+template <typename T, int N = 1> struct ConstRef {
+  const T* pixels; int width;
+  ConstRef(const Ref<T, N>& from) : pixels(from.pixels), width(from.width) {}
+};
+template <int N> int edges(const ConstRef<float, N>& r) { return r.width + N; }
+struct Corrector { template <int N> int protect(const ConstRef<float, N>& r) { return r.width * N; } };
+template <int N> int forward(const Ref<float, N>& r) { return edges<N>(r); }
+int edges(const ConstRef<float, 2>& r) { return r.width - 1; }
+
+int run() {
+  float data[2] = {};
+  float* p = data;
+  Ref<float, 3> three = {p, 4};
+  Ref<float, 2> two = {p, 5};
+  Corrector c = {};
+  return edges<3>(three) + c.protect<3>(three) * 10 + forward<3>(three) * 100 + edges(two) * 1000 + edges<2>(two) * 10000;
+}

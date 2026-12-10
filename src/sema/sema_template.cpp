@@ -1560,6 +1560,10 @@ bool arg_names_undeduced(Deduction* d, TArg arg, u32 depth) {
         return false;
     }
     if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template) return false;
+    if (arg.kind == ArgKind::ValueParam) {
+        int slot = slot_of(d, static_cast<u32>(arg.value));
+        return slot < 0 || d->slots[slot].kind == ArgKind::None;
+    }
     if (arg.kind != ArgKind::Type) return true;
     return is_unresolved(s, arg.type) && names_undeduced(d, arg.type, depth + 1);
 }
@@ -1606,6 +1610,11 @@ bool arg_names_beyond_written(Deduction* d, TArg arg, u32 written, u32 depth) {
         return false;
     }
     if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template) return false;
+    // (A value parameter: "const TRef<float, N>&" for "f<3>(x)".)
+    if (arg.kind == ArgKind::ValueParam) {
+        int slot = slot_of(d, static_cast<u32>(arg.value));
+        return slot < 0 || static_cast<u32>(slot) >= written;
+    }
     if (arg.kind != ArgKind::Type) return true;
     return is_unresolved(s, arg.type) && names_beyond_written(d, arg.type, written, depth + 1);
 }

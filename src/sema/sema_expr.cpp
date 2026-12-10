@@ -4880,6 +4880,27 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             }
             Expr e = type_expr(t, node, 0);
             if (t->invalid) return 0;
+            if (e.type != 0 && n.kind == NodeKind::Binary && left.type != 0) {
+                // "a == b" and "a < b" of two pointers: ill-formed where neither converts to the
+                // other ("Base* == Other*", "int* == float*"). (Pointees that are themselves
+                // pointers, or differ only in cv, may still meet in a type both convert to.)
+                Tok op = static_cast<Tok>(n.op);
+                bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater ||
+                                op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::Spaceship;
+                Expr right = compares ? type_expr(t, p->nodes.data[n.first].next, 0) : Expr{};
+                const Type lc = right.type != 0 ? canonical_type(s, left.type) : Type{};
+                const Type rc = right.type != 0 ? canonical_type(s, right.type) : Type{};
+                if (lc.kind == TypeKind::Pointer && rc.kind == TypeKind::Pointer) {
+                    QualType la = canonical(s, lc.a) & ~kQualMask;
+                    QualType ra = canonical(s, rc.a) & ~kQualMask;
+                    const Type lp = canonical_type(s, la);
+                    const Type rp = canonical_type(s, ra);
+                    bool plain = la != ra && lp.kind != TypeKind::Pointer && rp.kind != TypeKind::Pointer && lp.kind != TypeKind::MemberPointer &&
+                                 rp.kind != TypeKind::MemberPointer && !(lp.kind == TypeKind::Builtin && lp.builtin == Builtin::Void) &&
+                                 !(rp.kind == TypeKind::Builtin && rp.builtin == Builtin::Void);
+                    if (plain && expr_converts(s, left, canonical(s, right.type) & ~kQualMask) == 0 && expr_converts(s, right, canonical(s, left.type) & ~kQualMask) == 0) return 0;
+                }
+            }
             if (e.type == 0 && n.kind == NodeKind::Unary && left.type != 0) {
                 // "*x" of a number and "-x" or "~x" of a pointer: no operator takes them.
                 const Type operand = canonical_type(s, left.type);
@@ -4934,7 +4955,14 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (one < 0) all = -1;
                     }
                     if (all <= 0) return all;
-                    return constructor_for(t, target, node, false, 0).kind == Overload::Chosen ? 1 : -1;
+                    // "T()": as the class is value-initialized, which is ill-formed where its
+                    // default constructor is deleted or none takes no arguments.
+                    if (operand == 0) return class_value_inits(s, target);
+                    // (A constructor the class does not declare: the aggregate's, from its
+                    // members.)
+                    OverloadResult chosen = constructor_for(t, target, node, false, 0);
+                    if (chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone) return 1;
+                    return constructor_usable(s, chosen);
                 }
                 if (target == 0 && !listed && operand != 0 && p->nodes.data[operand].next != 0) {
                     // "TStringView(Ptr, Size)": a class template's instance its arguments deduce.

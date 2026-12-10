@@ -9,7 +9,7 @@ L0:
   %m3 = alloca [1 x i8], align 1
   call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
-  %t1 = call i32 @"??$f@$$V@@YAHU?$seq@$$V@@@Z"(i8 %t0)
+  %t1 = call i32 @"??$f@$S@@YAHU?$seq@$S@@@Z"(i8 %t0)
   call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t2 = load i8, ptr %m1, align 1
   %t3 = call i32 @"??$f@$00@@YAHU?$seq@$00@@@Z"(i8 %t2)
@@ -17,7 +17,7 @@ L0:
   %t5 = add nsw i32 %t1, %t4
   call void @llvm.memset.p0.i64(ptr align 1 %m2, i8 0, i64 1, i1 false)
   %t6 = load i8, ptr %m2, align 1
-  %t7 = call i32 @"??$g@$$V@@YAHU?$seq@$$V@@@Z"(i8 %t6)
+  %t7 = call i32 @"??$g@$S@@YAHU?$seq@$S@@@Z"(i8 %t6)
   %t8 = mul nsw i32 %t7, 100
   %t9 = add nsw i32 %t5, %t8
   call void @llvm.memset.p0.i64(ptr align 1 %m3, i8 0, i64 1, i1 false)
@@ -28,7 +28,7 @@ L0:
   ret i32 %t13
 }
 
-define linkonce_odr dso_local i32 @"??$f@$$V@@YAHU?$seq@$$V@@@Z"(i8 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$f@$S@@YAHU?$seq@$S@@@Z"(i8 %a0) comdat {
 L0:
   %v32 = alloca [1 x i8], align 1
   %v35 = alloca [1 x i8], align 1
@@ -38,7 +38,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$f@$$V@@YAHU?$seq@$$V@@@Z" = comdat any
+$"??$f@$S@@YAHU?$seq@$S@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$f@$00@@YAHU?$seq@$00@@@Z"(i8 %a0) comdat {
 L0:
@@ -55,7 +55,7 @@ L0:
 
 $"??$f@$00@@YAHU?$seq@$00@@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$g@$$V@@YAHU?$seq@$$V@@@Z"(i8 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$g@$S@@YAHU?$seq@$S@@@Z"(i8 %a0) comdat {
 L0:
   %v37 = alloca [1 x i8], align 1
   %v40 = alloca [1 x i8], align 1
@@ -65,7 +65,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$g@$$V@@YAHU?$seq@$$V@@@Z" = comdat any
+$"??$g@$S@@YAHU?$seq@$S@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$g@$04@@YAHU?$seq@$04@@@Z"(i8 %a0) comdat {
 L0:

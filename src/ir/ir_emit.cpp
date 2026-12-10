@@ -3734,13 +3734,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         if (e->pack_captured && is_reference(s, element)) element = canonical_type(s, element).a;
         return local_value(e, e->pack_first_slot + at - 1, element);
     }
-    QualType declared = declared_type(e, decl);
-    if ((declared == 0 || is_unresolved(s, declared)) && d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class) {
-        // A static member of a class template's instance: its type is read in that instance.
+    QualType declared = 0;
+    if (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        // A static member of a class template's instance: its type is read in that instance,
+        // not in the function's ("FVector::OneVector" in a function template whose own
+        // parameter is also named T).
         u32 named = 0;
         u32 member_inst = 0;
         if (static_member_named(e, node, &named, &member_inst) && named == decl && member_inst != 0) declared = decl_type(s, decl, member_inst);
     }
+    if (declared == 0 || is_unresolved(s, declared)) declared = declared_type(e, decl);
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a variable with no type");
     Val v = {};
     v.is_lvalue = true;

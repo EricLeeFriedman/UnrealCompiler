@@ -4264,15 +4264,18 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         }
         if (operand.kind == NodeKind::Name && operand.extra != 0 && operand.extra != operand.tok && resolve_name(t, operand, &decl, &inst)) {
             const Decl& d = p->decls.data[decl];
-            const DeclSyntax* sx = syntax_or_null(s, decl);
-            bool is_static = d.kind == DeclKind::Function && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+            // (Of a member function template, "&C::f<A>": its specialization the name chooses.)
+            bool from_template = d.kind == DeclKind::FunctionTemplate && d.target != 0;
+            const DeclSyntax* sx = syntax_or_null(s, from_template ? d.target : decl);
+            bool is_static = (d.kind == DeclKind::Function || from_template) && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
             bool member = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class;
-            if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function)) {
+            if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function || from_template)) {
                 // Not for a member of an anonymous struct: the class the pointer is into is then
                 // not simply where the member is written. (In a template's instance, the class
                 // is that instance's: "&STableRow::GetBorder" in STableRow<T>.)
                 if (p->decls.data[d.parent].name == 0 || is_explicit_specialization(s, d.parent)) return unknown();
-                Expr member_type = decl_expr(t, decl, inst, depth);
+                Expr member_type = from_template ? type_expr(t, n.first, depth + 1) : decl_expr(t, decl, inst, depth);
+                if (from_template && (member_type.type == 0 || canonical_type(s, member_type.type).kind != TypeKind::Function)) return unknown();
                 if (d.kind == DeclKind::Field) {
                     QualType declared = expr_decl_type(s, decl, inst);
                     if (declared == 0 || is_unresolved(s, declared)) return unknown();

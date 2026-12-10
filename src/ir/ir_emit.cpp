@@ -4178,9 +4178,14 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
     u32 decl = 0;
     u32 inst = 0;
-    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !body_name(&e->typer, named, &decl, &inst) || p->decls.data[decl].kind != DeclKind::Function) {
+    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !body_name(&e->typer, named, &decl, &inst)) {
         return fail(e, "a pointer to a member function that is not named");
     }
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) {
+        // "&C::f<A>": the specialization semantic analysis chose for it.
+        if (!body_callee(&e->typer, named, &decl, &inst)) return fail(e, "a pointer to a member function template's specialization not chosen");
+    }
+    if (p->decls.data[decl].kind != DeclKind::Function) return fail(e, "a pointer to a member function that is not named");
     return member_function_value(e, decl, inst, type);
 }
 

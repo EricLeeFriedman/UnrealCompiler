@@ -9622,7 +9622,31 @@ Val cast_expr(Emit* e, u32 node) {
     const Node& n = s->p->nodes.data[node];
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0) return fail(e, "a cast with no type");
-    if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return fail(e, "dynamic_cast");
+    if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) {
+        // To the class itself or one of its bases, which needs no type information: the same
+        // as static_cast ("*dynamic_cast<const IMeshMergeUtilities*>(&Utilities)"). A cast down
+        // or across asks the object's type at run time, which Unreal builds without.
+        Expr operand = n.last != 0 ? body_expr(&e->typer, n.last) : Expr{};
+        if (operand.type == 0) return fail(e, "dynamic_cast");
+        QualType from = canonical(s, operand.type) & ~kQualMask;
+        QualType to = canonical(s, typed.type) & ~kQualMask;
+        const Type tc = canonical_type(s, to);
+        if (tc.kind == TypeKind::Pointer) {
+            const Type fc = canonical_type(s, from);
+            if (fc.kind != TypeKind::Pointer) return fail(e, "dynamic_cast");
+            from = canonical(s, fc.a) & ~kQualMask;
+            to = canonical(s, tc.a) & ~kQualMask;
+        }
+        bool up = from == to;
+        if (!up && canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
+            const Type fr = canonical_type(s, from);
+            const Type tr = canonical_type(s, to);
+            bool derived = false;
+            Why why = Why::None;
+            up = is_base_of(s, Entity{tr.a, tr.d}, Entity{fr.a, fr.d}, &derived, &why, 0) && derived;
+        }
+        if (!up) return fail(e, "dynamic_cast to a class that is not a base, which asks the type at run time");
+    }
     if (n.last == 0 || n.last == n.first) return fail(e, "a cast without an operand");
     if (scalar_of(s, typed.type).kind == kVoid) {
         // "(void)x": x is worked out, whatever it is, and nothing is made of it.

@@ -1184,6 +1184,19 @@ bool is_constrained_param(const Sema* s, u32 param) {
 
 }  // namespace
 
+// The word that ends type template parameter `param`'s constraint ("Col" of "Col... Ts",
+// "integral" of "std::integral T"); 0 for "class" and "typename", and for other parameters.
+u32 param_constraint_word(const Sema* s, u32 param) {
+    if (!is_constrained_param(s, param)) return 0;
+    const Decl& d = s->p->decls.data[param];
+    u32 tok = d.tok;
+    for (u32 steps = 0; d.name != 0 && steps < 2 && tok > 0 && !(tok_at(s, tok).kind == Tok::Identifier && tok_at(s, tok).ident == d.name); ++steps) --tok;
+    if (d.name != 0 && tok > 0) --tok;
+    if (tok > 0 && tok_is(s, tok, Tok::Ellipsis)) --tok;
+    const PpToken& word = tok_at(s, tok);
+    return word.kind == Tok::Identifier ? word.ident : ~0u;
+}
+
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
@@ -1452,6 +1465,31 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     }
     if (at.c == 0) return true;
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
+}
+
+int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {
+    const Parser* p = s->p;
+    u32 a_fn = p->decls.data[a].target;
+    u32 b_fn = p->decls.data[b].target;
+    if (a_fn == 0 || b_fn == 0) return 0;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    if (da.count != db.count) return 0;
+    bool a_constrained = leading_requires(s, a_fn) != 0 || trailing_requires(s, a_fn) != 0;
+    bool b_constrained = leading_requires(s, b_fn) != 0 || trailing_requires(s, b_fn) != 0;
+    for (u32 i = 0; i < da.count; ++i) {
+        // (Template heads alike but for their constraints: parameters of the same kinds.)
+        const Decl& x = p->decls.data[da.params[i]];
+        const Decl& y = p->decls.data[db.params[i]];
+        if (x.kind != y.kind || (x.flags & kDeclPack) != (y.flags & kDeclPack)) return 0;
+        a_constrained = a_constrained || is_constrained_param(s, da.params[i]);
+        b_constrained = b_constrained || is_constrained_param(s, db.params[i]);
+    }
+    if (a_constrained == b_constrained) return 0;
+    if (!deducible_from(s, a, b, argc) || !deducible_from(s, b, a, argc) || reference_qualifier_order(s, a, b, argc) != 0) return 0;
+    return a_constrained ? -1 : 1;
 }
 
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc) {

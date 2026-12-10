@@ -4722,6 +4722,17 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
     const Node n = p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Paren: return expr_valid(t, n.first, depth + 1);
+        case NodeKind::InitList: {
+            // "{}" or "{a, b}" given to a function, "Val.IsMatch({}, {})": its elements; whether
+            // it makes the parameter is the call's to judge, as it is typed.
+            int all = 1;
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                int one = expr_valid(t, child, depth + 1);
+                if (one == 0) return 0;
+                if (one < 0) all = -1;
+            }
+            return all;
+        }
         case NodeKind::Comma: {
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
@@ -5377,6 +5388,27 @@ QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid) {
     return e.type;
 }
 
+// The type "decltype(operand)" stands for in instance env.inst of template env.of, where the
+// operand names the template's parameters and what is declared around it but no function's
+// parameters. 0 if that is not known; *invalid if the operand certainly has no type.
+static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) {
+    if (env.inst == 0 || env.of == 0) return 0;
+    Typer t = {};
+    t.s = s;
+    t.env = env;
+    t.function = env.of;
+    t.body_inst = env.inst;
+    t.judging = true;
+    ++s->unevaluated;
+    Expr e = type_expr(&t, operand, 0);
+    // (One with no type may be one that certainly has none: the alias is no type then.)
+    if (e.type == 0 && !t.invalid && expr_valid(&t, operand, 0) == 0) t.invalid = true;
+    --s->unevaluated;
+    if (t.invalid) *invalid = true;
+    if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+    return e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
+}
+
 QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     const Parser* p = s->p;
     *invalid = false;
@@ -5431,21 +5463,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         // In no function: an alias template's own type, in an instance of it
         // ("template <class A> using TSize = decltype(std::declval<A&>().Size());"). The
         // operand names the template's parameters and what is declared around it.
-        if (env.inst == 0 || env.of == 0) return 0;
-        Typer t = {};
-        t.s = s;
-        t.env = env;
-        t.function = env.of;
-        t.body_inst = env.inst;
-        t.judging = true;
-        ++s->unevaluated;
-        Expr e = type_expr(&t, *kept, 0);
-        // (One with no type may be one that certainly has none: the alias is no type then.)
-        if (e.type == 0 && !t.invalid && expr_valid(&t, *kept, 0) == 0) t.invalid = true;
-        --s->unevaluated;
-        if (t.invalid) *invalid = true;
-        if (e.type == 0 || is_unresolved(s, e.type)) return 0;
-        return e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
+        return instance_decltype(s, *kept, env, invalid);
     }
     // In the function's own declaration, "auto f(T x) -> decltype(g(x))": apart, since the
     // typer reads the function's type to begin.
@@ -5467,7 +5485,11 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
                 break;
             }
         }
-        return trailing ? trailing_decltype(s, tok, fn, env, *kept, invalid) : 0;
+        if (trailing) return trailing_decltype(s, tok, fn, env, *kept, invalid);
+        // In a function template's parameters, for its arguments being substituted,
+        // "R(decltype(&C::template Requires<Ts...>)*)" (TModels_V): as before the declaration,
+        // naming the template's parameters and what is declared around it.
+        return env.of == fn ? instance_decltype(s, *kept, env, invalid) : 0;
     }
     Typer t = {};
     if (env.inst != 0) {

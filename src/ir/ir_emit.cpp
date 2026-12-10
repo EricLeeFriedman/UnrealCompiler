@@ -11604,6 +11604,12 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     u32 init = d.init;
     const Node* in = &p->nodes.data[init];
     bool zero = false;
+    if (in->kind == NodeKind::InitList && in->first != 0 && in->first == in->last && canonical_type(s, type).kind == TypeKind::Array &&
+        p->nodes.data[in->first].kind == NodeKind::String && scalar_of(s, canonical_type(s, type).a).kind == kInt) {
+        // "char d[2] = {"."}": the literal in braces, as without them.
+        init = in->first;
+        in = &p->nodes.data[init];
+    }
     if (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) {
         if (canonical_type(s, type).kind == TypeKind::Array) {
             if (in->kind != NodeKind::InitList) {

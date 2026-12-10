@@ -3264,6 +3264,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) {
         if (p->nodes.data[item].kind == NodeKind::Pack) {
             // ("{ Columns::StaticStruct()... }": an initializer for each element of the pack.)
+            list.list_lists = 0;
             PackUse use = {};
             if (!body_pack_use(t, item, &use)) return Expr{};
             for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < 16)); ++k) {
@@ -3283,9 +3284,14 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         }
         if (p->nodes.data[item].kind == NodeKind::InitList) {
             uniform = false;
+            u32 inner = 0;
+            for (u32 child = p->nodes.data[item].first; child != 0 && inner < 254; child = p->nodes.data[child].next) inner += p->nodes.data[child].kind == NodeKind::Pack ? 254 : 1;
+            list.list_nested = items == 0 && p->nodes.data[item].next == 0 ? static_cast<u8>(inner + 1) : 0;
+            if (items == 0 || (list.list_lists != 0 && inner + 1 < list.list_lists)) list.list_lists = static_cast<u8>(inner + 1);
             ++items;
             continue;
         }
+        list.list_lists = 0;
         Expr one = type_expr(t, item, depth + 1);
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
         if (items++ == 0) {

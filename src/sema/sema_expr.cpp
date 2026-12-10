@@ -1613,14 +1613,57 @@ static u32 first_token(const Parser* p, u32 node, u32 depth) {
     return least;
 }
 
-bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out);
+// Token ranges [first, end) that a pack's pattern leaves to expansions of their own: a
+// "pattern..." or a fold inside it, whose packs are not the outer pattern's
+// ("{ (f<Indices>(ts...), 0)... }" expands Indices, and each element expands ts).
+struct InnerExpansions {
+    u32 first[8];
+    u32 end[8];
+    u32 count;
+    bool overflow;
+};
+UC_ASSERT_PLAIN_DATA(InnerExpansions);
+
+static void inner_expansions(Sema* s, u32 node, InnerExpansions* out, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 64) return;
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& c = p->nodes.data[child];
+        u32 end = 0;
+        if (c.kind == NodeKind::Pack && c.first != 0) end = c.tok + 1;
+        if (c.kind == NodeKind::Fold) {
+            u32 close = skip_group(s, c.tok, p->toks.count);
+            if (close == 0) {
+                out->overflow = true;
+                return;
+            }
+            end = close + 1;
+        }
+        if (end == 0) {
+            inner_expansions(s, child, out, depth + 1);
+            continue;
+        }
+        if (out->count == 8) {
+            out->overflow = true;
+            return;
+        }
+        out->first[out->count] = first_token(p, child, 0);
+        out->end[out->count] = end;
+        ++out->count;
+    }
+}
+
+bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner);
 
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
     const Parser* p = t->s->p;
     const Node n = p->nodes.data[pack_node];
     *out = {};
     if (n.kind != NodeKind::Pack || n.first == 0) return false;
-    return pack_use_between(t, first_token(p, n.first, 0), n.tok, out);
+    InnerExpansions inner = {};
+    inner_expansions(t->s, pack_node, &inner, 0);
+    if (inner.overflow) return false;
+    return pack_use_between(t, first_token(p, n.first, 0), n.tok, out, &inner);
 }
 
 bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
@@ -1634,12 +1677,12 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     if (n.first == n.last) {
         out->pattern = n.first;
         out->left = tok_is(s, n.tok + 1, Tok::Ellipsis);
-        return pack_use_between(t, n.tok + 1, close, &out->use);
+        return pack_use_between(t, n.tok + 1, close, &out->use, nullptr);
     }
     // Two operands: the one that names a pack is the pattern.
     u32 second = first_token(p, n.last, 0);
     if (second <= n.tok + 1 || second >= close) return false;
-    if (pack_use_between(t, n.tok + 1, second, &out->use)) {
+    if (pack_use_between(t, n.tok + 1, second, &out->use, nullptr)) {
         out->pattern = n.first;
         out->first = n.last;
         return true;
@@ -1647,24 +1690,56 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     out->pattern = n.last;
     out->first = n.first;
     out->left = true;
-    return pack_use_between(t, second, close, &out->use);
+    return pack_use_between(t, second, close, &out->use, nullptr);
 }
 
-// The packs named by the tokens from `first` up to `end`, as body_pack_use gives them.
-bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out) {
+// The packs named by the tokens from `first` up to `end`, as body_pack_use gives them, but for
+// those in `inner` (if given).
+bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner) {
     Sema* s = t->s;
     const Parser* p = s->p;
     *out = {};
     if (first >= end) return false;
-    for (u32 tok = first; tok < end; ++tok) {
-        const PpToken& word = tok_at(s, tok);
-        if (word.kind != Tok::Identifier || word.reserved != 0) continue;
-        u32 decl = p->tok_ref.data[tok];
-        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
-        if (out->param != 0 && out->param != decl) return false;
-        out->param = decl;
+    // The ranges of tokens read: [first, end) without the inner expansions, in order.
+    u32 from[9];  // plain-data-ok: `ranges` fills them
+    u32 to[9];    // plain-data-ok: `ranges` fills them
+    u32 ranges = 0;
+    u32 next = first;
+    for (u32 i = 0; inner != nullptr && i < inner->count; ++i) {
+        if (inner->first[i] < next || inner->end[i] > end) return false;
+        from[ranges] = next;
+        to[ranges++] = inner->first[i];
+        next = inner->end[i];
     }
-    bool named = find_packs(s, first, end, t->env, out->packs, 8, &out->found, &out->count);
+    from[ranges] = next;
+    to[ranges++] = end;
+    for (u32 r = 0; r < ranges; ++r) {
+        for (u32 tok = from[r]; tok < to[r]; ++tok) {
+            const PpToken& word = tok_at(s, tok);
+            if (word.kind != Tok::Identifier || word.reserved != 0) continue;
+            u32 decl = p->tok_ref.data[tok];
+            if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
+            if (out->param != 0 && out->param != decl) return false;
+            out->param = decl;
+        }
+    }
+    bool named = true;
+    for (u32 r = 0; r < ranges; ++r) {
+        u32 packs[8];  // plain-data-ok: find_packs fills `found` of them
+        u32 found = 0;
+        u32 count = 0;
+        if (find_packs(s, from[r], to[r], t->env, packs, 8, &found, &count)) {
+            if (out->found != 0 && count != out->count) named = false;
+            out->count = count;
+        } else if (found != 0) {
+            named = false;
+        }
+        for (u32 i = 0; i < found; ++i) {
+            bool seen = false;
+            for (u32 k = 0; k < out->found; ++k) seen = seen || out->packs[k] == packs[i];
+            if (!seen && out->found < 8) out->packs[out->found++] = packs[i];
+        }
+    }
     if (!named && out->found != 0) return false;  // a pack with no argument here
     if (out->param != 0 && out->param == t->auto_pack) {
         // (A lambda's "auto&&... Values", bound for this call.)

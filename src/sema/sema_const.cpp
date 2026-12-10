@@ -2283,6 +2283,27 @@ QualType callee_closure(Eval* e, const Node& callee) {
 // arguments' values.
 bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth);
 
+// A field of an object, "T().value" or "T{}.value" outside any call: the object is made in
+// cells of its own, as for a call.
+bool eval_member_of(Eval* e, u32 node, Value* out, u32 depth) {
+    if (e->cells != nullptr) return eval_member(e, node, out, depth);
+    // (Of an object a call returns, that call keeps it: read as it is.)
+    Why before = e->why;
+    if (eval_member(e, node, out, depth)) return true;
+    e->why = before;
+    Sema* s = e->s;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    own.cap = 1024;
+    own.data = push_array<Value>(&s->scratch, own.cap);
+    e->cells = &own;
+    bool ok = eval_member(e, node, out, depth);
+    if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+    e->cells = nullptr;
+    temp_end(temp);
+    return ok;
+}
+
 // (The store of arrays is there before the outermost call's arguments are read: a string
 // literal among them is an array too.)
 bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
@@ -2670,9 +2691,9 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 found = 0;
             u32 found_inst = 0;
             Why why = Why::None;
-            if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &found_inst, &why, 0) != Found::Yes) return eval_member(e, node, out, depth);
+            if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &found_inst, &why, 0) != Found::Yes) return eval_member_of(e, node, out, depth);
             const Decl& fd = s->p->decls.data[found];
-            if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return eval_member(e, node, out, depth);
+            if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return eval_member_of(e, node, out, depth);
             if (!decl_value_any(s, found, found_inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
             return true;
         }

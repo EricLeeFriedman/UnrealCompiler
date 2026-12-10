@@ -4537,9 +4537,11 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
             t->this_known = !t->in_template && inst == 0 && !is_explicit_specialization(s, scope.owner);
             // Whether it is a const member function: its type says, even where the rest of
             // the type depends on a template's parameters.
-            QualType type = expr_decl_type(s, function, inst);
+            QualType type = d.kind == DeclKind::Field ? 0 : expr_decl_type(s, function, inst);
             const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
-            if (ft.kind == TypeKind::Function) {
+            if (d.kind == DeclKind::Field) {
+                // A default member initializer: read as in a constructor of the class.
+            } else if (ft.kind == TypeKind::Function) {
                 t->is_const = (ft.flags & kTypeConst) != 0;
             } else if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Cycle && sx != nullptr) {
                 // Its type is being worked out from what this very body returns ("auto f()
@@ -4578,10 +4580,13 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
     bool local_class = cls_inst == 0 && inst != 0 && (p->decls.data[t->cls].flags & kDeclLocal) && !(s->insts.data[inst].flags & (kInstDependent | kInstRaw));
     if (local_class) cls_inst = inst;
     t->cls_inst = cls_inst;
-    QualType type = decl_type(s, function, inst);
+    bool field = p->decls.data[function].kind == DeclKind::Field;
+    QualType type = field ? 0 : decl_type(s, function, inst);
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
     const DeclSyntax* sx = syntax_or_null(s, function);
-    if (ft.kind == TypeKind::Function) {
+    if (field) {
+        // A default member initializer: read as in a constructor of the class.
+    } else if (ft.kind == TypeKind::Function) {
         t->is_const = (ft.flags & kTypeConst) != 0;
     } else if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Cycle && sx != nullptr) {
         // Its type is being worked out from what this very body returns ("decltype(auto) f(

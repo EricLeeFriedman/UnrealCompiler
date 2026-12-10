@@ -1540,9 +1540,14 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
         const LambdaInfo& info = m->lambdas.data[i];
         pass.size = info.size;
         pass.align = info.align;
-        // (One that holds objects with constructors or destructors is passed as such a class
-        // is: by the address of the caller's copy, which the callee ends.)
-        bool small = !info.has_objects && (info.size == 1 || info.size == 2 || info.size == 4 || info.size == 8);
+        // (One that holds objects is passed as such a class is: in a register where each
+        // object's copy constructor is trivial, else by the address of the caller's copy; the
+        // callee ends it either way.)
+        bool small = info.size == 1 || info.size == 2 || info.size == 4 || info.size == 8;
+        for (u32 k = 0; small && info.has_objects && k < info.capture_count; ++k) {
+            const Capture& held = m->captures.data[info.first_capture + k];
+            if (held.object && !held.by_ref && !copy_trivial(s, held.type, 0)) small = false;
+        }
         pass.how = small ? kPassCoerced : kPassAddress;
         if (small) pass.scalar = Scalar{kInt, static_cast<u8>(info.size * 8), false};
         break;

@@ -1,0 +1,5 @@
+struct Caps { int Flags; bool HasZero : 1; bool HasDtor : 1; int Extra = 7; bool Last : 1; };
+template <class T> struct Traits { enum { WithZero = 0, WithNoDtor = 1 }; };
+template <class T> constexpr Caps get_caps() { using TT = Traits<T>; constexpr Caps c{ .Flags = 3, .HasZero = TT::WithZero, .HasDtor = !TT::WithNoDtor, .Last = true }; return c; }
+template <class T> int pick() { int r = 0; if constexpr (!get_caps<T>().HasZero) r += 1; if constexpr (get_caps<T>().HasDtor) r += 2; if constexpr (get_caps<T>().Extra == 7) r += 4; if constexpr (get_caps<T>().Last) r += 8; return r; }
+int run() { return pick<int>(); }

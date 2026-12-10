@@ -1,0 +1,5 @@
+struct Vec { double x; Vec(double a) : x(a) {} };
+struct Count { operator int() const { return 1; } };
+struct OnlyMutable { operator long() { return 2; } };
+template <class A, class B> int test() { if constexpr (__is_constructible(A, B)) return 1; else return 2; }
+int run() { return test<int, Vec>() + test<float, Vec>() * 10 + test<int, Count>() * 100 + test<long, const OnlyMutable>() * 10000; }

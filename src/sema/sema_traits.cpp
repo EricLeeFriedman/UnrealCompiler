@@ -1042,7 +1042,16 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 if (plain.kind == TypeKind::Record) {
                     // A conversion function: yes where one converts implicitly (an explicit one
                     // may also, which is not told from here).
-                    if (trait == Trait::IsConstructible && converts(s, types[1], types[0], why) == Answer::Yes) result = Answer::Yes;
+                    // (No where the class and its bases have no conversion function to a number,
+                    // an enum or a pointer that its object's constness lets be called at all,
+                    // explicit ones counted.)
+                    Expr object = expr_of_declared(s, types[1], false);
+                    Expr scalar = {};
+                    if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 0) {
+                        result = Answer::No;
+                    } else if (trait == Trait::IsConstructible && converts(s, types[1], types[0], why) == Answer::Yes) {
+                        result = Answer::Yes;
+                    }
                     break;
                 }
                 Answer implicit = converts(s, types[1], types[0], why);

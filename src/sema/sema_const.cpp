@@ -2227,7 +2227,21 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
         if (ft == 0 || is_unresolved(s, ft)) return fail(e, Why::Call);
         u32 slots = slot_count(s, ft, 0);
         if (slots == 0) return fail(e, Why::Call);
-        if (*item != 0) {
+        u32 designated = 0;
+        if (*item != 0 && p->nodes.data[*item].kind == NodeKind::Designator) {
+            // ".m = value": the members before m that the list leaves out take their defaults;
+            // the value is m's. (Written in the members' order.)
+            const Node& dn = p->nodes.data[*item];
+            const PpToken& word = tok_at(s, dn.tok);
+            if (word.kind != Tok::Identifier || dn.last == 0 || is_union) return fail(e, Why::Call);
+            if (word.ident == p->decls.data[field].name) designated = *item;
+        }
+        if (designated != 0) {
+            u32 value = p->nodes.data[designated].last;
+            if (!fill_slots(e, ft, object, at + offset, &value, false, depth + 1)) return false;
+            if (value != 0) return fail(e, Why::Call);
+            *item = p->nodes.data[designated].next;
+        } else if (*item != 0 && p->nodes.data[*item].kind != NodeKind::Designator) {
             if (!fill_slots(e, ft, object, at + offset, item, false, depth + 1)) return false;
         } else if (p->decls.data[field].init != 0) {
             // A default member initializer, of a member that holds one value.

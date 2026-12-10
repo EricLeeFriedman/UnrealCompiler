@@ -1,0 +1,28 @@
+namespace M { template <class T> struct V2; }
+using V2f = M::V2<float>;
+namespace M {
+template <class T> struct V2 {
+    T X, Y;
+    V2() = default;
+    V2(T x, T y) : X(x), Y(y) {}
+    V2 operator*(T s) const { return V2(X * s + 100, Y * s + 100); }
+    V2 operator/(T s) const { return V2(X / s + 100, Y / s + 100); }
+    int Sum() const { return int(X + Y); }
+};
+}
+struct D : V2f {
+    D() = default;
+    D(V2f v) : V2f(v) {}
+    D(float x, float y) : V2f(x, y) {}
+    friend D operator*(const D& a, float b) { return D(a.X * b, a.Y * b); }
+    friend D operator/(const D& a, float b) { return D(a.X / b, a.Y / b); }
+};
+struct E : D { E(float x, float y) : D(x, y) {} };
+int run() {
+    const D a(1, 2);
+    D r = a * 3.f;
+    D q = a / 2.f;
+    E e(4, 8);
+    V2f m = static_cast<const V2f&>(a) * 2.f;
+    return r.Sum() * 1000 + q.Sum() * 100 + (e * 1.f).Sum() * 10 + m.Sum();
+}

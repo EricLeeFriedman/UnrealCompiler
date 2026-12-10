@@ -1212,12 +1212,26 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         const Type ot = canonical_type(s, object->type);
         Entity owner = Entity{p->decls.data[fn].parent, owner_inst};
         if (owner.decl != 0 && p->decls.data[owner.decl].kind == DeclKind::FunctionTemplate) owner.decl = p->decls.data[owner.decl].parent;
+        // (The class as types name it: its first declaration, "template <class T> struct
+        // TVector2;" before the definition the member is in.)
+        u32 member_class = owner.decl;
+        if (owner.decl != 0) owner.decl = tag_key(s, owner.decl);
+        if (owner.decl != 0 && owner.inst != 0) {
+            const Inst& in = s->insts.data[owner.inst];
+            const Decl& td = p->decls.data[in.tmpl];
+            if (in.tmpl != 0 && td.kind == DeclKind::ClassTemplate && td.target != 0 && in.pattern == member_class) owner.decl = tag_key(s, td.target);
+        }
         if (set->using_depth != 0) owner = set->using_class;
         if (ot.kind == TypeKind::Record && owner.decl != 0 && !(ot.a == owner.decl && ot.d == owner.inst)) {
             int distance = base_distance(s, Entity{ot.a, ot.d}, owner, 0);
             if (distance > 0) {
                 oc.rank = Rank::Conversion;
                 oc.depth = static_cast<u8>(min_of(distance, 255));
+                oc.perfect = false;
+            }
+            // (Whether the function's class is a base is not known: nor is how the object binds.)
+            if (distance == -2) {
+                oc.rank = Rank::Unknown;
                 oc.perfect = false;
             }
         }
@@ -1228,7 +1242,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         c.conv[0].perfect = true;
         c.has_object = true;
     }
-    bool maybe = c.is_template && !deduced;
+    bool maybe = (c.is_template && !deduced) || (c.has_object && c.conv[0].rank == Rank::Unknown);
     for (u32 i = 0; i < argc; ++i) {
         Conv conv = conv_of(Rank::Ellipsis);
         if (i < ft.c) {

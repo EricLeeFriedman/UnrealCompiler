@@ -1581,6 +1581,19 @@ bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* 
     *is_namespace = false;
     Reader r = {s, first, end, 0, env, false};
     if (r.pos < end && kw_at(s, r.pos) == Kw::typename_) ++r.pos;
+    if (r.pos < end && kw_at(s, r.pos) == Kw::decltype_ && r.pos + 1 < end && tok_is(s, r.pos + 1, Tok::LParen) && skip_group(s, r.pos + 1, end) != end) {
+        // "decltype(x)::KeyFuncsType::m": a type named in the class x's type is, read as a
+        // declaration reads it.
+        u32 at = r.pos;
+        QualType named = read_type_name_at(s, &at, end, env);
+        Type c = named != 0 && at == end && !is_unresolved(s, named) ? canonical_type(s, named) : Type{};
+        if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) {
+            *why = Why::Decltype;
+            return false;
+        }
+        *type = c.kind == TypeKind::Record ? type_record(s, c.a, c.d) : canonical(s, named) & ~kQualMask;
+        return true;
+    }
     if (r.pos < end && kw_at(s, r.pos) == Kw::decltype_) {
         // "decltype(x)::m": the class x's type is, its references and qualifiers dropped.
         bool invalid = false;

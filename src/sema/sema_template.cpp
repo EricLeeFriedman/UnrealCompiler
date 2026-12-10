@@ -455,6 +455,8 @@ struct Deduction {
     bool collapse;           // "T&&" takes an lvalue reference, T being that reference: from the
                              //   type a function's address is given to, as reference collapsing
                              //   makes "T&&" of an lvalue reference
+    bool class_params;       // the parameters are a class template's, deduced from its constructors:
+                             //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
 };
 
 int slot_of(Deduction* d, u32 param) {
@@ -1132,7 +1134,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         pattern = canonical(s, pt.a);
         const Type inner = type_of(s, pattern);
         // "T&&" with T the template's own: an lvalue argument makes T a reference to it.
-        bool forwarding = pt.kind == TypeKind::RValueRef && inner.kind == TypeKind::Param && qt_quals(pattern) == 0 && slot_of(d, inner.a) >= 0;
+        bool forwarding = pt.kind == TypeKind::RValueRef && inner.kind == TypeKind::Param && qt_quals(pattern) == 0 && slot_of(d, inner.a) >= 0 && !d->class_params;
         if (forwarding && arg.category == kLvalue) from = type_reference(s, from, false);
         // A reference to a more qualified type binds too.
         if (!forwarding) from |= qt_quals(pattern);
@@ -1369,11 +1371,22 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
             ++declared;
             if (pd.init == 0) needed = declared;
         }
+        if (pack && argc != 0 && ft.c >= 2) {
+            // (A constructor template taking a pack after a first parameter of a class or an enum the
+            // first argument does not convert to, "TOptional(EInPlace, ArgTypes&&...)": not this guide.)
+            QualType first = s->type_lists.data[ft.b];
+            TypeKind first_kind = !is_unresolved(s, first) ? canonical_type(s, first).kind : TypeKind::Param;
+            if ((first_kind == TypeKind::Record || first_kind == TypeKind::Enum) && args[0].type != 0 && !is_unresolved(s, args[0].type) &&
+                expr_converts(s, args[0], first) == 0) {
+                continue;
+            }
+        }
         if (pack || declared != ft.c) return 0;
         if (argc < needed || argc > ft.c) continue;
         Deduction deduction = {};
         deduction_begin(s, &deduction, tmpl);
         if (deduction.count == 0 || deduction.count >= kMaxParams) return 0;
+        deduction.class_params = true;
         bool fits = true;
         for (u32 i = 0; i < argc && fits; ++i) {
             QualType param = s->type_lists.data[ft.b + i];

@@ -1,0 +1,6 @@
+struct Delegate { int (*f)(int); int v; template <typename F> static Delegate Create(F fn) { Delegate d = {nullptr, fn(1)}; return d; } };
+struct Tool { int total; template <typename F> void Register(F f) { total += f(10); } };
+Tool& tool() { static Tool t = {0}; return t; }
+struct Command { int v; Command(const char*, Delegate d) : v(d.v) {} };
+namespace Net { Command Measure("measure", Delegate::Create([](int x) { tool().Register([](int y) { return y * 3; }); return x + 4; })); }
+int run() { return Net::Measure.v + tool().total * 10; }

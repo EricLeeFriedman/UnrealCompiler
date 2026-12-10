@@ -727,6 +727,27 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             // "typedef struct { ... } X;", "typedef enum { ... } E;": it goes by the typedef's name.
             bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && c.d == 0;
             u32 own_name = by_typedef ? d.target : d.name;
+            Str unnamed = {};
+            if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef && c.d == 0 && !(d.flags & (kDeclLocal | kDeclTemplated))) {
+                // An enum with no name, "enum { INDEX_NONE = -1 };": "<unnamed-enum-" and its
+                // first enumerator's name, as clang names it.
+                u32 def = tag_definition(s, c.a);
+                u32 first = 0;
+                for (u32 e = def != 0 ? p->decls.data[def].first_child : 0; e != 0 && first == 0; e = p->decls.data[e].next) {
+                    if (p->decls.data[e].kind == DeclKind::Enumerator && p->decls.data[e].name != 0 && p->decls.data[e].name < kNameSpecial) first = e;
+                }
+                if (first == 0) return false;
+                Str enumerator = ident_text(s, p->decls.data[first].name);
+                u64 length = 15 + enumerator.len + 1;
+                char* text = static_cast<char*>(arena_push(&s->scratch, length, 1));
+                std::memcpy(text, "<unnamed-enum-", 14);
+                std::memcpy(text + 14, enumerator.data, enumerator.len);
+                text[14 + enumerator.len] = '>';
+                unnamed = Str{text, 15 + enumerator.len};
+                put(m, str_lit("W4"));
+                put_name(m, unnamed);
+                return put_scope(m, c.a, 0);
+            }
             if (own_name == 0 || own_name >= kNameSpecial) return false;
             if (d.flags & kDeclLocal) {
                 // A class declared in a function: its name, "?", a number and "?", and the

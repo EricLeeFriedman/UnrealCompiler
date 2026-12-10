@@ -1,0 +1,11 @@
+template <class T> concept Small = sizeof(T) <= 4;
+struct P {
+  template <Small C> int one() { return 1; }
+  template <class C> int one() { return 100; }
+  template <class C> int two(int, const char*) = delete;
+  template <class C> requires Small<C> int two(int, const char*) { return 2; }
+};
+template <class T> int f(T) { return 10; }
+template <Small T> int f(T) { return 20; }
+int run() { P p; return p.one<int>() + p.one<double>() + p.two<char>(1, "x") * 1000 + f(1) * 10000 + f(1.0) * 100000; }
+

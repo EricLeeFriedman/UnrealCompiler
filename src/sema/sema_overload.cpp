@@ -16,6 +16,8 @@
 
 namespace uc {
 
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* fn, u32* inst);
+
 namespace {
 
 enum class Rank : u8 {
@@ -860,6 +862,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             QualType from = canonical(s, arg.type) & ~kQualMask;
             if (from == (target & ~kQualMask)) return conv_of(Rank::Exact);
             if (type_of(s, from).kind != TypeKind::Record) return conv_of(Rank::None);
+            // (Nor from an object of a class with no conversion function to a number or an enum:
+            // "TArray({MakeTuple(a, b)})" beside TArray(EConstEval).)
+            u32 fn = 0;
+            u32 fn_inst = 0;
+            if (scalar_conversion(s, from, false, &fn, &fn_inst) == 0) return conv_of(Rank::None);
         }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a
@@ -1206,7 +1213,7 @@ bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index) {
         u32 of = pt.d != 0 ? s->insts.data[pt.d].tmpl : 0;
         Str name = of != 0 && p->decls.data[of].name != 0 && p->decls.data[of].name < kNameSpecial ? ident_text(s, p->decls.data[of].name) : Str{};
         if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return false;
-    } else if (pt.kind != TypeKind::Param) {
+    } else if (pt.kind != TypeKind::Param && pt.kind != TypeKind::Pointer) {
         return false;
     }
     for (u32 i = 0; i < wt.c; ++i) {
@@ -2440,6 +2447,28 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             made.conv[made.conv_count++] = conv;
             set.list.push(made);
         }
+    }
+    if (copy_init && !braces && argc == 1 && !args[0].is_list && !same_class_argument && args[0].type != 0 && canonical_type(s, args[0].type).kind == TypeKind::Record) {
+        // "T x = s;" with s of another class: a constructor of T is given s itself, not what
+        // s converts itself to ([over.best.ics]/4); that is the conversion functions' part,
+        // which the copy and the move stand for here. ("return FIoStatusBuilder(..) << ..;"
+        // for a TIoStatusOr, by the builder's operator TIoStatusOr<T>, not TIoStatusOr(FIoStatus).)
+        u32 kept = 0;
+        for (u32 i = 0; i < set.list.count; ++i) {
+            const Candidate& cand = set.list.data[i];
+            bool to_self = cand.implicit == kImplicitCopy || cand.implicit == kImplicitMove;
+            if (cand.implicit == kImplicitNone && cand.decl != 0) {
+                QualType type = decl_type(s, cand.decl, cand.inst);
+                const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                if (ft.kind == TypeKind::Function && ft.c != 0) {
+                    const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+                    to_self = (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self;
+                }
+            }
+            if (!to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User) continue;
+            set.list.data[kept++] = cand;
+        }
+        set.list.count = kept;
     }
     if (braces && argc == 1 && args[0].is_list) {
         // "T{{a, b}}": the copy and the move are not made from the inner list by a constructor,

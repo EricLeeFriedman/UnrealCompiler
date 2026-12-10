@@ -1,0 +1,4 @@
+enum { INDEX_NONE = -1 };
+template <class A> struct T { A a; template <class B> T(const T<B>& o) : a((A)o.a) {} T(A x) : a(x) {} };
+template <class X> int g(X x) { return (int)x; }
+int run() { auto e0 = INDEX_NONE; T<int> w(3); (void)w; using E = decltype(e0); T<E> t(INDEX_NONE); T<int> u(t); return u.a + g(INDEX_NONE) + 2; }

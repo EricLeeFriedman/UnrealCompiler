@@ -1,0 +1,16 @@
+// std::function's way of finding its base: partial specializations for "R(A...)" and for
+// "R(A...) noexcept", where the argument is a function type that is not noexcept.
+template <class R, class... A> struct Holder { R (*fn)(A...); int extra; };
+template <class T> struct Pick { };
+template <class R, class... A> struct Pick<R __cdecl(A...)> { using type = Holder<R, A...>; };
+template <class R, class... A> struct Pick<R __vectorcall(A...)> { using type = Holder<R, A...>; };
+template <class R, class... A> struct Pick<R __cdecl(A...) noexcept> { };
+template <class R, class... A> struct Pick<R __vectorcall(A...) noexcept> { };
+template <class F> struct Function : Pick<F>::type { };
+int twice(int x) { return x * 2; }
+int run() {
+  Function<int(int)> f = {};
+  f.fn = twice;
+  f.extra = 5;
+  return f.fn(20) + f.extra + static_cast<int>(sizeof(f));
+}

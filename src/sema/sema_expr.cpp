@@ -5740,6 +5740,18 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         // declared before, an unparenthesized name of a variable is that variable's type.
         const Node& n = p->nodes.data[*kept];
         u32 named = n.kind == NodeKind::Name ? n.ref : 0;
+        // (In a class, "using EventType = decltype(events);": a data member, the class's own or
+        // a base's, is its declared type.)
+        const Scope& around = p->scopes.data[p->decls.data[env.of].scope];
+        if (n.kind == NodeKind::Name && (n.extra == 0 || n.extra == n.tok) && around.kind == ScopeKind::Class && around.owner != 0 &&
+            (named == 0 || p->decls.data[named].kind == DeclKind::Field) && tok_at(s, n.tok).kind == Tok::Identifier) {
+            u32 member = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            if (lookup_in_class(s, around.owner, 0, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) != Found::Yes || p->decls.data[member].kind != DeclKind::Field) return 0;
+            QualType type = decl_type(s, member, member_inst);
+            return type != 0 && !is_unresolved(s, type) ? type : 0;
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
         const Decl& d = p->decls.data[named];

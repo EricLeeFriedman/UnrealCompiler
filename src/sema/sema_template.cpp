@@ -331,7 +331,13 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             u32 temp = temp_inst(s, ti->key, parent, bound, count);
             Value v = {};
             Why w = Why::None;
-            if (!eval_node(s, pd.init, Env{temp, param}, &v, &w)) {
+            bool evaluated = eval_node(s, pd.init, Env{temp, param}, &v, &w);
+            TArg object = {};
+            if ((!evaluated || v.object != 0) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) {
+                // An object of a class, "V Id = V{3}".
+                return convert_arg(s, ti->key, parent, param, bound, count, object, out, why);
+            }
+            if (!evaluated) {
                 const Node& n0 = p->nodes.data[pd.init];
                 if (w == Why::Dependent && n0.kind == NodeKind::Name && n0.ref != 0 && p->decls.data[n0.ref].kind == DeclKind::TemplateValueParam) {
                     *out = {};
@@ -467,6 +473,9 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
         *have = arg;
         return true;
     }
+    // (A type written for the parameter, "f<C>(x)", may be as written, not its canonical form:
+    // the same type all the same.)
+    if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && have->type != arg.type) return canonical(d->s, have->type) == canonical(d->s, arg.type);
     return args_equal(d->s, have, 1, &arg, 1);
 }
 
@@ -606,9 +615,11 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
         case TypeKind::Param: {
             int slot = slot_of(d, pt.a);
             if (slot < 0) return true;  // someone else's parameter: nothing to deduce here
-            if ((pq & ~aq) != 0 && at.kind == TypeKind::Array) {
+            if (pq != 0 && at.kind == TypeKind::Array) {
                 // An array's qualifiers are its elements': "const T" takes an array of const
-                // elements, and T is then the array of elements without it.
+                // elements, and T is then the array of elements without it (whether the
+                // qualifier is written on the array as well or not: "const T&" given a
+                // "const double M[4]" makes T double[4]).
                 QualType element = canonical(s, at.a);
                 u32 all = aq | qt_quals(element);
                 if ((pq & ~all) != 0) return false;
@@ -630,6 +641,21 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
         case TypeKind::Array:
             return at.kind == TypeKind::Array && at.b == pt.b && ((at.flags ^ pt.flags) & kTypeIncomplete) == 0 && deduce_type(d, pt.a, at.a, depth + 1);
         case TypeKind::DependentArray: {
+            // "T (&)[N]" from another template's "T (&)[M]" (partial ordering, or one template
+            // declared twice): N stands for M.
+            if (at.kind == TypeKind::DependentArray) {
+                if (pt.b == 0 || at.b == 0) return false;
+                int slot = slot_of(d, pt.b);
+                if (slot < 0) {
+                    if (pt.b != at.b) return false;
+                } else {
+                    TArg bound = {};
+                    bound.kind = ArgKind::ValueParam;
+                    bound.value = at.b;
+                    if (!bind_slot(d, slot, bound)) return false;
+                }
+                return deduce_type(d, pt.a, at.a, depth + 1);
+            }
             if (at.kind != TypeKind::Array || (at.flags & kTypeIncomplete)) return false;
             if (pt.b != 0) {
                 int slot = slot_of(d, pt.b);
@@ -974,6 +1000,17 @@ bool at_least_as_specialized(Sema* s, const Match& a, const Match& b) {
     return ok;
 }
 
+// Whether a partial specialization's arguments are written with "noexcept" in them.
+bool spec_written_noexcept(Sema* s, u32 spec) {
+    u32 less = s->p->decls.data[spec].tok + 1;
+    if (!tok_is(s, less, Tok::Less)) return false;
+    u32 end = template_args_end(s, less);
+    for (u32 tok = less + 1; tok < end; ++tok) {
+        if (kw_at(s, tok) == Kw::noexcept_) return true;
+    }
+    return false;
+}
+
 // Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
 // select: 0 with Found::Yes if it is the template's own definition.
 Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, Why* why) {
@@ -1025,6 +1062,10 @@ Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args,
             bool defined = (p->decls.data[matches[i].spec].flags & kDeclDefinition) != 0 || p->decls.data[matches[i].spec].init != 0;
             bool best_defined = (p->decls.data[matches[best].spec].flags & kDeclDefinition) != 0 || p->decls.data[matches[best].spec].init != 0;
             if (defined && !best_defined) best = i;
+            // (Or two that differ only in "noexcept" on a function type in their arguments,
+            // "G<R(A...)>" and "G<R(A...) noexcept>", which the types here do not tell apart:
+            // the one without, as an argument is a function type that is not noexcept.)
+            if (defined == best_defined && spec_written_noexcept(s, matches[best].spec) && !spec_written_noexcept(s, matches[i].spec)) best = i;
         }
     }
     *chosen = matches[best];
@@ -1322,9 +1363,13 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
             if (!is_unresolved(s, param)) continue;  // (whether the argument converts is the constructor's to say, once chosen)
             fits = deduce_from_argument(&deduction, param, args[i]);
         }
-        for (u32 i = 0; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind != ArgKind::None;
-        if (!fits) continue;
-        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        // (Parameters left after those deduced take their defaults, "template <class T, class P =
+        // FProvider> class TStrongObjectPtr" made from a T*. None before them may be left.)
+        u32 deduced = 0;
+        while (deduced < deduction.count && deduction.slots[deduced].kind != ArgKind::None) ++deduced;
+        for (u32 i = deduced; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind == ArgKind::None;
+        if (!fits || deduced == 0) continue;
+        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduced, tok);
         if (made == 0 || is_unresolved(s, made)) return 0;
         if (result != 0 && canonical(s, result) != canonical(s, made)) return 0;
         result = made;
@@ -1412,7 +1457,9 @@ namespace {
 // Whether function template `general`'s first `argc` parameter types can be deduced from
 // `special`'s: then `special` is at least as specialized. References and top-level qualifiers
 // are taken off both sides first, as the language has it for this comparison.
-bool deducible_from(Sema* s, u32 general, u32 special, u32 argc) {
+// `swap`: two parameters, each paired with the other's other one (an operator tried with its
+// operands swapped).
+bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false) {
     const Parser* p = s->p;
     u32 general_fn = p->decls.data[general].target;
     u32 special_fn = p->decls.data[special].target;
@@ -1426,9 +1473,9 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc) {
     deduction_begin(s, &d, general);
     if (d.count == 0 || d.count >= kMaxParams) return false;
     for (u32 i = 0; i < argc; ++i) {
-        if (i >= gt.c || i >= st.c) return false;
+        if (i >= gt.c || i >= st.c || (swap && st.c != 2)) return false;
         QualType pattern = canonical(s, s->type_lists.data[gt.b + i]);
-        QualType from = canonical(s, s->type_lists.data[st.b + i]);
+        QualType from = canonical(s, s->type_lists.data[st.b + (swap ? 1 - i : i)]);
         const Type pt = type_of(s, pattern);
         const Type ft = type_of(s, from);
         // A parameter pack takes whatever is left, and nothing but a pack is deduced from one:
@@ -1452,7 +1499,7 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc) {
 // under its reference parameters, where both parameters are references. -1 if `a` has more
 // somewhere and fewer nowhere, which makes it the more specialized (`const volatile T&` takes
 // less than `const T&` does); 1 if `b`; 0 if they are alike; 2 if each has more somewhere.
-int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc) {
+int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false) {
     const Parser* p = s->p;
     const Type at = type_of(s, type_of(s, decl_type_written(s, p->decls.data[a].target)).canonical);
     const Type bt = type_of(s, type_of(s, decl_type_written(s, p->decls.data[b].target)).canonical);
@@ -1460,7 +1507,7 @@ int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc) {
     bool b_fewer = false;
     for (u32 i = 0; i < argc && i < at.c && i < bt.c; ++i) {
         const Type ap = type_of(s, canonical(s, s->type_lists.data[at.b + i]));
-        const Type bp = type_of(s, canonical(s, s->type_lists.data[bt.b + i]));
+        const Type bp = type_of(s, canonical(s, s->type_lists.data[bt.b + (swap && bt.c == 2 ? 1 - i : i)]));
         bool a_ref = ap.kind == TypeKind::LValueRef || ap.kind == TypeKind::RValueRef;
         bool b_ref = bp.kind == TypeKind::LValueRef || bp.kind == TypeKind::RValueRef;
         if (!a_ref || !b_ref) continue;
@@ -1502,7 +1549,11 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     deduction_begin(s, &db, b);
     if (da.count != db.count) return false;
     for (u32 i = 0; i < da.count; ++i) {
-        if (is_constrained_param(s, da.params[i]) || is_constrained_param(s, db.params[i])) return false;
+        // (Each constrained alike, "template <_Standard_unsigned_integral _Ty>" declared and
+        // then defined: one template, where the concept's names are the same.)
+        u32 wa = param_constraint_word(s, da.params[i]);
+        u32 wb = param_constraint_word(s, db.params[i]);
+        if (wa != wb || wa == ~0u) return false;
     }
     if (at.c == 0) return true;
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
@@ -1533,12 +1584,12 @@ int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {
     return a_constrained ? -1 : 1;
 }
 
-int function_template_order(Sema* s, u32 a, u32 b, u32 argc) {
-    bool a_from_b = deducible_from(s, a, b, argc);  // b is at least as specialized as a
-    bool b_from_a = deducible_from(s, b, a, argc);
+int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap) {
+    bool a_from_b = deducible_from(s, a, b, argc, swap);  // b is at least as specialized as a
+    bool b_from_a = deducible_from(s, b, a, argc, swap);
     if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
     if (!a_from_b) return 0;
-    int order = reference_qualifier_order(s, a, b, argc);
+    int order = reference_qualifier_order(s, a, b, argc, swap);
     return order == 2 ? 0 : order;
 }
 
@@ -1940,6 +1991,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
                 }
             }
+            // (Given to a pointer, a template's parameter itself, or a specialization of a class
+            // template that is not std::initializer_list: nothing is deduced from the list,
+            // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)
+            u32 list_tmpl = lt.kind == TypeKind::Record && lt.d != 0 ? s->insts.data[lt.d].tmpl : 0;
+            bool not_a_list = lt.kind == TypeKind::Pointer || lt.kind == TypeKind::Param ||
+                              (list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial &&
+                               !str_eq(ident_text(s, p->decls.data[list_tmpl].name), str_lit("initializer_list")));
+            if (not_a_list) continue;
             return -1;
         }
         if (args[i].type == 0) return -1;
@@ -1964,7 +2023,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type want = type_of(s, wanted);
             // (Or the parameter is the template's parameter itself, "const T", deduced as another
             // type from an argument before: "Clamp(int, int, EnumValue)".)
-            if (want.kind == TypeKind::Param && args[i].type != 0 && !args[i].is_null) return 0;
+            if (want.kind == TypeKind::Param && args[i].type != 0) return 0;
             if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
                 s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0) {
                 return 0;
@@ -2620,6 +2679,8 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             if (v.type == 0) out->reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
             return true;
         }
+        // An object of a class made here, "V{3}": kept in Sema::const_cells.
+        if (w != Why::Dependent && object_value_arg(s, *node, env, out)) return true;
         const Node& n = p->nodes.data[*node];
         if (w == Why::Dependent && n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam &&
             n.extra == n.tok) {

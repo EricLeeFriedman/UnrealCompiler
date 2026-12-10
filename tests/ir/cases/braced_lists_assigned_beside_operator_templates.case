@@ -1,0 +1,46 @@
+// "x = {a, b}" where the class's operator= templates cannot take a list: the assignment the
+// class is given, or its own move assignment, from an object the list makes.
+template <class T> struct rcv { using type = T; };
+template <class T> struct rcv<const T> { using type = T; };
+template <class T> struct rcv<T&> { using type = typename rcv<T>::type; };
+template <class T> struct rcv<T&&> { using type = typename rcv<T>::type; };
+template <class A, class B> constexpr bool same_v = false;
+template <class A> constexpr bool same_v<A, A> = true;
+template <class A, class B> concept CNotCVRefTo = !same_v<typename rcv<A>::type, B>;
+template <class T, class... A> constexpr bool is_constructible_v = __is_constructible(T, A...);
+template <class F, class T> struct is_convertible { static constexpr bool value = __is_convertible_to(F, T); };
+template <class... B> struct conj { static constexpr bool value = true; };
+template <class B1, class... B> struct conj<B1, B...> { static constexpr bool value = B1::value && conj<B...>::value; };
+template <class... B> constexpr bool conj_v = conj<B...>::value;
+template <class... T> struct Base {};
+template <class K, class V> struct Base<K, V> { K Key; V Value; Base() : Key(), Value() {} template <class A, class B> Base(int, A&& a, B&& b) : Key(a), Value(b) {} };
+template <class... Types>
+struct TTuple : Base<Types...> {
+    template <CNotCVRefTo<TTuple>... ArgTypes> requires (is_constructible_v<Types, ArgTypes&&> && ...)
+    constexpr explicit(!conj_v<is_convertible<ArgTypes&&, Types>...>) TTuple(ArgTypes&&... args) : Base<Types...>(0, static_cast<ArgTypes&&>(args)...) {}
+    template <class... Os> TTuple(const TTuple<Os...>& o) : Base<Types...>(0, o.Key, o.Value) {}
+    constexpr TTuple() = default;
+    TTuple(TTuple&&) = default;
+    TTuple(const TTuple&) = default;
+    TTuple& operator=(TTuple&&) = default;
+    TTuple& operator=(const TTuple&) = default;
+    template <class... Os> TTuple& operator=(const TTuple<Os...>& o) { this->Key = o.Key; this->Value = o.Value; return *this; }
+};
+struct Entry { int a; };
+template <class T> int pick(const T& e, unsigned n) {
+    TTuple<T, unsigned> best;
+    best = { e, n };
+    return best.Key.a + (int)best.Value;
+}
+struct Two {
+    int Key;
+    Two(int a, int b) : Key(a * 10 + b) {}
+    Two() = default;
+    template <class K> Two& operator=(const K* o) { Key = -1; return *this; }
+};
+int run() {
+    Entry e = {3};
+    Two t;
+    t = {4, 5};
+    return pick(e, 2u) * 100 + t.Key;
+}

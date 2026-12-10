@@ -1,0 +1,16 @@
+struct M { int v = 7; };
+template <class T> struct SP {
+  T* p = nullptr;
+  SP() = default;
+  SP(T* q) : p(q) {}
+  SP(const SP& o) : p(o.p) {}
+  template <class O> SP(const SP<O>& o) : p(o.p) {}
+  ~SP() {}
+};
+template <class T> struct Conv;
+template <> struct Conv<M> { operator SP<M>() const; };
+template <class T> struct VP : Conv<T> { SP<T> s; };
+Conv<M>::operator SP<M>() const { return static_cast<const VP<M>*>(this)->s; }
+struct It { VP<M> cur; int n; const VP<M>& operator*() const { return cur; } void operator++() { ++n; } friend bool operator!=(const It& a, const It& b) { return a.n != b.n; } };
+struct L { VP<M> h; It begin() const { return It{h, 0}; } It end() const { return It{h, 3}; } };
+int run() { M m; L l; l.h.s = SP<M>(&m); int t = 0; for (SP<M> c : l) t += c.p->v; return t; }

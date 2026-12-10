@@ -1,0 +1,22 @@
+template <unsigned... I> struct Seq {};
+struct T2 { int a; int b; template <unsigned N> int& Get() { return N == 0 ? a : b; } };
+template <class S> struct Visit;
+template <unsigned... Indices> struct Visit<Seq<Indices...>> {
+  template <unsigned Index, class F, class... Ts> static void Invoke(F&& f, Ts&&... ts) { f(ts.template Get<Index>()...); }
+  template <class F, class... Ts> static void Do(F&& f, Ts&&... ts) {
+    int Temp[] = { 0, (Invoke<Indices>(f, ts...), 0)... };
+    (void)Temp;
+  }
+  template <class... Ts> static int Sums(Ts&... ts) {
+    int Each[] = { int(Indices * 50 + (0 + ... + ts.a))... };
+    int total = 0;
+    for (int v : Each) total = total * 100 + v;
+    return total;
+  }
+};
+int run() {
+  T2 t{3, 4}, u{5, 6};
+  int sum = 0;
+  Visit<Seq<0, 1>>::Do([&](int v, int w) { sum = sum * 100 + v * 10 + w; }, t, u);
+  return sum + Visit<Seq<0, 1>>::Sums(t, u) * 10000;
+}

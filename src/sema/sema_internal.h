@@ -140,8 +140,10 @@ enum : u32 { kDeduceAddress = 0xFFFFFFFFu };
 enum : u32 { kMaxCallArgs = 32 };
 // Which of two function templates is the more specialized for a call with `argc` arguments, by
 // whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`
-// is, 0 if neither or both. For templates outside every class template.
-int function_template_order(Sema* s, u32 a, u32 b, u32 argc);
+// is, 0 if neither or both. For templates outside every class template. `swap`: of two
+// operators, one tried with its operands swapped, so each parameter is set against the other's
+// other one.
+int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 // Of two function templates alike but for their constraints, where only one has any: -1 if it
 // is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
 // have constraints (which subsumes which is not worked out).
@@ -216,10 +218,18 @@ bool string_arg(Sema* s, u32 node, TArg* out);
 // A template argument that is an object (kArgObject), for a parameter of class type `record`:
 // the object of that class its constexpr constructor makes from it, as a kArgObject.
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
+// An expression written as a template argument that makes an object of a class ("V{3}",
+// "TVariantName<0>()"): that object, kept in Sema::const_cells, as a kArgObject. False if
+// constant evaluation does not make one.
+bool object_value_arg(Sema* s, u32 node, Env env, TArg* out);
 // The bytes of an object of a class that constant evaluation made (a Value whose object is in
 // Sema::const_cells), as `size` bytes of memory hold it. False if one of its members is one
 // this does not write (a pointer that is not null, a floating-point number, a bit-field).
 bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size);
+// The slots of an object in Sema::const_cells (a Value's `object`), one for each scalar in
+// the order its bases, members and elements come, and how many there are. Null if `object`
+// is not one kept there.
+const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
 // The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
 // makes the object its initializer does: by a constexpr constructor, say. False if it does not.
 bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);
@@ -388,6 +398,7 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.
 bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array);
+bool body_uuidof(Typer* t, u32 node, u8* guid);
 // A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
 // it names, each for the base that element makes: the packs, as body_pack_use gives them.
 // False if the initializer is not followed by "...", or its packs have no arguments here.
@@ -599,6 +610,8 @@ struct OverloadResult {
     bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
+    u8 user_operands;  // Chosen: bit i if argument i (operand i, for an operator) goes through a
+                       // constructor or a conversion function, or into an ellipsis
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;

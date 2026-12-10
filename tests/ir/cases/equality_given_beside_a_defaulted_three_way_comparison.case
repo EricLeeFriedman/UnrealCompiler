@@ -1,0 +1,41 @@
+namespace std {
+struct strong_ordering {
+  signed char value;
+  static const strong_ordering less, equal, greater, equivalent;
+  friend constexpr bool operator==(strong_ordering a, strong_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(strong_ordering a, decltype(nullptr)) { return a.value == 0; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}, strong_ordering::equivalent{0};
+struct partial_ordering {
+  signed char value;
+  static const partial_ordering less, equivalent, greater, unordered;
+  friend constexpr bool operator==(partial_ordering a, partial_ordering b) { return a.value == b.value; }
+  friend constexpr bool operator==(partial_ordering a, decltype(nullptr)) { return a.value == 0; }
+};
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{2};
+}
+struct S {
+    friend auto operator<=>(const S&, const S&) = default;
+    enum class E : unsigned { None = 0, A = 1 };
+    E f = E::None;
+    int g = 0;
+};
+struct N { int a; const char* p; auto operator<=>(const N&) const = default; };
+struct F { float x; short y; auto operator<=>(const F&) const = default; };
+S make(int g) { S s{}; s.g = g; return s; }
+int run() {
+    S a{}, b{};
+    b.g = 2;
+    N n{1, "x"}, n2{2, n.p};
+    F f{1.5f, 3}, f2{1.5f, 3};
+    int r = 0;
+    r += a == b ? 1 : 0;
+    r += a == S() ? 10 : 0;
+    r += a != make(2) ? 100 : 0;
+    r += b == make(2) ? 1000 : 0;
+    r += n == n2 ? 0 : 10000;
+    n2.a = 1;
+    r += n == n2 ? 100000 : 0;
+    r += f == f2 && !(f != f2) ? 1000000 : 0;
+    return r;
+}

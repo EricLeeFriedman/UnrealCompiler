@@ -2279,6 +2279,8 @@ static bool constant_evaluated_test(Sema* s, u32 node, bool* negated) {
     return str_eq(text, str_lit("is_constant_evaluated")) || str_eq(text, str_lit("__builtin_is_constant_evaluated"));
 }
 
+static void compare_members(Emit* e, const RecordLayout& layout, Str self, Str other, u32 unequal);
+
 // Which function "= default" gives a body that is generated as written out: 1 for an
 // operator== ("bool operator==(const X&) const = default;", the bases then the members compared
 // in order), 2 for a copy or move assignment (the bases and members assigned in order); 0 for
@@ -8448,8 +8450,49 @@ Val operator_call(Emit* e, u32 node) {
     Tok relation = n.kind == NodeKind::Binary ? tok_at(s, n.tok).kind : Tok::None;
     bool three_way = d.kind == DeclKind::Function && d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) &&
                      (relation == Tok::Less || relation == Tok::Greater || relation == Tok::LessEqual || relation == Tok::GreaterEqual);
-    if (d.kind != DeclKind::Function || (d.name != written && !negated && !three_way)) return fail(e, "an operator decided by another operator's function");
+    // "a == b" (or "a != b") of a class whose operator<=> is defaulted: by the operator== the
+    // class is given beside it, the bases and members compared in order.
+    bool implicit_equal = d.kind == DeclKind::Function && d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) &&
+                          (relation == Tok::EqualEqual || relation == Tok::ExclaimEqual);
+    if (d.kind != DeclKind::Function || (d.name != written && !negated && !three_way && !implicit_equal)) return fail(e, "an operator decided by another operator's function");
     u32 operands[2] = {n.first, n.first != n.last ? n.last : 0};
+    if (implicit_equal) {
+        Val sides[2] = {};
+        Str places[2] = {};
+        QualType cls = 0;
+        for (u32 i = 0; i < 2 && e->why == nullptr; ++i) {
+            sides[i] = expr(e, operands[i]);
+            if (e->why != nullptr) return Val{};
+            QualType type = canonical(s, sides[i].type);
+            if (is_reference(s, type)) type = canonical(s, canonical_type(s, type).a);
+            if (i == 0) cls = type & ~kQualMask;
+            if (canonical_type(s, type).kind != TypeKind::Record || sides[i].scalar.kind != kNone) return fail(e, "an operator== given beside a defaulted operator<=> of operands of this kind");
+            places[i] = reference_to(e, sides[i], cls);
+        }
+        if (e->why != nullptr) return Val{};
+        const RecordLayout* found = plain_layout(s, cls);
+        if (found == nullptr || (found->flags & (kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0) return fail(e, "an operator== given beside a defaulted operator<=> of a class of this kind");
+        const RecordLayout layout = *found;
+        ensure_block(e);
+        Str slot = temp_slot(e, 1, 1);
+        u32 unequal = e->labels++;
+        u32 done = e->labels++;
+        compare_members(e, layout, places[0], places[1], unequal);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        putf(e->out, "  store i8 1, ptr %.*s, align 1\n  br label %%L%u\n", S(slot), done);
+        begin_block(e, unequal);
+        putf(e->out, "  store i8 0, ptr %.*s, align 1\n  br label %%L%u\n", S(slot), done);
+        begin_block(e, done);
+        Str byte = temp_name(e);
+        putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(byte), S(slot));
+        Val made = {};
+        made.type = type_builtin(s, Builtin::Bool);
+        made.scalar = scalar_of(s, made.type);
+        made.text = temp_name(e);
+        putf(e->out, "  %.*s = icmp %s i8 %.*s, 0\n", S(made.text), relation == Tok::EqualEqual ? "ne" : "eq", S(byte));
+        return made;
+    }
     if (three_way) {
         // (Taking b first, "0 < (b <=> a)": the relation turned around.)
         if (body_operator_reversed(&e->typer, node)) {
@@ -14710,11 +14753,51 @@ static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequ
     begin_block(e, next);
 }
 
+// Compares the bases and then the members of the objects of the class laid out as `layout` at
+// `self` and `other`, as a defaulted operator== does: goes to block `unequal` at the first that
+// differs, else on.
+static void compare_members(Emit* e, const RecordLayout& layout, Str self, Str other, u32 unequal) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    for (u32 i = 0; i < layout.base_count && e->why == nullptr; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) {
+            fail(e, "a defaulted operator== of a class whose base is not known");
+            return;
+        }
+        Str left = offset_address(e, self, base.offset);
+        Str right = offset_address(e, other, base.offset);
+        compare_for_equality(e, layout_type(s, bl), left, right, unequal, 0, 0, 0);
+    }
+    for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
+        u32 field = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) {
+            fail(e, "a defaulted operator== of a class with an unnamed member");
+            return;
+        }
+        bool bit_field = false;
+        u32 width = field_bit_width(s, field, layout.inst, &bit_field);
+        u64 bits = s->field_offsets.data[layout.first_field + i];
+        QualType field_type = decl_type(s, field, layout.inst);
+        // (A bit-field: its bits alone, from the byte the first is in.)
+        bool placed = bit_field ? width != 0 && (bits % 8) + width <= 64 : bits % 8 == 0;
+        if (!placed || field_type == 0 || is_unresolved(s, field_type) || is_reference(s, field_type)) {
+            fail(e, "a defaulted operator== of a member of this kind");
+            return;
+        }
+        Str left = offset_address(e, self, bits / 8);
+        Str right = offset_address(e, other, bits / 8);
+        u8 shift = bit_field ? static_cast<u8>(bits % 8) : 0;
+        compare_for_equality(e, field_type, left, right, unequal, 0, bit_field ? static_cast<u8>(width) : 0, shift);
+    }
+}
+
 // The body "= default" gives a defaulted operator== or assignment (defaulted_special), whose
 // parameters are in `params`: the object compared with or assigned from is the last.
 static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     if (count == 0) {
         fail(e, "a defaulted operator with no parameters");
         return;
@@ -14776,39 +14859,7 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         return;
     }
     u32 unequal = e->labels++;
-    for (u32 i = 0; i < layout.base_count && e->why == nullptr; ++i) {
-        const BasePlace base = s->bases.data[layout.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr) {
-            fail(e, "a defaulted operator== of a class whose base is not known");
-            return;
-        }
-        Str left = offset_address(e, self, base.offset);
-        Str right = offset_address(e, other, base.offset);
-        compare_for_equality(e, layout_type(s, bl), left, right, unequal, 0, 0, 0);
-    }
-    for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
-        u32 field = s->field_decls.data[layout.first_field + i];
-        if (p->decls.data[field].kind != DeclKind::Field) {
-            fail(e, "a defaulted operator== of a class with an unnamed member");
-            return;
-        }
-        bool bit_field = false;
-        u32 width = field_bit_width(s, field, layout.inst, &bit_field);
-        u64 bits = s->field_offsets.data[layout.first_field + i];
-        QualType field_type = decl_type(s, field, layout.inst);
-        // (A bit-field: its bits alone, from the byte the first is in.)
-        bool placed = bit_field ? width != 0 && (bits % 8) + width <= 64 : bits % 8 == 0;
-        if (!placed || field_type == 0 || is_unresolved(s, field_type) || is_reference(s, field_type)) {
-            fail(e, "a defaulted operator== of a member of this kind");
-            return;
-        }
-        Str left = offset_address(e, self, bits / 8);
-        Str right = offset_address(e, other, bits / 8);
-        u8 shift = bit_field ? static_cast<u8>(bits % 8) : 0;
-        compare_for_equality(e, field_type, left, right, unequal, 0, bit_field ? static_cast<u8>(width) : 0, shift);
-    }
+    compare_members(e, layout, self, other, unequal);
     if (e->why != nullptr) return;
     ensure_block(e);
     put(e->out, str_lit("  ret i1 true\n"));

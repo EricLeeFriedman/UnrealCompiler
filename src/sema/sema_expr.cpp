@@ -21,6 +21,8 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena);
 // declaration inside a template is Unresolved only if it depends on the template's parameters.
 QualType expr_decl_type(Sema* s, u32 decl, u32 inst) { return inst == 0 ? decl_type_written(s, decl) : decl_type(s, decl, inst); }
 
+QualType std_ordering(Sema* s, Str name);
+
 namespace {
 
 Expr unknown() { return Expr{}; }
@@ -3975,21 +3977,8 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             } else if (!(pointer_a && pointer_b)) {
                 return unknown();
             }
-            const Parser* p = s->p;
-            StrId std_name = {};
-            StrId ordering_name = {};
-            if (!strtab_find(&p->pp->session->idents, str_lit("std"), &std_name) || !strtab_find(&p->pp->session->idents, str_lit("strong_ordering"), &ordering_name)) {
-                return unknown();
-            }
-            u32 global = 1;
-            const u32* space = p->names.find((u64{global} << 32) | std_name.value);
-            u32 ns = space != nullptr ? *space : 0;
-            while (ns != 0 && p->decls.data[ns].kind != DeclKind::Namespace) ns = p->decls.data[ns].prev_named;
-            const u32* found = ns != 0 && p->decls.data[ns].own_scope != 0 ? p->names.find((u64{p->decls.data[ns].own_scope} << 32) | ordering_name.value) : nullptr;
-            u32 cls = found != nullptr ? *found : 0;
-            while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].prev_named;
-            if (cls == 0) return unknown();
-            return prvalue(type_record(s, tag_key(s, cls), 0));
+            QualType ordering = std_ordering(s, str_lit("strong_ordering"));
+            return ordering != 0 ? prvalue(ordering) : unknown();
         }
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: {
             // An enum compared with itself or with a number; pointers; numbers.
@@ -4126,6 +4115,17 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         if (other.kind == Overload::Chosen) note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
         if (other.kind == Overload::AllReturn) note_operator(t, 0, 0, kWhyAmbiguous);
         if (other.kind != Overload::None) return prvalue(type_builtin(s, Builtin::Bool));
+    }
+    if (r.kind == Overload::None && any_class && (op == Tok::EqualEqual || op == Tok::ExclaimEqual)) {
+        // A class whose operator<=> is defaulted is given an operator== of its own, defaulted
+        // too ([class.compare.default]): "a == b" and "a != b" by that one.
+        OverloadResult three = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, count, true);
+        const DeclSyntax* tx = three.kind == Overload::Chosen && three.decl != 0 ? syntax_or_null(s, three.decl) : nullptr;
+        if (tx != nullptr && (tx->extra & kSyntaxDefaulted) && !(tx->extra & kSyntaxDeleted) && !three.reversed) {
+            judge_chosen(t, three.decl);
+            note_operator(t, three.decl, three.inst, kWhyNone);
+            return prvalue(type_builtin(s, Builtin::Bool));
+        }
     }
     // With no class operand, where no candidate takes any operand exactly or by a promotion, the
     // built-in operator beats them all ("e == kNoMatching" of an unscoped enum, beside
@@ -7965,7 +7965,56 @@ bool body_range_for(Typer* t, u32 node, RangeFor* out) { return range_for_info(t
 
 static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written);
 
+// The class std::<name> the standard library declares (strong_ordering, partial_ordering); 0 if
+// it is not declared.
+QualType std_ordering(Sema* s, Str name) {
+    const Parser* p = s->p;
+    StrId std_name = {};
+    StrId ordering_name = {};
+    if (!strtab_find(&p->pp->session->idents, str_lit("std"), &std_name) || !strtab_find(&p->pp->session->idents, name, &ordering_name)) return 0;
+    u32 global = 1;
+    const u32* space = p->names.find((u64{global} << 32) | std_name.value);
+    u32 ns = space != nullptr ? *space : 0;
+    while (ns != 0 && p->decls.data[ns].kind != DeclKind::Namespace) ns = p->decls.data[ns].prev_named;
+    const u32* found = ns != 0 && p->decls.data[ns].own_scope != 0 ? p->names.find((u64{p->decls.data[ns].own_scope} << 32) | ordering_name.value) : nullptr;
+    u32 cls = found != nullptr ? *found : 0;
+    while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].prev_named;
+    return cls != 0 ? type_record(s, tag_key(s, cls), 0) : 0;
+}
+
+// What "auto operator<=>(...) const = default;" returns, for a class of no class template
+// whose bases and members are none but numbers, enums and pointers: std::strong_ordering, or
+// std::partial_ordering if a member is a floating number. 0 for any other.
+static QualType defaulted_ordering(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    const DeclSyntax* fx = syntax_or_null(s, fn);
+    if (d.name != kNameOperatorTok + static_cast<u32>(Tok::Spaceship) || fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (fx->extra & kSyntaxDeleted)) return 0;
+    u32 cls = d.parent;
+    while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
+    if (cls == 0 || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, cls)) return 0;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, cls, 0, &why);
+    if (layout == nullptr || layout->base_count != 0 || (layout->flags & kLayoutUnion)) return 0;
+    bool partial = false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        QualType type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, 0) : 0;
+        if (type == 0 || is_unresolved(s, type)) return 0;
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Builtin && is_floating(c.builtin)) {
+            partial = true;
+        } else if (!(c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
+            return 0;
+        }
+    }
+    return std_ordering(s, partial ? str_lit("partial_ordering") : str_lit("strong_ordering"));
+}
+
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written) {
+    if (inst == 0) {
+        if (QualType ordering = defaulted_ordering(s, fn); ordering != 0) return ordering;
+    }
     // Kept, beside what lambdas return: worked out once, and 0 while it is being worked out
     // (a function that calls itself before its first return).
     u64 key = hash_u64((u64{inst} << 32) | fn) ^ 0xD1B54A32D192ED03ull;

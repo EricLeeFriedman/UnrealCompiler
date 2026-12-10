@@ -1882,7 +1882,11 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         if (ctx == DeclCtx::Class && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0) {
             // "union { int a; float b; };" in a class is a member object of that type.
             Decl* tag = &p->decls.data[ds.tag_decl];
-            if (tag->kind == DeclKind::Class && tag->name == 0 && !(tag->flags & kDeclTypedefName)) tag->reserved = kClassAnonymousMember;
+            if (tag->kind == DeclKind::Class && tag->name == 0 && !(tag->flags & kDeclTypedefName)) {
+                tag->reserved = kClassAnonymousMember;
+                // (Its members are the class's own, found by name before any outside it.)
+                if (tag->own_scope != 0) scope_link(p, p->scope, tag->own_scope);
+            }
         }
         bump(p);
         return true;

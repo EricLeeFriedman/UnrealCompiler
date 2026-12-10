@@ -13967,6 +13967,29 @@ bool names_this(Emit* e, u32 node, u32 depth) {
             if (d.kind == DeclKind::Var && d.init != 0 && names_this(e, d.init, depth + 1)) return true;
         }
     }
+    if (n.kind == NodeKind::Lambda) {
+        // A lambda's captures: "this", or an init-capture that names a member ("[Weak =
+        // Item.ToWeakPtr()]"), whose initializer is read where the lambda is written.
+        u32 nesting = 0;
+        for (u32 tok = n.tok + 1, steps = 0; steps < 512; ++tok, ++steps) {
+            Tok kind = tok_at(s, tok).kind;
+            if (nesting == 0 && kind == Tok::RSquare) break;
+            if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++nesting;
+            if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --nesting;
+            if (kw_at(s, tok) == Kw::this_) return true;
+            // (Not a member named of another object, "Local.Get()".)
+            bool of_other = tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || tok_is(s, tok - 1, Tok::ColonColon);
+            u32 ref = kind == Tok::Identifier && !of_other ? p->tok_ref.data[tok] : 0;
+            if (ref == 0) continue;
+            const Decl& d = p->decls.data[ref];
+            bool member = p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend);
+            if (member && d.kind == DeclKind::Field) return true;
+            if (member && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate)) {
+                u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : ref;
+                if (fn != 0 && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
+            }
+        }
+    }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
         if (names_this(e, child, depth + 1)) return true;
     }

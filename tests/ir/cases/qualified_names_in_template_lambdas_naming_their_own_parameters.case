@@ -1,0 +1,16 @@
+template <class T> struct TT {
+    T x;
+    static bool Eq(const TT& a, const TT& b) { return a.x == b.x; }
+    static T Twice(const TT& a) { return a.x * 2; }
+};
+int run() {
+    auto cmp = []<typename T>(const TT<T>& a, const TT<T>& b) -> bool { return TT<T>::Eq(a, b); };
+    auto twice = []<typename T>(const TT<T>& a) { return TT<T>::Twice(a); };
+    auto sum = [](const auto& a) { return TT<decltype(a.x)>::Twice(a); };
+    TT<float> a{1.5f}, b{1.5f};
+    TT<int> c{1}, d{2};
+    int r = (cmp(a, b) ? 1 : 0) + (cmp(c, d) ? 10 : 0);
+    r += static_cast<int>(twice(a)) * 100 + twice(d) * 1000;
+    r += sum(c) * 10000;
+    return r;
+}

@@ -1,0 +1,20 @@
+struct W { int v; W Weak() const { return W{v + 1}; } int Get() const { return v; } };
+struct Args {
+    int r;
+    template <class F> Args& Text_Lambda(F&& f) { r = f(); return *this; }
+};
+struct R {
+    W Item;
+    int Gen() {
+        auto make = [&](int k) {
+            return Args{}.Text_Lambda([WeakItem = Item.Weak(), k]() { return WeakItem.v * 10 + k; }).r;
+        };
+        W local{9};
+        auto other = [&](int k) {
+            return Args{}.Text_Lambda([Copy = local.Weak(), k]() { return Copy.v * 10 + k; }).r;
+        };
+        auto self = [&]() { return Args{}.Text_Lambda([p = this]() { return p->Item.Get(); }).r; };
+        return make(3) * 10000 + other(2) * 10 + self();
+    }
+};
+int run() { R r{}; r.Item.v = 4; return r.Gen(); }

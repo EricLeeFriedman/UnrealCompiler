@@ -1,0 +1,4 @@
+int Error = 5;
+struct A { int x; union { void* H; unsigned long long Error; }; void* f() { return &Error; } unsigned long long g() const { return Error; } };
+template<class T> struct B { int x; union { T* H; unsigned long long Error; struct { int lo, hi; }; }; unsigned long long g() const { return Error + lo; } void set(int v) { Error = 0; lo = v; } };
+int run() { A a{}; a.Error = 3; B<int> b{}; b.set(4); return (a.f() != nullptr) + (int)a.g() * 10 + (int)b.g() * 100 + Error * 1000 + b.lo * 10000; }

@@ -1050,6 +1050,10 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     result = Answer::Yes;
                 } else if (implicit == Answer::No && !is_ref && !(c0.kind == TypeKind::Enum || plain.kind == TypeKind::Enum || c0.kind == TypeKind::Pointer)) {
                     result = Answer::No;
+                } else if (implicit == Answer::No && c0.kind == TypeKind::Pointer && plain.kind == TypeKind::Pointer) {
+                    // (A pointer from a pointer: "T x(p)" converts p as "T x = p" does, so not
+                    // TNotNull<const B*> from a const A*.)
+                    result = Answer::No;
                 }
                 break;
             }

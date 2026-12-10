@@ -15,4 +15,7 @@ template <typename T> struct Details;
 struct S { int a; };
 template <> struct Details<S> { static const auto& Fields() { static auto F = S{5}; return F; } };
 int numbers(int i) { static const auto List = { 7, 8, 9 }; return List.begin()[i]; }
-int run() { Def d; View<Cat> v = d.Get(); return v.p[1].v + v.n + Details<S>::Fields().a + numbers(2) + numbers(0); }
+int ended = 0;
+struct Path { int v; Path(int x) : v(x) {} ~Path() { ++ended; } };
+inline int paths(int i) { static const auto Paths = { Path(10), Path(20) }; return Paths.begin()[i].v + ended; }
+int run() { Def d; View<Cat> v = d.Get(); return v.p[1].v + v.n + Details<S>::Fields().a + numbers(2) + numbers(0) + paths(1) + paths(0); }

@@ -8012,10 +8012,6 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     e->list_backing = Str{};
     Str array = {};
     if (backing.len != 0) {
-        if (needs_destruction(s, element, 0)) {
-            fail(e, "a static std::initializer_list of objects that are ended");
-            return;
-        }
         bool named = backing.len > 3 && backing.data[2] == '?';  // ("@\"?v@...\"", not "@\"static.<n>.<n>\"")
         u64 name_at = arena_pos(e->scratch);
         if (named) {
@@ -8062,6 +8058,14 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     }
     if (e->why != nullptr) return;
     ensure_block(e);
+    if (backing.len != 0 && needs_destruction(s, element, 0)) {
+        // (Elements that are ended, when the program ends, as the list's variable is.)
+        Str registered = temp_name(e);
+        putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), e->m->static_end_names.count);
+        e->m->static_end_names.push(array);
+        e->m->static_end_types.push(type_array(s, element, total, false));
+        e->m->uses_atexit = true;
+    }
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(array), S(made));
     Str after = offset_address(e, made, 8);
     if (ends) {

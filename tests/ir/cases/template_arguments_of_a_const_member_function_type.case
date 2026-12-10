@@ -1,0 +1,15 @@
+template <class R, class T> struct MemFn { R T::*pm; };
+template <class R, class T> MemFn<R, T> make_mem_fn(R T::*pm) { return MemFn<R, T>{pm}; }
+struct I {
+    int base;
+    int a(int k) const { return base + k; }
+    int b(int k) const { return base * k; }
+    int c(int k) { return base - k; }
+};
+int pick(bool k, int v) {
+    I obj = {10};
+    auto x = make_mem_fn(k ? &I::a : &I::b);
+    auto y = make_mem_fn(&I::c);
+    return (obj.*x.pm)(v) + (obj.*y.pm)(v);
+}
+int run() { return pick(true, 2) * 100 + pick(false, 3); }

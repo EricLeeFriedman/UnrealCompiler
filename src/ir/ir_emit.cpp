@@ -3631,6 +3631,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         Why known_why = Why::None;
         Scalar known_scalar = scalar_of(s, typed.type);
         if ((known_scalar.kind == kInt || known_scalar.kind == kBool) && eval_node(s, node, e->typer.env, &known, &known_why)) return constant_expr(e, node, typed.type);
+        // ("using N::v;" in a namespace or a block: the variable it names.)
+        for (u32 steps = 0; steps < 8 && p->decls.data[named].kind == DeclKind::UsingDecl && p->decls.data[named].target != 0; ++steps) {
+            named = p->decls.data[named].target;
+        }
+        DeclKind named_kind = p->decls.data[named].kind;
+        if (named != decl && (named_kind == DeclKind::Var || named_kind == DeclKind::Enumerator)) return declared_expr(e, node, named);
     }
     if (d.kind == DeclKind::VarTemplate) {
         // "v<args>": the variable template's specialization, a variable every object file
@@ -7467,7 +7473,9 @@ Val call_expr(Emit* e, u32 node) {
     const Node& cn = p->nodes.data[called];
     u32 object = 0;
     bool arrow = false;
-    if (p->decls.data[callee].name == kNameOperatorCall) {
+    // ("operator()(i)" and "x.operator()(i)" name the function: called as any other by name.)
+    bool named_operator = (cn.kind == NodeKind::Name || cn.kind == NodeKind::Member) && kw_at(s, cn.tok) == Kw::operator_;
+    if (p->decls.data[callee].name == kNameOperatorCall && !named_operator) {
         object = called;  // the object that is called
     } else if (cn.kind == NodeKind::Member) {
         object = cn.first;
@@ -8944,7 +8952,17 @@ Val subscript_expr(Emit* e, u32 node) {
             return element;
         }
     }
-    Val a = rvalue(e, n.first);
+    Val a = {};
+    Expr whole = body_expr(&e->typer, n.first);
+    Expr converted = {};
+    if (whole.type != 0 && canonical_type(s, whole.type).kind == TypeKind::Record) {
+        // Of an object whose class converts to a pointer, "operator T*()": what that gives.
+        if (class_scalar_conversion(s, whole, false, &converted) != 1) return fail(e, "a subscript of an object of a class with no conversion to a pointer");
+        a = through_conversion(e, expr(e, n.first), false);
+        if (e->why == nullptr && a.scalar.kind != kPointer) a = convert(e, a, converted.type, false);
+    } else {
+        a = rvalue(e, n.first);
+    }
     Val b = rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
     // "p[i]" and "i[p]" are both *(p + i).

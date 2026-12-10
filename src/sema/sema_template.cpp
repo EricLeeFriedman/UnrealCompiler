@@ -1322,9 +1322,13 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
             if (!is_unresolved(s, param)) continue;  // (whether the argument converts is the constructor's to say, once chosen)
             fits = deduce_from_argument(&deduction, param, args[i]);
         }
-        for (u32 i = 0; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind != ArgKind::None;
-        if (!fits) continue;
-        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        // (Parameters left after those deduced take their defaults, "template <class T, class P =
+        // FProvider> class TStrongObjectPtr" made from a T*. None before them may be left.)
+        u32 deduced = 0;
+        while (deduced < deduction.count && deduction.slots[deduced].kind != ArgKind::None) ++deduced;
+        for (u32 i = deduced; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind == ArgKind::None;
+        if (!fits || deduced == 0) continue;
+        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduced, tok);
         if (made == 0 || is_unresolved(s, made)) return 0;
         if (result != 0 && canonical(s, result) != canonical(s, made)) return 0;
         result = made;

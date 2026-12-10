@@ -1,0 +1,65 @@
+class Writable;
+class Readable {
+public:
+  virtual int read(int n) = 0;
+  virtual int read(Writable* w, int n) = 0;
+protected:
+  virtual ~Readable() {}
+};
+class Writable {
+public:
+  virtual int write(int n) = 0;
+protected:
+  virtual ~Writable() {}
+};
+class Stream : public Readable, public Writable {
+public:
+  virtual ~Stream() {}
+};
+class Memory : public Stream {
+public:
+  int last = 0;
+  int read(int n) override { return last + n; }
+  int read(Writable* w, int n) override { return w->write(n) + 1; }
+  int write(int n) override { last = n; return n * 2; }
+};
+struct Header {
+protected:
+  virtual ~Header() {}
+public:
+  virtual int version() const = 0;
+};
+struct Definition : Header {
+  virtual int count() const = 0;
+};
+struct Behavior : virtual Definition {
+  virtual int behave() const = 0;
+};
+struct Geometry : virtual Definition {
+  virtual int vertices() const = 0;
+};
+struct Reader : Behavior, Geometry {
+  virtual int unload() = 0;
+};
+struct Impl : Reader {
+  int v = 3;
+  int version() const override { return v; }
+  int count() const override { return v * 2; }
+  int behave() const override { return 5; }
+  int vertices() const override { return 7; }
+  int unload() override { return 11; }
+};
+int run() {
+  Memory m;
+  Stream* s = &m;
+  int r = s->read(1) + m.read(&m, 4) * 10;
+  Impl* impl = new Impl;
+  Definition* d = impl;
+  Behavior* b = impl;
+  Geometry* g = impl;
+  r += d->count() * 100 + b->behave() * 1000 + g->vertices() * 10000 + impl->unload() * 100000;
+  Impl copy = *impl;
+  r += copy.version();
+  delete impl;
+  return r;
+}

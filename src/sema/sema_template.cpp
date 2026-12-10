@@ -2031,6 +2031,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             return -1;
         }
         if (args[i].type == 0) return -1;
+        {
+            // (A parameter declared as an array is a pointer to its element, whatever its bound
+            // says: "int Map[TNum<T>::Value]" takes part in deduction as an "int*".)
+            const Type at = type_of(s, canonical(s, param));
+            if (at.kind == TypeKind::Array || at.kind == TypeKind::DependentArray) param = type_pointer(s, at.a);
+        }
         if (deduce_from_argument(&d, param, args[i])) continue;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.

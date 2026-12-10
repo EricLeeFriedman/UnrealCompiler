@@ -4270,11 +4270,12 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
         if (common == Builtin::None) return unknown();
         return prvalue(type_builtin(s, common));
     }
-    // A pointer and a null pointer constant.
+    // A pointer, or a pointer to a member ("c ? &T::f : 0", the safe-bool idiom), and a null
+    // pointer constant.
     bool null_a = a.is_null || (pa.kind == TypeKind::Builtin && pa.builtin == Builtin::NullPtr);
     bool null_b = b.is_null || (pb.kind == TypeKind::Builtin && pb.builtin == Builtin::NullPtr);
-    if (pa.kind == TypeKind::Pointer && null_b) return prvalue(da);
-    if (pb.kind == TypeKind::Pointer && null_a) return prvalue(db);
+    if ((pa.kind == TypeKind::Pointer || pa.kind == TypeKind::MemberPointer) && null_b) return prvalue(da);
+    if ((pb.kind == TypeKind::Pointer || pb.kind == TypeKind::MemberPointer) && null_a) return prvalue(db);
     if (pa.kind == TypeKind::Pointer && pb.kind == TypeKind::Pointer) {
         // Pointers to different types: to the one type both point to with the qualifiers of
         // both, to void if one points to void, or to the base if one's class is the other's base.
@@ -4820,6 +4821,27 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
     return e;
 }
 
+// Whether the function `function`, defined outside its class, may be the declaration `member`
+// that takes as many parameters: unless both types are known and their parameters differ, or
+// the definition is a const member function ("F(a, b, c) const" beside a static "F(x, y, z)",
+// FPakFile::FindLocationFromIndex). The parameters are compared only if `compare` (in a
+// template, a member template's own parameters are other declarations in each).
+bool same_parameters(Sema* s, u32 function, u32 member, u32 inst, bool compare) {
+    QualType own = expr_decl_type(s, function, inst);
+    QualType other = expr_decl_type(s, member, inst);
+    if (own == 0 || other == 0 || is_unresolved(s, own) || is_unresolved(s, other)) return true;
+    const Type a = canonical_type(s, own);
+    const Type b = canonical_type(s, other);
+    if (a.kind != TypeKind::Function || b.kind != TypeKind::Function) return true;
+    if ((a.flags & kTypeConst) != 0) return false;
+    if (!compare) return true;
+    if (a.c != b.c) return false;
+    for (u32 i = 0; i < a.c; ++i) {
+        if (canonical(s, s->type_lists.data[a.b + i]) != canonical(s, s->type_lists.data[b.b + i])) return false;
+    }
+    return true;
+}
+
 void typer_begin(Sema* s, Typer* t, u32 function) {
     const Parser* p = s->p;
     *t = {};
@@ -4850,7 +4872,7 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
             // not matched up further.
             u32 params = 0;
             for (u32 c = md.first_child; c != 0; c = p->decls.data[c].next) params += p->decls.data[c].kind == DeclKind::Param;
-            if (mx != nullptr && (mx->extra & kSyntaxStatic) && params == own_params) is_static = true;
+            if (mx != nullptr && (mx->extra & kSyntaxStatic) && params == own_params && same_parameters(s, function, m, inst, !t->in_template)) is_static = true;
         }
         if (!is_static) {
             t->cls = scope.owner;
@@ -5768,6 +5790,18 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         // declared before, an unparenthesized name of a variable is that variable's type.
         const Node& n = p->nodes.data[*kept];
         u32 named = n.kind == NodeKind::Name ? n.ref : 0;
+        // (In a class, "using EventType = decltype(events);": a data member, the class's own or
+        // a base's, is its declared type.)
+        const Scope& around = p->scopes.data[p->decls.data[env.of].scope];
+        if (n.kind == NodeKind::Name && (n.extra == 0 || n.extra == n.tok) && around.kind == ScopeKind::Class && around.owner != 0 &&
+            (named == 0 || p->decls.data[named].kind == DeclKind::Field) && tok_at(s, n.tok).kind == Tok::Identifier) {
+            u32 member = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            if (lookup_in_class(s, around.owner, 0, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) != Found::Yes || p->decls.data[member].kind != DeclKind::Field) return 0;
+            QualType type = decl_type(s, member, member_inst);
+            return type != 0 && !is_unresolved(s, type) ? type : 0;
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
         const Decl& d = p->decls.data[named];

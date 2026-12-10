@@ -41,6 +41,12 @@ struct Conv {
     bool to_void;    // a pointer to "void*"
     bool user_at_best;  // rank Unknown: if there is a conversion, it is through a constructor or a
                         // conversion function, so any standard conversion is better
+    // Rank User through the one conversion function that can do it (`user_fn`, else 0): the
+    // standard conversion after it, which tells two such conversions apart ([over.ics.rank]).
+    u32 user_fn;
+    Rank second_rank;
+    bool second_qualifies;
+    bool second_to_bool;
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -57,6 +63,14 @@ int compare_conv(const Conv& a, const Conv& b) {
     // rvalue reference takes before an lvalue reference does. That is the move constructor
     // before the copy constructor for "T x = y" where y's class converts itself to T.)
     if (a.rank == Rank::User && a.is_ref && b.is_ref && a.rref != b.rref) return a.rref ? -1 : 1;
+    if (a.rank == Rank::User && a.user_fn != 0 && a.user_fn == b.user_fn) {
+        // (One conversion function for both: the conversion after it, "operator void*()" to a
+        // void* before to a const void*.)
+        if (a.second_rank != b.second_rank) return a.second_rank < b.second_rank ? -1 : 1;
+        if (a.second_qualifies != b.second_qualifies) return a.second_qualifies ? 1 : -1;
+        if (a.second_to_bool != b.second_to_bool) return a.second_to_bool ? 1 : -1;
+        return 0;
+    }
     if (a.rank == Rank::User || a.rank == Rank::Ellipsis) return 0;
     if (a.is_ref && b.is_ref) {
         // An rvalue reference bound to an rvalue beats an lvalue reference bound to it.
@@ -360,7 +374,10 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
 
 // Whether an object of class `from` can be made into `to` by one of its conversion functions,
 // its bases' included.
-void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u32 depth, bool* any, bool* unknown) {
+// The conversion function that converts, where it is the only one: *pick_fn (0 if none was
+// told, ~0u once two or a template may), and the conversion after it in *pick.
+void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u32 depth, bool* any, bool* unknown, u32* pick_fn, Conv* pick,
+                          QualType* pick_target) {
     const Parser* p = s->p;
     if (depth > 16) {
         *unknown = true;
@@ -400,6 +417,7 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
             int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
             if (fits < 0) *unknown = true;
             if (fits == 1) *any = true;
+            if (fits != 0 && pick_fn != nullptr) *pick_fn = ~0u;
             continue;
         }
         if (!contextual && has_keyword(s, x, Kw::explicit_)) continue;
@@ -411,6 +429,16 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
         Conv c = convert(s, expr_of_declared(s, target, false), to, false, false, depth + 1);
         if (c.rank == Rank::Unknown) *unknown = true;
         if (c.rank != Rank::None && c.rank != Rank::Unknown) *any = true;
+        if (c.rank != Rank::None && pick_fn != nullptr) {
+            // (Several to one type, "operator T() const" and "operator T() const volatile" of
+            // std::atomic: what follows is the same whichever makes it.)
+            bool same = *pick_fn != 0 && *pick_fn != ~0u && *pick_target == canonical(s, target);
+            if (!same) {
+                *pick_fn = *pick_fn == 0 && c.rank != Rank::Unknown ? x : ~0u;
+                *pick = c;
+                *pick_target = canonical(s, target);
+            }
+        }
     }
     const BaseSpec* bases = nullptr;
     u32 count = 0;
@@ -420,7 +448,7 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
     }
     for (u32 i = 0; i < count; ++i) {
         BaseSpec b = bases[i];
-        conversion_functions(s, Entity{b.decl, b.inst}, to, contextual, depth + 1, any, unknown);
+        conversion_functions(s, Entity{b.decl, b.inst}, to, contextual, depth + 1, any, unknown, pick_fn, pick, pick_target);
     }
 }
 
@@ -498,7 +526,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         Rank by_constructor = constructor_conversion(s, arg, t, depth);
         bool any = by_constructor == Rank::User;
         bool unknown = by_constructor == Rank::Unknown;
-        if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown);
+        if (f.kind == TypeKind::Record) conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr);
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         return made;
@@ -508,9 +536,18 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         if (depth > 4) return conv_of(Rank::Unknown);
         bool any = false;
         bool unknown = false;
-        conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown);
+        u32 pick_fn = 0;
+        Conv pick = {};
+        QualType pick_target = 0;
+        conversion_functions(s, Entity{f.a, f.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target);
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
+        if (made.rank == Rank::User && pick_fn != 0 && pick_fn != ~0u) {
+            made.user_fn = pick_fn;
+            made.second_rank = pick.rank;
+            made.second_qualifies = pick.qualifies;
+            made.second_to_bool = pick.to_bool;
+        }
         return made;
     }
     bool from_number = is_number(f);
@@ -692,7 +729,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             if (ft.kind == TypeKind::Record && distance < 0 && user_ok) {
                 bool any = false;
                 bool unknown = false;
-                conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown);
+                conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr);
                 if (unknown) return conv_of(Rank::Unknown);
                 if (any) {
                     Conv through = conv_of(Rank::User);
@@ -897,6 +934,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         return c;
     }
     Conv c = convert(s, arg, to, true, false, 0);
+    if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30);
     s->conversions[arg.category].put(key, bits);

@@ -1,0 +1,12 @@
+int calls = 0;
+void touch() { ++calls; }
+template <class F> int launch(F&& f) { f(); return 1; }
+template <class R, class... A> int make(A&&... a) { return launch([&] { return R(static_cast<A&&>(a)...); }); }
+template <class R, class... A> R value(A&&... a) { return R(static_cast<A&&>(a)...); }
+void nothing() { return void(); }
+int run() {
+  nothing();
+  void(touch());
+  int n = make<void>() + make<int>() + make<long>(5);
+  return n * 1000 + value<int>() * 100 + value<int>(7) + calls * 10 + static_cast<int>(value<double>(2.5) * 2);
+}

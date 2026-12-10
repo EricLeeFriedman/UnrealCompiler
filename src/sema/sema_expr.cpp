@@ -6741,6 +6741,37 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         };
         FunctionSet sets[3] = {};
         u32 set_total = 0;
+        u32 written_count = 0;
+        for (u32 arg = first_arg; arg != 0 && written_count <= kMaxCallArgs; arg = p->nodes.data[arg].next) ++written_count;
+        if (braces && written_count > kMaxCallArgs && !t->in_template) {
+            // "T{a, b, ...}" with more initializers than a constructor takes arguments: only the
+            // constructor from a std::initializer_list can take them, as "T({a, b, ...})" would.
+            Expr list = list_argument(t, init, depth);
+            if (list.type == 0) return unknown_result;
+            args[0] = list;
+            OverloadResult r = resolve_constructor(s, type, args, 1, copy_init, false);
+            if (r.kind != Overload::Chosen || r.implicit != kImplicitNone) return unknown_result;
+            QualType chosen_type = decl_type(s, r.decl, r.inst);
+            const Type ft = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+            if (ft.kind != TypeKind::Function || ft.c != 1) return unknown_result;
+            QualType param = canonical(s, s->type_lists.data[ft.b]);
+            Type pc = type_of(s, param);
+            if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) pc = type_of(s, canonical(s, pc.a));
+            const Inst* in = pc.kind == TypeKind::Record && pc.d != 0 ? &s->insts.data[pc.d] : nullptr;
+            u32 tmpl = in != nullptr ? in->tmpl : 0;
+            Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
+            if (name.len != 16 || std::memcmp(name.data, "initializer_list", 16) != 0 || in->arg_count != 1) return unknown_result;
+            const TArg element = s->targs.data[in->first_arg];
+            if (element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return unknown_result;
+            for (u32 item = first_arg; item != 0; item = p->nodes.data[item].next) {
+                NodeKind kind = p->nodes.data[item].kind;
+                if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
+                Expr one = type_expr(t, item, depth + 1);
+                if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
+            }
+            r.list_element = element.type;
+            return r;
+        }
         for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
             NodeKind kind = p->nodes.data[arg].kind;
             if (kind == NodeKind::Designator) return none;

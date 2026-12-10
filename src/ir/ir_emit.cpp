@@ -4648,6 +4648,17 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             bool plain_init = d.init != 0 && init_kind != NodeKind::ParenInit && init_kind != NodeKind::InitList;
             const RecordLayout* layout = sc.kind == kNone ? plain_layout(s, declared) : nullptr;
             bool number = sc.kind == kVector || sc.kind == kInt || sc.kind == kFloat || sc.kind == kBool || sc.kind == kPointer;
+            // ("static constexpr float EPS{1e-8f};": a number's one initializer in braces or
+            // parentheses is its initializer.)
+            u32 number_init = d.init;
+            if (number && sc.kind != kVector && !plain_init && d.init != 0) {
+                u32 only = p->nodes.data[d.init].first;
+                if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList && p->nodes.data[only].kind != NodeKind::Pack &&
+                    p->nodes.data[only].kind != NodeKind::Designator) {
+                    number_init = only;
+                    plain_init = true;
+                }
+            }
             bool is_array = canonical_type(s, declared).kind == TypeKind::Array;
             if (!number && (layout != nullptr || is_array) && (d.init != 0 || layout != nullptr) && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
                 // An object or an array: the variable itself, which its address and references
@@ -4671,16 +4682,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (A const number that is not constexpr, whose initializer is plainly a constant:
             // "static const float DPI = 96.0f;", which the evaluator does not follow for being
             // a floating number.)
-            bool plain_constant = number && sc.kind == kFloat && d.init != 0 && plain_init && literal_arithmetic(p, d.init, 0);
+            bool plain_constant = number && sc.kind == kFloat && d.init != 0 && plain_init && literal_arithmetic(p, number_init, 0);
             // (A const pointer that is not constexpr, whose initializer is plainly an address: a
             // string literal, "const TCHAR* const X = TEXT("...")", or "&Y". Such a variable has
             // no name of its own in the module: its initializer is computed where it is read.)
             bool plain_address = false;
             if (number && sc.kind == kPointer && d.init != 0 && plain_init) {
-                u32 inner = d.init;
+                u32 inner = number_init;
                 for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
                 u64 at = arena_pos(e->scratch);
-                plain_address = (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) || address_constant(e->m, d.init, declared).len != 0;
+                plain_address = (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) || address_constant(e->m, number_init, declared).len != 0;
                 arena_reset_to(e->scratch, at);
             }
             if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !(has_specifier(s, decl, Kw::constexpr_) || plain_constant || plain_address) ||
@@ -4692,7 +4703,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             ++e->initializers;
             Val made = {};
             if (number) {
-                made = convert(e, rvalue(e, d.init), declared & ~kQualMask, false);
+                made = convert(e, rvalue(e, number_init), declared & ~kQualMask, false);
             } else {
                 // An object: made in a temporary slot, as "T(init)" would be.
                 made.text = temp_slot(e, layout->size, layout->align);
@@ -9349,6 +9360,20 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 is_list = true;
             }
         }
+        if (is_list && r.list_element != 0 && p->nodes.data[init].kind == NodeKind::InitList) {
+            // ("T{a, b, ...}" by the constructor from a std::initializer_list, with more elements
+            // than a call has arguments: they are kept where the list's are, however many.)
+            u32 count = 0;
+            for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) ++count;
+            if (count > kMaxCallArgs) {
+                u32* items = static_cast<u32*>(arena_push(e->scratch, u64{count} * sizeof(u32), alignof(u32)));
+                u32 at = 0;
+                for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) items[at++] = arg;
+                e->part_call = part;
+                list_constructed(e, r, items, count, to);
+                return;
+            }
+        }
         if (is_list) {
             for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
                 if (argc == kMaxCallArgs) {
@@ -10157,15 +10182,22 @@ Val expr(Emit* e, u32 node) {
             Expr typed = body_expr(&e->typer, node);
             if (typed.type == 0) return fail(e, "a temporary with no type");
             Scalar scalar = scalar_of(s, typed.type);
+            // ("R(Forward<A>(Args)...)" of a number or void: the pack's one element, or none.)
+            PackUse one_pack = {};
+            u32 first_operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            bool packed = scalar.kind != kNone && !is_reference(s, typed.type) && first_operand != 0 &&
+                          p->nodes.data[first_operand].kind == NodeKind::Pack && p->nodes.data[first_operand].next == 0;
+            if (packed && (!body_pack_use(&e->typer, first_operand, &one_pack) || one_pack.count > 1)) return fail(e, "a number made from a pack whose elements are not known");
             if (scalar.kind != kNone && scalar.kind != kVoid && !is_reference(s, typed.type)) {
                 // "T()" and "T(x)" of a number or a pointer: zero, or x converted.
                 u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
-                if (operand != 0 && p->nodes.data[operand].kind == NodeKind::InitList) {
+                if (packed) operand = one_pack.count == 0 ? 0 : p->nodes.data[first_operand].first;
+                if (operand != 0 && !packed && p->nodes.data[operand].kind == NodeKind::InitList) {
                     const Node& list = p->nodes.data[operand];
                     if (scalar.kind == kVector && list.first != list.last && p->nodes.data[operand].next == 0) return vector_from_list(e, typed.type, operand);
                     if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
                     operand = list.first;
-                } else if (operand != 0 && p->nodes.data[operand].next != 0) {
+                } else if (operand != 0 && !packed && p->nodes.data[operand].next != 0) {
                     return fail(e, "a number made from several arguments");
                 }
                 if (operand == 0) {
@@ -10176,7 +10208,9 @@ Val expr(Emit* e, u32 node) {
                     return zero;
                 }
                 // (Of an object, its conversion function, an explicit one too: "bool(x)".)
+                u32 before = packed ? body_pack_begin(&e->typer, one_pack, 0) : 0;
                 Val value = expr(e, operand);
+                if (packed) body_pack_end(&e->typer, one_pack, before);
                 if (e->why != nullptr) return Val{};
                 if (value.is_lvalue && value.scalar.kind == kNone && canonical_type(s, value.type).kind == TypeKind::Record) {
                     value = through_conversion_to(e, value, typed.type);
@@ -10185,6 +10219,26 @@ Val expr(Emit* e, u32 node) {
                 }
                 if (e->why != nullptr) return Val{};
                 return convert(e, value, typed.type, true);
+            }
+            if (scalar.kind == kVoid) {
+                // "void()", "R()" for an R that is void: nothing. ("void(x)": x, its value
+                // discarded.)
+                u32 operand = first_operand;
+                if (packed) operand = one_pack.count == 0 ? 0 : p->nodes.data[first_operand].first;
+                if (operand != 0 && !packed && (p->nodes.data[operand].next != 0 || p->nodes.data[operand].kind == NodeKind::InitList ||
+                                                p->nodes.data[operand].kind == NodeKind::Pack)) {
+                    return fail(e, "a void made from arguments of this form");
+                }
+                if (operand != 0) {
+                    u32 before = packed ? body_pack_begin(&e->typer, one_pack, 0) : 0;
+                    expr(e, operand);
+                    if (packed) body_pack_end(&e->typer, one_pack, before);
+                    if (e->why != nullptr) return Val{};
+                }
+                Val none = {};
+                none.type = typed.type;
+                none.scalar = scalar;
+                return none;
             }
             const RecordLayout* layout = plain_layout(s, typed.type);
             if (layout == nullptr) return fail(e, "a temporary object of a class that is not plain");

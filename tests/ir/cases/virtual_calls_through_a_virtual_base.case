@@ -1,0 +1,17 @@
+struct Base { int count; virtual void AddRef() { count += 1; } virtual int Get() const { return count; } };
+struct Value : public virtual Base { int own; virtual int Set(int v) { own = v; return v; } };
+struct Other : public virtual Base { int other; };
+struct Impl : Value, Other { int impl; void AddRef() override { count += 10; } int Set(int v) override { own = v * 2; return own; } };
+int use(Value* v) { v->AddRef(); return v->Set(3) + v->Get(); }
+int use_base(Base& b) { b.AddRef(); return b.Get(); }
+int run() {
+  Impl i;
+  i.count = 1;
+  i.own = 0;
+  int r = use(&i);
+  r += use_base(i) * 100;
+  Value plain;
+  plain.count = 5;
+  r += use(&plain) * 10000;
+  return r;
+}

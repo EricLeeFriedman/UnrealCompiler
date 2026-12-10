@@ -1334,6 +1334,54 @@ u32 lambda_pack_param(Sema* s, u32 lambda) {
     return last != 0 && (p->decls.data[last].flags & kDeclPack) ? last : 0;
 }
 
+// The template type parameters of the lambda's own ("[]<typename C>(Base<C>& Line)") that its
+// parameters' types name, up to `cap`: how many.
+u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[lambda];
+    if (n.ref == 0) return 0;
+    u32 count = 0;
+    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        if (sx == nullptr) continue;
+        u32 end = sx->decl_end > sx->spec_end ? sx->decl_end : sx->spec_end;
+        for (u32 tok = sx->spec_first; tok < end; ++tok) {
+            u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+            if (named == 0 || p->decls.data[named].kind != DeclKind::TemplateTypeParam || (p->decls.data[named].flags & kDeclPack)) continue;
+            // (Declared between the "[" and the parameters: the lambda's own.)
+            u32 at = p->decls.data[named].tok;
+            if (at <= n.tok || at >= p->decls.data[n.ref].tok) continue;
+            bool have = false;
+            for (u32 k = 0; k < count && !have; ++k) have = out[k] == named;
+            if (!have && count < cap) out[count++] = named;
+        }
+    }
+    return count;
+}
+
+// Parameter `param` of a lambda with template parameters of its own, `own` deduced as `slots`
+// tell: its type, read with them. 0 if that is not told.
+QualType own_param_type(Sema* s, u32 param, Env env, const u32* own, const TArg* slots, u32 count) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    Tok op = Tok::None;
+    if (sx == nullptr || !simple_declarator(s, param, &op)) return 0;
+    u32 pushed = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (slots[i].kind == ArgKind::None) continue;
+        PackSub sub = {};
+        sub.param = own[i];
+        sub.arg = slots[i];
+        s->pack_subs.push(sub);
+        ++pushed;
+    }
+    QualType type = read_type_id(s, sx->spec_first, sx->spec_end, env);
+    s->pack_subs.truncate(s->pack_subs.count - pushed);
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    if (op == Tok::Star) return type_pointer(s, type);
+    if (op == Tok::Amp || op == Tok::AmpAmp) return type_reference(s, type, op == Tok::AmpAmp);
+    return type;
+}
+
 void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 variant, u32 bound_count) {
     Sema* s = inner->s;
     const Parser* p = s->p;
@@ -1352,6 +1400,24 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
         if (inner->auto_count == 8) break;
         inner->auto_params[inner->auto_count] = param;
         inner->auto_types[inner->auto_count++] = bound[i];
+    }
+    // Template parameters of its own, "[]<typename C>(Base<C>& Line)": what those types make them.
+    u32 own[8] = {};
+    u32 own_count = lambda_own_params(s, lambda, own, 8);
+    if (own_count != 0) {
+        TArg slots[8] = {};
+        bool fits = true;
+        for (u32 param = n.ref, i = 0; param != 0 && i < n.op && i < bound_count && fits; param = p->decls.data[param].next, ++i) {
+            if (p->decls.data[param].flags & kDeclPack) break;
+            QualType declared = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
+            if (declared == 0 || !is_unresolved(s, declared)) continue;
+            fits = deduce_own_params(s, own, own_count, declared, nullptr, bound[i], slots);
+        }
+        for (u32 k = 0; k < own_count && fits; ++k) {
+            if (slots[k].kind != ArgKind::Type || inner->auto_count == 8) continue;
+            inner->auto_params[inner->auto_count] = own[k];
+            inner->auto_types[inner->auto_count++] = slots[k].type;
+        }
     }
     inner->variant = inner->variant != 0 ? hash_u64(inner->variant ^ variant) : variant;
 }
@@ -1511,7 +1577,16 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
         }
     }
     if (!generic && arrow != 0 && body_tok != 0 && !arrow_auto && !decltype_auto && !auto_form) {
+        // (With this call's types, for "-> Base<C>&" of a lambda with template parameters.)
+        u32 pushed = 0;
+        if (bound != nullptr && t->lambda_count < 8) {
+            Typer probe = *t;
+            probe.lambdas[probe.lambda_count++] = lambda;
+            bind_auto_params(&probe, lambda, bound, variant, bound_count);
+            pushed = bind_auto_subs(&probe);
+        }
         QualType written = read_type_id(s, arrow + 1, body_tok, t->env);
+        s->pack_subs.truncate(s->pack_subs.count - pushed);
         if (written != 0 && !is_unresolved(s, written)) result = written;
     } else if (!generic && body_tok != 0 && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
         bool found = false;
@@ -4261,11 +4336,12 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
         if (common == Builtin::None) return unknown();
         return prvalue(type_builtin(s, common));
     }
-    // A pointer and a null pointer constant.
+    // A pointer, or a pointer to a member ("c ? &T::f : 0", the safe-bool idiom), and a null
+    // pointer constant.
     bool null_a = a.is_null || (pa.kind == TypeKind::Builtin && pa.builtin == Builtin::NullPtr);
     bool null_b = b.is_null || (pb.kind == TypeKind::Builtin && pb.builtin == Builtin::NullPtr);
-    if (pa.kind == TypeKind::Pointer && null_b) return prvalue(da);
-    if (pb.kind == TypeKind::Pointer && null_a) return prvalue(db);
+    if ((pa.kind == TypeKind::Pointer || pa.kind == TypeKind::MemberPointer) && null_b) return prvalue(da);
+    if ((pb.kind == TypeKind::Pointer || pb.kind == TypeKind::MemberPointer) && null_a) return prvalue(db);
     if (pa.kind == TypeKind::Pointer && pb.kind == TypeKind::Pointer) {
         // Pointers to different types: to the one type both point to with the qualifiers of
         // both, to void if one points to void, or to the base if one's class is the other's base.
@@ -4811,6 +4887,27 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
     return e;
 }
 
+// Whether the function `function`, defined outside its class, may be the declaration `member`
+// that takes as many parameters: unless both types are known and their parameters differ, or
+// the definition is a const member function ("F(a, b, c) const" beside a static "F(x, y, z)",
+// FPakFile::FindLocationFromIndex). The parameters are compared only if `compare` (in a
+// template, a member template's own parameters are other declarations in each).
+bool same_parameters(Sema* s, u32 function, u32 member, u32 inst, bool compare) {
+    QualType own = expr_decl_type(s, function, inst);
+    QualType other = expr_decl_type(s, member, inst);
+    if (own == 0 || other == 0 || is_unresolved(s, own) || is_unresolved(s, other)) return true;
+    const Type a = canonical_type(s, own);
+    const Type b = canonical_type(s, other);
+    if (a.kind != TypeKind::Function || b.kind != TypeKind::Function) return true;
+    if ((a.flags & kTypeConst) != 0) return false;
+    if (!compare) return true;
+    if (a.c != b.c) return false;
+    for (u32 i = 0; i < a.c; ++i) {
+        if (canonical(s, s->type_lists.data[a.b + i]) != canonical(s, s->type_lists.data[b.b + i])) return false;
+    }
+    return true;
+}
+
 void typer_begin(Sema* s, Typer* t, u32 function) {
     const Parser* p = s->p;
     *t = {};
@@ -4841,7 +4938,7 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
             // not matched up further.
             u32 params = 0;
             for (u32 c = md.first_child; c != 0; c = p->decls.data[c].next) params += p->decls.data[c].kind == DeclKind::Param;
-            if (mx != nullptr && (mx->extra & kSyntaxStatic) && params == own_params) is_static = true;
+            if (mx != nullptr && (mx->extra & kSyntaxStatic) && params == own_params && same_parameters(s, function, m, inst, !t->in_template)) is_static = true;
         }
         if (!is_static) {
             t->cls = scope.owner;
@@ -5759,6 +5856,18 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         // declared before, an unparenthesized name of a variable is that variable's type.
         const Node& n = p->nodes.data[*kept];
         u32 named = n.kind == NodeKind::Name ? n.ref : 0;
+        // (In a class, "using EventType = decltype(events);": a data member, the class's own or
+        // a base's, is its declared type.)
+        const Scope& around = p->scopes.data[p->decls.data[env.of].scope];
+        if (n.kind == NodeKind::Name && (n.extra == 0 || n.extra == n.tok) && around.kind == ScopeKind::Class && around.owner != 0 &&
+            (named == 0 || p->decls.data[named].kind == DeclKind::Field) && tok_at(s, n.tok).kind == Tok::Identifier) {
+            u32 member = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            if (lookup_in_class(s, around.owner, 0, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) != Found::Yes || p->decls.data[member].kind != DeclKind::Field) return 0;
+            QualType type = decl_type(s, member, member_inst);
+            return type != 0 && !is_unresolved(s, type) ? type : 0;
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
         const Decl& d = p->decls.data[named];
@@ -7594,6 +7703,9 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     QualType params[kMaxCallArgs] = {};
     bool generic = false;
     u32 count = 0;
+    u32 own[8] = {};
+    u32 own_count = 0;
+    TArg own_slots[8] = {};
     for (u32 param = n.ref; param != 0 && count < n.op; param = p->decls.data[param].next, ++count) {
         if (param == pack) {
             // "auto&&... Values": one parameter for each argument left, as declared.
@@ -7615,12 +7727,26 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         QualType type = expr_decl_type(s, param, there.body_inst != 0 ? there.env.inst : 0);
         if (type == 0 || is_unresolved(s, type)) {
             generic = true;
+            QualType declared = type;
             type = auto_param_type(s, param, args[count]);
-            if (type == 0) return 0;
+            if (type == 0) {
+                // Of a type that names template parameters of the lambda's own, "Base<C>&":
+                // those are deduced from the argument, and it is read with them below.
+                if (own_count == 0) own_count = lambda_own_params(s, c.a, own, 8);
+                if (own_count == 0 || declared == 0 || !deduce_own_params(s, own, own_count, declared, &args[count], 0, own_slots)) return 0;
+            }
         }
         params[count] = type;
     }
     if (count != argc) return 0;
+    if (own_count != 0) {
+        u32 i = 0;
+        for (u32 param = n.ref; param != 0 && i < count; param = p->decls.data[param].next, ++i) {
+            if (params[i] != 0) continue;
+            params[i] = own_param_type(s, param, there.env, own, own_slots, own_count);
+            if (params[i] == 0) return 0;
+        }
+    }
     QualType result = closure_result(&there, c.a, 0, generic ? params : nullptr, count);
     if (result == 0) return 0;
     return type_function(s, result, params, count, 0);

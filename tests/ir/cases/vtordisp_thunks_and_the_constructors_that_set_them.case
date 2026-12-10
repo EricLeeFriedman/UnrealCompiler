@@ -1,0 +1,51 @@
+struct A {
+  int a;
+  A() : a(1) {}
+  virtual ~A() {}
+  virtual int f() { return a; }
+  virtual int g() { return 100; }
+};
+struct B : virtual A {
+  int b;
+  B() : b(2) {}
+  int f() override { return b + a; }
+protected:
+  int g() override { return 200 + b; }
+};
+struct D : B {
+  int d = 4;
+};
+struct Watcher : virtual A {
+  int* seen;
+  Watcher(int* s) : seen(s) {}
+  ~Watcher() { *seen = f(); }
+  int f() override { return 7 + a; }
+};
+struct P { virtual int p() { return 1; } };
+struct Q { virtual int q() { return 2; } };
+struct V : P, Q { int v = 3; };
+struct W : virtual V {
+  W() {}
+  int q() override { return 20 + v; }
+};
+int run() {
+  D d;
+  A* p = &d;
+  int r = p->f() + p->g() * 10;
+  B* q = new B;
+  A* pa = q;
+  r += pa->f() * 10000;
+  delete pa;
+  int seen = 0;
+  {
+    Watcher w(&seen);
+    A* wa = &w;
+    r += wa->f() * 100000;
+  }
+  r += seen * 1000000;
+  W w;
+  Q* wq = &w;
+  P* wp = &w;
+  r += wq->q() + wp->p();
+  return r;
+}

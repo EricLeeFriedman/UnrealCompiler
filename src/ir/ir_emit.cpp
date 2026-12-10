@@ -525,6 +525,9 @@ bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
 bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth);
 bool part_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset);
 bool part_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset);
+const BasePlace* vtordisp_base(Sema* s, const RecordLayout* layout, u64 offset);
+enum : u32 { kNoVtordisp, kVtordisp, kVtordispUnknown };
+u32 slot_vtordisp(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slot, i32* vtordisp, i64* adjust);
 
 // Whether objects of this type are plain bytes: a scalar, or an array or a plain class of them.
 bool plain_type(Sema* s, QualType type, u32 depth) {
@@ -559,7 +562,7 @@ bool takes_own_class(Sema* s, u32 fn, u32 inst, QualType self) {
     return (canonical(s, named) & ~kQualMask) == (canonical(s, self) & ~kQualMask);
 }
 
-// A class the generator handles: no virtual base with a vtordisp, tables of virtual functions
+// A class the generator handles: tables of virtual functions
 // whose functions take "this" where it can be given them, and bases and members that are
 // handled too. Its objects are so many bytes in memory. Whether copying one is
 // copying the bytes, and whether ending one does anything, bytes_class and needs_destruction
@@ -571,11 +574,6 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
     u64 key = (u64{layout->inst} << 32) | layout->decl;
     if (s->plain_classes.find(key) != nullptr) return true;
     if (depth > 32) return false;
-    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
-        // (A virtual base with a vtordisp in front of it: what the constructors put there, and
-        // the thunks that read it, are not made.)
-        if (s->bases.data[layout->first_base + i].vtordisp) return false;
-    }
     if (layout->flags & kLayoutPolymorphic) {
         // Its tables known; and each function in a table that is not at the object's start
         // taking "this" where that table is (one that takes it elsewhere, an override of
@@ -591,6 +589,13 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
             for (u32 i = 0; i < slots.count && ok && tables.data[t].offset != 0; ++i) {
                 const VSlot slot = slots.data[i];
                 if (slot.kind != kSlotFunction) continue;
+                // (An override from outside a virtual base with a vtordisp: through a vtordisp
+                // thunk.)
+                i32 vtordisp = 0;
+                i64 adjust = 0;
+                u32 through = slot_vtordisp(s, layout, tables.data[t].offset, slot, &vtordisp, &adjust);
+                ok = through != kVtordispUnknown;
+                if (through != kNoVtordisp) continue;
                 u64 place = 0;
                 u32 index = 0;
                 // (The slot's function is its own class's: where it takes "this" is in an
@@ -1018,6 +1023,46 @@ bool part_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
         }
     }
     return false;
+}
+
+// The virtual base with a vtordisp in front of it that the table at `offset` in an object of
+// `layout`'s class is in, or null.
+const BasePlace* vtordisp_base(Sema* s, const RecordLayout* layout, u64 offset) {
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        const BasePlace* base = &s->bases.data[layout->first_base + i];
+        if (!base->vtordisp || offset < base->offset) continue;
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base->decl, base->inst, &why);
+        if (inner != nullptr && offset - base->offset < (inner->vbase_count != 0 ? inner->nv_size : inner->size)) return base;
+    }
+    return nullptr;
+}
+
+// Whether the function of `slot`, in the table at `offset` in an object of `layout`'s class, is
+// called through a vtordisp thunk: the table is in a virtual base with a vtordisp, and the
+// function is an override from outside that base. Then *vtordisp is where the vtordisp is from
+// the table, and *adjust what "this" is moved back by after it. An override from another virtual
+// base (which would take the vtordisp and that base's place too) is not known.
+u32 slot_vtordisp(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slot, i32* vtordisp, i64* adjust) {
+    const BasePlace* vb = vtordisp_base(s, layout, offset);
+    if (vb == nullptr) return kNoVtordisp;
+    Why why = Why::None;
+    const RecordLayout* inner = layout_of(s, vb->decl, vb->inst, &why);
+    u32 owner = s->p->decls.data[slot.decl].parent;
+    const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &why) : nullptr;
+    u64 owner_at = 0;
+    u64 place = 0;
+    u32 index = 0;
+    if (inner == nullptr || ol == nullptr || !part_layout_place(s, layout, ol, &owner_at) ||
+        !sema_vtable_place(s, slot.decl, slot.inst, &place, &index)) {
+        return kVtordispUnknown;
+    }
+    u64 inner_size = inner->vbase_count != 0 ? inner->nv_size : inner->size;
+    if (owner_at >= vb->offset && owner_at - vb->offset < inner_size) return kNoVtordisp;
+    if (owner_at >= layout->nv_size) return kVtordispUnknown;
+    *vtordisp = static_cast<i32>(static_cast<i64>(vb->offset) - static_cast<i64>(offset) - 4);
+    *adjust = static_cast<i64>(offset) - static_cast<i64>(owner_at + place);
+    return kVtordisp;
 }
 
 // The type of an object in memory, written to `a`: a scalar's, an array's of them, or so many
@@ -1890,6 +1935,39 @@ void store_table(Emit* e, Str to, const RecordLayout* layout) {
         ensure_block(e);
         putf(e->out, "  store ptr @\"%.*s\", ptr %.*s, align 8\n", S(name), S(at));
     }
+    // Then each vtordisp: how far its virtual base is from where the class itself puts it.
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && e->why == nullptr; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        if (!base.vtordisp) continue;
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        u32 index = 0;
+        if (inner == nullptr || !vbtable_index(s, layout, inner, &index, 0)) {
+            fail(e, "a virtual base whose place is not known");
+            return;
+        }
+        Str vbptr_at = offset_address(e, to, layout->vbptr_offset);
+        ensure_block(e);
+        Str vbtable = temp_name(e);
+        Str entry = temp_name(e);
+        Str value = temp_name(e);
+        Str wide = temp_name(e);
+        Str where = temp_name(e);
+        Str moved = temp_name(e);
+        Str narrow = temp_name(e);
+        Str vbase_at = temp_name(e);
+        Str field = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(vbtable), S(vbptr_at));
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %u\n", S(entry), S(vbtable), index * 4);
+        putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(value), S(entry));
+        putf(e->out, "  %.*s = sext i32 %.*s to i64\n", S(wide), S(value));
+        putf(e->out, "  %.*s = add nsw i64 %u, %.*s\n", S(where), layout->vbptr_offset, S(wide));
+        putf(e->out, "  %.*s = sub i64 %.*s, %u\n", S(moved), S(where), base.offset);
+        putf(e->out, "  %.*s = trunc i64 %.*s to i32\n", S(narrow), S(moved));
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(vbase_at), S(to), S(where));
+        putf(e->out, "  %.*s = getelementptr i8, ptr %.*s, i64 -4\n", S(field), S(vbase_at));
+        putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(narrow), S(field));
+    }
 }
 
 // ---- virtual bases ---------------------------------------------------------------------------
@@ -2096,7 +2174,14 @@ u64 this_shift(Sema* s, u32 fn, u32 inst) {
     u32 declared = member_declaration(s, fn, inst);
     bool unknown = false;
     if ((function_facts(s, declared, class_instance(s, inst), &unknown) & kFactVirtual) == 0 || unknown) return 0;
-    if (s->p->decls.data[declared].name == kNameDestructor) return 0;
+    if (s->p->decls.data[declared].name == kNameDestructor) {
+        // (A virtual destructor that overrides only a virtual base's takes "this" at that base's
+        // table, as "delete" does.)
+        u32 owner = s->p->decls.data[declared].parent;
+        Why why = Why::None;
+        const RecordLayout* layout = owner != 0 ? layout_of(s, tag_key(s, owner), class_instance(s, inst), &why) : nullptr;
+        return layout != nullptr ? deleter_shift(s, layout) : 0;
+    }
     u64 offset = 0;
     u32 index = 0;
     if (!sema_vtable_place(s, declared, class_instance(s, inst), &offset, &index)) return 0;
@@ -2260,7 +2345,9 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     ensure_block(e);
     bool is_destructor = p->decls.data[fn].name == kNameDestructor;
     if (is_destructor) {
-        putf(e->out, "  call void @\"%.*s\"(ptr %.*s)\n", S(name), S(object));
+        Str at = offset_address(e, object, this_shift(s, fn, inst));
+        ensure_block(e);
+        putf(e->out, "  call void @\"%.*s\"(ptr %.*s)\n", S(name), S(at));
     } else {
         Str ignored = temp_name(e);
         putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s, ptr %.*s", S(ignored), S(name), S(object), S(other));
@@ -15761,24 +15848,58 @@ static void put_ms_number(Arena* out, u64 n) {
     put(out, str_lit("@"));
 }
 
+// A thunk's adjustment in its name, for a function whose access letter is `access` ("U" public,
+// "M" protected, "E" private): "W" and what "this" is moved back by; or, through a vtordisp,
+// "$4", where the vtordisp is, and that.
+static bool put_thunk_adjustment(Arena* out, char access, i64 adjust, i32 vtordisp) {
+    if (vtordisp == 0) {
+        const char* adjustor = access == 'U' ? "W" : access == 'M' ? "O" : access == 'E' ? "G" : nullptr;
+        if (adjustor == nullptr || adjust <= 0) return false;
+        put(out, str_from_cstr(adjustor));
+        put_ms_number(out, static_cast<u64>(adjust));
+        return true;
+    }
+    const char* adjustor = access == 'U' ? "$4" : access == 'M' ? "$2" : access == 'E' ? "$0" : nullptr;
+    if (adjustor == nullptr) return false;
+    put(out, str_from_cstr(adjustor));
+    put_ms_number(out, static_cast<u32>(vtordisp));
+    if (adjust == 0) {
+        put(out, str_lit("A@"));
+    } else {
+        put_ms_number(out, static_cast<u32>(adjust));
+    }
+    return true;
+}
+
+// The start of a thunk's body: "this" moved back by the vtordisp, if any, and by `adjust`, as
+// %t0.
+static void put_thunk_this(Arena* out, i64 adjust, i32 vtordisp) {
+    Str from = str_lit("%this");
+    if (vtordisp != 0) {
+        putf(out, "  %%d0 = getelementptr inbounds i8, ptr %%this, i64 %d\n", vtordisp);
+        put(out, str_lit("  %d1 = load i32, ptr %d0, align 4\n  %d2 = sub i32 0, %d1\n  %d3 = getelementptr i8, ptr %this, i32 %d2\n"));
+        from = str_lit("%d3");
+    }
+    putf(out, "  %%t0 = getelementptr i8, ptr %.*s, i64 %lld\n", S(from), static_cast<long long>(-adjust));
+}
+
 // The destructor "delete" calls through the table of a base that is `offset` bytes into an
 // object of class `type`: "??_E" with the adjustment in its name, which moves "this" back to
 // the object's start and calls the class's own. Its name, on the scratch arena.
-static Str emit_deleter_thunk(Module* m, QualType type, u64 offset) {
+static Str emit_deleter_thunk(Module* m, QualType type, i64 offset, i32 vtordisp) {
     Str target = deleter_name(m, type);
     if (target.len == 0) return Str{};
     // "??_GC@@UEAAPEAXI@Z" -> "??_EC@@W<offset>EAAPEAXI@Z": the access letter becomes the
-    // adjustor's ("G" private, "O" protected, "W" public).
+    // adjustor's ("G" private, "O" protected, "W" public; through a vtordisp "$0", "$2", "$4").
     u64 tail = target.len - 11;  // where the access letter is
     char access = target.data[tail];
     u64 start = arena_pos(m->scratch);
     put(m->scratch, str_lit("??_E"));
     put(m->scratch, Str{target.data + 4, tail - 4});
-    put(m->scratch, access == 'E' ? str_lit("G") : access == 'M' ? str_lit("O") : str_lit("W"));
-    put_ms_number(m->scratch, offset);
+    if (!put_thunk_adjustment(m->scratch, access == 'E' || access == 'M' ? access : 'U', offset, vtordisp)) return Str{};
     put(m->scratch, Str{target.data + tail + 1, target.len - tail - 1});
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + start, arena_pos(m->scratch) - start};
-    u64 key = (u64{type} << 32) | offset;
+    u64 key = ((u64{type} << 32) ^ static_cast<u64>(offset)) ^ (u64{static_cast<u32>(vtordisp)} * 0x9E3779B97F4A7C15ull);
     for (u32 i = 0; i < m->thunks.count; ++i) {
         if (m->thunks.data[i] == key) return name;
     }
@@ -15787,7 +15908,7 @@ static Str emit_deleter_thunk(Module* m, QualType type, u64 offset) {
     for (u32 k = 0; k < m->deleters.count; ++k) listed = listed || m->deleters.data[k] == type;
     if (!listed) m->deleters.push(type);
     putf(m->out, "define linkonce_odr dso_local ptr @\"%.*s\"(ptr %%this, i32 %%flags) comdat {\nL0:\n", S(name));
-    putf(m->out, "  %%t0 = getelementptr i8, ptr %%this, i64 -%llu\n", static_cast<unsigned long long>(offset));
+    put_thunk_this(m->out, offset, vtordisp);
     putf(m->out, "  %%t1 = tail call ptr @\"%.*s\"(ptr %%t0, i32 %%flags)\n  ret ptr %%t1\n}\n\n$\"%.*s\" = comdat any\n\n", S(target), S(name));
     return name;
 }
@@ -15797,7 +15918,7 @@ static Str emit_deleter_thunk(Module* m, QualType type, u64 offset) {
 // moves "this" back and calls the function. Named as the function is, with its access letter
 // replaced by the adjustor's and the adjustment ("U" -> "W8"). Its name, on the scratch arena;
 // empty if the function is not one a thunk is made for.
-static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, u64 adjust) {
+static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtordisp) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u64 at = arena_pos(m->scratch);
@@ -15814,8 +15935,7 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, u64 adjust) {
     }
     if (access_at == 0) return Str{};
     char access = target.data[access_at];
-    const char* adjustor = access == 'U' ? "W" : access == 'M' ? "O" : access == 'E' ? "G" : nullptr;
-    if (adjustor == nullptr) return Str{};
+    if (access != 'U' && access != 'M' && access != 'E') return Str{};
     QualType type = decl_type(s, fn, inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic)) return Str{};
@@ -15823,11 +15943,10 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, u64 adjust) {
     if (result.how == kPassBad) return Str{};
     u64 name_at = arena_pos(m->scratch);
     put(m->scratch, Str{target.data, access_at});
-    put(m->scratch, str_from_cstr(adjustor));
-    put_ms_number(m->scratch, adjust);
+    if (!put_thunk_adjustment(m->scratch, access, adjust, vtordisp)) return Str{};
     put(m->scratch, Str{target.data + access_at + 1, target.len - access_at - 1});
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
-    u64 key = (u64{fn} << 32) ^ (u64{inst} << 16) ^ adjust;
+    u64 key = ((u64{fn} << 32) ^ (u64{inst} << 16) ^ static_cast<u64>(adjust)) ^ (u64{static_cast<u32>(vtordisp)} * 0x9E3779B97F4A7C15ull);
     for (u32 i = 0; i < m->thunks.count; ++i) {
         if (m->thunks.data[i] == key) return name;
     }
@@ -15859,7 +15978,7 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, u64 adjust) {
     note_used(m, target, fn, inst, true);
     bool sret = result.how == kPassAddress;
     putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%s%.*s) comdat {\nL0:\n", S(returned), S(name), sret ? ", ptr %ret" : "", S(params));
-    putf(m->out, "  %%t0 = getelementptr i8, ptr %%this, i64 -%llu\n", static_cast<unsigned long long>(adjust));
+    put_thunk_this(m->out, adjust, vtordisp);
     bool value = !str_eq(returned, str_lit("void"));
     putf(m->out, "  %stail call %.*s @\"%.*s\"(ptr %%t0%s", value ? "%t1 = " : "", S(returned), S(target), sret ? ", ptr %ret" : "");
     // (The arguments as the parameters were written, names and all.)
@@ -15923,8 +16042,15 @@ static void emit_table(Module* m, QualType type) {
                 const RecordLayout* sl = layout_of(s, slot.decl, slot.inst, &slot_why);
                 QualType of = sl != nullptr ? layout_type(s, sl) : 0;
                 u64 shift = sl != nullptr ? deleter_shift(s, sl) : 0;
+                const BasePlace* vb = of != 0 ? vtordisp_base(s, found, offset) : nullptr;
+                if (vb != nullptr) {
+                    // (In a virtual base with a vtordisp: through a vtordisp thunk.)
+                    i32 vtordisp = static_cast<i32>(static_cast<i64>(vb->offset) - static_cast<i64>(offset) - 4);
+                    entries.push(emit_deleter_thunk(m, of, static_cast<i64>(offset) - static_cast<i64>(shift), vtordisp));
+                    continue;
+                }
                 if (of != 0 && offset != shift) {
-                    entries.push(offset > shift ? emit_deleter_thunk(m, of, offset - shift) : Str{});
+                    entries.push(offset > shift ? emit_deleter_thunk(m, of, static_cast<i64>(offset - shift), 0) : Str{});
                     continue;
                 }
                 Str deleter = of != 0 ? deleter_name(m, of) : Str{};
@@ -15934,6 +16060,14 @@ static void emit_table(Module* m, QualType type) {
                 for (u32 k = 0; k < m->deleters.count; ++k) listed = listed || m->deleters.data[k] == of;
                 if (!listed) m->deleters.push(of);
                 continue;
+            }
+            if (slot.kind == kSlotFunction && offset != 0) {
+                i32 vtordisp = 0;
+                i64 adjust = 0;
+                if (slot_vtordisp(s, found, offset, slot, &vtordisp, &adjust) == kVtordisp) {
+                    entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, adjust, vtordisp));
+                    continue;
+                }
             }
             if (slot.kind == kSlotFunction && offset != 0) {
                 // (A function that takes "this" elsewhere in the object: through a thunk.)
@@ -15948,7 +16082,7 @@ static void emit_table(Module* m, QualType type) {
                     !base_layout_at(s, self, ol, offset - place, 0)) {
                     u64 owner_at = 0;
                     if (base_layout_place(s, self, ol, &owner_at, 0) && owner_at + place < offset) {
-                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, offset - owner_at - place));
+                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset - owner_at - place), 0));
                         continue;
                     }
                 }
@@ -16230,8 +16364,12 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     bool constructor = kind == kSpecialDefault || kind == kSpecialCopy || kind == kSpecialMove;
     // (A constructor of a class with virtual bases is told last whether it makes the whole object.)
     bool flagged = constructor && layout != nullptr && layout->vbase_count != 0;
-    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s) comdat {\nL0:\n", exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
-         destructor ? "void" : "ptr", S(name), takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "");
+    // (A virtual destructor that overrides only a virtual base's is given "this" at that base's
+    // table.)
+    u64 shift = destructor && is_virtual && layout != nullptr ? deleter_shift(s, layout) : 0;
+    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) comdat {\nL0:\n", exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
+         destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "");
+    if (shift != 0) putf(m->out, "  %%this = getelementptr inbounds i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
     put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n  store ptr %this, ptr %this.addr, align 8\n"));
     if (layout == nullptr) fail(e, "a special member of a class that is not plain");

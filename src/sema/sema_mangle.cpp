@@ -1677,6 +1677,8 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
         u32 count = sema_redeclarations(s, decl, all, 16);
         for (u32 i = 0; i < count && !c_linkage; ++i) c_linkage = (p->decls.data[all[i]].reserved & kDeclCLinkage) != 0;
     }
+    // (An operator function's name is not one C has: it is mangled as C++'s in "extern "C"" too.)
+    if (c_linkage && (d.name == 0 || d.name >= kNameSpecial)) c_linkage = false;
     if (c_linkage && !internal) {
         // C linkage: the name itself.
         if (d.name != 0 && d.name < kNameSpecial && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {

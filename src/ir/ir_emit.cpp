@@ -210,6 +210,7 @@ struct Module {
     bool uses_new;                 // "operator new(size_t)", and the three below: the array form, and the two that free
     bool uses_new_array;
     bool uses_delete_array;
+    bool uses_delete_array_sized;
     bool uses_new_aligned;         // the forms told the alignment, for a type aligned more than 16
     bool uses_delete_aligned;
     bool uses_memcpy;
@@ -606,6 +607,11 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
             if (bit_width == 0 || (bits.kind != kInt && bits.kind != kBool) || (bits.kind == kInt && bit_width > bits.bits)) return false;
         }
         bool reference = member != 0 && !is_unresolved(s, member) && is_reference(s, member);
+        if (!reference && member != 0 && !is_unresolved(s, member)) {
+            // ("T Ptr[];" last: no bytes of the object's own, its elements after it.)
+            const Type mc = canonical_type(s, member);
+            if (mc.kind == TypeKind::Array && (mc.flags & kTypeIncomplete)) member = mc.a;
+        }
         if (!reference && !plain_type(s, member, depth + 1)) return false;
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
@@ -2211,6 +2217,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type);
 Val call_given(Emit* e, u32 node, u32 fn, u32 inst, QualType type, const Val* operands, u32 count, Str into);
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to);
 void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
+bool default_does_nothing(Emit* e, QualType type, u32 depth);
 void bind_member(Emit* e, QualType field_type, u32 init, Str address);
 void closure_into(Emit* e, u32 init, Str address, QualType type);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
@@ -4922,6 +4929,18 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     u64 offset = 0;
     bool down = false;
     if (from == target || (canonical_type(s, from).kind == TypeKind::Record && class_offset(s, from, target, &offset, &down) && !down)) return Str{};
+    if (canonical_type(s, from).kind == TypeKind::Record) {
+        // A base the place of which is not known (a virtual base): bound as it is, not copied
+        // into a temporary, whose copy constructor would take it again.
+        const Type fc = canonical_type(s, from);
+        const Type tc = canonical_type(s, target);
+        bool derived = false;
+        Why why = Why::None;
+        if (is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) && derived) {
+            fail(e, "a reference bound to a base whose place is not known");
+            return Str{};
+        }
+    }
     const RecordLayout* layout = plain_layout(s, target);
     if (layout == nullptr) {
         fail(e, "an object of a class that is not plain");
@@ -6622,17 +6641,61 @@ Val new_expr(Emit* e, u32 node) {
             if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
             v.text = memory.text;
         } else if (bound != 0) {
-            // (An array of objects with destructors keeps its length before it, for delete[].)
-            if (is_class && (needs_destruction(s, made, 0) || !bytes_type(s, made, 0))) return fail(e, "new of an array of objects that are not plain bytes");
+            // Objects of a class are each made by its default constructor, unless that does
+            // nothing. An array of objects with destructors keeps its length in 8 bytes before
+            // it, for delete[].
+            bool made_each = false;
+            bool counted = false;
+            if (is_class) {
+                made_each = !default_does_nothing(e, made, 0);
+                counted = needs_destruction(s, made, 0);
+                if (made_each && has_init) return fail(e, "new of an array of objects with a constructor, with initializers");
+            }
             Val count = rvalue(e, bound);
             Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
             Str bytes = temp_name(e);
-            v.text = temp_name(e);
             putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(elements), static_cast<unsigned long long>(size));
-            putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(v.text), S(bytes));
+            if (counted) {
+                Str with_count = temp_name(e);
+                putf(e->out, "  %.*s = add i64 %.*s, 8\n", S(with_count), S(bytes));
+                Str memory = temp_name(e);
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(memory), S(with_count));
+                putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(elements), S(memory));
+                v.text = offset_address(e, memory, 8);
+            } else {
+                v.text = temp_name(e);
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(v.text), S(bytes));
+            }
             e->m->uses_new_array = true;
+            if (made_each) {
+                // In order, from the first.
+                Str index = temp_slot(e, 8, 8);
+                if (e->why != nullptr) return Val{};
+                putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
+                u32 head = e->labels++;
+                u32 body = e->labels++;
+                u32 done = e->labels++;
+                branch(e, head);
+                begin_block(e, head);
+                Str at = temp_name(e);
+                Str more = temp_name(e);
+                putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
+                putf(e->out, "  %.*s = icmp ult i64 %.*s, %.*s\n", S(more), S(at), S(elements));
+                branch_if(e, more, body, done);
+                begin_block(e, body);
+                Str element = temp_name(e);
+                putf(e->out, "  %.*s = getelementptr inbounds [%llu x i8], ptr %.*s, i64 %.*s\n", S(element), static_cast<unsigned long long>(size), S(v.text), S(at));
+                construct_into(e, made & ~kQualMask, 0, true, element);
+                if (e->why != nullptr) return Val{};
+                ensure_block(e);
+                Str next = temp_name(e);
+                putf(e->out, "  %.*s = add i64 %.*s, 1\n", S(next), S(at));
+                putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
+                branch(e, head);
+                begin_block(e, done);
+            }
             if (has_init) {
                 // "new T[n]()": zeros.
                 if (p->nodes.data[init].first != 0) return fail(e, "new of an array with initializers");
@@ -6765,7 +6828,6 @@ Val delete_expr(Emit* e, u32 node) {
             v.scalar = Scalar{kVoid, 0, false};
             return v;
         }
-        if (is_array && needs_destruction(s, held, 0)) return fail(e, "delete of an array of objects with destructors");
     }
     Val pointer = rvalue(e, n.first);
     if (e->why != nullptr) return Val{};
@@ -6776,7 +6838,44 @@ Val delete_expr(Emit* e, u32 node) {
     putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(there), S(pointer.text));
     branch_if(e, there, yes, end);
     begin_block(e, yes);
-    if (is_array) {
+    if (is_array && is_class && needs_destruction(s, held, 0)) {
+        // Its length is in the 8 bytes before it: each object is ended, from the last, and
+        // the memory freed from there.
+        Str memory = temp_name(e);
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -8\n", S(memory), S(pointer.text));
+        Str length = temp_name(e);
+        putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(length), S(memory));
+        Str index = temp_slot(e, 8, 8);
+        if (e->why != nullptr) return Val{};
+        putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(length), S(index));
+        u32 head = e->labels++;
+        u32 body = e->labels++;
+        u32 done = e->labels++;
+        branch(e, head);
+        begin_block(e, head);
+        Str at = temp_name(e);
+        Str more = temp_name(e);
+        putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
+        putf(e->out, "  %.*s = icmp ne i64 %.*s, 0\n", S(more), S(at));
+        branch_if(e, more, body, done);
+        begin_block(e, body);
+        Str before = temp_name(e);
+        Str element = temp_name(e);
+        putf(e->out, "  %.*s = sub i64 %.*s, 1\n", S(before), S(at));
+        putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(before), S(index));
+        putf(e->out, "  %.*s = getelementptr inbounds [%llu x i8], ptr %.*s, i64 %.*s\n", S(element), static_cast<unsigned long long>(size), S(pointer.text), S(before));
+        destroy_object(e, element, held, 0);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        branch(e, head);
+        begin_block(e, done);
+        Str bytes = temp_name(e);
+        Str total = temp_name(e);
+        putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
+        putf(e->out, "  %.*s = add i64 %.*s, 8\n", S(total), S(bytes));
+        putf(e->out, "  call void @\"??_V@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)\n", S(memory), S(total));
+        e->m->uses_delete_array_sized = true;
+    } else if (is_array) {
         putf(e->out, "  call void @\"??_V@YAXPEAX@Z\"(ptr %.*s)\n", S(pointer.text));
         e->m->uses_delete_array = true;
     } else if (by_table) {
@@ -7587,6 +7686,35 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
 // Member `i` of an object of `layout`'s class at `to`, given no initializer where the object
 // is made: its own initializer if it is declared with one; an object is made as one with
 // nothing written is.
+// Whether making an object of `type` with no initializer does nothing: no constructor of a
+// class's own, in it or in its bases and members, no member initializer and no table to point
+// to.
+bool default_does_nothing(Emit* e, QualType type, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (depth > 16) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return default_does_nothing(e, c.a, depth + 1);
+    if (c.kind != TypeKind::Record) return true;
+    const RecordLayout* layout = plain_layout(s, type);
+    if (layout == nullptr || (layout->flags & (kLayoutPolymorphic | kLayoutUserCtorDtor))) return false;
+    OverloadResult r = body_constructor(&e->typer, type & ~kQualMask, 0, true);
+    if (r.kind != Overload::Chosen || r.implicit != kImplicitDefault) return false;
+    const RecordLayout copy = *plain_layout(s, type);
+    for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Field) continue;
+        if (d.init != 0 || !default_does_nothing(e, decl_type(s, child, copy.inst), depth + 1)) return false;
+    }
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner == nullptr || !default_does_nothing(e, layout_type(s, inner), depth + 1)) return false;
+    }
+    return true;
+}
+
 void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -7611,12 +7739,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         }
         if (canonical_type(s, element).kind != TypeKind::Record) return;
         const RecordLayout* el = plain_layout(s, element);
-        OverloadResult r = el != nullptr ? body_constructor(&e->typer, element & ~kQualMask, 0, true) : OverloadResult{};
-        bool nothing = el != nullptr && r.kind == Overload::Chosen && r.implicit == kImplicitDefault && !(el->flags & kLayoutUserCtorDtor);
-        for (u32 child = nothing ? p->decls.data[el->decl].first_child : 0; child != 0; child = p->decls.data[child].next) {
-            if (p->decls.data[child].kind == DeclKind::Field && p->decls.data[child].init != 0) nothing = false;
-        }
-        if (nothing) return;
+        if (el != nullptr && default_does_nothing(e, element, 0)) return;
         u64 element_size = 0;
         u32 element_align = 0;
         Why size_why = Why::None;
@@ -11008,22 +11131,32 @@ void statement_inner(Emit* e, u32 node) {
             u32 alive = e->clean_count;
             Str bit = declares ? declared_condition(e, n.first) : full_condition(e, n.first);
             if (e->why != nullptr) return;
-            // "while (T x = init)": x is made anew each time round, which is only a store for
-            // one with nothing to end.
-            if (declares && e->clean_count != alive) {
-                fail(e, "a loop condition that declares a variable with a destructor");
-                return;
+            // "while (T x = init)": x is made anew each time round, and one with a destructor
+            // is ended each time round too: when the condition is false, after the body, and on
+            // break or continue.
+            bool ended = declares && e->clean_count != alive;
+            if (ended) {
+                u32 out = e->labels++;
+                branch_if(e, bit, body, out);
+                begin_block(e, out);
+                destroy_down_to(e, alive);
+                branch(e, end);
+            } else {
+                branch_if(e, bit, body, end);
             }
-            branch_if(e, bit, body, end);
             begin_block(e, body);
-            e->loop_clean[e->loop_depth] = e->clean_count;
-            e->continue_clean[e->loop_depth] = e->clean_count;
+            e->loop_clean[e->loop_depth] = ended ? alive : e->clean_count;
+            e->continue_clean[e->loop_depth] = ended ? alive : e->clean_count;
             e->break_to[e->loop_depth] = end;
             e->continue_to[e->loop_depth++] = top;
             statement(e, n.last);
             --e->loop_depth;
-            if (!e->terminated) branch(e, top);
+            if (!e->terminated) {
+                if (ended) destroy_down_to(e, alive);
+                branch(e, top);
+            }
             begin_block(e, end);
+            if (ended) e->clean_count = alive;
             return;
         }
         case NodeKind::Do: {
@@ -11071,23 +11204,30 @@ void statement_inner(Emit* e, u32 node) {
             u32 end = e->labels++;
             begin_block(e, top);
             NodeKind test = p->nodes.data[kids[1]].kind;
+            u32 alive = e->clean_count;
+            bool ended = false;
             if (test == NodeKind::None || test == NodeKind::Null) {
                 branch(e, body);
             } else {
-                // "for (...; T x = init; ...)": x is made anew each time round, which is only a
-                // store for one with nothing to end.
+                // "for (...; T x = init; ...)": x is made anew each time round, and one with a
+                // destructor is ended each time round too: when the condition is false, after
+                // the step (it is alive in it), and on break.
                 bool declares = test == NodeKind::DeclStmt;
-                u32 alive = e->clean_count;
                 Str bit = declares ? declared_condition(e, kids[1]) : full_condition(e, kids[1]);
                 if (e->why != nullptr) return;
-                if (declares && e->clean_count != alive) {
-                    fail(e, "a loop condition that declares a variable with a destructor");
-                    return;
+                ended = declares && e->clean_count != alive;
+                if (ended) {
+                    u32 out = e->labels++;
+                    branch_if(e, bit, body, out);
+                    begin_block(e, out);
+                    destroy_down_to(e, alive);
+                    branch(e, end);
+                } else {
+                    branch_if(e, bit, body, end);
                 }
-                branch_if(e, bit, body, end);
             }
             begin_block(e, body);
-            e->loop_clean[e->loop_depth] = e->clean_count;
+            e->loop_clean[e->loop_depth] = ended ? alive : e->clean_count;
             e->continue_clean[e->loop_depth] = e->clean_count;
             e->break_to[e->loop_depth] = end;
             e->continue_to[e->loop_depth++] = step;
@@ -11095,8 +11235,12 @@ void statement_inner(Emit* e, u32 node) {
             --e->loop_depth;
             begin_block(e, step);
             statement(e, kids[2]);
-            if (!e->terminated) branch(e, top);
+            if (!e->terminated) {
+                if (ended) destroy_down_to(e, alive);
+                branch(e, top);
+            }
             begin_block(e, end);
+            if (ended) e->clean_count = alive;
             return;
         }
         case NodeKind::Return: {
@@ -11802,6 +11946,11 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         // (Of the members of a union, only the one that is given a value is made.)
         if (in_union && init == 0) continue;
         if (mi != 0) ++*used;
+        if (init == 0 && kind == TypeKind::Array) {
+            // An array of objects: each made as one declared alone would be.
+            default_member(e, layout, i, offset_address(e, self, base));
+            continue;
+        }
         if (init == 0 && kind != TypeKind::Record) continue;
         Str address = offset_address(e, self, base + bits / 8);
         if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
@@ -15226,6 +15375,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->uses_new && !is_used(m, str_lit("??2@YAPEAX_K@Z"))) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)\n\n"));
     if (m->uses_new_array) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)\n\n"));
     if (m->uses_delete_array) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX@Z\"(ptr)\n\n"));
+    if (m->uses_delete_array_sized) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
     for (u32 i = 0; i < m->strings.count; ++i) {
         Str bytes = m->strings.data[i];

@@ -4242,11 +4242,12 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
         if (common == Builtin::None) return unknown();
         return prvalue(type_builtin(s, common));
     }
-    // A pointer and a null pointer constant.
+    // A pointer, or a pointer to a member ("c ? &T::f : 0", the safe-bool idiom), and a null
+    // pointer constant.
     bool null_a = a.is_null || (pa.kind == TypeKind::Builtin && pa.builtin == Builtin::NullPtr);
     bool null_b = b.is_null || (pb.kind == TypeKind::Builtin && pb.builtin == Builtin::NullPtr);
-    if (pa.kind == TypeKind::Pointer && null_b) return prvalue(da);
-    if (pb.kind == TypeKind::Pointer && null_a) return prvalue(db);
+    if ((pa.kind == TypeKind::Pointer || pa.kind == TypeKind::MemberPointer) && null_b) return prvalue(da);
+    if ((pb.kind == TypeKind::Pointer || pb.kind == TypeKind::MemberPointer) && null_a) return prvalue(db);
     if (pa.kind == TypeKind::Pointer && pb.kind == TypeKind::Pointer) {
         // Pointers to different types: to the one type both point to with the qualifiers of
         // both, to void if one points to void, or to the base if one's class is the other's base.

@@ -1276,8 +1276,9 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
     if (made.scalar.kind == kVoid) return made;
     if (e->why == nullptr && v.type != 0 && canonical_type(s, to).kind == TypeKind::MemberPointer && made.scalar.kind == kInt) {
         const Type from = canonical_type(s, v.type);
-        if (from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr) {
-            // A null pointer to a data member is -1: 0 is the offset of a first member.
+        if (from.kind == TypeKind::Builtin && (from.builtin == Builtin::NullPtr || (v.scalar.kind == kInt && str_eq(v.text, str_lit("0"))))) {
+            // A null pointer to a data member is -1: 0 is the offset of a first member. (The
+            // integer is a null pointer constant, the only one that converts.)
             made.text = str_lit("-1");
             return made;
         }
@@ -5058,7 +5059,13 @@ Val conditional_made(Emit* e, u32 node, Str into) {
             object_into(e, operands[i], made, typed.type & ~kQualMask);
         } else {
             Val v = rvalue(e, operands[i]);
-            if (e->why == nullptr && sc.kind != kVoid) values[i] = to_scalar(e, v, sc, false);
+            if (e->why == nullptr && sc.kind != kVoid && canonical_type(s, typed.type).kind == TypeKind::MemberPointer) {
+                // (A null pointer constant on the other side, "c ? &T::m : 0": the null of a
+                // pointer to a data member is -1.)
+                values[i] = convert(e, v, typed.type & ~kQualMask, false).text;
+            } else if (e->why == nullptr && sc.kind != kVoid) {
+                values[i] = to_scalar(e, v, sc, false);
+            }
         }
         if (e->why != nullptr) return Val{};
         ensure_block(e);

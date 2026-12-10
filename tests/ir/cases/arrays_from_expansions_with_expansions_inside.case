@@ -1,0 +1,20 @@
+template <unsigned... Is> struct Seq {};
+template <class S> struct Visit;
+template <unsigned... Indices> struct Visit<Seq<Indices...>> {
+  template <unsigned Index, typename F, typename... Ts> static void Each(F& f, Ts&... ts) { f(Index, ts...); }
+  template <typename F, typename... Ts> static int Do(F& f, Ts&... ts) {
+    int Temp[] = { 0, (Each<Indices>(f, ts...), 0)... };
+    return static_cast<int>(sizeof(Temp) / sizeof(Temp[0]));
+  }
+};
+struct One { int sum; void operator()(unsigned i, int a) { sum += static_cast<int>(i + 1) * a; } };
+struct Two { int sum; void operator()(unsigned i, int a, int b) { sum += static_cast<int>(i + 1) * a + b; } };
+int run() {
+  One one{0};
+  Two two{0};
+  int x = 2, y = 3;
+  int n1 = Visit<Seq<0, 1, 2>>::Do(one, x);
+  int n2 = Visit<Seq<0, 1>>::Do(two, x, y);
+  int n3 = Visit<Seq<0, 1, 2, 3>>::Do(two, y, x);
+  return one.sum + two.sum * 100 + n1 * 10000 + n2 * 100000 + n3 * 1000000;
+}

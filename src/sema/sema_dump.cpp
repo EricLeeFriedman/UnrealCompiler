@@ -65,8 +65,8 @@ void put_place(Sema* s, Buf* out, u32 tok) {
     put_u64(out, line);
 }
 
-void put_type(Sema* s, Buf* out, QualType t, Str declarator, bool brief);
-void put_args(Sema* s, Buf* out, u32 inst, bool brief, bool own_name);
+void put_type(Sema* s, Buf* out, QualType t, Str declarator, u8 brief);
+void put_args(Sema* s, Buf* out, u32 inst, u8 brief, bool own_name);
 void put_written(Sema* s, Buf* out, u32 first, u32 end, u32 inst, u32 depth);
 void put_expression(Sema* s, Buf* out, u32 first, u32 end, u32 inst);
 void put_value(Sema* s, Buf* out, const TArg& arg);
@@ -91,7 +91,7 @@ struct NamePart {
 // namespaces and anonymous structs and unions left out, a class template's specialization with
 // its arguments, and nothing for a class inside a function. `inst` is the instance the
 // declaration is in, or for a specialization's own class, that specialization.
-void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, bool brief) {
+void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, u8 brief) {
     const Parser* p = s->p;
     NamePart parts[64];  // plain-data-ok: filled below up to `count`
     u32 count = 0;
@@ -107,7 +107,7 @@ void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, bool brief
             start = in.tmpl;
         }
     }
-    for (u32 sc = brief ? 0 : p->decls.data[start].scope; sc > 1 && count < 64;) {
+    for (u32 sc = brief == 1 ? 0 : p->decls.data[start].scope; sc > 1 && count < 64;) {
         const Scope& scope = p->scopes.data[sc];
         if (scope.kind == ScopeKind::Redirect || scope.kind == ScopeKind::TemplateParams) {
             sc = scope.parent;
@@ -116,7 +116,9 @@ void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, bool brief
         if (scope.kind == ScopeKind::Function || scope.kind == ScopeKind::Block) break;
         u32 owner = scope.owner;
         if (scope.kind == ScopeKind::Namespace) {
-            if (!(p->decls.data[owner].flags & kDeclInline)) parts[count++] = NamePart{owner, 0};
+            // (An anonymous namespace too, in C++'s printing.)
+            const Decl& ns = p->decls.data[owner];
+            if (!(ns.flags & kDeclInline) || (brief == 2 && (ns.name == 0 || ns.name == kNameAnonNamespace))) parts[count++] = NamePart{owner, 0};
             sc = scope.parent;
             continue;
         }
@@ -148,7 +150,7 @@ void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, bool brief
             }
         } else if (part.name != 0 && part.name < kNameSpecial) {
             put(out, ident_text(s, part.name));
-            if (parts[i].inst != 0) put_args(s, out, parts[i].inst, false, false);
+            if (parts[i].inst != 0) put_args(s, out, parts[i].inst, brief == 2 ? 2 : 0, false);
         } else {
             put(out, "(unnamed at ");
             put_place(s, out, part.tok);
@@ -226,10 +228,10 @@ u32 keyword_decl(Sema* s, u32 decl, u32 inst) {
 
 // later: printed after the class's definition is complete, when an anonymous member is known
 // to be one and a typedef may have named an unnamed class.
-void put_record_name(Sema* s, Buf* out, u32 decl, u32 inst, bool later, bool brief) {
+void put_record_name(Sema* s, Buf* out, u32 decl, u32 inst, bool later, u8 brief) {
     u32 named = keyword_decl(s, decl, inst);
     const Decl& d = s->p->decls.data[named];
-    if (!brief && !(later && d.name == 0 && (d.flags & kDeclTypedefName))) {
+    if (brief == 0 && !(later && d.name == 0 && (d.flags & kDeclTypedefName))) {
         put(out, class_keyword(s, named));
         put(out, " ");
     }
@@ -348,7 +350,7 @@ void put_value(Sema* s, Buf* out, const TArg& arg) {
     }
 }
 
-void put_arg(Sema* s, Buf* out, const TArg& arg, bool brief, bool* first) {
+void put_arg(Sema* s, Buf* out, const TArg& arg, u8 brief, bool* first) {
     if (arg.kind == ArgKind::Pack) {
         for (u32 i = 0; i < pack_count(arg); ++i) put_arg(s, out, s->targs.data[pack_first(arg) + i], brief, first);
         return;
@@ -484,7 +486,7 @@ void put_written_args(Sema* s, Buf* out, u32 spec, u32 parent) {
 // are left out, as clang leaves them out. `own_name`: the specialization's own name, not a
 // scope in another's; clang prints an explicit specialization's own name with the arguments
 // its declaration writes.
-void put_args(Sema* s, Buf* out, u32 inst, bool brief, bool own_name) {
+void put_args(Sema* s, Buf* out, u32 inst, u8 brief, bool own_name) {
     const Inst in = s->insts.data[inst];
     u32 shown = in.arg_count;
     u32 cuts[8] = {};
@@ -510,7 +512,7 @@ void put_args(Sema* s, Buf* out, u32 inst, bool brief, bool own_name) {
     bool first = true;
     for (u32 i = 0; i < shown; ++i) put_arg(s, out, s->targs.data[in.first_arg + i], brief, &first);
     if (cut_count != 0) {
-        if (s->options.mark_defaulted_values != 0) {
+        if (s->options.mark_defaulted_values != 0 && brief != 2) {
             // Each longer form clang may print, as an optional piece inside the one before.
             u32 from = shown;
             for (u32 c = 0; c < cut_count; ++c) {
@@ -531,7 +533,7 @@ void put_args(Sema* s, Buf* out, u32 inst, bool brief, bool own_name) {
     }
     bool close_space = out->len > 0 && out->data[out->len - 1] == '>';
     if (out->len > 1 && out->data[out->len - 1] == '`' && out->data[out->len - 2] == ']') close_space = false;
-    put(out, close_space ? " >" : ">");
+    put(out, close_space && brief != 2 ? " >" : ">");
 }
 
 // A name in a qualifier ("X::") that names a class: clang prints it with its keyword.
@@ -684,7 +686,7 @@ void put_unresolved(Sema* s, Buf* out, u32 tok) {
 
 // "*", "&" or "C::*", its qualifiers and the declarator, in parentheses if `inner` is an
 // array or a function; then the type it applies to.
-void put_wrapped(Sema* s, Buf* out, QualType inner, Str declarator, Str op, u32 quals, bool brief) {
+void put_wrapped(Sema* s, Buf* out, QualType inner, Str declarator, Str op, u32 quals, u8 brief) {
     Buf d = buf_new(s);
     const Type& it = type_of(s, inner);
     bool parens = it.kind == TypeKind::Array || it.kind == TypeKind::Function;
@@ -699,7 +701,7 @@ void put_wrapped(Sema* s, Buf* out, QualType inner, Str declarator, Str op, u32 
     put_type(s, out, inner, text_of(&d), brief);
 }
 
-void put_type(Sema* s, Buf* out, QualType t, Str declarator, bool brief) {
+void put_type(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
     const Type ty = type_of(s, t);
     u32 quals = qt_quals(t);
     switch (ty.kind) {
@@ -736,7 +738,7 @@ void put_type(Sema* s, Buf* out, QualType t, Str declarator, bool brief) {
                 put_type(s, &d, s->type_lists.data[ty.b + i], Str{}, brief);
             }
             if (ty.flags & kTypeVariadic) put(&d, ty.c != 0 ? ", ..." : "...");
-            if (ty.c == 0 && !(ty.flags & kTypeVariadic)) put(&d, "void");
+            if (ty.c == 0 && !(ty.flags & kTypeVariadic) && brief != 2) put(&d, "void");
             put(&d, ")");
             if (ty.flags & kTypeConst) put(&d, " const");
             if (ty.flags & kTypeVolatile) put(&d, " volatile");
@@ -753,11 +755,20 @@ void put_type(Sema* s, Buf* out, QualType t, Str declarator, bool brief) {
         put(out, " ");
     }
     switch (ty.kind) {
-        case TypeKind::Builtin: put(out, builtin_name(ty.builtin)); break;
+        case TypeKind::Builtin:
+            // (C++'s spellings, for a function's name as __PRETTY_FUNCTION__ has it.)
+            if (brief == 2 && ty.builtin == Builtin::Bool) {
+                put(out, "bool");
+            } else if (brief == 2 && ty.builtin == Builtin::NullPtr) {
+                put(out, "std::nullptr_t");
+            } else {
+                put(out, builtin_name(ty.builtin));
+            }
+            break;
         case TypeKind::Record: put_record_name(s, out, ty.a, ty.d, true, brief); break;
         case TypeKind::Enum: {
             u32 def = tag_definition(s, ty.a);
-            if (!brief) put(out, "enum ");
+            if (brief == 0) put(out, "enum ");
             put_qualified(s, out, def != 0 ? def : ty.a, ty.d, false, brief);
             break;
         }
@@ -1055,6 +1066,16 @@ void sema_print_type(Sema* s, QualType t, Arena* out) {
     put_type(s, &b, t, Str{}, false);
     put(out, text_of(&b));
     temp_end(temp);
+}
+
+u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap) {
+    Temp temp = temp_begin(&s->scratch);
+    Buf b = buf_new(s);
+    put_type(s, &b, t, Str{}, 2);
+    u32 len = b.len < cap ? b.len : cap;
+    std::memcpy(out, b.data, len);
+    temp_end(temp);
+    return len;
 }
 
 u32 sema_print_type_to(Sema* s, QualType t, char* out, u32 cap) {

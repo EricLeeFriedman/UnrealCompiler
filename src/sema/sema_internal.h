@@ -291,6 +291,10 @@ struct Expr {
     u8 list_count; // how many initializers such a list has, 255 for more
     bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
     u8 list_category;   // the first initializer's category, as `category` is
+    u8 list_nested;     // its only initializer is itself a list in braces: how many that one has,
+                        // + 1 (255 for more); 0 if it is not that
+    u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
+                        // + 1 (255 for more); 0 if they are not all lists
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 
@@ -430,6 +434,8 @@ QualType body_lambda_local_type(Typer* t, u32 decl);
 // "__FUNCTION__", "__func__" or "L__FUNCTION__" at `node`: the name it is, on `arena`; empty if
 // it has no type here.
 Str body_function_name(Typer* t, u32 node, Arena* arena);
+// "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
+Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
 // A requires-expression in the body of function env.of (in instance env.inst), as that body's
 // typer judges it: 1 it holds, 0 it does not, -1 not decided.
 int function_requires(Sema* s, u32 node, Env env);

@@ -8428,8 +8428,64 @@ Val operator_call(Emit* e, u32 node) {
     // "a != b" where only an operator== can take the operands is "!(a == b)".
     bool negated = d.kind == DeclKind::Function && n.kind == NodeKind::Binary && written == kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual) &&
                    d.name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual);
-    if (d.kind != DeclKind::Function || (d.name != written && !negated)) return fail(e, "an operator decided by another operator's function");
+    // "a < b" where only an operator<=> can take the operands is "(a <=> b) < 0".
+    Tok relation = n.kind == NodeKind::Binary ? tok_at(s, n.tok).kind : Tok::None;
+    bool three_way = d.kind == DeclKind::Function && d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) &&
+                     (relation == Tok::Less || relation == Tok::Greater || relation == Tok::LessEqual || relation == Tok::GreaterEqual);
+    if (d.kind != DeclKind::Function || (d.name != written && !negated && !three_way)) return fail(e, "an operator decided by another operator's function");
     u32 operands[2] = {n.first, n.first != n.last ? n.last : 0};
+    if (three_way) {
+        // (Taking b first, "0 < (b <=> a)": the relation turned around.)
+        if (body_operator_reversed(&e->typer, node)) {
+            u32 first = operands[0];
+            operands[0] = operands[1];
+            operands[1] = first;
+            relation = relation == Tok::Less ? Tok::Greater : relation == Tok::Greater ? Tok::Less : relation == Tok::LessEqual ? Tok::GreaterEqual : Tok::LessEqual;
+        }
+        QualType fn_type = expr_decl_type(s, callee, callee_inst);
+        const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+        if (ft.kind != TypeKind::Function) return fail(e, "an operator<=> of a type not known");
+        QualType result = canonical(s, ft.a) & ~kQualMask;
+        const Type rc = type_of(s, result);
+        // std::strong_ordering, weak_ordering and partial_ordering hold one signed byte first:
+        // -1 less, 0 equivalent, 1 greater (and another value for unordered).
+        bool ordering = false;
+        if (rc.kind == TypeKind::Record && rc.d == 0) {
+            const Decl& cd = p->decls.data[rc.a];
+            Str name = cd.name != 0 && cd.name < kNameSpecial ? ident_text(s, cd.name) : Str{};
+            const Decl* ns = cd.parent != 0 ? &p->decls.data[cd.parent] : nullptr;
+            bool in_std = ns != nullptr && ns->kind == DeclKind::Namespace && ns->name != 0 && ns->name < kNameSpecial && str_eq(ident_text(s, ns->name), str_lit("std"));
+            ordering = in_std && (str_eq(name, str_lit("strong_ordering")) || str_eq(name, str_lit("weak_ordering")) || str_eq(name, str_lit("partial_ordering")));
+        }
+        Scalar rs = scalar_of(s, result);
+        if (!ordering && rs.kind != kInt) return fail(e, "an operator<=> that gives this type");
+        bool member = home_scope(p, callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, callee_inst), Kw::static_);
+        Val order = member ? emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, 1, false) : emit_call(e, node, callee, callee_inst, 0, false, operands, 2, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Val made = {};
+        made.type = type_builtin(s, Builtin::Bool);
+        made.scalar = scalar_of(s, made.type);
+        made.text = temp_name(e);
+        if (!ordering) {
+            const char* cond = relation == Tok::Less ? "slt" : relation == Tok::Greater ? "sgt" : relation == Tok::LessEqual ? "sle" : "sge";
+            if (!rs.is_signed) cond = relation == Tok::Less ? "ult" : relation == Tok::Greater ? "ugt" : relation == Tok::LessEqual ? "ule" : "uge";
+            putf(e->out, "  %.*s = icmp %s %s %.*s, 0\n", S(made.text), cond, reg_type(rs), S(order.text));
+            return made;
+        }
+        if (order.scalar.kind != kNone) return fail(e, "an ordering given in registers");
+        Str byte = temp_name(e);
+        putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(byte), S(order.text));
+        if (relation == Tok::Less || relation == Tok::Greater) {
+            putf(e->out, "  %.*s = icmp eq i8 %.*s, %d\n", S(made.text), S(byte), relation == Tok::Less ? -1 : 1);
+        } else {
+            // ("<=": less or equivalent, -1 or 0; ">=": equivalent or greater, 0 or 1.)
+            Str shifted = temp_name(e);
+            putf(e->out, "  %.*s = add i8 %.*s, %d\n", S(shifted), S(byte), relation == Tok::LessEqual ? 1 : 0);
+            putf(e->out, "  %.*s = icmp ult i8 %.*s, 2\n", S(made.text), S(shifted));
+        }
+        return made;
+    }
     bool one = n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix;
     if (one) operands[1] = 0;
     if (operands[0] == 0 || (!one && operands[1] == 0)) return fail(e, "an operator without its operands");
@@ -11604,6 +11660,12 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     u32 init = d.init;
     const Node* in = &p->nodes.data[init];
     bool zero = false;
+    if (in->kind == NodeKind::InitList && in->first != 0 && in->first == in->last && canonical_type(s, type).kind == TypeKind::Array &&
+        p->nodes.data[in->first].kind == NodeKind::String && scalar_of(s, canonical_type(s, type).a).kind == kInt) {
+        // "char d[2] = {"."}": the literal in braces, as without them.
+        init = in->first;
+        in = &p->nodes.data[init];
+    }
     if (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) {
         if (canonical_type(s, type).kind == TypeKind::Array) {
             if (in->kind != NodeKind::InitList) {

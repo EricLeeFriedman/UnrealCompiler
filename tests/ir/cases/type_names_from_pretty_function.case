@@ -1,0 +1,40 @@
+namespace TypeName {
+struct FSubstr {
+  const char* Ptr;
+  unsigned Length;
+  constexpr char operator[](unsigned Index) const { return Ptr[Index]; }
+  constexpr unsigned Len() const { return Length; }
+  constexpr FSubstr PopFront(int Num = 1) const { return { Ptr + Num, Len() - Num }; }
+  constexpr FSubstr PopBack(int Num = 1) const { return { Ptr, Len() - Num }; }
+  constexpr FSubstr PopFrontAll(char Ch) const { return (Len() > 0 && Ptr[0] == Ch) ? PopFront().PopFrontAll(Ch) : *this; }
+  constexpr FSubstr PopFrontAllNot(char Ch) const { return (Len() > 0 && Ptr[0] != Ch) ? PopFront().PopFrontAllNot(Ch) : *this; }
+  constexpr FSubstr PopBackAll(char Ch) const { return (Len() > 0 && Ptr[Len() - 1] == Ch) ? PopBack().PopBackAll(Ch) : *this; }
+  constexpr FSubstr PopBackAllNot(char Ch) const { return (Len() > 0 && Ptr[Len() - 1] != Ch) ? PopBack().PopBackAllNot(Ch) : *this; }
+};
+template <typename T>
+constexpr FSubstr GetTypeSubstr() {
+  return FSubstr{ __PRETTY_FUNCTION__, sizeof(__PRETTY_FUNCTION__) - 1 }.PopFrontAllNot('=').PopBackAllNot(']').PopFront().PopBack().PopFrontAll(' ').PopBackAll(' ');
+}
+template <typename T>
+unsigned Sum() {
+  constexpr FSubstr Name = GetTypeSubstr<T>();
+  enum : unsigned { kLength = GetTypeSubstr<T>().Len(), kFirst = GetTypeSubstr<T>()[0] };
+  unsigned total = kLength * 1000 + kFirst;
+  for (unsigned i = 0; i < Name.Len(); ++i) total += static_cast<unsigned char>(Name[i]) * (i + 1);
+  return total;
+}
+template <typename T>
+const char* Whole() { return __PRETTY_FUNCTION__; }
+}
+namespace Game::Parts { struct FWheel {}; template <class A, class B = int> struct TPair {}; enum class EKind { One }; }
+namespace { struct Hidden {}; }
+struct Outer { struct Inner {}; };
+using Count = unsigned int;
+int run() {
+  unsigned total = TypeName::Sum<int>() + TypeName::Sum<Game::Parts::FWheel>() * 3 + TypeName::Sum<Game::Parts::TPair<Outer::Inner>>() * 5 +
+                   TypeName::Sum<Hidden>() * 7 + TypeName::Sum<const char*>() * 11 + TypeName::Sum<Count>() * 13 + TypeName::Sum<Game::Parts::EKind>() * 17 +
+                   TypeName::Sum<bool>() * 19;
+  const char* whole = TypeName::Whole<Game::Parts::TPair<bool, long long>>();
+  for (unsigned i = 0; whole[i] != 0; ++i) total += static_cast<unsigned char>(whole[i]) * (i + 3);
+  return static_cast<int>(total);
+}

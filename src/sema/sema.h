@@ -453,6 +453,8 @@ struct Sema {
                                         //   whole, as for a call in a template's instance
     u32 models_cut;                     // how many times a concept was asked about inside its own
                                         // question, and whatever asked was left out for it
+    u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
+                                        //   began (an address), 0 outside one: how deep its calls go
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
@@ -510,6 +512,10 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why);
 // Writes a type as clang prints it in -fdump-record-layouts (C printing rules: "_Bool",
 // "(void)", records with their keyword).
 void sema_print_type(Sema* s, QualType t, Arena* out);
+// A type as clang prints it in C++, in __PRETTY_FUNCTION__: qualified, with no class keyword,
+// "bool", trailing default template arguments left out. Into out[0, cap), as
+// sema_print_type_to.
+u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap);
 // The same into out[0, cap): how many characters, cap if it did not fit. (For a caller whose
 // text is on the scratch arena, which printing uses.)
 u32 sema_print_type_to(Sema* s, QualType t, char* out, u32 cap);

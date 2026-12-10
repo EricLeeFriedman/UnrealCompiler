@@ -1,0 +1,12 @@
+namespace std { template <class E> class initializer_list { const E* b; unsigned long long n; public: constexpr initializer_list() : b(nullptr), n(0) {} const E* begin() const { return b; } const E* end() const { return b + n; } unsigned long long size() const { return n; } }; }
+struct Str { const char* p; int slack; Str(const char* s) : p(s), slack(0) {} Str(const char* s, int k) : p(s), slack(k) {} Str(const Str& o, int k) : p(o.p), slack(k) {} template <class R> explicit Str(R&& r, int k) : p(r.p), slack(k) {} };
+struct Name { const char* p; Name(const char* s) : p(s) {} };
+struct Attr { int v; Attr(const Str& n, int x) : v(x + n.slack) {} Attr(const Str& n, double x) : v(static_cast<int>(x) * 2 + n.slack) {} };
+template <class T> struct Arr { int total; Arr() : total(0) {} Arr(std::initializer_list<T> l) : total(0) { for (const T& t : l) total += t.v; } };
+struct Tel { int last; int Rec(const Str& e, const Arr<Attr>& a = {}) { return a.total; } int Rec(const Name c, const Str& e, const Arr<Attr>& a = {}) { return -1; } };
+int run() {
+  Tel t = {0};
+  char dot[2] = {"."};
+  char wide[4] = {"ab"};
+  return t.Rec("x", { { "A", 1 } }) + t.Rec("y", { { "A", 2 }, { "B", 3.0 } }) * 10 + dot[0] * 1000 + wide[1] * 100000;
+}

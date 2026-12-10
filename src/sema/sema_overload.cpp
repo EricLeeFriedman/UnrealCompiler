@@ -814,7 +814,9 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
 // Whether class `target` may be made from a list of `n` initializers, n of two or more: false
 // only where it certainly is not, an aggregate of fewer members that each hold one value, or a
 // class none of whose constructors takes that many ("FNullOpt" or "EInPlace" given two).
-static bool list_may_make(Sema* s, QualType target, u32 n) {
+bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index);
+
+static bool list_may_make(Sema* s, QualType target, u32 n, bool lists) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, target);
     if (c.kind != TypeKind::Record) return true;
@@ -847,10 +849,37 @@ static bool list_may_make(Sema* s, QualType target, u32 n) {
         u32 count = 0;
         bool pack = false;
         u32 needed = required_params(s, fn, &count, &pack);
-        if (needed <= n && (n <= count || pack)) return true;
+        if (needed <= n && (n <= count || pack)) {
+            // (Of initializers that are all lists of two or more, a constructor with a number,
+            // a pointer or an enum among the parameters they are given to takes none.)
+            if (!lists || pack) return true;
+            // (Of a template, its parameters as written: one that names its parameters may be
+            // anything.)
+            QualType type = d.kind == DeclKind::Function ? decl_type(s, x, env) : decl_type_written(s, fn);
+            if (type == 0 || (d.kind == DeclKind::Function && is_unresolved(s, type))) return true;
+            const Type ft = type_of(s, type_of(s, type).canonical);
+            if (ft.kind != TypeKind::Function || ft.c < n) return true;
+            bool scalar = false;
+            for (u32 i = 0; i < n && !scalar; ++i) {
+                if (is_unresolved(s, s->type_lists.data[ft.b + i])) continue;
+                QualType param = canonical(s, s->type_lists.data[ft.b + i]);
+                const Type pt = type_of(s, param);
+                QualType held = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef ? canonical(s, pt.a) : param;
+                TypeKind kind = type_of(s, held).kind;
+                scalar = kind == TypeKind::Builtin || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer || kind == TypeKind::Enum;
+            }
+            if (!scalar) return true;
+            continue;
+        }
         if (needed > 1 || count == 0) continue;
-        // (One from a std::initializer_list, which takes the list whole: "TArray({&A, &B})".)
-        if (d.kind != DeclKind::Function) return true;
+        // (One from a std::initializer_list, which takes the list whole: "TArray({&A, &B})".
+        // A template's parameter that is one of its own, "T&&", takes no list at all.)
+        if (d.kind != DeclKind::Function) {
+            QualType written_type = decl_type_written(s, fn);
+            const Type wt = written_type != 0 ? type_of(s, type_of(s, written_type).canonical) : Type{};
+            if (wt.kind == TypeKind::Function && wt.c != 0 && list_not_deduced(s, x, wt, 0)) continue;
+            return true;
+        }
         QualType type = decl_type(s, x, env);
         if (type == 0 || is_unresolved(s, type)) return true;
         const Type ft = canonical_type(s, type);
@@ -861,6 +890,69 @@ static bool list_may_make(Sema* s, QualType target, u32 n) {
         u32 tmpl = s->insts.data[held.d].tmpl;
         Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
         if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return true;
+    }
+    return false;
+}
+
+// Whether a class may be made from a list whose only initializer is a list of two or more,
+// "{{TEXT("Name"), Value}}": by a constructor that takes one argument made from the inner list.
+// Not its copy or move constructor, [over.best.ics]/4, nor one taking a number, a pointer or an
+// enum, which several initializers never make. False only where every constructor was seen.
+static bool list_in_list_may_make(Sema* s, QualType target, u32 inner) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, target);
+    if (c.kind != TypeKind::Record || plain_aggregate(s, target)) return true;
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || inherits_constructors(s, def)) return true;
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+    if (found == nullptr) return true;
+    QualType self = canonical(s, target) & ~kQualMask;
+    u32 steps = 0;
+    for (u32 x = *found; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 256) return true;
+        u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : d.kind == DeclKind::Function ? x : 0;
+        if (fn == 0) return true;
+        if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) continue;  // a template's own function, looked at with it
+        u32 count = 0;
+        bool pack = false;
+        u32 needed = required_params(s, fn, &count, &pack);
+        if (needed > 1 || (count == 0 && !pack)) continue;
+        // Its first parameter, as declared.
+        u32 param = p->decls.data[fn].first_child;
+        while (param != 0 && p->decls.data[param].kind != DeclKind::Param) param = p->decls.data[param].next;
+        if (param == 0) return true;
+        QualType first = decl_type(s, param, env);
+        if (first == 0) return true;
+        first = canonical(s, first);
+        const Type rt = type_of(s, first);
+        QualType held = rt.kind == TypeKind::LValueRef || rt.kind == TypeKind::RValueRef ? canonical(s, rt.a) : first;
+        TypeKind kind = type_of(s, held).kind;
+        if (d.kind == DeclKind::FunctionTemplate) {
+            // (Of a template, one of its own type parameters, "T&&" or a pack of them: nothing
+            // is deduced from a list for it, so it takes none.)
+            if (p->decls.data[param].flags & kDeclPack) continue;
+            QualType written_type = decl_type_written(s, fn);
+            const Type wt = written_type != 0 ? type_of(s, type_of(s, written_type).canonical) : Type{};
+            if (wt.kind == TypeKind::Function && wt.c != 0 && list_not_deduced(s, x, wt, 0)) continue;
+            return true;
+        }
+        if (is_unresolved(s, first)) return true;
+        if (kind == TypeKind::Builtin || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer || kind == TypeKind::Enum) continue;
+        if ((held & ~kQualMask) == self) continue;  // the copy or the move, [over.best.ics]/4
+        if (kind == TypeKind::Record) {
+            // (A std::initializer_list takes the inner list whole.)
+            const Type ht = type_of(s, held);
+            u32 of = ht.d != 0 ? s->insts.data[ht.d].tmpl : 0;
+            Str name = of != 0 && p->decls.data[of].name != 0 && p->decls.data[of].name < kNameSpecial ? ident_text(s, p->decls.data[of].name) : Str{};
+            if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return true;
+            if (!list_may_make(s, held, inner, false)) continue;
+        }
+        return true;
     }
     return false;
 }
@@ -952,7 +1044,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return convert(s, element, to, false, false, 0);
             }
         }
-        if (!to_list && arg.list_count > 1 && !list_may_make(s, target, arg.list_count)) return conv_of(Rank::None);
+        if (!to_list && arg.list_count > 1 && !list_may_make(s, target, arg.list_count, arg.list_lists >= 3 && arg.list_lists < 255)) return conv_of(Rank::None);
+        if (!to_list && arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u)) return conv_of(Rank::None);
         if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (Several initializers of one class, for a class that is made of them only by a
             // std::initializer_list<E> constructor: not, where they do not convert to E,

@@ -1,0 +1,13 @@
+struct It { int n; explicit operator bool() const { return n != 0; } bool operator!() const { return n == 0; } };
+struct Builder { int sum; Builder& operator<<(int v) { sum = sum * 10 + v; return *this; } };
+template <class... T> bool all_empty(const T&... i) { return (... && !i); }
+template <class... T> bool any_full(const T&... i) { return (i || ...); }
+template <class... T> bool all_init(bool start, const T&... i) { return (start && ... && i); }
+template <class... T> void append(Builder& b, T... v) { auto sep = [&b]() -> Builder& { b.sum += 1; return b; }; ((sep() << v), ...); }
+int run() {
+    It a = {0}, b = {0}, c = {2};
+    Builder bl = {0};
+    append(bl, 1, 2, 3);
+    return all_empty(a, b) * 1 + all_empty(a, c) * 2 + all_empty() * 4 + any_full(a, c) * 8 + any_full(a, b) * 16 + any_full() * 32 +
+           all_init(true, c) * 64 + all_init(false, c) * 128 + bl.sum * 1000;
+}

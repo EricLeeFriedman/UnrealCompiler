@@ -1160,20 +1160,29 @@ u32 trailing_requires(const Sema* s, u32 fn) {
 // The "requires" token of a clause between "template <...>" and the declaration of `decl`, or 0.
 u32 leading_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
+    u32 first_seen = 0;
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
         --tok;
         if (tok_at(s, tok).kind == Tok::RBrace && within_requires(s, tok)) {
-            if (!skip_braces_back(s, &tok)) return 0;
+            if (!skip_braces_back(s, &tok)) return first_seen;
             continue;
         }
         const PpToken& t = tok_at(s, tok);
-        if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::RBrace) return 0;
+        if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::RBrace) return first_seen;
         Kw k = kw_of(t);
-        // ("requires requires(T x) { ... }": the clause is at the first.)
-        if (k == Kw::requires_) return tok > 0 && kw_at(s, tok - 1) == Kw::requires_ ? tok - 1 : tok;
-        if (k == Kw::template_) return 0;
+        if (k == Kw::requires_) {
+            // ("requires requires(T x) { ... }": the clause is at the first. A requires-expression
+            // in parentheses, "requires (requires { ... })", has a keyword of its own inside the
+            // clause: passed over, for the clause's.)
+            u32 at = tok > 0 && kw_at(s, tok - 1) == Kw::requires_ ? tok - 1 : tok;
+            if (s->p->requires_clauses.find(at) != nullptr) return at;
+            if (first_seen == 0) first_seen = at;
+            tok = at;
+            continue;
+        }
+        if (k == Kw::template_) return first_seen;
     }
-    return 0;
+    return first_seen;
 }
 
 // Whether the requires-clause at `tok` holds in `env`: 1, 0, or -1 if it is not evaluated (a

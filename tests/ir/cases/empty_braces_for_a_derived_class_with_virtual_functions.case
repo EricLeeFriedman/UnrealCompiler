@@ -1,0 +1,4 @@
+struct Error { virtual ~Error() {} virtual int code() const { return 7; } int extra; };
+struct Bad : Error { int code() const override { return 9 + extra + more; } int more; };
+int code_of(const Error& e) { return e.code(); }
+int run() { return code_of(Bad{}) + code_of(Error{}); }

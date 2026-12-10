@@ -1,0 +1,9 @@
+struct Desc { int d[2]; int c; };
+struct Src : Desc { void* data[2]; };
+struct Planes : Desc {
+    Planes& operator=(const Desc& r) { Desc::operator=(r); return *this; }
+    int extra[2];
+    ~Planes() { extra[0] = 0; }
+};
+struct Sample { Planes planes; void init(const Src& s) { planes = s; } };
+int run() { Src s{}; s.d[0] = 4; s.d[1] = 5; s.c = 6; Sample m{}; m.init(s); return m.planes.d[0] + m.planes.d[1] * 10 + m.planes.c * 100; }

@@ -4431,6 +4431,12 @@ Expr class_assignment(Sema* s, const Expr& a) {
 // (*declares only for a copy or a move assignment, one that takes the class itself. *templates
 // if it declares any other operator=, a template or one that takes something else: the class
 // is still given its copy and move assignments beside those, for an object of the class.)
+// Whether class `def` declares a constructor.
+static bool declares_constructor(Sema* s, u32 def) {
+    u32 scope = s->p->decls.data[def].own_scope;
+    return scope == 0 || s->p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr;
+}
+
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, self);
@@ -4630,6 +4636,23 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         // chosen need not take the value exactly, "ObjectPtr = DerivedPointer".)
                         if (r.kind == Overload::Chosen && (r.worst == 1 || declares) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                             note = (u64{r.inst} << 32) | r.decl;
+                        } else if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated) && r.decl != 0 &&
+                                   canonical_type(s, operands[1].type).kind == TypeKind::Record && (canonical(s, operands[1].type) & ~kQualMask) != self) {
+                            // (Or one the class declares, given an object of another class that is
+                            // not derived from it, where the class declares no constructor: the
+                            // copy and the move it is given take only objects of itself, so are no
+                            // candidates. "Planes = Source" by operator=(const FImagePlaneDesc&),
+                            // Source being derived from FImagePlaneDesc.)
+                            const Type sc = canonical_type(s, self);
+                            const Type rc = canonical_type(s, operands[1].type);
+                            bool derived = false;
+                            Why base_why = Why::None;
+                            u32 def = 0;
+                            u32 env = 0;
+                            Why why = Why::None;
+                            bool related = !is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &derived, &base_why, 0) || derived;
+                            bool constructs = !class_pattern(s, sc.a, sc.d, &def, &env, &why) || declares_constructor(s, def);
+                            if (!related && !constructs) note = (u64{r.inst} << 32) | r.decl;
                         }
                     }
                 }

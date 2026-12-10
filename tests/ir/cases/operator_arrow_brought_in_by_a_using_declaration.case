@@ -1,0 +1,26 @@
+struct S { int Rate; };
+template <class T, int K> struct B {
+  T* p;
+  T* operator->() const { return p; }
+  T& operator*() const { return *p; }
+  T* Get() const { return p; }
+};
+template <class T> struct D : private B<T, 0> {
+  using Super = B<T, 0>;
+  using Super::operator->;
+  using Super::operator*;
+  using Super::Get;
+  D(T* t) { this->p = t; }
+};
+struct Pad { long long a, b; };
+struct E : Pad, private B<S, 1> {
+  using B<S, 1>::operator->;
+  E(S* s) { p = s; a = 1; b = 2; }
+};
+int run() {
+  S one{3}, two{40};
+  D<S> d(&one);
+  E e(&two);
+  d->Rate += 1;
+  return d->Rate + (*d).Rate * 10 + e->Rate * 100 + e.a + e.b;
+}

@@ -1,0 +1,17 @@
+template <bool Const, class C, class F> struct MemFn;
+template <class C, class R, class... A> struct MemFn<false, C, R(A...)> { using Type = R (C::*)(A...); };
+template <class C, class R, class... A> struct MemFn<true, C, R(A...)> { using Type = R (C::*)(A...) const; };
+struct Del {
+    void* obj; int which;
+    template <class U, class... V> static Del Create(U* o, typename MemFn<false, U, void(V...)>::Type f, V... v) { Del d; d.obj = o; d.which = 1 + int(sizeof...(V)) * 10; (o->*f)(v...); return d; }
+    template <class U, class... V> static Del Create(const U* o, typename MemFn<true, U, void(V...)>::Type f, V... v) { Del d; d.obj = (void*)o; d.which = 2; (o->*f)(v...); return d; }
+};
+struct Base { int n = 0; virtual void Go() { n += 1; } virtual void Go(int k) { n += k; } };
+struct Ed : Base {
+    void Stay() { n += 100; }
+    static int Stay(int a, int b) { return a + b; }
+    void Lod(int a, bool b) { n += a * (b ? 1000 : 2000); }
+    void Lod(int a, int b, bool c) { n += a + b + c; }
+    int run1() { Del d = Del::Create(this, &Ed::Go); Del e = Del::Create(this, &Ed::Stay); Del f = Del::Create(this, &Ed::Lod, 3, true); return d.which + e.which * 100 + f.which * 10000 + n; }
+};
+int run() { Ed e; return e.run1(); }

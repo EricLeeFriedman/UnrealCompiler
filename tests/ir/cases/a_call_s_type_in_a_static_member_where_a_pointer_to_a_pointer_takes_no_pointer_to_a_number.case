@@ -1,0 +1,27 @@
+namespace std {
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { typedef T type; };
+template <class A, class B> constexpr bool is_same_v = false;
+template <class A> constexpr bool is_same_v<A, A> = true;
+template <class F, class T> struct is_convertible { static constexpr bool value = __is_convertible_to(F, T); };
+}
+struct FNotImplemented;
+struct RC {};
+struct UObject {};
+template <class T> struct TObjectPtr { T* p; };
+struct FObjectKey { int k; };
+template <class T> struct TObjectKey { int k; };
+inline FNotImplemented* AddRef(...) { return nullptr; }
+template <typename T>
+typename std::enable_if<std::is_convertible<T*, UObject*>::value>::type AddRef(RC* R, T** C) {}
+template <typename T> void AddRef(RC* R, TObjectPtr<T>* C) {}
+inline void AddRef(RC* R, FObjectKey* C) {}
+template <typename T> void AddRef(RC* R, TObjectKey<T>* C) {}
+template <typename T, typename U = decltype(T::StaticStruct())> void AddRef(RC* R, T* C) {}
+template <typename T> struct Has {
+  static constexpr bool Value = !std::is_same_v<FNotImplemented*, decltype(AddRef((RC*)0, (T*)0))>;
+};
+struct FString { char* d; };
+struct S { static int StaticStruct(); };
+template <class T> int get() { if (Has<T>::Value) return 1; return 2; }
+int run() { return get<int>() * 100 + get<FString>() * 10 + get<S>() + get<UObject*>() * 1000; }

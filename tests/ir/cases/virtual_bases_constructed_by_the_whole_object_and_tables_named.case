@@ -26,6 +26,9 @@ struct Deeper : Both {
   Deeper() : Base(11) {}
 };
 int pick(Base* b) { return b ? b->get() : -1; }
+struct Other { int x; };
+// (A cast between classes that are not related is no conversion to a base.)
+int unrelated(ns::Left* l) { return reinterpret_cast<Other*>(l) == (Other*)l ? 1 : 0; }
 int run() {
   int r = 0;
   {
@@ -36,6 +39,7 @@ int run() {
     r += pick(&b) * 1000000;
     Both* none = nullptr;
     r += pick(none) + 1;
+    r += unrelated(lp) * 7;
   }
   {
     Deeper d;

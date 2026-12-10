@@ -1274,6 +1274,7 @@ Str virtual_base_address(Emit* e, Str object, u32 vbptr_offset, u32 index);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 Str offset_address(Emit* e, Str address, u64 offset);
 Str virtual_base_part(Emit* e, Str address, QualType from, QualType to);
+bool in_virtual_base(Sema* s, QualType from, QualType to);
 
 // Where, in an object of class `from`, the part that is its base `to` begins; or for a base
 // `from` of `to`, the same number with *down set. False if neither is a base of the other.
@@ -1411,7 +1412,7 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
             putf(e->out, "  %.*s = select i1 %.*s, ptr null, ptr %.*s\n", S(made.text), S(is_null), S(moved));
             return made;
         }
-        if (classes && from_class != to_class && !class_offset(s, from_class, to_class, &offset, &down)) {
+        if (classes && from_class != to_class && !class_offset(s, from_class, to_class, &offset, &down) && in_virtual_base(s, from_class, to_class)) {
             // To a virtual base: where the object's vbtable says it is. A null pointer stays
             // null, and is not looked into.
             Str slot = temp_slot(e, 8, 8);
@@ -1475,6 +1476,17 @@ Str reference_to(Emit* e, Val object, QualType referred) {
 
 // The address of the part of class `to` in the object of class `from` at `address`, when that
 // part is in one of its virtual bases: read from the object's vbtable. Empty if it is not.
+// Whether the part of class `to` in an object of class `from` is in one of its virtual bases.
+bool in_virtual_base(Sema* s, QualType from, QualType to) {
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, from, &why);
+    const RecordLayout* target = sema_type_layout(s, to, &why);
+    const RecordLayout* vbase = nullptr;
+    u32 index = 0;
+    u64 within = 0;
+    return layout != nullptr && target != nullptr && vbase_place(s, layout, 0, target, &vbase, &index, &within);
+}
+
 Str virtual_base_part(Emit* e, Str address, QualType from, QualType to) {
     Sema* s = e->s;
     Why why = Why::None;

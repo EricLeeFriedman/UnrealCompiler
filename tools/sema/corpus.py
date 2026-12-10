@@ -9,7 +9,8 @@ Three steps, each its own command, each writing into --work (bench-results/corpu
           tools/sema/compare_layouts.py does for the 72: per module, the files ordered by the
           SHA-1 of their name and the first --per-module taken (0: all of them).
   run     sema_dump --ir runs on each job (--jobs at a time, each with a time limit) and the
-          report says which compiles are complete (every function generated, no errors), which
+          report says which compiles are complete (every function and every variable's initializer
+          generated, no errors: an object file that would link), which
           are not and why, and which crash or time out: report.md and results.json.
 
     python tools/sema/corpus.py export
@@ -172,7 +173,9 @@ def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=()):
         result["stderr"] = (r.stderr or r.stdout)[-400:]
     elif result["errors"] != 0:
         result["status"] = "errors"
-    elif reasons or result["generated"] != result["functions"]:
+    elif reasons or result.get("initializers_not_generated") or result["generated"] != result["functions"]:
+        # (A variable whose initializer was not generated is left undefined: the object file
+        # would not link.)
         result["status"] = "incomplete"
     else:
         result["status"] = "complete"
@@ -194,7 +197,7 @@ def cmd_run(args) -> int:
     reasons = collections.Counter(why for r in results for why in r.get("not_generated", []))
     json.dump({"wall_s": wall, "counts": counts, "results": results}, open(os.path.join(args.work, "results.json"), "w"), indent=1)
     lines = [f"# Frontend corpus: {len(results)} compiles", "",
-             f"{counts['complete']} complete, {counts['incomplete']} with functions not generated, {counts['errors']} with errors, "
+             f"{counts['complete']} complete, {counts['incomplete']} with functions or initializers not generated, {counts['errors']} with errors, "
              f"{counts['crash']} crashed, {counts['timeout']} timed out ({args.timeout} s). Wall {wall:.0f} s at {args.jobs} at a time.", "",
              "## Why functions were not generated", ""]
     lines += [f"- {n} × {why}" for why, n in reasons.most_common(40)]
@@ -384,7 +387,8 @@ def cmd_diff(args) -> int:
     changed = collections.Counter()
     for name in sorted(before.keys() & after.keys()):
         a, b = before[name], after[name]
-        if a["status"] != b["status"] or sorted(a.get("not_generated", [])) != sorted(b.get("not_generated", [])):
+        if a["status"] != b["status"] or sorted(a.get("not_generated", [])) != sorted(b.get("not_generated", [])) or \
+                sorted(a.get("initializers_not_generated", [])) != sorted(b.get("initializers_not_generated", [])):
             changed[(a["status"], b["status"])] += 1
             if a["status"] != b["status"]:
                 print(f"{name}: {a['status']} -> {b['status']}")

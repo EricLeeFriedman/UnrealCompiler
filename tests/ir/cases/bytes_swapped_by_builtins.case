@@ -1,0 +1,9 @@
+inline unsigned short swap16(unsigned short v) { return __builtin_bswap16(v); }
+inline unsigned swap32(unsigned v) { return __builtin_bswap32(v); }
+inline unsigned long long swap64(unsigned long long v) { return __builtin_bswap64(v); }
+int run() {
+  unsigned short a = swap16(0x1234);
+  unsigned b = swap32(0x12345678u);
+  unsigned long long c = swap64(0x0102030405060708ull);
+  return (a == 0x3412 ? 1 : 0) + (b == 0x78563412u ? 2 : 0) + (c == 0x0807060504030201ull ? 4 : 0) + (int)(swap32(0x80u) >> 24) * 8 + (swap16(0xFF00) & 0xFF) * 1000;
+}

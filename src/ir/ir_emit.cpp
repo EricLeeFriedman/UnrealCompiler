@@ -6216,7 +6216,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         const char* name;
         u8 bits;
         const char* op;     // the intrinsic, without its width
-        u8 operands;        // 1: f(x); 2: f(x, x, n), a rotation; 3: f(x, true), a count that is undefined for 0
+        u8 operands;        // 1: f(x); 2: f(x, x, n), a rotation; 3: f(x, true), a count that is undefined for 0; 4: f(x), the bytes reversed
     };
     static const Bits bits[] = {
         {"__builtin_popcount", 32, "ctpop", 1},     {"__builtin_popcountll", 64, "ctpop", 1},
@@ -6225,6 +6225,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         {"__builtin_ctz", 32, "cttz", 3},           {"__builtin_ctzll", 64, "cttz", 3},
         {"__builtin_rotateleft32", 32, "fshl", 2},  {"__builtin_rotateleft64", 64, "fshl", 2},
         {"__builtin_rotateright32", 32, "fshr", 2}, {"__builtin_rotateright64", 64, "fshr", 2},
+        {"__builtin_bswap16", 16, "bswap", 4},      {"__builtin_bswap32", 32, "bswap", 4},
+        {"__builtin_bswap64", 64, "bswap", 4},
     };
     for (const Bits& b : bits) {
         if (!str_eq(name, str_from_cstr(b.name))) continue;
@@ -6242,9 +6244,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Val made = {};
         made.scalar = wide;
         made.text = temp_name(e);
-        const char* ty = b.bits == 32 ? "i32" : "i64";
+        const char* ty = b.bits == 16 ? "i16" : b.bits == 32 ? "i32" : "i64";
         // (The declarations are spelled out: there are few.)
-        if (b.operands == 1) {
+        if (b.operands == 4) {
+            use_intrinsic(e, b.bits == 16 ? "i16 @llvm.bswap.i16(i16)" : b.bits == 32 ? "i32 @llvm.bswap.i32(i32)" : "i64 @llvm.bswap.i64(i64)");
+            putf(e->out, "  %.*s = call %s @llvm.bswap.%s(%s %.*s)\n", S(made.text), ty, ty, ty, S(value));
+        } else if (b.operands == 1) {
             use_intrinsic(e, b.bits == 32 ? "i32 @llvm.ctpop.i32(i32)" : "i64 @llvm.ctpop.i64(i64)");
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value));
         } else if (b.operands == 3) {

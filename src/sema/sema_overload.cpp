@@ -1975,6 +1975,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     u32 list_constructor = 0;   // the one that takes a list by value, alone or with defaults after it
     QualType list_element = 0;
     u32 list_constructors = 0;
+    bool default_ctor = false;  // one that takes no arguments, or a template that may
     const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
     u32 steps = 0;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
@@ -1982,15 +1983,23 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
         if (d.scope != scope) continue;
         if (++steps > 256) return out;
         any_declared = true;
-        if (d.kind != DeclKind::Function) continue;
+        if (d.kind != DeclKind::Function) {
+            default_ctor = true;
+            continue;
+        }
         QualType type = decl_type(s, x, env);
-        if (type == 0 || is_unresolved(s, type)) continue;
+        if (type == 0 || is_unresolved(s, type)) {
+            default_ctor = true;
+            continue;
+        }
         const Type ft = canonical_type(s, type);
+        if (ft.kind == TypeKind::Function && ft.c == 0) default_ctor = true;
         if (ft.kind != TypeKind::Function || ft.c == 0) continue;
         const Type first = canonical_type(s, s->type_lists.data[ft.b]);
         u32 count = 0;
         bool pack = false;
         u32 needed = required_params(s, x, &count, &pack);
+        if (needed == 0) default_ctor = true;
         if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self && needed <= 1) {
             declares_copy = declares_copy || first.kind == TypeKind::LValueRef;
             declares_move = declares_move || first.kind == TypeKind::RValueRef;
@@ -2042,6 +2051,20 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     }
     bool same_class_argument = argc == 1 && (canonical(s, args[0].type) & ~kQualMask) == self;
     if (braces) {
+        if (takes_list && argc == 0 && !default_ctor && !inherits && list_constructors == 1 && list_constructor != 0) {
+            // "T{}" of a class with no default constructor: the one from a list, given an empty
+            // one ([over.match.list]).
+            out.kind = Overload::Chosen;
+            out.why = kWhyNone;
+            out.worst = 3;
+            out.value = Expr{};
+            out.value.type = self;
+            out.value.category = kPrvalue;
+            out.decl = list_constructor;
+            out.inst = env;
+            out.list_element = list_element;
+            return out;
+        }
         if (takes_list && argc != 0) {
             // The one constructor from a list, if every argument is something an element is
             // made from: braces mean it before any other. (With an argument that certainly is

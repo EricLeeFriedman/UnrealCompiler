@@ -2147,11 +2147,15 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 return captured(t, decl, of_declared(s, type, true), 0);
             }
             case DeclKind::Binding: {
-                // (Named in a lambda that captures it: not followed.)
-                if (t->lambda_count != 0 && p->nodes.data[t->lambdas[t->lambda_count - 1]].tok > d.tok) return unknown();
+                // Typed where it is declared: inside only those of the lambdas that start
+                // before it (a lambda after it captures it).
+                Typer there = *t;
+                there.lambda_count = 0;
+                while (there.lambda_count < t->lambda_count && p->nodes.data[t->lambdas[there.lambda_count]].tok < d.tok) ++there.lambda_count;
                 BindingOf b = {};
-                if (!binding_of(t, decl, &b)) return unknown();
-                return b.value;
+                if (!binding_of(&there, decl, &b)) return unknown();
+                if (there.lambda_count == t->lambda_count) return b.value;
+                return captured(t, decl, b.value, 0);
             }
             case DeclKind::Param: {
                 for (u32 i = 0; i < t->auto_count; ++i) {

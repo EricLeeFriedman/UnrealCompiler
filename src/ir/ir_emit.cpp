@@ -13886,11 +13886,8 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         const Decl& d = p->decls.data[decl];
         const Node& ln = p->nodes.data[lambda];
         u32 body_tok = p->nodes.data[ln.last].tok;
-        if (d.kind == DeclKind::Binding && (d.flags & kDeclLocal) && d.tok < ln.tok) {
-            fail(e, "a lambda that captures a structured binding");
-            return;
-        }
-        if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return;
+        // (A structured binding is captured as a reference to what it names would be, C++20.)
+        if (d.kind != DeclKind::Var && d.kind != DeclKind::Param && !(d.kind == DeclKind::Binding && (d.flags & kDeclLocal))) return;
         bool is_init = d.kind == DeclKind::Var && d.tok > ln.tok && d.tok < body_tok && body_is_init_capture(s, decl);
         if (!is_init) {
             if (d.tok >= body_tok && d.kind == DeclKind::Var && d.init != 0 && body_is_init_capture(s, decl)) {

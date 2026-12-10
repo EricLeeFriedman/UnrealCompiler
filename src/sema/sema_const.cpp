@@ -1304,20 +1304,6 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
 
 // The value of member "o.f": see member_slot.
 bool eval_member(Eval* e, u32 node, Value* out, u32 depth) {
-    Sema* s = e->s;
-    if (e->cells == nullptr && s->p->nodes.data[node].first != 0 && s->p->nodes.data[s->p->nodes.data[node].first].kind == NodeKind::Construct) {
-        // Outside a call, "H().value" or "K{}.b": the object is made in cells of its own, and
-        // what is read of it outlives them where it is a number.
-        Temp temp = temp_begin(&s->scratch);
-        Cells own = {};
-        own.cap = 1024;
-        own.data = push_array<Value>(&s->scratch, own.cap);
-        e->cells = &own;
-        bool ok = eval_member(e, node, out, depth);
-        e->cells = nullptr;
-        temp_end(temp);
-        return ok && (out->object == 0 || fail(e, Why::Constant));
-    }
     u32 object = 0;
     u32 at = 0;
     QualType type = 0;
@@ -2043,6 +2029,8 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     return true;
 }
 
+}  // namespace
+
 // Whether class type `record` is an aggregate the evaluator fills from a braced list: no
 // constructor or destructor of its own, nothing virtual, no bases, members that are all named.
 bool plain_aggregate(Sema* s, QualType record) {
@@ -2056,6 +2044,8 @@ bool plain_aggregate(Sema* s, QualType record) {
     }
     return true;
 }
+
+namespace {
 
 bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_list, u32 depth);
 
@@ -2296,6 +2286,27 @@ QualType callee_closure(Eval* e, const Node& callee) {
 // f(args): the one constexpr function of that name that takes that many arguments, run on the
 // arguments' values.
 bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth);
+
+// A field of an object, "T().value" or "T{}.value" outside any call: the object is made in
+// cells of its own, as for a call.
+bool eval_member_of(Eval* e, u32 node, Value* out, u32 depth) {
+    if (e->cells != nullptr) return eval_member(e, node, out, depth);
+    // (Of an object a call returns, that call keeps it: read as it is.)
+    Why before = e->why;
+    if (eval_member(e, node, out, depth)) return true;
+    e->why = before;
+    Sema* s = e->s;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    own.cap = 1024;
+    own.data = push_array<Value>(&s->scratch, own.cap);
+    e->cells = &own;
+    bool ok = eval_member(e, node, out, depth);
+    if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+    e->cells = nullptr;
+    temp_end(temp);
+    return ok;
+}
 
 // (The store of arrays is there before the outermost call's arguments are read: a string
 // literal among them is an array too.)
@@ -2684,9 +2695,9 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 found = 0;
             u32 found_inst = 0;
             Why why = Why::None;
-            if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &found_inst, &why, 0) != Found::Yes) return eval_member(e, node, out, depth);
+            if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &found_inst, &why, 0) != Found::Yes) return eval_member_of(e, node, out, depth);
             const Decl& fd = s->p->decls.data[found];
-            if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return eval_member(e, node, out, depth);
+            if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return eval_member_of(e, node, out, depth);
             if (!decl_value_any(s, found, found_inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
             return true;
         }

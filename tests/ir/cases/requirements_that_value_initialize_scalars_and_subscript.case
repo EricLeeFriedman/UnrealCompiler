@@ -1,0 +1,15 @@
+template <class A, class B> concept Same = __is_same(A, B);
+template <class T> concept Zeroable = requires { T{}; T(); };
+template <class T> concept Indexed = requires(T i, const T j, const long long n) {
+  { j[n] } -> Same<decltype(*i)>;
+  i[n];
+};
+template <class T> concept Contiguous = Zeroable<T> && Indexed<T>;
+enum class E { A };
+struct S { int x; };
+template <class T> int pick() { if constexpr (Contiguous<T>) return 1; else return 2; }
+int run() {
+  return (Zeroable<int> ? 1 : 0) + (Zeroable<float*> ? 2 : 0) + (Zeroable<E> ? 4 : 0) + (Zeroable<int S::*> ? 8 : 0) +
+         (Zeroable<decltype(nullptr)> ? 16 : 0) + (Zeroable<S> ? 32 : 0) + (Indexed<float*> ? 64 : 0) +
+         (Indexed<const S*> ? 128 : 0) + pick<double*>() * 1000 + pick<int>() * 10000;
+}

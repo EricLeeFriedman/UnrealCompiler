@@ -222,41 +222,40 @@ L0:
   store i64 %a1, ptr %v25, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v25, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 4
-  %t1 = call i64 @"??$wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@Z"(i64 %t0)
-  store i64 %t1, ptr %v28, align 4
-  %t2 = load ptr, ptr %v24, align 8
-  %t3 = sext i32 1 to i64
-  %t4 = mul i64 %t3, 4
-  %t5 = getelementptr inbounds i8, ptr %t2, i64 %t4
-  %t6 = load ptr, ptr %v24, align 8
-  %t7 = sext i32 0 to i64
-  %t8 = mul i64 %t7, 4
-  %t9 = getelementptr inbounds i8, ptr %t6, i64 %t8
-  %t10 = call zeroext i1 @"??R?$Wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@QEBA_NAEAH0@Z"(ptr %v28, ptr %t5, ptr %t9)
-  br i1 %t10, label %L1, label %L2
+  call void @"??$wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@Z"(ptr sret([8 x i8]) align 4 %v28, i64 %t0)
+  %t1 = load ptr, ptr %v24, align 8
+  %t2 = sext i32 1 to i64
+  %t3 = mul i64 %t2, 4
+  %t4 = getelementptr inbounds i8, ptr %t1, i64 %t3
+  %t5 = load ptr, ptr %v24, align 8
+  %t6 = sext i32 0 to i64
+  %t7 = mul i64 %t6, 4
+  %t8 = getelementptr inbounds i8, ptr %t5, i64 %t7
+  %t9 = call zeroext i1 @"??R?$Wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@QEBA_NAEAH0@Z"(ptr %v28, ptr %t4, ptr %t8)
+  br i1 %t9, label %L1, label %L2
 L1:
-  %t11 = load ptr, ptr %v24, align 8
-  %t12 = sext i32 0 to i64
-  %t13 = mul i64 %t12, 4
-  %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
-  %t15 = load i32, ptr %t14, align 4
-  store i32 %t15, ptr %v29, align 4
-  %t16 = load ptr, ptr %v24, align 8
-  %t17 = sext i32 1 to i64
-  %t18 = mul i64 %t17, 4
-  %t19 = getelementptr inbounds i8, ptr %t16, i64 %t18
-  %t20 = load i32, ptr %t19, align 4
-  %t21 = load ptr, ptr %v24, align 8
-  %t22 = sext i32 0 to i64
-  %t23 = mul i64 %t22, 4
-  %t24 = getelementptr inbounds i8, ptr %t21, i64 %t23
-  store i32 %t20, ptr %t24, align 4
-  %t25 = load i32, ptr %v29, align 4
-  %t26 = load ptr, ptr %v24, align 8
-  %t27 = sext i32 1 to i64
-  %t28 = mul i64 %t27, 4
-  %t29 = getelementptr inbounds i8, ptr %t26, i64 %t28
-  store i32 %t25, ptr %t29, align 4
+  %t10 = load ptr, ptr %v24, align 8
+  %t11 = sext i32 0 to i64
+  %t12 = mul i64 %t11, 4
+  %t13 = getelementptr inbounds i8, ptr %t10, i64 %t12
+  %t14 = load i32, ptr %t13, align 4
+  store i32 %t14, ptr %v29, align 4
+  %t15 = load ptr, ptr %v24, align 8
+  %t16 = sext i32 1 to i64
+  %t17 = mul i64 %t16, 4
+  %t18 = getelementptr inbounds i8, ptr %t15, i64 %t17
+  %t19 = load i32, ptr %t18, align 4
+  %t20 = load ptr, ptr %v24, align 8
+  %t21 = sext i32 0 to i64
+  %t22 = mul i64 %t21, 4
+  %t23 = getelementptr inbounds i8, ptr %t20, i64 %t22
+  store i32 %t19, ptr %t23, align 4
+  %t24 = load i32, ptr %v29, align 4
+  %t25 = load ptr, ptr %v24, align 8
+  %t26 = sext i32 1 to i64
+  %t27 = mul i64 %t26, 4
+  %t28 = getelementptr inbounds i8, ptr %t25, i64 %t27
+  store i32 %t24, ptr %t28, align 4
   br label %L2
 L2:
   ret void
@@ -371,15 +370,13 @@ L1:
 
 $"??1Obj26@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local i64 @"??$wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@Z"(i64 %a0) comdat {
+define linkonce_odr dso_local void @"??$wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, i64 %a0) comdat {
 L0:
-  %m0 = alloca [8 x i8], align 4
   %v20 = alloca [8 x i8], align 4
   store i64 %a0, ptr %v20, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 8, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %v20, i64 8, i1 false)
-  %t0 = load i64, ptr %m0, align 4
-  ret i64 %t0
+  call void @llvm.memset.p0.i64(ptr align 4 %ret, i8 0, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %v20, i64 8, i1 false)
+  ret void
 }
 
 $"??$wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2>@?0??nested26@@YAHAEBUWeights26@@@Z@@Z" = comdat any

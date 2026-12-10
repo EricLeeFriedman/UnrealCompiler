@@ -129,7 +129,8 @@ enum class ArgKind : u8 {
 // One template argument.
 enum : u8 {
     kArgFunction = 2,  // TArg::reserved of a Value: the address of a function, `value` its declaration
-                       // | the instance it is in << 32, and `type` a pointer to its type
+                       // | the instance it is in << 32, and `type` a pointer to its type (for a member
+                       // function of a class with one line of bases, "&C::f", a pointer to a member)
     kArgMember = 3,    // ... a pointer to a data member, "&C::m": `value` the member's offset in a C, and
                        // `type` the pointer's type
     kArgObject = 4,    // ... an object of a class, or an array (a string literal): `value` is where it is in

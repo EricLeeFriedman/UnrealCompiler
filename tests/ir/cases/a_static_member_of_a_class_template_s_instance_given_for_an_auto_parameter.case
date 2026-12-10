@@ -1,0 +1,29 @@
+struct Ret { explicit Ret(unsigned r) : v(r) {} Ret(const Ret&) = default; Ret(Ret&&) = default; operator unsigned() const { return v; } private: unsigned v = 0; };
+template <typename I> struct Count {
+    mutable I n;
+    template <auto Del> I Release() const { I r = --n; if (r == 0) Del(this); return r; }
+};
+template <typename T, int M = 1> class Mixin;
+template <typename T> class Mixin<T, 1> : Count<unsigned> {
+public:
+    Mixin() { n = 2; }
+    Ret Release() const { return Ret{ Super::template Release<StaticDestroyMixin>() }; }
+    static void StaticDestroyObject(const T* o) { o->gone += 1; }
+private:
+    using Super = Count<unsigned>;
+    static void StaticDestroyMixin(const Super* This) { T::StaticDestroyObject(static_cast<const T*>(This)); }
+};
+struct Obj : Mixin<Obj> { mutable int gone; };
+template <class T> struct Holder : Count<unsigned> {
+    unsigned Rel() const { return Count<unsigned>::template Release<Destroy>(); }
+    static void Destroy(const Count<unsigned>*) { ++destroyed; }
+    static inline int destroyed = 0;
+};
+int run() {
+    Obj o; o.gone = 0;
+    unsigned a = o.Release();
+    unsigned b = o.Release();
+    Holder<int> h; h.n = 1;
+    unsigned c = h.Rel();
+    return int(a) * 1000 + int(b) * 100 + o.gone * 10 + int(c) + Holder<int>::destroyed * 7;
+}

@@ -226,10 +226,17 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 return put_type(m, element & ~kQualMask, false);
             }
             if (kind == TypeKind::Function) {
-                // A function type, "TFunctionRef<void (int)>": "$$A6" and the function.
+                // A function type, "TFunctionRef<void (int)>": "$$A6" and the function. One
+                // qualified as a member function is ("R" of "R T::*" given "&T::f" of a const f),
+                // as clang writes it: "$$A8@@E", the qualifiers' letter and the function.
                 const Type fc = type_of(s, q);
-                if (fc.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) return false;
-                put(m, str_lit("$$A6"));
+                if (fc.flags & (kTypeRefLValue | kTypeRefRValue)) return false;
+                if (fc.flags & (kTypeConst | kTypeVolatile)) {
+                    put(m, str_lit("$$A8@@E"));
+                    put(m, static_cast<char>('A' + ((fc.flags & kTypeConst) ? 1 : 0) + ((fc.flags & kTypeVolatile) ? 2 : 0)));
+                } else {
+                    put(m, str_lit("$$A6"));
+                }
                 return put_function(m, fc, false, 0);
             }
             bool pointer = kind == TypeKind::Pointer || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;

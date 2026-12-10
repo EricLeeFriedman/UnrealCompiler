@@ -1,0 +1,9 @@
+template <class C> struct View {
+    const C* p; int n;
+    static bool Eq(View a, const C* b) { return a.p == b; }
+    static bool Eq(View a, View b) { return a.p == b.p; }
+    template <class O> bool Eq(const O* o, int mode) const;
+    bool Test(const C* o) const { return Eq(o, 1); }
+};
+template <class C> template <class O> bool View<C>::Eq(const O* const o, int mode) const { return n == mode && o != nullptr; }
+int run() { char c = 0; View<char> v = {&c, 1}; return v.Test(&c) ? 3 : 4; }

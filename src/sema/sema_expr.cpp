@@ -4909,6 +4909,14 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
 // FPakFile::FindLocationFromIndex). The parameters are compared only if `compare` (in a
 // template, a member template's own parameters are other declarations in each).
 bool same_parameters(Sema* s, u32 function, u32 member, u32 inst, bool compare) {
+    // ("const" after its parameters, read from what is written: its type may depend on a
+    // member template's parameters, TStringView<C>::PrivateEquals(const OtherCharType*, ...).)
+    const DeclSyntax* sx = syntax_or_null(s, function);
+    for (u32 tok = sx != nullptr ? sx->decl_end : 0, steps = 0; sx != nullptr && tok > sx->decl_first && steps < 8; ++steps) {
+        --tok;
+        if (tok_is(s, tok, Tok::RParen)) break;
+        if (kw_at(s, tok) == Kw::const_) return false;
+    }
     QualType own = expr_decl_type(s, function, inst);
     QualType other = expr_decl_type(s, member, inst);
     if (own == 0 || other == 0 || is_unresolved(s, own) || is_unresolved(s, other)) return true;

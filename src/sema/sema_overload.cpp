@@ -202,6 +202,24 @@ u32 required_params(Sema* s, u32 fn, u32* count, bool* pack) {
         if (pd.init == 0) needed = params;
     }
     *count = params;
+    // (Only a member declared in its class: one declared again in a namespace is a candidate
+    // of its own there.)
+    const Decl& fd = p->decls.data[fn];
+    if (needed == 0 || needed > 64 || fd.kind != DeclKind::Function || p->scopes.data[fd.scope].kind != ScopeKind::Class || fd.parent != p->scopes.data[fd.scope].owner) return needed;
+    // (A default argument its definition outside the class adds, "inline T* C::Create(P&&
+    // Particle, UObject* InOwner = nullptr)": the parameters before it are all that is needed.)
+    u32 def = definition_of(s, fn, 0);
+    if (def == fn || def == 0) return needed;
+    u64 defaulted = 0;
+    u32 index = 0;
+    for (u32 c = p->decls.data[def].first_child; c != 0 && index < 64; c = p->decls.data[c].next) {
+        const Decl& pd = p->decls.data[c];
+        const Scope& ps = p->scopes.data[pd.scope];
+        if (pd.kind != DeclKind::Param || ps.kind != ScopeKind::Function || ps.owner != def || (pd.flags & kDeclPack)) continue;
+        if (pd.init != 0) defaulted |= u64{1} << index;
+        ++index;
+    }
+    while (needed != 0 && (defaulted >> (needed - 1) & 1)) --needed;
     return needed;
 }
 

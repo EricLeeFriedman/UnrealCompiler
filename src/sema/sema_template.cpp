@@ -1279,6 +1279,8 @@ u32 param_constraint_word(const Sema* s, u32 param) {
     return word.kind == Tok::Identifier ? word.ident : ~0u;
 }
 
+int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent);
+
 bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots) {
     if (count == 0 || count > kMaxParams) return false;
     Deduction d = {};
@@ -1379,16 +1381,31 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
             if (!is_unresolved(s, param)) continue;  // (whether the argument converts is the constructor's to say, once chosen)
             fits = deduce_from_argument(&deduction, param, args[i]);
         }
-        // (Parameters left after those deduced take their defaults, "template <class T, class P =
-        // FProvider> class TStrongObjectPtr" made from a T*. None before them may be left.)
-        u32 deduced = 0;
-        while (deduced < deduction.count && deduction.slots[deduced].kind != ArgKind::None) ++deduced;
-        for (u32 i = deduced; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind == ArgKind::None;
-        if (!fits || deduced == 0) continue;
-        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduced, tok);
+        // (Parameters the arguments do not tell take their defaults: "TLess()" for
+        // "template <typename T = void> struct TLess".)
+        if (fits) {
+            int defaults = deduce_defaults(s, &deduction, tmpl, parent);
+            if (defaults < 0) return 0;
+            fits = defaults != 0;
+        }
+        for (u32 i = 0; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind != ArgKind::None;
+        if (!fits) continue;
+        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
         if (made == 0 || is_unresolved(s, made)) return 0;
         if (result != 0 && canonical(s, result) != canonical(s, made)) return 0;
         result = made;
+    }
+    if (result == 0 && argc == 0 && steps == 0) {
+        // No constructor declared: the one the class is given, which takes nothing, is a guide
+        // whose parameters all take their defaults ("TLess()", "Box{}").
+        Deduction deduction = {};
+        deduction_begin(s, &deduction, tmpl);
+        if (deduction.count == 0 || deduction.count >= kMaxParams || deduce_defaults(s, &deduction, tmpl, parent) != 1) return 0;
+        for (u32 i = 0; i < deduction.count; ++i) {
+            if (deduction.slots[i].kind == ArgKind::None) return 0;
+        }
+        result = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        if (result == 0 || is_unresolved(s, result)) return 0;
     }
     return result;
 }
@@ -1630,6 +1647,10 @@ bool arg_names_undeduced(Deduction* d, TArg arg, u32 depth) {
         return false;
     }
     if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template) return false;
+    if (arg.kind == ArgKind::ValueParam) {
+        int slot = slot_of(d, static_cast<u32>(arg.value));
+        return slot < 0 || d->slots[slot].kind == ArgKind::None;
+    }
     if (arg.kind != ArgKind::Type) return true;
     return is_unresolved(s, arg.type) && names_undeduced(d, arg.type, depth + 1);
 }
@@ -1676,6 +1697,11 @@ bool arg_names_beyond_written(Deduction* d, TArg arg, u32 written, u32 depth) {
         return false;
     }
     if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template) return false;
+    // (A value parameter: "const TRef<float, N>&" for "f<3>(x)".)
+    if (arg.kind == ArgKind::ValueParam) {
+        int slot = slot_of(d, static_cast<u32>(arg.value));
+        return slot < 0 || static_cast<u32>(slot) >= written;
+    }
     if (arg.kind != ArgKind::Type) return true;
     return is_unresolved(s, arg.type) && names_beyond_written(d, arg.type, written, depth + 1);
 }
@@ -2014,7 +2040,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // template that is not std::initializer_list: nothing is deduced from the list,
             // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)
             u32 list_tmpl = lt.kind == TypeKind::Record && lt.d != 0 ? s->insts.data[lt.d].tmpl : 0;
-            bool not_a_list = lt.kind == TypeKind::Pointer || lt.kind == TypeKind::Param ||
+            // (Through a reference too: "IV&&" given "{q, 1}", where IV's default then says what
+            // the list makes, TMap::Emplace.)
+            TypeKind bare = ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef ? canonical_type(s, ht.a).kind : lt.kind;
+            bool not_a_list = lt.kind == TypeKind::Pointer || lt.kind == TypeKind::Param || bare == TypeKind::Param ||
                               (list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial &&
                                !str_eq(ident_text(s, p->decls.data[list_tmpl].name), str_lit("initializer_list")));
             if (not_a_list) continue;

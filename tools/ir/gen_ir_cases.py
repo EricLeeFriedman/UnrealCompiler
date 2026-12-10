@@ -54,6 +54,7 @@ HOST_TRIPLE = "x86_64-pc-linux-gnu"
 # the modules can still be written there; Windows still checks them in full.
 HOST_DIFFERENCES = {
     "variadic_function_definitions_with_va_start": "a Windows va_list is not the host's",
+    "objects_passed_through_the_arguments_of_a_variadic_function": "a Windows va_list is not the host's",
     "pragmas_that_tell_the_linker": "linker directives for link.exe",
     "inline_variables_made_when_the_program_starts": "start-up order differs on ELF",
     "throw_the_object_made_here_and_the_tables_that_say_what_may_catch_it": "throwing needs the Windows runtime",

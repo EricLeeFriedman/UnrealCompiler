@@ -1,0 +1,17 @@
+struct D { int* R; int v; };
+template <class T> struct H {
+  T* Ptr;
+  T* Get() { return Ptr; }
+  T* operator->() { return Ptr; }
+  operator T*() { return Ptr; }
+  const T* operator->() const { return Ptr; }
+  operator const T*() const { return Ptr; }
+};
+int run() {
+  int r = 5; D d{&r, 7}; H<D> h{&d}; H<D> n{nullptr};
+  int a = (h && h->R) ? h->v : 1;
+  int b = (n && n->R) ? n->v : 2;
+  const H<D>& c = h;
+  int e = c ? 10 : 20;
+  return a + b * 10 + e * 100;
+}

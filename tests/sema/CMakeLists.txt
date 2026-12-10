@@ -40,5 +40,10 @@ target_link_libraries(uc_sema_tests PRIVATE uc_sema uc_ir uc_heap_guard Threads:
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(uc_sema_tests PRIVATE -Wno-clobbered)
 endif()
+# (The IR cases are generated here as sema_dump generates them, so with its stack: a lambda's
+# function is generated inside the one it is written in, each nested lambda a frame deeper.)
+if(MSVC)
+    target_link_options(uc_sema_tests PRIVATE /STACK:33554432)
+endif()
 add_test(NAME sema.unit COMMAND uc_sema_tests)
 set_tests_properties(sema.unit PROPERTIES TIMEOUT 120)

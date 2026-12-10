@@ -1,12 +1,15 @@
 // Test tool: preprocesses translation units and writes their tokens as text, one spelling per
 // line, for tools/pp/compare_with_clang.py to compare with clang's.
 //
-//   pp_dump --jobs <list> [--locations] [--passes <n>]
+//   pp_dump --jobs <list> [--locations] [--passes <n>] [--windows-root <dir>]
 //       <list> names one job per line: "<job file>\t<output file>". All jobs run in one
 //       session, so a header read by several is read once. Prints one line of timing and
 //       counts per job, then totals. With --passes, everything is preprocessed <n> times (the
 //       session kept) and only the last pass writes output; the timing shows what a warm
 //       session costs.
+//
+//       --windows-root <dir>: off Windows, read the jobs' paths by Windows rules, with drive X:
+//       at <dir>/X (as sema_dump does).
 //
 //   pp_dump --lex <text file> <output file>
 //       Lexes a file (clang's -E output) and writes its tokens the same way.
@@ -121,6 +124,7 @@ int main(int argc, char** argv) {
     const char* list_path = nullptr;
     bool locations = false;
     int passes = 1;
+    const char* windows_root = nullptr;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
             list_path = argv[++i];
@@ -128,13 +132,15 @@ int main(int argc, char** argv) {
             locations = true;
         } else if (strcmp(argv[i], "--passes") == 0 && i + 1 < argc) {
             passes = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--windows-root") == 0 && i + 1 < argc) {
+            windows_root = argv[++i];
         } else {
             list_path = nullptr;
             break;
         }
     }
     if (!list_path) {
-        fprintf(stderr, "usage: pp_dump --jobs <list> [--locations] [--passes <n>]  |  pp_dump --lex <in> <out>\n");
+        fprintf(stderr, "usage: pp_dump --jobs <list> [--locations] [--passes <n>] [--windows-root <dir>]  |  pp_dump --lex <in> <out>\n");
         return 2;
     }
 
@@ -146,6 +152,10 @@ int main(int argc, char** argv) {
         !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "pp_dump jobs"}) || !pp_session_init(&session) ||
         !pp_init(&pp, &session)) {
         fprintf(stderr, "pp_dump: cannot reserve memory\n");
+        return 2;
+    }
+    if (windows_root != nullptr && !file_tree_set_windows_root(&session.tree, Str{windows_root, strlen(windows_root)})) {
+        fprintf(stderr, "pp_dump: --windows-root %s is too long\n", windows_root);
         return 2;
     }
     Str list = {};

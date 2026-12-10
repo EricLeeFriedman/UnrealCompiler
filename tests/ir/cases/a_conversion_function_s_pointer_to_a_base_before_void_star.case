@@ -1,0 +1,22 @@
+struct Object { int x; };
+struct Middle : Object { int m; };
+struct Actor : Middle { int y; };
+template <class T> struct Ptr { T* p; operator T*() const { return p; } };
+struct Property {
+  int at(Object* c) const { return c->x + 1; }
+  int at(void* c) const { return 2; }
+  int at(const Object* c) const { return 3; }
+  int at(const void* c) const { return 4; }
+  template <class V> V* value(Object* c) const { return (V*)&c->x; }
+  template <class V> V* value(void* c) const { return nullptr; }
+  int near(Middle* c) const { return 10; }
+  int near(Object* c) const { return 20; }
+};
+int run() {
+  Actor a = {};
+  a.x = 5;
+  Ptr<Actor> p = {&a};
+  const Property prop = {};
+  int* v = prop.value<int>(p);
+  return prop.at(p) + (v != nullptr ? *v * 10 : 0) + prop.near(p) * 100;
+}

@@ -1,0 +1,28 @@
+namespace util {
+typedef unsigned char byte_t;
+class bool_t {
+public:
+  bool_t() : m(0) {}
+  bool_t(bool tf) : m(static_cast<byte_t>(tf)) {}
+  bool_t(byte_t b) : m(b) {}
+  bool asBool() const { return m != 0; }
+  operator bool() const { return m != 0; }
+private:
+  byte_t m;
+};
+inline bool operator==(const bool_t& a, const bool_t& b) { return a.asBool() == b.asBool(); }
+inline bool operator==(const bool_t& a, bool b) { return a.asBool() == b; }
+inline bool operator==(bool a, const bool_t& b) { return a == b.asBool(); }
+}
+namespace abc {
+using namespace util;
+enum Matching { kStrict, kLoose, kNone };
+template <class T> struct Schema {
+  static bool matches(Matching m) { return m == kNone ? true : m == kLoose; }
+};
+}
+int run() {
+  util::bool_t t(true);
+  return (abc::Schema<int>::matches(abc::kNone) ? 1 : 0) + (abc::Schema<int>::matches(abc::kLoose) ? 10 : 0) +
+         (abc::Schema<int>::matches(abc::kStrict) ? 100 : 0) + (t == true ? 1000 : 0);
+}

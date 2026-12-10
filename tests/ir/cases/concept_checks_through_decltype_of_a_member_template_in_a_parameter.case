@@ -1,0 +1,17 @@
+template <typename Concept, typename... Ts> static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+template <typename Concept, typename... Ts> static char (&ModelsResolve(...))[1];
+template <typename Concept, typename... Args> constexpr bool Models = sizeof(ModelsResolve<Concept, Args...>(0)) == 2;
+struct CFuzzy { template <typename T> auto Requires(T& Val) -> decltype(Val.IsMatch({}, {})); };
+struct CFoo { template <typename T> auto Requires(T& Val) -> decltype(Val.Foo()); };
+struct CStat { template <typename T> auto Requires() -> decltype(T::Make({1, 2})); };
+struct Key { int k; };
+struct Pair { int a; int b; };
+struct Fuzzy { bool IsMatch(Key a, Key b) { return a.k == b.k; } int Foo() { return 1; } static int Make(Pair p) { return p.a + p.b; } };
+struct Plain { int n; };
+template <typename C> short ByDecltype(decltype(&C::Foo));
+template <typename C> char ByDecltype(...);
+template <class C, class T> int models() { if constexpr (Models<C, T>) return 1; else return 2; }
+int run() {
+    return models<CFuzzy, Fuzzy>() * 100000 + models<CFuzzy, Plain>() * 10000 + models<CFoo, Fuzzy>() * 1000 + models<CFoo, Plain>() * 100 + models<CStat, Fuzzy>() * 10 +
+           models<CStat, Plain>() + static_cast<int>(sizeof(ByDecltype<Fuzzy>(0)) * 1000000 + sizeof(ByDecltype<Plain>(0)) * 10000000);
+}

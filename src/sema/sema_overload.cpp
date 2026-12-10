@@ -800,6 +800,13 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             if (c.to_bool) return conv_of(Rank::Unknown);
             return c;
         }
+        if (arg.list_count == 1 && !is_ref && arg.type != 0 && !is_unresolved(s, arg.type) && target_kind == TypeKind::Enum) {
+            // (An enum from one initializer: only from that enum, "ReadOnly({T::StaticStruct()})"
+            // beside "ReadOnly(EOptional)". An object of a class might convert itself to it.)
+            QualType from = canonical(s, arg.type) & ~kQualMask;
+            if (from == (target & ~kQualMask)) return conv_of(Rank::Exact);
+            if (type_of(s, from).kind != TypeKind::Record) return conv_of(Rank::None);
+        }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a
         // class made from it by one. (Its elements are checked once the function is chosen.)
@@ -807,6 +814,18 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         u32 tmpl = rc.d != 0 ? s->insts.data[rc.d].tmpl : 0;
         Str name = tmpl != 0 && s->p->decls.data[tmpl].name != 0 && s->p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, s->p->decls.data[tmpl].name) : Str{};
         bool to_list = name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
+        if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
+            // One initializer of the class itself: the conversion is that initializer's own,
+            // [over.ics.list] ("FAssetCategoryPath({Basic})" by the copy constructor, not the
+            // move constructor, Basic being an lvalue). (Of a class derived from it, the same
+            // rule, not followed here.)
+            const Type et = canonical_type(s, arg.type);
+            if (et.a == rc.a && et.d == rc.d) {
+                Expr element = expr_of_declared(s, arg.type, false);
+                element.category = arg.list_category;
+                return convert(s, element, to, false, false, 0);
+            }
+        }
         if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (Several initializers of one class, for a class that is made of them only by a
             // std::initializer_list<E> constructor: not, where they do not convert to E,
@@ -1815,6 +1834,17 @@ OverloadResult choose(Set* set) {
         viable += c.state == kViable;
         maybe += c.state == kMaybe;
         if (c.state == kMaybe && out.why != kWhyTemplate) out.why = c.is_template && c.inst == 0 ? kWhyTemplate : kWhyConversion;
+    }
+    // (Whether every candidate is far: the built-in operator, which takes operands that are not
+    // classes exactly or by a promotion, beats each then.)
+    out.all_far = true;
+    for (const Candidate& c : set->list) {
+        if (c.state != kViable && c.state != kMaybe) continue;
+        if (c.conv_count == 0 || (c.state == kMaybe && c.is_template)) out.all_far = false;
+        for (u32 i = 0; i < c.conv_count; ++i) {
+            Rank rank = c.conv[i].rank;
+            if (rank == Rank::Exact || rank == Rank::Promotion || (rank == Rank::Unknown && !c.conv[i].user_at_best)) out.all_far = false;
+        }
     }
     if (viable == 0 && maybe == 0) {
         out.kind = Overload::None;

@@ -1,0 +1,16 @@
+typedef unsigned char byte;
+template <class T, int N> class Bitmap {
+public:
+  T px[4 * N];
+  Bitmap() { for (int i = 0; i < 4 * N; ++i) px[i] = T(i + 1); }
+  operator T*() { return px; }
+  operator const T*() const { return px + 1; }
+};
+int run() {
+  Bitmap<byte, 1> b;
+  const Bitmap<byte, 1>& cb = b;
+  byte* p = (byte*) b;
+  const byte* q = (const byte*) cb;
+  const byte* r = static_cast<const byte*>(cb);
+  return p[0] + 10 * q[0] + 100 * r[0];
+}

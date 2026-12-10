@@ -1,0 +1,25 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+struct UClass { int id; };
+template <class T> struct TArray {
+    T data[8]; int n;
+    TArray() : n(0) {}
+    TArray(std::initializer_list<T> l) : n(0) { for (const T* p = l.begin(); p != l.end(); ++p) data[n++] = *p; }
+    TArray(const TArray& o) : n(o.n) { for (int i = 0; i < n; ++i) data[i] = o.data[i]; }
+};
+struct Req {
+    Req() {}
+    explicit Req(const UClass* one) { list.data[0] = one; list.n = 1; }
+    explicit Req(const TArray<const UClass*>& in) : list(in) {}
+    TArray<const UClass*> list;
+};
+template <class E> struct View { const E* p; int n; View(const E* a, int c) : p(a), n(c) {} };
+template <class E> View<E> make_view(std::initializer_list<E> l) { return View<E>(l.begin(), int(l.size())); }
+template <class E> int count_of(const std::initializer_list<E>& l) { return int(l.size()) * int(sizeof(E)); }
+UClass A{1}, B{2}, C{3};
+int sum(View<UClass> v) { int r = 0; for (int i = 0; i < v.n; ++i) r = r * 10 + v.p[i].id; return r; }
+int run() {
+    static Req r({&A, &B, &C});
+    Req one(&B);
+    int viewed = sum(make_view({A, C, B}));
+    return r.list.n * 100000 + r.list.data[2]->id * 10000 + one.list.data[0]->id * 1000 + viewed + count_of({1.0, 2.0}) * 0;
+}

@@ -133,6 +133,13 @@ bool parse_handlers(Parser* p, u32 parent) {
                 u32 decl = declare(p, DeclKind::Var, d.has_name ? d.name : 0, d.has_name ? d.name_tok : ds.first_tok, p->scope, 0);
                 adopt(p, &ds.orphans, decl);
                 adopt(p, &d.params, decl);
+                if (decl != 0) {
+                    DeclSyntax* syntax = syntax_of(p, decl);
+                    syntax->spec_first = ds.first_tok;
+                    syntax->spec_end = ds.end_tok;
+                    syntax->decl_first = d.first_tok;
+                    syntax->decl_end = d.end_tok;
+                }
                 node_add(p, made, node_decls(p, tok, first));
             }
         }

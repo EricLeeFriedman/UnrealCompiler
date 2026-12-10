@@ -8119,7 +8119,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             Expr made = body_expr(&e->typer, init);
             if (made.type != 0 && (canonical(s, made.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
                 u32 inner = n.first != 0 ? p->nodes.data[n.first].next : 0;
-                if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0) {
+                if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0 && p->toks.data[n.tok].kind != Tok::LParen) {
                     construct_into(e, type, inner, true, to);
                     return;
                 }
@@ -8907,7 +8907,8 @@ Val expr(Emit* e, u32 node) {
             {
                 // "T(a, b)" and "T{a, b}": the type, then the arguments or the list.
                 u32 after = n.first != 0 ? p->nodes.data[n.first].next : 0;
-                bool list = after != 0 && p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0;
+                // ("T({a, b})" is not "T{a, b}": the list is the one argument of a constructor.)
+                bool list = after != 0 && p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0 && p->toks.data[n.tok].kind != Tok::LParen;
                 if (list) {
                     construct_into(e, typed.type & ~kQualMask, after, true, v.text);
                 } else {

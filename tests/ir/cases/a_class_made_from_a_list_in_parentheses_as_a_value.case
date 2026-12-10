@@ -1,0 +1,19 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+struct UClass { int id; };
+template <class T> struct TArray {
+    T data[8]; int n;
+    TArray() : n(0) {}
+    TArray(std::initializer_list<T> l) : n(0) { for (const T* p = l.begin(); p != l.end(); ++p) data[n++] = *p; }
+    TArray(const TArray& o) : n(o.n + 100) { for (int i = 0; i < o.n; ++i) data[i] = o.data[i]; }
+};
+struct Req {
+    explicit Req(const TArray<const UClass*>& in) : list(in) {}
+    TArray<const UClass*> list;
+};
+UClass A{1}, B{2}, C{3};
+int count_of(const Req& r) { return r.list.n; }
+int run() {
+    static const Req r = Req({&A, &B, &C});
+    int k = count_of(Req({&C}));
+    return r.list.n * 1000 + r.list.data[1]->id * 100 + k;
+}

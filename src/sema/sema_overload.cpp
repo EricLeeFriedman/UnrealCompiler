@@ -800,6 +800,15 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             if (c.to_bool) return conv_of(Rank::Unknown);
             return c;
         }
+        if (arg.list_count == 1 && !is_ref && target_kind == TypeKind::Enum && arg.type != 0 && !is_unresolved(s, arg.type)) {
+            // One initializer, for an enumeration: its own conversion, [over.ics.list], of which
+            // there is none from what is not an object of a class: a number, a pointer, a string
+            // or another enumeration ("TArray<int32>({B})" beside TArray(EConstEval)). From an
+            // object, its conversion functions: not judged.
+            const Type et = canonical_type(s, arg.type);
+            if (et.kind == TypeKind::Enum && (canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) return conv_of(Rank::Exact);
+            if (et.kind != TypeKind::Record && et.kind != TypeKind::None) return conv_of(Rank::None);
+        }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a
         // class made from it by one. (Its elements are checked once the function is chosen.)

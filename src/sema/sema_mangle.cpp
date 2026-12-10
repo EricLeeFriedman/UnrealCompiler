@@ -81,7 +81,33 @@ Str unnamed_type_name(Sema* s, u32 cls) {
         text[14 + var.len] = '>';
         return Str{text, length};
     }
-    return Str{};
+    // An anonymous union or struct, "union { struct { ... } Video; };": "<unnamed-type-$S" and
+    // which of the class's anonymous ones it is, from 1. (Clang counts them in the order it
+    // names them, through the file: the same where they are the first named, and such a
+    // name is used only in this file's functions that are inline.)
+    u32 owner = p->scopes.data[d.scope].owner;
+    u32 number = 0;
+    for (u32 x = owner != 0 ? p->decls.data[owner].first_child : 0; x != 0; x = p->decls.data[x].next) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::Class || xd.name != 0 || (xd.flags & kDeclTypedefName)) continue;
+        bool declared = false;
+        for (u32 y = xd.next, steps = 0; y != 0 && steps < 64 && !declared; y = p->decls.data[y].next, ++steps) {
+            const Decl& yd = p->decls.data[y];
+            if (yd.kind != DeclKind::Field || yd.name == 0) continue;
+            QualType type = decl_type(s, y, 0);
+            if (type == 0 || is_unresolved(s, type)) continue;
+            Type tc = canonical_type(s, type);
+            while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
+            declared = tc.kind == TypeKind::Record && (canonical(s, type_record(s, tc.a, tc.d)) & ~kQualMask) == (canonical(s, type_record(s, x, 0)) & ~kQualMask);
+        }
+        if (declared) continue;
+        ++number;
+        if (x == cls) break;
+    }
+    if (number == 0) return Str{};
+    char* text = static_cast<char*>(arena_push(&s->arena, 32, 1));
+    int len = std::snprintf(text, 32, "<unnamed-type-$S%u>", number);
+    return Str{text, static_cast<u64>(len)};
 }
 
 // The names of scope `sc` and those around it, innermost first, and the "@" that ends them.

@@ -13676,7 +13676,10 @@ static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequ
             return;
         }
         for (u32 i = 0; i < c.b && e->why == nullptr; ++i) {
-            compare_for_equality(e, c.a, offset_address(e, a, i * size), offset_address(e, b, i * size), unequal, depth + 1);
+            // (Each address in turn: the order the instructions are written in is fixed.)
+            Str left = offset_address(e, a, i * size);
+            Str right = offset_address(e, b, i * size);
+            compare_for_equality(e, c.a, left, right, unequal, depth + 1);
         }
         return;
     }
@@ -13813,7 +13816,9 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
             fail(e, "a defaulted operator== of a class whose base is not known");
             return;
         }
-        compare_for_equality(e, layout_type(s, bl), offset_address(e, self, base.offset), offset_address(e, other, base.offset), unequal, 0);
+        Str left = offset_address(e, self, base.offset);
+        Str right = offset_address(e, other, base.offset);
+        compare_for_equality(e, layout_type(s, bl), left, right, unequal, 0);
     }
     for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
         u32 field = s->field_decls.data[layout.first_field + i];
@@ -13829,7 +13834,9 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
             fail(e, "a defaulted operator== of a member of this kind");
             return;
         }
-        compare_for_equality(e, field_type, offset_address(e, self, bits / 8), offset_address(e, other, bits / 8), unequal, 0);
+        Str left = offset_address(e, self, bits / 8);
+        Str right = offset_address(e, other, bits / 8);
+        compare_for_equality(e, field_type, left, right, unequal, 0);
     }
     if (e->why != nullptr) return;
     ensure_block(e);

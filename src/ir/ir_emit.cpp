@@ -2622,7 +2622,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     ensure_block(e);
                     putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
                     u32 head = e->labels++;
-                    u32 body = e->labels++;
+                    u32 each_block = e->labels++;
                     u32 done = e->labels++;
                     branch(e, head);
                     begin_block(e, head);
@@ -2630,8 +2630,8 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     Str more = temp_name(e);
                     putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
                     putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(more), S(at), static_cast<unsigned long long>(count));
-                    branch_if(e, more, body, done);
-                    begin_block(e, body);
+                    branch_if(e, more, each_block, done);
+                    begin_block(e, each_block);
                     Str bytes = temp_name(e);
                     Str ea = temp_name(e);
                     Str eb = temp_name(e);
@@ -9202,7 +9202,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
             while (depth != 0 && e->why == nullptr) {
                 --depth;
-                Str part = offset_address(e, to, offsets[depth]);
+                Str base_part = offset_address(e, to, offsets[depth]);
                 const RecordLayout* layout = plain_layout(s, steps[depth]);
                 for (u32 b = 1; b < layout->base_count && e->why == nullptr; ++b) {
                     const BasePlace& other = s->bases.data[layout->first_base + b];
@@ -9212,12 +9212,12 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                         fail(e, "a base whose layout is not known");
                         return;
                     }
-                    construct_into(e, layout_type(s, ol), 0, true, offset_address(e, part, other.offset));
+                    construct_into(e, layout_type(s, ol), 0, true, offset_address(e, base_part, other.offset));
                     layout = plain_layout(s, steps[depth]);
                 }
-                store_table(e, part, layout);
+                store_table(e, base_part, layout);
                 for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i) {
-                    default_member(e, layout, i, part);
+                    default_member(e, layout, i, base_part);
                     layout = plain_layout(s, steps[depth]);
                 }
             }
@@ -16026,8 +16026,8 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         store_vbptrs(e, str_lit("%this"), &whole);
         for (u32 k = 0; k < vbases && e->why == nullptr; ++k) {
             u64 offset = 0;
-            u32 index = 0;
-            if (!vbase_offset(s, &whole, order[k], &offset) || !vbtable_index(s, &whole, order[k], &index, 0)) {
+            u32 slot = 0;
+            if (!vbase_offset(s, &whole, order[k], &offset) || !vbtable_index(s, &whole, order[k], &slot, 0)) {
                 fail(e, "a virtual base whose place is not known");
                 break;
             }
@@ -16036,7 +16036,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
             if (kind == kSpecialDefault) {
                 construct_into(e, layout_type(s, order[k]), 0, true, at);
             } else {
-                copy_object(e, at, virtual_base_address(e, str_lit("%other"), whole.vbptr_offset, index), layout_type(s, order[k]), false, 0);
+                copy_object(e, at, virtual_base_address(e, str_lit("%other"), whole.vbptr_offset, slot), layout_type(s, order[k]), false, 0);
             }
         }
         if (e->why == nullptr) {

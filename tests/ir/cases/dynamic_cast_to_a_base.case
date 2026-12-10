@@ -1,0 +1,18 @@
+// dynamic_cast to the class itself or a base needs no type information: it is a static_cast,
+// a null pointer staying null.
+struct A { int a; virtual int Get() const { return a; } };
+struct B { int b; virtual int Other() const { return b * 2; } };
+struct C : A, B { int c; int Other() const override { return c; } };
+const B* as_b(const C* p) { return dynamic_cast<const B*>(p); }
+B& as_b_ref(C& c) { return dynamic_cast<B&>(c); }
+const C* same(const C* p) { return dynamic_cast<const C*>(p); }
+int run() {
+  C c;
+  c.a = 1;
+  c.b = 2;
+  c.c = 30;
+  int r = as_b(&c)->Other() + as_b_ref(c).b * 100;
+  r += as_b(nullptr) == nullptr ? 1000 : 0;
+  r += same(&c) == &c ? 10000 : 0;
+  return r;
+}

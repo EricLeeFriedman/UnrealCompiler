@@ -1591,7 +1591,7 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
     } else if (!generic && body_tok != 0 && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
         bool found = false;
         u32 value = 0;
-        if (bound != nullptr && t->lambda_count < 8) {
+        if (bound != nullptr && t->lambda_count < kMaxLambdaDepth) {
             // (With this call's types: "if constexpr (sizeof...(Values) == 0)" decides which
             // return is the first.)
             Typer probe = *t;
@@ -1605,7 +1605,7 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
         }
         if (value == 0) {
             result = type_builtin(s, Builtin::Void);
-        } else if (t->lambda_count < 8) {
+        } else if (t->lambda_count < kMaxLambdaDepth) {
             // The returned expression is one of the lambda's body.
             Typer inner = *t;
             inner.lambdas[inner.lambda_count++] = lambda;
@@ -7762,7 +7762,7 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) 
     const Parser* p = s->p;
     const Type c = canonical_type(s, closure);
     const Type ft = canonical_type(s, function);
-    if (!closure_site(s, t, closure) || ft.kind != TypeKind::Function || t->lambda_count == 8) return false;
+    if (!closure_site(s, t, closure) || ft.kind != TypeKind::Function || t->lambda_count == kMaxLambdaDepth) return false;
     const Node n = p->nodes.data[c.a];
     u32 pack = lambda_pack_param(s, c.a);
     if (pack == 0 ? ft.c != n.op : ft.c + 1 < n.op) return false;

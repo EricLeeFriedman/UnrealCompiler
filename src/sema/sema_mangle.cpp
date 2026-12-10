@@ -1053,11 +1053,11 @@ bool mangle_function(Mangler* m, u32 fn) {
     }
     if (tmpl == 0 && (d.flags & kDeclLocal)) {
         // A function declared in a block is a member of the namespace around it (outside the
-        // class too, in a member function's body).
+        // class too, in a member function's body, defined inside the class or outside it).
         u32 steps = 0;
         while (placed_scope != 0 && steps++ < 256 &&
                (p->scopes.data[placed_scope].kind == ScopeKind::Block || p->scopes.data[placed_scope].kind == ScopeKind::Function ||
-                p->scopes.data[placed_scope].kind == ScopeKind::Class)) {
+                p->scopes.data[placed_scope].kind == ScopeKind::Class || p->scopes.data[placed_scope].kind == ScopeKind::Redirect)) {
             placed_scope = p->scopes.data[placed_scope].parent;
         }
         if (placed_scope == 0 || p->scopes.data[placed_scope].kind != ScopeKind::Namespace) return false;

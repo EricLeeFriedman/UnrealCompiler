@@ -883,6 +883,63 @@ QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type) {
     return result;
 }
 
+// The token ranges of the expansions inside `node`'s tree, "Forward<Ts>(xs)..." inside
+// "(f<Is>(Forward<Ts>(xs)...), 0)": the packs they name are theirs, not the outer one's.
+static void inner_expansions(const Parser* p, u32 node, u32* firsts, u32* ends, u32* count, u32 cap, u32 depth) {
+    if (node == 0 || depth > 64) return;
+    for (u32 c = p->nodes.data[node].first; c != 0; c = p->nodes.data[c].next) {
+        if (p->nodes.data[c].kind == NodeKind::Pack) {
+            if (*count < cap) {
+                firsts[*count] = first_token(p, p->nodes.data[c].first, 0);
+                ends[*count] = p->nodes.data[c].tok + 1;
+            }
+            ++*count;
+            continue;
+        }
+        inner_expansions(p, c, firsts, ends, count, cap, depth + 1);
+    }
+}
+
+// find_packs over the tokens from `first` to `end` but for those of the expansions inside.
+static bool find_outer_packs(Sema* s, u32 pattern, u32 first, u32 end, Env env, u32* packs, u32 cap, u32* found, u32* count) {
+    const Parser* p = s->p;
+    u32 firsts[8] = {};
+    u32 ends[8] = {};
+    u32 inner = 0;
+    inner_expansions(p, pattern, firsts, ends, &inner, 8, 0);
+    if (inner == 0 || inner > 8) return false;
+    *found = 0;
+    *count = 0;
+    u32 at = first;
+    while (at < end) {
+        // The next stretch before an inner expansion begins.
+        u32 stop = end;
+        u32 resume = end;
+        for (u32 i = 0; i < inner; ++i) {
+            if (firsts[i] >= at && firsts[i] < stop) {
+                stop = firsts[i];
+                resume = ends[i];
+            }
+        }
+        u32 some[8] = {};
+        u32 some_found = 0;
+        u32 some_count = 0;
+        if (stop > at) {
+            if (!find_packs(s, at, stop, env, some, 8, &some_found, &some_count) && some_found != 0) return false;
+            for (u32 i = 0; i < some_found; ++i) {
+                bool seen = false;
+                for (u32 k = 0; k < *found; ++k) seen = seen || packs[k] == some[i];
+                if (seen) continue;
+                if (*found == cap || (*found != 0 && some_count != *count)) return false;
+                packs[(*found)++] = some[i];
+                *count = some_count;
+            }
+        }
+        at = resume > at ? resume : at + 1;
+    }
+    return *found != 0;
+}
+
 static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type) {
     const Parser* p = s->p;
     u32 init = p->decls.data[decl].init;
@@ -943,7 +1000,8 @@ static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualTy
                 u32 count = 0;
                 u32 first = first_token(p, p->nodes.data[child].first, 0);
                 if (inst == 0 || first >= p->nodes.data[child].tok) return type;
-                if (!find_packs(s, first, p->nodes.data[child].tok, Env{inst, decl}, packs, 8, &found, &count)) {
+                if (!find_packs(s, first, p->nodes.data[child].tok, Env{inst, decl}, packs, 8, &found, &count) &&
+                    !find_outer_packs(s, p->nodes.data[child].first, first, p->nodes.data[child].tok, Env{inst, decl}, packs, 8, &found, &count)) {
                     // (A function parameter pack, "V(vs)..." of "Ts... vs": as many as the
                     // template parameter packs its type names.)
                     bool known = false;

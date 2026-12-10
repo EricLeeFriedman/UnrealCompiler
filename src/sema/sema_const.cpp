@@ -3382,7 +3382,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 own.cap = 1024 + 2 * slot_count(s, record, 0);  // (a table as big as PCG's, "bool Values[N][N]")
                 own.data = push_array<Value>(&s->scratch, own.cap);
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
-                ok = local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && keep_result(&e, &v, ~0u);
+                ok = local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && keep_result(&e, &v, ~0u) && v.bits == 0;
                 reason = ok ? Why::None : e.why;
                 temp_end(temp);
             } else if (numbers) {
@@ -3736,6 +3736,24 @@ bool string_arg(Sema* s, u32 node, TArg* out) {
     return true;
 }
 
+bool object_value_arg(Sema* s, u32 node, Env env, TArg* out) {
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    own.cap = 4096;
+    own.data = push_array<Value>(&s->scratch, own.cap);
+    Eval e = {s, env, Why::None, nullptr, 0, &own};
+    Value v = {};
+    bool ok = eval(&e, node, &v, 0) && v.object != 0 && v.type != 0 && is_record_value(s, v) && keep_result(&e, &v, ~0u) && v.bits == 0;
+    temp_end(temp);
+    if (!ok) return false;
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgObject;
+    out->type = canonical(s, v.type) & ~kQualMask;
+    out->value = v.object;
+    return true;
+}
+
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     if (in.reserved != kArgObject || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
     Temp temp = temp_begin(&s->scratch);
@@ -3863,6 +3881,14 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {
     u32 at = static_cast<u32>(object.bits);
     std::memset(out, 0, size);
     return write_object(s, object.type, slots, length, &at, out, size, 0, 0);
+}
+
+const Value* constant_object_slots(const Sema* s, u32 object, u32* length) {
+    if (!(object & kValuePersist)) return nullptr;
+    u32 base = (object & ~kValuePersist) - 1;
+    if (base >= s->const_cells.count) return nullptr;
+    *length = static_cast<u32>(s->const_cells.data[base].bits);
+    return s->const_cells.data + base + 1;
 }
 
 bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size) {

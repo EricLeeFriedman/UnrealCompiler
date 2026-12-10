@@ -3588,6 +3588,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         u32 named_inst = class_instance(s, e->inst);
         through_using(s, &named, &named_inst);
         if (named != decl && p->decls.data[named].kind == DeclKind::Field) return declared_expr(e, node, named);
+        // (An enumerator of the base's, "Derived::Rows" for "using Base::Rows;": its value.)
+        Value known = {};
+        Why known_why = Why::None;
+        Scalar known_scalar = scalar_of(s, typed.type);
+        if ((known_scalar.kind == kInt || known_scalar.kind == kBool) && eval_node(s, node, e->typer.env, &known, &known_why)) return constant_expr(e, node, typed.type);
     }
     if (d.kind == DeclKind::VarTemplate) {
         // "v<args>": the variable template's specialization, a variable every object file

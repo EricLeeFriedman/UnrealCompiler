@@ -1,0 +1,24 @@
+template <class D> struct Traits;
+template <class D> struct DenseBase { enum { Rows = Traits<D>::Rows, Size = Rows * 2 }; };
+template <class D> struct MatrixBase : DenseBase<D> {
+  typedef DenseBase<D> Base;
+  using Base::Rows;
+  using Base::Size;
+};
+template <int N, class T> struct Store { T data[N]; };
+template <class D> struct Plain : MatrixBase<D> {
+  typedef MatrixBase<D> Base;
+  Store<Base::Size, int> storage;
+  int last() const { return storage.data[Base::Size - 1]; }
+};
+struct Vec;
+template <> struct Traits<Vec> { enum { Rows = 3 }; };
+struct Vec : Plain<Vec> {};
+struct Flags { enum { Count = 4 }; static const int Limit = 9; };
+struct MoreFlags : Flags { using Flags::Count; using Flags::Limit; };
+int run() {
+  Vec v = {};
+  v.storage.data[5] = 7;
+  Store<MoreFlags::Count, char> s = {};
+  return v.last() + static_cast<int>(sizeof(v)) * 10 + MatrixBase<Vec>::Rows * 1000 + MoreFlags::Count * 10000 + static_cast<int>(sizeof(s)) * 100000;
+}

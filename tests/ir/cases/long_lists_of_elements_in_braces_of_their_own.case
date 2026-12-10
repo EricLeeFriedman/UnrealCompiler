@@ -1,0 +1,26 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+int alive = 0;
+struct Label {
+  int size;
+  Label(const char* t, int extra) : size(extra) { while (*t++) ++size; ++alive; }
+  Label(const Label& o) : size(o.size) { ++alive; }
+  ~Label() { --alive; }
+};
+struct Pair {
+  int key;
+  int size;
+  Pair(int k, const Label& l) : key(k), size(l.size) {}
+};
+struct Table {
+  int keys;
+  int sizes;
+  Table(std::initializer_list<Pair> l) : keys(0), sizes(0) { for (const Pair* p = l.begin(); p != l.end(); ++p) { keys += p->key; sizes += p->size; } }
+};
+struct Holder {
+  Table table;
+  Holder() : table{ {0, {"ab", 0}}, {1, {"ab", 1}}, {2, {"ab", 2}}, {3, {"ab", 0}}, {4, {"ab", 1}}, {5, {"ab", 2}}, {6, {"ab", 0}}, {7, {"ab", 1}}, {8, {"ab", 2}}, {9, {"ab", 0}}, {10, {"ab", 1}}, {11, {"ab", 2}}, {12, {"ab", 0}}, {13, {"ab", 1}}, {14, {"ab", 2}}, {15, {"ab", 0}}, {16, {"ab", 1}}, {17, {"ab", 2}}, {18, {"ab", 0}}, {19, {"ab", 1}}, {20, {"ab", 2}}, {21, {"ab", 0}}, {22, {"ab", 1}}, {23, {"ab", 2}}, {24, {"ab", 0}}, {25, {"ab", 1}}, {26, {"ab", 2}}, {27, {"ab", 0}}, {28, {"ab", 1}}, {29, {"ab", 2}}, {30, {"ab", 0}}, {31, {"ab", 1}}, {32, {"ab", 2}}, {33, {"ab", 0}}, {34, {"ab", 1}}, {35, {"ab", 2}}, {36, {"ab", 0}}, {37, {"ab", 1}}, {38, {"ab", 2}}, {39, {"ab", 0}} } {}
+};
+int run() {
+  Holder h;
+  return h.table.keys * 10000 + h.table.sizes * 10 + alive;
+}

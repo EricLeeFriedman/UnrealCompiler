@@ -2470,6 +2470,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     u32 list_constructor = 0;   // the one that takes a list by value, alone or with defaults after it
     QualType list_element = 0;
     u32 list_constructors = 0;
+    QualType any_element = 0;     // the element type every constructor from a list takes, or kAnyElements if they differ
+    const QualType kAnyElements = ~QualType{0};
     bool default_ctor = false;  // one that takes no arguments, or a template that may
     const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
     u32 steps = 0;
@@ -2515,6 +2517,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 }
                 if (defined) continue;  // (declared again where it is defined: counted there)
                 ++list_constructors;
+                QualType element_type = element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) ? canonical(s, element.type) : kAnyElements;
+                any_element = any_element == 0 || any_element == element_type ? element_type : kAnyElements;
                 if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed == 1) {
                     list_constructor = x;
                     list_element = element.type;
@@ -2566,27 +2570,34 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             // not, the others are looked at as for parentheses; which of several constructors
             // from lists, or one that is a template, is not followed.)
             out.why = kWhyList;
-            if (list_constructors != 1 || list_constructor == 0) return out;
-            bool all = true;
-            bool none = false;
-            for (u32 i = 0; i < argc; ++i) {
-                int fits = expr_converts(s, args[i], list_element);
-                all = all && fits == 1;
-                none = none || fits == 0;
+            if (list_constructors != 1 || list_constructor == 0) {
+                // (Several, all from lists of one element type, "unordered_set{memRes}": an
+                // argument that certainly makes no element leaves them all out.)
+                bool none = false;
+                for (u32 i = 0; i < argc && any_element != 0 && any_element != kAnyElements && !none; ++i) none = expr_converts(s, args[i], any_element) == 0;
+                if (!none) return out;
+            } else {
+                bool all = true;
+                bool none = false;
+                for (u32 i = 0; i < argc; ++i) {
+                    int fits = expr_converts(s, args[i], list_element);
+                    all = all && fits == 1;
+                    none = none || fits == 0;
+                }
+                if (all) {
+                    out.kind = Overload::Chosen;
+                    out.why = kWhyNone;
+                    out.worst = 3;
+                    out.value = Expr{};
+                    out.value.type = self;
+                    out.value.category = kPrvalue;
+                    out.decl = list_constructor;
+                    out.inst = env;
+                    out.list_element = list_element;
+                    return out;
+                }
+                if (!none) return out;
             }
-            if (all) {
-                out.kind = Overload::Chosen;
-                out.why = kWhyNone;
-                out.worst = 3;
-                out.value = Expr{};
-                out.value.type = self;
-                out.value.category = kPrvalue;
-                out.decl = list_constructor;
-                out.inst = env;
-                out.list_element = list_element;
-                return out;
-            }
-            if (!none) return out;
         }
         if (!any_declared && !inherits && !same_class_argument) {
             // An aggregate, or "T{}" of a class with no constructor of its own: its members are

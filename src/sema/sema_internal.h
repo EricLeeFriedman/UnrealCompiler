@@ -649,6 +649,13 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
 // resolve_constructor, but with `sure`, Overload::None only where the class's constructors were
 // all seen and none can take the arguments: an answer, not a gap.
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);
+// "T x = a", where a is an object of a class that neither is T nor derives from it
+// ([over.match.copy]): whether a makes the object itself, by its class's conversion function
+// to T, because no constructor of T takes a by standard conversions alone. The constructors
+// that take it through a conversion function are not candidates then.
+// ("TIoStatusOr<uint64> f() { return FIoStatusBuilder(...) << Text; }": the builder's
+// "operator TIoStatusOr<T>()", not TIoStatusOr(FIoStatus) through its "operator FIoStatus()".)
+bool converts_itself(Sema* s, QualType cls, const Expr& arg);
 // The constructor that initializes an object of class `type` in the body `t` reads, from what
 // is written at Node `init`: nothing (0), "(a, b)", "{a, b}", or an expression. `direct` for
 // "T x(a)" and "T(a)", not for "T x = a". Overload::None where no constructor is called: an

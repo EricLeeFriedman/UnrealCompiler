@@ -6022,7 +6022,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             }
             args[argc++] = value;
             copy_init = !direct;
-            if (copy_init) return through_conversion(s, type, resolve_constructor(s, type, args, argc, true, false));
+            if (copy_init) {
+                OverloadResult r = resolve_constructor(s, type, args, argc, true, false);
+                if (r.kind == Overload::Unknown && converts_itself(s, type, args[0])) return none;
+                return through_conversion(s, type, r);
+            }
         }
         u32 list_nodes[kMaxCallArgs] = {};  // for each argument that is a list in braces, its node
         bool any_list = false;

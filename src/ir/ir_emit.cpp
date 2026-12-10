@@ -2211,6 +2211,8 @@ Val rvalue(Emit* e, u32 node);
 Val lambda_expr(Emit* e, u32 node);
 Val closure_call(Emit* e, u32 node);
 Val closure_pointer(Emit* e, u32 node, QualType target);
+i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count);
+i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
 void object_into(Emit* e, u32 node, Str to, QualType type);
 Val declared_expr(Emit* e, u32 node, u32 decl);
@@ -3588,6 +3590,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         u32 named_inst = class_instance(s, e->inst);
         through_using(s, &named, &named_inst);
         if (named != decl && p->decls.data[named].kind == DeclKind::Field) return declared_expr(e, node, named);
+        // (An enumerator of the base's, "Derived::Rows" for "using Base::Rows;": its value.)
+        Value known = {};
+        Why known_why = Why::None;
+        Scalar known_scalar = scalar_of(s, typed.type);
+        if ((known_scalar.kind == kInt || known_scalar.kind == kBool) && eval_node(s, node, e->typer.env, &known, &known_why)) return constant_expr(e, node, typed.type);
     }
     if (d.kind == DeclKind::VarTemplate) {
         // "v<args>": the variable template's specialization, a variable every object file
@@ -3844,6 +3851,21 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         for (u32 steps = 0; steps < 8 && canonical_type(s, innermost).kind == TypeKind::Array; ++steps) innermost = canonical(s, canonical_type(s, innermost).a);
         bool const_object = (qt_quals(canonical(s, declared)) & kQualConst) != 0 ||
                             ((qt_quals(innermost) & kQualConst) && innermost != canonical(s, declared) && has_specifier(s, decl, Kw::constexpr_));
+        if (const_object && canonical_type(s, declared).kind == TypeKind::Closure && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+            // "constexpr auto F = [] { ... };": the closure is the variable, which has no bytes
+            // to compute (emit_variable).
+            Str global = mangled(e, decl, 0);
+            if (global.len == 0) return fail(e, "a variable with no mangled name yet");
+            char* global_text = static_cast<char*>(arena_push(e->scratch, global.len + 3, 1));
+            global_text[0] = '@';
+            global_text[1] = '"';
+            std::memcpy(global_text + 2, global.data, global.len);
+            global_text[global.len + 2] = '"';
+            v.text = Str{global_text, global.len + 3};
+            v.type = declared;
+            v.scalar = Scalar{};
+            return v;
+        }
         if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept) {
             Value value = {};
             Why why = Why::None;
@@ -4694,6 +4716,69 @@ Val unary_expr(Emit* e, u32 node) {
 
 Val conditional_expr(Emit* e, u32 node) { return conditional_made(e, node, Str{}); }
 
+// Whether "x, y" is a call of an operator function, rather than the built-in comma. (Not
+// decided: as if it were.)
+bool comma_is_function(Emit* e, const Expr& left, const Expr& right) {
+    Expr operands[2] = {left, right};
+    OverloadResult r = resolve_operator(e->s, e->typer.function, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, false);
+    return r.kind != Overload::None;
+}
+
+// "(... && x)", "(x || ...)", "(a && ... && x)": the elements one after another, written first
+// evaluated first whichever side the "..." is on, until one decides the whole. Over no elements,
+// true for "&&" and false for "||". (Of objects whose "&&" is a function: not followed.)
+Val logical_fold(Emit* e, const FoldUse& f, bool is_and) {
+    Sema* s = e->s;
+    u32 count = f.use.count + (f.first != 0 ? 1 : 0);
+    Val v = {};
+    v.type = type_builtin(s, Builtin::Bool);
+    v.scalar = Scalar{kBool, 8, false};
+    if (count == 0) {
+        v.text = is_and ? str_lit("true") : str_lit("false");
+        return v;
+    }
+    u32 end_label = e->labels++;
+    u32* from = push_array<u32>(e->scratch, count);
+    Str last = {};
+    u32 raised = 0;
+    for (u32 k = 0; k < count && e->why == nullptr; ++k) {
+        // (The operand written alone, before the elements or after them.)
+        bool alone = f.first != 0 && (f.left ? k == 0 : k == count - 1);
+        u32 element = f.first != 0 && f.left ? k - 1 : k;
+        u32 before = alone ? 0 : body_pack_begin(&e->typer, f.use, element);
+        u32 node = alone ? f.first : f.pattern;
+        Expr typed = body_expr(&e->typer, node);
+        if (typed.type == 0) {
+            fail(e, "a fold over something with no type");
+        } else if (canonical_type(s, typed.type).kind == TypeKind::Record) {
+            Expr operands[2] = {typed, typed};
+            OverloadResult r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(is_and ? Tok::AmpAmp : Tok::PipePipe), operands, 2, false);
+            if (r.kind != Overload::None) fail(e, "a fold whose operator is a function for objects");
+        }
+        Str bit = e->why == nullptr ? condition(e, node) : Str{};
+        if (!alone) body_pack_end(&e->typer, f.use, before);
+        if (e->why != nullptr) break;
+        from[k] = e->block;
+        if (k + 1 == count) {
+            last = bit;
+            break;
+        }
+        u32 next = e->labels++;
+        branch_if(e, bit, is_and ? next : end_label, is_and ? end_label : next);
+        begin_block(e, next);
+        ++e->conditional;
+        ++raised;
+    }
+    e->conditional -= raised;
+    if (e->why != nullptr) return Val{};
+    begin_block(e, end_label);
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = phi i1 ", S(v.text));
+    for (u32 k = 0; k + 1 < count; ++k) putf(e->out, "[ %s, %%L%u ], ", is_and ? "false" : "true", from[k]);
+    putf(e->out, "[ %.*s, %%L%u ]\n", S(last), from[count - 1]);
+    return v;
+}
+
 // A fold expression: the pattern once for each element of its packs. With a comma between,
 // one after another; with an operator that is a function for them, a call for each, what is
 // made so far on the left.
@@ -4706,29 +4791,40 @@ Val fold_expr(Emit* e, u32 node) {
     made.type = type_builtin(s, Builtin::Void);
     made.scalar = Scalar{kVoid, 0, false};
     if (op == Tok::Comma) {
+        // The built-in comma, unless an operator function takes some two of the operands: then
+        // not followed. (Over objects, each operand's type is looked at with every other's.)
+        u32 count = f.use.count + (f.first != 0 ? 1 : 0);
+        Expr* typed = push_array<Expr>(e->scratch, count != 0 ? count : 1);
+        for (u32 k = 0; k < count; ++k) {
+            bool alone = f.first != 0 && k == f.use.count;
+            u32 before = alone ? 0 : body_pack_begin(&e->typer, f.use, k);
+            typed[k] = body_expr(&e->typer, alone ? f.first : f.pattern);
+            if (!alone) body_pack_end(&e->typer, f.use, before);
+            if (typed[k].type == 0) return fail(e, "a fold over something with no type");
+        }
+        for (u32 a = 0; a < count; ++a) {
+            for (u32 b = 0; b < count; ++b) {
+                TypeKind ka = canonical_type(s, typed[a].type).kind;
+                TypeKind kb = canonical_type(s, typed[b].type).kind;
+                bool objects = ka == TypeKind::Record || ka == TypeKind::Enum || kb == TypeKind::Record || kb == TypeKind::Enum;
+                if (objects && comma_is_function(e, typed[a], typed[b])) return fail(e, "a fold with a comma whose operator is a function");
+            }
+        }
         // (Written first is evaluated first, whichever side the "..." is on.)
         if (f.first != 0 && f.left) made = expr(e, f.first);
         for (u32 i = 0; i < f.use.count && e->why == nullptr; ++i) {
             u32 before = body_pack_begin(&e->typer, f.use, i);
-            Expr typed = body_expr(&e->typer, f.pattern);
-            TypeKind kind = typed.type != 0 ? canonical_type(s, typed.type).kind : TypeKind::Record;
-            if (typed.type == 0) {
-                fail(e, "a fold over something with no type");
-            } else if (kind == TypeKind::Record || kind == TypeKind::Enum) {
-                fail(e, "a fold with a comma over objects");
-            } else {
-                made = expr(e, f.pattern);
-            }
+            made = expr(e, f.pattern);
             body_pack_end(&e->typer, f.use, before);
         }
         if (f.first != 0 && !f.left && e->why == nullptr) made = expr(e, f.first);
         return e->why != nullptr ? Val{} : made;
     }
+    if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical_fold(e, f, op == Tok::AmpAmp);
     // ("(Counts + ...)": from the right, which for whole numbers all of one type and an
     // operator that groups either way is the same as from the left.)
     bool right = !f.left;
     if (right && op != Tok::Plus && op != Tok::Star && op != Tok::Amp && op != Tok::Pipe && op != Tok::Caret) return fail(e, "a fold of this form");
-    if (op == Tok::AmpAmp || op == Tok::PipePipe) return fail(e, "a fold of this form");
     QualType right_type = 0;
     if (f.first == 0 && f.use.count == 0) return fail(e, "a fold over no elements");
     Expr so_far = {};
@@ -4892,7 +4988,22 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
         const LambdaInfo& info = m->lambdas.data[i];
         if (info.node == c.a && info.inst == c.d && !info.remote) index = static_cast<i32>(i);
     }
+    if (index < 0) index = namespace_lambda(e, c);
+    if (e->why != nullptr) return Val{};
     if (index < 0) return fail(e, "a function pointer made from a closure of a lambda written elsewhere");
+    const Type wanted_fn = canonical_type(s, target).kind == TypeKind::Pointer ? canonical_type(s, canonical_type(s, target).a) : Type{};
+    if (m->lambdas.data[index].generic && m->lambdas.data[index].capture_count == 0 && wanted_fn.kind == TypeKind::Function && wanted_fn.c <= kMaxCallArgs) {
+        // One with "auto" parameters: its function for the parameters of the function pointed to.
+        Expr given[kMaxCallArgs] = {};
+        for (u32 i = 0; i < wanted_fn.c; ++i) {
+            QualType param = s->type_lists.data[wanted_fn.b + i];
+            const Type pc = canonical_type(s, param);
+            given[i].type = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? pc.a : param;
+            given[i].category = pc.kind == TypeKind::LValueRef ? kLvalue : pc.kind == TypeKind::RValueRef ? kXvalue : kPrvalue;
+        }
+        index = generic_lambda_for(e, static_cast<u32>(index), object.type, given, wanted_fn.c);
+        if (index < 0) return Val{};
+    }
     const LambdaInfo info = m->lambdas.data[index];
     // (Only one written "[]": it captures nothing, "this" included, whatever function it is in.)
     u32 open = s->p->nodes.data[c.a].tok;
@@ -11856,6 +11967,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
         u32 taken = 0;
         u32 init = 0;
         if (!decided_branch(e, node, &taken, &init)) {
+            if (n.tok != 0) e->at_tok = n.tok;
             fail(e, "an if constexpr whose condition has no value here");
             return;
         }
@@ -12781,6 +12893,71 @@ Val lambda_expr(Emit* e, u32 node) {
     return v;
 }
 
+// The function of the lambda with "auto" parameters at `index` for arguments `given`, of a
+// closure of type `closure`: generated the first time it is wanted for those types. -1 (failed)
+// if it is not known.
+i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count) {
+    Sema* s = e->s;
+    const Type c = canonical_type(s, closure);
+    QualType function = body_closure_function(&e->typer, closure, given, given_count);
+    if (function == 0) {
+        fail(e, "a call of a lambda with auto parameters whose types are not known here");
+        return -1;
+    }
+    for (u32 i = 0; i < e->m->lambdas.count; ++i) {
+        const LambdaInfo& other = e->m->lambdas.data[i];
+        if (other.node == c.a && other.inst == c.d && !other.generic && canonical(s, other.fn_type) == canonical(s, function)) return static_cast<i32>(i);
+    }
+    LambdaInfo made = e->m->lambdas.data[index];
+    made.generic = false;
+    made.remote = true;
+    made.fn_type = function;
+    made.number = e->m->lambdas.count;
+    made.emitted = true;
+    i32 found = static_cast<i32>(e->m->lambdas.push(made));
+    const char* why = nullptr;
+    if (!emit_lambda(e, static_cast<u32>(found), &why)) {
+        fail(e, why != nullptr ? why : "a lambda");
+        return -1;
+    }
+    return found;
+}
+
+// The lambda of a variable of a namespace that captures nothing, "inline constexpr auto F =
+// [](auto& x) { ... };", of closure type `c`, where it is called or converted: its closure laid
+// out (an empty one) and its function generated, the first time, as where it is written. -1 if
+// it is not one.
+i32 namespace_lambda(Emit* e, const Type& c) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (c.kind != TypeKind::Closure || c.d != 0) return -1;
+    const u64* site = s->lambda_functions.find(c.a);
+    if (site == nullptr || (*site >> 32) != 0) return -1;
+    u32 var = static_cast<u32>(*site & 0xFFFFFFFFu);
+    const Decl& vd = p->decls.data[var];
+    if (vd.kind != DeclKind::Var || vd.init != c.a || p->scopes.data[vd.scope].kind != ScopeKind::Namespace) return -1;
+    if (!tok_is(s, p->nodes.data[c.a].tok + 1, Tok::RSquare)) return -1;
+    for (u32 i = 0; i < e->m->lambdas.count; ++i) {
+        if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == 0) return static_cast<i32>(i);
+    }
+    Typer around = e->typer;
+    u32 this_class = e->this_class;
+    body_begin_variable(s, &e->typer, var);
+    e->this_class = 0;
+    i32 index = lambda_info(e, c.a);
+    if (index >= 0 && !e->m->lambdas.data[index].generic) {
+        e->m->lambdas.data[index].emitted = true;
+        const char* why = nullptr;
+        if (!emit_lambda(e, static_cast<u32>(index), &why)) {
+            fail(e, why != nullptr ? why : "a lambda");
+            index = -1;
+        }
+    }
+    e->typer = around;
+    e->this_class = this_class;
+    return index;
+}
+
 // "f(args)" where f is a lambda's closure: the lambda's function, given the closure's address.
 Val closure_call(Emit* e, u32 node) {
     Sema* s = e->s;
@@ -12794,6 +12971,11 @@ Val closure_call(Emit* e, u32 node) {
     const LambdaInfo* info = nullptr;
     for (u32 i = 0; i < e->m->lambdas.count && info == nullptr; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d) info = &e->m->lambdas.data[i];
+    }
+    if (info == nullptr) {
+        i32 index = namespace_lambda(e, c);
+        if (e->why != nullptr) return Val{};
+        if (index >= 0) info = &e->m->lambdas.data[index];
     }
     if (info != nullptr && info->generic) {
         // One with "auto" parameters: the function its body is for arguments of these types,
@@ -12816,24 +12998,8 @@ Val closure_call(Emit* e, u32 node) {
                 body_pack_end(&e->typer, use, before);
             }
         }
-        QualType function = body_closure_function(&e->typer, object.type, given, given_count);
-        if (function == 0) return fail(e, "a call of a lambda with auto parameters whose types are not known here");
-        i32 found = -1;
-        for (u32 i = 0; i < e->m->lambdas.count && found < 0; ++i) {
-            const LambdaInfo& other = e->m->lambdas.data[i];
-            if (other.node == c.a && other.inst == c.d && !other.generic && canonical(s, other.fn_type) == canonical(s, function)) found = static_cast<i32>(i);
-        }
-        if (found < 0) {
-            LambdaInfo made = *info;
-            made.generic = false;
-            made.remote = true;
-            made.fn_type = function;
-            made.number = e->m->lambdas.count;
-            made.emitted = true;
-            found = static_cast<i32>(e->m->lambdas.push(made));
-            const char* why = nullptr;
-            if (!emit_lambda(e, static_cast<u32>(found), &why)) return fail(e, why != nullptr ? why : "a lambda");
-        }
+        i32 found = generic_lambda_for(e, static_cast<u32>(info - e->m->lambdas.data), object.type, given, given_count);
+        if (found < 0) return Val{};
         info = &e->m->lambdas.data[found];
     }
     if (info == nullptr || !info->emitted) return fail(e, "a call of a closure of a lambda written elsewhere");
@@ -13557,6 +13723,23 @@ void emit_variable(Module* m, u32 var) {
                          (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member);
     if (made_at_start) {
         emit_global_made(m, var, type);
+        return;
+    }
+    if (canonical_type(s, type).kind == TypeKind::Closure && d.init != 0 && d.init == canonical_type(s, type).a &&
+        p->scopes.data[d.scope].kind == ScopeKind::Namespace && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare)) {
+        // "auto F = [](...) { ... };": the closure of a lambda that captures nothing, which has
+        // no bytes to set.
+        u64 at = arena_pos(m->scratch);
+        if (!sema_mangle(s, var, 0, m->scratch)) return;
+        Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+        u32 index = note_used(m, name, var, 0, false);
+        if (m->used.data[index].defined) return;
+        m->used.data[index].defined = true;
+        bool comdat = false;
+        const char* linkage = linkage_of(s, var, 0, false, &comdat);
+        bool is_const = (qt_quals(canonical(s, type)) & kQualConst) != 0;
+        putf(m->out, "@\"%.*s\" = %s%s [1 x i8] zeroinitializer%s, align 1\n\n", S(name), linkage, is_const ? "constant" : "global", comdat ? ", comdat" : "");
+        if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
         return;
     }
     if (sc.kind == kNone || sc.kind == kVoid || is_reference(s, type)) return;

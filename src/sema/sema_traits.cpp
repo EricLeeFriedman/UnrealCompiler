@@ -849,6 +849,11 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         result = trait == Trait::IsTriviallyConstructible ? answer(trivial) : (trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown);
     } else if (trait == Trait::IsTriviallyConstructible && (facts & kClassNonTrivialDefault)) {
         result = Answer::No;
+    } else if (trait == Trait::IsTriviallyConstructible && (facts & kClassDefaultCtor) &&
+               !(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor | kClassReferenceOrConst))) {
+        // A default constructor of its own that is not provided, "TVector2() = default;"
+        // among others: trivial where the implicit one would be.
+        result = answer(!(facts & kClassNonTrivialDtor));
     } else if (trait == Trait::IsConstructible && (facts & kClassDefaultCtor) && !(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor))) {
         // A default constructor of its own, "T() = default;" among others.
         result = Answer::Yes;

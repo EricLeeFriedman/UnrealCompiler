@@ -1,0 +1,13 @@
+struct UObject { int v; };
+struct UClass : UObject {};
+template <class T> struct TObjectPtr { T* p; T* Get() const { return p; } };
+struct Collector {
+    int n;
+    void Handle(UObject*& o, const UObject* r) { n += o->v + (r ? 1 : 0); }
+    template <class U> void Add(U*& o, const UObject* r = nullptr) { Handle(*reinterpret_cast<UObject**>(&o), r); }
+    template <class U> void Add(const U*& o, const UObject* r = nullptr) { n += 1000; }
+    template <class U> void Add(TObjectPtr<U>& o, const UObject* r = nullptr) { Handle(*reinterpret_cast<UObject**>(&o), r); }
+    template <class U> void Add(TObjectPtr<const U>& o, const UObject* r = nullptr) { n += 2000; }
+};
+struct Holder : UObject { TObjectPtr<UClass> Cls; };
+int run() { UClass c; c.v = 5; Holder h; h.v = 0; h.Cls.p = &c; Collector col = {0}; UObject* self = &h; col.Add(h.Cls, self); return col.n; }

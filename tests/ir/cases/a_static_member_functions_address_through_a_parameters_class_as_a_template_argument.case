@@ -1,0 +1,14 @@
+struct Meta { int x; };
+template <typename U> class HasCreate {
+    template <typename T, T> struct Helper;
+    template <typename T> static unsigned char Check(Helper<Meta (*)(), &T::Create>*);
+    template <typename T> static unsigned short Check(...);
+public:
+    static constexpr bool Value = sizeof(Check<U>(0)) == sizeof(unsigned char);
+};
+template <Meta (*F)()> int call() { return F().x; }
+template <class T> int through() { return call<&T::Create>(); }
+struct A { static Meta Create() { return {4}; } };
+struct B { int n; };
+template <class T> int creates() { if constexpr (HasCreate<T>::Value) return T::Create().x; else return 2; }
+int run() { return creates<A>() * 100 + creates<B>() * 10 + through<A>() * 1000; }

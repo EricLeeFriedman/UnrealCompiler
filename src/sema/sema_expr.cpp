@@ -6765,7 +6765,15 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             if (element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return unknown_result;
             for (u32 item = first_arg; item != 0; item = p->nodes.data[item].next) {
                 NodeKind kind = p->nodes.data[item].kind;
-                if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
+                if (kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
+                if (kind == NodeKind::InitList) {
+                    // (An element in braces of its own, "{Key, {A, B}}": made by a constructor of
+                    // the element's class, chosen or member by member.)
+                    if (canonical_type(s, element.type).kind != TypeKind::Record) return unknown_result;
+                    OverloadResult how = constructor_for(t, canonical(s, element.type) & ~kQualMask, item, false, depth + 1);
+                    if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
+                    continue;
+                }
                 Expr one = type_expr(t, item, depth + 1);
                 if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
             }
@@ -6925,6 +6933,12 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                                     body_pack_end(t, use, before);
                                     if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
                                 }
+                                continue;
+                            }
+                            if (p->nodes.data[item].kind == NodeKind::InitList && canonical_type(s, element.type).kind == TypeKind::Record) {
+                                // ("TMap m{{K, {A, B}}, ...}": an element in braces of its own.)
+                                OverloadResult how = constructor_for(t, canonical(s, element.type) & ~kQualMask, item, false, depth + 1);
+                                if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
                                 continue;
                             }
                             Expr one = p->nodes.data[item].kind == NodeKind::InitList ? Expr{} : type_expr(t, item, depth + 1);

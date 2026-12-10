@@ -253,6 +253,8 @@ struct Module {
     bool uses_tlregdtor;           // __tlregdtor, which ends a thread's thread_local objects with it
 };
 
+enum : u32 { kMaxTemps = 2048 };
+
 struct Emit {
     Module* m;
     Sema* s;
@@ -321,9 +323,9 @@ struct Emit {
     u32 clean_made_as[128];    //   and which of them all each is, counted from 1
     u32 clean_count;
     u32 clean_made;            // how many have been made in the function
-    Str temp_at[256];       // the temporaries of the expression being generated that have destructors to run
-    QualType temp_type[256];
-    Str temp_flag[256];     // for one made where it may not be evaluated ("a && f(T())"): a byte that is
+    Str temp_at[kMaxTemps];  // the temporaries of the expression being generated that have destructors to run
+    QualType temp_type[kMaxTemps];  //   (an initializer of a few hundred elements has a temporary or more in each)
+    Str temp_flag[kMaxTemps];  // for one made where it may not be evaluated ("a && f(T())"): a byte that is
                            //   1 while it is made; empty for the others
     u32 temp_count;
     u32 loop_clean[64];    // by loop or switch: how many of clean_at were alive when it began (a break leaves those)
@@ -2827,7 +2829,7 @@ void push_clean(Emit* e, Str address, QualType type) {
 // Notes that the temporary of `type` at `address` is to be destroyed when the expression is done.
 void push_temp(Emit* e, Str address, QualType type) {
     if (e->why != nullptr || (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr)) return;
-    if (e->temp_count == 256) {
+    if (e->temp_count == kMaxTemps) {
         fail(e, "this many temporaries with destructors in one expression");
         return;
     }

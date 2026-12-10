@@ -1064,6 +1064,7 @@ struct Set {
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
     bool copy_init;    // constructors for "T x = a": one that is explicit is not a candidate
+    bool no_user;      // the arguments convert by standard conversions only ([over.best.ics]/4)
     const Entity* friend_classes;  // while the arguments' classes' friends are found: those classes, as `friend_defs` has their definitions
 };
 
@@ -1212,7 +1213,7 @@ bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index) {
         u32 of = pt.d != 0 ? s->insts.data[pt.d].tmpl : 0;
         Str name = of != 0 && p->decls.data[of].name != 0 && p->decls.data[of].name < kNameSpecial ? ident_text(s, p->decls.data[of].name) : Str{};
         if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return false;
-    } else if (pt.kind != TypeKind::Param) {
+    } else if (pt.kind != TypeKind::Param && pt.kind != TypeKind::Pointer) {
         return false;
     }
     for (u32 i = 0; i < wt.c; ++i) {
@@ -1433,7 +1434,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
                 }
                 conv = conv_of(Rank::Unknown);
             } else {
-                conv = convert_argument(s, args[i], param);
+                conv = set->no_user ? convert(s, args[i], param, false, false, 0) : convert_argument(s, args[i], param);
             }
         } else if (pack) {
             conv = conv_of(Rank::Unknown);
@@ -2176,7 +2177,8 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
 
 // resolve_constructor, but with `sure`, None only where the class's constructors were all seen
 // and none can take the arguments (not for an aggregate made member by member from braces).
-OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {
+// (`standard_only`: for "T x = a", see converts_itself.)
+static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     out.why = kWhyArgument;
@@ -2340,6 +2342,9 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     set.s = s;
     set.list.init(&s->scratch, 16);
     set.copy_init = copy_init;
+    // (The arguments by standard conversions only, and so not the copy or the move made of one.)
+    bool by_conversion = standard_only;
+    set.no_user = by_conversion;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -2419,7 +2424,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     // constructor: no better than a conversion by one, which another candidate may beat.)
     bool from_scalar = argc == 1 && args[0].type != 0 && canonical_type(s, args[0].type).kind != TypeKind::Record &&
                        canonical_type(s, args[0].type).kind != TypeKind::LValueRef && canonical_type(s, args[0].type).kind != TypeKind::RValueRef;
-    if (argc == 1 && !declares_copy && !declares_move) {
+    if (argc == 1 && !declares_copy && !declares_move && !by_conversion) {
         Conv conv = convert_argument(s, args[0], type_reference(s, self | kQualConst, false));
         if (conv.rank == Rank::Unknown && from_scalar) conv.user_at_best = true;
         if (conv.rank != Rank::None) {
@@ -2431,7 +2436,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
             set.list.push(made);
         }
     }
-    if (argc == 1 && !declares_copy && !declares_move && !declares_assignment && !declares_destructor) {
+    if (argc == 1 && !declares_copy && !declares_move && !declares_assignment && !declares_destructor && !by_conversion) {
         Conv conv = convert_argument(s, args[0], type_reference(s, self, true));
         if (conv.rank == Rank::Unknown && from_scalar) conv.user_at_best = true;
         if (conv.rank != Rank::None) {
@@ -2501,6 +2506,26 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);
     return out;
+}
+
+OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {
+    return constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
+}
+
+bool converts_itself(Sema* s, QualType cls, const Expr& arg) {
+    if (cls == 0 || is_unresolved(s, cls) || arg.type == 0 || arg.is_list || is_unresolved(s, arg.type)) return false;
+    const Type to = canonical_type(s, cls);
+    const Type from = canonical_type(s, arg.type);
+    if (to.kind != TypeKind::Record || from.kind != TypeKind::Record) return false;
+    if (base_distance(s, Entity{from.a, from.d}, Entity{to.a, to.d}, 0) != -1) return false;
+    QualType self = canonical(s, cls) & ~kQualMask;
+    u32 conversion_inst = 0;
+    if (class_conversion_to(s, arg.type, self, &conversion_inst, false) == 0) return false;
+    bool any = false;
+    bool unknown = false;
+    conversion_functions(s, Entity{from.a, from.d}, self, false, 0, &any, &unknown, nullptr, nullptr, nullptr);
+    if (unknown) return false;
+    return constructors_in(s, self, &arg, 1, true, false, true, true).kind == Overload::None;
 }
 
 // The conversion function an object of type `object` (a class, with its qualifiers) is made a

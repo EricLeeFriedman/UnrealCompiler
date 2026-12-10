@@ -1,0 +1,11 @@
+namespace N { int V = 3; typedef int (*Fn)(int); Fn F = nullptr; const float K = 2.0f; }
+namespace M { using N::V; using N::F; }
+struct B { enum { IsRow = 1 }; static const int S = 4; };
+struct D : B { using B::IsRow; using B::S; int get() const { return IsRow + S; } };
+int use(int x) {
+    using N::K;
+    return M::V + (M::F ? M::F(x) : 0) + int(K) + D().get();
+}
+template <class T> struct TB { enum { IsRowMajor = sizeof(T) > 4 }; };
+template <class T> struct TD : TB<T> { using TB<T>::IsRowMajor; int pick(int r, int c) const { return IsRowMajor ? r : c; } };
+int run() { return use(5) == 3 + 2 + 5 && TD<double>().pick(1, 2) == 1 && TD<char>().pick(1, 2) == 2 ? 0 : 1; }

@@ -1,0 +1,20 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+struct Alloc { int id; Alloc() : id(9) {} };
+template <class T> struct Vec {
+  Vec(std::initializer_list<T> l, const Alloc& a = Alloc()) : how(1), sum(0), alloc(a.id) { for (const T* p = l.begin(); p != l.end(); ++p) sum += *p; }
+  int how;
+  int sum;
+  int alloc;
+};
+template <class T> struct Set {
+  Set(std::initializer_list<T> l) : how(1), count(static_cast<int>(l.size())) {}
+  Set(std::initializer_list<T> l, unsigned buckets) : how(2), count(static_cast<int>(l.size()) + static_cast<int>(buckets)) {}
+  Set(std::initializer_list<T> l, const Alloc& a) : how(3), count(a.id) {}
+  int how;
+  int count;
+};
+int run() {
+  Vec<int> v{1, 2, 3};
+  Set<unsigned short> s{1, 2};
+  return v.how * 100000 + v.sum * 1000 + v.alloc * 100 + s.how * 10 + s.count;
+}

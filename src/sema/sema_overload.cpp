@@ -2470,6 +2470,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     u32 list_constructor = 0;   // the one that takes a list by value, alone or with defaults after it
     QualType list_element = 0;
     u32 list_constructors = 0;
+    u32 list_alone = 0;           // how many of them take the list alone, the others' defaults left
     QualType any_element = 0;     // the element type every constructor from a list takes, or kAnyElements if they differ
     const QualType kAnyElements = ~QualType{0};
     bool default_ctor = false;  // one that takes no arguments, or a template that may
@@ -2520,6 +2521,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 QualType element_type = element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) ? canonical(s, element.type) : kAnyElements;
                 any_element = any_element == 0 || any_element == element_type ? element_type : kAnyElements;
                 if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed == 1) {
+                    ++list_alone;
                     list_constructor = x;
                     list_element = element.type;
                 }
@@ -2574,7 +2576,26 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 // (Several, all from lists of one element type, "unordered_set{memRes}": an
                 // argument that certainly makes no element leaves them all out.)
                 bool none = false;
-                for (u32 i = 0; i < argc && any_element != 0 && any_element != kAnyElements && !none; ++i) none = expr_converts(s, args[i], any_element) == 0;
+                bool all = any_element != 0 && any_element != kAnyElements;
+                for (u32 i = 0; i < argc && all && !none; ++i) {
+                    int fits = expr_converts(s, args[i], any_element);
+                    none = fits == 0;
+                    all = fits == 1;
+                }
+                if (all && list_alone == 1 && list_constructor != 0) {
+                    // (Every argument makes an element: the one of them that takes the list
+                    // alone, "unordered_set<uint16> s{1, 2}"; the others take more.)
+                    out.kind = Overload::Chosen;
+                    out.why = kWhyNone;
+                    out.worst = 3;
+                    out.value = Expr{};
+                    out.value.type = self;
+                    out.value.category = kPrvalue;
+                    out.decl = list_constructor;
+                    out.inst = env;
+                    out.list_element = list_element;
+                    return out;
+                }
                 if (!none) return out;
             } else {
                 bool all = true;

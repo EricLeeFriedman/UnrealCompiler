@@ -6102,8 +6102,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             ++all_count;
         }
     }
-    u32 written_count = all_count;
     if (given != nullptr) all_count = given_count < kMaxCallArgs ? given_count : u32{kMaxCallArgs};  // (no nodes: the values are at hand)
+    u32 written_count = all_count;
     u32 default_owner = 0;  // the declaration the defaults are written in: they are typed there
     if (leading.len != 0) {
         // The size an operator new is given, before the arguments written.
@@ -6117,7 +6117,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     }
     // (An operator new's parameters are one ahead of what is written: the size comes first.)
     u32 ahead = argc;
-    if (!extra_zero && (all_count == arg_count || use_count != 0) && all_count + ahead < ft.c && closure == nullptr && given == nullptr) {
+    if (!extra_zero && (all_count == arg_count || use_count != 0 || given != nullptr) && all_count + ahead < ft.c && closure == nullptr) {
         // (The callee, its declaration in its class, its definition, and the other declarations
         // of it: the defaults may be written in a header's declaration and the call find the
         // definition, "bool f(int a, bool b = false);" then "bool f(int a, bool b) {...}".)
@@ -6156,7 +6156,10 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 e->call_site = bn.kind == NodeKind::Name && bn.extra != 0 && bn.extra < bn.tok ? bn.extra : bn.tok;
             }
         }
-        bool is_element = given == nullptr && all_use[at] != 0;
+        // (Values given for the first arguments, "{a, b}"'s list for a constructor from one; the
+        // defaults after them are written.)
+        const Val* given_here = given != nullptr && at < given_count ? given : nullptr;
+        bool is_element = given_here == nullptr && all_use[at] != 0;
         u32 pack_before = is_element ? body_pack_begin(&e->typer, uses[all_use[at] - 1], all_element[at] - 1) : 0;
         if (argc < ft.c) {
             QualType param = s->type_lists.data[ft.b + argc];
@@ -6173,7 +6176,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             // (A reference to a function is the function's address, which its name's value is.)
             bool to_function = is_reference(s, param) && canonical_type(s, canonical_type(s, param).a).kind == TypeKind::Function;
             Str converted = {};
-            if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
+            if (is_reference(s, param) && given_here == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
                 // "f({x})" with x of the referred type itself: the reference is bound to x, as
                 // "f(x)" binds it, with no temporary between ([dcl.init.list]/3.9). (Of a number
                 // too: "Bump({N})" for "Bump(int&)" changes N, not a copy of it.)
@@ -6184,7 +6187,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (element.type != 0 && !is_unresolved(s, element.type) && (canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) arg = only;
                 }
             }
-            if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
+            if (is_reference(s, param) && given_here == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
                 // "f({a, b})" for a reference to a class: a temporary of the class made from the list.
                 QualType made_type = canonical_type(s, param).a & ~kQualMask;
                 Scalar made_scalar = scalar_of(s, made_type);
@@ -6202,7 +6205,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     u64 made_size = 0;
                     u32 made_align = 0;
                     Why made_why = Why::None;
-                    if (!sema_size_align(s, made_type, &made_size, &made_align, &made_why) || made_size > 0xFFFFFFFFull) return fail(e, "a list of initializers given to a reference to this");
+                    if (!sema_size_align(s, made_type, &made_size, &made_align, &made_why) || made_size > 0xFFFFFFFFull) return fail(e, "a list of initializers given_here to a reference to this");
                     converted = temp_slot(e, static_cast<u32>(made_size), made_align);
                     if (e->why != nullptr) return Val{};
                     array_into(e, arg, converted, made_type);
@@ -6210,19 +6213,19 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     push_temp(e, converted, made_type);
                 }
                 const RecordLayout* made_layout = converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Record ? plain_layout(s, made_type) : nullptr;
-                if (converted.len == 0 && made_layout == nullptr) return fail(e, "a list of initializers given to a reference to this");
+                if (converted.len == 0 && made_layout == nullptr) return fail(e, "a list of initializers given_here to a reference to this");
                 if (made_layout != nullptr) {
                     converted = temp_slot(e, made_layout->size, made_layout->align);
                     if (e->why != nullptr) return Val{};
                     construct_into(e, made_type, arg, false, converted);
                     push_temp(e, converted, made_type);
                 }
-            } else if (is_reference(s, param) && given == nullptr && !to_function) {
+            } else if (is_reference(s, param) && given_here == nullptr && !to_function) {
                 converted = converted_for_reference(e, arg, canonical_type(s, param).a);
             }
             if (e->why != nullptr) return Val{};
             if (to_function) {
-                Val function = with_address(e, given != nullptr ? given[at] : expr(e, arg));
+                Val function = with_address(e, given_here != nullptr ? given_here[at] : expr(e, arg));
                 if (e->why != nullptr) return Val{};
                 if (!function.is_lvalue && function.scalar.kind != kPointer) return fail(e, "a reference to a function bound to something else");
                 Val referred = {};
@@ -6235,7 +6238,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 referred.scalar = Scalar{kPointer, 64, false};
                 args[argc] = referred;
             } else if (is_reference(s, param)) {
-                Val referred = with_address(e, given != nullptr ? given[at] : expr(e, arg));
+                Val referred = with_address(e, given_here != nullptr ? given_here[at] : expr(e, arg));
                 if (e->why != nullptr) return Val{};
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
@@ -6257,7 +6260,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 referred.scalar = Scalar{kPointer, 64, false};
                 args[argc] = referred;
             } else if (pass.how == kPassScalar) {
-                Val value = given == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given[at].is_lvalue ? load(e, given[at]) : given[at];
+                Val value = given_here == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given_here[at].is_lvalue ? load(e, given_here[at]) : given_here[at];
                 args[argc] = convert(e, value, param & ~kQualMask, false);
             } else {
                 // An object: a copy of it, which is the callee's own.
@@ -6267,33 +6270,33 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     // or "nullptr", is followed.)
                     Value zero = {};
                     Why zero_why = Why::None;
-                    bool null = given == nullptr && (p->nodes.data[arg].kind == NodeKind::Nullptr || (eval_node(s, arg, e->typer.env, &zero, &zero_why) && zero.bits == 0));
+                    bool null = given_here == nullptr && (p->nodes.data[arg].kind == NodeKind::Nullptr || (eval_node(s, arg, e->typer.env, &zero, &zero_why) && zero.bits == 0));
                     if (!null) return fail(e, "a pointer to a member of a class not defined here that is not null");
                     ensure_block(e);
                     putf(e->out, "  store { i32, i32, i32 } { i32 0, i32 0, i32 -1 }, ptr %.*s, align 4\n", S(copy));
                 } else if (pass.scalar.kind == kPair) {
                     // (A pointer to a member function of 16 bytes: its value, stored there.)
-                    Val value = given == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given[at].is_lvalue ? load(e, given[at]) : given[at];
+                    Val value = given_here == nullptr ? rvalue_for(e, arg, param & ~kQualMask) : given_here[at].is_lvalue ? load(e, given_here[at]) : given_here[at];
                     store(e, convert(e, value, param & ~kQualMask, false), copy);
-                } else if (given == nullptr && closure_with_objects(e->m, s, param) != nullptr) {
+                } else if (given_here == nullptr && closure_with_objects(e->m, s, param) != nullptr) {
                     // A closure that holds objects: the lambda written here made in the copy, or
                     // another closure copied into it.
                     closure_into(e, arg, copy, param & ~kQualMask);
-                } else if (given != nullptr && closure_with_objects(e->m, s, param) != nullptr) {
-                    if (!given[at].is_lvalue || canonical(s, given[at].type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
-                    copy_closure(e, copy, given[at].text, param & ~kQualMask);
+                } else if (given_here != nullptr && closure_with_objects(e->m, s, param) != nullptr) {
+                    if (!given_here[at].is_lvalue || canonical(s, given_here[at].type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
+                    copy_closure(e, copy, given_here[at].text, param & ~kQualMask);
                 } else if (canonical_type(s, param).kind == TypeKind::Closure) {
                     // A closure: its bytes.
-                    Val from = given != nullptr ? given[at] : expr(e, arg);
+                    Val from = given_here != nullptr ? given_here[at] : expr(e, arg);
                     if (e->why != nullptr) return Val{};
                     if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
                     ensure_block(e);
                     e->m->uses_memcpy = true;
                     putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(copy), pass.align, S(from.text),
                          pass.size);
-                } else if (given != nullptr) {
-                    if (!given[at].is_lvalue || canonical(s, given[at].type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument of another class");
-                    copy_object(e, copy, given[at].text, param & ~kQualMask, false, 0);
+                } else if (given_here != nullptr) {
+                    if (!given_here[at].is_lvalue || canonical(s, given_here[at].type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument of another class");
+                    copy_object(e, copy, given_here[at].text, param & ~kQualMask, false, 0);
                 } else {
                     object_into(e, arg, copy, param & ~kQualMask);
                 }
@@ -6313,7 +6316,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         } else {
             // Past the parameters of a function that takes any number: the default promotions.
             if (!(ft.flags & kTypeVariadic)) return fail(e, "a call with more arguments than parameters");
-            if (given != nullptr) return fail(e, "a call with more arguments than parameters");
+            if (given_here != nullptr) return fail(e, "a call with more arguments than parameters");
             Expr extra = body_expr(&e->typer, arg);
             if (extra.type != 0 && !is_unresolved(s, extra.type) && canonical_type(s, extra.type).kind == TypeKind::Record) {
                 // An object: a copy of its bytes (MSVC copies it bit for bit, whatever its copy

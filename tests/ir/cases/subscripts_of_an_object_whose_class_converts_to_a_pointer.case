@@ -1,0 +1,7 @@
+template <class T> class Scoped {
+    T* ptr;
+public:
+    Scoped(T* p) : ptr(p) {}
+    operator T*() { return ptr; }
+};
+int run() { unsigned char buf[4] = {1, 2, 3, 4}; Scoped<unsigned char> flags = buf; flags[1] = 9; int i = 2; if (!flags) return -1; return flags[1] + flags[i]; }

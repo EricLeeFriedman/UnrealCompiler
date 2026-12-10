@@ -8776,7 +8776,17 @@ Val subscript_expr(Emit* e, u32 node) {
             return element;
         }
     }
-    Val a = rvalue(e, n.first);
+    Val a = {};
+    Expr whole = body_expr(&e->typer, n.first);
+    Expr converted = {};
+    if (whole.type != 0 && canonical_type(s, whole.type).kind == TypeKind::Record) {
+        // Of an object whose class converts to a pointer, "operator T*()": what that gives.
+        if (class_scalar_conversion(s, whole, false, &converted) != 1) return fail(e, "a subscript of an object of a class with no conversion to a pointer");
+        a = through_conversion(e, expr(e, n.first), false);
+        if (e->why == nullptr && a.scalar.kind != kPointer) a = convert(e, a, converted.type, false);
+    } else {
+        a = rvalue(e, n.first);
+    }
     Val b = rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
     // "p[i]" and "i[p]" are both *(p + i).

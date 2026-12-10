@@ -4503,10 +4503,23 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // that differ in what they take. Then it is chosen below, for the generator.)
                 bool chosen = s->callees.find(node_key(t, node)) != nullptr;
                 if ((quick.type != 0 && chosen) || index.type == 0) return quick;
-                Expr operands[2] = {object, index};
-                OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
-                if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
-                return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick.type != 0 ? quick : unknown();
+                u32 own = 0;
+                u32 own_inst = 0;
+                Why why = Why::None;
+                Found has_own = lookup_in_class(s, oc.a, oc.d, kNameOperatorSubscript, &own, &own_inst, &why, 0);
+                if (has_own != Found::No) {
+                    Expr operands[2] = {object, index};
+                    OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
+                    if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+                    return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick.type != 0 ? quick : unknown();
+                }
+                // A class with no operator[] of its own: "[]" is built in, of what its one
+                // conversion function to a pointer gives, "operator T*()" (rcScopedDelete).
+                Expr converted = {};
+                if (t->in_template || class_scalar_conversion(s, object, false, &converted) != 1 || canonical_type(s, converted.type).kind != TypeKind::Pointer) {
+                    return unknown();
+                }
+                object = converted;
             }
             // (operator[] is a member: of an array or a pointer, "[]" is built in whatever
             // the index is, an enum too. An index that is an object is what its class's one

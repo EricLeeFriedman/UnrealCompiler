@@ -626,6 +626,47 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
     return lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
 }
 
+// Where "__FUNCTION__" puts the function the typer is in: the class or namespace it is a member
+// of (for a member defined outside its class, the class), and what clang-cl writes before its
+// name, "static " or "virtual ". Only for a function in no template, or a function template's
+// function in no class template (named without its arguments, as clang-cl names it). False for
+// the others, which are spelled in ways not followed.
+bool function_name_place(Typer* t, u32* owner, Str* prefix) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl& fn = p->decls.data[t->function];
+    if (fn.kind != DeclKind::Function || (fn.flags & kDeclSpecialization) || t->in_template) return false;
+    if (t->body_inst != 0) {
+        const Inst& in = s->insts.data[t->body_inst];
+        if (!(fn.flags & kDeclTemplated) || in.parent != 0 || in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::FunctionTemplate) return false;
+    } else if (fn.flags & kDeclTemplated) {
+        return false;
+    }
+    const Scope& scope = p->scopes.data[fn.scope];
+    bool member = scope.kind == ScopeKind::Class && scope.owner != 0 && !(fn.flags & kDeclFriend);
+    *owner = member ? scope.owner : fn.parent;
+    // (A function template's function is in the template, which is in the namespace.)
+    if (*owner != 0 && p->decls.data[*owner].kind == DeclKind::FunctionTemplate) *owner = p->decls.data[*owner].parent;
+    *prefix = Str{};
+    if (!member) return true;
+    u32 declared = member_declaration(s, t->function, 0);
+    if (is_static_member(s, declared)) {
+        *prefix = str_lit("static ");
+        return true;
+    }
+    if (fn.name == kNameConstructor) return true;
+    const DeclSyntax* sx = syntax_or_null(s, declared);
+    bool is_virtual = sx != nullptr && (sx->extra & (kSyntaxVirtual | kSyntaxOverride | kSyntaxFinal)) != 0;
+    if (!is_virtual) {
+        // (Or virtual without saying so: it overrides a virtual function of a base.)
+        bool unknown = false;
+        is_virtual = (function_facts(s, declared, 0, &unknown) & kFactVirtual) != 0;
+        if (!is_virtual && unknown) return false;
+    }
+    if (is_virtual) *prefix = str_lit("virtual ");
+    return true;
+}
+
 // "__FUNCTION__", "__func__" and "L__FUNCTION__" alone: an array of as many characters as the
 // name of the function the expression is in has, and one. __FUNCTION__ is the name with its
 // namespaces and classes, as clang-cl has it; the other two are the name alone. Only for a
@@ -646,21 +687,21 @@ Expr function_name_type(Typer* t, const Node& n) {
         temp_end(temp);
         return length != 0 ? lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false)) : unknown();
     }
-    if (t->function == 0 || t->lambda_count != 0 || t->in_template || t->body_inst != 0) return unknown();
+    if (t->function == 0 || t->lambda_count != 0) return unknown();
     bool wide = str_eq(spelled, str_lit("L__FUNCTION__"));
     bool qualified = str_eq(spelled, str_lit("__FUNCTION__"));
     if (!wide && !qualified && !str_eq(spelled, str_lit("__func__"))) return unknown();
     const Decl& fn = p->decls.data[t->function];
-    if (fn.kind != DeclKind::Function || (fn.flags & (kDeclTemplated | kDeclSpecialization))) return unknown();
-    // A member defined outside its class is declared where it is written: its class is the typer's.
-    u32 owner = t->cls != 0 ? t->cls : fn.parent;
-    u64 length = 0;
+    u32 owner = 0;
+    Str prefix = {};
+    if (!function_name_place(t, &owner, &prefix)) return unknown();
+    u64 length = qualified ? prefix.len : 0;
     if (fn.name != 0 && fn.name < kNameSpecial) {
-        length = ident_text(s, fn.name).len;
+        length += ident_text(s, fn.name).len;
     } else if (fn.name == kNameConstructor || fn.name == kNameDestructor) {
         const Decl& cls = p->decls.data[owner];
         if (cls.kind != DeclKind::Class || cls.name == 0 || cls.name >= kNameSpecial) return unknown();
-        length = ident_text(s, cls.name).len + (fn.name == kNameDestructor ? 1 : 0);
+        length += ident_text(s, cls.name).len + (fn.name == kNameDestructor ? 1 : 0);
     } else {
         return unknown();
     }
@@ -7038,6 +7079,17 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
     u64 start = arena->pos;
     Str name = function_name_of(&outer, n, arena);
     if (name.len == 0) return Str{};
+    {
+        // (Without the "static " or "virtual " the function's own __FUNCTION__ has.)
+        u32 owner = 0;
+        Str prefix = {};
+        if (function_name_place(&outer, &owner, &prefix) && prefix.len != 0 && name.len >= prefix.len) {
+            char* text = reinterpret_cast<char*>(arena->base) + start;
+            std::memmove(text, text + prefix.len, name.len - prefix.len);
+            arena->pos -= prefix.len;
+            name.len -= prefix.len;
+        }
+    }
     QualType fn_type = decl_type(s, t->function, 0);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
     if (ft.kind != TypeKind::Function) {
@@ -7117,8 +7169,10 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     }
     bool qualified = str_eq(spelled, str_lit("__FUNCTION__"));
     const Decl& fn = p->decls.data[t->function];
-    u32 owner = t->cls != 0 ? t->cls : fn.parent;
-    // The scopes, outermost first, then the name.
+    u32 owner = 0;
+    Str prefix = {};
+    if (!function_name_place(t, &owner, &prefix)) return Str{};
+    // "static " or "virtual ", the scopes outermost first, then the name.
     u32 chain[32] = {};
     u32 count = 0;
     for (u32 parent = owner; qualified && parent != 0 && count < 32; parent = p->decls.data[parent].parent) {
@@ -7127,6 +7181,7 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
         chain[count++] = d.name;
     }
     u64 start = arena->pos;
+    if (qualified && prefix.len != 0) std::memcpy(arena_push(arena, prefix.len, 1), prefix.data, prefix.len);
     for (u32 i = count; i-- > 0;) {
         Str part = ident_text(s, chain[i]);
         std::memcpy(arena_push(arena, part.len + 2, 1), part.data, part.len);

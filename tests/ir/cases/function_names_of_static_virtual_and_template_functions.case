@@ -1,0 +1,26 @@
+namespace N {
+struct Base { virtual const char* who() { return __FUNCTION__; } virtual ~Base() {} };
+struct S : Base {
+  static const char* make(int) { return __FUNCTION__; }
+  const char* who() override { return __FUNCTION__; }
+  const char* plain() { return __FUNCTION__; }
+  static const char* outside();
+  static const char* in_lambda() { return [] { return __FUNCTION__; }(); }
+  static const char* short_name() { return __func__; }
+  template <class T> static const char* tmpl(T) { return __FUNCTION__; }
+};
+struct Implicit : Base { const char* who() { return __FUNCTION__; } };
+}
+const char* N::S::outside() { return __FUNCTION__; }
+template <class T> int take(const char* f, T) { return f[0]; }
+template <class T> const char* named(const T&) { return __FUNCTION__; }
+template <class T> int logged(const T& x) { return take(__FUNCTION__, x) + (int)sizeof(__FUNCTION__); }
+static int length(const char* p) { int n = 0; while (p[n]) ++n; return n; }
+int run() {
+  N::S s;
+  N::Implicit i;
+  N::Base* b = &s;
+  return length(N::S::make(1)) + length(b->who()) * 2 + length(s.plain()) * 3 + length(N::S::outside()) * 5 +
+         length(N::S::in_lambda()) * 7 + length(N::S::short_name()) * 11 + length(N::S::tmpl(1.0)) * 13 +
+         length(i.who()) * 17 + length(named(1)) * 19 + logged(2) * 23;
+}

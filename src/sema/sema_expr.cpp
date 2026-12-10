@@ -4792,6 +4792,27 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
     return e;
 }
 
+// Whether the function `function`, defined outside its class, may be the declaration `member`
+// that takes as many parameters: unless both types are known and their parameters differ, or
+// the definition is a const member function ("F(a, b, c) const" beside a static "F(x, y, z)",
+// FPakFile::FindLocationFromIndex). The parameters are compared only if `compare` (in a
+// template, a member template's own parameters are other declarations in each).
+bool same_parameters(Sema* s, u32 function, u32 member, u32 inst, bool compare) {
+    QualType own = expr_decl_type(s, function, inst);
+    QualType other = expr_decl_type(s, member, inst);
+    if (own == 0 || other == 0 || is_unresolved(s, own) || is_unresolved(s, other)) return true;
+    const Type a = canonical_type(s, own);
+    const Type b = canonical_type(s, other);
+    if (a.kind != TypeKind::Function || b.kind != TypeKind::Function) return true;
+    if ((a.flags & kTypeConst) != 0) return false;
+    if (!compare) return true;
+    if (a.c != b.c) return false;
+    for (u32 i = 0; i < a.c; ++i) {
+        if (canonical(s, s->type_lists.data[a.b + i]) != canonical(s, s->type_lists.data[b.b + i])) return false;
+    }
+    return true;
+}
+
 void typer_begin(Sema* s, Typer* t, u32 function) {
     const Parser* p = s->p;
     *t = {};
@@ -4822,7 +4843,7 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
             // not matched up further.
             u32 params = 0;
             for (u32 c = md.first_child; c != 0; c = p->decls.data[c].next) params += p->decls.data[c].kind == DeclKind::Param;
-            if (mx != nullptr && (mx->extra & kSyntaxStatic) && params == own_params) is_static = true;
+            if (mx != nullptr && (mx->extra & kSyntaxStatic) && params == own_params && same_parameters(s, function, m, inst, !t->in_template)) is_static = true;
         }
         if (!is_static) {
             t->cls = scope.owner;

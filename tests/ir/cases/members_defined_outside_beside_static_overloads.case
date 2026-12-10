@@ -1,0 +1,13 @@
+struct S {
+    int m;
+    static int* F(int a, int b, long c);
+    int* F(int a, long b, int c) const;
+    static int G(int a, int b);
+    int G(int a, short b);
+};
+int g = 7;
+int* S::F(int a, int b, long c) { return &g; }
+int* S::F(int a, long b, int c) const { if (m) return &g; return F(a, b, c); }
+int S::G(int a, int b) { return a + b; }
+int S::G(int a, short b) { return m + a + b; }
+int run() { S s = {4}; return *s.F(1, 2L, 3) + s.G(1, (short)2) + S::G(5, 6) * 10; }

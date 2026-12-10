@@ -70,9 +70,55 @@ static bool is_template_param_kind(DeclKind kind) {
     return kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam;
 }
 
+// The position among template `tmpl`'s parameters of the one the identifier `ident` names, from
+// 1; 0 if none does.
+static u32 template_param_position(const Sema* s, u32 tmpl, u32 ident) {
+    const Parser* p = s->p;
+    u32 at = 0;
+    for (u32 c = p->decls.data[tmpl].first_child; c != 0; c = p->decls.data[c].next) {
+        if (!is_template_param_kind(p->decls.data[c].kind)) continue;
+        ++at;
+        if (p->decls.data[c].name == ident) return at;
+    }
+    return 0;
+}
+
+// Whether tokens [a, a_end) of template `ta` and [b, b_end) of template `tb` are written alike,
+// a name of a template parameter of each standing for its position: "decltype(Invoke(declval<F>(),
+// declval<void*>()))" is written alike in a declaration and a definition that call the parameter
+// differently. The tokens `skip_a` and `skip_b` (the parameters' own names) are left out.
+static bool same_written(Sema* s, u32 ta, u32 a, u32 a_end, u32 skip_a, u32 tb, u32 b, u32 b_end, u32 skip_b) {
+    for (;;) {
+        if (a == skip_a && a < a_end) ++a;
+        if (b == skip_b && b < b_end) ++b;
+        if (a >= a_end || b >= b_end) return a >= a_end && b >= b_end;
+        const PpToken& x = tok_at(s, a);
+        const PpToken& y = tok_at(s, b);
+        if (x.kind != y.kind) return false;
+        if (x.kind == Tok::Identifier) {
+            u32 px = template_param_position(s, ta, x.ident);
+            u32 py = template_param_position(s, tb, y.ident);
+            if (px != py || (px == 0 && x.ident != y.ident)) return false;
+        } else if (x.ident != y.ident) {
+            return false;
+        } else if (x.kind == Tok::Number && s->p->pp != nullptr) {
+            Temp temp = temp_begin(&s->scratch);
+            bool same = str_eq(pp_spelling(s->p->pp, &s->scratch, x), pp_spelling(s->p->pp, &s->scratch, y));
+            temp_end(temp);
+            if (!same) return false;
+        }
+        ++a;
+        ++b;
+    }
+}
+
+}  // namespace
+
 // Whether function templates `a` and `b` declare alike template parameters: as many, each of
-// the same kind, a pack in both or neither, and with the same concept constraining it.
-static bool same_template_params(const Sema* s, u32 a, u32 b) {
+// the same kind, a pack in both or neither, with the same concept constraining it, and for a
+// value parameter, with its type written alike ("decltype(Invoke(declval<F>(), declval<void*>()))*"
+// beside "...declval<uint64>()))*", FSharedBuffer::TakeOwnership's two).
+bool same_template_params(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;
     u32 x = p->decls.data[a].first_child;
     u32 y = p->decls.data[b].first_child;
@@ -84,10 +130,22 @@ static bool same_template_params(const Sema* s, u32 a, u32 b) {
         const Decl& dy = p->decls.data[y];
         if (dx.kind != dy.kind || (dx.flags & kDeclPack) != (dy.flags & kDeclPack)) return false;
         if (param_constraint_word(s, x) != param_constraint_word(s, y)) return false;
+        if (dx.kind == DeclKind::TemplateValueParam) {
+            const DeclSyntax* sx = syntax_or_null(s, x);
+            const DeclSyntax* sy = syntax_or_null(s, y);
+            if (sx != nullptr && sy != nullptr && sx->spec_end != 0 && sy->spec_end != 0) {
+                u32 name_x = dx.name != 0 ? dx.tok : ~0u;
+                u32 name_y = dy.name != 0 ? dy.tok : ~0u;
+                if (!same_written(s, a, sx->spec_first, sx->spec_end, ~0u, b, sy->spec_first, sy->spec_end, ~0u)) return false;
+                if (!same_written(s, a, sx->decl_first, sx->decl_end, name_x, b, sy->decl_first, sy->decl_end, name_y)) return false;
+            }
+        }
         x = dx.next;
         y = dy.next;
     }
 }
+
+namespace {
 
 bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     const Parser* p = s->p;
@@ -2686,14 +2744,20 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth) {
         }
         return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick;
     }
-    // A function, or a pointer to one: what the type says it returns. The arguments are not
-    // looked at: there is nothing to choose between.
+    // A function, or a pointer to one: what the type says it returns. The arguments' types
+    // are not looked at: there is nothing to choose between. Their number is: a function type
+    // has no defaults, so one that takes another number is no call, which a substitution asks
+    // about ("decltype(f(a, b))" in Invoke, for an f that takes one).
     QualType function = canonical(s, object.type);
     if (c.kind == TypeKind::Pointer) {
         function = canonical(s, c.a);
         c = type_of(s, function);
     }
     if (c.kind != TypeKind::Function) return unknown();
+    if (argc < c.c || (argc > c.c && !(c.flags & kTypeVariadic))) {
+        t->invalid = true;
+        return unknown();
+    }
     if (call != 0) s->callees.put(call, (u64{0xFFFFFFFCu} << 32) | qt_index(function));
     return of_declared(s, c.a, false);
 }

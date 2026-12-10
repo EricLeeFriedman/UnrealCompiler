@@ -1,0 +1,25 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+enum EConstEval { ConstEval };
+template <class T> struct D { using type = T; }; template <class T> struct D<T&> { using type = T; };
+template <class T> using DT = typename D<T>::type;
+template <class T> T&& fwd(T& t) { return static_cast<T&&>(t); }
+template <class A, class B> struct Tup {
+    A a; B b; int moved;
+    Tup() : a(), b(), moved(0) {}
+    template <class X, class Y> Tup(X&& x, Y&& y) : a(x), b(y), moved(0) {}
+    template <class X, class Y> Tup(Tup<X, Y>&& o) : a(o.a), b(o.b), moved(50) {}
+};
+template <class... E, class... Ts> Tup<E...> impl(Ts&&... v) { return Tup<E...>(fwd<Ts>(v)...); }
+template <class... Ts> Tup<DT<Ts>...> make(Ts&&... v) { return impl<DT<Ts>...>(fwd<Ts>(v)...); }
+template <class T> struct Arr {
+    T data[4]; int n;
+    explicit Arr(EConstEval) : n(-1) {}
+    Arr(std::initializer_list<T> l) : n(0) { for (const T* p = l.begin(); p != l.end(); ++p) data[n++] = *p; }
+    Arr(const Arr& o) : n(o.n + 100) {}
+    Arr(Arr&& o) : n(o.n + 200) {}
+};
+int run() {
+    int seven = 7;
+    Arr<Tup<int, int>> s({ make(-1, seven) });
+    return s.n * 1000 + s.data[0].b * 10 - s.data[0].a + s.data[0].moved * 100;
+}

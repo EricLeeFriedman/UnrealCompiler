@@ -1,0 +1,11 @@
+struct UObject { int x = 4; };
+struct AActor : UObject { int y = 5; };
+template<class T> struct TObjectPtr { T* p; operator T*() const { return p; } };
+struct FProperty {
+    template<typename V> V* Get(UObject* c) const { return (V*)c; }
+    template<typename V> V* Get(void* c) const { return (V*)c + 1; }
+    template<typename V> const V* Get(const UObject* c) const { return (const V*)c; }
+    template<typename V> const V* Get(const void* c) const { return (const V*)c + 1; }
+};
+int f(const FProperty* prop, const TObjectPtr<AActor>& a) { return *prop->Get<int>(a); }
+int run() { AActor x; TObjectPtr<AActor> p{&x}; FProperty pr; return f(&pr, p); }

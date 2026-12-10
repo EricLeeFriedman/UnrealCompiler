@@ -216,10 +216,18 @@ bool string_arg(Sema* s, u32 node, TArg* out);
 // A template argument that is an object (kArgObject), for a parameter of class type `record`:
 // the object of that class its constexpr constructor makes from it, as a kArgObject.
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
+// An expression written as a template argument that makes an object of a class ("V{3}",
+// "TVariantName<0>()"): that object, kept in Sema::const_cells, as a kArgObject. False if
+// constant evaluation does not make one.
+bool object_value_arg(Sema* s, u32 node, Env env, TArg* out);
 // The bytes of an object of a class that constant evaluation made (a Value whose object is in
 // Sema::const_cells), as `size` bytes of memory hold it. False if one of its members is one
 // this does not write (a pointer that is not null, a floating-point number, a bit-field).
 bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size);
+// The slots of an object in Sema::const_cells (a Value's `object`), one for each scalar in
+// the order its bases, members and elements come, and how many there are. Null if `object`
+// is not one kept there.
+const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
 // The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
 // makes the object its initializer does: by a constexpr constructor, say. False if it does not.
 bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);

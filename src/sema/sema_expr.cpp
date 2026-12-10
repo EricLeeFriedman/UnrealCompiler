@@ -2807,6 +2807,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_rotateleft64", Builtin::ULongLong}, {"__builtin_rotateright64", Builtin::ULongLong},
         {"__builtin_popcount", Builtin::Int},     {"__builtin_popcountll", Builtin::Int},
         {"__popcnt", Builtin::UInt},              {"__popcnt64", Builtin::ULongLong},
+        {"__lzcnt16", Builtin::UShort},           {"__lzcnt", Builtin::UInt},
+        {"__lzcnt64", Builtin::ULongLong},
         {"__builtin_huge_val", Builtin::Double},  {"__builtin_huge_valf", Builtin::Float},
         {"__builtin_inf", Builtin::Double},       {"__builtin_inff", Builtin::Float},
         {"__builtin_nan", Builtin::Double},       {"__builtin_nanf", Builtin::Float},
@@ -3576,6 +3578,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             if (args[i].list_count == 0 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
             // (A number or a pointer from one initializer: that one converted, as judged.)
             if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
+            // (An array of a known bound from initializers all of its element type, "count({1, 2})".)
+            if (pc.kind == TypeKind::Array && pc.b != 0 && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].type != 0 &&
+                !is_unresolved(s, args[i].type) && (canonical(s, args[i].type) & ~kQualMask) == (canonical(s, pc.a) & ~kQualMask)) {
+                continue;
+            }
             OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, written_args[i].node, false, depth + 1) : OverloadResult{};
             made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
         }

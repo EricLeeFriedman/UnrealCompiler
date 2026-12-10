@@ -1,0 +1,6 @@
+unsigned short zeros16(unsigned short v) { return __lzcnt16(v); }
+unsigned zeros32(unsigned v) { return __lzcnt(v); }
+unsigned long long zeros64(unsigned long long v) { return __lzcnt64(v); }
+int run() {
+  return static_cast<int>(zeros16(0) + zeros16(1) * 100 + zeros32(0) * 10000 + zeros32(0x80u) * 1000000 + zeros64(0) * 0 + (zeros64(1) == 63 ? 7 : 0));
+}

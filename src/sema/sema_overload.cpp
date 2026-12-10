@@ -695,6 +695,9 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         }
         case TypeKind::Array:
         case TypeKind::Function: return conv_of(Rank::None);
+        // A vector of numbers ("__m128"): not from a number, an enum or a pointer. (From another
+        // vector the same size, a conversion clang allows of some: not judged.)
+        case TypeKind::Vector: return conv_of(f.kind == TypeKind::Vector ? Rank::Unknown : Rank::None);
         default: return conv_of(Rank::Unknown);
     }
 }

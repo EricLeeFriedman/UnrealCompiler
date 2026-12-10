@@ -1,0 +1,6 @@
+enum class E : unsigned { Value = 5 };
+struct S { static const int Value = 3; };
+E f(); S g(int);
+template <class T> struct W { enum { V = unsigned(decltype(f())::Value) + decltype(g(0))::Value }; };
+template <class T> struct X { static T h(); enum { Y = unsigned(decltype(h())::Value) }; };
+int run() { return unsigned(decltype(f())::Value) + decltype(g(1))::Value + W<int>::V * 10 + X<E>::Y * 100; }

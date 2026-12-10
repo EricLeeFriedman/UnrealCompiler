@@ -2426,6 +2426,26 @@ static void base_functions_of_using(Sema* s, u32* decl, u32* inst) {
     }
 }
 
+// The operator-> a class object is given, from its declarations from `found`: as
+// pick_function picks it, or the only one, a template whose arguments are all defaults
+// ("template <class T2 = T, enable_if_t<...> = 0> T2* operator->() const", std::shared_ptr's).
+// *inst becomes the template's instance.
+static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, bool* certain) {
+    u32 fn = pick_function(s, found, *inst, 0, quals, certain);
+    if (fn != 0) return fn;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[found];
+    for (u32 x = d.prev_named; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope == d.scope) return 0;  // (more than one)
+    }
+    if (d.kind != DeclKind::FunctionTemplate || d.target == 0 || p->decls.data[d.target].kind != DeclKind::Function) return 0;
+    u32 made = 0;
+    if (deduce_call(s, found, *inst, nullptr, 0, nullptr, 0, &made) != 1) return 0;
+    *inst = made;
+    *certain = true;
+    return d.target;
+}
+
 Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u64 call = 0) {
     u32 found = 0;
     u32 inst = 0;
@@ -2433,7 +2453,7 @@ Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u64 cal
     if (lookup_in_class(s, cls.decl, cls.inst, name, &found, &inst, &why, 0) != Found::Yes) return unknown();
     base_functions_of_using(s, &found, &inst);
     bool certain = false;
-    u32 fn = pick_function(s, found, inst, argc, quals, &certain);
+    u32 fn = argc == 0 && name == kNameOperatorTok + static_cast<u32>(Tok::Arrow) ? pick_arrow(s, found, &inst, quals, &certain) : pick_function(s, found, inst, argc, quals, &certain);
     if (fn == 0) return unknown();
     if (call != 0 && certain) note_callee(s, call, fn, inst);
     if (call == 0 && certain) want_body(s, fn, inst);
@@ -7518,7 +7538,7 @@ u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
     if (lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, inst, &why, 0) != Found::Yes) return 0;
     base_functions_of_using(s, &found, inst);
     bool certain = false;
-    u32 fn = pick_function(s, found, *inst, 0, qt_quals(canonical(s, cls)), &certain);
+    u32 fn = pick_arrow(s, found, inst, qt_quals(canonical(s, cls)), &certain);
     if (fn == 0 || !certain) return 0;
     want_body(s, fn, *inst);
     return fn;

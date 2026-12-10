@@ -657,12 +657,17 @@ Named read_name(Reader* r, bool* single_param) {
         bool invalid = false;
         QualType operand = decltype_type(s, t, r->env, &invalid);
         Type c = operand != 0 && !is_unresolved(s, operand) ? canonical_type(s, operand) : Type{};
-        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
-        if (c.kind != TypeKind::Record) {
+        QualType bare = operand != 0 ? canonical(s, operand) & ~kQualMask : 0;
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+            bare = canonical(s, c.a) & ~kQualMask;
+            c = canonical_type(s, c.a);
+        }
+        if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) {
             r->pos = after;
             return named_none(s, invalid ? Why::Substitution : Why::Decltype, first);
         }
-        cur = named_type(s, type_record(s, c.a, c.d), first);
+        // (Or of the enumeration: "decltype(f())::Value".)
+        cur = named_type(s, c.kind == TypeKind::Record ? type_record(s, c.a, c.d) : bare, first);
         have = true;
         t = after + 1;
     }
@@ -1581,12 +1586,16 @@ bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* 
         bool invalid = false;
         QualType operand = r.pos + 1 < end && tok_is(s, r.pos + 1, Tok::LParen) && skip_group(s, r.pos + 1, end) == end ? decltype_type(s, r.pos, env, &invalid) : 0;
         Type c = operand != 0 && !is_unresolved(s, operand) ? canonical_type(s, operand) : Type{};
-        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
-        if (c.kind != TypeKind::Record) {
+        QualType bare = operand != 0 ? canonical(s, operand) & ~kQualMask : 0;
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+            bare = canonical(s, c.a) & ~kQualMask;
+            c = canonical_type(s, c.a);
+        }
+        if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) {
             *why = invalid ? Why::Substitution : Why::Decltype;
             return false;
         }
-        *type = type_record(s, c.a, c.d);
+        *type = c.kind == TypeKind::Record ? type_record(s, c.a, c.d) : bare;
         return true;
     }
     bool single = false;

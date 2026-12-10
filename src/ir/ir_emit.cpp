@@ -8444,10 +8444,13 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         // "m(T(a, b))" and "T x(T(a, b))" where T is the class: the object is the one
         // "T(a, b)" makes, as after "=".
         const Node& n = p->nodes.data[init];
-        if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) && n.first != 0 && n.first == n.last && p->nodes.data[n.first].kind == NodeKind::Construct) {
-            Expr made = body_expr(&e->typer, n.first);
+        // (Also "T x((T(a, b)))", with parentheses around it.)
+        u32 only = (n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) && n.first != 0 && n.first == n.last ? n.first : 0;
+        for (u32 steps = 0; only != 0 && steps < 8 && p->nodes.data[only].kind == NodeKind::Paren; ++steps) only = p->nodes.data[only].first;
+        if (only != 0 && p->nodes.data[only].kind == NodeKind::Construct) {
+            Expr made = body_expr(&e->typer, only);
             if (made.type != 0 && made.category == kPrvalue && canonical(s, made.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
-                init = n.first;
+                init = only;
                 direct = false;
             }
         }

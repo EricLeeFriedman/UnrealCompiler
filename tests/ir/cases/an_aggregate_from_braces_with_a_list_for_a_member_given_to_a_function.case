@@ -1,0 +1,29 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+struct Id { int v; Id() : v(0) {} Id(int x) : v(x) {} };
+struct Ids {
+  int count; int sum;
+  Ids() : count(0), sum(0) {}
+  Ids(std::initializer_list<Id> l) : count(static_cast<int>(l.size())), sum(0) { for (unsigned long long i = 0; i < l.size(); ++i) sum += l.begin()[i].v; }
+};
+struct Desc { Id a; Id b; Ids c; };
+struct Descs {
+  int total;
+  void Add(Desc&& d) { total += d.a.v + d.b.v * 10 + d.c.count * 100 + d.c.sum * 1000; }
+  void Add(const Desc& d) { total -= 1; }
+};
+// LobbiesCommonTests: "SchemaDescriptors.Add({ Id, FSchemaId(), { A, B } })".
+int run() {
+  Descs s = {0};
+  Id x(1), y(2);
+  s.Add({ x, Id(), { x, y } });
+  return s.total;
+}

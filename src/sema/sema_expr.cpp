@@ -6355,6 +6355,38 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             }
             if (!typed_arguments(t, arg, args, &argc, depth)) return unknown_result;
         }
+        if (any_list && braces && plain_aggregate(s, self)) {
+            // "T{a, b, {c, d}}" for an aggregate: each initializer makes the member in its place,
+            // a list an object of that member's class by a constructor that is chosen or member by
+            // member. (Braces left out around a member that is an aggregate or an array, or a list
+            // for a member that is not a class: not followed.)
+            const Type c = canonical_type(s, self);
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+            if (layout == nullptr || (layout->flags & kLayoutUnion) || argc > layout->field_count) return unknown_result;
+            for (u32 i = 0; i < argc; ++i) {
+                QualType member = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+                if (member == 0 || is_unresolved(s, member)) return unknown_result;
+                const Type mc = canonical_type(s, member);
+                if (args[i].is_list) {
+                    if (mc.kind != TypeKind::Record) return unknown_result;
+                    OverloadResult how = constructor_for(t, canonical(s, member) & ~kQualMask, list_nodes[i], false, depth + 1);
+                    if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
+                    continue;
+                }
+                if (mc.kind == TypeKind::Array || (mc.kind == TypeKind::Record && plain_aggregate(s, member) &&
+                                                   (canonical(s, args[i].type) & ~kQualMask) != (canonical(s, member) & ~kQualMask))) {
+                    return unknown_result;
+                }
+                if (expr_converts(s, args[i], member) != 1) return unknown_result;
+            }
+            OverloadResult made = {};
+            made.kind = Overload::Chosen;
+            made.why = kWhyNone;
+            made.implicit = kImplicitAggregate;
+            made.worst = 1;
+            return made;
+        }
         if (any_list) {
             OverloadResult r = resolve_constructor(s, type, args, argc, copy_init, braces);
             if (r.kind != Overload::Chosen) return r.kind == Overload::None ? unknown_result : r;

@@ -6043,13 +6043,14 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             bool to_function = is_reference(s, param) && canonical_type(s, canonical_type(s, param).a).kind == TypeKind::Function;
             Str converted = {};
             if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
-                // "f({x})" with x of the referred class itself: the reference is bound to x, as
-                // "f(x)" binds it, with no temporary between ([dcl.init.list]/3.9).
+                // "f({x})" with x of the referred type itself: the reference is bound to x, as
+                // "f(x)" binds it, with no temporary between ([dcl.init.list]/3.9). (Of a number
+                // too: "Bump({N})" for "Bump(int&)" changes N, not a copy of it.)
                 u32 only = p->nodes.data[arg].first;
                 if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList && p->nodes.data[only].kind != NodeKind::Designator) {
                     Expr element = body_expr(&e->typer, only);
                     QualType referred = canonical_type(s, param).a & ~kQualMask;
-                    if (element.type != 0 && !is_unresolved(s, element.type) && canonical_type(s, element.type).kind == TypeKind::Record && (canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) arg = only;
+                    if (element.type != 0 && !is_unresolved(s, element.type) && (canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) arg = only;
                 }
             }
             if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {

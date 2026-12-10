@@ -866,6 +866,13 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         const Type tc = canonical_type(s, to);
         bool is_ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
         QualType target = is_ref ? canonical(s, tc.a) : canonical(s, to);
+        // (One initializer of the type a reference is to: the reference is bound to it, as to that
+        // initializer itself, [dcl.init.list]/3.10. "Wait({Task})" for "Wait(FTask&)".
+        if (is_ref && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && (canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) {
+            Expr element = expr_of_declared(s, arg.type, false);
+            element.category = arg.list_category;
+            return convert(s, element, to, false, false, 0);
+        }
         if (tc.kind == TypeKind::LValueRef && !(qt_quals(target) & kQualConst)) return conv_of(Rank::None);
         // (A number or a pointer is made of one initializer or none, never of several. Of none,
         // "{}", it is a zero: no conversion at all, [over.ics.list]. "LockWrite({})" given a

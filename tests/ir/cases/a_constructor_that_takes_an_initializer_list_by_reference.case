@@ -1,0 +1,25 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+enum class EType : unsigned char { None, Array, Set };
+struct FTypes {
+    FTypes() = default;
+    FTypes(const std::initializer_list<EType>& In) { for (const EType* t = In.begin(); t != In.begin() + In.size(); ++t) if (*t != EType::None) Types[Count++] = *t; }
+    int Num() const { return Count; }
+    EType Types[2] = {};
+    int Count = 0;
+};
+struct FByValue { int Sum = 0; FByValue(std::initializer_list<int> In) { for (unsigned long long i = 0; i < In.size(); ++i) Sum += In.begin()[i]; } };
+int run() {
+    FTypes Empty = { EType::None, EType::None };
+    FTypes Two = { EType::Array, EType::Set };
+    FByValue v = { 1, 2, 3 };
+    return Empty.Num() + Two.Num() * 10 + (int)Two.Types[1] * 100 + v.Sum * 1000;
+}

@@ -268,6 +268,8 @@ struct Emit {
     u32 slot_aligns[1024]; //   when the body is done
     u32 slot_count;
     Str into;              // set for one call: where its result, an object, is to be made
+    Str list_backing;      // set for one std::initializer_list: the static variable it is the value
+                           //   of, whose elements then last as long as it does, in a variable of their own
     bool direct;           // set for one call: the function is named with its class ("B::f()"), and is
                            //   the one called whatever the object's own class has in its table
     bool is_constructor;   // the function is a constructor: it returns "this"
@@ -2959,6 +2961,9 @@ Str thread_address(Emit* e, Str name) {
     return made;
 }
 
+i32 lambda_info(Emit* e, u32 lambda);
+bool emit_lambda(Emit* e, u32 index, const char** why);
+
 Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -3025,6 +3030,30 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     bool ok = sema_size_align(s, type, &size, &align, &why);
     if (reference) {
         ok = false;
+    } else if (c.kind == TypeKind::Closure) {
+        // A lambda's closure that captures nothing, "static auto Pred = [](...) {...};": a byte
+        // with nothing in it, so nothing to make the first time through.
+        u32 bytes = 0;
+        u32 closure_align = 1;
+        if (!closure_size(e, type, &bytes, &closure_align)) return Str{};
+        i32 index = c.d == e->typer.body_inst ? lambda_info(e, c.a) : -1;
+        if (e->why != nullptr) return Str{};
+        if (index < 0 || e->m->lambdas.data[index].capture_count != 0 || e->m->lambdas.data[index].this_offset != kNoThis || bytes > 1) {
+            fail(e, "a static local variable made the first time through, of this type");
+            return Str{};
+        }
+        // (Its function is generated now, as where the lambda is made it would be.)
+        if (!e->m->lambdas.data[index].emitted && !e->m->lambdas.data[index].generic) {
+            e->m->lambdas.data[index].emitted = true;
+            const char* lambda_why = nullptr;
+            if (!emit_lambda(e, static_cast<u32>(index), &lambda_why)) {
+                fail(e, lambda_why != nullptr ? lambda_why : "a lambda");
+                return Str{};
+            }
+        }
+        size = bytes;
+        align = closure_align;
+        ok = true;
     } else if (ok && (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer)) {
         if (d.init != 0) {
             u32 init = d.init;
@@ -3095,7 +3124,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     u64 name_at = arena_pos(e->scratch);
     put(e->scratch, str_lit("@\""));
     if (shared) {
-        if (!sema_mangle_static_local(s, decl, e->fn, e->inst, e->scratch)) {
+        if (!sema_mangle_static_local(s, decl, e->fn, e->inst, declared_type(e, decl), e->scratch)) {
             fail(e, "a static local variable of an inline function with no mangled name yet");
             return Str{};
         }
@@ -3754,7 +3783,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (One defined here as a variable of plain bytes is defined with the module, by its
             // address: read as one defined elsewhere is.)
             u32 referred_to = defined_here ? reference_target(s, decl) : 0;
-            if (defined_here && referred_to == 0) return fail(e, "a reference that is a variable of a namespace");
+            if (defined_here && referred_to == 0) {
+                // One bound when the program starts: by the module's "global.init" functions, or
+                // an inline one (a static member declared "inline" in its class too) by a function
+                // its comdat keeps, made now.
+                bool shared = has_specifier(s, decl, Kw::inline_) || (p->scopes.data[d.scope].kind == ScopeKind::Class && has_specifier(s, decl, Kw::constexpr_));
+                if (shared && !made_at_start(e, decl, 0, declared)) return fail(e, "a reference of a namespace that is not bound when the program starts");
+                for (u32 i = 0; i < e->m->failed_globals.count; ++i) {
+                    if (e->m->failed_globals.data[i] == decl) return fail(e, "a reference of a namespace that is not bound when the program starts");
+                }
+            }
             for (u32 i = 0; i < e->m->failed_globals.count && referred_to != 0; ++i) {
                 if (e->m->failed_globals.data[i] == referred_to) return fail(e, "a reference to an object of a namespace that is not made when the program starts");
             }
@@ -7495,12 +7533,19 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                         field_bit_width(s, member, inner->inst, &bits_field);
                         u64 outer_bits = s->field_offsets.data[layout->first_field + index];
                         u64 inner_bits = s->field_offsets.data[inner->first_field + k];
-                        if (sc.kind == kNone || sc.kind == kVoid || bits_field || outer_bits % 8 != 0 || inner_bits % 8 != 0 || p->nodes.data[dn.last].kind == NodeKind::InitList) {
+                        // (Or an object, ".Statement = { .Cursor = c }": made from what is written.)
+                        bool object = sc.kind == kNone && member_type != 0 && !is_unresolved(s, member_type) && canonical_type(s, member_type).kind == TypeKind::Record;
+                        if ((!object && (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[dn.last].kind == NodeKind::InitList)) || bits_field || outer_bits % 8 != 0 ||
+                            inner_bits % 8 != 0) {
                             fail(e, "a list of initializers for a member of this kind");
                             return 0;
                         }
-                        Val value = convert(e, rvalue(e, dn.last), member_type & ~kQualMask, false);
-                        store(e, value, offset_address(e, to, (outer_bits + inner_bits) / 8));
+                        if (object) {
+                            object_into(e, dn.last, offset_address(e, to, (outer_bits + inner_bits) / 8), member_type & ~kQualMask);
+                        } else {
+                            Val value = convert(e, rvalue(e, dn.last), member_type & ~kQualMask, false);
+                            store(e, value, offset_address(e, to, (outer_bits + inner_bits) / 8));
+                        }
                         inner_done = true;
                     }
                     if (inner_done) break;
@@ -7987,7 +8032,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             fail(e, "an object with no initializer and no constructor");
             return;
         }
-        if (empty_pack) {
+        // (Or "{}" for a class with virtual functions and no constructor of its own, which is no
+        // aggregate: zeros, then what its constructor given without declaring it does.)
+        const Node& braces = p->nodes.data[init];
+        bool polymorphic = (plain_layout(s, type)->flags & kLayoutPolymorphic) && plain_layout(s, type)->vbase_count == 0;
+        if (empty_pack || (polymorphic && braces.kind == NodeKind::InitList && braces.first == 0)) {
             default_into(e, type, to, true, 0);
             return;
         }
@@ -8219,6 +8268,8 @@ void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 co
     QualType declared = decl_type(s, r.decl, r.inst);
     const Type ft = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
     QualType list = ft.kind == TypeKind::Function && ft.c != 0 ? canonical(s, s->type_lists.data[ft.b]) & ~kQualMask : 0;
+    // (Taken by reference, "const std::initializer_list<T>&": the list made is what it refers to.)
+    if (list != 0 && is_reference(s, list)) list = canonical(s, canonical_type(s, list).a) & ~kQualMask;
     Str made = temp_slot(e, 16, 8);
     if (e->why != nullptr) return;
     initializer_list_into(e, list, element, nodes, count, made);
@@ -8275,7 +8326,28 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
         putf(e->out, ends ? "  store ptr null, ptr %.*s, align 8\n" : "  store i64 0, ptr %.*s, align 8\n", S(after));
         return;
     }
-    Str array = temp_slot(e, static_cast<u32>(size * total), align);
+    // (The list a static variable is: its elements are a variable of the module that lasts as
+    // long as it does, "?$RT1@" and the variable's name without its "?", as clang names it.)
+    Str backing = e->list_backing;
+    e->list_backing = Str{};
+    Str array = {};
+    if (backing.len != 0) {
+        bool named = backing.len > 3 && backing.data[2] == '?';  // ("@\"?v@...\"", not "@\"static.<n>.<n>\"")
+        u64 name_at = arena_pos(e->scratch);
+        if (named) {
+            putf(e->scratch, "@\"?$RT1@%.*s", static_cast<int>(backing.len - 3), backing.data + 3);
+        } else {
+            putf(e->scratch, "%.*s.list\"", static_cast<int>(backing.len - 1), backing.data);
+        }
+        array = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+        u64 text_at = arena_pos(e->scratch);
+        if (named) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(array.len - 1), array.data + 1);
+        putf(e->scratch, "%.*s = %s global [%llu x i8] zeroinitializer%s, align %u\n\n", S(array), named ? "linkonce_odr dso_local" : "internal",
+             static_cast<unsigned long long>(size * total), named ? ", comdat" : "", align);
+        e->m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
+    } else {
+        array = temp_slot(e, static_cast<u32>(size * total), align);
+    }
     if (e->why != nullptr) return;
     Scalar sc = scalar_of(s, element);
     bool is_class = canonical_type(s, element).kind == TypeKind::Record;
@@ -8294,7 +8366,7 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
             Str place = at == 0 ? array : offset_address(e, array, size * at);
             if (is_class) {
                 construct_into(e, element, node, false, place);
-                push_temp(e, place, element);
+                if (backing.len == 0) push_temp(e, place, element);
             } else {
                 Val value = convert(e, rvalue_for(e, node, element), element, false);
                 store(e, value, place);
@@ -8306,6 +8378,14 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     }
     if (e->why != nullptr) return;
     ensure_block(e);
+    if (backing.len != 0 && needs_destruction(s, element, 0)) {
+        // (Elements that are ended, when the program ends, as the list's variable is.)
+        Str registered = temp_name(e);
+        putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), e->m->static_end_names.count);
+        e->m->static_end_names.push(array);
+        e->m->static_end_types.push(type_array(s, element, total, false));
+        e->m->uses_atexit = true;
+    }
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(array), S(made));
     Str after = offset_address(e, made, 8);
     if (ends) {
@@ -10094,7 +10174,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         // (Made as a local of the frame would be, in the module's variable instead of a slot.)
         putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
         u32 alive = e->clean_count;
+        QualType element = 0;
+        if (is_initializer_list(s, declared_type(e, decl), &element)) e->list_backing = name;
         declare_local(e, decl, true);
+        e->list_backing = Str{};
         if (e->why != nullptr) return;
         e->clean_count = alive;  // it is ended when the program is, not with the block
         QualType made = declared_type(e, decl);
@@ -11662,6 +11745,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
             const Decl& d = p->decls.data[decl];
             if ((d.kind != DeclKind::Var && d.kind != DeclKind::Decomposition && d.kind != DeclKind::Binding) || d.parent != n.last) continue;
             if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) continue;  // not in the frame
+            e->at_tok = d.tok;  // (where a failure here is said to be)
             QualType type = declared_type(e, decl);
             if (type == 0 || is_unresolved(s, type)) {
                 fail(e, "a local variable with no type");
@@ -13405,6 +13489,11 @@ void emit_variable(Module* m, u32 var) {
     }
     // (A static member's definition outside its class too, "const T C::Member = {...};".)
     bool static_member = p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner;
+    if (is_reference(s, type) && d.init != 0 && (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member)) {
+        // A reference bound when the program starts, to an object or a temporary.
+        emit_global_made(m, var, type);
+        return;
+    }
     bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && !says_extern(s, var) &&
                          (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member);
     if (made_at_start) {
@@ -13841,7 +13930,8 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     body_begin(s, &e->typer, var, inst);
     // One whose initializer is all constants is those bytes, as clang has it: nothing made
     // when the program starts.
-    if (!needs_destruction(s, held, 0)) {
+    bool reference = is_reference(s, held);
+    if (!needs_destruction(s, held, 0) && !reference) {
         const Type hc = canonical_type(s, held);
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
         bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
@@ -13895,7 +13985,51 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     text[name.len + 2] = '"';
     Str place = Str{text, name.len + 3};
     u32 init = d.init;
-    if (object) {
+    // (A reference bound to a temporary: the temporary is a variable of its own that lives as
+    // long as the reference, named "?$RT1@" and the reference's name without its "?", as clang
+    // names it.)
+    Str temporary = {};
+    u64 temporary_size = 0;
+    u32 temporary_align = 0;
+    if (reference) {
+        QualType referred = canonical(s, canonical_type(s, held).a) & ~kQualMask;
+        const Node& in = p->nodes.data[init];
+        u32 single = (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last ? in.first : init;
+        Expr typed = in.kind == NodeKind::InitList && single == init ? Expr{} : body_expr(&e->typer, single);
+        QualType from = canonical(s, typed.type) & ~kQualMask;
+        u64 offset = 0;
+        bool down = false;
+        bool binds = typed.type != 0 && typed.category != kPrvalue &&
+                     (from == referred || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
+                                           class_offset(s, from, referred, &offset, &down) && !down));
+        Str bound = {};
+        if (binds) {
+            Val referent = with_address(e, expr(e, single));
+            if (e->why == nullptr && !referent.is_lvalue) fail(e, "a reference of a namespace bound to a temporary");
+            bound = reference_to(e, referent, referred);
+        } else if (typed.type != 0 && canonical_type(s, from).kind == TypeKind::Record && from != referred) {
+            fail(e, "a reference of a namespace bound to a temporary of another class");
+        } else if (!sema_size_align(s, referred, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||
+                   (canonical_type(s, referred).kind == TypeKind::Record && plain_layout(s, referred) == nullptr)) {
+            fail(e, "a reference of a namespace bound to a temporary of this type");
+        } else {
+            u64 temporary_at = arena_pos(m->scratch);
+            putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
+            temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
+            if (canonical_type(s, referred).kind == TypeKind::Record) {
+                construct_into(e, referred, single == init ? init : single, single == init && in.kind == NodeKind::InitList, temporary);
+            } else {
+                Val value = convert(e, rvalue(e, single), referred, false);
+                store(e, value, temporary);
+            }
+            bound = temporary;
+            held = referred;  // (what is ended when the program ends, if anything)
+        }
+        if (e->why == nullptr) {
+            ensure_block(e);
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(place));
+        }
+    } else if (object) {
         NodeKind kind = init != 0 ? p->nodes.data[init].kind : NodeKind::None;
         bool direct = kind == NodeKind::ParenInit || kind == NodeKind::InitList;
         construct_into(e, held, init, direct, place);
@@ -13911,11 +14045,11 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         fail(e, "a variable with no initializer");
     }
     flush_temps(e);
-    if (e->why == nullptr && needs_destruction(s, held, 0)) {
+    if (e->why == nullptr && (!reference || temporary.len != 0) && needs_destruction(s, held, 0)) {
         ensure_block(e);
         Str registered = temp_name(e);
         putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
-        m->static_end_names.push(place);
+        m->static_end_names.push(reference ? temporary : place);
         m->static_end_types.push(held);
         m->uses_atexit = true;
     }
@@ -13943,6 +14077,12 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     ++m->global_inits;
     m->global_init_names.push(init_name);
     m->global_init_keys.push(is_inline ? name : Str{});
+    if (temporary.len != 0) {
+        // (Its own comdat, for an inline reference's.)
+        if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(temporary.len - 1), temporary.data + 1);
+        putf(m->out, "%.*s = %s global [%llu x i8] zeroinitializer%s, align %u\n\n", S(temporary), is_inline ? "linkonce_odr dso_local" : "internal",
+             static_cast<unsigned long long>(temporary_size), is_inline ? ", comdat" : "", temporary_align);
+    }
     if (is_inline) {
         putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n",
              S(init_name), S(name), S(name), static_cast<unsigned long long>(size), align);

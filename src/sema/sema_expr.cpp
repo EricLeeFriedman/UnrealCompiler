@@ -804,12 +804,31 @@ QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type) {
         // One element for each clause, where each clause is one element: not if braces are
         // left out around an element that is itself an array or a class.
         TypeKind kind = element.kind;
-        if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer) {
+        // (Nor for a class that declares a constructor, which is no aggregate: each clause
+        // makes one, "FAnsiStringView Names[] = {"a", "b"};".)
+        bool whole = false;
+        u32 def = 0;
+        u32 def_env = 0;
+        Why def_why = Why::None;
+        if (kind == TypeKind::Record && class_pattern(s, element.a, element.d, &def, &def_env, &def_why)) {
+            u32 scope = p->decls.data[def].own_scope;
+            whole = scope != 0 && p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr;
+        }
+        if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer && !whole) {
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 // ("T(x)" is one element too, and "T(xs)..." one for each.)
                 u32 clause = child;
                 if (p->nodes.data[clause].kind == NodeKind::Pack && p->nodes.data[clause].first != 0) clause = p->nodes.data[clause].first;
                 NodeKind k = p->nodes.data[clause].kind;
+                // (And a variable of the class, "SkPoint pts[] = {p0, p1};".)
+                u32 named = k == NodeKind::Name ? p->nodes.data[clause].ref : 0;
+                DeclKind named_kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
+                if ((named_kind == DeclKind::Var || named_kind == DeclKind::Param) && !(p->decls.data[named].flags & kDeclPack)) {
+                    QualType held = decl_type(s, named, inst);
+                    TypeKind held_kind = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::Builtin;
+                    if (held_kind == TypeKind::LValueRef || held_kind == TypeKind::RValueRef) held = canonical_type(s, held).a;
+                    if (held != 0 && !is_unresolved(s, held) && (canonical(s, held) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) continue;
+                }
                 if (k != NodeKind::InitList && k != NodeKind::Construct) return type;
             }
         }
@@ -1001,7 +1020,13 @@ QualType auto_list_variable(Typer* t, u32 decl) {
                 arg.kind = ArgKind::Type;
                 arg.type = element;
                 QualType list = apply_template(s, template_key(s, tmpl), 0, &arg, 1, p->decls.data[decl].tok);
-                if (list != 0 && !is_unresolved(s, list)) return list;
+                // ("const auto x = {...}" is a const list.)
+                u32 quals = 0;
+                const DeclSyntax* sx = syntax_or_null(s, decl);
+                for (u32 tok = sx != nullptr ? sx->spec_first : 0; tok < (sx != nullptr ? sx->spec_end : 0); ++tok) {
+                    if (kw_at(s, tok) == Kw::const_ || kw_at(s, tok) == Kw::constexpr_) quals = kQualConst;
+                }
+                if (list != 0 && !is_unresolved(s, list)) return list | quals;
             }
         }
     }
@@ -6547,7 +6572,7 @@ Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
 
 // The member function `word` ("begin", "end") of the class the range `over` is, called with no
 // arguments: what it gives.
-static bool range_member(Sema* s, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
+static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
     const Type c = canonical_type(s, over.type);
     StrId id = {};
     if (c.kind != TypeKind::Record || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
@@ -6556,7 +6581,17 @@ static bool range_member(Sema* s, const Expr& over, Str word, u32* fn, u32* inst
     if (lookup_in_class(s, c.a, c.d, id.value, &found, inst, &why, 0) != Found::Yes) return false;
     bool certain = false;
     *fn = pick_function(s, found, *inst, 0, qt_quals(canonical(s, over.type)), &certain);
-    if (*fn == 0 || !certain) return false;
+    if (*fn == 0 || !certain) {
+        // (Not one plain function: "using FCbFieldView::begin;", or several, as a call
+        // "r.begin()" decides.)
+        OverloadResult r = resolve_call(s, function, found, id.value, *inst, &over, nullptr, 0, false, nullptr, 0);
+        if (r.kind != Overload::Chosen || r.value.type == 0) return false;
+        *fn = r.decl;
+        *inst = r.inst;
+        want_body(s, r.decl, r.inst);
+        *result = r.value;
+        return true;
+    }
     want_body(s, *fn, *inst);
     *result = call_result(s, *fn, *inst);
     return result->type != 0;
@@ -6795,8 +6830,8 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
             !range_free(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
             return false;
         }
-    } else if (!range_member(s, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first) ||
-               !range_member(s, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
+    } else if (!range_member(s, t->function, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first) ||
+               !range_member(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
         return false;
     }
     out->iterator = canonical(s, first.type) & ~kQualMask;

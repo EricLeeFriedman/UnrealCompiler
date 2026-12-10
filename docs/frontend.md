@@ -1710,6 +1710,19 @@ label keeps the statements it is in and how many objects were alive where each b
 32 bits of each 64-bit half, unsigned or signed, as clang writes them: masked or shifted in
 "<2 x i64>", then given back as the first argument's type.
 
+A pointer of a namespace or a static member that holds an address ("const TCHAR*
+FKey::SyntheticCharPrefix = TEXT("...")") is written as a constant where it is one, through
+the same constant images as UHT's tables, and made when the program starts where it is not; so
+is an array whose elements are not all numbers, null or variables' addresses (string literals,
+floating numbers, objects: "const char* Names[] = {...}", "static const float Mono[] = {...}"),
+and one of floating numbers or objects with no initializer is zero bytes. An array of
+characters from a string literal ("constexpr TCHAR TArrayPrefix[] = TEXT("TArray<")") is its
+characters. An array is const, and of its translation unit alone, where its elements are const.
+A const pointer that is not constexpr and has no name of its own in the module, whose
+initializer is plainly a string literal or an address, is that initializer where it is read. A
+local of a lambda in a variable's initializer types its decltype where that initializer is
+(UE_LOGF's static record in a console command's lambda).
+
 An array of pointers of a namespace or a static member is given its elements as constants
 where each is a variable's address, through casts that keep it ("(const FPropertyParamsBase*)
 &NewProp_X" in UHT's PropPointers tables). A static member's definition outside its class

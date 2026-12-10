@@ -5331,6 +5331,17 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     // The function it is written in: its parameters and locals are what the operand names.
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
+    if (fn == 0 && env.of != 0 && (p->decls.data[env.of].flags & kDeclLocal)) {
+        // A local of a lambda in a variable's initializer ("static FAutoConsoleCommand Cmd(...,
+        // [](...) { UE_LOGF(...); })", whose static record's type is decltype(Format)): read
+        // where that initializer is, as the lambda's body is.
+        for (u32 x = p->decls.data[env.of].parent, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].parent, ++steps) {
+            if (p->decls.data[x].kind == DeclKind::Var && !(p->decls.data[x].flags & kDeclLocal)) {
+                fn = x;
+                break;
+            }
+        }
+    }
     // (Before a function template's declaration, in its parameters or the requires-clause
     // after them: the function's own parameters are not named there, and its type is not made yet.)
     const DeclSyntax* head = fn != 0 ? syntax_or_null(s, fn) : nullptr;

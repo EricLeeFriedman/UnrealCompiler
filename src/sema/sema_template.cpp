@@ -1279,6 +1279,22 @@ u32 param_constraint_word(const Sema* s, u32 param) {
     return word.kind == Tok::Identifier ? word.ident : ~0u;
 }
 
+bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots) {
+    if (count == 0 || count > kMaxParams) return false;
+    Deduction d = {};
+    d.s = s;
+    d.count = count;
+    d.depth = param_depth(s, params[0]);
+    for (u32 i = 0; i < count; ++i) {
+        d.params[i] = params[i];
+        d.slots[i] = slots[i];
+    }
+    bool ok = arg != nullptr ? deduce_from_argument(&d, pattern, *arg) : deduce_type(&d, pattern, given, 0);
+    if (!ok) return false;
+    for (u32 i = 0; i < count; ++i) slots[i] = d.slots[i];
+    return true;
+}
+
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
@@ -2002,6 +2018,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             return -1;
         }
         if (args[i].type == 0) return -1;
+        {
+            // (A parameter declared as an array is a pointer to its element, whatever its bound
+            // says: "int Map[TNum<T>::Value]" takes part in deduction as an "int*".)
+            const Type at = type_of(s, canonical(s, param));
+            if (at.kind == TypeKind::Array || at.kind == TypeKind::DependentArray) param = type_pointer(s, at.a);
+        }
         if (deduce_from_argument(&d, param, args[i])) continue;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.

@@ -1,0 +1,6 @@
+template <class T> struct N { static constexpr int Value = 3; };
+struct Arr { using ElementType = float; float d[4]; };
+template <typename ToArrayType, typename FromArrayType>
+void Extract(const FromArrayType& From, ToArrayType& To, int Comp[N<typename ToArrayType::ElementType>::Value]) { To.d[0] = From.d[Comp[0]]; }
+
+int run() { Arr a = {{1, 2, 3, 4}}; Arr b = {}; int Map[1]{2}; Extract(a, b, Map); int* p = Map; Extract(a, b, p); return (int)b.d[0]; }

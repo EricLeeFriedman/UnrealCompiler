@@ -136,9 +136,8 @@ def cmd_jobs(args) -> int:
 
 NOT_GENERATED = re.compile(r"^; not generated: (\S+): (.*)$", re.M)
 WHERE = re.compile(r"^; not generated: \S+: (.*)\n;   at (.*)$", re.M)
-# A variable whose initializer was not generated: it is left undefined, so the object file
-# would not link. ("; not generated: the initializer of <name>", with ": <reason>" if known.)
-NOT_INITIALIZED = re.compile(r"^; not generated: the initializer of (\S+?)(?:: (.*))?$", re.M)
+# A namespace variable whose initializer was not generated: "the initializer of NAME: why".
+INITIALIZER = re.compile(r"^; not generated: the initializer of (\S+?)(?:: (.*))?$", re.M)
 
 
 def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=()):
@@ -165,9 +164,7 @@ def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=()):
         reasons = [why for _name, why in NOT_GENERATED.findall(text)]
         result["not_generated_names"] = [name for name, _why in NOT_GENERATED.findall(text)]
         result["not_generated_at"] = [f"{where} {why}" for why, where in WHERE.findall(text)]
-        for var, why in NOT_INITIALIZED.findall(text):
-            reasons.append("the initializer of a variable: " + (why or "not a constant"))
-            result["not_generated_names"].append(var)
+        result["initializers_not_generated"] = [f"{var}: {why or 'not a constant'}" for var, why in INITIALIZER.findall(text)]
         os.remove(ll)  # (hundreds of them: only what is said of them is kept)
     result["not_generated"] = reasons
     if r.returncode not in (0, 1) or not m:
@@ -202,8 +199,11 @@ def cmd_run(args) -> int:
              "## Why functions were not generated", ""]
     lines += [f"- {n} × {why}" for why, n in reasons.most_common(40)]
     places = collections.Counter(at for r in results for at in set(r.get("not_generated_at", [])))
+    initializers = collections.Counter(i.split(": ", 1)[1] for r in results for i in r.get("initializers_not_generated", []))
     lines += ["", "## Where (the compiles each place stops a function in)", ""]
     lines += [f"- {n} × {at}" for at, n in places.most_common(40)]
+    lines += ["", f"## Initializers of namespace variables not generated ({sum(initializers.values())})", ""]
+    lines += [f"- {n} × {why}" for why, n in initializers.most_common(40)]
     for status in ("crash", "timeout", "errors"):
         bad = [r for r in results if r["status"] == status]
         if bad:

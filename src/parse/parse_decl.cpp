@@ -72,15 +72,20 @@ void append_list(Parser* p, ChildList* to, ChildList* from) {
 }
 
 // Takes the template heads in front of the declaration being parsed. `template_qualifiers` of
-// them belong to the name's qualifiers ("template <class T> void A<T>::f()"); one more is the
-// declaration's own.
-Claim claim_heads(Parser* p, u32 template_qualifiers, bool has_args) {
+// them belong to the name's qualifiers ("template <class T> void A<T>::f()"), `fixed_qualifiers`
+// of those having arguments that name no parameter; one more is the declaration's own.
+Claim claim_heads(Parser* p, u32 template_qualifiers, u32 fixed_qualifiers, bool has_args) {
     Claim c = {};
     if (p->head_count == 0 || p->tentative != 0) return c;
     c.first = p->head_first;
     c.count = p->head_count;
-    c.own_count = c.count > template_qualifiers ? 1 : 0;
     TemplateHead* heads = p->heads.data + c.first;
+    // A qualifier whose arguments name no parameter, "A<int>::", has an empty head of its own
+    // ("template <> void A<int>::f()", a member of that instance), or none when the class is one
+    // the program specializes itself: then a last head with parameters is the declaration's own,
+    // "template <class U> void A<int>::f(U)".
+    bool own = c.count > template_qualifiers || (!heads[c.count - 1].empty && c.count > template_qualifiers - fixed_qualifiers);
+    c.own_count = own ? 1 : 0;
     for (u32 i = 0; i + c.own_count < c.count; ++i) append_list(p, &c.quals, &heads[i].params);
     if (c.own_count != 0) {
         TemplateHead* last = &heads[c.count - 1];
@@ -310,7 +315,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (elaborated && !in_statement && p->scopes.data[scope].kind == ScopeKind::Block) p->orphans = &unlisted;
         // "template <> W<class X>& A<class X>::f();": the template heads are f's, not X's.
         Claim c = {};
-        if (!elaborated) c = claim_heads(p, n.template_qualifiers, has_args);
+        if (!elaborated) c = claim_heads(p, n.template_qualifiers, n.fixed_qualifiers, has_args);
         u32 cls = 0;
         if (c.is_template) {
             u32 tmpl = qualified ? declare_unnamed(p, DeclKind::ClassTemplate, n.name, tok, scope, 0)
@@ -363,7 +368,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     }
     p->parent = outer.parent;
     p->orphans = outer.orphans;
-    Claim c = claim_heads(p, n.template_qualifiers, has_args);
+    Claim c = claim_heads(p, n.template_qualifiers, n.fixed_qualifiers, has_args);
     u32 found = find_tag(p, n.decl, false);
     u32 cls = 0;
     u32 name = named ? n.name : 0;
@@ -520,7 +525,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
         if (!declares || p->tentative != 0) return true;
         p->parent = outer.parent;
         p->orphans = at(p, Tok::Semi) ? outer.orphans : nullptr;
-        Claim c = claim_heads(p, n.template_qualifiers, false);
+        Claim c = claim_heads(p, n.template_qualifiers, n.fixed_qualifiers, false);
         u32 e = declare(p, DeclKind::Enum, name, tok, scope, flags);
         adopt(p, &c.quals, e);
         adopt(p, &c.own, e);
@@ -540,7 +545,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     if (p->tentative != 0) return skip_balanced(p);
     p->parent = outer.parent;
     p->orphans = outer.orphans;
-    Claim c = claim_heads(p, n.template_qualifiers, false);
+    Claim c = claim_heads(p, n.template_qualifiers, n.fixed_qualifiers, false);
     u32 e = qualified ? declare_unnamed(p, DeclKind::Enum, name, tok, scope, flags | kDeclDefinition)
                       : declare(p, DeclKind::Enum, name, tok, scope, flags | kDeclDefinition);
     adopt(p, &c.quals, e);
@@ -763,6 +768,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             d->flags = n.flags;
             d->name_decl = n.decl;
             d->template_qualifiers = n.template_qualifiers;
+            d->fixed_qualifiers = n.fixed_qualifiers;
             d->has_template_args = (n.flags & kNameHasTemplateArgs) != 0;
             d->qualifier_dependent = n.dependent_scope;
             if ((n.flags & kNameQualified) && n.scope != 0) {
@@ -949,7 +955,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     u16 flags = ds->is_friend ? kDeclFriend : 0;
     if (d->is_pack) flags |= kDeclPack;
 
-    Claim c = claim_heads(p, d->template_qualifiers, d->has_template_args);
+    Claim c = claim_heads(p, d->template_qualifiers, d->fixed_qualifiers, d->has_template_args);
     u32 decl = 0;
     bool abbreviated = kind == DeclKind::Function && d->auto_params;  // "void f(auto x)"
     if ((c.is_template || abbreviated) && kind != DeclKind::Typedef) {
@@ -1188,7 +1194,7 @@ bool parse_using(Parser* p) {
             bump(p);
             skip_attributes(p);
             bump(p);  // =
-            Claim c = claim_heads(p, 0, false);
+            Claim c = claim_heads(p, 0, 0, false);
             DeclSpec ds = {};
             ds.is_alias_target = true;
             if (!parse_decl_specifiers(p, &ds, DeclCtx::TypeOnly)) return false;
@@ -1330,7 +1336,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
             u32 name_tok = p->pos;
             bump(p);
             skip_attributes(p);
-            Claim c = claim_heads(p, 0, false);
+            Claim c = claim_heads(p, 0, 0, false);
             u32 concept_decl = declare(p, DeclKind::Concept, name, name_tok, scope_for_declaration(p, saved_scope), 0);
             note_template_name(p, name);
             adopt(p, &c.own, concept_decl);

@@ -57,14 +57,26 @@ u32 param_depth(Sema* s, u32 param) {
     if ((pos >> 16) != 0) return (pos >> 16) - 1;
     const Parser* p = s->p;
     u32 depth = 0;
-    for (u32 sc = p->scopes.data[p->decls.data[param].scope].parent; sc > 1; sc = p->scopes.data[sc].parent) {
+    u32 heads = p->decls.data[param].scope;
+    u32 owner = p->scopes.data[heads].owner;
+    u32 home = owner != 0 ? p->decls.data[owner].scope : 0;
+    bool through_home = false;
+    for (u32 sc = p->scopes.data[heads].parent; sc > 1; sc = p->scopes.data[sc].parent) {
         const Scope& scope = p->scopes.data[sc];
+        through_home |= sc == home;
         if (scope.kind == ScopeKind::TemplateParams) {
             ++depth;
         } else if (scope.kind == ScopeKind::Class && scope.owner != 0) {
             // An explicit specialization is a level with no parameters.
             if ((p->decls.data[scope.owner].flags & kDeclSpecialization) && !has_own_params(s, scope.owner)) ++depth;
         }
+    }
+    // A member template defined outside a class the program specializes itself,
+    // "template <class U> void A<int>::f(U)": that class is a level too, which no head names.
+    for (u32 sc = home; !through_home && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent) {
+        u32 cls = p->scopes.data[sc].owner;
+        if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || has_own_params(s, cls)) break;
+        ++depth;
     }
     s->param_pos.data[param] = (pos & 0xFFFF) | ((depth + 1) << 16);
     return depth;

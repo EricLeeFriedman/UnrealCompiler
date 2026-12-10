@@ -1715,7 +1715,8 @@ FKey::SyntheticCharPrefix = TEXT("...")") is written as a constant where it is o
 the same constant images as UHT's tables, and made when the program starts where it is not; so
 is an array whose elements are not all numbers, null or variables' addresses (string literals,
 floating numbers, objects: "const char* Names[] = {...}", "static const float Mono[] = {...}"),
-and one of floating numbers or objects with no initializer is zero bytes. An array of
+and one of floating numbers or objects with no initializer is zero bytes (where its objects
+have constructors of their own, each is made by its default constructor when the program starts). An array of
 characters from a string literal ("constexpr TCHAR TArrayPrefix[] = TEXT("TArray<")") is its
 characters. An array is const, and of its translation unit alone, where its elements are const.
 A const pointer that is not constexpr and has no name of its own in the module, whose

@@ -13593,6 +13593,17 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         if ((in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last) init = in.first;
         Val value = convert(e, rvalue(e, init), held, false);
         store(e, value, place);
+    } else if (canonical_type(s, held).kind == TypeKind::Array && canonical_type(s, canonical_type(s, held).a).kind == TypeKind::Record &&
+               canonical_type(s, held).b <= 256) {
+        // An array of objects with no initializer ("FString GSplashScreenFileNames[N];"): each
+        // made by its default constructor, in order.
+        const Type hc = canonical_type(s, held);
+        QualType element = hc.a & ~kQualMask;
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why element_why = Why::None;
+        if (!sema_size_align(s, element, &element_size, &element_align, &element_why)) fail(e, "a variable with no initializer");
+        for (u32 i = 0; i < hc.b && e->why == nullptr; ++i) construct_into(e, element, 0, false, offset_address(e, place, i * element_size));
     } else {
         fail(e, "a variable with no initializer");
     }

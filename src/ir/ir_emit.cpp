@@ -6085,8 +6085,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     u64 made_size = 0;
                     u32 made_align = 0;
                     Why made_why = Why::None;
-                    if (!sema_size_align(s, made_type, &made_size, &made_align, &made_why)) return fail(e, "a list of initializers given to a reference to this");
-                    converted = temp_slot(e, made_size, made_align);
+                    if (!sema_size_align(s, made_type, &made_size, &made_align, &made_why) || made_size > 0xFFFFFFFFull) return fail(e, "a list of initializers given to a reference to this");
+                    converted = temp_slot(e, static_cast<u32>(made_size), made_align);
                     if (e->why != nullptr) return Val{};
                     array_into(e, arg, converted, made_type);
                     if (e->why != nullptr) return Val{};

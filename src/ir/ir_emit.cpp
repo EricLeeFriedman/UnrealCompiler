@@ -8062,7 +8062,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 fail(e, "a list of initializers for a member that is not a number, a pointer or an object");
                 return false;
             }
-            Val value = convert(e, rvalue(e, from), field_type & ~kQualMask, false);
+            Val value = convert(e, rvalue_for(e, from, field_type & ~kQualMask), field_type & ~kQualMask, false);
             store_member(e, value, address, layout, field, bits);
             return true;
         };
@@ -8341,7 +8341,7 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
             value.scalar = sc;
             value.text = zero_text(s, field_type, sc);
         } else {
-            value = convert(e, rvalue(e, init), field_type & ~kQualMask, false);
+            value = convert(e, rvalue_for(e, init, field_type & ~kQualMask), field_type & ~kQualMask, false);
         }
         store_member(e, value, address, layout, field, bits);
     }
@@ -8451,6 +8451,19 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 direct = false;
             }
         }
+    }
+    // "T(T(a))" after "=" makes nothing itself: the inner expression's value is the object,
+    // as semantic analysis has it.
+    for (u32 steps = 0; init != 0 && !direct && steps < 8 && p->nodes.data[init].kind == NodeKind::Construct; ++steps) {
+        u32 only = p->nodes.data[init].first != 0 ? p->nodes.data[p->nodes.data[init].first].next : 0;
+        if (only == 0 || p->nodes.data[only].next != 0 || p->nodes.data[only].kind != NodeKind::Construct) break;
+        Expr outer = body_expr(&e->typer, init);
+        Expr inner = body_expr(&e->typer, only);
+        if (outer.type == 0 || inner.type == 0 || inner.category != kPrvalue || (canonical(s, inner.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask) ||
+            (canonical(s, outer.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
+            break;
+        }
+        init = only;
     }
     // "m(args...)" and "T x{args...}" where the pack has nothing here: "m()", "T x{}".
     bool empty_pack = false;
@@ -11390,15 +11403,23 @@ void range_for_statement(Emit* e, u32 node) {
                 Expr given = {};
                 given.type = rf.element.type;
                 given.category = kLvalue;
-                OverloadResult r = resolve_constructor(s, to_class, &given, 1, true, false);
-                if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != 0) {
-                    fail(e, "a range-based for's variable of a class made from another");
-                    return;
+                // (Or what the element's conversion function to the class returns, where no
+                // constructor takes the element but through that: [over.match.copy].)
+                u32 converter_inst = 0;
+                u32 converter = canonical_type(s, from_class).kind == TypeKind::Record ? class_conversion_to(s, from_class, to_class, &converter_inst, false) : 0;
+                QualType target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+                if (target != 0 && !is_reference(s, target) && (canonical(s, target) & ~kQualMask) == to_class && converts_itself(s, to_class, given)) {
+                    call_given(e, node, converter, converter_inst, to_class, &element, 1, slot);
+                } else {
+                    OverloadResult r = resolve_constructor(s, to_class, &given, 1, true, false);
+                    if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != 0) {
+                        fail(e, "a range-based for's variable of a class made from another");
+                        return;
+                    }
+                    e->call_given = &element;
+                    e->call_given_count = 1;
+                    emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, slot);
                 }
-                e->call_given = &element;
-                e->call_given_count = 1;
-                Val made = emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, slot);
-                (void)made;
                 if (e->why != nullptr) return;
                 flush_temps(e);
                 push_clean(e, slot, to_class);
@@ -12634,7 +12655,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             value.scalar = sc;
             value.text = zero_text(s, field_type, sc);
         } else {
-            value = convert(e, rvalue(e, value_node), field_type & ~kQualMask, false);
+            value = convert(e, rvalue_for(e, value_node, field_type & ~kQualMask), field_type & ~kQualMask, false);
         }
         store_member(e, value, address, layout, field, bits);
     }

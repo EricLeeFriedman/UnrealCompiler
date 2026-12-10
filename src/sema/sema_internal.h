@@ -140,8 +140,10 @@ enum : u32 { kDeduceAddress = 0xFFFFFFFFu };
 enum : u32 { kMaxCallArgs = 32 };
 // Which of two function templates is the more specialized for a call with `argc` arguments, by
 // whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`
-// is, 0 if neither or both. For templates outside every class template.
-int function_template_order(Sema* s, u32 a, u32 b, u32 argc);
+// is, 0 if neither or both. For templates outside every class template. `swap`: of two
+// operators, one tried with its operands swapped, so each parameter is set against the other's
+// other one.
+int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 // Of two function templates alike but for their constraints, where only one has any: -1 if it
 // is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
 // have constraints (which subsumes which is not worked out).
@@ -600,6 +602,8 @@ struct OverloadResult {
     bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
+    u8 user_operands;  // Chosen: bit i if argument i (operand i, for an operator) goes through a
+                       // constructor or a conversion function, or into an ellipsis
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;

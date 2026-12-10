@@ -1,0 +1,15 @@
+struct Base { int a; int c; };
+struct Derived : Base {
+  int b;
+  // The base declares no operator=: its move assignment, given it, takes the derived xvalue.
+  Derived& operator=(Derived&& r) { Base::operator=(static_cast<Derived&&>(r)); b = r.b * 2; return *this; }
+};
+int run() {
+  Derived x = {};
+  Derived y = {};
+  y.a = 3;
+  y.c = 5;
+  y.b = 4;
+  x = static_cast<Derived&&>(y);
+  return x.a + x.c * 10 + x.b * 100;
+}

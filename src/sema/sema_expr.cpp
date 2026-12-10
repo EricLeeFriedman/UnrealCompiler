@@ -3287,8 +3287,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     bool derived = same;
                     Why base_why = Why::None;
                     if (!derived && fc.kind == TypeKind::Record && !is_base_of(s, Entity{qc.a, qc.d}, Entity{fc.a, fc.d}, &derived, &base_why, 0)) derived = false;
-                    bool moves = from.category != kLvalue && same;
-                    if ((from.category != kLvalue && !same) || !derived) return unknown();
+                    // (An xvalue of a class derived from it binds to the move assignment's reference
+                    // too: "FPeer::operator=(MoveTemp(Rhs))" of a derived Rhs.)
+                    bool moves = from.category != kLvalue;
+                    if ((from.category == kPrvalue && !same) || !derived) return unknown();
                     s->callees.put(node_key(t, node), (u64{moves && can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
                     return lvalue(self);
                 }

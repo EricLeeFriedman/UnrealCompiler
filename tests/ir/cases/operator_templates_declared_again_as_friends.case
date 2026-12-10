@@ -1,0 +1,12 @@
+template <class T> struct WP;
+template <class L, class R> requires requires { (L*)nullptr == (R*)nullptr; }
+bool operator==(const WP<L>& a, const WP<R>& b);
+template <class T> struct WP {
+    T* f;
+    template <class L, class R> requires requires { (L*)nullptr == (R*)nullptr; }
+    friend bool operator==(const WP<L>& a, const WP<R>& b);
+};
+template <class L, class R> requires requires { (L*)nullptr == (R*)nullptr; }
+inline bool operator==(const WP<L>& a, const WP<R>& b) { return a.f == b.f; }
+struct P { int x; };
+int run() { P p{1}; WP<P> a{&p}, b{&p}, c{nullptr}; return (a == b) + (a == c) * 10 + (a != c) * 100; }

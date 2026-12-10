@@ -1700,10 +1700,19 @@ int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false
 // N> requires (std::is_integral_v<N>)" declared and then defined).
 static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u32 b_tok, u32 b_end, const Deduction& db) {
     const Parser* p = s->p;
-    if (a_end <= a_tok || b_end <= b_tok || a_end - a_tok != b_end - b_tok || a_end - a_tok > 1024) return false;
-    for (u32 i = 0; i < a_end - a_tok; ++i) {
-        const PpToken& x = tok_at(s, a_tok + i);
-        const PpToken& y = tok_at(s, b_tok + i);
+    if (a_end <= a_tok || b_end <= b_tok || a_end - a_tok > 1024 || b_end - b_tok > 1024) return false;
+    // (What may be written between the clause and the name in one declaration and not in
+    // another is passed over: "friend", "inline", "static", "constexpr".)
+    auto passed = [&](u32 tok) {
+        Kw k = kw_at(s, tok);
+        return k == Kw::friend_ || k == Kw::inline_ || k == Kw::forceinline || k == Kw::static_ || k == Kw::constexpr_;
+    };
+    for (u32 i = a_tok, j = b_tok;; ++i, ++j) {
+        while (i < a_end && passed(i)) ++i;
+        while (j < b_end && passed(j)) ++j;
+        if (i == a_end || j == b_end) return i == a_end && j == b_end;
+        const PpToken& x = tok_at(s, i);
+        const PpToken& y = tok_at(s, j);
         if (x.kind != y.kind) return false;
         if (x.kind == Tok::Identifier) {
             if (x.ident == y.ident) continue;
@@ -1719,14 +1728,23 @@ static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u3
             if (!same) return false;
         }
     }
-    return true;
+}
+
+// The scope a function template is a member of: for a friend declared in a class, the
+// namespace around the class.
+static u32 template_home_scope(const Parser* p, u32 tmpl) {
+    u32 scope = p->decls.data[tmpl].scope;
+    u32 fn = p->decls.data[tmpl].target;
+    bool is_friend = (p->decls.data[tmpl].flags & kDeclFriend) || (fn != 0 && (p->decls.data[fn].flags & kDeclFriend));
+    for (u32 steps = 0; is_friend && scope > 1 && p->scopes.data[scope].kind != ScopeKind::Namespace && steps < 64; ++steps) scope = p->scopes.data[scope].parent;
+    return scope;
 }
 
 bool function_template_again(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
     u32 b_fn = p->decls.data[b].target;
-    if (a_fn == 0 || b_fn == 0 || p->decls.data[a].scope != p->decls.data[b].scope) return false;
+    if (a_fn == 0 || b_fn == 0 || template_home_scope(p, a) != template_home_scope(p, b)) return false;
     if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
     u32 a_clause = leading_requires(s, a_fn);
     u32 b_clause = leading_requires(s, b_fn);

@@ -3864,6 +3864,14 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 // (That instance's class is named as "this" names it: by the template's first
                 // declaration, which a declaration before the definition may be.)
                 if (class_inst != 0 && class_inst == t->cls_inst && t->cls == d.parent) class_key = tag_key(s, t->cls);
+                // (So is a class template's instance named from outside it: "&STableRow<T>::IsSelected",
+                // where the template is declared before its definition.)
+                u32 class_tmpl = class_inst != 0 ? s->insts.data[class_inst].tmpl : 0;
+                if (class_tmpl != 0 && p->decls.data[class_tmpl].kind == DeclKind::ClassTemplate && p->decls.data[class_tmpl].name == p->decls.data[d.parent].name &&
+                    p->decls.data[class_tmpl].scope == p->decls.data[d.parent].scope) {
+                    u32 first = p->decls.data[template_key(s, class_tmpl)].target;
+                    if (first != 0) class_key = first;
+                }
                 if (class_inst != 0 && class_inst == t->cls_inst && t->this_type != 0) {
                     return prvalue(type_member_pointer(s, member_type.type, canonical(s, t->this_type) & ~kQualMask));
                 }

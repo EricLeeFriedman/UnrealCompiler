@@ -1215,6 +1215,7 @@ bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayou
 Str virtual_base_address(Emit* e, Str object, u32 vbptr_offset, u32 index);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 Str offset_address(Emit* e, Str address, u64 offset);
+Str virtual_base_part(Emit* e, Str address, QualType from, QualType to);
 
 // Where, in an object of class `from`, the part that is its base `to` begins; or for a base
 // `from` of `to`, the same number with *down set. False if neither is a base of the other.
@@ -1378,10 +1379,28 @@ Str reference_to(Emit* e, Val object, QualType referred) {
             if (e->why != nullptr) return Str{};
             return made.text;
         }
+        if (object.is_lvalue) {
+            Str place = virtual_base_part(e, object.text, from, to);
+            if (place.len != 0 || e->why != nullptr) return place;
+        }
         fail(e, "a reference bound to an object of a class that is not derived from its own");
         return Str{};
     }
     return offset_address(e, object.text, offset);
+}
+
+// The address of the part of class `to` in the object of class `from` at `address`, when that
+// part is in one of its virtual bases: read from the object's vbtable. Empty if it is not.
+Str virtual_base_part(Emit* e, Str address, QualType from, QualType to) {
+    Sema* s = e->s;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, from, &why);
+    const RecordLayout* target = sema_type_layout(s, to, &why);
+    const RecordLayout* vbase = nullptr;
+    u32 index = 0;
+    u64 within = 0;
+    if (layout == nullptr || target == nullptr || !vbase_place(s, layout, 0, target, &vbase, &index, &within)) return Str{};
+    return offset_address(e, virtual_base_address(e, address, layout->vbptr_offset, index), within);
 }
 
 // ---- how values are passed -------------------------------------------------------------------
@@ -2256,7 +2275,21 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     u64 offset = 0;
     u32 bit = 0;
     u32 owner_inst = 0;
-    if (layout == nullptr || !field_place(s, layout, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) return fail(e, "a member whose place is not known");
+    if (layout == nullptr) return fail(e, "a member whose place is not known");
+    if (!field_place(s, layout, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) {
+        // A member of a virtual base: that base is found through the object's vbtable.
+        bool found = false;
+        for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && !found && (layout->flags & kLayoutVbptr); ++i) {
+            const BasePlace& base = s->bases.data[layout->first_base + i];
+            const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+            u32 index = 0;
+            if (inner == nullptr || !field_place(s, inner, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) continue;
+            if (!vbtable_index(s, layout, inner, &index, 0)) break;
+            address = virtual_base_address(e, address, layout->vbptr_offset, index);
+            found = true;
+        }
+        if (!found) return fail(e, "a member whose place is not known");
+    }
     if (bit_width != 0) {
         // A bit-field: some of the bits of the bytes from there. (They never reach past the
         // unit of the declared type the field is in, so 64 bits hold them.)
@@ -5107,8 +5140,12 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
         bool derived = false;
         Why why = Why::None;
         if (is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) && derived) {
-            fail(e, "a reference bound to a base whose place is not known");
-            return Str{};
+            // (Its place is read from the object's vbtable, "istream" bound to "ios_base&".)
+            Val object = expr(e, arg);
+            if (e->why != nullptr) return Str{};
+            Str place = object.is_lvalue ? virtual_base_part(e, object.text, from, target) : Str{};
+            if (place.len == 0 && e->why == nullptr) fail(e, "a reference bound to a base whose place is not known");
+            return place;
         }
     }
     const RecordLayout* layout = plain_layout(s, target);

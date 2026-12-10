@@ -1635,9 +1635,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // Arguments written for a parameter pack: all that are left, where the pack is the
             // template's last parameter ("f<A, Ts...>(args)"), or where only packs follow it, which
             // the call deduces ("template <class... Es, class... Ts> f(Ts&&...)", MakeTupleImpl).
-            // (For one followed by others, how many of them are the pack's is not followed.)
-            for (u32 k = i + 1; k < d.count; ++k) {
-                if (!(p->decls.data[d.params[k]].flags & kDeclPack)) return -1;
+            // (Or followed by others, which then are all deduced: a pack takes every argument
+            // written from its place on, "shuffle<1, 0>(v)" for "template <int... Ix, int N,
+            // typename T>". Where what is written is not all of the pack's kind, that is not
+            // followed.)
+            bool others = false;
+            for (u32 k = i + 1; k < d.count; ++k) others |= !(p->decls.data[d.params[k]].flags & kDeclPack);
+            if (others) {
+                DeclKind pack_kind = p->decls.data[d.params[i]].kind;
+                for (u32 k = i; k < written_count; ++k) {
+                    bool fits = (pack_kind == DeclKind::TemplateTypeParam && written[k].kind == ArgKind::Type) ||
+                                (pack_kind == DeclKind::TemplateValueParam && written[k].kind == ArgKind::Value && written[k].reserved == 0);
+                    if (!fits) return -1;
+                }
             }
             if (i + 1 == written_count && written[i].kind == ArgKind::Pack) {
                 d.slots[i] = written[i];
@@ -1657,8 +1667,21 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // A value for a type parameter or a type for a value parameter: not this template
         // ("get<0>(t)" and the "template <class T, class... Ts> get(tuple<Ts...>&)" beside it).
         DeclKind param_kind = p->decls.data[d.params[i]].kind;
+        // (Likewise a class or a value for a template template parameter, and a template
+        // for any other: "makeScoped<T, TCreator, TDestroyer>" beside a "template <class T,
+        // template <class...> class TCreatorTemplate, ...>" one.)
         if ((param_kind == DeclKind::TemplateTypeParam && written[i].kind == ArgKind::Value) ||
-            (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Type)) {
+            (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Type) ||
+            (param_kind == DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Value) ||
+            (param_kind != DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Template)) {
+            return 0;
+        }
+        if (param_kind == DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Type) {
+            // (A class template's own name inside it stands for the template too, there as a
+            // specialization that depends on its parameters: left unanswered.)
+            const Type wt = written[i].type != 0 && !is_unresolved(s, written[i].type) ? canonical_type(s, written[i].type) : Type{};
+            if (wt.kind == TypeKind::None) return -1;
+            if (wt.kind == TypeKind::Record && wt.d != 0 && (s->insts.data[wt.d].flags & (kInstDependent | kInstRaw))) return -1;
             return 0;
         }
         d.slots[i] = written[i];
@@ -2863,6 +2886,12 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
                     for (u32 k = 0; k < written; ++k) least += s->targs.data[(pa.value >> 32) + k].kind != ArgKind::Expansion;
                     if (has < least || (least == written && has != written)) return true;
                     continue;
+                }
+                // (Two numbers, "Vec<1, T>" given a Vec<2, float>: where both are small and not
+                // negative, however each was typed, they are the same number only if equal.)
+                if (pa.kind == ArgKind::Value && ga.kind == ArgKind::Value && pa.reserved == 0 && ga.reserved == 0 && pa.value < (u64{1} << 31) &&
+                    ga.value < (u64{1} << 31) && pa.value != ga.value) {
+                    return true;
                 }
                 if (pa.kind != ArgKind::Type || ga.kind != ArgKind::Type) continue;
                 // (Qualifiers apart: "const T" is deduced from a const type.)

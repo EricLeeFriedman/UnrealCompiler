@@ -6589,7 +6589,10 @@ Val call_expr(Emit* e, u32 node) {
         if (e->why != nullptr) return Val{};
         if (!from.is_lvalue || !class_offset(s, from.type & ~kQualMask, assigned, &from_offset, &down) || down) return fail(e, "an assignment by name from something else");
         Str source = offset_address(e, from.text, from_offset);
+        // (Anything else of the class is moved, where the class is given an operator= that moves.)
+        e->moving = body_assignment_moves(&e->typer, node);
         copy_object(e, to, source, assigned, true, 0);
+        e->moving = false;
         Val v = {};
         v.text = to;
         v.type = assigned;

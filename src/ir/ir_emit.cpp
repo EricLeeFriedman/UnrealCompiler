@@ -9898,6 +9898,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
                 value_into(e, after, to, type);
             } else if (body_constructor(&e->typer, type, node, false).kind != Overload::None) {
                 construct_into(e, type, node, false, to);
+            } else if (p->nodes.data[after].next == 0) {
+                value_into(e, after, to, type);  // (converted by a conversion function of x's)
             } else {
                 fail(e, "a temporary made by no constructor from what it is given");
             }

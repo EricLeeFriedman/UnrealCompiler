@@ -1,0 +1,4 @@
+struct V { int a; int b; V(int x, int y) : a(x), b(y) {} };
+struct C { int n; operator V() const { return V(n, n * 2); } };
+inline int take(V v) { return v.a + v.b * 10; }
+int run() { C c{3}; V v = V(c); return take(V(c)) + v.a * 100; }

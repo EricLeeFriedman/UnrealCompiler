@@ -1,0 +1,12 @@
+template <typename T, unsigned I> struct ParmBase { T Value; };
+template <unsigned... I> struct Seq {};
+template <typename F, typename S> struct Parms;
+template <typename... A, unsigned... I>
+struct Parms<void(A...), Seq<I...>> : ParmBase<A, I>... {
+    int Count;
+    template <typename... C>
+    Parms(C&&... Args) : ParmBase<A, I>{ static_cast<C&&>(Args) }..., Count(sizeof...(C)) {}
+};
+int none() { Parms<void(), Seq<>> p; return p.Count; }
+int two(int a, int b) { Parms<void(int, int), Seq<0, 1>> p(a, b); return static_cast<ParmBase<int, 0>&>(p).Value * 10 + static_cast<ParmBase<int, 1>&>(p).Value + p.Count * 100; }
+int run() { return none() + two(4, 5); }

@@ -89,6 +89,11 @@ static bool same_template_params(const Sema* s, u32 a, u32 b) {
     }
 }
 
+static bool is_own_param(const Parser* p, u32 fn, u32 decl) {
+    const Decl& d = p->decls.data[decl];
+    return d.kind == DeclKind::Param && p->scopes.data[d.scope].kind == ScopeKind::Function && p->scopes.data[d.scope].owner == fn;
+}
+
 bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     const Parser* p = s->p;
     if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
@@ -109,11 +114,12 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
         if (w == Why::Cycle || w == Why::Auto || w == Why::Decltype) {
             // What it returns is what its body returns, which is what is being asked for:
             // the two are told to be one by their parameters, and by "const" after them.
+            // (Its own parameters: a lambda's in the body are among its children too.)
             u32 a = p->decls.data[fn].first_child;
             u32 b = p->decls.data[other].first_child;
             for (;;) {
-                while (a != 0 && p->decls.data[a].kind != DeclKind::Param) a = p->decls.data[a].next;
-                while (b != 0 && p->decls.data[b].kind != DeclKind::Param) b = p->decls.data[b].next;
+                while (a != 0 && !is_own_param(p, fn, a)) a = p->decls.data[a].next;
+                while (b != 0 && !is_own_param(p, other, b)) b = p->decls.data[b].next;
                 if (a == 0 || b == 0) break;
                 QualType ta = decl_type(s, a, inst);
                 QualType tb = decl_type(s, b, inst);
@@ -2443,6 +2449,12 @@ bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* c
             const Type c = canonical_type(s, type);
             if (steps == 8) return false;
             Expr next = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, type)), kNameOperatorTok + static_cast<u32>(Tok::Arrow), 0);
+            if (next.type == 0) {
+                // (A template, which that does not choose.)
+                u32 inst = 0;
+                u32 fn = body_arrow_function(s, type, &inst);
+                if (fn != 0) next = call_result(s, fn, inst);
+            }
             if (next.type == 0) return false;
             type = next.type;
         }
@@ -7488,6 +7500,15 @@ u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
     base_functions_of_using(s, &found, inst);
     bool certain = false;
     u32 fn = pick_function(s, found, *inst, 0, qt_quals(canonical(s, cls)), &certain);
+    if (fn == 0 && certain) {
+        // Not told by the number of arguments: a template among them, std::shared_ptr's
+        // "template <class _Ty2 = _Ty, enable_if_t<!is_array_v<_Ty2>, int> = 0> _Ty2* operator->() const".
+        Expr object = lvalue(canonical(s, cls));
+        OverloadResult r = resolve_call(s, 0, found, kNameOperatorTok + static_cast<u32>(Tok::Arrow), *inst, &object, nullptr, 0, false, nullptr, 0);
+        if (r.kind != Overload::Chosen) return 0;
+        fn = r.decl;
+        *inst = r.inst;
+    }
     if (fn == 0 || !certain) return 0;
     want_body(s, fn, *inst);
     return fn;

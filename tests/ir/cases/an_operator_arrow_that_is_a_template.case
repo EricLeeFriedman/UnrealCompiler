@@ -1,0 +1,28 @@
+// "p->f()" through an operator-> that is a template, which std::shared_ptr's is:
+// "template <class _Ty2 = _Ty, enable_if_t<!is_array_v<_Ty2>, int> = 0> _Ty2* operator->() const".
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> constexpr bool is_array_v = false;
+template <class T> struct Ptr {
+    T* p;
+    template <class T2 = T, enable_if_t<!is_array_v<T2>, int> = 0>
+    T2* operator->() const { return p; }
+};
+struct A {
+    int m;
+    int Get() const { return m * 2; }
+};
+struct Outer {
+    Ptr<A> inner;
+    const Ptr<A>& operator->() const { return inner; }
+};
+int run() {
+    A a = {};
+    a.m = 4;
+    Ptr<const A> c = {&a};
+    Ptr<A> m = {&a};
+    m->m += 1;
+    Outer o = {m};
+    return c->Get() * 100 + m->m * 10 + o->m;
+}

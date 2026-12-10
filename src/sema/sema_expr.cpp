@@ -6920,16 +6920,17 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                     param = canonical(s, pc.a);
                     pc = type_of(s, param);
                 }
-                if (argc == 1 && pc.kind == TypeKind::Record && pc.d != 0) {
+                if (pc.kind == TypeKind::Record && pc.d != 0) {
                     // "T({a, b})" by the constructor that takes a std::initializer_list: as "T{a, b}"
-                    // makes it, if every element is something an element is made from.
+                    // makes it, if every element is something an element is made from. (Or one
+                    // of several arguments, "T{N, F, {{V, C}, {U, D}}}": the list it is given.)
                     const Inst& in = s->insts.data[pc.d];
                     u32 tmpl = in.tmpl;
                     Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
                     if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) {
                         const TArg element = in.arg_count == 1 ? s->targs.data[in.first_arg] : TArg{};
                         if (element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return unknown_result;
-                        for (u32 item = p->nodes.data[list_nodes[0]].first; item != 0; item = p->nodes.data[item].next) {
+                        for (u32 item = p->nodes.data[list_nodes[i]].first; item != 0; item = p->nodes.data[item].next) {
                             if (p->nodes.data[item].kind == NodeKind::Pack) {
                                 // ("{ C::StaticStruct()... }": each element of the pack.)
                                 PackUse use = {};
@@ -6951,6 +6952,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                             Expr one = p->nodes.data[item].kind == NodeKind::InitList ? Expr{} : type_expr(t, item, depth + 1);
                             if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
                         }
+                        if (argc != 1) continue;
                         r.list_element = element.type;
                         return r;
                     }

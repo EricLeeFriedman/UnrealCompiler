@@ -1,0 +1,11 @@
+struct V { float x, y; };
+struct scalarf { V value; };
+struct get_x {
+  operator float() const { return in.x; }
+  operator scalarf() const { return scalarf{in}; }
+  V in;
+};
+struct Span { long long t; Span(long long v) : t(v) {} Span operator*(float f) const { return Span((long long)(t * f)); } };
+inline Span operator*(float s, const Span& t) { return t * s; }
+inline get_x qx(V v) { return get_x{v}; }
+int run() { V q{3, 2}; float y = 5; float a = qx(q) * y; Span b = 2.0f * Span(4); return (int)a + (int)b.t * 10; }

@@ -1932,6 +1932,8 @@ OverloadResult choose(Set* set) {
                 u8 level = c.conv[i].rank == Rank::Exact ? 1 : c.conv[i].rank == Rank::User || c.conv[i].rank == Rank::Ellipsis ? 3 : 2;
                 out.worst = max_of(out.worst, level);
                 if (c.conv[i].rank == Rank::Exact || c.conv[i].rank == Rank::Promotion) out.far = false;
+                u32 operand = c.reversed && c.conv_count == 2 ? 1 - i : i;
+                if (level == 3 && operand < 8) out.user_operands |= u8(1u << operand);
             }
             out.value = expr_of_declared(s, c.result, false);
             out.decl = c.decl;

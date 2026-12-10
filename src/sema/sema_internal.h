@@ -585,6 +585,8 @@ struct OverloadResult {
     bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
+    u8 user_operands;  // Chosen: bit i if argument i (operand i, for an operator) goes through a
+                       // constructor or a conversion function, or into an ellipsis
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;

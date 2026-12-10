@@ -91,7 +91,16 @@ static bool same_written(Sema* s, u32 ta, u32 a, u32 a_end, u32 skip_a, u32 tb, 
     for (;;) {
         if (a == skip_a && a < a_end) ++a;
         if (b == skip_b && b < b_end) ++b;
-        if (a >= a_end || b >= b_end) return a >= a_end && b >= b_end;
+        if (a >= a_end && b >= b_end) return true;
+        if (a >= a_end || b >= b_end) {
+            // ("is_ctx<C>>": the ">" that ends the type was half of a ">>", which the parser
+            // split, leaving the other half's token after the type's. Alike if the other's
+            // last token is that ">".)
+            u32 rest = a >= a_end ? b : a;
+            u32 rest_end = a >= a_end ? b_end : a_end;
+            Tok after = tok_at(s, a >= a_end ? a_end : b_end).kind;
+            return rest + 1 == rest_end && tok_at(s, rest).kind == Tok::Greater && (after == Tok::Greater || after == Tok::GreaterEqual || after == Tok::GreaterGreater);
+        }
         const PpToken& x = tok_at(s, a);
         const PpToken& y = tok_at(s, b);
         if (x.kind != y.kind) return false;

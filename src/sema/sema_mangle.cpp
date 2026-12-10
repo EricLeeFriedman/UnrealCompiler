@@ -292,8 +292,9 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put_number(m, static_cast<i64>(arg.value));
                 return true;
             }
-            if (vt.kind == TypeKind::Pointer && arg.value == 0) {
-                // A null pointer, as "std::enable_if_t<...>* = nullptr" is given: zero.
+            if ((vt.kind == TypeKind::Pointer && arg.value == 0) || (vt.kind == TypeKind::Builtin && vt.builtin == Builtin::NullPtr && !m->auto_value)) {
+                // A null pointer, as "std::enable_if_t<...>* = nullptr" is given, or the
+                // std::nullptr_t one is ("enable_if_t<..., std::nullptr_t> = nullptr"): zero.
                 put(m, str_lit("$0A@"));
                 return true;
             }

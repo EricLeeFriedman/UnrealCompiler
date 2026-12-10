@@ -1,0 +1,12 @@
+template <class T, class P> class RegImpl { public: int k; };
+struct Params;
+template <class T> using Reg = RegImpl<T, Params>;
+struct Base { int v; Base(int x) : v(x) {} int Generic() { return v; } };
+template <class P, template <class> class R> class Ext : public Base {
+public:
+    Ext() : Base(3) {}
+    int Get() { return Generic() + 1; }
+};
+struct Params {};
+class Scene : public Ext<Params, Reg> {};
+int run() { Scene s; return s.Get(); }

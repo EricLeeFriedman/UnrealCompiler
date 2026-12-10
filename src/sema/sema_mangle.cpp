@@ -458,6 +458,13 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             u32 tmpl = static_cast<u32>(arg.value);
             u32 around = static_cast<u32>(arg.value >> 32);
             const Decl& td = p->decls.data[tmpl];
+            if (td.kind == DeclKind::AliasTemplate && td.name != 0 && td.name < kNameSpecial) {
+                // An alias template: "$$Y" and its name ("TSceneUniformBufferMemberRegistration"
+                // given to TExtensibleUniformBuffer), as clang writes it.
+                put(m, str_lit("$$Y"));
+                put_name(m, ident_text(s, td.name));
+                return put_scope(m, tmpl, around);
+            }
             if (td.kind != DeclKind::ClassTemplate || td.target == 0 || td.name == 0 || td.name >= kNameSpecial) return false;
             const char* key = sema_class_keyword(s, td.target);
             put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');

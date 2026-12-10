@@ -1,0 +1,20 @@
+template<class T> struct NN { T p; NN(T x) : p(x) {} T operator->() const { return p; } };
+struct Node { int v; };
+struct State { Node n; template<class X, class... A> Node& AddTask(A&&... a) { n.v += sizeof...(a) * 10 + (int)sizeof(X); return n; } };
+struct Data { Node n; template<class X, class... A> Node& AddGlobalTask(A&&... a) { n.v += sizeof...(a) * 100; return n; } };
+template<class A, class B> struct Same { static constexpr bool V = false; }; template<class A> struct Same<A, A> { static constexpr bool V = true; };
+int run() {
+  auto make = []<typename T, typename... TArgs>(NN<T*> s, const int tag, TArgs&&... args) -> Node&
+    requires Same<T, State>::V || Same<T, Data>::V
+  {
+    Node* r = nullptr;
+    if constexpr (Same<T, State>::V) r = &s->template AddTask<char>(args...);
+    else r = &s->template AddGlobalTask<short>(args...);
+    r->v += tag;
+    return *r;
+  };
+  State st{}; Data d{};
+  make(NN<Data*>(&d), 1, "x");
+  Node& n = make(NN<State*>(&st), 2, "y", 3);
+  return n.v + d.n.v * 1000;
+}

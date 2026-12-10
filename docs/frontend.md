@@ -1724,6 +1724,14 @@ initializer is plainly a string literal or an address, is that initializer where
 local of a lambda in a variable's initializer types its decltype where that initializer is
 (UE_LOGF's static record in a console command's lambda).
 
+An operator== declared "= default" ("bool operator==(const X&) const = default;", or a friend
+taking two) is generated where it is used: the bases, then the members, compared in order, each
+class by the operator== chosen for it, an array element by element, a number or pointer by its
+value, and false at the first that differs. A copy or move assignment declared "= default" and
+called by its name ("a.operator=(MoveTemp(b))") assigns the bases and members as an implicit
+one does. A call that leaves arguments to their defaults finds them in any declaration of the
+function, as where a header's declaration gives them and the call finds the definition.
+
 An array of pointers of a namespace or a static member is given its elements as constants
 where each is a variable's address, through casts that keep it ("(const FPropertyParamsBase*)
 &NewProp_X" in UHT's PropPointers tables). A static member's definition outside its class

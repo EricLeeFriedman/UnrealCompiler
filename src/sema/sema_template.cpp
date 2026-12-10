@@ -2176,6 +2176,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // or a "const float*".)
             QualType wanted_class = wanted;
             Type given = canonical_type(s, args[i].type);
+            // (An array given to a pointer by value is a pointer to its first element: "const TQuat<T>*"
+            // given a "double[4]".)
+            bool by_value = wt.kind != TypeKind::LValueRef && wt.kind != TypeKind::RValueRef;
+            if (by_value && wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Array) {
+                given = canonical_type(s, type_pointer(s, given.a));
+                given_kind = TypeKind::Pointer;
+            }
             if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) {
                 wanted_class = canonical(s, type_of(s, wanted).a);
                 given = canonical_type(s, given.a);

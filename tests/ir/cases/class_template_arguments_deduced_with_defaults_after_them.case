@@ -1,0 +1,14 @@
+struct Prov {};
+template <class T, class P = Prov> class Strong;
+struct UObj { int v; };
+template <class T, class P> class Strong {
+    T* Ptr;
+public:
+    Strong(decltype(nullptr) = nullptr) : Ptr(nullptr) {}
+    explicit Strong(T* p) : Ptr(p) {}
+    Strong(const Strong& o) : Ptr(o.Ptr) {}
+    template <class O, class OP> Strong(const Strong<O, OP>& o) : Ptr(o.Get()) {}
+    Strong& operator=(const Strong& o) { Ptr = o.Ptr; return *this; }
+    T* Get() const { return Ptr; }
+};
+int run() { UObj o = {7}; Strong<UObj> s; s = Strong(&o); return s.Get()->v; }

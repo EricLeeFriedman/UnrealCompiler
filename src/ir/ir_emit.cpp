@@ -326,6 +326,8 @@ struct Emit {
     const Val* call_given;       //   and its operands, worked out already: the object first if the function
     u32 call_given_count;        //   is a member that takes one, then the arguments
     Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
+    u32 try_depth;               // how many try blocks and handlers deep what is generated is
+    bool personality;            // the function has been given __CxxFrameHandler3 as its personality
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
 
@@ -1213,6 +1215,7 @@ bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayou
 Str virtual_base_address(Emit* e, Str object, u32 vbptr_offset, u32 index);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 Str offset_address(Emit* e, Str address, u64 offset);
+Str virtual_base_part(Emit* e, Str address, QualType from, QualType to);
 
 // Where, in an object of class `from`, the part that is its base `to` begins; or for a base
 // `from` of `to`, the same number with *down set. False if neither is a base of the other.
@@ -1376,10 +1379,28 @@ Str reference_to(Emit* e, Val object, QualType referred) {
             if (e->why != nullptr) return Str{};
             return made.text;
         }
+        if (object.is_lvalue) {
+            Str place = virtual_base_part(e, object.text, from, to);
+            if (place.len != 0 || e->why != nullptr) return place;
+        }
         fail(e, "a reference bound to an object of a class that is not derived from its own");
         return Str{};
     }
     return offset_address(e, object.text, offset);
+}
+
+// The address of the part of class `to` in the object of class `from` at `address`, when that
+// part is in one of its virtual bases: read from the object's vbtable. Empty if it is not.
+Str virtual_base_part(Emit* e, Str address, QualType from, QualType to) {
+    Sema* s = e->s;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, from, &why);
+    const RecordLayout* target = sema_type_layout(s, to, &why);
+    const RecordLayout* vbase = nullptr;
+    u32 index = 0;
+    u64 within = 0;
+    if (layout == nullptr || target == nullptr || !vbase_place(s, layout, 0, target, &vbase, &index, &within)) return Str{};
+    return offset_address(e, virtual_base_address(e, address, layout->vbptr_offset, index), within);
 }
 
 // ---- how values are passed -------------------------------------------------------------------
@@ -2254,7 +2275,21 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     u64 offset = 0;
     u32 bit = 0;
     u32 owner_inst = 0;
-    if (layout == nullptr || !field_place(s, layout, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) return fail(e, "a member whose place is not known");
+    if (layout == nullptr) return fail(e, "a member whose place is not known");
+    if (!field_place(s, layout, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) {
+        // A member of a virtual base: that base is found through the object's vbtable.
+        bool found = false;
+        for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && !found && (layout->flags & kLayoutVbptr); ++i) {
+            const BasePlace& base = s->bases.data[layout->first_base + i];
+            const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+            u32 index = 0;
+            if (inner == nullptr || !field_place(s, inner, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) continue;
+            if (!vbtable_index(s, layout, inner, &index, 0)) break;
+            address = virtual_base_address(e, address, layout->vbptr_offset, index);
+            found = true;
+        }
+        if (!found) return fail(e, "a member whose place is not known");
+    }
     if (bit_width != 0) {
         // A bit-field: some of the bits of the bytes from there. (They never reach past the
         // unit of the declared type the field is in, so 64 bits hold them.)
@@ -5105,8 +5140,12 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
         bool derived = false;
         Why why = Why::None;
         if (is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) && derived) {
-            fail(e, "a reference bound to a base whose place is not known");
-            return Str{};
+            // (Its place is read from the object's vbtable, "istream" bound to "ios_base&".)
+            Val object = expr(e, arg);
+            if (e->why != nullptr) return Str{};
+            Str place = object.is_lvalue ? virtual_base_part(e, object.text, from, target) : Str{};
+            if (place.len == 0 && e->why == nullptr) fail(e, "a reference bound to a base whose place is not known");
+            return place;
         }
     }
     const RecordLayout* layout = plain_layout(s, target);
@@ -7549,6 +7588,12 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
         fail(e, "a list of several initializers for a union");
         return;
     }
+    // ("{}" for a class with virtual functions, which is no aggregate: zeros, then what the
+    // constructor it is given without declaring one does.)
+    if (layout != nullptr && items.first == 0 && (layout->flags & kLayoutPolymorphic) && layout->vbase_count == 0) {
+        default_into(e, type, to, true, 0);
+        return;
+    }
     list_items_into(e, items.first, to, type, false);
 }
 
@@ -8870,6 +8915,7 @@ Val subscript_expr(Emit* e, u32 node) {
 
 }  // namespace
 Val throw_expr(Emit* e, u32 node);  // (below, with the special members it makes)
+void try_statement(Emit* e, u32 node);
 namespace {
 
 Val expr(Emit* e, u32 node) {
@@ -11659,7 +11705,7 @@ void statement_inner(Emit* e, u32 node) {
             statement(e, n.last);
             return;
         }
-        case NodeKind::Try: fail(e, "try"); return;
+        case NodeKind::Try: try_statement(e, node); return;
         case NodeKind::Label:
         case NodeKind::Goto: {
             // A goto leaves the statements it is in for one around them, or stays in its own:
@@ -15142,28 +15188,36 @@ static Str eh_special(Emit* e, QualType type, u32 kind) {
     return name;
 }
 
-// One catchable type: its TypeDescriptor and CatchableType, defined; the CatchableType's name.
-static Str eh_catchable(Emit* e, QualType type, u64 offset, bool simple, Str copy, u64 size) {
+// The TypeDescriptor of `type` (its type_info), defined; its name. Empty if it has no name yet.
+static Str eh_type_descriptor(Emit* e, QualType type) {
     Sema* s = e->s;
     Module* m = e->m;
     Arena* a = m->scratch;
     bool record = canonical_type(s, type).kind == TypeKind::Record;
     u64 code_at = arena_pos(a);
     if (!sema_mangle_type(s, canonical(s, type) & ~kQualMask, a)) {
-        fail(e, "a thrown object of a type with no mangled name yet");
+        fail(e, "an exception of a type with no mangled name yet");
         return Str{};
     }
     Str code = Str{reinterpret_cast<const char*>(a->base) + code_at, arena_pos(a) - code_at};
     u64 td_at = arena_pos(a);
     putf(a, "??_R0%s%.*s@8", record ? "?A" : "", S(code));
     Str td = Str{reinterpret_cast<const char*>(a->base) + td_at, arena_pos(a) - td_at};
-    {
-        u64 text_at = arena_pos(a);
-        u64 chars = code.len + (record ? 3 : 1) + 1;
-        putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr global { ptr, ptr, [%llu x i8] } { ptr @\"??_7type_info@@6B@\", ptr null, [%llu x i8] c\".%s%.*s\\00\" }, comdat\n\n",
-             S(td), S(td), static_cast<unsigned long long>(chars), static_cast<unsigned long long>(chars), record ? "?A" : "", S(code));
-        eh_define(m, td, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
-    }
+    eh_define(m, str_lit("??_7type_info@@6B@"), str_lit("@\"??_7type_info@@6B@\" = external constant ptr\n\n"));
+    u64 text_at = arena_pos(a);
+    u64 chars = code.len + (record ? 3 : 1) + 1;
+    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr global { ptr, ptr, [%llu x i8] } { ptr @\"??_7type_info@@6B@\", ptr null, [%llu x i8] c\".%s%.*s\\00\" }, comdat\n\n",
+         S(td), S(td), static_cast<unsigned long long>(chars), static_cast<unsigned long long>(chars), record ? "?A" : "", S(code));
+    eh_define(m, td, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
+    return td;
+}
+
+// One catchable type: its TypeDescriptor and CatchableType, defined; the CatchableType's name.
+static Str eh_catchable(Emit* e, QualType type, u64 offset, bool simple, Str copy, u64 size) {
+    Module* m = e->m;
+    Arena* a = m->scratch;
+    Str td = eh_type_descriptor(e, type);
+    if (e->why != nullptr) return Str{};
     u64 ct_at = arena_pos(a);
     putf(a, "_CT%.*s%.*s", S(td), S(copy));
     if (offset != 0) putf(a, "%llu", static_cast<unsigned long long>(offset));
@@ -15301,6 +15355,327 @@ Val throw_expr(Emit* e, u32 node) {
     putf(e->out, "  call void @_CxxThrowException(ptr %.*s, ptr @\"%.*s\")\n  unreachable\n", S(slot), S(ti));
     e->terminated = true;
     return none;
+}
+
+// ---- try -------------------------------------------------------------------------------------
+//
+// "try { ... } catch (T x) { ... }" as clang-cl writes it for the Microsoft model: every call in
+// the try block is an invoke that unwinds to a catchswitch, which names one catchpad for each
+// handler (T's TypeDescriptor, flags, and the slot the exception goes in). A handler is a funclet:
+// each call in it carries the pad's "funclet" bundle, and it leaves by catchret, to where the
+// try statement ends or to wherever it jumps or returns. The blocks are written as any others
+// are, then their text is changed: a try in a try or in a handler is not generated yet.
+
+// The function is given __CxxFrameHandler3 as its personality, once.
+static bool put_personality(Emit* e) {
+    if (e->personality) return true;
+    const char* tail = " {\nL0:\n";
+    if (e->slots_at < e->fn_start + 7 || std::memcmp(e->out->base + e->slots_at - 7, tail, 7) != 0) {
+        fail(e, "a try in a function whose start is not followed");
+        return false;
+    }
+    use_intrinsic(e, "i32 @__CxxFrameHandler3(...)");
+    Str text = str_lit(" personality ptr @__CxxFrameHandler3");
+    u64 at = e->slots_at - 7;
+    u64 tail_len = arena_pos(e->out) - at;
+    arena_push(e->out, text.len, 1);
+    std::memmove(e->out->base + at + text.len, e->out->base + at, tail_len);
+    std::memcpy(e->out->base + at, text.data, text.len);
+    e->slots_at += text.len;
+    e->personality = true;
+    return true;
+}
+
+static bool eh_starts(const char* line, u64 len, const char* prefix) {
+    u64 n = std::strlen(prefix);
+    return len >= n && std::memcmp(line, prefix, n) == 0;
+}
+
+static const char* eh_find(const char* line, u64 len, const char* needle) {
+    u64 n = std::strlen(needle);
+    for (u64 i = 0; i + n <= len; ++i) {
+        if (std::memcmp(line + i, needle, n) == 0) return line + i;
+    }
+    return nullptr;
+}
+
+// The number after "%L" at `at`, which ends at *end; kNoLabel if there is none.
+static u32 eh_label_at(const char* at, const char* limit, const char** end) {
+    u32 value = 0;
+    const char* c = at;
+    while (c < limit && *c >= '0' && *c <= '9') value = value * 10 + static_cast<u32>(*c++ - '0');
+    *end = c;
+    return c == at ? kNoLabel : value;
+}
+
+// A call that may throw: "  call ..." or "  %x = call ...", not of an intrinsic.
+static bool eh_call(const char* line, u64 len, u64* call_at, bool asm_too) {
+    u64 at = 2;
+    if (!eh_starts(line, len, "  ")) return false;
+    if (len > 3 && line[2] == '%') {
+        const char* eq = eh_find(line, len, " = call ");
+        if (eq == nullptr) return false;
+        at = static_cast<u64>(eq - line) + 3;
+        for (const char* c = line + 2; c < eq; ++c) {
+            if (*c == ' ') return false;
+        }
+    }
+    if (!eh_starts(line + at, len - at, "call ")) return false;
+    *call_at = at;
+    return eh_find(line, len, " @llvm.") == nullptr && (asm_too || eh_find(line, len, " asm ") == nullptr);
+}
+
+// The text of the function from `from` (past fn_start) on, taken out of `out` to be written again.
+static Str eh_take(Emit* e, u64 from) {
+    u64 begin = e->fn_start + from;
+    u64 len = arena_pos(e->out) - begin;
+    char* copy = static_cast<char*>(arena_push(e->scratch, len + 1, 1));
+    std::memcpy(copy, e->out->base + begin, len);
+    arena_reset_to(e->out, begin);
+    return Str{copy, len};
+}
+
+// The calls of the try block (written from `from`) as invokes that unwind to `dispatch`. A block
+// a call ends goes on in a new one, so a phi that names it as where it came from names the last.
+static void eh_invokes(Emit* e, u64 from, u32 start_block, u32 dispatch) {
+    Str text = eh_take(e, from);
+    u32 first_new = e->labels;
+    u32* last = static_cast<u32*>(arena_push(e->scratch, (u64{first_new} + 1) * sizeof(u32), alignof(u32)));
+    for (u32 i = 0; i < first_new; ++i) last[i] = i;
+    u32 current = start_block;
+    u32 next = first_new;
+    // Where each block ends up, first.
+    for (u64 at = 0; at < text.len;) {
+        const char* line = text.data + at;
+        const char* nl = static_cast<const char*>(std::memchr(line, '\n', text.len - at));
+        u64 len = nl != nullptr ? static_cast<u64>(nl - line) : text.len - at;
+        at += len + 1;
+        const char* end = nullptr;
+        u64 call_at = 0;
+        if (len > 2 && line[0] == 'L' && line[len - 1] == ':') {
+            u32 label = eh_label_at(line + 1, line + len - 1, &end);
+            if (label < first_new) current = label;
+        } else if (eh_call(line, len, &call_at, false)) {
+            if (current < first_new) last[current] = next;
+            ++next;
+        }
+    }
+    u32 label = first_new;
+    for (u64 at = 0; at < text.len;) {
+        const char* line = text.data + at;
+        const char* nl = static_cast<const char*>(std::memchr(line, '\n', text.len - at));
+        u64 len = nl != nullptr ? static_cast<u64>(nl - line) : text.len - at;
+        at += len + 1;
+        u64 call_at = 0;
+        if (eh_call(line, len, &call_at, false)) {
+            put(e->out, Str{line, call_at});
+            putf(e->out, "invoke %.*s\n          to label %%L%u unwind label %%L%u\nL%u:\n", static_cast<int>(len - call_at - 5), line + call_at + 5, label, dispatch, label);
+            ++label;
+            continue;
+        }
+        if (eh_find(line, len, " = phi ") != nullptr) {
+            // "[ v, %Ln ]": the block n ends in.
+            const char* c = line;
+            const char* limit = line + len;
+            while (c < limit) {
+                const char* found = eh_find(c, static_cast<u64>(limit - c), "%L");
+                if (found == nullptr) break;
+                put(e->out, Str{c, static_cast<u64>(found - c)});
+                const char* end = nullptr;
+                u32 n = eh_label_at(found + 2, limit, &end);
+                if (n < first_new && end + 2 <= limit && end[0] == ' ' && end[1] == ']') {
+                    putf(e->out, "%%L%u", last[n]);
+                } else {
+                    put(e->out, Str{found, static_cast<u64>(end - found)});
+                }
+                c = end;
+            }
+            put(e->out, Str{c, static_cast<u64>(limit - c)});
+            put(e->out, str_lit("\n"));
+            continue;
+        }
+        put(e->out, Str{line, nl != nullptr ? len + 1 : len});
+    }
+    e->labels = label;
+    if (e->block < first_new) e->block = last[e->block];
+}
+
+// The handler written from `from`, whose pad is %cp<pad>, as a funclet: its calls carry the
+// bundle, and a jump out of it or a return is a catchret first.
+static void eh_funclet(Emit* e, u64 from, u32 pad) {
+    Str text = eh_take(e, from);
+    u32 limit_label = e->labels;
+    u8* inside = static_cast<u8*>(arena_push(e->scratch, u64{limit_label} + 1, 1));
+    std::memset(inside, 0, u64{limit_label} + 1);
+    for (u64 at = 0; at < text.len;) {
+        const char* line = text.data + at;
+        const char* nl = static_cast<const char*>(std::memchr(line, '\n', text.len - at));
+        u64 len = nl != nullptr ? static_cast<u64>(nl - line) : text.len - at;
+        at += len + 1;
+        const char* end = nullptr;
+        if (len > 2 && line[0] == 'L' && line[len - 1] == ':') {
+            u32 label = eh_label_at(line + 1, line + len - 1, &end);
+            if (label < limit_label) inside[label] = 1;
+        }
+    }
+    Str result_slot = {};
+    for (u64 at = 0; at < text.len && e->why == nullptr;) {
+        const char* line = text.data + at;
+        const char* nl = static_cast<const char*>(std::memchr(line, '\n', text.len - at));
+        u64 len = nl != nullptr ? static_cast<u64>(nl - line) : text.len - at;
+        at += len + 1;
+        u64 call_at = 0;
+        if (eh_call(line, len, &call_at, true)) {
+            if (line[len - 1] != ')') {
+                fail(e, "a call in a handler written with attributes after it");
+                return;
+            }
+            putf(e->out, "%.*s [ \"funclet\"(token %%cp%u) ]\n", static_cast<int>(len), line, pad);
+            continue;
+        }
+        if (eh_starts(line, len, "  ret ")) {
+            u32 out_label = e->labels++;
+            if (len == 10 && eh_starts(line, len, "  ret void")) {
+                putf(e->out, "  catchret from %%cp%u to label %%L%u\nL%u:\n  ret void\n", pad, out_label, out_label);
+                continue;
+            }
+            // "ret T v": v is kept in a slot while the funclet ends.
+            const char* space = line + len;
+            while (space > line + 6 && space[-1] != ' ') --space;
+            Str type = Str{line + 6, static_cast<u64>(space - 1 - (line + 6))};
+            Str value = Str{space, static_cast<u64>(line + len - space)};
+            if (space <= line + 7 || value.len == 0 || value.data[value.len - 1] == '}' || value.data[value.len - 1] == ']' || value.data[value.len - 1] == '>') {
+                fail(e, "a return of this kind in a handler");
+                return;
+            }
+            if (result_slot.len == 0) result_slot = temp_slot(e, 64, 32);
+            if (e->why != nullptr) return;
+            Str loaded = temp_name(e);
+            putf(e->out, "  store %.*s %.*s, ptr %.*s\n  catchret from %%cp%u to label %%L%u\nL%u:\n  %.*s = load %.*s, ptr %.*s\n  ret %.*s %.*s\n",
+                 S(type), S(value), S(result_slot), pad, out_label, out_label, S(loaded), S(type), S(result_slot), S(type), S(loaded));
+            continue;
+        }
+        if (eh_starts(line, len, "  br label %L")) {
+            const char* end = nullptr;
+            u32 target = eh_label_at(line + 13, line + len, &end);
+            if (target != kNoLabel && end == line + len && (target >= limit_label || !inside[target])) {
+                putf(e->out, "  catchret from %%cp%u to label %%L%u\n", pad, target);
+                continue;
+            }
+        } else {
+            // A jump on a condition out of the handler is not followed.
+            const char* c = line;
+            const char* limit = line + len;
+            while (c < limit) {
+                const char* found = eh_find(c, static_cast<u64>(limit - c), "label %L");
+                if (found == nullptr) break;
+                const char* end = nullptr;
+                u32 target = eh_label_at(found + 8, limit, &end);
+                if (target != kNoLabel && (target >= limit_label || !inside[target])) {
+                    fail(e, "a jump on a condition out of a handler");
+                    return;
+                }
+                c = end;
+            }
+        }
+        put(e->out, Str{line, nl != nullptr ? len + 1 : len});
+    }
+}
+
+void try_statement(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (e->try_depth != 0) {
+        fail(e, "a try in a try or in a handler");
+        return;
+    }
+    u32 handlers[64] = {};
+    u32 count = 0;
+    for (u32 child = p->nodes.data[n.first].next; child != 0; child = p->nodes.data[child].next) {
+        if (count == 64) {
+            fail(e, "a try with this many handlers");
+            return;
+        }
+        handlers[count++] = child;
+    }
+    if (!put_personality(e)) return;
+    ensure_block(e);
+    u32 dispatch = e->labels++;
+    u32 after = e->labels++;
+    u32 start_block = e->block;
+    u64 body_from = arena_pos(e->out) - e->fn_start;
+    ++e->try_depth;
+    statement(e, n.first);
+    --e->try_depth;
+    if (e->why != nullptr) return;
+    if (!e->terminated) branch(e, after);
+    eh_invokes(e, body_from, start_block, dispatch);
+    u32 first_pad = e->labels;
+    e->labels += count;
+    putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [", dispatch, dispatch);
+    for (u32 i = 0; i < count; ++i) putf(e->out, "%slabel %%L%u", i != 0 ? ", " : "", first_pad + i);
+    put(e->out, str_lit("] unwind to caller\n"));
+    for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+        const Node& h = p->nodes.data[handlers[i]];
+        u32 block = h.first;
+        u32 decl = 0;
+        if (block != 0 && p->nodes.data[block].kind == NodeKind::DeclStmt) {
+            const Node& ds = p->nodes.data[block];
+            if (ds.extra > ds.ref) decl = ds.ref;
+            block = ds.next;
+        }
+        u32 pad = first_pad + i;
+        putf(e->out, "L%u:\n", pad);
+        e->block = pad;
+        e->terminated = false;
+        if (decl == 0) {
+            putf(e->out, "  %%cp%u = catchpad within %%cs%u [ptr null, i32 64, ptr null]\n", pad, dispatch);
+        } else {
+            e->at_tok = p->decls.data[decl].tok;
+            QualType type = declared_type(e, decl);
+            if (type == 0 || is_unresolved(s, type)) {
+                fail(e, "a catch parameter with no type");
+                return;
+            }
+            u32 flags = 0;
+            QualType caught = type;
+            if (is_reference(s, type)) {
+                flags |= 8;
+                caught = canonical_type(s, type).a;
+            }
+            Type ct = canonical_type(s, caught);
+            if (ct.kind == TypeKind::Pointer) {
+                QualType pointee = canonical(s, ct.a);
+                if (pointee & kQualConst) flags |= 1;
+                if (pointee & kQualVolatile) flags |= 2;
+            }
+            if (!(flags & 8) && ct.kind == TypeKind::Record && needs_destruction(s, caught, 0)) {
+                fail(e, "a class caught by value that has a destructor");
+                return;
+            }
+            Str td = eh_type_descriptor(e, caught);
+            if (e->why != nullptr) return;
+            bool named = p->decls.data[decl].name != 0;
+            putf(e->out, "  %%cp%u = catchpad within %%cs%u [ptr @\"%.*s\", i32 %u, ptr ", pad, dispatch, S(td), flags);
+            if (named) {
+                put_slot(e, decl);
+            } else {
+                put(e->out, str_lit("null"));
+            }
+            put(e->out, str_lit("]\n"));
+        }
+        u64 from = arena_pos(e->out) - e->fn_start;
+        ++e->try_depth;
+        statement(e, block);
+        --e->try_depth;
+        if (e->why != nullptr) return;
+        if (!e->terminated) branch(e, after);
+        eh_funclet(e, from, pad);
+    }
+    if (e->why != nullptr) return;
+    e->terminated = true;
+    begin_block(e, after);
 }
 
 // The special members exported class `type` exports; and those of each base that is a class

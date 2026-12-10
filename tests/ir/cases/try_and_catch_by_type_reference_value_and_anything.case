@@ -1,0 +1,55 @@
+struct Error { virtual ~Error() {} virtual int code() const { return 7; } };
+struct Bad : Error { int code() const override { return 9; } };
+int maybe(int x) { if (x > 100) throw Bad{}; return x; }
+int number(int x) { if (x > 100) throw x; return x + 1; }
+int text(int x) { if (x > 100) throw "no"; return x + 2; }
+bool anything(int x) {
+    try {
+        maybe(x);
+        if (x > 3) return true;
+        maybe(x + 1);
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+int typed(int x) {
+    try {
+        return maybe(x) && number(x + 1);
+    } catch (const Error& e) {
+        return -e.code();
+    } catch (int v) {
+        return v;
+    } catch (const char* message) {
+        return message[0];
+    }
+}
+int looped(int n) {
+    int total = 0;
+    for (int i = 0; i < n; ++i) {
+        try {
+            total += text(i * 60);
+        } catch (const char*) {
+            if (i > 4) break;
+            continue;
+        }
+        total += 1;
+    }
+    return total;
+}
+void again(int x) {
+    try {
+        number(x);
+    } catch (...) {
+        throw;
+    }
+}
+int caught_here(int x) {
+    try {
+        if (x > 1) throw Bad{};
+        return 1;
+    } catch (Error& e) {
+        return e.code();
+    }
+}
+int run() { again(2); return anything(2) + typed(3) + looped(3) + caught_here(0) + caught_here(5); }

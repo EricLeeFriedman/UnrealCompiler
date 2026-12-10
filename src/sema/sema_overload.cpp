@@ -866,7 +866,17 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         const Type tc = canonical_type(s, to);
         bool is_ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
         QualType target = is_ref ? canonical(s, tc.a) : canonical(s, to);
-        if (tc.kind == TypeKind::LValueRef && !(qt_quals(target) & kQualConst)) return conv_of(Rank::None);
+        // (One initializer of the type a reference is to: the reference is bound to it, as to that
+        // initializer itself, [dcl.init.list]/3.10. "Wait({Task})" for "Wait(FTask&)".
+        if (is_ref && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && (canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) {
+            Expr element = expr_of_declared(s, arg.type, false);
+            element.category = arg.list_category;
+            return convert(s, element, to, false, false, 0);
+        }
+        // (An array of const elements is itself const, [basic.type.qualifier]/3: "const T (&)[N]".)
+        u32 target_quals = qt_quals(target);
+        if (type_of(s, target).kind == TypeKind::Array) target_quals |= qt_quals(canonical(s, type_of(s, target).a));
+        if (tc.kind == TypeKind::LValueRef && !(target_quals & kQualConst)) return conv_of(Rank::None);
         // (A number or a pointer is made of one initializer or none, never of several. Of none,
         // "{}", it is a zero: no conversion at all, [over.ics.list]. "LockWrite({})" given a
         // pointer or a TArrayView.)
@@ -902,6 +912,18 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             u32 fn = 0;
             u32 fn_inst = 0;
             if (scalar_conversion(s, from, false, &fn, &fn_inst) == 0) return conv_of(Rank::None);
+        }
+        if (target_kind == TypeKind::Array && arg.list_uniform && arg.list_count != 0 && arg.type != 0 && !is_unresolved(s, arg.type)) {
+            // An array of a known bound from initializers all of its element type: an identity
+            // conversion, [over.ics.list]/6; from more of them than it holds, none.
+            const Type at = type_of(s, target);
+            if (at.b != 0 && arg.list_count > at.b) return conv_of(Rank::None);
+            if (at.b != 0 && (canonical(s, arg.type) & ~kQualMask) == (canonical(s, at.a) & ~kQualMask)) {
+                Conv c = conv_of(Rank::Exact);
+                c.is_ref = is_ref;
+                c.rref = tc.kind == TypeKind::RValueRef;
+                return c;
+            }
         }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a

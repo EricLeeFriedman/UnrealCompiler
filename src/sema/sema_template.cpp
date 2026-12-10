@@ -2036,6 +2036,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
                 }
             }
+            // (A list of initializers all of one type given to a reference to an array whose bound
+            // is a parameter, "const T (&)[N]": T from them as from an array's elements, N from how
+            // many there are, [temp.deduct.call]/1. "MakeStaticArray<E>({A, B, C})".)
+            if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && args[i].list_uniform && args[i].list_count != 0 && args[i].type != 0 &&
+                !is_unresolved(s, args[i].type)) {
+                QualType referred = canonical(s, ht.a);
+                const Type rt = type_of(s, referred);
+                if (rt.kind == TypeKind::DependentArray) {
+                    QualType element = (canonical(s, args[i].type) & ~kQualMask) | qt_quals(canonical(s, rt.a));
+                    QualType made = type_array(s, element, args[i].list_count, false) | qt_quals(referred);
+                    if (deduce_type(&d, referred, made, 0)) continue;
+                }
+            }
             // (Given to a pointer, a template's parameter itself, or a specialization of a class
             // template that is not std::initializer_list: nothing is deduced from the list,
             // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)

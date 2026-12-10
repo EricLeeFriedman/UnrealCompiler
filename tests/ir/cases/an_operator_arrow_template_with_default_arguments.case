@@ -1,0 +1,23 @@
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> struct is_array { static constexpr bool value = false; };
+template <class T> struct is_array<T[]> { static constexpr bool value = true; };
+template <class T> constexpr bool is_array_v = is_array<T>::value;
+// As std::shared_ptr declares its operator->: a template whose arguments are all defaults.
+template <class T> struct Shared {
+  T* ptr;
+  T* get() const { return ptr; }
+  template <class T2 = T, enable_if_t<!is_array_v<T2>, int> = 0> T2* operator->() const { return get(); }
+};
+struct Inner { int y; int twice() const { return y * 2; } };
+struct Outer { int x; Inner in; const Inner& inner() const { return in; } };
+int read(Shared<Outer> p) { return p->x; }
+int call(Shared<Outer> p) { return p->inner().twice(); }
+const Inner* address(Shared<Outer> p) { return &p->inner(); }
+int run() {
+  Outer o = {3, {7}};
+  Shared<Outer> p = {&o};
+  p->x += 1;
+  return read(p) + call(p) * 10 + (address(p) == &o.in ? 1000 : 0);
+}

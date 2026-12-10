@@ -6057,13 +6057,14 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             bool to_function = is_reference(s, param) && canonical_type(s, canonical_type(s, param).a).kind == TypeKind::Function;
             Str converted = {};
             if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
-                // "f({x})" with x of the referred class itself: the reference is bound to x, as
-                // "f(x)" binds it, with no temporary between ([dcl.init.list]/3.9).
+                // "f({x})" with x of the referred type itself: the reference is bound to x, as
+                // "f(x)" binds it, with no temporary between ([dcl.init.list]/3.9). (Of a number
+                // too: "Bump({N})" for "Bump(int&)" changes N, not a copy of it.)
                 u32 only = p->nodes.data[arg].first;
                 if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList && p->nodes.data[only].kind != NodeKind::Designator) {
                     Expr element = body_expr(&e->typer, only);
                     QualType referred = canonical_type(s, param).a & ~kQualMask;
-                    if (element.type != 0 && !is_unresolved(s, element.type) && canonical_type(s, element.type).kind == TypeKind::Record && (canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) arg = only;
+                    if (element.type != 0 && !is_unresolved(s, element.type) && (canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) arg = only;
                 }
             }
             if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
@@ -6078,6 +6079,18 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (e->why != nullptr) return Val{};
                     converted = temp_slot(e, scalar_align(made_scalar), scalar_align(made_scalar));
                     store(e, value, converted);
+                }
+                if (converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Array) {
+                    // ("count({1, 2, 3})" for "const T (&)[N]": a temporary array of them.)
+                    u64 made_size = 0;
+                    u32 made_align = 0;
+                    Why made_why = Why::None;
+                    if (!sema_size_align(s, made_type, &made_size, &made_align, &made_why) || made_size > 0xFFFFFFFFull) return fail(e, "a list of initializers given to a reference to this");
+                    converted = temp_slot(e, static_cast<u32>(made_size), made_align);
+                    if (e->why != nullptr) return Val{};
+                    array_into(e, arg, converted, made_type);
+                    if (e->why != nullptr) return Val{};
+                    push_temp(e, converted, made_type);
                 }
                 const RecordLayout* made_layout = converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Record ? plain_layout(s, made_type) : nullptr;
                 if (converted.len == 0 && made_layout == nullptr) return fail(e, "a list of initializers given to a reference to this");
@@ -7470,7 +7483,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         const char* name;
         u8 bits;
         const char* op;     // the intrinsic, without its width
-        u8 operands;        // 1: f(x); 2: f(x, x, n), a rotation; 3: f(x, true), a count that is undefined for 0; 4: f(x), the bytes reversed
+        u8 operands;        // 1: f(x); 2: f(x, x, n), a rotation; 3: f(x, true), a count that is undefined for 0; 4: f(x), the bytes reversed;
+                            // 5: f(x, false), a count that is the width for 0
     };
     static const Bits bits[] = {
         {"__builtin_popcount", 32, "ctpop", 1},     {"__builtin_popcountll", 64, "ctpop", 1},
@@ -7481,6 +7495,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         {"__builtin_rotateright32", 32, "fshr", 2}, {"__builtin_rotateright64", 64, "fshr", 2},
         {"__builtin_bswap16", 16, "bswap", 4},      {"__builtin_bswap32", 32, "bswap", 4},
         {"__builtin_bswap64", 64, "bswap", 4},
+        {"__lzcnt16", 16, "ctlz", 5},               {"__lzcnt", 32, "ctlz", 5},
+        {"__lzcnt64", 64, "ctlz", 5},
     };
     for (const Bits& b : bits) {
         if (!str_eq(name, str_from_cstr(b.name))) continue;
@@ -7506,6 +7522,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         } else if (b.operands == 1) {
             use_intrinsic(e, b.bits == 32 ? "i32 @llvm.ctpop.i32(i32)" : "i64 @llvm.ctpop.i64(i64)");
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value));
+        } else if (b.operands == 5) {
+            // (MSVC's "__lzcnt": the lzcnt instruction, which gives the width for a zero.)
+            use_intrinsic(e, b.bits == 16 ? "i16 @llvm.ctlz.i16(i16, i1)" : b.bits == 32 ? "i32 @llvm.ctlz.i32(i32, i1)" : "i64 @llvm.ctlz.i64(i64, i1)");
+            putf(e->out, "  %.*s = call %s @llvm.ctlz.%s(%s %.*s, i1 false)\n", S(made.text), ty, ty, ty, S(value));
         } else if (b.operands == 3) {
             bool leading = b.op[2] == 'l';
             use_intrinsic(e, leading ? (b.bits == 32 ? "i32 @llvm.ctlz.i32(i32, i1)" : "i64 @llvm.ctlz.i64(i64, i1)")

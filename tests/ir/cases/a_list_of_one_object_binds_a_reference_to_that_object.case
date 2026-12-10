@@ -1,0 +1,21 @@
+struct Task { int id; void Wait() { id += 10; } };
+inline void wait_one(Task& t) { t.Wait(); }
+template <typename C> bool wait_all(const C& tasks, int timeout = 0) { return timeout != 0; }
+inline void wait_all(Task& t) { t.Wait(); }
+inline int read_one(const Task& t) { return t.id; }
+inline void bump(int& n) { n += 3; }
+inline void bump(long& n) { n += 5; }
+inline void add(int& n) { n += 7; }
+int run() {
+  Task t = {1};
+  wait_one({t});
+  wait_all({t});
+  int n = 2;
+  bump({n});
+  add({n});
+  int& r = {n};
+  r += 100;
+  Task& rt = {t};
+  rt.id += 1000;
+  return t.id + read_one({t}) * 0 + n * 10000;
+}

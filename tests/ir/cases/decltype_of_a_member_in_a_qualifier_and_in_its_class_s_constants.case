@@ -1,0 +1,16 @@
+template <class K> struct Funcs { static int Hash(K k) { return (int)k * 3; } };
+template <class K, class V> struct Map { typedef Funcs<K> KeyFuncsType; K key; V value; };
+struct Holder {
+  Map<long, int> params;
+  int hash(long x) const { return decltype(params)::KeyFuncsType::Hash(x); }
+};
+struct Mask {
+  unsigned long long bits;
+  static constexpr int MaxIndex = static_cast<int>(sizeof(decltype(Mask::bits)) * 8u) - 1;
+  static constexpr int Bytes = static_cast<int>(sizeof(decltype(bits)));
+};
+Map<int, float> table;
+int run() {
+  Holder h = {};
+  return h.hash(4) + decltype(table)::KeyFuncsType::Hash(2) * 100 + Mask::MaxIndex * 1000 + Mask::Bytes * 100000;
+}

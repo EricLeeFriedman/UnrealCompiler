@@ -1581,6 +1581,19 @@ bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* 
     *is_namespace = false;
     Reader r = {s, first, end, 0, env, false};
     if (r.pos < end && kw_at(s, r.pos) == Kw::typename_) ++r.pos;
+    if (r.pos < end && kw_at(s, r.pos) == Kw::decltype_ && r.pos + 1 < end && tok_is(s, r.pos + 1, Tok::LParen) && skip_group(s, r.pos + 1, end) != end) {
+        // "decltype(x)::KeyFuncsType::m": a type named in the class x's type is, read as a
+        // declaration reads it.
+        u32 at = r.pos;
+        QualType named = read_type_name_at(s, &at, end, env);
+        Type c = named != 0 && at == end && !is_unresolved(s, named) ? canonical_type(s, named) : Type{};
+        if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) {
+            *why = Why::Decltype;
+            return false;
+        }
+        *type = c.kind == TypeKind::Record ? type_record(s, c.a, c.d) : canonical(s, named) & ~kQualMask;
+        return true;
+    }
     if (r.pos < end && kw_at(s, r.pos) == Kw::decltype_) {
         // "decltype(x)::m": the class x's type is, its references and qualifiers dropped.
         bool invalid = false;
@@ -1756,13 +1769,16 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     if (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) result = add_quals(s, result, kQualConst);
                 }
                 if (d.init != 0) result = array_from_initializer(s, decl, inst, result);
-                if (d.init != 0 && !as_written && result != 0 && is_unresolved(s, result) && unresolved_why(s, result) == Why::Auto &&
+                if (d.init != 0 && !as_written && result != 0 && is_unresolved(s, result) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
                     p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & (kDeclLocal | kDeclTemplated))) {
                     // A variable of a namespace declared "auto x = init;": what its initializer
-                    // makes it, const if it is declared const or constexpr.
+                    // makes it, const if it is declared const or constexpr. (Declared with a class
+                    // template's name, "TStaticArray X = MakeStaticArray(...)": the class its
+                    // arguments are deduced to.)
                     Typer t = {};
                     body_begin_variable(s, &t, decl);
-                    QualType deduced = body_auto_type(&t, decl);
+                    QualType deduced = unresolved_why(s, result) == Why::Auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
                     if (deduced != 0 && !is_unresolved(s, deduced)) {
                         bool is_const = is_constexpr;
                         for (u32 tok = syntax->spec_first; tok < syntax->spec_end && !is_const; ++tok) is_const = kw_at(s, tok) == Kw::const_;

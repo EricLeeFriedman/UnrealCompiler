@@ -1,0 +1,17 @@
+template <class T, unsigned N> struct Fixed { T e[N]; unsigned Num() const { return N; } };
+template <typename T, unsigned Size> constexpr Fixed<T, Size> MakeFixed(const T (&in)[Size]) {
+  Fixed<T, Size> r = {};
+  for (unsigned i = 0; i < Size; ++i) r.e[i] = in[i];
+  return r;
+}
+enum Kind { KA = 3, KB = 5, KC = 7 };
+template <typename T, unsigned Size> unsigned count(const T (&in)[Size]) { return Size; }
+template <typename T, unsigned Size> T sum(const T (&in)[Size]) { T t = 0; for (unsigned i = 0; i < Size; ++i) t += in[i]; return t; }
+int second(const int (&in)[3]) { return in[1]; }
+int run() {
+  auto f = MakeFixed<Kind>({KA, KB, KC});
+  int a = 4;
+  int b = 9;
+  // count 4, explicit T with deduced bound 2, the sum of variables, a short list into a longer array.
+  return static_cast<int>(f.Num() + f.e[2] * 10 + count({1, 2, 3, 4}) * 100 + count<int>({1, 2}) * 1000) + sum({a, b, 2}) * 10000 + second({a, b}) * 1000000;
+}

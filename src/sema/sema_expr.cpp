@@ -163,6 +163,12 @@ bool same_template_params(Sema* s, u32 a, u32 b) {
     }
 }
 
+// Whether declaration `param` is a parameter of function `fn` itself.
+static bool own_param(const Parser* p, u32 param, u32 fn) {
+    const Decl& d = p->decls.data[param];
+    const Scope& sc = p->scopes.data[d.scope];
+    return d.kind == DeclKind::Param && sc.kind == ScopeKind::Function && sc.owner == fn;
+}
 namespace {
 
 bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
@@ -185,11 +191,13 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
         if (w == Why::Cycle || w == Why::Auto || w == Why::Decltype) {
             // What it returns is what its body returns, which is what is being asked for:
             // the two are told to be one by their parameters, and by "const" after them.
+            // (Their own parameters: not those of a lambda in the body, which are children of
+            // the function too.)
             u32 a = p->decls.data[fn].first_child;
             u32 b = p->decls.data[other].first_child;
             for (;;) {
-                while (a != 0 && p->decls.data[a].kind != DeclKind::Param) a = p->decls.data[a].next;
-                while (b != 0 && p->decls.data[b].kind != DeclKind::Param) b = p->decls.data[b].next;
+                while (a != 0 && !own_param(p, a, fn)) a = p->decls.data[a].next;
+                while (b != 0 && !own_param(p, b, other)) b = p->decls.data[b].next;
                 if (a == 0 || b == 0) break;
                 QualType ta = decl_type(s, a, inst);
                 QualType tb = decl_type(s, b, inst);
@@ -2493,6 +2501,26 @@ static void base_functions_of_using(Sema* s, u32* decl, u32* inst) {
     }
 }
 
+// The operator-> a class object is given, from its declarations from `found`: as
+// pick_function picks it, or the only one, a template whose arguments are all defaults
+// ("template <class T2 = T, enable_if_t<...> = 0> T2* operator->() const", std::shared_ptr's).
+// *inst becomes the template's instance.
+static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, bool* certain) {
+    u32 fn = pick_function(s, found, *inst, 0, quals, certain);
+    if (fn != 0) return fn;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[found];
+    for (u32 x = d.prev_named; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope == d.scope) return 0;  // (more than one)
+    }
+    if (d.kind != DeclKind::FunctionTemplate || d.target == 0 || p->decls.data[d.target].kind != DeclKind::Function) return 0;
+    u32 made = 0;
+    if (deduce_call(s, found, *inst, nullptr, 0, nullptr, 0, &made) != 1) return 0;
+    *inst = made;
+    *certain = true;
+    return d.target;
+}
+
 Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u64 call = 0) {
     u32 found = 0;
     u32 inst = 0;
@@ -2500,7 +2528,7 @@ Expr member_operator(Sema* s, Entity cls, u32 quals, u32 name, u32 argc, u64 cal
     if (lookup_in_class(s, cls.decl, cls.inst, name, &found, &inst, &why, 0) != Found::Yes) return unknown();
     base_functions_of_using(s, &found, &inst);
     bool certain = false;
-    u32 fn = pick_function(s, found, inst, argc, quals, &certain);
+    u32 fn = argc == 0 && name == kNameOperatorTok + static_cast<u32>(Tok::Arrow) ? pick_arrow(s, found, &inst, quals, &certain) : pick_function(s, found, inst, argc, quals, &certain);
     if (fn == 0) return unknown();
     if (call != 0 && certain) note_callee(s, call, fn, inst);
     if (call == 0 && certain) want_body(s, fn, inst);
@@ -2880,6 +2908,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_rotateleft64", Builtin::ULongLong}, {"__builtin_rotateright64", Builtin::ULongLong},
         {"__builtin_popcount", Builtin::Int},     {"__builtin_popcountll", Builtin::Int},
         {"__popcnt", Builtin::UInt},              {"__popcnt64", Builtin::ULongLong},
+        {"__lzcnt16", Builtin::UShort},           {"__lzcnt", Builtin::UInt},
+        {"__lzcnt64", Builtin::ULongLong},
         {"__builtin_huge_val", Builtin::Double},  {"__builtin_huge_valf", Builtin::Float},
         {"__builtin_inf", Builtin::Double},       {"__builtin_inff", Builtin::Float},
         {"__builtin_nan", Builtin::Double},       {"__builtin_nanf", Builtin::Float},
@@ -3338,8 +3368,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     bool derived = same;
                     Why base_why = Why::None;
                     if (!derived && fc.kind == TypeKind::Record && !is_base_of(s, Entity{qc.a, qc.d}, Entity{fc.a, fc.d}, &derived, &base_why, 0)) derived = false;
-                    bool moves = from.category != kLvalue && same;
-                    if ((from.category != kLvalue && !same) || !derived) return unknown();
+                    // (An xvalue of a class derived from it binds to the move assignment's reference
+                    // too: "FPeer::operator=(MoveTemp(Rhs))" of a derived Rhs.)
+                    bool moves = from.category != kLvalue;
+                    if ((from.category == kPrvalue && !same) || !derived) return unknown();
                     s->callees.put(node_key(t, node), (u64{moves && can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
                     return lvalue(self);
                 }
@@ -3649,6 +3681,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             if (args[i].list_count == 0 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
             // (A number or a pointer from one initializer: that one converted, as judged.)
             if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
+            // (An array of a known bound from initializers all of its element type, "count({1, 2})".)
+            if (pc.kind == TypeKind::Array && pc.b != 0 && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].type != 0 &&
+                !is_unresolved(s, args[i].type) && (canonical(s, args[i].type) & ~kQualMask) == (canonical(s, pc.a) & ~kQualMask)) {
+                continue;
+            }
             OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, written_args[i].node, false, depth + 1) : OverloadResult{};
             made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
         }
@@ -6425,6 +6462,38 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             }
             if (!typed_arguments(t, arg, args, &argc, depth)) return unknown_result;
         }
+        if (any_list && braces && plain_aggregate(s, self)) {
+            // "T{a, b, {c, d}}" for an aggregate: each initializer makes the member in its place,
+            // a list an object of that member's class by a constructor that is chosen or member by
+            // member. (Braces left out around a member that is an aggregate or an array, or a list
+            // for a member that is not a class: not followed.)
+            const Type c = canonical_type(s, self);
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+            if (layout == nullptr || (layout->flags & kLayoutUnion) || argc > layout->field_count) return unknown_result;
+            for (u32 i = 0; i < argc; ++i) {
+                QualType member = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+                if (member == 0 || is_unresolved(s, member)) return unknown_result;
+                const Type mc = canonical_type(s, member);
+                if (args[i].is_list) {
+                    if (mc.kind != TypeKind::Record) return unknown_result;
+                    OverloadResult how = constructor_for(t, canonical(s, member) & ~kQualMask, list_nodes[i], false, depth + 1);
+                    if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
+                    continue;
+                }
+                if (mc.kind == TypeKind::Array || (mc.kind == TypeKind::Record && plain_aggregate(s, member) &&
+                                                   (canonical(s, args[i].type) & ~kQualMask) != (canonical(s, member) & ~kQualMask))) {
+                    return unknown_result;
+                }
+                if (expr_converts(s, args[i], member) != 1) return unknown_result;
+            }
+            OverloadResult made = {};
+            made.kind = Overload::Chosen;
+            made.why = kWhyNone;
+            made.implicit = kImplicitAggregate;
+            made.worst = 1;
+            return made;
+        }
         if (any_list) {
             OverloadResult r = resolve_constructor(s, type, args, argc, copy_init, braces);
             if (r.kind != Overload::Chosen) return r.kind == Overload::None ? unknown_result : r;
@@ -7610,7 +7679,7 @@ u32 body_arrow_function(Sema* s, QualType cls, u32* inst) {
     if (lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, inst, &why, 0) != Found::Yes) return 0;
     base_functions_of_using(s, &found, inst);
     bool certain = false;
-    u32 fn = pick_function(s, found, *inst, 0, qt_quals(canonical(s, cls)), &certain);
+    u32 fn = pick_arrow(s, found, inst, qt_quals(canonical(s, cls)), &certain);
     if (fn == 0 || !certain) return 0;
     want_body(s, fn, *inst);
     return fn;

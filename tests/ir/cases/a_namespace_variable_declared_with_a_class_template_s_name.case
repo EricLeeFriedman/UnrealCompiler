@@ -1,0 +1,11 @@
+template <class T, unsigned N> struct Fixed { T e[N]; unsigned Num() const { return N; } };
+template <typename T, unsigned Size> constexpr Fixed<T, Size> MakeFixed(const T (&in)[Size]) {
+  Fixed<T, Size> r = {};
+  for (unsigned i = 0; i < Size; ++i) r.e[i] = in[i];
+  return r;
+}
+enum Kind { KA = 2, KB = 4, KC = 6 };
+// Their classes deduced from what initializes them, as D3D12's "TStaticArray X = MakeStaticArray<...>({...})".
+Fixed Kinds = MakeFixed<Kind>({KA, KB, KC});
+const Fixed Pair = Fixed<int, 2>{{5, 8}};
+int run() { return static_cast<int>(Kinds.Num() + Kinds.e[1] * 10 + Pair.Num() * 100) + Pair.e[1] * 1000; }

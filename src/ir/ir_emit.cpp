@@ -6170,12 +6170,12 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             // Past the parameters of a function that takes any number: the default promotions.
             if (!(ft.flags & kTypeVariadic)) return fail(e, "a call with more arguments than parameters");
             if (given != nullptr) return fail(e, "a call with more arguments than parameters");
-            Expr typed = body_expr(&e->typer, arg);
-            if (typed.type != 0 && !is_unresolved(s, typed.type) && canonical_type(s, typed.type).kind == TypeKind::Record) {
+            Expr extra = body_expr(&e->typer, arg);
+            if (extra.type != 0 && !is_unresolved(s, extra.type) && canonical_type(s, extra.type).kind == TypeKind::Record) {
                 // An object: a copy of its bytes (MSVC copies it bit for bit, whatever its copy
                 // constructor), in a register if it is of 1, 2, 4 or 8 bytes, else the copy's
                 // address.
-                QualType held = canonical(s, typed.type) & ~kQualMask;
+                QualType held = canonical(s, extra.type) & ~kQualMask;
                 const RecordLayout* layout = plain_layout(s, held);
                 if (layout == nullptr || layout->size == 0) return fail(e, "an object of this class given to \"...\"");
                 Val from = with_address(e, expr(e, arg));

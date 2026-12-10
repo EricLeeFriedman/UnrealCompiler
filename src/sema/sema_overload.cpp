@@ -47,6 +47,8 @@ struct Conv {
     Rank second_rank;
     bool second_qualifies;
     bool second_to_bool;
+    bool second_to_void;
+    u8 second_depth;
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -69,6 +71,9 @@ int compare_conv(const Conv& a, const Conv& b) {
         if (a.second_rank != b.second_rank) return a.second_rank < b.second_rank ? -1 : 1;
         if (a.second_qualifies != b.second_qualifies) return a.second_qualifies ? 1 : -1;
         if (a.second_to_bool != b.second_to_bool) return a.second_to_bool ? 1 : -1;
+        // ("operator AActor*()" to a UObject* before to a void*, and to a nearer base first.)
+        if (a.second_depth != 0 && b.second_depth != 0 && a.second_depth != b.second_depth) return a.second_depth < b.second_depth ? -1 : 1;
+        if (a.second_to_void != b.second_to_void && (a.second_depth != 0 || b.second_depth != 0)) return a.second_to_void ? 1 : -1;
         return 0;
     }
     if (a.rank == Rank::User || a.rank == Rank::Ellipsis) return 0;
@@ -547,6 +552,8 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             made.second_rank = pick.rank;
             made.second_qualifies = pick.qualifies;
             made.second_to_bool = pick.to_bool;
+            made.second_to_void = pick.to_void;
+            made.second_depth = pick.depth;
         }
         return made;
     }

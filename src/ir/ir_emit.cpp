@@ -12329,6 +12329,24 @@ void range_for_statement(Emit* e, u32 node) {
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(address), S(slot));
+            } else if (element.scalar.kind != kNone && element.scalar.kind != kVoid && canonical_type(s, element.type).kind != TypeKind::Record &&
+                       (canonical_type(s, var_type).kind == TypeKind::RValueRef || (qt_quals(canonical(s, held)) & kQualConst))) {
+                // A number or a pointer "*it" returns, "for (const auto& Index : Indices)": the
+                // reference is bound to a temporary of it, for the one pass.
+                QualType referred = canonical(s, held) & ~kQualMask;
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!sema_size_align(s, referred, &size, &align, &why) || size == 0) {
+                    fail(e, "a range-based for's reference to a value that is not an object");
+                    return;
+                }
+                Val value = convert(e, element, referred, false);
+                if (e->why != nullptr) return;
+                Str temporary = temp_slot(e, static_cast<u32>(size), align);
+                store(e, value, temporary);
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(temporary), S(slot));
             } else {
                 fail(e, "a range-based for's reference to a value that is not an object");
                 return;

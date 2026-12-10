@@ -1,0 +1,12 @@
+struct It { int i; int operator*() const { return i * 3; } It& operator++() { ++i; return *this; } bool operator!=(const It& o) const { return i != o.i; } };
+struct Range { int n; It begin() const { return It{0}; } It end() const { return It{n}; } };
+struct PIt { int* a; int i; int* operator*() const { return a + i; } PIt& operator++() { ++i; return *this; } bool operator!=(const PIt& o) const { return i != o.i; } };
+struct PRange { int* a; int n; PIt begin() const { return PIt{a, 0}; } PIt end() const { return PIt{a, n}; } };
+template <class A> int sum(const A& in) { int s = 0; for (const auto& x : in) s += x; return s; }
+int run() {
+    int xs[3] = {5, 6, 7};
+    int s = sum(Range{4});
+    for (auto&& p : PRange{xs, 3}) s += *p * 100;
+    for (const long& v : Range{3}) s += static_cast<int>(v) * 10000;
+    return s;
+}

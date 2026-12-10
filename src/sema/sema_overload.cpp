@@ -742,6 +742,20 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             c.rref = tc.kind == TypeKind::RValueRef;
             return c;
         }
+        if (arg.list_count == 1 && !is_ref && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void &&
+            (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer)) {
+            // One initializer of a number or a pointer: its own conversion, [over.ics.list]. One
+            // that narrows is not allowed: of numbers, only the same type is followed, and a
+            // pointer is not made a bool.
+            Expr element = expr_of_declared(s, arg.type, false);
+            if (target_kind == TypeKind::Builtin) {
+                if ((canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) return conv_of(Rank::Exact);
+                return conv_of(Rank::Unknown);
+            }
+            Conv c = convert(s, element, target, false, false, 0);
+            if (c.to_bool) return conv_of(Rank::Unknown);
+            return c;
+        }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a
         // class made from it by one. (Its elements are checked once the function is chosen.)
@@ -804,6 +818,41 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     if (cf.c >= arg.list_count) other = true;
                 }
                 if (list_seen && !list_fits && !other) return conv_of(Rank::None);
+            }
+        }
+        if (!to_list && arg.list_count > 1 && arg.list_uniform && plain_aggregate(s, target)) {
+            // (Several initializers of one type, for an aggregate: not, where one of its members
+            // that holds one value is not made of that type, "FDynamicColumnDescription" given
+            // two UScriptStruct pointers. A member that is an aggregate or an array itself may
+            // take several of them: not followed past one.)
+            const Type c = type_of(s, target);
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+            if (layout != nullptr && !(layout->flags & kLayoutUnion)) {
+                bool decided = true;
+                for (u32 i = 0; i < arg.list_count && decided; ++i) {
+                    if (i >= layout->field_count) return conv_of(Rank::None);
+                    QualType ft = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+                    if (ft == 0 || is_unresolved(s, ft)) break;
+                    const Type fc = canonical_type(s, ft);
+                    if (fc.kind == TypeKind::Array || (fc.kind == TypeKind::Record && plain_aggregate(s, ft))) break;
+                    Expr element = expr_of_declared(s, arg.type, false);
+                    element.category = kLvalue;
+                    if (expr_converts(s, element, ft) != 0) continue;
+                    element.category = kPrvalue;
+                    if (expr_converts(s, element, ft) == 0) return conv_of(Rank::None);
+                }
+            }
+        }
+        if (!to_list && arg.list_count > 1 && arg.list_count <= 8 && arg.list_uniform && !plain_aggregate(s, target)) {
+            // (Several initializers of one type: not, where no constructor of the class takes
+            // them in braces, an FName or a UEnum given two UScriptStruct pointers.)
+            Expr elements[8] = {};
+            for (u32 i = 0; i < arg.list_count; ++i) elements[i] = expr_of_declared(s, arg.type, false);
+            for (u32 i = 0; i < arg.list_count; ++i) elements[i].category = kLvalue;
+            if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) {
+                for (u32 i = 0; i < arg.list_count; ++i) elements[i].category = kPrvalue;
+                if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
         if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
@@ -1212,12 +1261,26 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         const Type ot = canonical_type(s, object->type);
         Entity owner = Entity{p->decls.data[fn].parent, owner_inst};
         if (owner.decl != 0 && p->decls.data[owner.decl].kind == DeclKind::FunctionTemplate) owner.decl = p->decls.data[owner.decl].parent;
+        // (The class as types name it: its first declaration, "template <class T> struct
+        // TVector2;" before the definition the member is in.)
+        u32 member_class = owner.decl;
+        if (owner.decl != 0) owner.decl = tag_key(s, owner.decl);
+        if (owner.decl != 0 && owner.inst != 0) {
+            const Inst& in = s->insts.data[owner.inst];
+            const Decl& td = p->decls.data[in.tmpl];
+            if (in.tmpl != 0 && td.kind == DeclKind::ClassTemplate && td.target != 0 && in.pattern == member_class) owner.decl = tag_key(s, td.target);
+        }
         if (set->using_depth != 0) owner = set->using_class;
         if (ot.kind == TypeKind::Record && owner.decl != 0 && !(ot.a == owner.decl && ot.d == owner.inst)) {
             int distance = base_distance(s, Entity{ot.a, ot.d}, owner, 0);
             if (distance > 0) {
                 oc.rank = Rank::Conversion;
                 oc.depth = static_cast<u8>(min_of(distance, 255));
+                oc.perfect = false;
+            }
+            // (Whether the function's class is a base is not known: nor is how the object binds.)
+            if (distance == -2) {
+                oc.rank = Rank::Unknown;
                 oc.perfect = false;
             }
         }
@@ -1228,7 +1291,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         c.conv[0].perfect = true;
         c.has_object = true;
     }
-    bool maybe = c.is_template && !deduced;
+    bool maybe = (c.is_template && !deduced) || (c.has_object && c.conv[0].rank == Rank::Unknown);
     for (u32 i = 0; i < argc; ++i) {
         Conv conv = conv_of(Rank::Ellipsis);
         if (i < ft.c) {
@@ -1672,6 +1735,9 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         // (Members of a class template's instance: only two templates of the one class.)
         if ((a.tmpl_of_instance || b.tmpl_of_instance) && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
         int order = function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
+        if (order != 0) return order;
+        // (Alike but that one is constrained and the other is not: the constrained one.)
+        order = function_template_constraint_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
         if (order != 0) return order;
         // (Of two that take the call alike, one whose parameters end in a pack, given nothing for
         // it, is the less specialized: "Logf(const F&)" before "Logf(const F&, Types...)".)

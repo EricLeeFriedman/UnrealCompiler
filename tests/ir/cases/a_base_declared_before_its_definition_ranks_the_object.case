@@ -1,0 +1,27 @@
+struct FElementID;
+struct FVertexID;
+struct FElementID {
+  int V;
+  FElementID() : V(-1) {}
+  FElementID(const int i) : V(i) {}
+  operator int() const { return V; }
+  bool operator==(const FElementID& o) const { return V == o.V; }
+  bool operator==(const int o) const { return V == o + 1000; }
+  bool operator!=(const FElementID& o) const { return V != o.V; }
+  bool operator!=(const int o) const { return V != o; }
+  int pick(const FElementID&) const { return 1; }
+};
+struct FVertexID : public FElementID {
+  FVertexID() {}
+  FVertexID(const int i) : FElementID(i) {}
+};
+struct FOther;
+struct FOther : FVertexID {
+  FOther(int i) : FVertexID(i) {}
+  int pick(int) const { return 2; }
+};
+int run() {
+  FVertexID a(3), b(3), c(4);
+  FOther o(5);
+  return (a == b) + (a == c) * 10 + (o == a) * 100 + (o == 5) * 1000 + o.pick(1) * 10000;
+}

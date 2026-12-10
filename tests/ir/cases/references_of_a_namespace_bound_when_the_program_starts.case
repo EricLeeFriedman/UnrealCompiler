@@ -1,0 +1,28 @@
+struct FName { int v; FName(const wchar_t* s) : v(s[0]) {} };
+bool operator==(const FName& a, const FName& b) { return a.v == b.v; }
+int ended = 0;
+struct Ended { int v; Ended(int x) : v(x) {} ~Ended() { ++ended; } };
+struct Base { int b = 3; };
+struct Derived : Base { int d = 4; };
+Derived derived;
+int counter = 5;
+int next() { return ++counter; }
+FName make(int x) { FName n(L"m"); n.v += x; return n; }
+const FName& G = L"Node";
+inline const FName& H = L"Hode";
+const FName& M = make(next());
+const Base& B = derived;
+const int& I = next();
+const Ended& E = Ended(next());
+struct Node {
+    inline static const FName& Type = L"Node";
+    static const FName& Other;
+    virtual const FName& GetType() const { return Node::Type; }
+    virtual bool IsA(const FName& t) const { return Type == t; }
+    template <typename E> bool IsA() const { return IsA(E::Type); }
+};
+const FName& Node::Other = make(2);
+int run() {
+    Node n;
+    return n.IsA<Node>() + n.GetType().v + G.v + H.v + M.v + B.b + I + E.v + Node::Other.v + (&B == &derived) + ended;
+}

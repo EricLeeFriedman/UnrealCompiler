@@ -197,6 +197,9 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     // A function's address for a parameter that is a pointer to a function, a data member's for
     // one that is a pointer to a member: as given.
     if ((in.reserved == kArgFunction && ct.kind == TypeKind::Pointer) || (in.reserved == kArgMember && ct.kind == TypeKind::MemberPointer)) return true;
+    // A member function's for a parameter that is a pointer to a member function of that type
+    // (of another type, convert_arg tells the arguments do not fit).
+    if (in.reserved == kArgFunction && ct.kind == TypeKind::MemberPointer) return true;
     // The null pointer, "nullptr", for a parameter that is a pointer: that pointer's null.
     if ((ct.kind == TypeKind::Pointer || ct.kind == TypeKind::MemberPointer) && in.reserved == 0 && in.type != 0) {
         const Type& given = canonical_type(s, in.type);
@@ -286,6 +289,12 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 TArg made = {};
                 *out = record != 0 && object_arg(s, record, in, &made) ? made : dependent_arg(Why::Constant);
                 return true;
+            }
+            if (in.reserved == kArgFunction && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::MemberPointer &&
+                (canonical(s, type) & ~kQualMask) != (canonical(s, in.type) & ~kQualMask)) {
+                // A member function of another type than the parameter's pointer to a member.
+                *why = Why::Substitution;
+                return false;
             }
             if (!convert_value(s, type, in, out)) *out = dependent_arg(Why::Constant);
             return true;
@@ -1826,11 +1835,20 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // Cs> f(int, const Cs&... cs)": each one written is a parameter with no argument. Not this
         // template.)
         if (pack_written && pack_count(d.slots[pack_slot]) > rest) return 0;
+        // (Fewer written than there are arguments left, "Construct<const FDelegate&>(D, Id,
+        // Thread)": the first ones are what is written, and the others are deduced from their
+        // arguments, after them.)
+        TArg prefix = {};
+        if (pack_written && !as_written) {
+            prefix = d.slots[pack_slot];
+            d.slots[pack_slot] = TArg{};
+        }
+        u32 skip = prefix.kind == ArgKind::Pack ? pack_count(prefix) : 0;
         Temp temp = temp_begin(&s->scratch);
         TArg* list = push_array_zero<TArg>(&s->scratch, rest + 1);
         bool typed = true;
-        for (u32 k = 0; k < rest && !as_written; ++k) {
-            const Expr& arg = args[declared + k];
+        for (u32 k = 0; k < rest - skip && !as_written; ++k) {
+            const Expr& arg = args[declared + skip + k];
             if (arg.type == 0) {
                 typed = false;
                 break;
@@ -1848,9 +1866,21 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             list[k] = type_arg(from);
         }
-        bool matched = as_written || (typed && deduce_expansion(&d, type_arg(pattern), list, rest));
+        bool matched = as_written || (typed && deduce_expansion(&d, type_arg(pattern), list, rest - skip));
         temp_end(temp);
         if (!matched) return -1;
+        if (skip != 0) {
+            const TArg deduced = d.slots[pack_slot];
+            if (deduced.kind != ArgKind::Pack || pack_count(deduced) != rest - skip) return -1;
+            TArg whole = {};
+            whole.kind = ArgKind::Pack;
+            whole.value = (u64{s->targs.count} << 32) | rest;
+            for (u32 k = 0; k < rest; ++k) {
+                TArg one = k < skip ? s->targs.data[pack_first(prefix) + k] : s->targs.data[pack_first(deduced) + k - skip];
+                s->targs.push(one);
+            }
+            d.slots[pack_slot] = whole;
+        }
     }
     for (u32 i = 0; i < argc && i < declared; ++i) {
         QualType param = s->type_lists.data[ft.b + i];
@@ -1861,6 +1891,28 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (Unless every parameter is written, "MakeMemoryView<uint8>({1, 2})": nothing is deduced.)
         if (args[i].is_list) {
             if (written_count >= d.count) continue;
+            // (A list of initializers all of one type, for "std::initializer_list<E>", by value
+            // or by const reference: E is deduced from them, each as an argument by value is,
+            // [temp.deduct.call]. "MakeArrayView({Info})".)
+            QualType held = canonical(s, param);
+            const Type ht = type_of(s, held);
+            if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
+            const Type lt = type_of(s, held);
+            if (args[i].list_uniform && args[i].type != 0 && !is_unresolved(s, args[i].type) && lt.kind == TypeKind::Record && lt.d != 0 &&
+                ht.kind != TypeKind::RValueRef) {
+                const Inst& li = s->insts.data[lt.d];
+                const Decl& ld = p->decls.data[li.tmpl];
+                Str lname = li.tmpl != 0 && ld.name != 0 && ld.name < kNameSpecial ? ident_text(s, ld.name) : Str{};
+                const Scope& lscope = p->scopes.data[ld.scope];
+                const Decl& lns = p->decls.data[lscope.owner];
+                bool in_std = lscope.kind == ScopeKind::Namespace && lscope.owner != 0 && lns.name != 0 && lns.name < kNameSpecial &&
+                              str_eq(ident_text(s, lns.name), str_lit("std"));
+                if (str_eq(lname, str_lit("initializer_list")) && in_std && li.arg_count == 1 && s->targs.data[li.first_arg].kind == ArgKind::Type) {
+                    Expr element = expr_of_declared(s, args[i].type, false);
+                    element.category = kLvalue;
+                    if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
+                }
+            }
             return -1;
         }
         if (args[i].type == 0) return -1;
@@ -1932,6 +1984,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 bool to_specialization = type_of(s, wanted_class).kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                                          s->insts.data[type_of(s, wanted_class).d].tmpl != 0;
                 if (to_specialization && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum || given.kind == TypeKind::Pointer)) return 0;
+                // (Nor a pointer to a pointer from a pointer to what is not a pointer: "T**"
+                // given an "int*".)
+                bool to_pointer = type_of(s, wanted_class).kind == TypeKind::Pointer;
+                if (to_pointer && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum || given.kind == TypeKind::Record)) return 0;
             }
             if (type_of(s, wanted_class).kind == TypeKind::Record && given.kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                 s->insts.data[type_of(s, wanted_class).d].tmpl != 0) {

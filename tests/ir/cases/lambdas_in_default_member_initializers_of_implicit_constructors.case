@@ -1,0 +1,14 @@
+template <class F> struct Fn;
+template <class R> struct Fn<R()> {
+  R (*call)(void*);
+  void* obj;
+  template <class G> static R thunk(void* o) { return (*static_cast<G*>(o))(); }
+  template <class G> Fn(G&& g) : call(&thunk<G>), obj(&g) {}
+};
+struct P { Fn<int()> C = []() { return 7; }; int x = 2; };
+struct H { P p; int y; H() : y(3) {} };
+int run() {
+  H h;
+  P q;
+  return h.p.x + h.y * 10 + q.x * 100;
+}

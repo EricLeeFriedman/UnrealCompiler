@@ -1,0 +1,6 @@
+struct V { const char* p; int n; constexpr V(const char* s) : p(s), n(0) { while (s[n]) ++n; } };
+struct N { int v; N(const char* s) : v(s[0]) {} ~N() {} };
+int f(int i) { static constexpr V names[] = { "a", "bc", "def" }; static const N ns[] = { "x", "y" }; return names[i].n + ns[1].v; }
+int g(int x) { static auto pred = [](int y) -> bool { return y > 2; }; return pred(x); }
+inline int h(int x) { static auto twice = [](int y) { return y * 2; }; return twice(x); }
+int run() { return f(2) + g(3) + h(4); }

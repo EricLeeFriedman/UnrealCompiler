@@ -1,0 +1,16 @@
+struct P {};
+template <typename U> class Has {
+  template <typename T, T> struct Helper;
+  template <typename T> static unsigned char Check(Helper<void (T::*)(const P&), &T::Reset>*);
+  template <typename T> static unsigned short Check(...);
+public:
+  static constexpr bool Value = sizeof(Check<U>(0)) == sizeof(unsigned char);
+};
+struct A { void Reset(const P&) {} };
+struct B {};
+struct C { void Reset(int) {} };
+template <typename T> struct Ad {
+  static int Get() { if (Has<T>::Value) return 1; else return 2; }
+};
+template <typename T, T F> struct Named { static int Get() { return 7; } };
+int run() { return Ad<A>::Get() * 100 + Ad<B>::Get() * 10 + Ad<C>::Get() + Named<void (A::*)(const P&), &A::Reset>::Get(); }

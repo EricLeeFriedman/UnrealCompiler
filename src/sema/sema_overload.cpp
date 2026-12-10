@@ -2759,6 +2759,11 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         // s converts itself to ([over.best.ics]/4); that is the conversion functions' part,
         // which the copy and the move stand for here. ("return FIoStatusBuilder(..) << ..;"
         // for a TIoStatusOr, by the builder's operator TIoStatusOr<T>, not TIoStatusOr(FIoStatus).)
+        // The conversion function they stand for, if one that is no template: it is set against
+        // each constructor by how s binds to its object, "Fmt&" for one that is not const.
+        u32 converter_inst = 0;
+        u32 converter = class_conversion_to(s, args[0].type, self, &converter_inst, false);
+        if (converter != 0 && (s->p->decls.data[converter].flags & kDeclTemplated)) converter = 0;
         u32 kept = 0;
         for (u32 i = 0; i < set.list.count; ++i) {
             const Candidate& cand = set.list.data[i];
@@ -2772,6 +2777,19 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 }
             }
             if (!to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User) continue;
+            if (!to_self && converter != 0 && cand.is_template && cand.state == kViable && cand.conv_count != 0) {
+                // (A constructor template no better for s than the conversion function, a
+                // function that is no template, loses to it: "TAttribute(const OtherType&)"
+                // beside FTextAttributeFormatted's "operator TAttribute<FText>()".)
+                QualType conv_type = decl_type(s, converter, converter_inst);
+                const Type ct = conv_type != 0 && !is_unresolved(s, conv_type) ? canonical_type(s, conv_type) : Type{};
+                if (ct.kind == TypeKind::Function && args[0].category == kLvalue) {
+                    Conv object = conv_of(Rank::Exact);
+                    object.is_ref = true;
+                    object.ref_quals = static_cast<u8>((ct.flags & kTypeConst) ? kQualConst : 0);
+                    if (compare_conv(cand.conv[0], object) >= 0) continue;
+                }
+            }
             set.list.data[kept++] = cand;
         }
         set.list.count = kept;

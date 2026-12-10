@@ -1,0 +1,12 @@
+template <class T> struct Attr {
+    T v;
+    Attr() = default;
+    Attr(const T& x) : v(x) {}
+    template <class O> Attr(const O& o) : v(static_cast<T>(o)) {}
+};
+struct Fmt {
+    int k;
+    operator Attr<int>() { Attr<int> a; a.v = k * 3; return a; }
+};
+struct Args { int got; Args& Text(Attr<int> a) { got = a.v; return *this; } };
+int run() { Fmt f{7}; Args a{0}; a.Text(f); Attr<int> b = f; return a.got + b.v * 100; }

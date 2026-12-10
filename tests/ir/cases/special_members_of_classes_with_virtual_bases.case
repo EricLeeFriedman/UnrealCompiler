@@ -1,0 +1,42 @@
+int g_log = 0;
+void note(int x) { g_log = g_log * 10 + x; }
+struct A {
+  int a;
+  A() : a(1) { note(1); }
+  A(const A& o) : a(o.a + 1) { note(2); }
+  A& operator=(const A& o) { a = o.a + 5; note(3); return *this; }
+  virtual ~A() { note(4); }
+  virtual int f() { return a; }
+};
+struct B : virtual A {
+  int b = 2;
+  int f() override { return b * 100 + a; }
+};
+struct C : virtual A {
+  int c;
+  C() : c(3) { note(5); }
+  ~C() { note(6); }
+};
+struct D : B, C {
+  int d = 4;
+};
+int run() {
+  int r = 0;
+  {
+    D x;
+    r += x.d + x.c * 10 + x.b * 100;
+    D y(x);
+    r += y.a * 1000;
+    y = x;
+    r += y.a * 10000;
+  }
+  int before = g_log;
+  g_log = 0;
+  A* p = new D;
+  r += p->f() * 100000;
+  delete p;
+  C* q = new C;
+  r += q->c;
+  delete q;
+  return r + (before % 1000) + g_log % 7;
+}

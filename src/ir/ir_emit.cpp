@@ -1884,10 +1884,26 @@ static bool constant_evaluated_test(Sema* s, u32 node, bool* negated) {
     return str_eq(text, str_lit("is_constant_evaluated")) || str_eq(text, str_lit("__builtin_is_constant_evaluated"));
 }
 
-// Whether `fn` has a body to generate: one written, or one "= default" outside its class gives it.
+// Which function "= default" gives a body that is generated as written out: 1 for an
+// operator== ("bool operator==(const X&) const = default;", the bases then the members compared
+// in order), 2 for a copy or move assignment (the bases and members assigned in order); 0 for
+// any other.
+u32 defaulted_special(Sema* s, u32 fn) {
+    const Decl& d = s->p->decls.data[fn];
+    if (d.kind != DeclKind::Function || (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body)) return 0;
+    bool equality = d.name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual);
+    bool assignment = d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && s->p->scopes.data[d.scope].kind == ScopeKind::Class;
+    if (!equality && !assignment) return 0;
+    const DeclSyntax* fx = syntax_or_null(s, fn);
+    if (fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (fx->extra & kSyntaxDeleted)) return 0;
+    return equality ? 1 : 2;
+}
+
+// Whether `fn` has a body to generate: one written, or one "= default" outside its class gives
+// it, or a defaulted operator== or assignment (defaulted_special).
 bool has_body(Sema* s, u32 fn) {
     const Decl& d = s->p->decls.data[fn];
-    return (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body) || defaulted_outside(s, fn);
+    return (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body) || defaulted_outside(s, fn) || defaulted_special(s, fn) != 0;
 }
 
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
@@ -5506,10 +5522,15 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     // (An operator new's parameters are one ahead of what is written: the size comes first.)
     u32 ahead = argc;
     if (!extra_zero && (all_count == arg_count || use_count != 0) && all_count + ahead < ft.c && closure == nullptr && given == nullptr) {
-        u32 declarations[3] = {callee, member_declaration(s, callee, callee_inst), definition_of(s, callee, callee_inst)};
+        // (The callee, its declaration in its class, its definition, and the other declarations
+        // of it: the defaults may be written in a header's declaration and the call find the
+        // definition, "bool f(int a, bool b = false);" then "bool f(int a, bool b) {...}".)
+        u32 declarations[3 + 16] = {callee, member_declaration(s, callee, callee_inst), definition_of(s, callee, callee_inst)};
+        u32 declaration_count = 3;
+        if (callee_inst == 0) declaration_count += sema_redeclarations(s, callee, declarations + 3, 16);
         for (u32 at = all_count; at + ahead < ft.c && at < kMaxCallArgs; ++at) {
             u32 found = 0;
-            for (u32 which = 0; which < 3 && found == 0; ++which) {
+            for (u32 which = 0; which < declaration_count && found == 0; ++which) {
                 u32 index = 0;
                 for (u32 child = p->decls.data[declarations[which]].first_child; child != 0; child = p->decls.data[child].next) {
                     const Decl& pd = p->decls.data[child];
@@ -5709,7 +5730,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         u32 definition = definition_of(s, callee, callee_inst);
         const Decl& dd = p->decls.data[definition];
         bool comdat = false;
-        bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
+        // (Or one "= default" gives a body: see defaulted_special.)
+        bool has_body = (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body) || defaulted_special(s, definition) != 0;
         if (has_body && on_demand(s, definition, callee_inst, &comdat)) {
             bool added = false;
             e->m->is_wanted.find_or_add((u64{callee_inst} << 32) | definition, 1, &added);
@@ -12445,6 +12467,11 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         return "dso_local ";
     }
     if (has_specifier(s, decl, Kw::static_)) return "internal ";
+    // (An operator== declared "= default" in its class, a friend: inline, as one defined there is.)
+    if (is_function && (d.flags & kDeclFriend) && defaulted_special(s, decl) != 0) {
+        *comdat = true;
+        return "linkonce_odr dso_local ";
+    }
     if (!is_function) {
         // A variable: an inline one is each object file's, kept once by the program; a const one
         // that is not declared extern is this object file's own.
@@ -13629,6 +13656,197 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     return ok;
 }
 
+// Compares the objects of type `type` at `a` and `b` for a defaulted operator==, as "a == b"
+// would: a class by the operator== chosen for it, an array element by element, a number or a
+// pointer by its value. Goes to block `unequal` if they differ, else on.
+static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequal, u32 depth) {
+    Sema* s = e->s;
+    if (e->why != nullptr) return;
+    const Type c = canonical_type(s, type);
+    if (depth > 8) {
+        fail(e, "a defaulted operator== of objects nested this deep");
+        return;
+    }
+    if (c.kind == TypeKind::Array) {
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if ((c.flags & kTypeIncomplete) || c.b > 64 || !sema_size_align(s, c.a, &size, &align, &why)) {
+            fail(e, "a defaulted operator== of an array of this kind");
+            return;
+        }
+        for (u32 i = 0; i < c.b && e->why == nullptr; ++i) {
+            // (Each address in turn: the order the instructions are written in is fixed.)
+            Str left = offset_address(e, a, i * size);
+            Str right = offset_address(e, b, i * size);
+            compare_for_equality(e, c.a, left, right, unequal, depth + 1);
+        }
+        return;
+    }
+    Str same = {};
+    if (c.kind == TypeKind::Record) {
+        Expr operands[2] = {};
+        for (u32 i = 0; i < 2; ++i) {
+            operands[i].type = canonical(s, type) | kQualConst;
+            operands[i].category = kLvalue;
+        }
+        OverloadResult chosen = resolve_operator(s, e->fn, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, 2, true);
+        if (chosen.kind != Overload::Chosen || chosen.decl == 0) {
+            fail(e, "a defaulted operator== of a member with no operator== chosen");
+            return;
+        }
+        Val given[2] = {};
+        for (u32 i = 0; i < 2; ++i) {
+            given[i].text = i == 0 ? a : b;
+            given[i].type = operands[i].type;
+            given[i].is_lvalue = true;
+        }
+        Val answer = call_given(e, 0, chosen.decl, chosen.inst, type_builtin(s, Builtin::Bool), given, 2, Str{});
+        if (e->why != nullptr) return;
+        if (answer.is_lvalue) answer = load(e, answer);
+        if (e->why != nullptr) return;
+        same = to_scalar(e, answer, Scalar{kBool, 8, false}, false);
+        flush_temps(e);
+    } else {
+        Scalar sc = scalar_of(s, type);
+        if (sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer && sc.kind != kFloat) {
+            fail(e, "a defaulted operator== of a member of this type");
+            return;
+        }
+        Val va = {};
+        va.text = a;
+        va.type = type & ~kQualMask;
+        va.scalar = sc;
+        va.is_lvalue = true;
+        Val vb = va;
+        vb.text = b;
+        Val la = load(e, va);
+        Val lb = load(e, vb);
+        if (e->why != nullptr) return;
+        ensure_block(e);
+        if (sc.kind == kBool) {
+            Str x = to_scalar(e, la, Scalar{kBool, 8, false}, false);
+            Str y = to_scalar(e, lb, Scalar{kBool, 8, false}, false);
+            same = temp_name(e);
+            putf(e->out, "  %.*s = icmp eq i1 %.*s, %.*s\n", S(same), S(x), S(y));
+        } else {
+            same = temp_name(e);
+            putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(same), sc.kind == kFloat ? "fcmp oeq" : "icmp eq", reg_type(la.scalar), S(la.text), S(lb.text));
+        }
+    }
+    if (e->why != nullptr) return;
+    u32 next = e->labels++;
+    ensure_block(e);
+    putf(e->out, "  br i1 %.*s, label %%L%u, label %%L%u\n", S(same), next, unequal);
+    e->terminated = true;
+    begin_block(e, next);
+}
+
+// The body "= default" gives a defaulted operator== or assignment (defaulted_special), whose
+// parameters are in `params`: the object compared with or assigned from is the last.
+static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (count == 0) {
+        fail(e, "a defaulted operator with no parameters");
+        return;
+    }
+    QualType cls = e->this_class;
+    QualType last_type = declared_type(e, params[count - 1]);
+    if (last_type == 0 || !is_reference(s, last_type)) {
+        fail(e, "a defaulted operator that takes its operand by value");
+        return;
+    }
+    ensure_block(e);
+    Str other = temp_name(e);
+    putf(e->out, "  %.*s = load ptr, ptr %%v%u, align 8\n", S(other), params[count - 1]);
+    // (The left operand: "this", or the first parameter of one that is not a member.)
+    Str self = {};
+    if (cls != 0) {
+        if (count != 1) {
+            fail(e, "a defaulted member operator with this many parameters");
+            return;
+        }
+        self = this_pointer(e);
+    } else {
+        QualType first_type = count == 2 && special == 1 ? declared_type(e, params[0]) : 0;
+        if (first_type == 0 || !is_reference(s, first_type)) {
+            fail(e, "a defaulted operator with parameters of this kind");
+            return;
+        }
+        cls = canonical_type(s, first_type).a & ~kQualMask;
+        self = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %%v%u, align 8\n", S(self), params[0]);
+    }
+    const RecordLayout* found = plain_layout(s, cls);
+    if (found == nullptr || (found->flags & (kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0) {
+        fail(e, "a defaulted operator of a class of this kind");
+        return;
+    }
+    const RecordLayout layout = *found;
+    if (special == 2) {
+        // An assignment: the bases and members assigned in order, then "*this" returned.
+        bool moving = e->moving;
+        e->moving = canonical_type(s, last_type).kind == TypeKind::RValueRef;
+        copy_object(e, self, other, cls, true, 1);
+        e->moving = moving;
+        if (e->why != nullptr) return;
+        ensure_block(e);
+        if (is_reference(s, e->result)) {
+            putf(e->out, "  ret ptr %.*s\n", S(self));
+        } else if (scalar_of(s, e->result).kind == kVoid) {
+            put(e->out, str_lit("  ret void\n"));
+        } else {
+            fail(e, "a defaulted assignment that returns this type");
+            return;
+        }
+        e->terminated = true;
+        return;
+    }
+    if (scalar_of(s, e->result).kind != kBool) {
+        fail(e, "a defaulted operator== that does not return bool");
+        return;
+    }
+    u32 unequal = e->labels++;
+    for (u32 i = 0; i < layout.base_count && e->why == nullptr; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) {
+            fail(e, "a defaulted operator== of a class whose base is not known");
+            return;
+        }
+        Str left = offset_address(e, self, base.offset);
+        Str right = offset_address(e, other, base.offset);
+        compare_for_equality(e, layout_type(s, bl), left, right, unequal, 0);
+    }
+    for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
+        u32 field = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) {
+            fail(e, "a defaulted operator== of a class with an unnamed member");
+            return;
+        }
+        bool bit_field = false;
+        field_bit_width(s, field, layout.inst, &bit_field);
+        u64 bits = s->field_offsets.data[layout.first_field + i];
+        QualType field_type = decl_type(s, field, layout.inst);
+        if (bit_field || bits % 8 != 0 || field_type == 0 || is_unresolved(s, field_type) || is_reference(s, field_type)) {
+            fail(e, "a defaulted operator== of a member of this kind");
+            return;
+        }
+        Str left = offset_address(e, self, bits / 8);
+        Str right = offset_address(e, other, bits / 8);
+        compare_for_equality(e, field_type, left, right, unequal, 0);
+    }
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    put(e->out, str_lit("  ret i1 true\n"));
+    e->terminated = true;
+    begin_block(e, unequal);
+    put(e->out, str_lit("  ret i1 false\n"));
+    e->terminated = true;
+}
+
 // One function's definition. False, with nothing written and *why set, if it cannot be generated.
 bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     Sema* s = m->s;
@@ -13831,7 +14049,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 store_table(e, self, plain_layout(s, e->this_class));
             }
         }
-        statement(e, block);
+        if (u32 special = defaulted_special(s, fn); special != 0 && e->why == nullptr) {
+            defaulted_body(e, special, params, count);
+        } else {
+            statement(e, block);
+        }
         labels_placed(e);
         if (e->why == nullptr && !e->terminated) leave(e);
         if (e->is_destructor && e->why == nullptr) {

@@ -1,0 +1,11 @@
+template <typename T> struct Elem;
+template <typename T, unsigned N> struct Elem<const T (&)[N]> { typedef T Type; };
+template <typename T> using Elem_T = typename Elem<T>::Type;
+template <typename C> struct Rec { const C* f; int line; constexpr Rec(const C* a, int l) : f(a), line(l) {} };
+int Total = 0;
+void Log(const Rec<char>& r) { Total += r.line + r.f[0]; }
+struct Delegate { void (*fn)(int); };
+template <typename F> Delegate make(F f) { Delegate d = { +f }; return d; }
+struct Command { Delegate d; Command(const char*, Delegate x) : d(x) {} };
+static Command Cmd("x", make([](int a) { static constexpr Rec<Elem_T<decltype("ab")>> R("ab", 5); Log(R); Total += a; }));
+int run() { Cmd.d.fn(3); return Total; }

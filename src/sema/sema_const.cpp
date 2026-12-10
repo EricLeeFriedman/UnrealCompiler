@@ -994,9 +994,61 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
 }
 
 // (pack op ...) and (... op pack): the operand once for each element of its packs.
+// (init op ... op pack) and (pack op ... op init): init, then the pattern once for each element
+// of its packs, from the first for the first, from the last for the second.
+bool eval_binary_fold(Eval* e, const Node& n, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Tok op = static_cast<Tok>(n.op);
+    u32 close = skip_group(s, n.tok, p->toks.count);
+    u32 second = first_token(p, n.last, 0);
+    if (close == 0 || second <= n.tok + 1 || second >= close) return fail(e, Why::Constant);
+    // The operand that names packs is the pattern.
+    u32 packs[8] = {};
+    u32 found = 0;
+    u32 count = 0;
+    bool pack_first = find_packs(s, n.tok + 1, second, e->env, packs, 8, &found, &count) && found != 0;
+    if (!pack_first) {
+        found = 0;
+        count = 0;
+        if (!find_packs(s, second, close, e->env, packs, 8, &found, &count) || found == 0) return fail(e, Why::Dependent);
+    }
+    u32 pattern = pack_first ? n.first : n.last;
+    Value acc = {};
+    if (!eval(e, pack_first ? n.last : n.first, &acc, depth + 1)) return false;
+    bool logical = op == Tok::AmpAmp || op == Tok::PipePipe;
+    if (logical) acc = bool_value(s, is_true(acc));
+    for (u32 k = 0; k < count; ++k) {
+        // (A logical operator stops at the operand that decides it, which for "pack && ... &&
+        // init" is the first element, so the elements are read from the first then too.)
+        if (logical && is_true(acc) == (op == Tok::PipePipe) && !pack_first) break;
+        u32 i = pack_first && !logical ? count - 1 - k : k;
+        pack_begin(s, packs, found, e->env, i);
+        Value one = {};
+        bool ok = eval(e, pattern, &one, depth + 1);
+        pack_end(s, found);
+        if (!ok) return false;
+        if (logical) {
+            bool truth = is_true(one);
+            if (pack_first && truth == (op == Tok::PipePipe)) {
+                *out = bool_value(s, truth);
+                return true;
+            }
+            if (!pack_first) acc = bool_value(s, truth);
+        } else if (op == Tok::Comma) {
+            if (!pack_first) acc = one;
+        } else if (!(pack_first ? apply_binary(s, op, one, acc, &acc) : apply_binary(s, op, acc, one, &acc))) {
+            return fail(e, Why::Constant);
+        }
+    }
+    *out = acc;
+    return true;
+}
+
 bool eval_fold(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
-    if (n.first == 0 || n.first != n.last) return fail(e, Why::Constant);  // (a op ... op b)
+    if (n.first == 0) return fail(e, Why::Constant);
+    if (n.first != n.last) return eval_binary_fold(e, n, out, depth);
     Tok op = static_cast<Tok>(n.op);
     u32 close = skip_group(s, n.tok, s->p->toks.count);
     u32 packs[8] = {};
@@ -1253,6 +1305,39 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
     cells.push(head);
     for (u32 i = 0; i < length; ++i) cells.push(slots[i]);
     return (base + 1) | kValuePersist;
+}
+
+// The elements of an array of numbers, from its braces "{a, b}", or "{sizeof(Ts)...}" and
+// "{TSize<Ts>...}" with one element for each of the pack's: pushed onto e->cells, converted to
+// `element`, and in *length how many.
+bool array_elements(Eval* e, const Node& in, QualType element_type, u64* length, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Cells* cells = e->cells;
+    if (in.kind != NodeKind::InitList || cells == nullptr) return false;
+    for (u32 child = in.first; child != 0; child = p->nodes.data[child].next) {
+        const Node c = p->nodes.data[child];
+        u32 pattern = child;
+        u32 packs[8] = {};
+        u32 found = 0;
+        u32 count = 1;
+        if (c.kind == NodeKind::Pack) {
+            // The packs named between the pattern's first token and the "...".
+            pattern = c.first;
+            if (pattern == 0 || !find_packs(s, first_token(p, pattern, 0), c.tok, e->env, packs, 8, &found, &count)) return false;
+        }
+        for (u32 i = 0; i < count; ++i) {
+            Value element = {};
+            if (found != 0) pack_begin(s, packs, found, e->env, i);
+            bool ok = eval(e, pattern, &element, depth + 1);
+            if (found != 0) pack_end(s, found);
+            if (ok && !is_unresolved(s, element_type)) element = convert_to(s, element, element_type, &ok);
+            if (!ok || element.object != 0 || cells->count >= cells->cap) return false;
+            cells->data[cells->count++] = element;
+            ++*length;
+        }
+    }
+    return true;
 }
 
 // An object made by a call that is ending, or by the outermost evaluation, as one that outlives
@@ -1647,35 +1732,9 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                     }
                     u32 base = cells->count++;
                     u64 length = 0;
-                    for (u32 child = in.first; child != 0; child = p->nodes.data[child].next) {
-                        const Node c = p->nodes.data[child];
-                        u32 pattern = child;
-                        u32 packs[8] = {};
-                        u32 found = 0;
-                        u32 count = 1;
-                        if (c.kind == NodeKind::Pack) {
-                            // The pack is named in the type "sizeof" or "alignof" is of.
-                            pattern = c.first;
-                            const Node pn = pattern != 0 ? p->nodes.data[pattern] : Node{};
-                            const Node tn = (pn.kind == NodeKind::Sizeof || pn.kind == NodeKind::Alignof) && pn.first != 0 ? p->nodes.data[pn.first] : Node{};
-                            if (tn.kind != NodeKind::Type || !find_packs(s, tn.tok, tn.extra, e->env, packs, 8, &found, &count)) {
-                                fail(e, Why::Call);
-                                return Flow::Fail;
-                            }
-                        }
-                        for (u32 i = 0; i < count; ++i) {
-                            Value element = {};
-                            if (found != 0) pack_begin(s, packs, found, e->env, i);
-                            bool ok = eval(e, pattern, &element, depth + 1);
-                            if (found != 0) pack_end(s, found);
-                            if (ok && !is_unresolved(s, array.a)) element = convert_to(s, element, array.a, &ok);
-                            if (!ok || element.object != 0 || cells->count >= cells->cap) {
-                                fail(e, Why::Call);
-                                return Flow::Fail;
-                            }
-                            cells->data[cells->count++] = element;
-                            ++length;
-                        }
+                    if (!array_elements(e, in, array.a, &length, depth + 1)) {
+                        fail(e, Why::Call);
+                        return Flow::Fail;
                     }
                     cells->data[base] = make_value(length, 64, true);
                     Value pointer = make_value(0, 64, true);
@@ -3299,10 +3358,20 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             reason = Why::Constant;
         } else {
             info_of(s, decl, inst)->state |= kInfoValueBusy;
+            // (Read where a pack is expanded, one element at a time: the variable's initializer
+            // is not in that expansion, and expands the packs it names itself, "{ TSize<Vs>...
+            // }".)
+            PacksAside aside = packs_aside_begin(s);
             u32 init = d.init;
             const Node in = p->nodes.data[init];
             QualType record = is_auto ? 0 : canonical(s, type) & ~kQualMask;
             TypeKind kind = record != 0 ? canonical_type(s, record).kind : TypeKind::None;
+            const Type array = kind == TypeKind::Array ? canonical_type(s, record) : Type{};
+            bool numbers = kind == TypeKind::Array && !is_unresolved(s, array.a) && in.kind == NodeKind::InitList;
+            if (numbers) {
+                const Type element = canonical_type(s, array.a);
+                numbers = element.kind == TypeKind::Builtin || element.kind == TypeKind::Enum;
+            }
             Value v = {};
             if (kind == TypeKind::Record || kind == TypeKind::Vector) {
                 // An object of a class, "inline constexpr FTypes Types{};": made in cells of its
@@ -3316,12 +3385,43 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 ok = local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && keep_result(&e, &v, ~0u);
                 reason = ok ? Why::None : e.why;
                 temp_end(temp);
+            } else if (numbers) {
+                // "constexpr SIZE_T Sizes[] = { 2, TSize<Ts>... };": an array of numbers, kept
+                // in Sema::const_cells; its value is a pointer to its first element. (As many
+                // elements as written, or as its bound if that is more, the rest zero.)
+                Temp temp = temp_begin(&s->scratch);
+                Cells own = {};
+                own.cap = 4096;
+                own.data = push_array<Value>(&s->scratch, own.cap);
+                Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
+                u64 length = 0;
+                ok = array_elements(&e, in, array.a, &length, 1);
+                u64 bound = !(array.flags & kTypeIncomplete) ? array.b : 0;
+                if (ok && bound > length) {
+                    Value zero = convert_to(s, make_value(0, 64, false), array.a, &ok);
+                    while (ok && length < bound && own.count < own.cap) {
+                        own.data[own.count++] = zero;
+                        ++length;
+                    }
+                    ok = ok && length == bound;
+                }
+                ok = ok && (bound == 0 || length == bound);
+                QualType kept = ok ? type_array(s, array.a, static_cast<u32>(length), false) : 0;
+                u32 at = ok ? persist_block(s, kept, own.data, static_cast<u32>(length)) : 0;
+                temp_end(temp);
+                ok = at != 0;
+                if (ok) {
+                    v = make_value(0, 64, true);
+                    v.object = at;
+                }
+                reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
             } else {
                 if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last) init = in.first;
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0};
                 ok = eval(&e, init, &v, 1);
                 reason = e.why;
             }
+            packs_aside_end(s, aside);
             info_of(s, decl, inst)->state &= static_cast<u16>(~kInfoValueBusy);
             if (ok && v.object != 0) {
                 // An object or a pointer: as it is, if it outlives the evaluation.
@@ -3420,7 +3520,9 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
-bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
+bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) { return function_address_to(s, node, env, 0, out, depth); }
+
+bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 8) return false;
     bool address_of = false;
@@ -3556,7 +3658,10 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
         u32 made = 0;
         bool ok = read_template_args(s, n.tok + 1, env, &written, &why);
         for (u32 i = 0; ok && i < written.count; ++i) ok = !arg_is_dependent(s, written.data[i]);
-        ok = ok && deduce_call(s, decl, inst, written.data, written.count, nullptr, kDeduceAddress, &made) == 1;
+        // (Given to a pointer to a function of `target`'s type: deduced from that too.)
+        Expr to = {};
+        to.type = target;
+        ok = ok && deduce_call(s, decl, inst, written.data, written.count, target != 0 ? &to : nullptr, kDeduceAddress, &made) == 1;
         temp_end(temp);
         u32 fn = d.target;
         if (!ok || fn == 0 || made == 0) return false;
@@ -3578,7 +3683,7 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
         const Type pt = canonical_type(s, type);
         if (pt.kind != TypeKind::Pointer || canonical_type(s, pt.a).kind != TypeKind::Function) return false;
         if (p->nodes.data[d.init].kind == NodeKind::InitList) return false;
-        return function_address_arg(s, d.init, Env{inst, decl}, out, depth + 1);
+        return function_address_to(s, d.init, Env{inst, decl}, canonical(s, pt.a) & ~kQualMask, out, depth + 1);
     }
     return false;
 }

@@ -1,0 +1,14 @@
+template <int E, int... V, class F, class... Vs> int Ap(F&& f, Vs&&... vs) { return E * 10 + (int)sizeof...(V) + (int)sizeof...(Vs) * 100; }
+template <int N> int fn() { return N; }
+struct L {};
+template <int N> constexpr int (*V)() = &fn<N>;
+struct H { template <int N> static constexpr int (*Q)() = &fn<N>; };
+template <class Fn, int... I> struct W { template <int E> static constexpr Fn P = &Ap<E, I...>; };
+template <int E> constexpr int (*Q2)(L&, int&) = &Ap<E>;
+int run() {
+  L l; int x = 0;
+  using Fn = int (*)(L&, int&);
+  using Fn2 = int (*)(L&&, int&);
+  int (*p)() = V<5>;
+  return V<3>() + H::Q<4>() * 10 + p() * 100 + W<Fn, 0, 1>::P<3>(l, x) * 1000 + W<Fn2>::P<4>(static_cast<L&&>(l), x) * 10000 + Q2<2>(l, x) * 100000;
+}

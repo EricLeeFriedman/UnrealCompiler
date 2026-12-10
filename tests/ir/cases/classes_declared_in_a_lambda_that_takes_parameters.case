@@ -1,0 +1,36 @@
+template <class T> struct Counted { int n; Counted() : n(T::Start()) {} };
+struct G { int a; };
+struct A {
+    int v;
+    int f() {
+        auto one = [this](float scale) {
+            struct FStat { static int Start() { return 7; } };
+            static Counted<FStat> stat;
+            return v + stat.n + int(scale);
+        };
+        auto two = [](const G& x, const G& y, int k) {
+            struct FStat { static int Start() { return 9; } };
+            static Counted<FStat> stat;
+            return x.a + y.a + k + stat.n;
+        };
+        auto three = [](float) -> bool {
+            struct FStat { static int Start() { return 11; } };
+            static Counted<FStat> stat;
+            return stat.n == 11;
+        };
+        auto four = [](int k) -> G {
+            struct FStat { static int Start() { return 13; } };
+            static Counted<FStat> stat;
+            G made = {stat.n + k};
+            return made;
+        };
+        auto five = [](int k) -> auto {
+            struct FStat { static int Start() { return 15; } };
+            static Counted<FStat> stat;
+            return stat.n + k;
+        };
+        G g = {1};
+        return one(2.0f) + two(g, g, 3) + three(1.0f) + four(1).a + five(2);
+    }
+};
+int run() { A a = {5}; return a.f(); }

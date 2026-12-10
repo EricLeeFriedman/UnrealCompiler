@@ -774,6 +774,60 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
 // meet the same parameters of the same operators over and over (every operator== there is,
 // for each comparison of a class).
 
+// Whether class `target` may be made from a list of `n` initializers, n of two or more: false
+// only where it certainly is not, an aggregate of fewer members that each hold one value, or a
+// class none of whose constructors takes that many ("FNullOpt" or "EInPlace" given two).
+static bool list_may_make(Sema* s, QualType target, u32 n) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, target);
+    if (c.kind != TypeKind::Record) return true;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr) return true;
+    if (plain_aggregate(s, target)) {
+        for (u32 i = 0; i < layout->field_count; ++i) {
+            QualType ft = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+            if (ft == 0 || is_unresolved(s, ft)) return true;
+            TypeKind kind = canonical_type(s, ft).kind;
+            if (kind == TypeKind::Array || kind == TypeKind::Record) return true;  // (braces elided: not counted)
+        }
+        return n <= ((layout->flags & kLayoutUnion) ? 1u : layout->field_count);
+    }
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return true;
+    if (inherits_constructors(s, def)) return true;
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+    if (found == nullptr) return true;  // (no constructor of its own: perhaps an aggregate with bases)
+    u32 steps = 0;
+    for (u32 x = *found; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 256) return true;
+        u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : d.kind == DeclKind::Function ? x : 0;
+        if (fn == 0) return true;
+        u32 count = 0;
+        bool pack = false;
+        u32 needed = required_params(s, fn, &count, &pack);
+        if (needed <= n && (n <= count || pack)) return true;
+        if (needed > 1 || count == 0) continue;
+        // (One from a std::initializer_list, which takes the list whole: "TArray({&A, &B})".)
+        if (d.kind != DeclKind::Function) return true;
+        QualType type = decl_type(s, x, env);
+        if (type == 0 || is_unresolved(s, type)) return true;
+        const Type ft = canonical_type(s, type);
+        if (ft.kind != TypeKind::Function || ft.c == 0) return true;
+        const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+        const Type held = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical_type(s, first.a) : first;
+        if (held.kind != TypeKind::Record || held.d == 0) continue;
+        u32 tmpl = s->insts.data[held.d].tmpl;
+        Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
+        if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return true;
+    }
+    return false;
+}
+
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (arg.is_list) {
         // A list in braces: an object of the parameter's class, made by a constructor or
@@ -834,6 +888,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return convert(s, element, to, false, false, 0);
             }
         }
+        if (!to_list && arg.list_count > 1 && !list_may_make(s, target, arg.list_count)) return conv_of(Rank::None);
         if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (Several initializers of one class, for a class that is made of them only by a
             // std::initializer_list<E> constructor: not, where they do not convert to E,
@@ -925,6 +980,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 for (u32 i = 0; i < arg.list_count; ++i) elements[i].category = kPrvalue;
                 if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
+        }
+        if (!to_list && arg.list_count == 0 && constructors_for(s, target, nullptr, 0, false, true, true).kind == Overload::None) {
+            // (No initializer: not for a class that nothing makes from "{}", one with no default
+            // constructor, "FChaosDDFrameWriter({})" by its copy constructor.)
+            return conv_of(Rank::None);
         }
         if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (One initializer, whose type is known: not, where no constructor of the class takes
@@ -2400,6 +2460,28 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             made.conv[made.conv_count++] = conv;
             set.list.push(made);
         }
+    }
+    if (braces && argc == 1 && args[0].is_list) {
+        // "T{{a, b}}": the copy and the move are not made from the inner list by a constructor,
+        // [over.best.ics]/4 (no conversion of the user's own to a T, or a reference to one, for
+        // a constructor's first parameter). "return {{ ClientInfo, ServerSession }};" of a TOptional.
+        u32 kept = 0;
+        for (u32 i = 0; i < set.list.count; ++i) {
+            const Candidate& cand = set.list.data[i];
+            bool to_self = cand.implicit == kImplicitCopy || cand.implicit == kImplicitMove;
+            if (cand.implicit == kImplicitNone && cand.decl != 0) {
+                QualType type = decl_type(s, cand.decl, cand.inst);
+                const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                if (ft.kind == TypeKind::Function && ft.c != 0) {
+                    const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+                    QualType held = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical(s, first.a) : canonical(s, s->type_lists.data[ft.b]);
+                    to_self = (held & ~kQualMask) == self;
+                }
+            }
+            if (to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User) continue;
+            set.list.data[kept++] = cand;
+        }
+        set.list.count = kept;
     }
     out = choose(&set);
     if (out.kind == Overload::AllReturn) out.kind = Overload::Unknown;  // they all return nothing: which one is the question

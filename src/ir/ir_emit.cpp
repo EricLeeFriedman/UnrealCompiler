@@ -11091,15 +11091,23 @@ void range_for_statement(Emit* e, u32 node) {
                 Expr given = {};
                 given.type = rf.element.type;
                 given.category = kLvalue;
-                OverloadResult r = resolve_constructor(s, to_class, &given, 1, true, false);
-                if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != 0) {
-                    fail(e, "a range-based for's variable of a class made from another");
-                    return;
+                // (Or what the element's conversion function to the class returns, where no
+                // constructor takes the element but through that: [over.match.copy].)
+                u32 converter_inst = 0;
+                u32 converter = canonical_type(s, from_class).kind == TypeKind::Record ? class_conversion_to(s, from_class, to_class, &converter_inst, false) : 0;
+                QualType target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+                if (target != 0 && !is_reference(s, target) && (canonical(s, target) & ~kQualMask) == to_class && converts_itself(s, to_class, given)) {
+                    call_given(e, node, converter, converter_inst, to_class, &element, 1, slot);
+                } else {
+                    OverloadResult r = resolve_constructor(s, to_class, &given, 1, true, false);
+                    if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != 0) {
+                        fail(e, "a range-based for's variable of a class made from another");
+                        return;
+                    }
+                    e->call_given = &element;
+                    e->call_given_count = 1;
+                    emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, slot);
                 }
-                e->call_given = &element;
-                e->call_given_count = 1;
-                Val made = emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, slot);
-                (void)made;
                 if (e->why != nullptr) return;
                 flush_temps(e);
                 push_clean(e, slot, to_class);

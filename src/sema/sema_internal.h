@@ -539,6 +539,7 @@ bool body_implicit_assignment(Typer* t, u32 node, QualType* cls);
 // The function the name at `node` ("f", "&f", "(f)") means where a value of `target`, a pointer
 // to a function, is wanted and several functions go by the name: the one of that type.
 bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst);
+bool body_member_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst);
 // Whether the operator function body_callee gives for the operator at `node` takes the
 // operands the other way round: "a == b" decided by b's operator==(a).
 bool body_operator_reversed(Typer* t, u32 node);

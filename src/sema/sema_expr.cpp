@@ -2870,6 +2870,40 @@ static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count) {
     return *count > 1;
 }
 
+// The member functions "&C::f" stands for where several of the class's own functions go by
+// that name (`decl` and `inst` what lookup found): each once, with the type of a pointer to
+// it, a pointer to a member of the class it is declared in or, for a static one, a pointer to
+// a function. False if the name is not that: one function, or a template among them.
+static bool member_overloads(Sema* s, u32 decl, u32 inst, u32* fns, QualType* pointers, u32* count) {
+    const Parser* p = s->p;
+    *count = 0;
+    if (decl == 0 || p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name == 0) return false;
+    u32 scope = p->decls.data[decl].scope;
+    const Scope& sc = p->scopes.data[scope];
+    if (sc.kind != ScopeKind::Class || sc.owner == 0) return false;
+    QualType cls = canonical(s, type_record(s, tag_key(s, sc.owner), inst)) & ~kQualMask;
+    const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 64 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend))) return false;
+        QualType type = decl_type(s, x, inst);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        type = canonical(s, type) & ~kQualMask;
+        const DeclSyntax* sx = syntax_or_null(s, member_declaration(s, x, inst));
+        if (sx == nullptr) return false;
+        QualType pointer = (sx->extra & kSyntaxStatic) != 0 ? type_pointer(s, type) : type_member_pointer(s, type, cls);
+        bool again = false;
+        for (u32 i = 0; i < *count; ++i) again = again || pointers[i] == pointer;
+        if (again) continue;
+        if (*count == 8) return false;
+        pointers[*count] = pointer;
+        fns[(*count)++] = x;
+    }
+    return *count > 1;
+}
+
 Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     // "(o.*m)(args)": the member function is named here, where it is called.
     const Parser* p = t->s->p;
@@ -2882,6 +2916,57 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     Expr e = call_expr_inner(t, node, n, depth);
     t->called_member = outer;
     return e;
+}
+
+// An argument that is a list in braces, "f({a, b})": no type of its own (void), with the first
+// initializer's type and whether all are of it, which judge the conversions it may have. No
+// type at all where an initializer's pack is not followed.
+static Expr list_argument(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    Expr list = prvalue(type_builtin(s, Builtin::Void));
+    list.is_list = true;
+    bool uniform = true;
+    u32 items = 0;
+    // (The first initializer's type stands for the list's elements where an
+    // initializer_list constructor is judged: one element that cannot be its element type
+    // is enough to rule it out.)
+    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) {
+        if (p->nodes.data[item].kind == NodeKind::Pack) {
+            // ("{ Columns::StaticStruct()... }": an initializer for each element of the pack.)
+            PackUse use = {};
+            if (!body_pack_use(t, item, &use)) return Expr{};
+            for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < 16)); ++k) {
+                u32 before = body_pack_begin(t, use, k);
+                Expr one = type_expr(t, p->nodes.data[item].first, depth + 1);
+                body_pack_end(t, use, before);
+                QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
+                if (items + k == 0) {
+                    if (type != 0) list.type = type;
+                } else if (type == 0 || type != list.type) {
+                    uniform = false;
+                }
+            }
+            if (use.count > 16) uniform = false;
+            items += use.count;
+            continue;
+        }
+        if (p->nodes.data[item].kind == NodeKind::InitList) {
+            uniform = false;
+            ++items;
+            continue;
+        }
+        Expr one = type_expr(t, item, depth + 1);
+        QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
+        if (items++ == 0) {
+            if (type != 0) list.type = type;
+        } else if (type == 0 || type != list.type) {
+            uniform = false;
+        }
+    }
+    list.list_count = static_cast<u8>(items < 255 ? items : 255);
+    list.list_uniform = uniform && items != 0 && canonical_type(s, list.type).builtin != Builtin::Void;
+    return list;
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -2921,48 +3006,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         const Written& w = written_args[i];
         if (w.use == 0 && p->nodes.data[w.node].kind == NodeKind::InitList && !t->in_template) {
             // "f({a, b})": the list has no type; the function chosen says what it makes.
-            Expr list = prvalue(type_builtin(s, Builtin::Void));
-            list.is_list = true;
-            bool uniform = true;
-            u32 items = 0;
-            // (The first initializer's type stands for the list's elements where an
-            // initializer_list constructor is judged: one element that cannot be its element type
-            // is enough to rule it out.)
-            for (u32 item = p->nodes.data[w.node].first; item != 0; item = p->nodes.data[item].next) {
-                if (p->nodes.data[item].kind == NodeKind::Pack) {
-                    // ("{ Columns::StaticStruct()... }": an initializer for each element of the pack.)
-                    PackUse use = {};
-                    if (!body_pack_use(t, item, &use)) return Expr{};
-                    for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < 16)); ++k) {
-                        u32 before = body_pack_begin(t, use, k);
-                        Expr one = type_expr(t, p->nodes.data[item].first, depth + 1);
-                        body_pack_end(t, use, before);
-                        QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
-                        if (items + k == 0) {
-                            if (type != 0) list.type = type;
-                        } else if (type == 0 || type != list.type) {
-                            uniform = false;
-                        }
-                    }
-                    if (use.count > 16) uniform = false;
-                    items += use.count;
-                    continue;
-                }
-                if (p->nodes.data[item].kind == NodeKind::InitList) {
-                    uniform = false;
-                    ++items;
-                    continue;
-                }
-                Expr one = type_expr(t, item, depth + 1);
-                QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
-                if (items++ == 0) {
-                    if (type != 0) list.type = type;
-                } else if (type == 0 || type != list.type) {
-                    uniform = false;
-                }
-            }
-            list.list_count = static_cast<u8>(items < 255 ? items : 255);
-            list.list_uniform = uniform && items != 0 && canonical_type(s, list.type).builtin != Builtin::Void;
+            Expr list = list_argument(t, w.node, depth);
+            if (list.type == 0) return Expr{};
             any_list = true;
             return list;
         }
@@ -3239,13 +3284,31 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 set_at = ~0u;
     u32 set_name = 0;
     u32 set_fns[8] = {};
+    QualType set_pointers[8] = {};
     u32 set_count = 0;
+    u32 set_inst = 0;
     for (; at < listed; ++at) {
         args[at] = arg_type(at);
         if (args[at].type != 0) continue;
         u32 named = written_args[at].use == 0 ? written_args[at].node : 0;
-        if (named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp)) named = p->nodes.data[named].first;
-        if (set_at != ~0u || named == 0 || p->nodes.data[named].kind != NodeKind::Name || !function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count)) return by_count;
+        bool address = named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp);
+        if (address) named = p->nodes.data[named].first;
+        if (set_at != ~0u || named == 0 || p->nodes.data[named].kind != NodeKind::Name) return by_count;
+        if (function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count)) {
+            for (u32 i = 0; i < set_count; ++i) {
+                QualType fn_type = decl_type(s, set_fns[i], 0);
+                if (fn_type == 0 || is_unresolved(s, fn_type)) return by_count;
+                set_pointers[i] = type_pointer(s, canonical(s, fn_type) & ~kQualMask);
+            }
+        } else {
+            // (Or "&C::f" of several member functions of C, "CreateSP(this, &FEd::Reimport)".)
+            const Node& nn = p->nodes.data[named];
+            u32 member = 0;
+            if (!address || nn.extra == 0 || nn.extra == nn.tok || !resolve_name(t, nn, &member, &set_inst) ||
+                !member_overloads(s, member, set_inst, set_fns, set_pointers, &set_count)) {
+                return by_count;
+            }
+        }
         set_at = at;
         set_name = named;
     }
@@ -3280,23 +3343,36 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // what the function chosen for it takes.
         u32 picked = 0;
         u32 fits = 0;
+        u32 picked_at = 0;
         for (u32 i = 0; i < set_count; ++i) {
-            QualType fn_type = decl_type(s, set_fns[i], 0);
-            if (fn_type == 0 || is_unresolved(s, fn_type)) return by_count;
-            QualType pointer = type_pointer(s, canonical(s, fn_type) & ~kQualMask);
+            QualType pointer = set_pointers[i];
             args[set_at] = prvalue(pointer);
             OverloadResult tried = resolve_now();
             if (tried.kind != Overload::Chosen) continue;
             QualType chosen_type = decl_type(s, tried.decl, tried.inst);
             const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
-            if (ct.kind != TypeKind::Function || set_at >= ct.c || canonical(s, s->type_lists.data[ct.b + set_at]) != canonical(s, pointer)) continue;
+            if (ct.kind != TypeKind::Function || set_at >= ct.c) continue;
+            QualType param = canonical(s, s->type_lists.data[ct.b + set_at]) & ~kQualMask;
+            if (param != canonical(s, pointer)) {
+                // (A pointer to a member of a class derived from the function's: the same function
+                // type, and the pointer converted to it, [over.over].)
+                const Type pt = type_of(s, param);
+                const Type mt = type_of(s, canonical(s, pointer));
+                if (pt.kind != TypeKind::MemberPointer || mt.kind != TypeKind::MemberPointer || canonical(s, pt.a) != canonical(s, mt.a)) continue;
+                const Type pc = canonical_type(s, pt.b);
+                const Type mc = canonical_type(s, mt.b);
+                bool derived = false;
+                Why base_why = Why::None;
+                if (pc.kind != TypeKind::Record || mc.kind != TypeKind::Record || !is_base_of(s, Entity{mc.a, mc.d}, Entity{pc.a, pc.d}, &derived, &base_why, 0) || !derived) continue;
+            }
             ++fits;
             picked = set_fns[i];
+            picked_at = i;
             r = tried;
         }
         if (fits != 1) return by_count;
-        args[set_at] = prvalue(type_pointer(s, canonical(s, decl_type(s, picked, 0)) & ~kQualMask));
-        note_callee(s, node_key(t, set_name), picked, 0);
+        args[set_at] = prvalue(set_pointers[picked_at]);
+        note_callee(s, node_key(t, set_name), picked, set_inst);
         judge_chosen(t, picked);
     }
     if (r.kind == Overload::None) t->invalid = true;
@@ -5880,11 +5956,8 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 // by a constructor ([over.best.ics]): that is not followed, and they are chosen
                 // only where nothing better is.)
                 if (t->in_template || argc >= kMaxCallArgs) return unknown_result;
-                Expr list = prvalue(type_builtin(s, Builtin::Void));
-                list.is_list = true;
-                u32 items = 0;
-                for (u32 item = p->nodes.data[arg].first; item != 0; item = p->nodes.data[item].next) ++items;
-                list.list_count = static_cast<u8>(items < 255 ? items : 255);
+                Expr list = list_argument(t, arg, depth);
+                if (list.type == 0) return unknown_result;
                 list_nodes[argc] = arg;
                 args[argc++] = list;
                 any_list = true;
@@ -7513,6 +7586,40 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         return true;
     }
     return false;
+}
+
+// "&C::f" where several member functions of C are f, given for a pointer to a member of type
+// `target`: the one whose function type is the pointer's. (The pointer's class may be derived
+// from the one f is a member of.)
+bool body_member_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Type tc = target != 0 && !is_unresolved(s, target) ? canonical_type(s, target) : Type{};
+    if (tc.kind != TypeKind::MemberPointer) return false;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Unary || static_cast<Tok>(p->nodes.data[node].op) != Tok::Amp) return false;
+    u32 named = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[named];
+    if (named == 0 || n.kind != NodeKind::Name || n.extra == 0 || n.extra == n.tok) return false;
+    u32 found = 0;
+    u32 found_inst = 0;
+    u32 fns[8] = {};
+    QualType pointers[8] = {};
+    u32 count = 0;
+    if (!resolve_name(t, n, &found, &found_inst) || !member_overloads(s, found, found_inst, fns, pointers, &count)) return false;
+    u32 matched = 0;
+    u32 picked = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const Type mt = type_of(s, canonical(s, pointers[i]));
+        if (mt.kind == TypeKind::MemberPointer && canonical(s, mt.a) == canonical(s, tc.a)) {
+            ++matched;
+            picked = fns[i];
+        }
+    }
+    if (matched != 1) return false;
+    *decl = picked;
+    *inst = found_inst;
+    return true;
 }
 
 bool body_assignment_moves(Typer* t, u32 node) {

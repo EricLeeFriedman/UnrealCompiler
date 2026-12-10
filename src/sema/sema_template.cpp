@@ -1888,6 +1888,28 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (Unless every parameter is written, "MakeMemoryView<uint8>({1, 2})": nothing is deduced.)
         if (args[i].is_list) {
             if (written_count >= d.count) continue;
+            // (A list of initializers all of one type, for "std::initializer_list<E>", by value
+            // or by const reference: E is deduced from them, each as an argument by value is,
+            // [temp.deduct.call]. "MakeArrayView({Info})".)
+            QualType held = canonical(s, param);
+            const Type ht = type_of(s, held);
+            if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
+            const Type lt = type_of(s, held);
+            if (args[i].list_uniform && args[i].type != 0 && !is_unresolved(s, args[i].type) && lt.kind == TypeKind::Record && lt.d != 0 &&
+                ht.kind != TypeKind::RValueRef) {
+                const Inst& li = s->insts.data[lt.d];
+                const Decl& ld = p->decls.data[li.tmpl];
+                Str lname = li.tmpl != 0 && ld.name != 0 && ld.name < kNameSpecial ? ident_text(s, ld.name) : Str{};
+                const Scope& lscope = p->scopes.data[ld.scope];
+                const Decl& lns = p->decls.data[lscope.owner];
+                bool in_std = lscope.kind == ScopeKind::Namespace && lscope.owner != 0 && lns.name != 0 && lns.name < kNameSpecial &&
+                              str_eq(ident_text(s, lns.name), str_lit("std"));
+                if (str_eq(lname, str_lit("initializer_list")) && in_std && li.arg_count == 1 && s->targs.data[li.first_arg].kind == ArgKind::Type) {
+                    Expr element = expr_of_declared(s, args[i].type, false);
+                    element.category = kLvalue;
+                    if (deduce_from_argument(&d, s->targs.data[li.first_arg].type, element)) continue;
+                }
+            }
             return -1;
         }
         if (args[i].type == 0) return -1;

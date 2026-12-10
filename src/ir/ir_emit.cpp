@@ -7843,7 +7843,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 fail(e, "a list of initializers for a member that is not a number, a pointer or an object");
                 return false;
             }
-            Val value = convert(e, rvalue(e, from), field_type & ~kQualMask, false);
+            Val value = convert(e, rvalue_for(e, from, field_type & ~kQualMask), field_type & ~kQualMask, false);
             store_member(e, value, address, layout, field, bits);
             return true;
         };
@@ -8122,7 +8122,7 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
             value.scalar = sc;
             value.text = zero_text(s, field_type, sc);
         } else {
-            value = convert(e, rvalue(e, init), field_type & ~kQualMask, false);
+            value = convert(e, rvalue_for(e, init, field_type & ~kQualMask), field_type & ~kQualMask, false);
         }
         store_member(e, value, address, layout, field, bits);
     }
@@ -12399,7 +12399,7 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             value.scalar = sc;
             value.text = zero_text(s, field_type, sc);
         } else {
-            value = convert(e, rvalue(e, value_node), field_type & ~kQualMask, false);
+            value = convert(e, rvalue_for(e, value_node, field_type & ~kQualMask), field_type & ~kQualMask, false);
         }
         store_member(e, value, address, layout, field, bits);
     }

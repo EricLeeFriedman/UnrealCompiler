@@ -3992,8 +3992,9 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
         return member_function_value(e, decl, inst, canonical(s, target) & ~kQualMask);
     }
     if (e->why != nullptr || typed.type != 0 || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
-    if (home_scope(p, decl).kind != ScopeKind::Namespace) {
-        bool is_static = home_scope(p, decl).kind == ScopeKind::Class && has_specifier(s, member_declaration(s, decl, 0), Kw::static_);
+    // (A function declared in a block, "extern int f();", is the namespace's.)
+    if (home_scope(p, decl).kind == ScopeKind::Class) {
+        bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_);
         if (!is_static) return fail(e, "a member function's name as a value");
     }
     return function_address(e, decl, inst, canonical(s, canonical_type(s, target).a) & ~kQualMask);
@@ -4325,9 +4326,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         if (tc.kind == TypeKind::Pointer && canonical_type(s, tc.a).kind == TypeKind::Function) fn_type = canonical(s, tc.a) & ~kQualMask;
         if (fn_type == 0) return fail(e, "a function's name with no type");
         u32 fn_inst = 0;  // the instance a member is one in
-        if (home_scope(p, decl).kind != ScopeKind::Namespace) {
+        // (A function declared in a block, "extern int f();", is the namespace's.)
+        if (home_scope(p, decl).kind == ScopeKind::Class) {
             u32 named = 0;
-            bool is_static = home_scope(p, decl).kind == ScopeKind::Class && has_specifier(s, member_declaration(s, decl, 0), Kw::static_);
+            bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_);
             if (!is_static || p->nodes.data[node].kind != NodeKind::Name || !body_name(&e->typer, node, &named, &fn_inst) || named != decl) {
                 return fail(e, "a member function's name as a value");
             }

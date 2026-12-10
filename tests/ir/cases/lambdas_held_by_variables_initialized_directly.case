@@ -1,0 +1,16 @@
+struct Counted {
+  int v;
+  Counted(int x) : v(x) {}
+  Counted(const Counted& o) : v(o.v + 1) {}
+  ~Counted() {}
+};
+template <class F> int apply(const F& f, int x) { return f(x); }
+int run() {
+  int k = 3;
+  Counted c(10);
+  const auto add([&k](int a) { return a + k; });
+  auto times{[k](int a) { return a * k; }};
+  auto held([c](int a) { return a + c.v; });
+  k = 5;
+  return add(2) + times(3) * 100 + apply(held, 1) * 10000;
+}

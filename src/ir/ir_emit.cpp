@@ -11516,7 +11516,14 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             fail(e, "a variable of a lambda's type with no lambda");
             return;
         }
-        Val made = expr(e, d.init);
+        // ("auto f([...] { ... });" and "auto f{[...] { ... }};": the same.)
+        u32 init = d.init;
+        const Node& written = p->nodes.data[init];
+        if ((written.kind == NodeKind::ParenInit || written.kind == NodeKind::InitList) && written.first != 0 && written.first == written.last &&
+            p->nodes.data[written.first].kind != NodeKind::InitList) {
+            init = written.first;
+        }
+        Val made = expr(e, init);
         if (e->why != nullptr) return;
         if (!made.is_lvalue || canonical(s, made.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
             fail(e, "a variable of a lambda's type made from something else");
@@ -11528,7 +11535,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         if (closure_with_objects(e->m, s, type) != nullptr) {
             // The objects it holds are the variable's now: the temporary is not ended, the
             // variable is when its block is left.
-            if (p->nodes.data[d.init].kind != NodeKind::Lambda || e->temp_count == 0 || !str_eq(e->temp_at[e->temp_count - 1], made.text) ||
+            if (p->nodes.data[init].kind != NodeKind::Lambda || e->temp_count == 0 || !str_eq(e->temp_at[e->temp_count - 1], made.text) ||
                 e->temp_flag[e->temp_count - 1].len != 0) {
                 fail(e, "a variable made from another closure that holds objects");
                 return;
@@ -13206,6 +13213,19 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
 // Whether an instance's arguments name the closure of a lambda written in the initializer of
 // a variable declared static, or an enum with no name: a type another object file may name too
 // for another.
+// Whether `fn` is a function of a namespace declared static: one another object file may have
+// a function of the same name for, with other lambdas and classes in it.
+static bool static_namespace_function(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function || p->scopes.data[p->decls.data[fn].scope].kind != ScopeKind::Namespace) return false;
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, fn, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        if (has_specifier(s, all[i], Kw::static_)) return true;
+    }
+    return has_specifier(s, fn, Kw::static_);
+}
+
 bool names_static_closure(Sema* s, u32 inst, u32 depth) {
     for (u32 i = inst; i != 0 && depth < 4; i = s->insts.data[i].parent) {
         const Inst& in = s->insts.data[i];
@@ -13223,6 +13243,14 @@ bool names_static_closure(Sema* s, u32 inst, u32 depth) {
                 const u64* site = s->lambda_functions.find(c.a);
                 u32 owner = site != nullptr ? static_cast<u32>(*site & 0xFFFFFFFFu) : 0;
                 if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var && has_specifier(s, owner, Kw::static_)) return true;
+                // (Or a lambda in a static function: the same name in another object file is another.)
+                if (static_namespace_function(s, owner)) return true;
+            } else if (c.kind == TypeKind::Record && (s->p->decls.data[c.a].flags & kDeclLocal)) {
+                // A class declared in a static function, likewise.
+                u32 fn = s->p->decls.data[c.a].parent;
+                for (u32 steps = 0; fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function && steps < 64; ++steps) fn = s->p->decls.data[fn].parent;
+                if (static_namespace_function(s, fn)) return true;
+                if (c.d != 0 && names_static_closure(s, c.d, depth + 1)) return true;
             } else if (c.kind == TypeKind::Enum && s->p->decls.data[c.a].name == 0 && !(s->p->decls.data[c.a].flags & kDeclTypedefName)) {
                 return true;  // (an enum with no name, which another object file names alike for another: clang's too)
             } else if (c.kind == TypeKind::Record && c.d != 0 && names_static_closure(s, c.d, depth + 1)) {
@@ -13231,6 +13259,17 @@ bool names_static_closure(Sema* s, u32 inst, u32 depth) {
         }
     }
     return false;
+}
+
+// Whether class `decl` of instance `inst` is this object file's alone: an instance for a lambda
+// or class of a static function or variable, or a class declared in a static function. Its
+// tables and the functions only they name are internal, as its member functions are.
+static bool object_file_class(Sema* s, u32 decl, u32 inst) {
+    if (inst != 0 && names_static_closure(s, inst, 0)) return true;
+    if (decl == 0 || !(s->p->decls.data[decl].flags & kDeclLocal)) return false;
+    u32 fn = s->p->decls.data[decl].parent;
+    for (u32 steps = 0; fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function && steps < 64; ++steps) fn = s->p->decls.data[fn].parent;
+    return static_namespace_function(s, fn);
 }
 
 // Whether a function or variable is inline: said so ("inline", or "__forceinline" for a
@@ -16002,7 +16041,9 @@ static void emit_deleter(Module* m, QualType type) {
     e->out = m->out;
     e->scratch = m->scratch;
     e->labels = 3;
-    putf(m->out, "define linkonce_odr dso_local ptr @\"%.*s\"(ptr %%this, i32 %%flags) comdat {\nL0:\n", S(name));
+    const Type deleted = canonical_type(s, type);
+    bool own = deleted.kind == TypeKind::Record && object_file_class(s, deleted.a, deleted.d);
+    putf(m->out, "define %s ptr @\"%.*s\"(ptr %%this, i32 %%flags) %s{\nL0:\n", own ? "internal" : "linkonce_odr dso_local", S(name), own ? "" : "comdat ");
     if (found->vbase_count != 0 && class_abstract(s, found)) {
         // (An abstract class's, with virtual bases: never called, as clang makes it.)
         put(m->out, str_lit("  call void @llvm.trap()\n  unreachable\n}\n\n"));
@@ -16357,7 +16398,9 @@ static void emit_table(Module* m, QualType type) {
         // (An exported class's tables are exported with it, and those of an instance it derives
         // from, as its members are.)
         bool exported = layout.inst == 0 ? sema_declspec(s, layout.decl, str_lit("dllexport")) : sema_exported_base(s, layout.inst);
-        putf(m->out, "@\"%.*s\" = %s unnamed_addr constant [%u x ptr] [", S(table), exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local", entries.count);
+        bool own = !exported && object_file_class(s, layout.decl, layout.inst);
+        putf(m->out, "@\"%.*s\" = %s unnamed_addr constant [%u x ptr] [", S(table), exported ? "weak_odr dso_local dllexport" : own ? "internal" : "linkonce_odr dso_local",
+             entries.count);
         for (u32 i = 0; i < entries.count; ++i) {
             if (i != 0) put(m->out, str_lit(", "));
             if (entries.data[i].len == 0) {
@@ -16366,7 +16409,11 @@ static void emit_table(Module* m, QualType type) {
                 putf(m->out, "ptr @\"%.*s\"", S(entries.data[i]));
             }
         }
-        putf(m->out, "], comdat, align 8\n\n$\"%.*s\" = comdat any\n\n", S(table));
+        if (own) {
+            put(m->out, str_lit("], align 8\n\n"));
+        } else {
+            putf(m->out, "], comdat, align 8\n\n$\"%.*s\" = comdat any\n\n", S(table));
+        }
     }
 }
 

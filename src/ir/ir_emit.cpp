@@ -12334,7 +12334,11 @@ void range_for_statement(Emit* e, u32 node) {
                 return;
             }
         } else if (is_class) {
-            if (!element.is_lvalue || plain_layout(s, held) == nullptr) {
+            // (A number or a pointer "*it" returns, "for (TWeakObjectPtr<AActor> A : FActorRange(W))":
+            // given to the constructor chosen for it, below.)
+            bool scalar_value = !element.is_lvalue && element.scalar.kind != kNone && element.scalar.kind != kVoid &&
+                                canonical_type(s, element.type).kind != TypeKind::Record;
+            if ((!element.is_lvalue && !scalar_value) || plain_layout(s, held) == nullptr) {
                 fail(e, "a range-based for's variable of a class, from this");
                 return;
             }
@@ -12347,7 +12351,7 @@ void range_for_statement(Emit* e, u32 node) {
                 // chosen for it, "for (FMemberUnpacked m : Word.Members)".
                 Expr given = {};
                 given.type = rf.element.type;
-                given.category = kLvalue;
+                given.category = scalar_value ? kPrvalue : kLvalue;
                 // (Or what the element's conversion function to the class returns, where no
                 // constructor takes the element but through that: [over.match.copy].)
                 u32 converter_inst = 0;

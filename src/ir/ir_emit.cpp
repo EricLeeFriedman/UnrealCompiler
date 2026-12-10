@@ -3144,10 +3144,12 @@ bool float_text(Sema* s, Arena* scratch, u32 tok, u32 bits, bool negative, Str* 
     char digits[128] = {};
     u32 count = 0;
     bool hex = text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
+    bool exponent = false;  // (in hexadecimal, past the "p": "0x1p-24f" ends in a suffix)
     for (u64 i = 0; i < text.len && count + 1 < sizeof(digits); ++i) {
         char c = text.data[i];
         if (c == '\'') continue;
-        bool suffix = c == 'l' || c == 'L' || ((c == 'f' || c == 'F') && !hex);
+        if (hex && (c == 'p' || c == 'P')) exponent = true;
+        bool suffix = c == 'l' || c == 'L' || ((c == 'f' || c == 'F') && (!hex || exponent));
         if (suffix) break;
         digits[count++] = c;
     }

@@ -5,13 +5,13 @@ target triple = "x86_64-pc-windows-msvc"
 
 define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
 L0:
-  %v48 = alloca ptr, align 8
   %v46 = alloca ptr, align 8
+  %v48 = alloca ptr, align 8
   %v49 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v48, align 8
+  store ptr %c0, ptr %v46, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
-  store ptr %c1, ptr %v46, align 8
+  store ptr %c1, ptr %v48, align 8
   store i32 %a0, ptr %v49, align 4
   %t0 = load i32, ptr %v49, align 4
   %t1 = load ptr, ptr %v48, align 8
@@ -51,57 +51,56 @@ L0:
   %v55 = alloca [8 x i8], align 8
   store i32 0, ptr %v45, align 4
   %t0 = call ptr @"??0Ref@@QEAA@PEAH@Z"(ptr %v46, ptr %v45)
-  store i32 3, ptr %m0, align 4
-  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t2 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %t1, ptr %v46)
+  %t1 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v46)
+  %t2 = getelementptr inbounds i8, ptr %m0, i64 8
+  store i32 3, ptr %t2, align 4
   %t3 = call ptr @"??$add@V<lambda_1>@?0??run@@YAHXZ@@@YAPEAUB@@$$QEAV<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %m0)
   store ptr %t3, ptr %v47, align 8
-  %t4 = getelementptr inbounds i8, ptr %m0, i64 8
-  call void @"??1Ref@@QEAA@XZ"(ptr %t4)
-  %t5 = load ptr, ptr %v47, align 8
-  %t6 = load ptr, ptr %t5, align 8
-  %t7 = getelementptr inbounds ptr, ptr %t6, i64 1
-  %t8 = load ptr, ptr %t7, align 8
-  %t9 = call i32 %t8(ptr %t5, i32 2)
-  store i32 %t9, ptr %v50, align 4
-  %t10 = load ptr, ptr %v47, align 8
-  %t11 = icmp ne ptr %t10, null
-  br i1 %t11, label %L1, label %L2
+  call void @"??1Ref@@QEAA@XZ"(ptr %m0)
+  %t4 = load ptr, ptr %v47, align 8
+  %t5 = load ptr, ptr %t4, align 8
+  %t6 = getelementptr inbounds ptr, ptr %t5, i64 1
+  %t7 = load ptr, ptr %t6, align 8
+  %t8 = call i32 %t7(ptr %t4, i32 2)
+  store i32 %t8, ptr %v50, align 4
+  %t9 = load ptr, ptr %v47, align 8
+  %t10 = icmp ne ptr %t9, null
+  br i1 %t10, label %L1, label %L2
 L1:
-  %t12 = load ptr, ptr %t10, align 8
-  %t13 = getelementptr inbounds ptr, ptr %t12, i64 0
-  %t14 = load ptr, ptr %t13, align 8
-  %t15 = call ptr %t14(ptr %t10, i32 1)
+  %t11 = load ptr, ptr %t9, align 8
+  %t12 = getelementptr inbounds ptr, ptr %t11, i64 0
+  %t13 = load ptr, ptr %t12, align 8
+  %t14 = call ptr %t13(ptr %t9, i32 1)
   br label %L2
 L2:
-  %t16 = load i32, ptr %v50, align 4
-  store i32 %t16, ptr @"?log_v@@3HA", align 4
+  %t15 = load i32, ptr %v50, align 4
+  store i32 %t15, ptr @"?log_v@@3HA", align 4
   call void @"??1Ref@@QEAA@XZ"(ptr %v46)
-  %t17 = load i32, ptr %v45, align 4
-  store i32 %t17, ptr %v51, align 4
-  %t18 = call ptr @"??0Ref@@QEAA@PEAH@Z"(ptr %v52, ptr %v45)
-  %t19 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v52)
+  %t16 = load i32, ptr %v45, align 4
+  store i32 %t16, ptr %v51, align 4
+  %t17 = call ptr @"??0Ref@@QEAA@PEAH@Z"(ptr %v52, ptr %v45)
+  %t18 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v52)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v53, ptr align 8 %m1, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %v54, i8 0, i64 8, i1 false)
-  %t20 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %v54, ptr %v53)
-  %t21 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %v55, ptr %v54)
-  %t22 = call i32 @"lambda.0"(ptr %v55)
-  %t23 = mul nsw i32 %t22, 1000
-  %t24 = load i32, ptr @"?log_v@@3HA", align 4
-  %t25 = add nsw i32 %t24, %t23
-  store i32 %t25, ptr @"?log_v@@3HA", align 4
+  %t19 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %v54, ptr %v53)
+  %t20 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %v55, ptr %v54)
+  %t21 = call i32 @"lambda.0"(ptr %v55)
+  %t22 = mul nsw i32 %t21, 1000
+  %t23 = load i32, ptr @"?log_v@@3HA", align 4
+  %t24 = add nsw i32 %t23, %t22
+  store i32 %t24, ptr @"?log_v@@3HA", align 4
   call void @"??1Ref@@QEAA@XZ"(ptr %v55)
   call void @"??1Ref@@QEAA@XZ"(ptr %v54)
   call void @"??1Ref@@QEAA@XZ"(ptr %v53)
   call void @"??1Ref@@QEAA@XZ"(ptr %v52)
-  %t26 = load i32, ptr @"?log_v@@3HA", align 4
-  %t27 = load i32, ptr %v51, align 4
-  %t28 = mul nsw i32 %t27, 100000
-  %t29 = add nsw i32 %t26, %t28
-  %t30 = load i32, ptr %v45, align 4
-  %t31 = mul nsw i32 %t30, 1000000
-  %t32 = add nsw i32 %t29, %t31
-  ret i32 %t32
+  %t25 = load i32, ptr @"?log_v@@3HA", align 4
+  %t26 = load i32, ptr %v51, align 4
+  %t27 = mul nsw i32 %t26, 100000
+  %t28 = add nsw i32 %t25, %t27
+  %t29 = load i32, ptr %v45, align 4
+  %t30 = mul nsw i32 %t29, 1000000
+  %t31 = add nsw i32 %t28, %t30
+  ret i32 %t31
 }
 
 define linkonce_odr dso_local ptr @"??0Ref@@QEAA@PEAH@Z"(ptr %this, ptr %a0) comdat {
@@ -188,10 +187,10 @@ L0:
   %t1 = load ptr, ptr %this.addr, align 8
   %t2 = getelementptr inbounds i8, ptr %t1, i64 16
   %t3 = load ptr, ptr %v30, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t2, ptr align 1 %t3, i64 8, i1 false)
-  %t4 = getelementptr inbounds i8, ptr %t2, i64 8
-  %t5 = getelementptr inbounds i8, ptr %t3, i64 8
-  %t6 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %t4, ptr %t5)
+  %t4 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %t2, ptr %t3)
+  %t5 = getelementptr inbounds i8, ptr %t2, i64 8
+  %t6 = getelementptr inbounds i8, ptr %t3, i64 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t5, ptr align 1 %t6, i64 8, i1 false)
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7
 }
@@ -222,8 +221,7 @@ $"??_GB@@UEAAPEAXI@Z" = comdat any
 define linkonce_odr dso_local ptr @"??_G?$P@V<lambda_1>@?0??run@@YAHXZ@@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
   %t0 = getelementptr inbounds i8, ptr %this, i64 16
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  call void @"??1Ref@@QEAA@XZ"(ptr %t1)
+  call void @"??1Ref@@QEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0
   br i1 %keep, label %L2, label %L1
 L1:

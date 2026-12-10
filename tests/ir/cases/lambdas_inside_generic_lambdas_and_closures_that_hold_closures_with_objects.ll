@@ -311,13 +311,13 @@ $"??0Obj26@@QEAA@AEBU0@@Z" = comdat any
 
 define internal i32 @"lambda.8"(ptr %closure, i32 %a0) {
 L0:
-  %v63 = alloca ptr, align 8
   %v66 = alloca ptr, align 8
+  %v63 = alloca ptr, align 8
   %v68 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v63, align 8
+  store ptr %c0, ptr %v66, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
-  store ptr %c1, ptr %v66, align 8
+  store ptr %c1, ptr %v63, align 8
   store i32 %a0, ptr %v68, align 4
   %t0 = load ptr, ptr %v63, align 8
   %t1 = load i32, ptr %v68, align 4
@@ -337,18 +337,19 @@ L0:
   %v67 = alloca [8 x i8], align 4
   store ptr %a0, ptr %v63, align 8
   store i32 2, ptr %v66, align 4
-  %t0 = load ptr, ptr %v63, align 8
-  %t1 = call ptr @"??0Obj26@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t0)
-  %t2 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t3 = load i32, ptr %v66, align 4
-  store i32 %t3, ptr %t2, align 4
+  %t0 = load i32, ptr %v66, align 4
+  store i32 %t0, ptr %m0, align 4
+  %t1 = getelementptr inbounds i8, ptr %m0, i64 4
+  %t2 = load ptr, ptr %v63, align 8
+  %t3 = call ptr @"??0Obj26@@QEAA@AEBU0@@Z"(ptr %t1, ptr %t2)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v67, ptr align 4 %m0, i64 8, i1 false)
-  %t4 = call ptr @"??0Obj26@@QEAA@AEBU0@@Z"(ptr %m1, ptr %v67)
-  %t5 = getelementptr inbounds i8, ptr %m1, i64 4
-  %t6 = getelementptr inbounds i8, ptr %v67, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t5, ptr align 1 %t6, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v67, i64 4, i1 false)
+  %t4 = getelementptr inbounds i8, ptr %m1, i64 4
+  %t5 = getelementptr inbounds i8, ptr %v67, i64 4
+  %t6 = call ptr @"??0Obj26@@QEAA@AEBU0@@Z"(ptr %t4, ptr %t5)
   %t7 = call i32 @"??$call26@V<lambda_1>@?0???$pass26@V<lambda_1>@?0??holds26@@YAHXZ@@@YAHV1?0??holds26@@YAHXZ@@Z@@@YAHV<lambda_1>@?0???$pass26@V<lambda_1>@?0??holds26@@YAHXZ@@@YAHV0?0??holds26@@YAHXZ@@Z@@Z"(ptr %m1)
-  call void @"??1Obj26@@QEAA@XZ"(ptr %v67)
+  %t8 = getelementptr inbounds i8, ptr %v67, i64 4
+  call void @"??1Obj26@@QEAA@XZ"(ptr %t8)
   call void @"??1Obj26@@QEAA@XZ"(ptr %a0)
   ret i32 %t7
 }
@@ -406,7 +407,8 @@ L0:
   store ptr %a0, ptr %v59, align 8
   %t0 = load ptr, ptr %v59, align 8
   %t1 = call i32 @"lambda.8"(ptr %t0, i32 10)
-  call void @"??1Obj26@@QEAA@XZ"(ptr %a0)
+  %t2 = getelementptr inbounds i8, ptr %a0, i64 4
+  call void @"??1Obj26@@QEAA@XZ"(ptr %t2)
   ret i32 %t1
 }
 

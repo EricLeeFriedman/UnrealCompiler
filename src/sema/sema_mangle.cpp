@@ -234,22 +234,53 @@ bool put_array_of_arrays(Mangler* m, QualType q);
 bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened, u32* found, u32 depth);
 
 // How many lambdas are written in the tree at `node` before the one at `lambda`, itself
-// counted: *count is that when it is found.
-bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth) {
+// counted: *count is that when it is found. With `own`, not those inside another lambda,
+// which are numbered in its body (nor the one at `lambda` if it is inside one).
+bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth, bool own = false) {
     if (depth > 256) return false;
     for (u32 at = node; at != 0; at = p->nodes.data[at].next) {
         if (p->nodes.data[at].kind == NodeKind::Lambda) ++*count;
         if (at == lambda) return true;
+        if (own && p->nodes.data[at].kind == NodeKind::Lambda) {
+            if (depth == 0) break;
+            continue;
+        }
         if (p->nodes.data[at].kind == NodeKind::DeclStmt) {
             // The initializers of the variables a statement declares.
             const Node& n = p->nodes.data[at];
             for (u32 decl = n.ref; decl < n.extra; ++decl) {
                 const Decl& d = p->decls.data[decl];
-                if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0 && lambda_ordinal(p, d.init, lambda, count, depth + 1)) return true;
+                if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0 && lambda_ordinal(p, d.init, lambda, count, depth + 1, own)) return true;
             }
         }
-        if (p->nodes.data[at].first != 0 && lambda_ordinal(p, p->nodes.data[at].first, lambda, count, depth + 1)) return true;
+        if (p->nodes.data[at].first != 0 && lambda_ordinal(p, p->nodes.data[at].first, lambda, count, depth + 1, own)) return true;
         if (depth == 0) break;  // (the tree at `node`, not what follows it)
+    }
+    return false;
+}
+
+// The innermost lambda in the tree at `node` whose body the lambda at `lambda` is written in:
+// *around is that, if `lambda` is found (0 if it is in none). `outer` is the one being looked in.
+bool lambda_around(const Parser* p, u32 node, u32 lambda, u32 outer, u32* around, u32 depth) {
+    if (depth > 256) return false;
+    for (u32 at = node; at != 0; at = p->nodes.data[at].next) {
+        if (at == lambda) {
+            *around = outer;
+            return true;
+        }
+        const Node& n = p->nodes.data[at];
+        if (n.kind == NodeKind::Lambda) {
+            if (n.last != 0 && lambda_around(p, n.last, lambda, at, around, depth + 1)) return true;
+        } else {
+            if (n.kind == NodeKind::DeclStmt) {
+                for (u32 decl = n.ref; decl < n.extra; ++decl) {
+                    const Decl& d = p->decls.data[decl];
+                    if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0 && lambda_around(p, d.init, lambda, outer, around, depth + 1)) return true;
+                }
+            }
+            if (n.first != 0 && lambda_around(p, n.first, lambda, outer, around, depth + 1)) return true;
+        }
+        if (depth == 0) break;
     }
     return false;
 }
@@ -732,6 +763,54 @@ static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow) {
     return false;
 }
 
+// The whole name of the call operator of the lambda at `lambda` (not generic), in `inst`:
+// "??R<lambda_0>@?0??f@@YAHXZ@" and its type, as clang writes it for one that is not mutable:
+// "QEBA?A?<auto>@@" (or "QEBA@" for a result written), its parameters, and "Z" ("XZ" for none).
+bool put_lambda_call(Mangler* m, u32 lambda, u32 inst) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    u32 arrow = 0;
+    if (!lambda_call_shape(s, lambda, &arrow)) return false;
+    put(m, str_lit("??R"));
+    // (The function's name is numbered apart from what is around it.)
+    Mangler outer = *m;
+    m->name_count = 0;
+    m->type_count = 0;
+    u64 at = m->out->pos;
+    if (!put_type(m, type_closure(s, lambda, inst), false) || m->out->pos <= at + 1) return false;
+    // (The class's name without the "V" that makes it a type.)
+    char* text = reinterpret_cast<char*>(m->out->base) + at;
+    std::memmove(text, text + 1, m->out->pos - at - 1);
+    --m->out->pos;
+    // (What it returns, when written, is "@" as clang has it.)
+    put(m, arrow == 0 ? str_lit("QEBA?A?<auto>@@") : str_lit("QEBA@"));
+    const Node& ln = p->nodes.data[lambda];
+    u32 param = ln.ref;
+    for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
+        QualType type = param != 0 ? decl_type(s, param, inst) : 0;
+        if (type == 0 || is_unresolved(s, type)) return false;  // (one "auto": a generic lambda)
+        // A type written before, of more than one character, is written by its place.
+        QualType key = canonical(s, type);
+        bool seen = false;
+        for (u32 k = 0; k < m->type_count && !seen; ++k) {
+            if (m->types[k] == key) {
+                put(m, static_cast<char>('0' + k));
+                seen = true;
+            }
+        }
+        if (seen) continue;
+        u64 before = m->out->pos;
+        if (!put_type(m, key, true)) return false;
+        if (m->out->pos - before > 1 && m->type_count < 10) m->types[m->type_count++] = key;
+    }
+    put(m, ln.op == 0 ? str_lit("XZ") : str_lit("@Z"));
+    m->name_count = outer.name_count;
+    m->type_count = outer.type_count;
+    for (u32 i = 0; i < outer.name_count; ++i) m->names[i] = outer.names[i];
+    for (u32 i = 0; i < outer.type_count; ++i) m->types[i] = outer.types[i];
+    return true;
+}
+
 // What follows the name of a class declared in a function: "?", a number and "?", and the
 // function's whole name. `cls` is the class, `inst` the instance it is in.
 bool put_local_home(Mangler* m, u32 cls, u32 inst) {
@@ -744,13 +823,10 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         sc = p->scopes.data[sc].parent;
     }
     if (sc > 1 && p->scopes.data[sc].reserved == kScopeOfLambda) {
-        // In a lambda's body: its call operator is the function, "??R<lambda_0>@?0??f@@YAHXZ@"
-        // and then its type, as clang writes it for one that is not mutable: "QEBA?A?<auto>@@"
-        // (or "QEBA@" for a result written), its parameters, and "Z" ("XZ" for none). (The
-        // class and the lambda are this file's own.)
+        // In a lambda's body: its call operator is the function. (The class and the lambda are
+        // this file's own.)
         const u32* lambda = p->lambda_scopes.find(sc);
-        u32 arrow = 0;
-        if (lambda == nullptr || !lambda_call_shape(s, *lambda, &arrow)) return false;
+        if (lambda == nullptr) return false;
         u32 number = 0;
         for (u32 x = 1; x <= cls; ++x) {
             const Decl& other = p->decls.data[x];
@@ -761,44 +837,8 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         }
         put(m, '?');
         put_number(m, static_cast<i64>(number) + 1);
-        put(m, str_lit("???R"));
-        // (The function's name is numbered apart from what is around it.)
-        Mangler outer = *m;
-        m->name_count = 0;
-        m->type_count = 0;
-        u64 at = m->out->pos;
-        if (!put_type(m, type_closure(s, *lambda, inst), false) || m->out->pos <= at + 1) return false;
-        // (The class's name without the "V" that makes it a type.)
-        char* text = reinterpret_cast<char*>(m->out->base) + at;
-        std::memmove(text, text + 1, m->out->pos - at - 1);
-        --m->out->pos;
-        // (What it returns, when written, is "@" as clang has it.)
-        put(m, arrow == 0 ? str_lit("QEBA?A?<auto>@@") : str_lit("QEBA@"));
-        const Node& ln = p->nodes.data[*lambda];
-        u32 param = ln.ref;
-        for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
-            QualType type = param != 0 ? decl_type(s, param, inst) : 0;
-            if (type == 0 || is_unresolved(s, type)) return false;  // (one "auto": a generic lambda)
-            // A type written before, of more than one character, is written by its place.
-            QualType key = canonical(s, type);
-            bool seen = false;
-            for (u32 k = 0; k < m->type_count && !seen; ++k) {
-                if (m->types[k] == key) {
-                    put(m, static_cast<char>('0' + k));
-                    seen = true;
-                }
-            }
-            if (seen) continue;
-            u64 before = m->out->pos;
-            if (!put_type(m, key, true)) return false;
-            if (m->out->pos - before > 1 && m->type_count < 10) m->types[m->type_count++] = key;
-        }
-        put(m, ln.op == 0 ? str_lit("XZ") : str_lit("@Z"));
-        m->name_count = outer.name_count;
-        m->type_count = outer.type_count;
-        for (u32 i = 0; i < outer.name_count; ++i) m->names[i] = outer.names[i];
-        for (u32 i = 0; i < outer.type_count; ++i) m->types[i] = outer.types[i];
-        return true;
+        put(m, '?');
+        return put_lambda_call(m, *lambda, inst);
     }
     u32 function = sc > 1 ? p->scopes.data[sc].owner : 0;
     if (function == 0 || p->decls.data[function].kind != DeclKind::Function || p->decls.data[function].init == 0) return false;
@@ -1082,7 +1122,31 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     return true;
                 }
             }
-            if (fd.kind == DeclKind::Field || fd.init == 0 || !lambda_ordinal(p, fd.init, c.a, &number, 0)) {
+            u32 around = 0;
+            if (fd.kind == DeclKind::Function && fd.init != 0 && lambda_around(p, fd.init, c.a, 0, &around, 0) && around != 0) {
+                // In another lambda's body: "<lambda_N>" counted in that body, from 1, and
+                // "?0?" and that lambda's call operator, "??R<lambda_M>@?0??f@@YAHXZ@QEBA...Z".
+                // (Inside a generic or mutable one, not written so: counted in the function, as
+                // a name this file's alone.)
+                Mangler before = *m;
+                u64 before_pos = m->out->pos;
+                if (!lambda_ordinal(p, p->nodes.data[around].last, c.a, &number, 0, true)) return false;
+                char text[24] = {};
+                int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
+                char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+                std::memcpy(kept, text, static_cast<u64>(len));
+                put(m, 'V');
+                put_name(m, Str{kept, static_cast<u64>(len)});
+                put(m, str_lit("?0?"));
+                if (put_lambda_call(m, around, c.d)) {
+                    put(m, '@');
+                    return true;
+                }
+                *m = before;
+                m->out->pos = before_pos;
+                number = 0;
+            }
+            if (fd.kind == DeclKind::Field || fd.init == 0 || !lambda_ordinal(p, fd.init, c.a, &number, 0, around == 0)) {
                 // In a member's default initializer, "TFunction<void()> F = [] {};", typed for a
                 // constructor that uses it: "<lambda_N>" counted in that initializer, then the
                 // member's name and its class. (Of a class that is not a template's.)

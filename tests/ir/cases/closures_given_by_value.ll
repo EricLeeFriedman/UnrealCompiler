@@ -132,13 +132,13 @@ $"?find@Owner@@QEBAHPEBUItem@@H@Z" = comdat any
 define internal zeroext i1 @"lambda.3"(ptr %closure, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
-  %v44 = alloca ptr, align 8
   %v43 = alloca ptr, align 8
+  %v44 = alloca ptr, align 8
   %v47 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v44, align 8
+  store ptr %c0, ptr %v43, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
-  store ptr %c1, ptr %v43, align 8
+  store ptr %c1, ptr %v44, align 8
   %this.at = getelementptr inbounds i8, ptr %closure, i64 16
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -182,11 +182,11 @@ L0:
   store i64 %a3, ptr %v44, align 8
   %t0 = load ptr, ptr %v41, align 8
   %t1 = load i32, ptr %v42, align 4
-  %t2 = load i64, ptr %v44, align 8
-  store i64 %t2, ptr %m1, align 8
+  %t2 = load i32, ptr %v43, align 4
+  store i32 %t2, ptr %m1, align 4
   %t3 = getelementptr inbounds i8, ptr %m1, i64 8
-  %t4 = load i32, ptr %v43, align 4
-  store i32 %t4, ptr %t3, align 4
+  %t4 = load i64, ptr %v44, align 8
+  store i64 %t4, ptr %t3, align 8
   %t5 = load ptr, ptr %this.addr, align 8
   %t6 = getelementptr inbounds i8, ptr %m1, i64 16
   store ptr %t5, ptr %t6, align 8

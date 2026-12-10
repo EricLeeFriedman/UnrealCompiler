@@ -13233,15 +13233,43 @@ void switch_statement(Emit* e, const Node& n) {
         statement(e, subject);
         subject = subject != 0 ? p->nodes.data[subject].next : 0;
     }
-    if (subject == 0 || subject == n.last || p->nodes.data[subject].kind == NodeKind::DeclStmt) {
-        fail(e, "a condition that declares a variable");
+    if (subject == 0 || subject == n.last) {
+        fail(e, "a switch statement of this form");
         return;
     }
     if (e->loop_depth == 64) {
         fail(e, "loops nested this deep");
         return;
     }
-    Val value = rvalue(e, subject);
+    Val value = {};
+    if (p->nodes.data[subject].kind == NodeKind::DeclStmt) {
+        // "switch (T x = init)": x, a number or an enumerator, made first.
+        const Node& declared = p->nodes.data[subject];
+        u32 variable = 0;
+        for (u32 decl = declared.ref; decl < declared.extra; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.parent != declared.last) continue;
+            if (d.kind != DeclKind::Var || variable != 0) {
+                fail(e, "a condition that declares more than a variable");
+                return;
+            }
+            variable = decl;
+        }
+        if (variable == 0 || has_specifier(s, variable, Kw::static_) || has_specifier(s, variable, Kw::thread_local_)) {
+            fail(e, "a condition that declares more than a variable");
+            return;
+        }
+        declaration_statement(e, declared);
+        if (e->why != nullptr) return;
+        value = local_value(e, variable, declared_type(e, variable));
+        if (value.scalar.kind == kNone) {
+            fail(e, "a switch on a variable of this type");
+            return;
+        }
+        value = load(e, value);
+    } else {
+        value = rvalue(e, subject);
+    }
     if (e->why != nullptr) return;
     Scalar sc = promoted(value.scalar);
     if (sc.kind != kInt) {
@@ -13870,6 +13898,27 @@ void member_initializers(Emit* e, u32 fn) {
 // ("lambda.<number>", internal). The function takes the closure's address first; in its body a
 // captured variable is reached through a slot that holds its address.
 
+void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth);
+
+// What the capture list of the lambda at `node` names, in order, is captured first: clang lays
+// out a closure so, and one named there is captured whether or not its body uses it. (Of a
+// lambda inside `lambda`, captured from around `lambda` too.)
+void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 square = 0;
+    for (u32 tok = n.tok + 1, steps = 0; steps < 512 && e->why == nullptr; ++tok, ++steps) {
+        Tok kind = tok_at(s, tok).kind;
+        if (square == 0 && kind == Tok::RSquare) break;
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++square;
+        if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --square;
+        if (square != 0 || kind != Tok::Identifier || p->tok_ref.data[tok] == 0) continue;
+        bool starts = tok == n.tok + 1 || tok_is(s, tok - 1, Tok::Comma) || (tok_is(s, tok - 1, Tok::Amp) && (tok == n.tok + 2 || tok_is(s, tok - 2, Tok::Comma)));
+        if (starts) capture_decl(e, lambda, p->tok_ref.data[tok], first, depth);
+    }
+}
+
 // The variables the lambda at `lambda` names from around it, found in its body (and in the
 // bodies of the lambdas inside it, which capture from it what they capture from further out).
 void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
@@ -13881,8 +13930,27 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         return;
     }
     const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) list_captures(e, lambda, node, first, depth);
     if (n.kind == NodeKind::Name && n.ref != 0) {
-        u32 decl = n.ref;
+        capture_decl(e, lambda, n.ref, first, depth);
+        return;
+    }
+    if (n.kind == NodeKind::DeclStmt) {
+        // The variables it declares: what their initializers name.
+        for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.kind == DeclKind::Var && d.init != 0) find_captures(e, lambda, d.init, first, depth + 1);
+        }
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) find_captures(e, lambda, child, first, depth + 1);
+}
+
+// Declaration `decl`, named in the lambda at `lambda` (in its body or capture list): captured,
+// if it is a variable from around the lambda.
+void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    {
         const Decl& d = p->decls.data[decl];
         const Node& ln = p->nodes.data[lambda];
         u32 body_tok = p->nodes.data[ln.last].tok;
@@ -13974,16 +14042,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
             c.by_ref = body_capture_mode(s, lambda, d.name) == 2;
         }
         e->m->captures.push(c);
-        return;
     }
-    if (n.kind == NodeKind::DeclStmt) {
-        // The variables it declares: what their initializers name.
-        for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
-            const Decl& d = p->decls.data[decl];
-            if (d.kind == DeclKind::Var && d.init != 0) find_captures(e, lambda, d.init, first, depth + 1);
-        }
-    }
-    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) find_captures(e, lambda, child, first, depth + 1);
 }
 
 // Whether the tree at `node` names "this", or a member of the class that is not static by its
@@ -14093,6 +14152,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.node = lambda;
     info.inst = inst;
     info.first_capture = m->captures.count;
+    list_captures(e, lambda, lambda, info.first_capture, 0);
     find_captures(e, lambda, ln.last, info.first_capture, 0);
     if (e->why != nullptr) return -1;
     info.capture_count = m->captures.count - info.first_capture;

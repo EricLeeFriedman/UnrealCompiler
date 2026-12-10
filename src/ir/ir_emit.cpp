@@ -10443,9 +10443,41 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             fail(e, "a reference with no initializer");
             return;
         }
+        QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+        {
+            // An object of a class that neither is the one referred to nor derives from it, and
+            // gives none by a conversion function that returns a reference: a temporary of the
+            // class referred to, made from it as "T t = x;" would make it, which lives as long
+            // as the reference ("const TSharedPtr<T>& P = Refs[i];" of a TSharedRef<T>).
+            const Type rt = canonical_type(s, type);
+            u32 referred_quals = qt_quals(canonical(s, rt.a));
+            bool takes_temporary = rt.kind == TypeKind::RValueRef || ((referred_quals & kQualConst) && !(referred_quals & kQualVolatile));
+            Expr given = takes_temporary ? body_expr(&e->typer, init) : Expr{};
+            QualType from = given.type != 0 && !is_unresolved(s, given.type) ? canonical(s, given.type) & ~kQualMask : 0;
+            u64 offset = 0;
+            bool down = false;
+            u32 converter_inst = 0;
+            if (from != 0 && from != referred && canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
+                !(class_offset(s, from, referred, &offset, &down) && !down) && class_conversion_to(s, from, referred, &converter_inst, false) == 0) {
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!sema_size_align(s, referred, &size, &align, &why)) {
+                    fail(e, "a reference bound to a temporary of a class whose size is not known");
+                    return;
+                }
+                Str held_at = temp_slot(e, static_cast<u32>(size), align);
+                construct_into(e, referred, init, false, held_at);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
+                flush_temps(e);  // (the full expression's other temporaries end with it)
+                push_clean(e, held_at, referred);
+                return;
+            }
+        }
         Val object = with_address(e, expr(e, init));
         if (e->why != nullptr) return;
-        QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
             // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
             // type referred to made of it, which lives as long as the function, so as long as

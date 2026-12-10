@@ -287,7 +287,8 @@ struct Emit {
     u32 goto_names[16];    // the labels of the function met so far, where they are or in a goto: the
     u32 goto_labels[16];   //   identifier, the block,
     u32 goto_clean[16];    //   how many objects are alive there (for one not reached yet: at the gotos),
-    u32 goto_scope[16];    //   the statement it is in (for one not reached yet: scope_next at the last goto),
+    u32 goto_last[16];     //   which was made last of them (clean_made, 0 for none),
+    u32 goto_scope[16];    //   for one reached: the statement it is in,
     bool goto_placed[16];  //   and whether the label itself has been reached
     u32 goto_chain[16][16];        // for a label reached: the statements it is in, outermost first,
     u32 goto_chain_clean[16][16];  //   with the objects alive where each began, and how many
@@ -295,7 +296,9 @@ struct Emit {
     u32 goto_count;
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
     QualType clean_type[128];  //   variables and parameters
+    u32 clean_made_as[128];    //   and which of them all each is, counted from 1
     u32 clean_count;
+    u32 clean_made;            // how many have been made in the function
     Str temp_at[256];       // the temporaries of the expression being generated that have destructors to run
     QualType temp_type[256];
     Str temp_flag[256];     // for one made where it may not be evaluated ("a && f(T())"): a byte that is
@@ -2273,6 +2276,7 @@ void push_clean(Emit* e, Str address, QualType type) {
         return;
     }
     e->clean_at[e->clean_count] = address;
+    e->clean_made_as[e->clean_count] = ++e->clean_made;
     e->clean_type[e->clean_count++] = type;
 }
 
@@ -12094,11 +12098,15 @@ void statement_inner(Emit* e, u32 node) {
                 ++e->goto_count;
             }
             u32 scope = e->scope_depth != 0 ? e->scope_ids[e->scope_depth - 1] : 0;
+            // (Which of the objects alive was made last: the same one, and as many, is the same
+            // objects.)
+            u32 last = e->clean_count != 0 ? e->clean_made_as[e->clean_count - 1] : 0;
             if (n.kind == NodeKind::Label) {
-                if (!is_new && (e->goto_placed[at] || e->goto_clean[at] != e->clean_count || scope >= e->goto_scope[at])) {
-                    // (A goto forward was to here: it must have been inside this statement,
-                    // which is so if the statement began before it, and with the same objects alive.)
-                    fail(e, e->goto_placed[at] ? "a label met twice" : "a goto forward past what is declared, or into a statement");
+                if (!is_new && (e->goto_placed[at] || e->goto_clean[at] != e->clean_count || e->goto_last[at] != last)) {
+                    // (A goto forward was to here: the same objects must be alive here as there,
+                    // into a statement too, "goto L; ... else { L: ... }", if what it passes
+                    // has no destructor.)
+                    fail(e, e->goto_placed[at] ? "a label met twice" : "a goto forward past what is declared");
                     return;
                 }
                 e->goto_placed[at] = true;
@@ -12131,12 +12139,12 @@ void statement_inner(Emit* e, u32 node) {
                 }
                 if (!e->terminated) destroy_down_to(e, e->goto_clean[at]);
             } else {
-                if (!is_new && e->goto_clean[at] != e->clean_count) {
+                if (!is_new && (e->goto_clean[at] != e->clean_count || e->goto_last[at] != last)) {
                     fail(e, "gotos to one label from places with different objects alive");
                     return;
                 }
                 e->goto_clean[at] = e->clean_count;
-                e->goto_scope[at] = e->scope_next;
+                e->goto_last[at] = last;
             }
             if (!e->terminated) branch(e, e->goto_labels[at]);
             return;
@@ -12810,10 +12818,14 @@ void member_initializers(Emit* e, u32 fn) {
     store_table(e, self, layout);
     init_members(e, body, layout, 0, &used, 0);
     // An initializer that names neither a base nor a member here (the class itself, a member
-    // of an unnamed union) is not followed.
+    // of an unnamed union) is not followed. (One for each of several bases, "TBase<Ts>(args)...",
+    // where the packs have no elements, names none and needs none.)
     u32 total = 0;
     for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
-        if (p->nodes.data[child].kind == NodeKind::MemInit) ++total;
+        if (p->nodes.data[child].kind != NodeKind::MemInit) continue;
+        PackUse none = {};
+        if (body_initializer_packs(&e->typer, child, &none) && none.count == 0) continue;
+        ++total;
     }
     if (e->why == nullptr && total != used) fail(e, "a member initializer for something that is not a base or a member of the class");
 }
@@ -13658,8 +13670,9 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
 
 // Compares the objects of type `type` at `a` and `b` for a defaulted operator==, as "a == b"
 // would: a class by the operator== chosen for it, an array element by element, a number or a
-// pointer by its value. Goes to block `unequal` if they differ, else on.
-static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequal, u32 depth) {
+// pointer by its value. Goes to block `unequal` if they differ, else on. A bit-field is `bit_width`
+// bits from bit `bit_shift` of the byte at `a` (and at `b`).
+static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequal, u32 depth, u8 bit_width, u8 bit_shift) {
     Sema* s = e->s;
     if (e->why != nullptr) return;
     const Type c = canonical_type(s, type);
@@ -13679,7 +13692,7 @@ static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequ
             // (Each address in turn: the order the instructions are written in is fixed.)
             Str left = offset_address(e, a, i * size);
             Str right = offset_address(e, b, i * size);
-            compare_for_equality(e, c.a, left, right, unequal, depth + 1);
+            compare_for_equality(e, c.a, left, right, unequal, depth + 1, 0, 0);
         }
         return;
     }
@@ -13718,6 +13731,8 @@ static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequ
         va.type = type & ~kQualMask;
         va.scalar = sc;
         va.is_lvalue = true;
+        va.bit_width = bit_width;
+        va.bit_shift = bit_shift;
         Val vb = va;
         vb.text = b;
         Val la = load(e, va);
@@ -13818,7 +13833,7 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         }
         Str left = offset_address(e, self, base.offset);
         Str right = offset_address(e, other, base.offset);
-        compare_for_equality(e, layout_type(s, bl), left, right, unequal, 0);
+        compare_for_equality(e, layout_type(s, bl), left, right, unequal, 0, 0, 0);
     }
     for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
         u32 field = s->field_decls.data[layout.first_field + i];
@@ -13827,16 +13842,19 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
             return;
         }
         bool bit_field = false;
-        field_bit_width(s, field, layout.inst, &bit_field);
+        u32 width = field_bit_width(s, field, layout.inst, &bit_field);
         u64 bits = s->field_offsets.data[layout.first_field + i];
         QualType field_type = decl_type(s, field, layout.inst);
-        if (bit_field || bits % 8 != 0 || field_type == 0 || is_unresolved(s, field_type) || is_reference(s, field_type)) {
+        // (A bit-field: its bits alone, from the byte the first is in.)
+        bool placed = bit_field ? width != 0 && (bits % 8) + width <= 64 : bits % 8 == 0;
+        if (!placed || field_type == 0 || is_unresolved(s, field_type) || is_reference(s, field_type)) {
             fail(e, "a defaulted operator== of a member of this kind");
             return;
         }
         Str left = offset_address(e, self, bits / 8);
         Str right = offset_address(e, other, bits / 8);
-        compare_for_equality(e, field_type, left, right, unequal, 0);
+        u8 shift = bit_field ? static_cast<u8>(bits % 8) : 0;
+        compare_for_equality(e, field_type, left, right, unequal, 0, bit_field ? static_cast<u8>(width) : 0, shift);
     }
     if (e->why != nullptr) return;
     ensure_block(e);

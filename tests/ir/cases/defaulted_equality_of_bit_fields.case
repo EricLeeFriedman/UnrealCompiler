@@ -1,0 +1,21 @@
+enum class Mode : unsigned char { A, B, C };
+struct Flags {
+    unsigned Low : 3;
+    bool On : 1;
+    Mode M : 2;
+    int Signed : 5;
+    unsigned long long Wide : 40;
+    int Tail;
+    bool operator==(const Flags&) const = default;
+};
+int run() {
+    Flags a = {5, true, Mode::C, -3, 1ull << 35, 9};
+    Flags b = a;
+    int r = a == b ? 1 : 0;
+    b.Signed = 3; r += (a == b ? 10 : 0); b.Signed = -3;
+    b.Wide = 1; r += (a == b ? 100 : 0); b.Wide = 1ull << 35;
+    b.On = false; r += (a == b ? 1000 : 0); b.On = true;
+    b.M = Mode::B; r += (a == b ? 10000 : 0); b.M = Mode::C;
+    r += (a == b ? 100000 : 0);
+    return r;
+}

@@ -1,0 +1,16 @@
+inline constexpr auto DefaultOp = [](auto& it) -> decltype(auto) { return *it; };
+constexpr auto Twice = [](int x) { return x * 2; };
+auto AddOne = [](int x) { return x + 1; };
+inline auto Plus = [](auto a, auto b) { return a + b; };
+auto Count = 5;
+inline constexpr auto Limit = 40;
+template <class T> struct Compat {
+    template <class It, class Op = T& (*)(It&)>
+    static int Range(It a, It b, Op op = DefaultOp) { int n = 0; while (a != b) { n += op(a); ++a; } return n; }
+};
+int run() {
+    int xs[3] = {1, 2, 3};
+    int (*twice)(int) = Twice;
+    int (*plus)(int, int) = Plus;
+    return Compat<int>::Range(xs, xs + 3) + twice(5) * 10 + AddOne(99) * 100 + Twice(3) + Plus(1, 2) * 1000 + plus(2, 2) * 10000 + Count + Limit;
+}

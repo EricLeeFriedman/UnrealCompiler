@@ -4132,6 +4132,16 @@ void note_operator(Typer* t, u32 fn, u32 inst, u8 why, bool reversed = false) {
 
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
+    // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
+    // it is the built-in comma.
+    if (op == Tok::Comma && count == 2) {
+        for (u32 i = 0; i < 2; ++i) {
+            const Type c = canonical_type(s, operands[i].type);
+            if (c.kind != TypeKind::Builtin || c.builtin != Builtin::Void) continue;
+            note_operator(t, 0, 0, kWhyNone);
+            return operands[1];
+        }
+    }
     bool any_class = false;
     bool any_enum = false;
     for (u32 i = 0; i < count; ++i) {

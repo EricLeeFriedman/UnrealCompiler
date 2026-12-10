@@ -1,0 +1,11 @@
+struct Proxy {
+  static int Create(int a, int scale);
+  int Scaled(int a, int b, int c) const;
+  int base;
+};
+inline int Proxy::Create(int a, int scale = 9) { return a * scale; }
+inline int Proxy::Scaled(int a, int b = 2, int c = 5) const { return base + a * b + c; }
+int run() {
+  Proxy p = {100};
+  return Proxy::Create(3) + Proxy::Create(2, 4) * 100 + p.Scaled(1) * 1000 + p.Scaled(1, 3) * 10000;
+}

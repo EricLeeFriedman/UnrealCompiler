@@ -1048,8 +1048,9 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     const Decl d = p->decls.data[decl];
-    if (sx == nullptr || d.init == 0 || depth > 48 || sx->spec_end <= sx->spec_first) return 0;
-    // The last of the specifiers is the template's name, with nothing after it.
+    if (sx == nullptr || d.kind != DeclKind::Var || depth > 48 || sx->spec_end <= sx->spec_first) return 0;
+    // The last of the specifiers is the template's name, with nothing after it. (With no
+    // initializer, "TLess Less;": deduced from no arguments.)
     u32 name_tok = sx->spec_end - 1;
     u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
     if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) return 0;
@@ -1058,11 +1059,11 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
     const Node in = p->nodes.data[d.init];
-    if (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) {
+    if (d.init != 0 && (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList)) {
         for (u32 arg = in.first; arg != 0; arg = p->nodes.data[arg].next) {
             if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, depth)) return 0;
         }
-    } else {
+    } else if (d.init != 0) {
         args[0] = type_expr(t, d.init, depth + 1);
         if (args[argc++].type == 0) return 0;
     }
@@ -3957,6 +3958,14 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 // (That instance's class is named as "this" names it: by the template's first
                 // declaration, which a declaration before the definition may be.)
                 if (class_inst != 0 && class_inst == t->cls_inst && t->cls == d.parent) class_key = tag_key(s, t->cls);
+                // (So is a class template's instance named from outside it: "&STableRow<T>::IsSelected",
+                // where the template is declared before its definition.)
+                u32 class_tmpl = class_inst != 0 ? s->insts.data[class_inst].tmpl : 0;
+                if (class_tmpl != 0 && p->decls.data[class_tmpl].kind == DeclKind::ClassTemplate && p->decls.data[class_tmpl].name == p->decls.data[d.parent].name &&
+                    p->decls.data[class_tmpl].scope == p->decls.data[d.parent].scope) {
+                    u32 first = p->decls.data[template_key(s, class_tmpl)].target;
+                    if (first != 0) class_key = first;
+                }
                 if (class_inst != 0 && class_inst == t->cls_inst && t->this_type != 0) {
                     return prvalue(type_member_pointer(s, member_type.type, canonical(s, t->this_type) & ~kQualMask));
                 }

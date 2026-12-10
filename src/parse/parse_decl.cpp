@@ -1154,10 +1154,12 @@ bool parse_using(Parser* p) {
         skip_attributes(p);
         NameInfo n = {};
         if (!parse_name(p, &n, kNameNoGuess)) return false;
-        declare_unnamed(p, DeclKind::UsingDirective, 0, using_tok, scope, 0);
+        u32 directive = declare_unnamed(p, DeclKind::UsingDirective, 0, using_tok, scope, 0);
         if (n.decl != 0 && p->tentative == 0) {
             bool dependent = false;
-            scope_link(p, scope, qualifier_scope(p, n.decl, &dependent));
+            u32 nominated = qualifier_scope(p, n.decl, &dependent);
+            scope_link(p, scope, nominated);
+            if (directive != 0) p->decls.data[directive].target = nominated;
         }
         return expect(p, Tok::Semi, "expected ';' after the using directive");
     }

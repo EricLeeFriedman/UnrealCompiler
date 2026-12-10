@@ -116,6 +116,7 @@ struct Decl {
     u32 prev_named;   // the declaration of the same name in the same scope before this one
     // Typedef: the class, enum or template parameter the type names, if it names one.
     // UsingDecl, NamespaceAlias: what it refers to. A template: what it declares.
+    // UsingDirective: the scope of the namespace it names.
     // A specialization of a class or variable template: the template.
     u32 target;
     u32 parent;       // the declaration it is written inside, 0 at the top

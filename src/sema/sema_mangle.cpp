@@ -1332,7 +1332,10 @@ bool mangle_variable(Mangler* m, u32 var) {
     bool inline_var = false;
     const DeclSyntax* vx = syntax_or_null(s, var);
     for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && !inline_var; ++tok) inline_var = kw_at(s, tok) == Kw::inline_;
-    if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var) && !inline_var && c.kind != TypeKind::Record) return false;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var) && !inline_var && c.kind != TypeKind::Record &&
+        c.kind != TypeKind::Closure) {
+        return false;
+    }
     put(m, '?');
     const Inst* in = m->inst != 0 ? &s->insts.data[m->inst] : nullptr;
     if (in != nullptr && in->tmpl != 0 && p->decls.data[in->tmpl].kind == DeclKind::VarTemplate) {

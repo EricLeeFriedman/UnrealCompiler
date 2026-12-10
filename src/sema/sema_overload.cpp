@@ -800,14 +800,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             if (c.to_bool) return conv_of(Rank::Unknown);
             return c;
         }
-        if (arg.list_count == 1 && !is_ref && target_kind == TypeKind::Enum && arg.type != 0 && !is_unresolved(s, arg.type)) {
-            // One initializer, for an enumeration: its own conversion, [over.ics.list], of which
-            // there is none from what is not an object of a class: a number, a pointer, a string
-            // or another enumeration ("TArray<int32>({B})" beside TArray(EConstEval)). From an
-            // object, its conversion functions: not judged.
-            const Type et = canonical_type(s, arg.type);
-            if (et.kind == TypeKind::Enum && (canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) return conv_of(Rank::Exact);
-            if (et.kind != TypeKind::Record && et.kind != TypeKind::None) return conv_of(Rank::None);
+        if (arg.list_count == 1 && !is_ref && arg.type != 0 && !is_unresolved(s, arg.type) && target_kind == TypeKind::Enum) {
+            // (An enum from one initializer: only from that enum, "ReadOnly({T::StaticStruct()})"
+            // beside "ReadOnly(EOptional)". An object of a class might convert itself to it.)
+            QualType from = canonical(s, arg.type) & ~kQualMask;
+            if (from == (target & ~kQualMask)) return conv_of(Rank::Exact);
+            if (type_of(s, from).kind != TypeKind::Record) return conv_of(Rank::None);
         }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a
@@ -1836,6 +1834,17 @@ OverloadResult choose(Set* set) {
         viable += c.state == kViable;
         maybe += c.state == kMaybe;
         if (c.state == kMaybe && out.why != kWhyTemplate) out.why = c.is_template && c.inst == 0 ? kWhyTemplate : kWhyConversion;
+    }
+    // (Whether every candidate is far: the built-in operator, which takes operands that are not
+    // classes exactly or by a promotion, beats each then.)
+    out.all_far = true;
+    for (const Candidate& c : set->list) {
+        if (c.state != kViable && c.state != kMaybe) continue;
+        if (c.conv_count == 0 || (c.state == kMaybe && c.is_template)) out.all_far = false;
+        for (u32 i = 0; i < c.conv_count; ++i) {
+            Rank rank = c.conv[i].rank;
+            if (rank == Rank::Exact || rank == Rank::Promotion || (rank == Rank::Unknown && !c.conv[i].user_at_best)) out.all_far = false;
+        }
     }
     if (viable == 0 && maybe == 0) {
         out.kind = Overload::None;

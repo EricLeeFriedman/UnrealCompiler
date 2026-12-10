@@ -1,0 +1,39 @@
+template <class T> struct Types;
+template <> struct Types<int> { static constexpr unsigned short Id = 0; };
+template <> struct Types<float> { static constexpr unsigned short Id = 1; };
+template <> struct Types<double> { static constexpr unsigned short Id = 2; };
+struct Table {
+    constexpr Table() : Count(0), Values{} {
+        for (int i = 0; i < 3; ++i) Values[i][i] = true;
+        Values[Types<int>::Id][Types<float>::Id] = true;
+        Count = 4;
+    }
+    constexpr const bool* operator[](int i) const { return Values[i]; }
+    constexpr bool At(int i, int j) const { return Values[i][j]; }
+    constexpr int Total() const { return Count + Diagonal(); }
+    constexpr int Diagonal() const { return Values[0][0] + Values[1][1] + Values[2][2]; }
+    int Count;
+    bool Values[3][3];
+};
+struct Listed { constexpr Listed() : Flags{false, true, false} {} bool Flags[3]; };
+struct Plain { int x; bool V[3]; };
+inline constexpr Table Broad{};
+inline constexpr Listed Some{};
+inline constexpr Plain Agg{4, {false, true, false}};
+constexpr bool IsB(unsigned short a, unsigned short b) {
+    if (a >= 3 || b >= 3) return false;
+    return Broad[a][b];
+}
+template <class A, class B> constexpr bool IsB() { return IsB(Types<A>::Id, Types<B>::Id); }
+template <class A, class B> int broadcastable() { if constexpr (!IsB<A, B>()) return 1; else return 2; }
+template <class T> int reads() {
+    int r = 0;
+    if constexpr (Broad.At(2, 2)) r += 1;
+    if constexpr (Broad.Total() == 7) r += 10;
+    if constexpr (Some.Flags[1] && !Some.Flags[2]) r += 100;
+    if constexpr (Agg.x == 4 && Agg.V[1]) r += 1000;
+    constexpr Table local{};
+    if constexpr (local.At(0, 1)) r += 10000;
+    return r;
+}
+int run() { return broadcastable<int, float>() * 100 + broadcastable<float, int>() * 10 + broadcastable<double, double>() + reads<int>() * 1000; }

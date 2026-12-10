@@ -582,6 +582,7 @@ struct OverloadResult {
     u8 why;       // not Chosen: kWhy, what stood in the way
     bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
     bool far;       // Chosen: no argument fits exactly or by a promotion
+    bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;
@@ -639,6 +640,8 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
 // (sema_expr.cpp: body_constructor with the depth it is asked at.)
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth);
 int class_list_value_inits(Sema* s, QualType cls);
+int class_value_inits(Sema* s, QualType cls);
+int constructor_usable(Sema* s, const OverloadResult& r);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
 // lookup: `args` are what the literal passes, a string's first character and its length.

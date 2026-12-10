@@ -1160,20 +1160,29 @@ u32 trailing_requires(const Sema* s, u32 fn) {
 // The "requires" token of a clause between "template <...>" and the declaration of `decl`, or 0.
 u32 leading_requires(const Sema* s, u32 decl) {
     u32 tok = s->p->decls.data[decl].tok;
+    u32 first_seen = 0;
     for (u32 steps = 0; tok > 0 && steps < 512; ++steps) {
         --tok;
         if (tok_at(s, tok).kind == Tok::RBrace && within_requires(s, tok)) {
-            if (!skip_braces_back(s, &tok)) return 0;
+            if (!skip_braces_back(s, &tok)) return first_seen;
             continue;
         }
         const PpToken& t = tok_at(s, tok);
-        if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::RBrace) return 0;
+        if (t.kind == Tok::Semi || t.kind == Tok::LBrace || t.kind == Tok::RBrace) return first_seen;
         Kw k = kw_of(t);
-        // ("requires requires(T x) { ... }": the clause is at the first.)
-        if (k == Kw::requires_) return tok > 0 && kw_at(s, tok - 1) == Kw::requires_ ? tok - 1 : tok;
-        if (k == Kw::template_) return 0;
+        if (k == Kw::requires_) {
+            // ("requires requires(T x) { ... }": the clause is at the first. A requires-expression
+            // in parentheses, "requires (requires { ... })", has a keyword of its own inside the
+            // clause: passed over, for the clause's.)
+            u32 at = tok > 0 && kw_at(s, tok - 1) == Kw::requires_ ? tok - 1 : tok;
+            if (s->p->requires_clauses.find(at) != nullptr) return at;
+            if (first_seen == 0) first_seen = at;
+            tok = at;
+            continue;
+        }
+        if (k == Kw::template_) return first_seen;
     }
-    return 0;
+    return first_seen;
 }
 
 // Whether the requires-clause at `tok` holds in `env`: 1, 0, or -1 if it is not evaluated (a
@@ -1829,14 +1838,17 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // they are what is written, and each argument is converted to its parameter.)
         const Type named = type_of(s, pattern);
         int pack_slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
-        bool as_written = written_count != 0 && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack &&
-                          pack_count(d.slots[pack_slot]) == rest;
+        bool pack_written = written_count != 0 && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack;
+        bool as_written = pack_written && pack_count(d.slots[pack_slot]) == rest;
+        // (More elements written than arguments are left for them, "f<A>(row)" of "template <class...
+        // Cs> f(int, const Cs&... cs)": each one written is a parameter with no argument. Not this
+        // template.)
+        if (pack_written && pack_count(d.slots[pack_slot]) > rest) return 0;
         // (Fewer written than there are arguments left, "Construct<const FDelegate&>(D, Id,
         // Thread)": the first ones are what is written, and the others are deduced from their
         // arguments, after them.)
         TArg prefix = {};
-        if (written_count != 0 && !as_written && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack &&
-            pack_count(d.slots[pack_slot]) < rest) {
+        if (pack_written && !as_written) {
             prefix = d.slots[pack_slot];
             d.slots[pack_slot] = TArg{};
         }
@@ -2976,14 +2988,25 @@ static int models_value(Sema* s, u32 tmpl, const TArg* args, u32 count, Value* o
 // down to something that differs in kind. "TArray<T*, A>" is not "TArray<FVector, B>";
 // "TVector<double, d>" is not "TVector<float, 3>". Inside a specialization's arguments the
 // types must be the very ones (no base stands for a class there).
-bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
+// `exact`: inside a specialization's arguments, where the qualifiers must be the very ones too
+// ("TArray<V*, A>&" given a TArray<const V*>): a type that is not a template parameter, written
+// with other qualifiers than the given type's, differs, and so does one written with a
+// qualifier the given type lacks.
+static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, bool exact) {
     if (depth > 6 || pattern == 0 || given == 0 || is_unresolved(s, given)) return false;
     const Type pc = type_of(s, canonical(s, pattern));
     const Type gc = canonical_type(s, given);
+    if (exact) {
+        u32 pq = qt_quals(canonical(s, pattern)) & (kQualConst | kQualVolatile);
+        u32 gq = qt_quals(canonical(s, given)) & (kQualConst | kQualVolatile);
+        if ((pq & ~gq) != 0) return true;
+        bool concrete = pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Enum || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::Record;
+        if (pq != gq && concrete) return true;
+    }
     switch (pc.kind) {
         case TypeKind::Pointer:
             if (gc.kind != TypeKind::Pointer) return true;
-            return certainly_differs(s, pc.a, gc.a, depth + 1);
+            return differs_in(s, pc.a, gc.a, depth + 1, exact);
         case TypeKind::Builtin:
             return gc.kind != TypeKind::Builtin || gc.builtin != pc.builtin;
         case TypeKind::Enum:
@@ -3028,13 +3051,16 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
                     return true;
                 }
                 if (pa.kind != ArgKind::Type || ga.kind != ArgKind::Type) continue;
-                // (Qualifiers apart: "const T" is deduced from a const type.)
-                if (certainly_differs(s, pa.type, ga.type, depth + 1)) return true;
+                if (differs_in(s, pa.type, ga.type, depth + 1, true)) return true;
             }
             return false;
         }
         default: return false;
     }
+}
+
+bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth) {
+    return differs_in(s, pattern, given, depth, false);
 }
 
 // The standard library's std::is_invocable_v<F, Args...> and std::is_invocable_r_v<R, F,

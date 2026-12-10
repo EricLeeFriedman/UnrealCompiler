@@ -1,0 +1,14 @@
+struct ColBase {};
+struct Tag { static int Id() { return 7; } };
+template <class T> concept IsCol = requires { T::Id(); };
+template <class T> concept IsDesc = __is_base_of(ColBase, T);
+template <class T> struct View { const T* p; int n; View(const T* a, int c) : p(a), n(c) {} };
+struct P {
+    int base;
+    bool Has(int row, View<int> ids) const { return row + ids.n + base > 0; }
+    template <IsCol... Cs> bool Has(int row) const;
+    template <IsDesc... Cs> bool Has(int row, const Cs&... cs) const;
+};
+template <IsCol... Cs> bool P::Has(int row) const { int ids[] = {Cs::Id()...}; return Has(row, View<int>(ids, sizeof...(Cs))); }
+template <IsDesc... Cs> bool P::Has(int row, const Cs&... cs) const { return row > 0; }
+int run() { P q = {1}; P* p = &q; return p->Has<Tag>(3) ? 5 : 2; }

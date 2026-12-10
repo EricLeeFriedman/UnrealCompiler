@@ -1,0 +1,21 @@
+struct DefAlloc {};
+template <class T, class A = DefAlloc> struct Arr { T items[4]; int n = 0; void Add(T x) { items[n++] = x; } int Num() const { return n; } };
+template <class K, class V> struct MultiMap {
+  K keys[4]; V vals[4]; int n = 0;
+  void Add(K k, V v) { keys[n] = k; vals[n] = v; ++n; }
+  template <class A> void MultiFindPointer(K key, Arr<const V*, A>& out, bool keep = false) const {
+    for (int i = 0; i < n; ++i) if (keys[i] == key) out.Add(&vals[i]);
+  }
+  template <class A> void MultiFindPointer(K key, Arr<V*, A>& out, bool keep = false) {
+    for (int i = 0; i < n; ++i) if (keys[i] == key) out.Add(&vals[i]);
+  }
+};
+int run() {
+  MultiMap<int, unsigned> m;
+  m.Add(1, 5); m.Add(2, 6); m.Add(1, 7);
+  Arr<const unsigned*> found;
+  m.MultiFindPointer(1, found);
+  Arr<unsigned*> found2;
+  m.MultiFindPointer(1, found2);
+  return found.Num() * 10 + found2.Num() + (int)*found.items[1];
+}

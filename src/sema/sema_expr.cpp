@@ -6078,6 +6078,18 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                         const TArg element = in.arg_count == 1 ? s->targs.data[in.first_arg] : TArg{};
                         if (element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return unknown_result;
                         for (u32 item = p->nodes.data[list_nodes[0]].first; item != 0; item = p->nodes.data[item].next) {
+                            if (p->nodes.data[item].kind == NodeKind::Pack) {
+                                // ("{ C::StaticStruct()... }": each element of the pack.)
+                                PackUse use = {};
+                                if (!body_pack_use(t, item, &use)) return unknown_result;
+                                for (u32 k = 0; k < use.count; ++k) {
+                                    u32 before = body_pack_begin(t, use, k);
+                                    Expr one = type_expr(t, p->nodes.data[item].first, depth + 1);
+                                    body_pack_end(t, use, before);
+                                    if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
+                                }
+                                continue;
+                            }
                             Expr one = p->nodes.data[item].kind == NodeKind::InitList ? Expr{} : type_expr(t, item, depth + 1);
                             if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
                         }

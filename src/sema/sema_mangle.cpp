@@ -962,10 +962,11 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 // member's name and its class. (Of a class that is not a template's.)
                 u32 owner = p->scopes.data[fd.scope].owner;
                 if (fd.kind == DeclKind::Field) owner = p->scopes.data[fd.scope].kind == ScopeKind::Class ? owner : 0;
-                if (owner != 0 && p->decls.data[owner].kind == DeclKind::Class && (p->decls.data[owner].flags & kDeclTemplated) &&
+                if (owner != 0 && p->decls.data[owner].kind == DeclKind::Class && ((p->decls.data[owner].flags & kDeclTemplated) || decl_is_dependent(s, owner)) &&
                     !(p->decls.data[owner].flags & kDeclSpecialization) && c.d != 0) {
-                    // (Of a class template's: "<lambda_N>" counted through the initializers of
-                    // all its members, then the class's instance, as clang names it.)
+                    // (Of a class template's, or of a class inside one, TMeshAABBTree3<M>'s
+                    // FTreeTraversal: "<lambda_N>" counted through the initializers of all its
+                    // members, then the class in its instance, as clang names it.)
                     number = 0;
                     bool found = false;
                     for (u32 child = p->decls.data[owner].first_child; child != 0 && !found; child = p->decls.data[child].next) {

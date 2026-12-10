@@ -1,0 +1,10 @@
+template <class F> struct Fn { int k; template <class L> Fn(L l) : k(l(1)) {} };
+template <class M> struct Tree {
+    class Trav {
+    public:
+        Fn<bool(int)> Next = [](int d) { return d > 0; };
+        Fn<void(int)> Begin = [](int d) { return d + 1; };
+    };
+    int run() { Trav t; return t.Next.k + t.Begin.k * 10; }
+};
+int run() { Tree<int> tr; return tr.run(); }

@@ -6,6 +6,9 @@
 // (Env): a template parameter stands for its argument, and a member of a class template is
 // looked up in the specialization that is named. What it cannot evaluate (a call of a
 // constexpr function, a parameter that has no argument) fails with the reason.
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
 #include "sema/sema_internal.h"
 
 #include <cstdlib>
@@ -2529,12 +2532,29 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
 // Calls inside calls are as deep as the stack allows them, a megabyte of it: deep enough for a
 // function that calls itself once for each character of a string (Unreal's
 // GetTypeSubstr), and far from the end of a thread's stack.
+// (Under AddressSanitizer each frame is several times its size: four megabytes.)
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define UC_EVAL_BIG_FRAMES 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+#define UC_EVAL_BIG_FRAMES 1
+#endif
+#if defined(UC_EVAL_BIG_FRAMES)
+enum : u64 { kEvalStackBytes = u64{4} << 20 };
+#else
 enum : u64 { kEvalStackBytes = u64{1} << 20 };
+#endif
 
 bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth) {
     Sema* s = e->s;
-    char marker = 0;
-    u64 here = static_cast<u64>(reinterpret_cast<uintptr_t>(&marker));
+    // (The frame's own address: a local's may be elsewhere, where AddressSanitizer keeps it.)
+#if defined(_MSC_VER) && !defined(__clang__)
+    u64 here = static_cast<u64>(reinterpret_cast<uintptr_t>(_AddressOfReturnAddress()));
+#else
+    u64 here = static_cast<u64>(reinterpret_cast<uintptr_t>(__builtin_frame_address(0)));
+#endif
     if (s->eval_stack == 0) {
         s->eval_stack = here;
         bool ok = run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);

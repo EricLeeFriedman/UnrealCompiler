@@ -13855,9 +13855,9 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
                                            class_offset(s, from, referred, &offset, &down) && !down));
         Str bound = {};
         if (binds) {
-            Val object = with_address(e, expr(e, single));
-            if (e->why == nullptr && !object.is_lvalue) fail(e, "a reference of a namespace bound to a temporary");
-            bound = reference_to(e, object, referred);
+            Val referent = with_address(e, expr(e, single));
+            if (e->why == nullptr && !referent.is_lvalue) fail(e, "a reference of a namespace bound to a temporary");
+            bound = reference_to(e, referent, referred);
         } else if (typed.type != 0 && canonical_type(s, from).kind == TypeKind::Record && from != referred) {
             fail(e, "a reference of a namespace bound to a temporary of another class");
         } else if (!sema_size_align(s, referred, &temporary_size, &temporary_align, &why) || temporary_size == 0 ||

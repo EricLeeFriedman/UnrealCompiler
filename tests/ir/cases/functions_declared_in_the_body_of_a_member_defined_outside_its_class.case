@@ -1,0 +1,14 @@
+int Init() { return 3; }
+namespace N { int Deep() { return 4; } int Shared = 5; }
+struct L { int g(); };
+int L::g() {
+    extern int Init();
+    return Init();
+}
+namespace N { struct M { int k(); }; }
+int N::M::k() {
+    extern int Deep();
+    extern int Shared;
+    return Deep() + Shared;
+}
+int run() { return L().g() * 10 + N::M().k(); }

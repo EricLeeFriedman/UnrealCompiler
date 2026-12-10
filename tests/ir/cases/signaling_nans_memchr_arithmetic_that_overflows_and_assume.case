@@ -1,0 +1,19 @@
+float signaling_float() { return __builtin_nansf("1"); }
+double signaling_double() { return __builtin_nans("1"); }
+const char* find(const char* s, int c, unsigned long long n) { return __builtin_char_memchr(s, c, n); }
+bool times(unsigned long long a, unsigned long long b, unsigned long long* r) { return __builtin_mul_overflow(a, b, r); }
+bool times_signed(int a, int b, int* r) { return __builtin_mul_overflow(a, b, r); }
+bool plus(unsigned a, unsigned b, unsigned* r) { return __builtin_add_overflow(a, b, r); }
+bool minus(long long a, long long b, long long* r) { return __builtin_sub_overflow(a, b, r); }
+int promised(int x) { __assume(x > 0); return x + 1; }
+int run() {
+    unsigned long long big = 0;
+    int small = 0;
+    unsigned u = 0;
+    long long l = 0;
+    int nan = signaling_float() != signaling_float() && signaling_double() != signaling_double();
+    const char letters[] = "abcdef";
+    int found = find(letters, 'd', 6) - letters == 3 ? 0 : 100;
+    return nan + times(3, 5, &big) + times(~0ull, 2, &big) * 2 + times_signed(1 << 30, 4, &small) * 4 + plus(~0u, 1, &u) * 8 +
+           minus(1, 3, &l) * 16 + static_cast<int>(l) + found + promised(4);
+}

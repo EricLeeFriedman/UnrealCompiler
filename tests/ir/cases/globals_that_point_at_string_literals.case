@@ -1,0 +1,25 @@
+typedef wchar_t TCHAR;
+#define TEXT(x) L##x
+namespace TypeUtils {
+  constexpr TCHAR ArrayPrefix[] = TEXT("TArray<");
+  const TCHAR* const ObjectPrefix = TEXT("TObjectPtr<");
+}
+struct FKey { static const TCHAR* SyntheticPrefix; };
+const TCHAR* FKey::SyntheticPrefix = TEXT("Synthetic_");
+const char* OpNames[] = { "add", "sub", "mul" };
+static const float Mono[] = { 1.0f, 0.5f };
+static const float Stereo[] = { 0.25f, 2.0f };
+const float* Matrices[] = { Mono, Stereo };
+static float Zeros[4];
+struct Point { int a; float b; };
+const Point Points[] = { { 1, 2.5f }, { 3, 4.5f } };
+int Value = 7;
+int* const ValuePointer = &Value;
+char Buffer[8] = "abc";
+int run() {
+  Zeros[1] += 3.0f;
+  return (TypeUtils::ArrayPrefix[1] == L'A' ? 1 : 0) + (TypeUtils::ObjectPrefix[7] == L'P' ? 2 : 0) +
+         (FKey::SyntheticPrefix[9] == L'_' ? 4 : 0) + (OpNames[2][0] == 'm' ? 8 : 0) +
+         (Matrices[1][1] == 2.0f ? 16 : 0) + (Points[1].b == 4.5f ? 32 : 0) + (Zeros[1] == 3.0f && Zeros[3] == 0.0f ? 64 : 0) +
+         *ValuePointer * 1000 + (Buffer[2] == 'c' && Buffer[3] == 0 && Buffer[7] == 0 ? 10000 : 0);
+}

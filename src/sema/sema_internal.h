@@ -388,6 +388,7 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.
 bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array);
+bool body_uuidof(Typer* t, u32 node, u8* guid);
 // A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
 // it names, each for the base that element makes: the packs, as body_pack_use gives them.
 // False if the initializer is not followed by "...", or its packs have no arguments here.
@@ -649,6 +650,13 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
 // resolve_constructor, but with `sure`, Overload::None only where the class's constructors were
 // all seen and none can take the arguments: an answer, not a gap.
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);
+// "T x = a", where a is an object of a class that neither is T nor derives from it
+// ([over.match.copy]): whether a makes the object itself, by its class's conversion function
+// to T, because no constructor of T takes a by standard conversions alone. The constructors
+// that take it through a conversion function are not candidates then.
+// ("TIoStatusOr<uint64> f() { return FIoStatusBuilder(...) << Text; }": the builder's
+// "operator TIoStatusOr<T>()", not TIoStatusOr(FIoStatus) through its "operator FIoStatus()".)
+bool converts_itself(Sema* s, QualType cls, const Expr& arg);
 // The constructor that initializes an object of class `type` in the body `t` reads, from what
 // is written at Node `init`: nothing (0), "(a, b)", "{a, b}", or an expression. `direct` for
 // "T x(a)" and "T(a)", not for "T x = a". Overload::None where no constructor is called: an

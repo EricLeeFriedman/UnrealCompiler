@@ -1,0 +1,16 @@
+int dtors = 0;
+int order = 0;
+template <class T> struct Ref { T* p; };
+template <class T> struct Ptr {
+  T* p;
+  Ptr(T* x) : p(x) {}
+  template <class U> Ptr(const Ref<U>& r) : p(r.p) {}
+  ~Ptr() { ++dtors; order = order * 10 + 1; }
+};
+struct Tmp { int v; ~Tmp() { order = order * 10 + 2; } };
+Ref<int> pick(const Tmp& t, Ref<int>* refs) { return refs[t.v]; }
+Ptr<int> make(int* x) { return Ptr<int>(x); }
+int a(int* x) { const Ptr<int>& p = make(x); return *p.p; }
+int b(Ref<int>* refs) { const Ptr<int>& p = refs[0]; return *p.p + dtors * 100; }
+int c(Ref<int>* refs) { int r = 0; { const Ptr<int>& p = pick(Tmp{0}, refs); order = order * 10 + 3; r = *p.p; } return r; }
+int run() { int v = 4; Ref<int> r{&v}; int x = a(&v); int y = b(&r); int z = c(&r); return x + y * 10 + z * 100 + dtors * 1000 + order * 10000; }

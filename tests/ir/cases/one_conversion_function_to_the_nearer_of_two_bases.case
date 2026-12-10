@@ -1,0 +1,20 @@
+struct Object { int id = 1; virtual ~Object() {} };
+struct PropertySet : Object { int extra = 10; };
+struct ToolProps : PropertySet { int more = 100; };
+template <class T> struct ObjectPtr {
+  T* p;
+  operator T*() const { return p; }
+  T* operator->() const { return p; }
+};
+struct Tool {
+  int total = 0;
+  void AddSource(Object* o) { total += o->id; }
+  void AddSource(PropertySet* s) { total += s->extra; }
+};
+int run() {
+  ToolProps props;
+  ObjectPtr<ToolProps> ptr{&props};
+  Tool t;
+  t.AddSource(ptr);
+  return t.total;
+}

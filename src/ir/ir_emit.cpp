@@ -12905,6 +12905,8 @@ void statement_inner(Emit* e, u32 node) {
             if (is_reference(s, e->result)) {
                 Val object = with_address(e, expr(e, n.first));
                 if (e->why != nullptr) return;
+                // (A function, "F& pick() { return c ? f : g; }": its address, the value its name is.)
+                if (!object.is_lvalue && object.scalar.kind == kPointer && canonical_type(s, canonical_type(s, e->result).a).kind == TypeKind::Function) object.is_lvalue = true;
                 if (!object.is_lvalue) {
                     fail(e, "a reference returned to a temporary");
                     return;

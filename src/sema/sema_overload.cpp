@@ -797,6 +797,7 @@ struct Set {
     u32 written_count;
     Str suffix;        // for a literal operator: the suffix it must be declared with
     u32 using_depth;   // how many using-declarations deep the declarations being added are
+    Entity using_class;  // while using_depth is not 0: the class the outermost one is in, if in a class
     u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
@@ -995,6 +996,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     c.inst = inst;
     c.reversed = reversed;
     c.state = kMaybe;
+    u32 owner_inst = inst;  // (a member's: the instance of its class, before a template's own arguments are deduced)
     u32 fn = decl;
     if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) {
         c.is_template = true;
@@ -1119,6 +1121,21 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         oc.rref = (ft.flags & kTypeRefRValue) != 0;
         oc.ref_quals = static_cast<u8>(fq);
         oc.perfect = oq == fq;
+        // An object of a class derived from the function's: bound as a reference to the base is,
+        // a conversion ranked by how far up the base is. (For a function a using-declaration
+        // brings in, the class is the one the declaration is in.)
+        const Type ot = canonical_type(s, object->type);
+        Entity owner = Entity{p->decls.data[fn].parent, owner_inst};
+        if (owner.decl != 0 && p->decls.data[owner.decl].kind == DeclKind::FunctionTemplate) owner.decl = p->decls.data[owner.decl].parent;
+        if (set->using_depth != 0) owner = set->using_class;
+        if (ot.kind == TypeKind::Record && owner.decl != 0 && !(ot.a == owner.decl && ot.d == owner.inst)) {
+            int distance = base_distance(s, Entity{ot.a, ot.d}, owner, 0);
+            if (distance > 0) {
+                oc.rank = Rank::Conversion;
+                oc.depth = static_cast<u8>(min_of(distance, 255));
+                oc.perfect = false;
+            }
+        }
         c.conv[c.conv_count++] = oc;
         c.has_object = true;
     } else if (object != nullptr) {
@@ -1251,6 +1268,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                     if (follow && pack) {
                         // "using TBase<Ts>::f...;": each base's functions of that name.
                         u32 before = set->list.count;
+                        if (set->using_depth == 0) set->using_class = Entity{p->scopes.data[scope].owner, inst};
                         ++set->using_depth;
                         for (u32 i = 0; i < count; ++i) {
                             u32 one = 0;
@@ -1286,6 +1304,10 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             DeclKind named = follow ? p->decls.data[found].kind : DeclKind::None;
             if (named == DeclKind::Function || named == DeclKind::FunctionTemplate || named == DeclKind::UsingDecl) {
                 u32 before = set->list.count;
+                if (set->using_depth == 0) {
+                    bool in_a_class = p->scopes.data[scope].kind == ScopeKind::Class;
+                    set->using_class = in_a_class ? Entity{p->scopes.data[scope].owner, inst} : Entity{};
+                }
                 ++set->using_depth;
                 // (What a using-declaration in a namespace names is found as it would be
                 // there: a function declared only as a friend, still through its class alone.)

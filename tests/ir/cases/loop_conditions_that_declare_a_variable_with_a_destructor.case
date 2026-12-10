@@ -1,0 +1,25 @@
+int g_ended = 0;
+struct Cursor {
+  int left;
+  int* seen;
+  Cursor(int n, int* s) : left(n), seen(s) {}
+  ~Cursor() { ++g_ended; *seen += 1; }
+  explicit operator bool() const { return left > 0; }
+};
+int run() {
+  int seen = 0;
+  int n = 3;
+  int body = 0;
+  while (Cursor c = Cursor(n, &seen)) {
+    --n;
+    if (n == 1) continue;
+    body += c.left;
+  }
+  int k = 0;
+  for (int i = 4; Cursor c = Cursor(i, &seen); --i) {
+    if (i == 2) continue;
+    if (i == 1) break;
+    k += c.left * 10;
+  }
+  return body + k * 10 + seen * 1000 + g_ended * 100000;
+}

@@ -3543,7 +3543,6 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
             }
         }
-        if (!own_operator && target->ref == 0 && plain && written_less != 0) return unknown();
         if (!own_operator && target->ref == 0 && (plain || operator_name != 0)) {
             Expr builtin = operator_name == 0 ? builtin_call(s, target->tok) : unknown();
             if (builtin.type == 0 && operator_name == 0) builtin = vector_builtin_call(t, target->tok, callee.next, depth);
@@ -3569,7 +3568,22 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             }
             s->lookup_before = target->tok;
             s->lookup_adl_all = t->body_inst != 0 || t->judging;
-            OverloadResult r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
+            OverloadResult r = {};
+            if (written_less != 0) {
+                // "Get<R>(Rs, ...)" with no Get in sight: the function templates the arguments'
+                // namespaces have, with those template arguments first ([temp.arg.explicit] 8).
+                if (operator_name != 0 || !plain) return unknown();
+                Temp temp = temp_begin(&s->scratch);
+                Array<TArg> written = {};
+                written.init(&s->scratch, 8);
+                Why why = Why::None;
+                bool read = read_body_template_args(t, written_less, &written, &why);
+                if (read) r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, written.data, written.count);
+                temp_end(temp);
+                if (!read) return unknown();
+            } else {
+                r = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
+            }
             if (r.kind == Overload::None) t->invalid = true;
             if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
@@ -6888,6 +6902,19 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                         r.list_element = element.type;
                         return r;
                     }
+                }
+                if (pc.kind != TypeKind::Record && pc.kind != TypeKind::Array && pc.kind != TypeKind::None) {
+                    // "Q(1, {E::A})" for a parameter that is not a class: an empty list, or one
+                    // that holds one value converting to it ([dcl.init.list] 3.9).
+                    u32 item = p->nodes.data[list_nodes[i]].first;
+                    if (item == 0) continue;
+                    if (p->nodes.data[item].next != 0 || p->nodes.data[item].kind == NodeKind::InitList || p->nodes.data[item].kind == NodeKind::Pack ||
+                        p->nodes.data[item].kind == NodeKind::Designator) {
+                        return unknown_result;
+                    }
+                    Expr one = type_expr(t, item, depth + 1);
+                    if (one.type == 0 || expr_converts(s, one, param) != 1) return unknown_result;
+                    continue;
                 }
                 OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, list_nodes[i], false, depth + 1) : OverloadResult{};
                 if (pc.kind != TypeKind::Record || (how.kind != Overload::Chosen && how.kind != Overload::None)) return unknown_result;

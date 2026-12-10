@@ -682,6 +682,77 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
     return true;
 }
 
+bool copy_trivial(Sema* s, QualType type, u32 depth);
+
+// Whether a class has a copy constructor that is trivial and not deleted, as clang's Microsoft
+// ABI asks of a class passed by value in a register (getRecordArgABI): its own declared
+// "= default" in the class, or the implicit one, which a move constructor or move assignment
+// of its own deletes; with no virtual function or base, and the same of each base and member.
+// (A destructor does not count: a class of 8 bytes or less with one goes in a register too.)
+bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 32 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0) return false;
+    const RecordLayout copy = *layout;
+    QualType self = type_record(s, tag_key(s, copy.name_decl != 0 ? copy.name_decl : copy.decl), copy.inst);
+    bool copy_declared = false;
+    bool copy_defaulted = false;
+    bool move_declared = false;
+    for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind == DeclKind::Field) {
+            if (!copy_trivial(s, decl_type(s, child, copy.inst), depth + 1)) return false;
+            continue;
+        }
+        if (d.kind != DeclKind::Function || (d.flags & kDeclFriend)) continue;
+        bool constructor = d.name == kNameConstructor;
+        if (!constructor && d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal)) continue;
+        QualType ft = decl_type(s, child, copy.inst);
+        if (ft == 0 || is_unresolved(s, ft)) return false;
+        const Type fc = canonical_type(s, ft);
+        if (fc.kind != TypeKind::Function || fc.c != 1) continue;
+        const Type taken = canonical_type(s, s->type_lists.data[fc.b]);
+        if ((taken.kind != TypeKind::LValueRef && taken.kind != TypeKind::RValueRef) || (canonical(s, taken.a) & ~kQualMask) != (canonical(s, self) & ~kQualMask)) continue;
+        if (taken.kind == TypeKind::RValueRef) {
+            move_declared = true;
+            continue;
+        }
+        if (!constructor) continue;
+        copy_declared = true;
+        const DeclSyntax* sx = syntax_or_null(s, child);
+        if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted)) copy_defaulted = true;
+    }
+    if (copy_declared ? !copy_defaulted : move_declared) return false;
+    for (u32 i = 0; i < copy.field_count; ++i) {
+        // An unnamed struct or union that is a member: its own members.
+        u32 field = s->field_decls.data[copy.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Class) continue;
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, field, copy.inst, &why);
+        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1)) return false;
+    }
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1)) return false;
+    }
+    return true;
+}
+
+// The same of a member's type: a number, a pointer or a reference to an object is copied
+// trivially; a reference to something about to end deletes the copy.
+bool copy_trivial(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 32) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1);
+    if (c.kind == TypeKind::RValueRef) return false;
+    if (c.kind == TypeKind::Closure) return bytes_type(s, type, depth + 1);
+    if (c.kind != TypeKind::Record) return true;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, type, &why);
+    return layout != nullptr && copy_trivial_class(s, layout, depth + 1);
+}
+
 // Whether ending an object of this type runs a destructor: its class's own, or a member's or
 // a base's.
 bool needs_destruction(Sema* s, QualType type, u32 depth) {
@@ -1426,8 +1497,9 @@ Passing param_passing(Sema* s, QualType type) {
         if (layout == nullptr || layout->size == 0) return pass;
         pass.size = layout->size;
         pass.align = layout->align;
-        bool small = (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) && !(layout->flags & kLayoutPolymorphic) &&
-                     bytes_class(s, layout, 0);
+        // (In a register where its copy constructor is trivial, whether or not it has a
+        // destructor; the callee destroys it either way.)
+        bool small = (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) && copy_trivial_class(s, layout, 0);
         layout = plain_layout(s, type);
         pass.how = small ? kPassCoerced : kPassAddress;
         if (small) pass.scalar = Scalar{kInt, static_cast<u8>(layout->size * 8), false};
@@ -1599,6 +1671,8 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
         if (sx == nullptr || !(sx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) aggregate = false;
     }
     if (aggregate) aggregate = copy_assignment_simple(s, canonical(s, type) & ~kQualMask, 0);
+    // (And a destructor that does nothing.)
+    if (aggregate) aggregate = !needs_destruction(s, type, 0);
     if (!aggregate) {
         pass.how = kPassAddress;
         pass.scalar = Scalar{};
@@ -13374,6 +13448,9 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 putf(e->out, " = alloca %s, align %u\n", mem_type(passed[i].scalar), scalar_align(passed[i].scalar));
             } else if (passed[i].how == kPassCoerced) {
                 putf(e->out, " = alloca [%u x i8], align %u\n", passed[i].size, passed[i].align);
+                char* own = static_cast<char*>(arena_push(e->scratch, 16, 1));
+                int own_len = std::snprintf(own, 16, "%%v%u", params[i]);
+                push_clean(e, Str{own, static_cast<u64>(own_len)}, s->type_lists.data[ft.b + i] & ~kQualMask);
             } else {
                 put(e->out, str_lit(" = alloca ptr, align 8\n"));
                 e->indirect[e->indirect_count++] = params[i];
@@ -13588,6 +13665,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             } else if (passed[i].how == kPassCoerced) {
                 putf(e->out, " = alloca [%u x i8], align %u\n", passed[i].size, passed[i].align);
                 debug_var(e, params[i], param_type, i + 1 + (has_this ? 1 : 0), false);
+                // (An object with a destructor given in a register is this function's to destroy too.)
+                char* own = static_cast<char*>(arena_push(e->scratch, 16, 1));
+                int own_len = std::snprintf(own, 16, "%%v%u", params[i]);
+                push_clean(e, Str{own, static_cast<u64>(own_len)}, param_type & ~kQualMask);
             } else {
                 debug_var(e, params[i], param_type, i + 1 + (has_this ? 1 : 0), true);
                 put(e->out, str_lit(" = alloca ptr, align 8\n"));

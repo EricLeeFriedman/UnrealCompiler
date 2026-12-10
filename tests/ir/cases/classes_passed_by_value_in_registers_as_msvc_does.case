@@ -1,0 +1,43 @@
+int ended = 0;
+struct S1 { char c; };
+struct S2 { short s; S2(short v) : s(v) {} ~S2() { ++ended; } };
+struct S4 { int x; S4(int v) : x(v) {} S4(const S4& o) : x(o.x + 1) {} };
+struct S8 { int m, k; S8(int a, int b) : m(a), k(b) {} ~S8() { ended += 10; } };
+struct S8d { int m, k; S8d(int a, int b) : m(a), k(b) {} S8d(const S8d&) = default; ~S8d() { ended += 100; } };
+struct Move { int m, k; Move(int a, int b) : m(a), k(b) {} Move(const Move&) = delete; Move(Move&& o) : m(o.m), k(o.k) {} ~Move() { ended += 1000; } };
+class Priv { Priv(const Priv&); public: int m; Priv(int v) : m(v) {} Priv(Priv&& o) : m(o.m) {} };
+struct Ref { int& r; };
+struct Consts { const int a; const int b; };
+struct Empty {};
+struct Big { int a[4]; Big(int v) : a{v, v, v, v + 1} {} ~Big() { ended += 10000; } };
+struct BigPlain { int a[4]; };
+struct B { int x; ~B() { ended += 100000; } };
+struct D : B { int y; };
+struct M { int x; M(int v) : x(v) {} M(const M& o) : x(o.x) {} };
+struct W { M m; int y; };
+struct S3 { char a, b, c; };
+struct MA { int x; MA(int v) : x(v) {} MA(const MA&) = default; MA& operator=(MA&&) { return *this; } };
+struct V { int v; V(int x) : v(x) {} virtual int f() { return v; } };
+int t1(S1 s) { return s.c; }
+int t2(S2 s) { return s.s; }
+int t4(S4 s) { return s.x; }
+int t8(S8 s) { return s.m + s.k; }
+int t8d(S8d s) { return s.m * s.k; }
+int tm(Move s) { return s.m - s.k; }
+int tp(Priv s) { return s.m; }
+int tr(Ref s) { return s.r; }
+int tc(Consts s) { return s.a + s.b; }
+int te(Empty, int x) { return x; }
+int tb(Big s) { return s.a[3]; }
+int tbp(BigPlain s) { return s.a[2]; }
+int td(D s) { return s.x + s.y; }
+int tw(W s) { return s.m.x + s.y; }
+int t3(S3 s) { return s.a + s.b + s.c; }
+int tma(MA s) { return s.x; }
+int tv(V s) { return s.f(); }
+int run() {
+  int n = 7;
+  int r = t1(S1{1}) + t2(S2(2)) + t4(S4(3)) + t8(S8(4, 5)) + t8d(S8d(2, 3)) + tm(Move(9, 1)) + tp(Priv(6)) + tr(Ref{n}) + tc(Consts{1, 2});
+  r += te(Empty{}, 4) + tb(Big(3)) + tbp(BigPlain{{1, 2, 3, 4}}) + td(D{{1}, 2}) + tw(W{M(3), 4}) + t3(S3{1, 2, 3}) + tma(MA(5)) + tv(V(8));
+  return r + ended;
+}

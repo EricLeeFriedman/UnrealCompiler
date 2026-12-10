@@ -388,6 +388,7 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.
 bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array);
+bool body_uuidof(Typer* t, u32 node, u8* guid);
 // A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
 // it names, each for the base that element makes: the packs, as body_pack_use gives them.
 // False if the initializer is not followed by "...", or its packs have no arguments here.

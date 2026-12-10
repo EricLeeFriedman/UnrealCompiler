@@ -2639,6 +2639,10 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_va_end", Builtin::Void},
         {"__builtin_unreachable", Builtin::Void}, {"__builtin_expect", Builtin::Long},
         {"__builtin_assume", Builtin::Void},      {"_mm_prefetch", Builtin::Void},
+        {"__assume", Builtin::Void},
+        {"__builtin_nans", Builtin::Double},      {"__builtin_nansf", Builtin::Float},
+        {"__builtin_add_overflow", Builtin::Bool}, {"__builtin_sub_overflow", Builtin::Bool},
+        {"__builtin_mul_overflow", Builtin::Bool},
         {"__builtin_rotateleft32", Builtin::UInt}, {"__builtin_rotateright32", Builtin::UInt},
         {"__builtin_rotateleft64", Builtin::ULongLong}, {"__builtin_rotateright64", Builtin::ULongLong},
         {"__builtin_popcount", Builtin::Int},     {"__builtin_popcountll", Builtin::Int},
@@ -2675,6 +2679,8 @@ Expr builtin_call(Sema* s, u32 tok) {
     }
     // (They return the destination.)
     if (str_eq(text, str_lit("__builtin_memcpy")) || str_eq(text, str_lit("__builtin_memmove"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    // (It returns where the character is, in the string it is given.)
+    if (str_eq(text, str_lit("__builtin_char_memchr"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst));
     // Where the call is written: the file's name, and the line.
     if (str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FUNCTION")) || str_eq(text, str_lit("__builtin_FUNCSIG"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst));
@@ -4603,6 +4609,20 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Sizeof:
         case NodeKind::Alignof:
         case NodeKind::SizeofPack: return prvalue(type_builtin(s, Builtin::ULongLong));
+        case NodeKind::Typeid: {
+            // "__uuidof(T)": the GUID T is declared with, an object of type "const _GUID" (the
+            // global struct guiddef.h declares). typeid is not typed: Unreal builds without RTTI.
+            if (kw_at(s, n.tok) != Kw::uuidof) return unknown();
+            StrId guid_name = {};
+            if (!strtab_find(&p->pp->session->idents, str_lit("_GUID"), &guid_name)) return unknown();
+            const u32* found = p->names.find((u64{1} << 32) | guid_name.value);
+            u32 guid = found != nullptr ? *found : 0;
+            while (guid != 0 && p->decls.data[guid].kind != DeclKind::Class) guid = p->decls.data[guid].prev_named;
+            if (guid == 0) return unknown();
+            QualType type = type_record(s, guid, 0);
+            if (type == 0) return unknown();
+            return lvalue(type | kQualConst);
+        }
         case NodeKind::Builtin: {
             Kw k = kw_at(s, n.tok);
             if (k == Kw::builtin_offsetof) return prvalue(type_builtin(s, Builtin::ULongLong));
@@ -6754,6 +6774,73 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
 }
 
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
+
+// "__uuidof(x)": the 16 bytes of the GUID x's class is declared with ("__declspec(uuid("..."))"
+// on any declaration of it), x a type or an expression, through pointers, references and
+// arrays. False if it has none or the operand has no type here.
+bool body_uuidof(Typer* t, u32 node, u8* guid) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[node];
+    if (n.kind != NodeKind::Typeid || kw_at(s, n.tok) != Kw::uuidof || n.first == 0) return false;
+    QualType type = p->nodes.data[n.first].kind == NodeKind::Type ? node_type(t, n.first) : type_expr(t, n.first, 0).type;
+    for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && steps < 8; ++steps) {
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Pointer && c.kind != TypeKind::LValueRef && c.kind != TypeKind::RValueRef && c.kind != TypeKind::Array) break;
+        type = c.a;
+    }
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
+    u32 cls = canonical_type(s, type).a;
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, cls, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        // The tokens between "struct" (or class, union) and the name.
+        u32 name = p->decls.data[all[i]].tok;
+        u32 head = name;
+        for (u32 back = 0; head > 0 && back < 64; ++back) {
+            Kw k = kw_at(s, head - 1);
+            if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) break;
+            --head;
+        }
+        for (u32 tok = head; tok + 4 < name; ++tok) {
+            const PpToken& word = tok_at(s, tok);
+            if (word.kind != Tok::Identifier || !str_eq(ident_text(s, word.ident), str_lit("uuid")) || !tok_is(s, tok + 1, Tok::LParen) ||
+                tok_at(s, tok + 2).kind != Tok::StringLiteral) {
+                continue;
+            }
+            Temp temp = temp_begin(&s->scratch);
+            Str text = pp_spelling(p->pp, &s->scratch, tok_at(s, tok + 2));
+            // "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", maybe in braces.
+            u64 at = 1;
+            u64 end = text.len - 1;
+            if (end > at && text.data[at] == '{' && text.data[end - 1] == '}') {
+                ++at;
+                --end;
+            }
+            u32 digits = 0;
+            bool ok = end - at == 36;
+            u8 bytes[16] = {};
+            for (u64 k = at; k < end && ok; ++k) {
+                char c = text.data[k];
+                u64 place = k - at;
+                if (place == 8 || place == 13 || place == 18 || place == 23) {
+                    ok = c == '-';
+                    continue;
+                }
+                u32 v = c >= '0' && c <= '9' ? static_cast<u32>(c - '0') : c >= 'a' && c <= 'f' ? static_cast<u32>(c - 'a' + 10) : c >= 'A' && c <= 'F' ? static_cast<u32>(c - 'A' + 10) : 16u;
+                if (v == 16) ok = false;
+                bytes[digits / 2] = static_cast<u8>(bytes[digits / 2] | (digits % 2 == 0 ? v << 4 : v));
+                ++digits;
+            }
+            temp_end(temp);
+            if (!ok || digits != 32) return false;
+            std::memcpy(guid, bytes, 16);
+            return true;
+        }
+    }
+    return false;
+}
+
 
 // The member function `word` ("begin", "end") of the class the range `over` is, called with no
 // arguments: what it gives.

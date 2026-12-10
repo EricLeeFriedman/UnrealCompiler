@@ -467,6 +467,9 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
         *have = arg;
         return true;
     }
+    // (A type written for the parameter, "f<C>(x)", may be as written, not its canonical form:
+    // the same type all the same.)
+    if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && have->type != arg.type) return canonical(d->s, have->type) == canonical(d->s, arg.type);
     return args_equal(d->s, have, 1, &arg, 1);
 }
 
@@ -606,9 +609,11 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
         case TypeKind::Param: {
             int slot = slot_of(d, pt.a);
             if (slot < 0) return true;  // someone else's parameter: nothing to deduce here
-            if ((pq & ~aq) != 0 && at.kind == TypeKind::Array) {
+            if (pq != 0 && at.kind == TypeKind::Array) {
                 // An array's qualifiers are its elements': "const T" takes an array of const
-                // elements, and T is then the array of elements without it.
+                // elements, and T is then the array of elements without it (whether the
+                // qualifier is written on the array as well or not: "const T&" given a
+                // "const double M[4]" makes T double[4]).
                 QualType element = canonical(s, at.a);
                 u32 all = aq | qt_quals(element);
                 if ((pq & ~all) != 0) return false;
@@ -1964,7 +1969,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type want = type_of(s, wanted);
             // (Or the parameter is the template's parameter itself, "const T", deduced as another
             // type from an argument before: "Clamp(int, int, EnumValue)".)
-            if (want.kind == TypeKind::Param && args[i].type != 0 && !args[i].is_null) return 0;
+            if (want.kind == TypeKind::Param && args[i].type != 0) return 0;
             if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
                 s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0) {
                 return 0;

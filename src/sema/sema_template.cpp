@@ -1822,11 +1822,21 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         int pack_slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
         bool as_written = written_count != 0 && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack &&
                           pack_count(d.slots[pack_slot]) == rest;
+        // (Fewer written than there are arguments left, "Construct<const FDelegate&>(D, Id,
+        // Thread)": the first ones are what is written, and the others are deduced from their
+        // arguments, after them.)
+        TArg prefix = {};
+        if (written_count != 0 && !as_written && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack &&
+            pack_count(d.slots[pack_slot]) < rest) {
+            prefix = d.slots[pack_slot];
+            d.slots[pack_slot] = TArg{};
+        }
+        u32 skip = prefix.kind == ArgKind::Pack ? pack_count(prefix) : 0;
         Temp temp = temp_begin(&s->scratch);
         TArg* list = push_array_zero<TArg>(&s->scratch, rest + 1);
         bool typed = true;
-        for (u32 k = 0; k < rest && !as_written; ++k) {
-            const Expr& arg = args[declared + k];
+        for (u32 k = 0; k < rest - skip && !as_written; ++k) {
+            const Expr& arg = args[declared + skip + k];
             if (arg.type == 0) {
                 typed = false;
                 break;
@@ -1844,9 +1854,21 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             list[k] = type_arg(from);
         }
-        bool matched = as_written || (typed && deduce_expansion(&d, type_arg(pattern), list, rest));
+        bool matched = as_written || (typed && deduce_expansion(&d, type_arg(pattern), list, rest - skip));
         temp_end(temp);
         if (!matched) return -1;
+        if (skip != 0) {
+            const TArg deduced = d.slots[pack_slot];
+            if (deduced.kind != ArgKind::Pack || pack_count(deduced) != rest - skip) return -1;
+            TArg whole = {};
+            whole.kind = ArgKind::Pack;
+            whole.value = (u64{s->targs.count} << 32) | rest;
+            for (u32 k = 0; k < rest; ++k) {
+                TArg one = k < skip ? s->targs.data[pack_first(prefix) + k] : s->targs.data[pack_first(deduced) + k - skip];
+                s->targs.push(one);
+            }
+            d.slots[pack_slot] = whole;
+        }
     }
     for (u32 i = 0; i < argc && i < declared; ++i) {
         QualType param = s->type_lists.data[ft.b + i];

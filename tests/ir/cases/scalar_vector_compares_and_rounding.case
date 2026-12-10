@@ -1,0 +1,21 @@
+typedef float V4f __attribute__((__vector_size__(16), __aligned__(16)));
+typedef double V2d __attribute__((__vector_size__(16), __aligned__(16)));
+typedef int V4i __attribute__((__vector_size__(16), __aligned__(16)));
+typedef long long V2l __attribute__((__vector_size__(16), __aligned__(16)));
+static int lanes(V4f v) { V4i i = (V4i)v; return (i[0] != 0 ? 1 : 0) + (i[1] == 0x40000000 ? 2 : 0) + (i[3] == 0x40800000 ? 4 : 0); }
+static int lanes2(V2d v) { V2l i = (V2l)v; return (i[0] != 0 ? 1 : 0) + (i[1] == 0x4008000000000000ll ? 2 : 0); }
+int run() {
+  V4f a = {1.5f, 2.0f, 3.0f, 4.0f};
+  V4f b = {2.5f, 9.0f, 9.0f, 9.0f};
+  V4f n = {__builtin_nanf(""), 2.0f, 3.0f, 4.0f};
+  V2d c = {1.25, 3.0};
+  V2d d = {1.25, 7.0};
+  int compares = lanes(__builtin_ia32_cmpltss(a, b)) + lanes(__builtin_ia32_cmpless(b, a)) * 8 + lanes(__builtin_ia32_cmpunordss(n, a)) * 64 +
+                 lanes(__builtin_ia32_cmpnltss(a, b)) * 512 + lanes2(__builtin_ia32_cmpeqsd(c, d)) * 4096 + lanes2(__builtin_ia32_cmpneqsd(c, d)) * 16384;
+  V4f r = __builtin_ia32_roundss(b, a, 1);
+  V2d r2 = __builtin_ia32_roundsd(c, d, 2);
+  int rounded = (int)r[0] * 10 + (int)r[1] + (int)(r2[0] * 100) + (int)r2[1] * 1000;
+  int ordered = __builtin_ia32_comilt(a, b) + __builtin_ia32_comigt(a, b) * 2 + __builtin_ia32_ucomieq(a, a) * 4 + __builtin_ia32_ucomineq(n, a) * 8 +
+                __builtin_ia32_comisdeq(c, d) * 16 + __builtin_ia32_ucomisdlt(d, c) * 32 + __builtin_ia32_comisdge(c, d) * 64;
+  return compares ^ (rounded << 8) ^ (ordered << 22);
+}

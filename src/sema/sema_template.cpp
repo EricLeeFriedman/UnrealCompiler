@@ -2091,7 +2091,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 given = canonical_type(s, given.a);
                 bool to_specialization = type_of(s, wanted_class).kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                                          s->insts.data[type_of(s, wanted_class).d].tmpl != 0;
-                if (to_specialization && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum || given.kind == TypeKind::Pointer)) return 0;
+                // (Or a pointer to an array or a function: "const volatile TArray<E, A>*" given
+                // a "const char (*)[6]".)
+                if (to_specialization && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum || given.kind == TypeKind::Pointer ||
+                                          given.kind == TypeKind::Array || given.kind == TypeKind::Function)) {
+                    return 0;
+                }
                 // (Nor a pointer to a pointer from a pointer to what is not a pointer: "T**"
                 // given an "int*".)
                 bool to_pointer = type_of(s, wanted_class).kind == TypeKind::Pointer;

@@ -1,0 +1,20 @@
+// A call that returns an object of a class with a member of a lambda's closure type, where the
+// lambda is that call's argument ("WorkEvent = MakeShareable(Event, [](FEvent* E) {...})"):
+// the closure is laid out before the call is, so the class can be.
+struct FEvent { int x; };
+template<class T, class D> struct Proxy { T* Object; D Deleter; Proxy(T* o, D&& d) : Object(o), Deleter(static_cast<D&&>(d)) {} };
+template<class T, class D> Proxy<T, D> MakeShareable(T* o, D&& d) { return Proxy<T, D>(o, static_cast<D&&>(d)); }
+struct Ptr {
+    FEvent* o;
+    template<class D> Ptr& operator=(Proxy<FEvent, D>&& p) { o = p.Object; p.Deleter(o); return *this; }
+};
+int returned = 0;
+void Return(FEvent* e) { returned += e->x; }
+int run() {
+    FEvent ev = {3};
+    Ptr w = {};
+    int extra = 4;
+    w = MakeShareable(&ev, [](FEvent* e) { Return(e); });
+    w = MakeShareable(&ev, [extra](FEvent* e) { returned += extra * e->x; });
+    return w.o->x + returned;
+}

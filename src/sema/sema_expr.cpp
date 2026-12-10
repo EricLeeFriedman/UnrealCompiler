@@ -6028,6 +6028,12 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             QualType type = decl_type(s, member, member_inst);
             return type != 0 && !is_unresolved(s, type) ? type : 0;
         }
+        if (n.kind == NodeKind::Name && named != 0 && p->decls.data[named].kind == DeclKind::Field && n.extra != 0 && n.extra != n.tok &&
+            !(p->decls.data[named].flags & kDeclTemplated)) {
+            // A data member named with its class, "decltype(FMask::Bitmask)": its declared type.
+            QualType type = decl_type(s, named, 0);
+            return type != 0 && !is_unresolved(s, type) ? type : 0;
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
         const Decl& d = p->decls.data[named];

@@ -1,0 +1,22 @@
+// sizeof of a type named through decltype: a member type of a local's or a member's type,
+// "sizeof(decltype(Segments)::SizeType)", which reads like an expression, and of a data member
+// named with its class, "sizeof(decltype(FMask::Bitmask))".
+template<typename T> struct TArray { using SizeType = int; T* p; int n; };
+struct Chunk {
+    int MessageId;
+    TArray<unsigned> Segments;
+    static constexpr unsigned Fixed = (sizeof(MessageId) + sizeof(decltype(Segments)::SizeType));
+};
+struct Out { TArray<char> OutIds; unsigned short get() const { return 2 + sizeof(decltype(OutIds)::SizeType); } };
+struct FMask {
+    unsigned long long Bitmask = 0;
+    static constexpr int MaxIndex = (sizeof(decltype(FMask::Bitmask)) * 8u) - 1u;
+    void Enable(int i) { if (i <= MaxIndex) Bitmask |= 1ull << i; }
+};
+unsigned short local() { TArray<char> v = {}; const unsigned short b = 1 + sizeof(decltype(v)::SizeType); return b; }
+int run() {
+    Out o = {};
+    FMask m;
+    m.Enable(3);
+    return Chunk::Fixed + o.get() + local() + static_cast<int>(m.Bitmask) + FMask::MaxIndex;
+}

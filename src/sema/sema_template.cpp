@@ -1994,7 +1994,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // template that is not std::initializer_list: nothing is deduced from the list,
             // [temp.deduct.call]/1. A parameter nothing else deduces then has no argument.)
             u32 list_tmpl = lt.kind == TypeKind::Record && lt.d != 0 ? s->insts.data[lt.d].tmpl : 0;
-            bool not_a_list = lt.kind == TypeKind::Pointer || lt.kind == TypeKind::Param ||
+            // (Through a reference too: "IV&&" given "{q, 1}", where IV's default then says what
+            // the list makes, TMap::Emplace.)
+            TypeKind bare = ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef ? canonical_type(s, ht.a).kind : lt.kind;
+            bool not_a_list = lt.kind == TypeKind::Pointer || lt.kind == TypeKind::Param || bare == TypeKind::Param ||
                               (list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial &&
                                !str_eq(ident_text(s, p->decls.data[list_tmpl].name), str_lit("initializer_list")));
             if (not_a_list) continue;

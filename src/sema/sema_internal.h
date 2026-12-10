@@ -434,6 +434,8 @@ QualType body_lambda_local_type(Typer* t, u32 decl);
 // "__FUNCTION__", "__func__" or "L__FUNCTION__" at `node`: the name it is, on `arena`; empty if
 // it has no type here.
 Str body_function_name(Typer* t, u32 node, Arena* arena);
+// "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
+Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
 // A requires-expression in the body of function env.of (in instance env.inst), as that body's
 // typer judges it: 1 it holds, 0 it does not, -1 not decided.
 int function_requires(Sema* s, u32 node, Env env);

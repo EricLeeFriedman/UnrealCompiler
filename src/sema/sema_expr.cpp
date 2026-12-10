@@ -784,6 +784,13 @@ Expr function_name_type(Typer* t, const Node& n) {
         temp_end(temp);
         return length != 0 ? lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false)) : unknown();
     }
+    if (str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) {
+        if (t->function == 0 || t->lambda_count != 0 || t->in_template) return unknown();
+        Temp temp = temp_begin(&s->scratch);
+        u64 length = pretty_function_text(s, t->function, t->body_inst, &s->scratch).len;
+        temp_end(temp);
+        return length != 0 ? lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false)) : unknown();
+    }
     if (t->function == 0 || t->lambda_count != 0) return unknown();
     bool wide = str_eq(spelled, str_lit("L__FUNCTION__"));
     bool qualified = str_eq(spelled, str_lit("__FUNCTION__"));
@@ -8327,6 +8334,141 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
+// "__PRETTY_FUNCTION__" as clang has it, for a function template's function declared in a
+// namespace, with no parameters, whose template's parameters are each a type: the result type
+// as written, the qualified name, "()", then each parameter's type, "R N::f() [T = X, U = Y]".
+// Empty for any other function, whose name is spelled in ways not followed.
+Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
+    const Parser* p = s->p;
+    if (fn == 0 || inst == 0) return Str{};
+    const Decl& d = p->decls.data[fn];
+    const Inst in = s->insts.data[inst];
+    if (d.kind != DeclKind::Function || !(d.flags & kDeclTemplated) || (d.flags & (kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 ||
+        d.name >= kNameSpecial || in.parent != 0 || in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::FunctionTemplate ||
+        p->scopes.data[d.scope].kind != ScopeKind::Namespace || (in.flags & (kInstDependent | kInstRaw))) {
+        return Str{};
+    }
+    QualType type = decl_type(s, fn, inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c != 0 || (ft.flags & kTypeVariadic)) return Str{};
+    u32 params[16];  // plain-data-ok: template_params fills `count`
+    u32 count = template_params(s, in.tmpl, params, 16);
+    if (count == 0 || count != in.bind_count) return Str{};
+    for (u32 i = 0; i < count; ++i) {
+        const Decl& pd = p->decls.data[params[i]];
+        if (pd.kind != DeclKind::TemplateTypeParam || (pd.flags & kDeclPack) || pd.name == 0 || pd.name >= kNameSpecial) return Str{};
+        if (s->targs.data[in.first_bind + i].kind != ArgKind::Type) return Str{};
+    }
+    // The result type's words, before the name and its qualifiers: names, "::", the words of
+    // built-in types and "const". (What declares the function, "constexpr", "inline", is left
+    // out; anything else is not followed.)
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr || sx->spec_first == 0 || sx->spec_first >= d.tok) return Str{};
+    u32 name_tok = d.tok;
+    while (name_tok >= 2 && tok_is(s, name_tok - 1, Tok::ColonColon) && tok_at(s, name_tok - 2).kind == Tok::Identifier && tok_at(s, name_tok - 2).reserved == 0) {
+        name_tok -= 2;
+    }
+    u64 start = arena->pos;
+    auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
+    bool any = false;
+    bool glue = false;
+    bool named = false;  // a name is among the words
+    char ops[8] = {};    // then "*" and "&", as written
+    u32 op_count = 0;
+    for (u32 tok = sx->spec_first; tok < name_tok; ++tok) {
+        const PpToken& w = tok_at(s, tok);
+        if (w.kind == Tok::Star || w.kind == Tok::Amp || w.kind == Tok::AmpAmp) {
+            if (!any || glue || op_count + 2 > sizeof(ops)) {
+                arena_reset_to(arena, start);
+                return Str{};
+            }
+            ops[op_count++] = w.kind == Tok::Star ? '*' : '&';
+            if (w.kind == Tok::AmpAmp) ops[op_count++] = '&';
+            continue;
+        }
+        if (op_count != 0) {
+            arena_reset_to(arena, start);  // ("char* const": not followed)
+            return Str{};
+        }
+        if (w.kind == Tok::ColonColon) {
+            put(str_lit("::"));
+            glue = true;
+            continue;
+        }
+        if (w.kind != Tok::Identifier) {
+            arena_reset_to(arena, start);
+            return Str{};
+        }
+        if (w.reserved != 0) {
+            Kw k = kw_of(w);
+            if (k == Kw::constexpr_ || k == Kw::consteval_ || k == Kw::inline_ || k == Kw::forceinline || k == Kw::static_ || k == Kw::extern_) continue;
+            bool word = k == Kw::const_ || k == Kw::void_ || k == Kw::bool_ || k == Kw::char_ || k == Kw::int_ || k == Kw::unsigned_ || k == Kw::signed_ ||
+                        k == Kw::short_ || k == Kw::long_ || k == Kw::float_ || k == Kw::double_ || k == Kw::wchar_t_;
+            if (!word) {
+                arena_reset_to(arena, start);
+                return Str{};
+            }
+        }
+        if (w.reserved == 0) named = true;
+        if (any && !glue) put(str_lit(" "));
+        put(ident_text(s, w.ident));
+        any = true;
+        glue = false;
+    }
+    if (!any || glue) {
+        arena_reset_to(arena, start);
+        return Str{};
+    }
+    if (!named) {
+        // Only the words of a built-in type ("unsigned"): that type as clang names it, with
+        // what points to it ("unsigned int *").
+        arena_reset_to(arena, start);
+        char printed[64];  // plain-data-ok: filled up to `len`
+        u32 len = sema_print_type_cxx(s, ft.a, printed, sizeof(printed));
+        if (len == 0 || len >= sizeof(printed)) return Str{};
+        put(Str{printed, len});
+        if (op_count == 0) put(str_lit(" "));
+    } else {
+        // The name follows what points, "const char *N::f()".
+        put(str_lit(" "));
+        put(Str{ops, op_count});
+    }
+    // The namespaces around it, outermost first.
+    u32 chain[32] = {};
+    u32 depth = 0;
+    for (u32 sc = d.scope; sc > 1 && p->scopes.data[sc].kind == ScopeKind::Namespace; sc = p->scopes.data[sc].parent) {
+        u32 owner = p->scopes.data[sc].owner;
+        if (owner == 0 || depth == 32 || (p->decls.data[owner].flags & kDeclInline)) {
+            arena_reset_to(arena, start);
+            return Str{};
+        }
+        chain[depth++] = owner;
+    }
+    for (u32 i = depth; i-- > 0;) {
+        const Decl& ns = p->decls.data[chain[i]];
+        put(ns.name == 0 || ns.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, ns.name));
+        put(str_lit("::"));
+    }
+    put(ident_text(s, d.name));
+    put(str_lit("() ["));
+    for (u32 i = 0; i < count; ++i) {
+        if (i != 0) put(str_lit(", "));
+        put(ident_text(s, p->decls.data[params[i]].name));
+        put(str_lit(" = "));
+        char printed[512];  // plain-data-ok: filled up to `len`
+        u32 len = sema_print_type_cxx(s, canonical(s, s->targs.data[in.first_bind + i].type), printed, sizeof(printed));
+        bool ok = len != 0 && len < sizeof(printed);
+        for (u32 c = 0; c < len && ok; ++c) ok = printed[c] != '?' && printed[c] != '`';
+        if (ok) put(Str{printed, len});
+        if (!ok) {
+            arena_reset_to(arena, start);
+            return Str{};
+        }
+    }
+    put(str_lit("]"));
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
 Str body_function_name(Typer* t, u32 node, Arena* arena) { return function_name_of(t, t->s->p->nodes.data[node], arena); }
 
 Str function_name_of(Typer* t, const Node& n, Arena* arena) {
@@ -8334,6 +8476,7 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     const Parser* p = s->p;
     if (function_name_type(t, n).type == 0) return Str{};
     Str spelled = ident_text(s, tok_at(s, n.tok).ident);
+    if (str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) return pretty_function_text(s, t->function, t->body_inst, arena);
     if (t->lambda_count != 0 && str_eq(spelled, str_lit("__FUNCTION__"))) return lambda_function_name(t, n, arena);
     if (t->lambda_count != 0) {
         u64 at = arena->pos;

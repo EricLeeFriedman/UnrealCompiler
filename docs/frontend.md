@@ -2232,7 +2232,7 @@ guard a static local made at run time has. A constexpr pointer of a class or a n
 ("static constexpr const TCHAR* Name = TEXT("x");") is what its initializer computes, as a
 constexpr number is.
 
-A call may have 32 arguments. An operator new called with placement arguments takes the
+A call may have 80 arguments. An operator new called with placement arguments takes the
 defaults of the parameters left out, counted past the size it is given first.
 
 A member's own initializer, for an object of a class template's instance made with no

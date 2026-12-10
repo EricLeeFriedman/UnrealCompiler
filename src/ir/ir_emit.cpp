@@ -2821,6 +2821,7 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
 void array_into(Emit* e, u32 list, Str to, QualType type);
 Val operator_call(Emit* e, u32 node);
 void prepare_lambdas(Emit* e, u32 node, u32 depth);
+bool closures_wanted(Emit* e, QualType type);
 Val conditional_made(Emit* e, u32 node, Str into);
 void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to);
 Val rvalue_for(Emit* e, u32 node, QualType target);
@@ -5943,6 +5944,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         result.how = kPassScalar;
         result.scalar = Scalar{kPointer, 64, false};
     }
+    if (result.how == kPassBad && closures_wanted(e, ft.a)) result = result_passing(e->m, s, ft.a, closure != nullptr ? closure->with_this : has_object);
     if (result.how == kPassBad) return fail(e, "a call of a function that returns this type");
     // The arguments, each as its parameter's type.
     Val args[kMaxCallArgs] = {};
@@ -13816,6 +13818,21 @@ void prepare_lambdas(Emit* e, u32 node, u32 depth) {
         }
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) prepare_lambdas(e, child, depth + 1);
+}
+
+// Whether class `type` could not be laid out only for want of the closures of the lambdas
+// written in the function, "Proxy<T, (lambda)>" returned by a call the lambda is an argument
+// of: those laid out, true, and it may be asked again.
+bool closures_wanted(Emit* e, QualType type) {
+    Sema* s = e->s;
+    if (e->lambdas_prepared || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    u64 size = 0;
+    u32 align = 0;
+    if (sema_size_align(s, type, &size, &align, &why) || why != Why::Closure) return false;
+    e->lambdas_prepared = true;
+    prepare_lambdas(e, e->body, 0);
+    return e->why == nullptr;
 }
 
 // Where the local variable or parameter `decl` is, in the function being generated.

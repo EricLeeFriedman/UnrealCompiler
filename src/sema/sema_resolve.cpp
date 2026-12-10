@@ -1769,13 +1769,16 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     if (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) result = add_quals(s, result, kQualConst);
                 }
                 if (d.init != 0) result = array_from_initializer(s, decl, inst, result);
-                if (d.init != 0 && !as_written && result != 0 && is_unresolved(s, result) && unresolved_why(s, result) == Why::Auto &&
+                if (d.init != 0 && !as_written && result != 0 && is_unresolved(s, result) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
                     p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & (kDeclLocal | kDeclTemplated))) {
                     // A variable of a namespace declared "auto x = init;": what its initializer
-                    // makes it, const if it is declared const or constexpr.
+                    // makes it, const if it is declared const or constexpr. (Declared with a class
+                    // template's name, "TStaticArray X = MakeStaticArray(...)": the class its
+                    // arguments are deduced to.)
                     Typer t = {};
                     body_begin_variable(s, &t, decl);
-                    QualType deduced = body_auto_type(&t, decl);
+                    QualType deduced = unresolved_why(s, result) == Why::Auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
                     if (deduced != 0 && !is_unresolved(s, deduced)) {
                         bool is_const = is_constexpr;
                         for (u32 tok = syntax->spec_first; tok < syntax->spec_end && !is_const; ++tok) is_const = kw_at(s, tok) == Kw::const_;

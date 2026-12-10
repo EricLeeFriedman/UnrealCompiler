@@ -1,0 +1,21 @@
+template <class T> struct Empty { static constexpr bool value = sizeof(T) == 1; };
+struct FColumn {}; struct FTag {};
+template <class B, class D> constexpr bool base_of = __is_base_of(B, D);
+template <class T> concept HasSpec = Empty<typename T::Spec>::value;
+template <class T> concept IsData = base_of<FColumn, T> && !HasSpec<T>;
+template <class T> concept IsTag = base_of<FTag, T> && !HasSpec<T>;
+template <class T> concept IsCol = IsData<T> || IsTag<T>;
+template <class T> concept SpecOrTag = HasSpec<T> || base_of<FTag, T>;
+template <class T> concept Both = (HasSpec<T>) && base_of<FTag, T>;
+struct Label : FColumn { int x; };
+struct Marker : FTag {};
+struct Dynamic : FColumn { struct Spec {}; };
+struct P {
+  template <IsCol... C> int all() { return (int)sizeof...(C); }
+  template <IsCol C> int one() { return (int)sizeof(C); }
+};
+int run() {
+  P p;
+  return p.all<Label, Marker>() + p.one<Label>() * 10 + (HasSpec<Label> ? 1000 : 0) + (HasSpec<Dynamic> ? 10000 : 0) + (IsCol<Dynamic> ? 100000 : 0) +
+         (SpecOrTag<Marker> ? 1000000 : 0) + (Both<Marker> ? 10000000 : 0) + (IsData<Label> ? 100000000 : 0);
+}

@@ -184,6 +184,8 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 // class's instance: virtual if it says so or if it overrides a virtual function of a base.
 // *unknown is set if a base or a signature that could decide it is not known.
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
+// Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
+bool is_static_member(Sema* s, u32 fn);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 
@@ -628,6 +630,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
 // aggregate's braces, or a value of the class that the object simply is.
 // (sema_expr.cpp: body_constructor with the depth it is asked at.)
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth);
+int class_list_value_inits(Sema* s, QualType cls);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
 // lookup: `args` are what the literal passes, a string's first character and its length.

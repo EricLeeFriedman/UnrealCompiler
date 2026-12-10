@@ -1,0 +1,28 @@
+struct Kind { int k; };
+template <class Self>
+struct SetBase {
+  unsigned bits;
+  Self operator+(const Kind& k) const { Self r; r.bits = bits | (1u << k.k); return r; }
+};
+struct Set : SetBase<Set> {
+  using SetBase<Set>::operator+;
+  Set operator+(const Set& o) const { Set r; r.bits = bits | o.bits; return r; }
+};
+struct Fragments : Set {
+  Fragments() { bits = 0; }
+  Fragments(const Set& o) { bits = o.bits; }
+};
+struct Elements : Set {
+  Elements() { bits = 0; }
+  Elements(const Set& o) { bits = o.bits; }
+};
+int run() {
+  Fragments f;
+  f.bits = 3;
+  Elements e;
+  e.bits = 8;
+  Kind k = {4};
+  Elements both = f + e;
+  Set more = f + k;
+  return static_cast<int>(both.bits + more.bits * 100);
+}

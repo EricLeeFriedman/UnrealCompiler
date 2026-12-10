@@ -656,6 +656,39 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
 
 // An id-expression: an enumerator, a constant variable, a template value parameter, or a
 // variable template's specialization.
+// A constraint's value ([temp.constr.normal]): the operands of "&&" and "||", in parentheses or
+// not, are constraints themselves; any other expression is an atomic one, false where
+// substituting the arguments into it fails ("std::is_empty_v<typename T::Spec>" of a T that has
+// no Spec). Other failures are not answers: false, with *why set.
+static bool eval_constraint(Sema* s, u32 node, Env env, Value* out, Why* why, u32 depth) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (depth < 64 && n.kind == NodeKind::Paren && n.first != 0) return eval_constraint(s, n.first, env, out, why, depth + 1);
+    Tok op = n.kind == NodeKind::Binary ? static_cast<Tok>(n.op) : Tok::None;
+    u32 right = n.first != 0 ? p->nodes.data[n.first].next : 0;
+    if (depth < 64 && (op == Tok::AmpAmp || op == Tok::PipePipe) && right != 0) {
+        Value a = {};
+        if (!eval_constraint(s, n.first, env, &a, why, depth + 1)) return false;
+        bool either = op == Tok::PipePipe;
+        if (is_true(a) == either) {
+            *out = bool_value(s, either);
+            return true;
+        }
+        Value b = {};
+        if (!eval_constraint(s, right, env, &b, why, depth + 1)) return false;
+        *out = bool_value(s, is_true(b));
+        return true;
+    }
+    Why inner = Why::None;
+    if (eval_node(s, node, env, out, &inner)) return true;
+    if (inner == Why::Substitution) {
+        *out = bool_value(s, false);
+        return true;
+    }
+    *why = inner;
+    return false;
+}
+
 // The value of concept `decl` for the arguments. A parameter pack is followed only as the last
 // parameter, which takes the arguments after the others ("CHasFactoryFunction<T, A, B>").
 bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out) {
@@ -690,7 +723,7 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
     }
     u32 inst = function_template_inst(s, decl, 0, args, arg_count);
     Why inner = Why::None;
-    if (!eval_node(s, init, Env{inst, decl}, out, &inner)) return fail(e, inner == Why::None ? Why::Constraint : inner);
+    if (!eval_constraint(s, init, Env{inst, decl}, out, &inner, 0)) return fail(e, inner == Why::None ? Why::Constraint : inner);
     return true;
 }
 

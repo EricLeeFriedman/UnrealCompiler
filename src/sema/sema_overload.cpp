@@ -878,6 +878,7 @@ struct Set {
     u32 written_count;
     Str suffix;        // for a literal operator: the suffix it must be declared with
     u32 using_depth;   // how many using-declarations deep the declarations being added are
+    Entity using_class;  // while using_depth is not 0: the class the outermost one is in, if in a class
     u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
@@ -908,6 +909,8 @@ bool has_literal_suffix(Sema* s, u32 decl, Str suffix) {
     return same;
 }
 
+}  // namespace
+
 bool is_static_member(Sema* s, u32 fn) {
     // (A class's allocation and deallocation functions are static whether or not they say so.)
     u32 name = s->p->decls.data[fn].name;
@@ -915,6 +918,8 @@ bool is_static_member(Sema* s, u32 fn) {
     const DeclSyntax* sx = syntax_or_null(s, fn);
     return sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
 }
+
+namespace {
 
 bool is_member_function(Sema* s, u32 fn) {
     const Parser* p = s->p;
@@ -1076,6 +1081,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     c.inst = inst;
     c.reversed = reversed;
     c.state = kMaybe;
+    u32 owner_inst = inst;  // (a member's: the instance of its class, before a template's own arguments are deduced)
     u32 fn = decl;
     if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) {
         c.is_template = true;
@@ -1200,6 +1206,21 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         oc.rref = (ft.flags & kTypeRefRValue) != 0;
         oc.ref_quals = static_cast<u8>(fq);
         oc.perfect = oq == fq;
+        // An object of a class derived from the function's: bound as a reference to the base is,
+        // a conversion ranked by how far up the base is. (For a function a using-declaration
+        // brings in, the class is the one the declaration is in.)
+        const Type ot = canonical_type(s, object->type);
+        Entity owner = Entity{p->decls.data[fn].parent, owner_inst};
+        if (owner.decl != 0 && p->decls.data[owner.decl].kind == DeclKind::FunctionTemplate) owner.decl = p->decls.data[owner.decl].parent;
+        if (set->using_depth != 0) owner = set->using_class;
+        if (ot.kind == TypeKind::Record && owner.decl != 0 && !(ot.a == owner.decl && ot.d == owner.inst)) {
+            int distance = base_distance(s, Entity{ot.a, ot.d}, owner, 0);
+            if (distance > 0) {
+                oc.rank = Rank::Conversion;
+                oc.depth = static_cast<u8>(min_of(distance, 255));
+                oc.perfect = false;
+            }
+        }
         c.conv[c.conv_count++] = oc;
         c.has_object = true;
     } else if (object != nullptr) {
@@ -1332,6 +1353,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                     if (follow && pack) {
                         // "using TBase<Ts>::f...;": each base's functions of that name.
                         u32 before = set->list.count;
+                        if (set->using_depth == 0) set->using_class = Entity{p->scopes.data[scope].owner, inst};
                         ++set->using_depth;
                         for (u32 i = 0; i < count; ++i) {
                             u32 one = 0;
@@ -1367,6 +1389,10 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             DeclKind named = follow ? p->decls.data[found].kind : DeclKind::None;
             if (named == DeclKind::Function || named == DeclKind::FunctionTemplate || named == DeclKind::UsingDecl) {
                 u32 before = set->list.count;
+                if (set->using_depth == 0) {
+                    bool in_a_class = p->scopes.data[scope].kind == ScopeKind::Class;
+                    set->using_class = in_a_class ? Entity{p->scopes.data[scope].owner, inst} : Entity{};
+                }
                 ++set->using_depth;
                 // (What a using-declaration in a namespace names is found as it would be
                 // there: a function declared only as a friend, still through its class alone.)
@@ -1971,6 +1997,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     u32 list_constructor = 0;   // the one that takes a list by value, alone or with defaults after it
     QualType list_element = 0;
     u32 list_constructors = 0;
+    bool default_ctor = false;  // one that takes no arguments, or a template that may
     const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
     u32 steps = 0;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
@@ -1978,15 +2005,23 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
         if (d.scope != scope) continue;
         if (++steps > 256) return out;
         any_declared = true;
-        if (d.kind != DeclKind::Function) continue;
+        if (d.kind != DeclKind::Function) {
+            default_ctor = true;
+            continue;
+        }
         QualType type = decl_type(s, x, env);
-        if (type == 0 || is_unresolved(s, type)) continue;
+        if (type == 0 || is_unresolved(s, type)) {
+            default_ctor = true;
+            continue;
+        }
         const Type ft = canonical_type(s, type);
+        if (ft.kind == TypeKind::Function && ft.c == 0) default_ctor = true;
         if (ft.kind != TypeKind::Function || ft.c == 0) continue;
         const Type first = canonical_type(s, s->type_lists.data[ft.b]);
         u32 count = 0;
         bool pack = false;
         u32 needed = required_params(s, x, &count, &pack);
+        if (needed == 0) default_ctor = true;
         if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self && needed <= 1) {
             declares_copy = declares_copy || first.kind == TypeKind::LValueRef;
             declares_move = declares_move || first.kind == TypeKind::RValueRef;
@@ -2038,6 +2073,20 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     }
     bool same_class_argument = argc == 1 && (canonical(s, args[0].type) & ~kQualMask) == self;
     if (braces) {
+        if (takes_list && argc == 0 && !default_ctor && !inherits && list_constructors == 1 && list_constructor != 0) {
+            // "T{}" of a class with no default constructor: the one from a list, given an empty
+            // one ([over.match.list]).
+            out.kind = Overload::Chosen;
+            out.why = kWhyNone;
+            out.worst = 3;
+            out.value = Expr{};
+            out.value.type = self;
+            out.value.category = kPrvalue;
+            out.decl = list_constructor;
+            out.inst = env;
+            out.list_element = list_element;
+            return out;
+        }
         if (takes_list && argc != 0) {
             // The one constructor from a list, if every argument is something an element is
             // made from: braces mean it before any other. (With an argument that certainly is

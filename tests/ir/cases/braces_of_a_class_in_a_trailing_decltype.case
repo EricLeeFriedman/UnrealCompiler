@@ -1,0 +1,22 @@
+struct Same { template <class A, class B> bool operator()(const A& a, const B& b) const { return a == b; } };
+template <class T = void> struct Pick { int k; };
+template <class T> struct Made { Made() : v(sizeof(T)) {} int v; };
+template <class S, class P> S count_same(const int* a, S n, P pred) {
+  S c = 0;
+  for (S i = 1; i < n; ++i) c += pred(a[i - 1], a[i]) ? 1 : 0;
+  return c;
+}
+template <class S, class T> S size_of(S n, T t) { return n + static_cast<S>(sizeof(t)); }
+struct Arr { int d[5]; };
+const int* data_of(const Arr& a) { return a.d; }
+int num_of(const Arr& a) { return 5; }
+template <class R> auto runs(R&& r) -> decltype(count_same(data_of(r), num_of(r), Same{})) {
+  return count_same(data_of(r), num_of(r), Same{});
+}
+template <class R> auto picked(R r) -> decltype(size_of(r, Pick<>{})) { return size_of(r, Pick<>{}); }
+template <class R> auto made(R r) -> decltype(size_of(r, Made<double>{})) { return size_of(r, Made<double>{}) + Made<double>{}.v; }
+int run() {
+  Arr a = {{1, 1, 2, 2, 2}};
+  long long big = 10;
+  return runs(a) + picked(100) * 10 + static_cast<int>(made(big)) * 1000;
+}

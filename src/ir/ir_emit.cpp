@@ -5379,7 +5379,31 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         putf(e->out, "  %.*s = call %s @llvm.sqrt.v%u%s(%s %.*s)\n", S(v.text), ty, static_cast<unsigned>(sc.lanes), sc.bits == 32 ? "f32" : "f64", ty, S(a.text));
         return v;
     }
-    if (name.len > 19 && std::memcmp(name.data, "__builtin_ia32_cmp", 18) == 0 && argc == 2 && sc.lane_float) {
+    bool scalar_compare = name.len > 20 && std::memcmp(name.data, "__builtin_ia32_cmp", 18) == 0 &&
+                          (std::memcmp(name.data + name.len - 2, "ss", 2) == 0 || std::memcmp(name.data + name.len - 2, "sd", 2) == 0);
+    if (scalar_compare && argc == 2 && sc.lane_float) {
+        // "cmp", how, "ss" or "sd": the first elements compared, all ones or zero, the others the
+        // first vector's; LLVM's intrinsic with the instruction's predicate.
+        Str how = Str{name.data + 18, name.len - 20};
+        static const char* const hows[] = {"eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord"};
+        i32 predicate = -1;
+        for (u32 i = 0; i < 8; ++i) {
+            if (str_eq(how, str_from_cstr(hows[i]))) predicate = static_cast<i32>(i);
+        }
+        if (predicate < 0) return fail(e, "a vector comparison not generated yet");
+        Val a = rvalue(e, args[0]);
+        Val b = rvalue(e, args[1]);
+        if (e->why != nullptr) return Val{};
+        const char* intrinsic = sc.bits == 32 ? "x86.sse.cmp.ss" : "x86.sse2.cmp.sd";
+        char* declaration = static_cast<char*>(arena_push(e->scratch, 96, 1));
+        std::snprintf(declaration, 96, "%s @llvm.%s(%s, %s, i8)", ty, intrinsic, ty, ty);
+        use_intrinsic(e, declaration);
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call %s @llvm.%s(%s %.*s, %s %.*s, i8 %d)\n", S(v.text), ty, intrinsic, ty, S(a.text), ty, S(b.text), static_cast<int>(predicate));
+        return v;
+    }
+    if (!scalar_compare && name.len > 19 && std::memcmp(name.data, "__builtin_ia32_cmp", 18) == 0 && argc == 2 && sc.lane_float) {
         // "cmp", how, "ps" or "pd".
         Str how = Str{name.data + 18, name.len - 20};
         struct Compare {
@@ -5544,6 +5568,19 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
     static const Direct directs[] = {
         {"roundps", "x86.sse41.round.ps", 32},        {"roundpd", "x86.sse41.round.pd", 32},
         {"roundps256", "x86.avx.round.ps.256", 32},   {"roundpd256", "x86.avx.round.pd.256", 32},
+        {"roundss", "x86.sse41.round.ss", 32},        {"roundsd", "x86.sse41.round.sd", 32},
+        {"comieq", "x86.sse.comieq.ss", 0},           {"comilt", "x86.sse.comilt.ss", 0},
+        {"comile", "x86.sse.comile.ss", 0},           {"comigt", "x86.sse.comigt.ss", 0},
+        {"comige", "x86.sse.comige.ss", 0},           {"comineq", "x86.sse.comineq.ss", 0},
+        {"ucomieq", "x86.sse.ucomieq.ss", 0},         {"ucomilt", "x86.sse.ucomilt.ss", 0},
+        {"ucomile", "x86.sse.ucomile.ss", 0},         {"ucomigt", "x86.sse.ucomigt.ss", 0},
+        {"ucomige", "x86.sse.ucomige.ss", 0},         {"ucomineq", "x86.sse.ucomineq.ss", 0},
+        {"comisdeq", "x86.sse2.comieq.sd", 0},        {"comisdlt", "x86.sse2.comilt.sd", 0},
+        {"comisdle", "x86.sse2.comile.sd", 0},        {"comisdgt", "x86.sse2.comigt.sd", 0},
+        {"comisdge", "x86.sse2.comige.sd", 0},        {"comisdneq", "x86.sse2.comineq.sd", 0},
+        {"ucomisdeq", "x86.sse2.ucomieq.sd", 0},      {"ucomisdlt", "x86.sse2.ucomilt.sd", 0},
+        {"ucomisdle", "x86.sse2.ucomile.sd", 0},      {"ucomisdgt", "x86.sse2.ucomigt.sd", 0},
+        {"ucomisdge", "x86.sse2.ucomige.sd", 0},      {"ucomisdneq", "x86.sse2.ucomineq.sd", 0},
         {"minps", "x86.sse.min.ps", 0},               {"maxps", "x86.sse.max.ps", 0},
         {"minpd", "x86.sse2.min.pd", 0},              {"maxpd", "x86.sse2.max.pd", 0},
         {"minss", "x86.sse.min.ss", 0},               {"maxss", "x86.sse.max.ss", 0},
@@ -6182,7 +6219,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         const char* name;
         u8 bits;
         const char* op;     // the intrinsic, without its width
-        u8 operands;        // 1: f(x); 2: f(x, x, n), a rotation; 3: f(x, true), a count that is undefined for 0
+        u8 operands;        // 1: f(x); 2: f(x, x, n), a rotation; 3: f(x, true), a count that is undefined for 0; 4: f(x), the bytes reversed
     };
     static const Bits bits[] = {
         {"__builtin_popcount", 32, "ctpop", 1},     {"__builtin_popcountll", 64, "ctpop", 1},
@@ -6191,6 +6228,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         {"__builtin_ctz", 32, "cttz", 3},           {"__builtin_ctzll", 64, "cttz", 3},
         {"__builtin_rotateleft32", 32, "fshl", 2},  {"__builtin_rotateleft64", 64, "fshl", 2},
         {"__builtin_rotateright32", 32, "fshr", 2}, {"__builtin_rotateright64", 64, "fshr", 2},
+        {"__builtin_bswap16", 16, "bswap", 4},      {"__builtin_bswap32", 32, "bswap", 4},
+        {"__builtin_bswap64", 64, "bswap", 4},
     };
     for (const Bits& b : bits) {
         if (!str_eq(name, str_from_cstr(b.name))) continue;
@@ -6208,9 +6247,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Val made = {};
         made.scalar = wide;
         made.text = temp_name(e);
-        const char* ty = b.bits == 32 ? "i32" : "i64";
+        const char* ty = b.bits == 16 ? "i16" : b.bits == 32 ? "i32" : "i64";
         // (The declarations are spelled out: there are few.)
-        if (b.operands == 1) {
+        if (b.operands == 4) {
+            use_intrinsic(e, b.bits == 16 ? "i16 @llvm.bswap.i16(i16)" : b.bits == 32 ? "i32 @llvm.bswap.i32(i32)" : "i64 @llvm.bswap.i64(i64)");
+            putf(e->out, "  %.*s = call %s @llvm.bswap.%s(%s %.*s)\n", S(made.text), ty, ty, ty, S(value));
+        } else if (b.operands == 1) {
             use_intrinsic(e, b.bits == 32 ? "i32 @llvm.ctpop.i32(i32)" : "i64 @llvm.ctpop.i64(i64)");
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value));
         } else if (b.operands == 3) {

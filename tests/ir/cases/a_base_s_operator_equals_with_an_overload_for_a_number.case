@@ -1,0 +1,17 @@
+struct Id {
+  int v;
+  Id(int x) : v(x) {}
+  operator int() const { return v; }
+  bool operator==(const Id& o) const { return v == o.v; }
+  bool operator==(const int o) const { return v == o * 2; }
+  bool operator!=(const Id& o) const { return v != o.v; }
+  bool operator!=(const int o) const { return v != o; }
+};
+struct VertexId : Id { VertexId(int x) : Id(x) {} };
+template <class K> bool matches(const K& a, const K& b) { return a == b; }
+int run() {
+  VertexId a(3);
+  VertexId b(3);
+  VertexId c(6);
+  return (matches(a, b) ? 1 : 0) + (matches(a, c) ? 10 : 0) + (a != c ? 100 : 0) + (c == 3 ? 1000 : 0);
+}

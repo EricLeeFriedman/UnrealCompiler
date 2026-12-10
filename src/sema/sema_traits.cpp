@@ -532,16 +532,16 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
             return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::IsTrivial:
             if (!copyable || !trivial_default) return Answer::No;
-            return unknown || (facts & kClassDeletedDefault) ? Answer::Unknown : Answer::Yes;
+            return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::IsStandardLayout:
             if (facts & kClassNotStandardLayout) return Answer::No;
             return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::IsPod:
             if (!copyable || !trivial_default || (facts & kClassNotStandardLayout)) return Answer::No;
-            return unknown || (facts & kClassDeletedDefault) ? Answer::Unknown : Answer::Yes;
+            return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::HasTrivialConstructor:
             if (!trivial_default) return Answer::No;
-            return unknown || (facts & kClassDeletedDefault) ? Answer::Unknown : Answer::Yes;
+            return unknown ? Answer::Unknown : Answer::Yes;
         case Trait::HasTrivialCopy:
             if (facts & kClassNonTrivialCopy) return Answer::No;
             return unknown ? Answer::Unknown : Answer::Yes;
@@ -827,6 +827,40 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
 }
 }  // namespace
 
+// Whether a class (t0, its element `element` if an array) is value-initialized, "T()", for the
+// constructible traits (`trait` which of them).
+static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why) {
+    Answer result = Answer::Unknown;
+    u32 facts = 0;
+    if (!class_facts(s, element.a, element.d, &facts, why, 0)) return Answer::Unknown;
+    if ((facts & kClassUserCtor) && !(facts & kClassDefaultCtor)) {
+        // No default constructor declared, but perhaps a template that takes no
+        // arguments: "template <class... A> explicit TUniqueObj(A&&...)".
+        // (No only where every constructor was seen and none takes no arguments, or the
+        // object could not be ended.)
+        Overload made = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true).kind;
+        bool chosen = !(facts & kClassDeletedDtor) && made == Overload::Chosen;
+        if (chosen) result = trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown;
+        if ((facts & kClassDeletedDtor) || made == Overload::None) result = Answer::No;
+    } else if (!(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor | kClassUserCtor | kClassReferenceOrConst))) {
+        // No constructor declared and nothing in the way: the implicit one, which
+        // is trivial unless the facts say otherwise.
+        bool trivial = !(facts & (kClassNonTrivialDefault | kClassNonTrivialDtor));
+        result = trait == Trait::IsTriviallyConstructible ? answer(trivial) : (trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown);
+    } else if (trait == Trait::IsTriviallyConstructible && (facts & kClassNonTrivialDefault)) {
+        result = Answer::No;
+    } else if (trait == Trait::IsConstructible && (facts & kClassDefaultCtor) && !(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor))) {
+        // A default constructor of its own, "T() = default;" among others.
+        result = Answer::Yes;
+    }
+    if (result == Answer::Unknown && trait == Trait::IsConstructible && !(facts & (kClassUnknown | kClassDeletedDtor)) &&
+        resolve_constructor(s, t0 & ~kQualMask, nullptr, 0, false, false).kind == Overload::Chosen) {
+        // One chosen for no arguments: a template's, "template <class... A> T(A&&...)".
+        result = Answer::Yes;
+    }
+    return result;
+}
+
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
@@ -966,33 +1000,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 } else if (element.kind != TypeKind::Record) {
                     result = Answer::Yes;
                 } else {
-                    u32 facts = 0;
-                    if (!class_facts(s, element.a, element.d, &facts, why, 0)) break;
-                    if ((facts & kClassUserCtor) && !(facts & kClassDefaultCtor)) {
-                        // No default constructor declared, but perhaps a template that takes no
-                        // arguments: "template <class... A> explicit TUniqueObj(A&&...)".
-                        // (No only where every constructor was seen and none takes no arguments, or the
-                        // object could not be ended.)
-                        Overload made = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true).kind;
-                        bool chosen = !(facts & kClassDeletedDtor) && made == Overload::Chosen;
-                        if (chosen) result = trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown;
-                        if ((facts & kClassDeletedDtor) || made == Overload::None) result = Answer::No;
-                    } else if (!(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor | kClassUserCtor | kClassReferenceOrConst))) {
-                        // No constructor declared and nothing in the way: the implicit one, which
-                        // is trivial unless the facts say otherwise.
-                        bool trivial = !(facts & (kClassNonTrivialDefault | kClassNonTrivialDtor));
-                        result = trait == Trait::IsTriviallyConstructible ? answer(trivial) : (trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown);
-                    } else if (trait == Trait::IsTriviallyConstructible && (facts & kClassNonTrivialDefault)) {
-                        result = Answer::No;
-                    } else if (trait == Trait::IsConstructible && (facts & kClassDefaultCtor) && !(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor))) {
-                        // A default constructor of its own, "T() = default;" among others.
-                        result = Answer::Yes;
-                    }
-                    if (result == Answer::Unknown && trait == Trait::IsConstructible && !(facts & (kClassUnknown | kClassDeletedDtor)) &&
-                        resolve_constructor(s, t0 & ~kQualMask, nullptr, 0, false, false).kind == Overload::Chosen) {
-                        // One chosen for no arguments: a template's, "template <class... A> T(A&&...)".
-                        result = Answer::Yes;
-                    }
+                    result = class_value_init(s, t0, element, trait, why);
                 }
                 break;
             }
@@ -1177,6 +1185,15 @@ bool copies_trivially(Sema* s, QualType type) {
     Why why = Why::None;
     return class_facts(s, c.a, c.d, &facts, &why, 0) &&
            !(facts & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassNonTrivialDtor | kClassDeletedDtor));
+}
+
+// Whether "T{}" of a class is well-formed: 1 where it certainly is, -1 if not told.
+int class_list_value_inits(Sema* s, QualType cls) {
+    Why why = Why::None;
+    QualType t0 = canonical(s, cls) & ~kQualMask;
+    const Type c = type_of(s, t0);
+    if (c.kind != TypeKind::Record) return -1;
+    return class_value_init(s, t0, c, Trait::IsConstructible, &why) == Answer::Yes ? 1 : -1;
 }
 
 }  // namespace uc

@@ -1,0 +1,23 @@
+struct Status { int code; };
+template <class T> struct StatusOr;
+struct Builder {
+  int code;
+  explicit Builder(int c) : code(c) {}
+  Builder& operator<<(const char*) { code += 1; return *this; }
+  operator Status() { return Status{code}; }
+  template <class T> operator StatusOr<T>() { return StatusOr<T>(Status{code + 100}); }
+};
+template <class T> struct StatusOr {
+  Status st; T value;
+  StatusOr() : st{0}, value() {}
+  StatusOr(const StatusOr& o) : st(o.st), value(o.value) {}
+  StatusOr(StatusOr&& o) : st(o.st), value(o.value) {}
+  StatusOr(Status s) : st(s), value() {}
+  StatusOr(const T& v) : st{0}, value(v) {}
+  template <class... A> explicit StatusOr(A&&... a) : st{0}, value(a...) {}
+};
+StatusOr<long> write(bool fail) {
+  if (fail) return Builder(5) << "no";
+  return StatusOr<long>(7L);
+}
+int run() { return write(true).st.code + (int)write(false).value * 1000; }

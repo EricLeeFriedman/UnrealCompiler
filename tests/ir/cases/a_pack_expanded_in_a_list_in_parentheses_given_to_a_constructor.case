@@ -1,0 +1,18 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+struct UClass { int id; };
+template <class T> struct TArray {
+    T data[8]; int n;
+    TArray() : n(0) {}
+    TArray(std::initializer_list<T> l) : n(0) { for (const T* p = l.begin(); p != l.end(); ++p) data[n++] = *p; }
+    TArray(const TArray& o) : n(o.n + 100) { for (int i = 0; i < o.n; ++i) data[i] = o.data[i]; }
+};
+template <class T> struct View {
+    const T* p; int n;
+    View(std::initializer_list<T> l) : p(l.begin()), n((int)l.size()) {}
+    template <class R> View(const R& r) : p(r.data()), n(r.size()) {}
+};
+struct S { static int id() { return 3; } };
+struct U { static int id() { return 4; } };
+int take(View<int> v, int k) { int s = 0; for (int i = 0; i < v.n; ++i) s += v.p[i]; return s * 10 + k; }
+template <class... C> int reg(int k) { return take(View<int>({ C::id()... }), k); }
+int run() { return reg<S, U>(1); }

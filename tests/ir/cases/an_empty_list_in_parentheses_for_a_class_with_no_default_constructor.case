@@ -1,0 +1,13 @@
+struct Frame { int v; };
+template <class T> struct Ptr { T* p; Ptr() : p(nullptr) {} Ptr(T* q) : p(q) {} Ptr(const Ptr& o) : p(o.p) {} };
+struct Writer {
+    Ptr<Frame> f;
+    int k;
+    Writer(const Ptr<Frame>& in) : f(in), k(5) {}
+    ~Writer() { }
+};
+Writer make(Frame* fr) {
+    if (fr) return Writer(Ptr<Frame>(fr));
+    return Writer({});
+}
+int run() { Frame x = {9}; Writer a = make(&x); Writer b = make(nullptr); return a.f.p->v * 100 + (b.f.p == nullptr) * 10 + b.k; }

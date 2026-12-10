@@ -1,0 +1,53 @@
+typedef unsigned long long SIZE_T;
+template <class T> T&& Forward(T& t) { return (T&&)t; }
+template <class T> struct Decay { using Type = T; };
+template <class T> struct Decay<T&> { using Type = T; };
+template <SIZE_T N, class... Ts> struct Nth;
+template <class T, class... Ts> struct Nth<0, T, Ts...> { using Type = T; };
+template <SIZE_T N, class T, class... Ts> struct Nth<N, T, Ts...> { using Type = typename Nth<N - 1, Ts...>::Type; };
+template <class T, T... I> struct Seq {};
+template <class T> constexpr SIZE_T Size_V = 0;
+template <class... Ts> struct Var;
+template <class... Ts> constexpr SIZE_T Size_V<Var<Ts...>> = sizeof...(Ts);
+template <class... Ts> struct Storage {
+  alignas(8) char buf[16];
+  template <SIZE_T N> auto& Get() & { using R = typename Nth<N, Ts...>::Type; return *reinterpret_cast<R*>(&buf); }
+  template <SIZE_T N> const auto& Get() const& { return const_cast<Storage&>(*this).Get<N>(); }
+};
+template <class... Ts> struct Var : Storage<Ts...> { unsigned char Index; SIZE_T GetIndex() const { return Index; } };
+template <class... Ts> Storage<Ts...>& Cast(Var<Ts...>& v) { return *(Storage<Ts...>*)&v; }
+constexpr SIZE_T Decode(SIZE_T E, SIZE_T V, const SIZE_T* Sizes) { while (V) { E /= *Sizes; --V; ++Sizes; } return E % *Sizes; }
+template <SIZE_T E, SIZE_T... V, typename Func, typename... Vs>
+decltype(auto) Apply(Func&& Callable, Vs&&... Args) {
+  constexpr SIZE_T Sizes[] = { Size_V<typename Decay<Vs>::Type>... };
+  return Callable(Cast(Forward<Vs>(Args)).template Get<Decode(E, V, Sizes)>()...);
+}
+template <typename InvokeFn, SIZE_T... V> struct Wrapper {
+  template <SIZE_T E> static constexpr InvokeFn FuncPtr = &Apply<E, V...>;
+};
+template <typename Func, SIZE_T... E, SIZE_T... V, typename... Vs>
+decltype(auto) VisitImpl(SIZE_T Enc, Func&& Callable, Seq<SIZE_T, E...>&&, Seq<SIZE_T, V...>&&, Vs&&... Args) {
+  using ReturnType = decltype(Apply<0, V...>(Forward<Func>(Callable), Forward<Vs>(Args)...));
+  using InvokeFn = ReturnType (*)(Func&&, Vs&&...);
+  using W = Wrapper<InvokeFn, V...>;
+  static constexpr InvokeFn Invokers[] = { W::template FuncPtr<E>... };
+  return Invokers[Enc](Forward<Func>(Callable), Forward<Vs>(Args)...);
+}
+template <typename Func, typename... Vs>
+decltype(auto) Visit(Func&& Callable, Vs&&... Args) {
+  constexpr SIZE_T Count = (1 * ... * (Size_V<typename Decay<Vs>::Type>));
+  return VisitImpl(Args.GetIndex()..., Forward<Func>(Callable), __make_integer_seq<Seq, SIZE_T, Count>{}, __make_integer_seq<Seq, SIZE_T, sizeof...(Vs)>{}, Forward<Vs>(Args)...);
+}
+template <class T> int code(T& x);
+template <> int code(char& x) { return 100 + x; }
+template <> int code(int& x) { return 1000 + x; }
+template <> int code(short& x) { return 10000 + x; }
+int run() {
+  Var<char, int, short> v = {};
+  *reinterpret_cast<int*>(v.buf) = 7; v.Index = 1;
+  int a = Visit([](auto& x) { return code(x); }, v);
+  *reinterpret_cast<short*>(v.buf) = 3; v.Index = 2;
+  int b = Visit([](auto& x) { return code(x); }, v);
+  const Var<char, int, short>& cv = v;
+  return a + b * 100000 + (int)cv.Get<2>();
+}

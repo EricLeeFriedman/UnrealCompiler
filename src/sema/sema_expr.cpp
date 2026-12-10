@@ -1500,13 +1500,15 @@ u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
 
 // In the body of the lambda at `lambda`, called with parameters of the types `bound`: its
 // "auto" parameters are of those types.
-// The lambda's parameter pack ("auto&&... Values"), its last parameter; 0 if it has none.
+// The lambda's parameter pack ("auto&&... Values", its last parameter; or "const Ts&... In"
+// of the enclosing template's pack, which others may follow); 0 if it has none.
 u32 lambda_pack_param(Sema* s, u32 lambda) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[lambda];
-    u32 last = 0;
-    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) last = param;
-    return last != 0 && (p->decls.data[last].flags & kDeclPack) ? last : 0;
+    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+        if (p->decls.data[param].flags & kDeclPack) return param;
+    }
+    return 0;
 }
 
 // The template type parameters of the lambda's own ("[]<typename C>(Base<C>& Line)") that its
@@ -1563,11 +1565,24 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
     const Node n = p->nodes.data[lambda];
     for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
         if (p->decls.data[param].flags & kDeclPack) {
-            // "auto&&... Values": the arguments from here on, one element each.
+            // "auto&&... Values": the arguments from here on, one element each (but for those of
+            // the parameters after it, "const Ts&... In, const N& Next").
+            u32 after = n.op - i - 1;
+            u32 elements = bound_count > i + after ? bound_count - i - after : 0;
             inner->auto_pack = param;
             inner->auto_pack_types = s->type_lists.count;
-            inner->auto_pack_count = bound_count > i ? bound_count - i : 0;
-            for (u32 k = i; k < bound_count; ++k) s->type_lists.push(bound[k]);
+            inner->auto_pack_count = elements;
+            for (u32 k = i; k < i + elements; ++k) s->type_lists.push(bound[k]);
+            if (after == 0) break;
+            // (The parameters after it take the arguments after its elements.)
+            u32 shift = elements;
+            for (param = p->decls.data[param].next, ++i; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+                QualType later = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
+                if (later != 0 && !is_unresolved(s, later)) continue;
+                if (inner->auto_count == 8 || i - 1 + shift >= bound_count) break;
+                inner->auto_params[inner->auto_count] = param;
+                inner->auto_types[inner->auto_count++] = bound[i - 1 + shift];
+            }
             break;
         }
         QualType type = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
@@ -8456,18 +8471,23 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     u32 own[8] = {};
     u32 own_count = 0;
     TArg own_slots[8] = {};
-    for (u32 param = n.ref; param != 0 && count < n.op; param = p->decls.data[param].next, ++count) {
+    for (u32 param = n.ref, written = 0; param != 0 && written < n.op && count < kMaxCallArgs; param = p->decls.data[param].next, ++count, ++written) {
         if (param == pack) {
             // "auto&&... Values": one parameter for each argument left, as declared.
             generic = true;
             QualType expanded[kMaxCallArgs] = {};
             u32 expanded_count = 0;
             if (lambda_pack_types(s, param, there.env, expanded, kMaxCallArgs, &expanded_count)) {
-                // ("ArgsType... Args": the types the enclosing template's pack has.)
-                if (count + expanded_count != argc) return 0;
+                // ("ArgsType... Args": the types the enclosing template's pack has, with the
+                // parameters after it, "const Ts&... In, const N& Next", after them.)
+                u32 after = n.op - written - 1;
+                if (count + expanded_count + after != argc) return 0;
                 for (u32 k = 0; k < expanded_count; ++k) params[count++] = expanded[k];
-                break;
+                if (after == 0) break;
+                --count;  // (the loop's step)
+                continue;
             }
+            if (n.op - written - 1 != 0) return 0;  // (one of its own that others follow: not deduced)
             for (; count < argc; ++count) {
                 params[count] = auto_param_type(s, param, args[count]);
                 if (params[count] == 0) return 0;

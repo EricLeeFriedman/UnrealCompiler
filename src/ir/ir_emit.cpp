@@ -14657,11 +14657,17 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         u32 params[kMaxCallArgs] = {};
         Passing passed[kMaxCallArgs] = {};
         u32 count = 0;
-        for (u32 param = ln.ref; param != 0 && count < ln.op && count <= ft.c && e->why == nullptr; param = p->decls.data[param].next) {
+        for (u32 param = ln.ref, declared = 0; param != 0 && declared < ln.op && count <= ft.c && e->why == nullptr; param = p->decls.data[param].next, ++declared) {
             // ("auto&&... Values": the parameters left, one for each element, with slots of
-            // their own as a function's parameter pack has.)
+            // their own as a function's parameter pack has; but for those of the parameters
+            // after it, "const Ts&... In, const N& Next".)
             bool is_pack = (p->decls.data[param].flags & kDeclPack) != 0;
-            u32 elements = is_pack ? ft.c - count : 1;
+            u32 after = ln.op - declared - 1;
+            if (is_pack && count + after > ft.c) {
+                fail(e, "a function whose parameters are not all declared");
+                break;
+            }
+            u32 elements = is_pack ? ft.c - count - after : 1;
             if (is_pack) {
                 if (e->pack_param != 0 || e->pack_captured) {
                     fail(e, "a lambda with a parameter pack inside a function with one");
@@ -14686,7 +14692,6 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 putf(e->out, " %%a%u", count);
                 ++count;
             }
-            if (is_pack) break;
         }
         if (e->why == nullptr && count != ft.c) fail(e, "a function whose parameters are not all declared");
         put(e->out, str_lit(") {\nL0:\n"));

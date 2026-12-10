@@ -1,0 +1,9 @@
+inline int sum2(int a, long b) { return a + static_cast<int>(b) * 10; }
+inline int sum3(int a, long b, int c) { return a + static_cast<int>(b) * 10 + c * 100; }
+template <class... Ts> struct Box {
+    template <class F> static int call(F f) { return f(1, 2L); }
+    template <class F> static int call3(F f) { return f(1, 2L, 3); }
+    static int go() { return call([](const Ts&... in) { return sum2(in...); }); }
+    template <class N> static int go2() { return call3([](const Ts&... in, const N& next) { return sum3(in..., next); }); }
+};
+int run() { return Box<int, long>::go() + Box<int, long>::go2<int>() * 1000; }

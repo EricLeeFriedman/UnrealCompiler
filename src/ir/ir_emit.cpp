@@ -3648,6 +3648,19 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         }
         if (var_type == 0 || is_unresolved(s, var_type) || is_reference(s, var_type)) return fail(e, "a variable template's specialization of this type");
         Scalar var_scalar = scalar_of(s, var_type);
+        const Type var_c = canonical_type(s, var_type);
+        if (var_c.kind == TypeKind::Pointer && canonical_type(s, var_c.a).kind == TypeKind::Function && (qt_quals(canonical(s, var_type)) & kQualConst) &&
+            p->decls.data[pattern].init != 0 && p->nodes.data[p->decls.data[pattern].init].kind != NodeKind::InitList) {
+            // A constant that is a function's address, "template <int N> static constexpr F*
+            // Ptr = &f<N>;", read: that address.
+            TArg given = {};
+            if (function_address_to(s, p->decls.data[pattern].init, Env{var_inst, pattern}, canonical(s, var_c.a) & ~kQualMask, &given, 0) && given.reserved == kArgFunction &&
+                canonical_type(s, given.type).kind == TypeKind::Pointer) {
+                Val address = function_address(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), canonical(s, canonical_type(s, given.type).a) & ~kQualMask);
+                address.is_lvalue = false;
+                return address;
+            }
+        }
         if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool)) {
             // A constant whose value is known where it is named is that value ("TIsX_V<T>").
             Value known = {};

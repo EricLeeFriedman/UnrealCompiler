@@ -780,9 +780,19 @@ bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* arr
     return true;
 }
 
-static u32 first_token(const Parser* p, u32 node, u32 depth);
 
+static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type);
+
+// (Asked where a pack is expanded, one element at a time: the initializer is not in that
+// expansion, and expands the packs it names itself, "T Sizes[] = { TSize<Vs>... }".)
 QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type) {
+    PacksAside aside = packs_aside_begin(s);
+    QualType result = array_from_initializer_inner(s, decl, inst, type);
+    packs_aside_end(s, aside);
+    return result;
+}
+
+static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type) {
     const Parser* p = s->p;
     u32 init = p->decls.data[decl].init;
     if (init == 0 || type == 0 || is_unresolved(s, type)) return type;
@@ -1600,7 +1610,7 @@ bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32*
 }
 
 // The first token of the expression at `node`: the least of its nodes' tokens.
-static u32 first_token(const Parser* p, u32 node, u32 depth) {
+u32 first_token(const Parser* p, u32 node, u32 depth) {
     if (node == 0 || depth > 64) return ~0u;
     const Node& n = p->nodes.data[node];
     u32 least = n.tok;
@@ -7016,8 +7026,26 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     // (a function that calls itself before its first return).
     u64 key = hash_u64((u64{inst} << 32) | fn) ^ 0xD1B54A32D192ED03ull;
     if (const QualType* known = s->closure_results.find(key)) return *known;
+    // (The same function in an instance with the same arguments, being worked out further out:
+    // "const auto& Get() const& { return const_cast<T&>(*this).Get<N>(); }", whose call
+    // deduction looks at again. Not known here, and not kept.)
+    for (u32 i = 0; i < s->returns_deducing_count; ++i) {
+        const Entity& outer = s->returns_deducing[i];
+        if (outer.decl != fn || inst == 0 || outer.inst == 0) continue;
+        const Inst& a = s->insts.data[outer.inst];
+        const Inst& b = s->insts.data[inst];
+        if (a.tmpl == b.tmpl && a.parent == b.parent && a.bind_count == b.bind_count && a.arg_count == b.arg_count &&
+            same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count) &&
+            same_args(s, s->targs.data + a.first_arg, a.arg_count, s->targs.data + b.first_arg, b.arg_count)) {
+            return 0;
+        }
+    }
+    // (Deeper than is kept: worked out as before, unwatched.)
+    bool kept = s->returns_deducing_count < kMaxReturnsDeducing;
+    if (kept) s->returns_deducing[s->returns_deducing_count++] = Entity{fn, inst};
     s->closure_results.put(key, 0);
     QualType result = deduce_return(s, fn, inst, as_decltype, written);
+    if (kept) --s->returns_deducing_count;
     s->closure_results.put(key, result);
     return result;
 }

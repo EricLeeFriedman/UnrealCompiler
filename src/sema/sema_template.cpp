@@ -2475,11 +2475,21 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             }
             const Node& fn_node = p->nodes.data[named];
             u32 fn = fn_node.kind == NodeKind::Name ? fn_node.ref : 0;
+            // (Or a static member of a class template's instance, named alone in that instance:
+            // "Release<StaticDestroyMixin>()" in TRefCountingMixin<T>.)
+            u32 owner = 0;
             if (fn != 0 && p->decls.data[fn].kind == DeclKind::Function && !(p->decls.data[fn].flags & (kDeclTemplated | kDeclSpecialization)) &&
-                !decl_is_dependent(s, fn)) {
+                decl_is_dependent(s, fn) && fn_node.extra == fn_node.tok && env.inst != 0 && p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class) {
+                bool outside = false;
+                owner = owner_inst(s, fn, env.inst, &outside);
+                if (outside || (s->insts.data[owner].flags & (kInstDependent | kInstRaw))) owner = 0;
+                if (owner == 0) fn = 0;
+            }
+            if (fn != 0 && p->decls.data[fn].kind == DeclKind::Function && !(p->decls.data[fn].flags & (kDeclTemplated | kDeclSpecialization)) &&
+                (owner != 0 || !decl_is_dependent(s, fn))) {
                 const Decl& fd = p->decls.data[fn];
                 bool alone = true;
-                QualType type = decl_type(s, fn, 0);
+                QualType type = decl_type(s, fn, owner);
                 const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
                 for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && alone; x = p->decls.data[x].prev_named) {
                     const Decl& other = p->decls.data[x];
@@ -2487,7 +2497,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                     if (++steps > 16 || (other.kind != DeclKind::Function && other.kind != DeclKind::FunctionTemplate)) alone = false;
                     if (alone && other.kind == DeclKind::FunctionTemplate) alone = false;
                     // (Declared again, with the same type, is the same function.)
-                    QualType again = alone ? decl_type(s, x, 0) : 0;
+                    QualType again = alone ? decl_type(s, x, owner) : 0;
                     if (alone && (again == 0 || type == 0 || is_unresolved(s, again) || is_unresolved(s, type) || canonical(s, again) != canonical(s, type))) alone = false;
                 }
                 bool is_member = p->scopes.data[fd.scope].kind == ScopeKind::Class;
@@ -2500,7 +2510,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                     out->kind = ArgKind::Value;
                     out->reserved = kArgFunction;
                     out->type = type_pointer(s, canonical(s, type) & ~kQualMask);
-                    out->value = fn;
+                    out->value = (u64{owner} << 32) | fn;
                     return true;
                 }
             }

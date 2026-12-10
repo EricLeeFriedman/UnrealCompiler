@@ -9814,7 +9814,14 @@ Val expr(Emit* e, u32 node) {
                 u32 bytes_align = 0;
                 if (inside.type != 0 && sema_size_align(s, inside.type, &bytes, &bytes_align, &why)) return constant(e, typed.type, bytes);
             }
-            if (eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            {
+                // (In a lambda with "auto" parameters or template parameters of its own, a type
+                // that names them is read with this call's types: "sizeof(V)".)
+                u32 pushed = e->typer.auto_count != 0 && e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
+                bool evaluated = eval_node(s, node, e->typer.env, &value, &why);
+                s->pack_subs.truncate(s->pack_subs.count - pushed);
+                if (evaluated) return constant(e, typed.type, value.bits);
+            }
             // Of an expression the evaluator does not follow (a string literal): its type's size.
             Expr operand = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type ? body_expr(&e->typer, n.first) : Expr{};
             u64 size = 0;

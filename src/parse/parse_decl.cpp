@@ -914,6 +914,9 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     }
     u32 name = d->name;
     u32 guide_for = 0;
+    // (A data member may have its class's name, in a class that declares no constructor:
+    // "struct List { Item List[4]; };". That is not a constructor.)
+    if (!d->is_function && ds->has_type) d->flags &= ~u32{kNameIsConstructor};
     if (d->flags & kNameIsConstructor) {
         name = kNameConstructor;
     } else if (kind == DeclKind::Function && !ds->has_type && name < kNameSpecial && classify(p, d->name_decl) == NameKind::ClassTemplate) {

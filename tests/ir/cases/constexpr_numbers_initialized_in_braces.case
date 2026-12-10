@@ -1,0 +1,8 @@
+struct K {
+  static constexpr int N{32};
+  static constexpr float E{0.25f};
+  static constexpr double D{1.5};
+  static constexpr float Q = 0.5f;
+};
+float twice(float x) { return x * 2; }
+int run() { return K::N + static_cast<int>(twice(K::E) * 100) + static_cast<int>(K::D * 1000) + static_cast<int>(K::Q * 10000); }

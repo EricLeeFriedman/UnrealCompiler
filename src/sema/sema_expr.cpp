@@ -4753,6 +4753,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
             // (A lambda's object, which converts to no class: "c ? MoveTemp(Lambda) : TUniqueFunction<...>(...)"
             // is a TUniqueFunction made from it.)
             if (co.kind == TypeKind::Closure) converts = 0;
+            // (Nor does a number become an enumeration: "p == nullptr ? INDEX_NONE : *p" of an ID
+            // that converts to int is an ID made from the enumerator.)
+            if (converts == 1 && co.kind == TypeKind::Enum && converted.type != 0 && (canonical(s, converted.type) & ~kQualMask) != (canonical(s, other.type) & ~kQualMask)) converts = 0;
             if (converts == 0) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 // (With the qualifiers the class operand has: "const T".)

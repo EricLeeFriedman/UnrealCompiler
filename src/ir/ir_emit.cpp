@@ -6304,8 +6304,18 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %u, i1 false)\n", pass.align, S(copy), pass.align, S(from.text),
                          pass.size);
                 } else if (given_here != nullptr) {
-                    if (!given_here[at].is_lvalue || canonical(s, given_here[at].type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument of another class");
-                    copy_object(e, copy, given_here[at].text, param & ~kQualMask, false, 0);
+                    // (Of a class derived from the parameter's, not virtually: its part of that class.)
+                    Str from = given_here[at].text;
+                    u64 offset = 0;
+                    bool down = false;
+                    bool same = canonical(s, given_here[at].type & ~kQualMask) == canonical(s, param & ~kQualMask);
+                    if (given_here[at].is_lvalue && !same && class_offset(s, given_here[at].type & ~kQualMask, param & ~kQualMask, &offset, &down) && !down &&
+                        !in_virtual_base(s, given_here[at].type & ~kQualMask, param & ~kQualMask)) {
+                        from = offset_address(e, from, offset);
+                        same = true;
+                    }
+                    if (!given_here[at].is_lvalue || !same) return fail(e, "an argument of another class");
+                    copy_object(e, copy, from, param & ~kQualMask, false, 0);
                 } else {
                     object_into(e, arg, copy, param & ~kQualMask);
                 }

@@ -1544,12 +1544,43 @@ int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false
 
 }  // namespace
 
+// Whether two requires-clauses written before declarations, from token `a_tok` to `a_end` (the
+// declaration's name) and from `b_tok` to `b_end`, are written alike: token for token, a
+// template parameter of each standing for the one at its place in the other ("template <typename
+// N> requires (std::is_integral_v<N>)" declared and then defined).
+static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u32 b_tok, u32 b_end, const Deduction& db) {
+    const Parser* p = s->p;
+    if (a_end <= a_tok || b_end <= b_tok || a_end - a_tok != b_end - b_tok || a_end - a_tok > 1024) return false;
+    for (u32 i = 0; i < a_end - a_tok; ++i) {
+        const PpToken& x = tok_at(s, a_tok + i);
+        const PpToken& y = tok_at(s, b_tok + i);
+        if (x.kind != y.kind) return false;
+        if (x.kind == Tok::Identifier) {
+            if (x.ident == y.ident) continue;
+            bool matched = false;
+            for (u32 k = 0; k < da.count && !matched; ++k) {
+                matched = p->decls.data[da.params[k]].name == x.ident && p->decls.data[db.params[k]].name == y.ident;
+            }
+            if (!matched) return false;
+        } else if (x.kind >= Tok::Number && x.kind <= Tok::Utf32StringLiteral) {
+            Temp temp = temp_begin(&s->scratch);
+            bool same = str_eq(pp_spelling(p->pp, &s->scratch, x), pp_spelling(p->pp, &s->scratch, y));
+            temp_end(temp);
+            if (!same) return false;
+        }
+    }
+    return true;
+}
+
 bool function_template_again(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
     u32 b_fn = p->decls.data[b].target;
     if (a_fn == 0 || b_fn == 0 || p->decls.data[a].scope != p->decls.data[b].scope) return false;
-    if (leading_requires(s, a_fn) != 0 || trailing_requires(s, a_fn) != 0 || leading_requires(s, b_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
+    if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
+    u32 a_clause = leading_requires(s, a_fn);
+    u32 b_clause = leading_requires(s, b_fn);
+    if ((a_clause != 0) != (b_clause != 0)) return false;
     QualType a_type = decl_type_written(s, a_fn);
     QualType b_type = decl_type_written(s, b_fn);
     const Type at = a_type != 0 ? type_of(s, type_of(s, a_type).canonical) : Type{};
@@ -1571,6 +1602,7 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
         u32 wb = param_constraint_word(s, db.params[i]);
         if (wa != wb || wa == ~0u) return false;
     }
+    if (a_clause != 0 && !clauses_alike(s, a_clause, p->decls.data[a_fn].tok, da, b_clause, p->decls.data[b_fn].tok, db)) return false;
     if (at.c == 0) return true;
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }

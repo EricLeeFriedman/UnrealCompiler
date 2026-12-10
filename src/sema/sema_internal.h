@@ -140,6 +140,11 @@ enum : u32 { kMaxCallArgs = 32 };
 // whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`
 // is, 0 if neither or both. For templates outside every class template.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc);
+// Of two function templates alike but for their constraints, where only one has any: -1 if it
+// is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
+// have constraints (which subsumes which is not worked out).
+u32 param_constraint_word(const Sema* s, u32 param);
+int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc);
 // Whether function templates `a` and `b` look like two declarations of one template: in one
 // scope, with as many template parameters and function parameters, each one's parameter types
 // deducible from the other's, and no constraint on either. Two that a call finds both viable
@@ -255,7 +260,7 @@ struct Expr {
     bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
                    // makes an object of whatever class the parameter is, if that class can be made of it
     u8 list_count; // how many initializers such a list has, 255 for more
-    bool list_not_null;  // such a list's first initializer is known not to be the literal 0 or nullptr
+    bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 
@@ -643,6 +648,9 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const
 bool names_deducible(Sema* s, QualType t, u32 depth);
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
+// Whether class `record` is an aggregate with no bases, virtuals or user constructors, whose
+// members are all fields.
+bool plain_aggregate(Sema* s, QualType record);
 // The type "decltype(operand)" names, for the "decltype" at token `tok` read in `env`: from the
 // expression typer, where it is written inside a function and its operand has a type there.
 // 0 if not. *invalid if it is a function template's trailing return type and the operand is

@@ -2029,6 +2029,8 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     return true;
 }
 
+}  // namespace
+
 // Whether class type `record` is an aggregate the evaluator fills from a braced list: no
 // constructor or destructor of its own, nothing virtual, no bases, members that are all named.
 bool plain_aggregate(Sema* s, QualType record) {
@@ -2042,6 +2044,8 @@ bool plain_aggregate(Sema* s, QualType record) {
     }
     return true;
 }
+
+namespace {
 
 bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_list, u32 depth);
 
@@ -2676,6 +2680,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         case NodeKind::String: return eval_string(e, n, out);
         case NodeKind::Bool:
             *out = bool_value(s, kw_at(s, n.tok) == Kw::true_);
+            return true;
+        case NodeKind::Nullptr:
+            // The null pointer: no object, address 0. (Not "__null", which is a number.)
+            if (kw_at(s, n.tok) != Kw::nullptr_) return fail(e, Why::Constant);
+            *out = make_value(0, 64, true);
+            out->type = type_builtin(s, Builtin::NullPtr);
             return true;
         case NodeKind::Paren: return eval(e, n.first, out, depth + 1);
         case NodeKind::Member: {

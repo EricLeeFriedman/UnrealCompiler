@@ -179,6 +179,7 @@ struct NameInfo {
     u32 name_tok;
     u32 scope;      // the scope the last component was looked up in, if qualified and known
     u32 template_qualifiers;  // components before the last that have template arguments
+    u32 fixed_qualifiers;     // those of them whose arguments name no template parameter
     bool dependent_scope;     // qualified by something that depends on template parameters
 };
 UC_ASSERT_PLAIN_DATA(NameInfo);
@@ -244,6 +245,7 @@ struct Declarator {
     u32 name_decl;    // what the declarator-id's name was found to be, if anything
     u32 qualifier_scope;  // the scope a qualified declarator-id names, or 0
     u32 template_qualifiers;
+    u32 fixed_qualifiers;
     u32 redirect_scope;   // the scope pushed so the rest is looked up in qualifier_scope
     u32 outer_scope;      // what to return to
     u32 proto_scope;      // the scope holding the parameters of the function it declares

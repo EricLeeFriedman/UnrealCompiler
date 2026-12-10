@@ -446,6 +446,9 @@ struct Deduction {
     TArg slots[kMaxParams];  // what each stands for; ArgKind::None until deduced
     u32 count;
     u32 depth;               // the parameters' depth
+    bool collapse;           // "T&&" takes an lvalue reference, T being that reference: from the
+                             //   type a function's address is given to, as reference collapsing
+                             //   makes "T&&" of an lvalue reference
 };
 
 int slot_of(Deduction* d, u32 param) {
@@ -464,6 +467,9 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
         *have = arg;
         return true;
     }
+    // (A type written for the parameter, "f<C>(x)", may be as written, not its canonical form:
+    // the same type all the same.)
+    if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && have->type != arg.type) return canonical(d->s, have->type) == canonical(d->s, arg.type);
     return args_equal(d->s, have, 1, &arg, 1);
 }
 
@@ -603,9 +609,11 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
         case TypeKind::Param: {
             int slot = slot_of(d, pt.a);
             if (slot < 0) return true;  // someone else's parameter: nothing to deduce here
-            if ((pq & ~aq) != 0 && at.kind == TypeKind::Array) {
+            if (pq != 0 && at.kind == TypeKind::Array) {
                 // An array's qualifiers are its elements': "const T" takes an array of const
-                // elements, and T is then the array of elements without it.
+                // elements, and T is then the array of elements without it (whether the
+                // qualifier is written on the array as well or not: "const T&" given a
+                // "const double M[4]" makes T double[4]).
                 QualType element = canonical(s, at.a);
                 u32 all = aq | qt_quals(element);
                 if ((pq & ~all) != 0) return false;
@@ -618,7 +626,12 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
         case TypeKind::Unresolved: return true;  // "typename T::X": deduced elsewhere, checked afterwards
         case TypeKind::Pointer:
         case TypeKind::LValueRef:
-        case TypeKind::RValueRef: return at.kind == pt.kind && pq == aq && deduce_type(d, pt.a, at.a, depth + 1);
+        case TypeKind::RValueRef:
+            if (d->collapse && pt.kind == TypeKind::RValueRef && at.kind == TypeKind::LValueRef && pq == aq) {
+                QualType inner = canonical(s, pt.a);
+                if (type_of(s, inner).kind == TypeKind::Param && qt_quals(inner) == 0 && slot_of(d, type_of(s, inner).a) >= 0) return deduce_type(d, inner, ca, depth + 1);
+            }
+            return at.kind == pt.kind && pq == aq && deduce_type(d, pt.a, at.a, depth + 1);
         case TypeKind::Array:
             return at.kind == TypeKind::Array && at.b == pt.b && ((at.flags ^ pt.flags) & kTypeIncomplete) == 0 && deduce_type(d, pt.a, at.a, depth + 1);
         case TypeKind::DependentArray: {
@@ -755,6 +768,7 @@ void deduction_begin(Sema* s, Deduction* d, u32 spec) {
     d->count = template_params(s, spec, d->params, kMaxParams);
     std::memset(static_cast<void*>(d->slots), 0, sizeof(d->slots));
     d->depth = d->count != 0 ? param_depth(s, d->params[0]) : 0;
+    d->collapse = false;
 }
 
 // ---- choosing a definition ------------------------------------------------------------------
@@ -965,6 +979,17 @@ bool at_least_as_specialized(Sema* s, const Match& a, const Match& b) {
     return ok;
 }
 
+// Whether a partial specialization's arguments are written with "noexcept" in them.
+bool spec_written_noexcept(Sema* s, u32 spec) {
+    u32 less = s->p->decls.data[spec].tok + 1;
+    if (!tok_is(s, less, Tok::Less)) return false;
+    u32 end = template_args_end(s, less);
+    for (u32 tok = less + 1; tok < end; ++tok) {
+        if (kw_at(s, tok) == Kw::noexcept_) return true;
+    }
+    return false;
+}
+
 // Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
 // select: 0 with Found::Yes if it is the template's own definition.
 Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, Why* why) {
@@ -1016,6 +1041,10 @@ Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args,
             bool defined = (p->decls.data[matches[i].spec].flags & kDeclDefinition) != 0 || p->decls.data[matches[i].spec].init != 0;
             bool best_defined = (p->decls.data[matches[best].spec].flags & kDeclDefinition) != 0 || p->decls.data[matches[best].spec].init != 0;
             if (defined && !best_defined) best = i;
+            // (Or two that differ only in "noexcept" on a function type in their arguments,
+            // "G<R(A...)>" and "G<R(A...) noexcept>", which the types here do not tell apart:
+            // the one without, as an argument is a function type that is not noexcept.)
+            if (defined == best_defined && spec_written_noexcept(s, matches[best].spec) && !spec_written_noexcept(s, matches[i].spec)) best = i;
         }
     }
     *chosen = matches[best];
@@ -1313,9 +1342,13 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
             if (!is_unresolved(s, param)) continue;  // (whether the argument converts is the constructor's to say, once chosen)
             fits = deduce_from_argument(&deduction, param, args[i]);
         }
-        for (u32 i = 0; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind != ArgKind::None;
-        if (!fits) continue;
-        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        // (Parameters left after those deduced take their defaults, "template <class T, class P =
+        // FProvider> class TStrongObjectPtr" made from a T*. None before them may be left.)
+        u32 deduced = 0;
+        while (deduced < deduction.count && deduction.slots[deduced].kind != ArgKind::None) ++deduced;
+        for (u32 i = deduced; i < deduction.count && fits; ++i) fits = deduction.slots[i].kind == ArgKind::None;
+        if (!fits || deduced == 0) continue;
+        QualType made = apply_template(s, tmpl, parent, deduction.slots, deduced, tok);
         if (made == 0 || is_unresolved(s, made)) return 0;
         if (result != 0 && canonical(s, result) != canonical(s, made)) return 0;
         result = made;
@@ -1790,6 +1823,15 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     }
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
     if (ft.kind != TypeKind::Function) return -1;
+    bool from_target = address && args != nullptr && args[0].type != 0 && !is_unresolved(s, args[0].type);
+    if (from_target) {
+        // (The address given to a pointer to a function of args[0]'s type: the arguments not
+        // written are deduced from that, "InvokeFn P = &Apply<E, Is...>;", its packs too.)
+        d.collapse = true;
+        bool deduced = deduce_type(&d, type, canonical(s, args[0].type) & ~kQualMask, 0);
+        d.collapse = false;
+        if (!deduced) return 0;
+    }
     u32 declared = 0;
     u32 needed = 0;
     bool has_pack = false;  // "Args&&... args": the last parameter takes all the arguments left
@@ -1816,7 +1858,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     }
     if (ft.c != declared + (has_pack ? 1u : 0u)) return -1;
     if ((argc < needed && !address) || (argc > declared && !has_pack && !(ft.flags & kTypeVariadic))) return 0;
-    if (has_pack) {
+    if (has_pack && !from_target) {
         // Each argument from the pack's place on against the pack's pattern, adjusted as a
         // single parameter's would be; the pattern's packs get one element for each.
         QualType expansion = canonical(s, s->type_lists.data[ft.b + declared]);
@@ -1946,7 +1988,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type want = type_of(s, wanted);
             // (Or the parameter is the template's parameter itself, "const T", deduced as another
             // type from an argument before: "Clamp(int, int, EnumValue)".)
-            if (want.kind == TypeKind::Param && args[i].type != 0 && !args[i].is_null) return 0;
+            if (want.kind == TypeKind::Param && args[i].type != 0) return 0;
             if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
                 s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0) {
                 return 0;
@@ -2533,6 +2575,23 @@ void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index) {
 }
 
 void pack_end(Sema* s, u32 found) { s->pack_subs.truncate(s->pack_subs.count - found); }
+
+PacksAside packs_aside_begin(Sema* s) {
+    PacksAside aside = {};
+    aside.temp = temp_begin(&s->scratch);
+    aside.count = s->pack_subs.count;
+    if (aside.count == 0) return aside;
+    aside.subs = push_array<PackSub>(&s->scratch, aside.count);
+    for (u32 i = 0; i < aside.count; ++i) aside.subs[i] = s->pack_subs.data[i];
+    s->pack_subs.truncate(0);
+    return aside;
+}
+
+void packs_aside_end(Sema* s, const PacksAside& aside) {
+    s->pack_subs.truncate(0);
+    for (u32 i = 0; i < aside.count; ++i) s->pack_subs.push(aside.subs[i]);
+    temp_end(aside.temp);
+}
 
 namespace {
 

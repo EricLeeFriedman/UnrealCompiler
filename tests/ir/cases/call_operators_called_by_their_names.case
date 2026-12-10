@@ -1,0 +1,10 @@
+template <class T, int N> struct Arr {
+    T Data[N];
+    T& operator()(int i) { return Data[i]; }
+    const T& operator()(int i) const { return Data[i]; }
+    T& operator[](int i) { return operator()(i); }
+    const T& operator[](int i) const { return this->operator()(i); }
+};
+struct Plain { int d[2]; int& operator()(int i) { return d[i]; } int& at(int i) { return operator()(i); } };
+int use() { Arr<int, 3> a = {}; const Arr<int, 3>& c = a; a[1] = 4; Plain p = {}; p.at(0) = 2; p.operator()(1) = 3; return c[1] + p.d[0] + p.d[1]; }
+int run() { return use(); }

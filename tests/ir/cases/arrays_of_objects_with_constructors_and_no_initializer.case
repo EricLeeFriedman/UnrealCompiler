@@ -1,0 +1,6 @@
+int Made = 0;
+struct Name { int id; int* data; Name() : id(++Made), data(nullptr) {} ~Name() {} };
+struct Point { int x, y; Point() : x(3), y(4) {} };
+Name Names[3];
+static Point Points[2];
+int run() { return Names[0].id * 100 + Names[2].id * 10 + Points[1].y + (Names[1].data == nullptr ? 1000 : 0); }

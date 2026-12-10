@@ -2162,21 +2162,6 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     }
 }
 
-// Whether the class of `layout` names `base` among its bases itself.
-bool direct_base(Sema* s, const RecordLayout* layout, const RecordLayout* base) {
-    u32 def = 0;
-    u32 env = 0;
-    Why why = Why::None;
-    if (!class_pattern(s, layout->decl, layout->inst, &def, &env, &why)) return false;
-    const BaseSpec* bases = nullptr;
-    u32 count = 0;
-    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
-    for (u32 i = 0; i < count; ++i) {
-        if (layout_of(s, bases[i].decl, bases[i].inst, &why) == base) return true;
-    }
-    return false;
-}
-
 // A call of the special member `kind` (a constructor that is the default, a copy or a move, or
 // an assignment that copies or moves) of class `type`, which has virtual bases, for the object at
 // `to` (with the one at `from` for those that take one): the class's own by its name, or the one
@@ -2441,34 +2426,61 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         return;
     }
     Why why = Why::None;
-    for (u32 i = 0; i < layout.base_count && e->why == nullptr; ++i) {
-        const BasePlace base = s->bases.data[layout.first_base + i];
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr) {
-            fail(e, "a base whose layout is not known");
+    if (assign && layout.vbase_count != 0) {
+        // With virtual bases, an assignment assigns the bases it names, in order: a virtual
+        // one where each object's vbtable says it is.
+        u32 def = 0;
+        u32 env = 0;
+        const BaseSpec* specs = nullptr;
+        u32 count = 0;
+        if (!class_pattern(s, layout.decl, layout.inst, &def, &env, &why) || !class_bases(s, def, env, &specs, &count, &why)) {
+            fail(e, "a class whose bases are not known");
             return;
         }
-        QualType base_type = layout_type(s, bl);
-        Str a = {};
-        Str b = {};
-        if (base.is_virtual) {
-            // A virtual base: a copy constructor's are made by the whole object's (see
-            // emit_special); an assignment assigns those it names directly, where each
-            // object's vbtable says they are.
-            if (!assign || !direct_base(s, &layout, bl)) continue;
-            u32 index = 0;
-            if (!vbtable_index(s, &layout, bl, &index, 0)) {
-                fail(e, "a virtual base whose place is not known");
+        for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+            const BaseSpec spec = specs[i];
+            const RecordLayout* bl = layout_of(s, spec.decl, spec.inst, &why);
+            if (bl == nullptr) {
+                fail(e, "a base whose layout is not known");
                 return;
             }
-            a = virtual_base_address(e, to, layout.vbptr_offset, index);
-            b = virtual_base_address(e, from, layout.vbptr_offset, index);
-        } else {
-            a = offset_address(e, to, base.offset);
-            b = offset_address(e, from, base.offset);
+            QualType base_type = layout_type(s, bl);
+            Str a = {};
+            Str b = {};
+            if (spec.is_virtual) {
+                u32 index = 0;
+                if (!vbtable_index(s, &layout, bl, &index, 0)) {
+                    fail(e, "a virtual base whose place is not known");
+                    return;
+                }
+                a = virtual_base_address(e, to, layout.vbptr_offset, index);
+                b = virtual_base_address(e, from, layout.vbptr_offset, index);
+            } else {
+                u64 offset = 0;
+                if (!base_layout_place(s, &layout, bl, &offset, 0)) {
+                    fail(e, "a base whose place is not known");
+                    return;
+                }
+                a = offset_address(e, to, offset);
+                b = offset_address(e, from, offset);
+            }
+            e->part = true;
+            copy_object(e, a, b, base_type, assign, depth + 1);
         }
-        e->part = true;
-        copy_object(e, a, b, base_type, assign, depth + 1);
+    } else {
+        // (A copy constructor's virtual bases are made by the whole object's: see emit_special.)
+        for (u32 i = 0; i + layout.vbase_count < layout.base_count && e->why == nullptr; ++i) {
+            const BasePlace base = s->bases.data[layout.first_base + i];
+            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+            if (bl == nullptr) {
+                fail(e, "a base whose layout is not known");
+                return;
+            }
+            Str a = offset_address(e, to, base.offset);
+            Str b = offset_address(e, from, base.offset);
+            e->part = true;
+            copy_object(e, a, b, layout_type(s, bl), assign, depth + 1);
+        }
     }
     if (!assign) store_table(e, to, plain_layout(s, type));
     for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
@@ -9120,6 +9132,9 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
 
 void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to) {
     Sema* s = e->s;
+    // (Kept for the constructor's call: making the elements calls others first.)
+    bool part_call = e->part_call;
+    e->part_call = false;
     QualType element = canonical(s, r.list_element) & ~kQualMask;
     QualType declared = decl_type(s, r.decl, r.inst);
     const Type ft = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
@@ -9136,6 +9151,7 @@ void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 co
     given.is_lvalue = true;
     e->call_given = &given;
     e->call_given_count = 1;
+    e->part_call = part_call;
     emit_call(e, 0, r.decl, r.inst, 0, false, nullptr, 0, false, to);
 }
 

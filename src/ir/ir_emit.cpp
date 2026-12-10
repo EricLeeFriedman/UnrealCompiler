@@ -9884,10 +9884,16 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             copy_bytes(e, to, Str{}, layout);
         } else if (p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0) {
             value_into(e, after, to, type);
-        } else if (p->nodes.data[after].next == 0) {
-            value_into(e, after, to, type);  // "T(x)": x, which must be of the class
         } else {
-            fail(e, "a temporary made from several arguments");
+            // "T(x)": x, where it is of the class; else, and "T(a, b)", by its constructor.
+            Expr only = p->nodes.data[after].next == 0 && p->nodes.data[after].kind != NodeKind::Pack ? body_expr(&e->typer, after) : Expr{};
+            if (only.type != 0 && canonical(s, only.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+                value_into(e, after, to, type);
+            } else if (body_constructor(&e->typer, type, node, false).kind != Overload::None) {
+                construct_into(e, type, node, false, to);
+            } else {
+                fail(e, "a temporary made by no constructor from what it is given");
+            }
         }
         return;
     }

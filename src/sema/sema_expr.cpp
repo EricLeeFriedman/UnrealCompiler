@@ -5963,6 +5963,23 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     } else {
         typer_begin(s, &t, fn);
     }
+    if (t.auto_count == 0) {
+        // In a lambda with "auto" parameters, read for one call's types (bind_auto_subs): those
+        // parameters are declared as that call has them, "decltype(*Data)".
+        u64 variant = 0;
+        for (u32 i = 0; i < s->pack_subs.count && t.auto_count < 8; ++i) {
+            const PackSub& sub = s->pack_subs.data[i];
+            if (sub.arg.kind != ArgKind::Type || sub.arg.type == 0 || p->decls.data[sub.param].kind != DeclKind::Param) continue;
+            // (A parameter of a lambda written in the function.)
+            u32 owner = p->decls.data[sub.param].parent;
+            for (u32 steps = 0; owner != 0 && owner != fn && steps < 64; ++steps) owner = p->decls.data[owner].parent;
+            if (owner != fn) continue;
+            t.auto_params[t.auto_count] = sub.param;
+            t.auto_types[t.auto_count++] = sub.arg.type;
+            variant = hash_u64(variant ^ canonical(s, sub.arg.type) ^ (u64{sub.param} << 32));
+        }
+        if (t.auto_count != 0) t.variant = hash_u64(variant ^ 0xD6E8FEB86659FD93ull) | 1;
+    }
     ++s->unevaluated;
     const Node n = p->nodes.data[*kept];
     QualType out = 0;

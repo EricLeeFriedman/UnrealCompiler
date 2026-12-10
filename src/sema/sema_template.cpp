@@ -1178,6 +1178,19 @@ bool is_constrained_param(const Sema* s, u32 param) {
 
 }  // namespace
 
+// The word that ends type template parameter `param`'s constraint ("Col" of "Col... Ts",
+// "integral" of "std::integral T"); 0 for "class" and "typename", and for other parameters.
+u32 param_constraint_word(const Sema* s, u32 param) {
+    if (!is_constrained_param(s, param)) return 0;
+    const Decl& d = s->p->decls.data[param];
+    u32 tok = d.tok;
+    for (u32 steps = 0; d.name != 0 && steps < 2 && tok > 0 && !(tok_at(s, tok).kind == Tok::Identifier && tok_at(s, tok).ident == d.name); ++steps) --tok;
+    if (d.name != 0 && tok > 0) --tok;
+    if (tok > 0 && tok_is(s, tok, Tok::Ellipsis)) --tok;
+    const PpToken& word = tok_at(s, tok);
+    return word.kind == Tok::Identifier ? word.ident : ~0u;
+}
+
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;

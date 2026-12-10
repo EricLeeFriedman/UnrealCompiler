@@ -2029,6 +2029,8 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     return true;
 }
 
+}  // namespace
+
 // Whether class type `record` is an aggregate the evaluator fills from a braced list: no
 // constructor or destructor of its own, nothing virtual, no bases, members that are all named.
 bool plain_aggregate(Sema* s, QualType record) {
@@ -2042,6 +2044,8 @@ bool plain_aggregate(Sema* s, QualType record) {
     }
     return true;
 }
+
+namespace {
 
 bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_list, u32 depth);
 

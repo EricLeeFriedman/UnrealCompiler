@@ -5384,6 +5384,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             bool to_function = is_reference(s, param) && canonical_type(s, canonical_type(s, param).a).kind == TypeKind::Function;
             Str converted = {};
             if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
+                // "f({x})" with x of the referred class itself: the reference is bound to x, as
+                // "f(x)" binds it, with no temporary between ([dcl.init.list]/3.9).
+                u32 only = p->nodes.data[arg].first;
+                if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList && p->nodes.data[only].kind != NodeKind::Designator) {
+                    Expr element = body_expr(&e->typer, only);
+                    QualType referred = canonical_type(s, param).a & ~kQualMask;
+                    if (element.type != 0 && !is_unresolved(s, element.type) && canonical_type(s, element.type).kind == TypeKind::Record && (canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) arg = only;
+                }
+            }
+            if (is_reference(s, param) && given == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
                 // "f({a, b})" for a reference to a class: a temporary of the class made from the list.
                 QualType made_type = canonical_type(s, param).a & ~kQualMask;
                 Scalar made_scalar = scalar_of(s, made_type);
@@ -8291,7 +8301,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             Expr made = body_expr(&e->typer, init);
             if (made.type != 0 && (canonical(s, made.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
                 u32 inner = n.first != 0 ? p->nodes.data[n.first].next : 0;
-                if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0) {
+                if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0 && p->toks.data[n.tok].kind != Tok::LParen) {
                     construct_into(e, type, inner, true, to);
                     return;
                 }
@@ -8374,9 +8384,20 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             fail(e, "a copy from something that is not one expression");
             return;
         }
+        // ("T({x})" with x a T: x is what is copied, [dcl.init.list]/3.9.)
+        u32 from = args[0];
+        const Node& braces = p->nodes.data[from];
+        if (braces.kind == NodeKind::InitList && braces.first != 0 && p->nodes.data[braces.first].next == 0 && p->nodes.data[braces.first].kind != NodeKind::InitList &&
+            p->nodes.data[braces.first].kind != NodeKind::Designator) {
+            Expr element = body_expr(&e->typer, braces.first);
+            if (element.type != 0 && !is_unresolved(s, element.type) && canonical_type(s, element.type).kind == TypeKind::Record &&
+                (canonical(s, element.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
+                from = braces.first;
+            }
+        }
         // (A move: each member that is an object by its class's own constructor that moves, if it has one.)
         e->move_value = r.implicit == kImplicitMove;
-        value_into(e, args[0], to, type);
+        value_into(e, from, to, type);
         e->move_value = false;
         return;
     }
@@ -9090,7 +9111,8 @@ Val expr(Emit* e, u32 node) {
             {
                 // "T(a, b)" and "T{a, b}": the type, then the arguments or the list.
                 u32 after = n.first != 0 ? p->nodes.data[n.first].next : 0;
-                bool list = after != 0 && p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0;
+                // ("T({a, b})" is not "T{a, b}": the list is the one argument of a constructor.)
+                bool list = after != 0 && p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0 && p->toks.data[n.tok].kind != Tok::LParen;
                 if (list) {
                     construct_into(e, typed.type & ~kQualMask, after, true, v.text);
                 } else {

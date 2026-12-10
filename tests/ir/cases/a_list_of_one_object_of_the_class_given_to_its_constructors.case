@@ -1,0 +1,32 @@
+struct Text { int t; };
+template <class T> struct View { const T* p; int n; };
+struct Path {
+    int v;
+    Path(const Text& t) : v(t.t) {}
+    Path(View<Text> vt) : v(vt.n * 1000) {}
+    template <class... S> Path(const Path& in, S&&... s) : v(in.v + 50 + int(sizeof...(S))) {}
+    Path(const Path& o) : v(o.v + 1) {}
+    Path(Path&& o) : v(o.v + 2) {}
+    static Path Basic;
+};
+Path Path::Basic = Path(Text{7});
+struct Kid : Path { Kid() : Path(Text{3}) {} };
+struct Name { int parts[3]; };
+struct Plain {
+    Name n;
+    Plain(const Text& t) : n{{t.t, 0, 0}} {}
+    Plain(View<Text> vt) : n{{vt.n, 1, 0}} {}
+    template <class... S> Plain(const Plain& in, S&&... s) : n{{in.n.parts[0] + 50, 0, 0}} {}
+    static Plain Basic;
+};
+Plain Plain::Basic = Plain(Text{6});
+struct List { int sum; int count; void add(Plain&& p) { sum += p.n.parts[0]; ++count; } };
+int run() {
+    Path a({Path::Basic});
+    Path b = Path({Path::Basic});
+    Kid k;
+    List l = {};
+    l.add(Plain({Plain::Basic}));
+    Plain c({Plain::Basic});
+    return a.v * 1000000 + b.v * 10000 + l.sum * 100 + c.n.parts[0] * 10 + l.count;
+}

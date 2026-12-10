@@ -1,0 +1,17 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+template <int N, typename T> struct Vec;
+template <typename T> struct Vec<2, T> {
+    Vec() = default;
+    Vec(T x, T y) : a(x), b(y) {}
+    Vec(std::initializer_list<T> xs) : a(xs.begin()[0] * 2), b(xs.size() > 1 ? xs.begin()[1] * 2 : 0) {}
+    T operator[](int i) const { return i ? b : a; }
+    T a, b;
+};
+template <int... Ix, int N, typename T>
+static inline Vec<sizeof...(Ix), T> shuffle(const Vec<N, T>& x) { return {x[Ix]...}; }
+template <class... Ts, class U> int count_then(U u) { return int(sizeof...(Ts)) * 100 + int(u); }
+int run() {
+    Vec<2, int> v(1, 2);
+    Vec<2, int> w = shuffle<1, 0>(v);
+    return w.a * 10 + w.b + count_then<char, short>(7) * 1000;
+}

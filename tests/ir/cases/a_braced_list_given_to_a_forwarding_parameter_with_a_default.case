@@ -1,0 +1,13 @@
+struct Value { int* p; int n; };
+template <class K, class V> struct Map {
+  K key;
+  V slot;
+  template <typename IK = K, typename IV = V> V& Emplace(IK&& k, IV&& v) { key = static_cast<IK&&>(k); slot = static_cast<IV&&>(v); return slot; }
+};
+template <class T = long long> int size_of(T&& x) { return static_cast<int>(sizeof(T)); }
+int run() {
+  int q = 4;
+  Map<int*, Value> m = {};
+  int n = m.Emplace(&q, {&q, 3}).n;
+  return n + *m.slot.p * 10 + size_of({}) * 100 + size_of(1) * 1000;
+}

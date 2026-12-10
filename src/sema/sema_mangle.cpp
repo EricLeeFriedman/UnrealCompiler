@@ -1192,6 +1192,14 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
 u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
     const Parser* p = s->p;
     if (p->decls.data[fn].parent == cls) return fn;
+    // (A member template's function is declared as the template: only a template is its
+    // declaration, not a function of the same type beside it, "I& Load(int)" and
+    // "template <class T> static T& Load(int)".)
+    u32 fn_parent = p->decls.data[fn].parent;
+    bool fn_templated = fn_parent != 0 && p->decls.data[fn_parent].kind == DeclKind::FunctionTemplate;
+    // (An explicit specialization, "template <> float G::Abs(float)", is declared as the template too.)
+    bool specialization = (p->decls.data[fn].flags & kDeclSpecialization) != 0;
+    if (fn_templated && p->decls.data[fn_parent].parent == cls) return fn;
     QualType type = decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return 0;
     const u32* latest = p->names.find((u64{p->decls.data[fn].scope} << 32) | p->decls.data[fn].name);
@@ -1201,6 +1209,7 @@ u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
         u32 x = nd.kind == DeclKind::FunctionTemplate && nd.parent == cls && nd.target != 0 ? nd.target : named;
         const Decl& d = p->decls.data[x];
         if (x == fn || d.kind != DeclKind::Function || (d.parent != cls && x == named)) continue;
+        if (!specialization && (nd.kind == DeclKind::FunctionTemplate) != fn_templated) continue;
         QualType other = decl_type(s, x, inst);
         if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
         // Conversion functions differ in what they convert to, which their types do not say.

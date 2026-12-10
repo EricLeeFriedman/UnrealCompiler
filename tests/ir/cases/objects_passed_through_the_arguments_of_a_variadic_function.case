@@ -1,0 +1,21 @@
+typedef char* va_list;
+struct Pair { int a, b; };
+struct Three { int a, b, c; };
+struct Byte { char c; };
+// MSVC passes an object of 1, 2, 4 or 8 bytes in its slot, and any other by the address of a
+// copy the caller makes.
+int read_slots(va_list ap) {
+    Pair p = *(Pair*)ap; ap += 8;
+    Three* t = *(Three**)ap; ap += 8;
+    Byte b = *(Byte*)ap; ap += 8;
+    int n = *(int*)ap;
+    return p.a * 100000 + p.b * 10000 + t->a * 1000 + t->b * 100 + t->c * 10 + b.c + n * 1000000;
+}
+int take(int n, ...) { va_list ap; __builtin_va_start(ap, n); int r = read_slots(ap); __builtin_va_end(ap); return r; }
+int run() {
+    Pair p = {1, 2};
+    Three t = {3, 4, 5};
+    Byte b = {6};
+    Pair& ref = p;
+    return take(4, ref, t, b, 7);
+}

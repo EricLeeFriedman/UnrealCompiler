@@ -7322,7 +7322,9 @@ Val call_expr(Emit* e, u32 node) {
     const Node& cn = p->nodes.data[called];
     u32 object = 0;
     bool arrow = false;
-    if (p->decls.data[callee].name == kNameOperatorCall) {
+    // ("operator()(i)" and "x.operator()(i)" name the function: called as any other by name.)
+    bool named_operator = (cn.kind == NodeKind::Name || cn.kind == NodeKind::Member) && kw_at(s, cn.tok) == Kw::operator_;
+    if (p->decls.data[callee].name == kNameOperatorCall && !named_operator) {
         object = called;  // the object that is called
     } else if (cn.kind == NodeKind::Member) {
         object = cn.first;

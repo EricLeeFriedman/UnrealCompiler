@@ -142,7 +142,16 @@ bool same_template_params(Sema* s, u32 a, u32 b) {
         if (dx.kind == DeclKind::TemplateValueParam) {
             const DeclSyntax* sx = syntax_or_null(s, x);
             const DeclSyntax* sy = syntax_or_null(s, y);
-            if (sx != nullptr && sy != nullptr && sx->spec_end != 0 && sy->spec_end != 0) {
+            // (Of types that do not depend on the template's parameters, the types: a definition
+            // outside the class may name the class's enum by its class,
+            // "FScratchBuffer::ERequiresTrivialDestructor". Others as they are written.)
+            bool plain = sx != nullptr && sy != nullptr && sx->spec_end != 0 && sy->spec_end != 0 && sx->decl_first == sx->decl_end - (dx.name != 0 ? 1 : 0) &&
+                         sy->decl_first == sy->decl_end - (dy.name != 0 ? 1 : 0);
+            QualType tx = plain ? read_type_id(s, sx->spec_first, sx->spec_end, Env{0, x}) : 0;
+            QualType ty = plain ? read_type_id(s, sy->spec_first, sy->spec_end, Env{0, y}) : 0;
+            if (tx != 0 && ty != 0 && !is_unresolved(s, tx) && !is_unresolved(s, ty)) {
+                if ((canonical(s, tx) & ~kQualMask) != (canonical(s, ty) & ~kQualMask)) return false;
+            } else if (sx != nullptr && sy != nullptr && sx->spec_end != 0 && sy->spec_end != 0) {
                 u32 name_x = dx.name != 0 ? dx.tok : ~0u;
                 u32 name_y = dy.name != 0 ? dy.tok : ~0u;
                 if (!same_written(s, a, sx->spec_first, sx->spec_end, ~0u, b, sy->spec_first, sy->spec_end, ~0u)) return false;

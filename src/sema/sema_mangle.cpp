@@ -956,6 +956,48 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             }
             if (fd.kind != DeclKind::Function && fd.kind != DeclKind::Field) return false;
             u32 number = 0;
+            if (fd.kind == DeclKind::Function) {
+                // In a default argument ("TFunctionRef<void(F&)> Handle = [](F&) {}"), typed in
+                // the declaration that writes it. Of a class's member, clang's
+                // "<lambda_P_N>": P counts the parameters from the last, N the lambdas in that
+                // default from 1. Of another function, "<lambda_N>" with N counted through all
+                // its defaults from 0 (clang counts those through the whole file; such a name
+                // is this file's alone).
+                u32 params = 0;
+                for (u32 child = fd.first_child; child != 0; child = p->decls.data[child].next) params += p->decls.data[child].kind == DeclKind::Param;
+                u32 index = 0;
+                u32 before = 0;
+                bool found = false;
+                u32 in_param = 0;
+                for (u32 child = fd.first_child; child != 0 && !found; child = p->decls.data[child].next) {
+                    const Decl& pd = p->decls.data[child];
+                    if (pd.kind != DeclKind::Param) continue;
+                    in_param = 0;
+                    if (pd.init != 0) found = lambda_ordinal(p, pd.init, c.a, &in_param, 0);
+                    if (!found) {
+                        before += in_param;
+                        ++index;
+                    }
+                }
+                if (found) {
+                    bool member = p->scopes.data[fd.scope].kind == ScopeKind::Class || (fd.parent != 0 && p->decls.data[fd.parent].kind == DeclKind::FunctionTemplate && p->scopes.data[p->decls.data[fd.parent].scope].kind == ScopeKind::Class);
+                    char text[32] = {};
+                    int len = member ? std::snprintf(text, sizeof(text), "<lambda_%u_%u>", params - index, in_param)
+                                     : std::snprintf(text, sizeof(text), "<lambda_%u>", before + in_param - 1);
+                    char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+                    std::memcpy(kept, text, static_cast<u64>(len));
+                    put(m, 'V');
+                    put_name(m, Str{kept, static_cast<u64>(len)});
+                    put(m, str_lit("?0?"));
+                    u32 outer = m->inst;
+                    m->inst = c.d;
+                    bool ok = mangle_function(m, function);
+                    m->inst = outer;
+                    if (!ok) return false;
+                    put(m, '@');
+                    return true;
+                }
+            }
             if (fd.kind == DeclKind::Field || fd.init == 0 || !lambda_ordinal(p, fd.init, c.a, &number, 0)) {
                 // In a member's default initializer, "TFunction<void()> F = [] {};", typed for a
                 // constructor that uses it: "<lambda_N>" counted in that initializer, then the

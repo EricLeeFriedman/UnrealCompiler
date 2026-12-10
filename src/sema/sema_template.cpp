@@ -763,6 +763,7 @@ void deduction_begin(Sema* s, Deduction* d, u32 spec) {
     d->count = template_params(s, spec, d->params, kMaxParams);
     std::memset(static_cast<void*>(d->slots), 0, sizeof(d->slots));
     d->depth = d->count != 0 ? param_depth(s, d->params[0]) : 0;
+    d->collapse = false;
 }
 
 // ---- choosing a definition ------------------------------------------------------------------

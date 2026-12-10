@@ -3281,6 +3281,7 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
 }
 
 void emit_global_made(Module* m, u32 var, QualType type, u32 inst);
+Str address_constant(Module* m, u32 node, QualType pointer);
 
 // A variable template's specialization that is an object made when the program starts, by a
 // function its comdat keeps ("??__E" and its name): defined now, its text kept with the static
@@ -3895,7 +3896,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
         }
         // (An array is const where its elements are.)
         QualType innermost = canonical(s, declared);
@@ -3921,7 +3922,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
             // A value semantic analysis does not work out (a vector or an object, as the
             // constants of Unreal's math are): what a constexpr variable's initializer
             // computes is computed here, typed where the variable is declared. LLVM folds it.
@@ -3953,7 +3954,18 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // "static const float DPI = 96.0f;", which the evaluator does not follow for being
             // a floating number.)
             bool plain_constant = number && sc.kind == kFloat && d.init != 0 && plain_init && literal_arithmetic(p, d.init, 0);
-            if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !(has_specifier(s, decl, Kw::constexpr_) || plain_constant) ||
+            // (A const pointer that is not constexpr, whose initializer is plainly an address: a
+            // string literal, "const TCHAR* const X = TEXT("...")", or "&Y". Such a variable has
+            // no name of its own in the module: its initializer is computed where it is read.)
+            bool plain_address = false;
+            if (number && sc.kind == kPointer && d.init != 0 && plain_init) {
+                u32 inner = d.init;
+                for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+                u64 at = arena_pos(e->scratch);
+                plain_address = (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) || address_constant(e->m, d.init, declared).len != 0;
+                arena_reset_to(e->scratch, at);
+            }
+            if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !(has_specifier(s, decl, Kw::constexpr_) || plain_constant || plain_address) ||
                 decl_is_dependent(s, decl) || e->initializers >= 4) {
                 return fail(e, "an expression that should be a constant and has no value here");
             }
@@ -13680,7 +13692,31 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     const Decl& d = p->decls.data[var];
     const Type c = canonical_type(s, type);
     Scalar sc = scalar_of(s, c.a);
-    if ((sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer) || c.b == 0 || c.b > 4096) return;
+    if (c.b == 0) return;
+    if ((sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer) || c.b > 4096) {
+        // An array of floating numbers, of objects or of arrays ("static const float Mono[] =
+        // {...}", "const FVector Corners[8] = {...}"): its bytes where its initializer is all
+        // constants, else made when the program starts; zero bytes where it has none.
+        if (has_specifier(s, var, Kw::extern_) && d.init == 0) return;
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (d.init == 0 && zero_object(s, type, 0) && sema_size_align(s, type, &size, &align, &why) && size != 0) {
+            u64 at = arena_pos(m->scratch);
+            if (!sema_mangle(s, var, 0, m->scratch)) return;
+            Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+            u32 index = note_used(m, name, var, 0, false);
+            if (m->used.data[index].defined) return;
+            bool comdat = false;
+            const char* linkage = linkage_of(s, var, 0, false, &comdat);
+            if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+            putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "", align);
+            m->used.data[index].defined = true;
+            return;
+        }
+        emit_global_made(m, var, type, 0);
+        return;
+    }
     u64 mark = arena_pos(m->scratch);
     if (!sema_mangle(s, var, 0, m->scratch)) return;
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
@@ -13730,14 +13766,16 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         // (Elements the list leaves out are zero.)
         for (u32 i = listed; ok && i < c.b; ++i) putf(m->out, "%s%s %s", i != 0 ? ", " : "", mem_type(sc), sc.kind == kPointer ? "null" : "0");
         if (!ok) {
+            // (Elements of other kinds, string literals among them: written as the object's
+            // bytes where they are constants, else made when the program starts.)
             arena_reset_to(m->out, start);
-            putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+            emit_global_made(m, var, type, 0);
             return;
         }
         put(m->out, str_lit("]"));
     } else {
         arena_reset_to(m->out, start);
-        putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+        emit_global_made(m, var, type, 0);
         return;
     }
     putf(m->out, ", align %u\n\n", scalar_align(sc));
@@ -13862,9 +13900,11 @@ void emit_variable(Module* m, u32 var) {
             // (A null pointer: nothing to evaluate.)
         } else if (is_literal && float_text(s, m->scratch, p->nodes.data[literal].tok, sc.bits, negative, &floating)) {
             // (Written below.)
-        } else if (sc.kind == kFloat || !eval_node(s, value_node, Env{0, var}, &value, &why)) {
-            // A value that is not a constant: computed when the program starts.
-            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+        } else if (sc.kind == kFloat || !eval_node(s, value_node, Env{0, var}, &value, &why) || value.object != 0) {
+            // A value that is not a constant, or an address the evaluator keeps as one into an
+            // object of its own (a string literal's): computed when the program starts, or
+            // written as a constant there if it is one.
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member) {
                 emit_global_made(m, var, type);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
@@ -13873,7 +13913,13 @@ void emit_variable(Module* m, u32 var) {
         }
         bits = sc.bits == 64 || sc.kind == kPointer ? value.bits : value.bits & ((1ull << sc.bits) - 1);
         if (sc.kind == kPointer && bits != 0) {
-            putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+            // An address ("const TCHAR* const X = TEXT("...")", "&Y"): written as a constant
+            // where it is one, else computed when the program starts.
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member) {
+                emit_global_made(m, var, type);
+            } else {
+                putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
+            }
             return;
         }
     }
@@ -14367,6 +14413,17 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         if ((in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last) init = in.first;
         Val value = convert(e, rvalue(e, init), held, false);
         store(e, value, place);
+    } else if (canonical_type(s, held).kind == TypeKind::Array && canonical_type(s, canonical_type(s, held).a).kind == TypeKind::Record &&
+               canonical_type(s, held).b <= 256) {
+        // An array of objects with no initializer ("FString GSplashScreenFileNames[N];"): each
+        // made by its default constructor, in order.
+        const Type hc = canonical_type(s, held);
+        QualType element = hc.a & ~kQualMask;
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why element_why = Why::None;
+        if (!sema_size_align(s, element, &element_size, &element_align, &element_why)) fail(e, "a variable with no initializer");
+        for (u32 i = 0; i < hc.b && e->why == nullptr; ++i) construct_into(e, element, 0, false, offset_address(e, place, i * element_size));
     } else {
         fail(e, "a variable with no initializer");
     }

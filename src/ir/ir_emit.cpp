@@ -3958,6 +3958,18 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Scalar sc = scalar_of(s, declared);
             if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
         }
+        // (A static member declared "inline" in its class with its value there, which is not a
+        // constant known here, "inline static const FName GroupName = "Transform";": each object
+        // file that uses it makes it, by a function its comdat keeps, and the program keeps one.)
+        if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, decl, Kw::inline_) &&
+            !has_specifier(s, decl, Kw::constexpr_) && !is_reference(s, declared)) {
+            Value value = {};
+            Why why = Why::None;
+            Scalar sc = scalar_of(s, declared);
+            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+            if (!made_at_start(e, decl, 0, declared)) return fail(e, "a static inline member that is not made when the program starts");
+            kept = true;
+        }
         // (An array is const where its elements are.)
         QualType innermost = canonical(s, declared);
         for (u32 steps = 0; steps < 8 && canonical_type(s, innermost).kind == TypeKind::Array; ++steps) innermost = canonical(s, canonical_type(s, innermost).a);

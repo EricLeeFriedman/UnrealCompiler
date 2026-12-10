@@ -2573,6 +2573,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_nan", Builtin::Double},       {"__builtin_nanf", Builtin::Float},
         {"__builtin_clz", Builtin::Int},          {"__builtin_clzll", Builtin::Int},
         {"__builtin_ctz", Builtin::Int},          {"__builtin_ctzll", Builtin::Int},
+        {"__builtin_bswap16", Builtin::UShort},   {"__builtin_bswap32", Builtin::UInt},
+        {"__builtin_bswap64", Builtin::ULongLong},
         {"__builtin_is_constant_evaluated", Builtin::Bool},
         {"__builtin_isgreater", Builtin::Int},    {"__builtin_isgreaterequal", Builtin::Int},
         {"__builtin_isless", Builtin::Int},       {"__builtin_islessequal", Builtin::Int},

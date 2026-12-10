@@ -4492,8 +4492,23 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
             // the other, if only one of them is.
             bool derived = false;
             Why why = Why::None;
-            if (!is_base_of(s, Entity{ca.a, ca.d}, Entity{cb.a, cb.d}, &derived, &why, 0) || derived) return unknown();
-            if (!is_base_of(s, Entity{cb.a, cb.d}, Entity{ca.a, ca.d}, &derived, &why, 0) || derived) return unknown();
+            if (!is_base_of(s, Entity{ca.a, ca.d}, Entity{cb.a, cb.d}, &derived, &why, 0)) return unknown();
+            bool b_derived = derived;
+            if (!is_base_of(s, Entity{cb.a, cb.d}, Entity{ca.a, ca.d}, &derived, &why, 0)) return unknown();
+            bool a_derived = derived;
+            if (a_derived || b_derived) {
+                // One class a base of the other: the derived operand becomes the base, [expr.cond]/4.
+                // Of two lvalues an lvalue (of two xvalues an xvalue), else a value of the base, if
+                // the base is at least as qualified. ("b ? Id : MakeNullPtr()", the null type derived
+                // from the ID.)
+                QualType base = a_derived ? tb : ta;
+                QualType from = a_derived ? ta : tb;
+                if ((qt_quals(from) & ~qt_quals(base) & (kQualConst | kQualVolatile)) != 0) return unknown();
+                if (a.category == kLvalue && b.category == kLvalue) return lvalue(base);
+                Expr out = prvalue(base);
+                if (a.category == kXvalue && b.category == kXvalue) out.category = kXvalue;
+                return out;
+            }
             OverloadResult to_a = resolve_constructor(s, ta & ~kQualMask, &b, 1, true, false);
             OverloadResult to_b = resolve_constructor(s, tb & ~kQualMask, &a, 1, true, false);
             bool not_a = to_a.kind == Overload::None || (to_a.kind == Overload::Unknown && to_a.why == kWhyNoCandidate);

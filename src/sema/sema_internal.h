@@ -261,6 +261,7 @@ struct Expr {
                    // makes an object of whatever class the parameter is, if that class can be made of it
     u8 list_count; // how many initializers such a list has, 255 for more
     bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
+    u8 list_category;   // the first initializer's category, as `category` is
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 

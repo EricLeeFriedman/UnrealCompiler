@@ -4699,6 +4699,69 @@ Val unary_expr(Emit* e, u32 node) {
 
 Val conditional_expr(Emit* e, u32 node) { return conditional_made(e, node, Str{}); }
 
+// Whether "x, y" is a call of an operator function, rather than the built-in comma. (Not
+// decided: as if it were.)
+bool comma_is_function(Emit* e, const Expr& left, const Expr& right) {
+    Expr operands[2] = {left, right};
+    OverloadResult r = resolve_operator(e->s, e->typer.function, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, false);
+    return r.kind != Overload::None;
+}
+
+// "(... && x)", "(x || ...)", "(a && ... && x)": the elements one after another, written first
+// evaluated first whichever side the "..." is on, until one decides the whole. Over no elements,
+// true for "&&" and false for "||". (Of objects whose "&&" is a function: not followed.)
+Val logical_fold(Emit* e, const FoldUse& f, bool is_and) {
+    Sema* s = e->s;
+    u32 count = f.use.count + (f.first != 0 ? 1 : 0);
+    Val v = {};
+    v.type = type_builtin(s, Builtin::Bool);
+    v.scalar = Scalar{kBool, 8, false};
+    if (count == 0) {
+        v.text = is_and ? str_lit("true") : str_lit("false");
+        return v;
+    }
+    u32 end_label = e->labels++;
+    u32* from = push_array<u32>(e->scratch, count);
+    Str last = {};
+    u32 raised = 0;
+    for (u32 k = 0; k < count && e->why == nullptr; ++k) {
+        // (The operand written alone, before the elements or after them.)
+        bool alone = f.first != 0 && (f.left ? k == 0 : k == count - 1);
+        u32 element = f.first != 0 && f.left ? k - 1 : k;
+        u32 before = alone ? 0 : body_pack_begin(&e->typer, f.use, element);
+        u32 node = alone ? f.first : f.pattern;
+        Expr typed = body_expr(&e->typer, node);
+        if (typed.type == 0) {
+            fail(e, "a fold over something with no type");
+        } else if (canonical_type(s, typed.type).kind == TypeKind::Record) {
+            Expr operands[2] = {typed, typed};
+            OverloadResult r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(is_and ? Tok::AmpAmp : Tok::PipePipe), operands, 2, false);
+            if (r.kind != Overload::None) fail(e, "a fold whose operator is a function for objects");
+        }
+        Str bit = e->why == nullptr ? condition(e, node) : Str{};
+        if (!alone) body_pack_end(&e->typer, f.use, before);
+        if (e->why != nullptr) break;
+        from[k] = e->block;
+        if (k + 1 == count) {
+            last = bit;
+            break;
+        }
+        u32 next = e->labels++;
+        branch_if(e, bit, is_and ? next : end_label, is_and ? end_label : next);
+        begin_block(e, next);
+        ++e->conditional;
+        ++raised;
+    }
+    e->conditional -= raised;
+    if (e->why != nullptr) return Val{};
+    begin_block(e, end_label);
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = phi i1 ", S(v.text));
+    for (u32 k = 0; k + 1 < count; ++k) putf(e->out, "[ %s, %%L%u ], ", is_and ? "false" : "true", from[k]);
+    putf(e->out, "[ %.*s, %%L%u ]\n", S(last), from[count - 1]);
+    return v;
+}
+
 // A fold expression: the pattern once for each element of its packs. With a comma between,
 // one after another; with an operator that is a function for them, a call for each, what is
 // made so far on the left.
@@ -4711,29 +4774,40 @@ Val fold_expr(Emit* e, u32 node) {
     made.type = type_builtin(s, Builtin::Void);
     made.scalar = Scalar{kVoid, 0, false};
     if (op == Tok::Comma) {
+        // The built-in comma, unless an operator function takes some two of the operands: then
+        // not followed. (Over objects, each operand's type is looked at with every other's.)
+        u32 count = f.use.count + (f.first != 0 ? 1 : 0);
+        Expr* typed = push_array<Expr>(e->scratch, count != 0 ? count : 1);
+        for (u32 k = 0; k < count; ++k) {
+            bool alone = f.first != 0 && k == f.use.count;
+            u32 before = alone ? 0 : body_pack_begin(&e->typer, f.use, k);
+            typed[k] = body_expr(&e->typer, alone ? f.first : f.pattern);
+            if (!alone) body_pack_end(&e->typer, f.use, before);
+            if (typed[k].type == 0) return fail(e, "a fold over something with no type");
+        }
+        for (u32 a = 0; a < count; ++a) {
+            for (u32 b = 0; b < count; ++b) {
+                TypeKind ka = canonical_type(s, typed[a].type).kind;
+                TypeKind kb = canonical_type(s, typed[b].type).kind;
+                bool objects = ka == TypeKind::Record || ka == TypeKind::Enum || kb == TypeKind::Record || kb == TypeKind::Enum;
+                if (objects && comma_is_function(e, typed[a], typed[b])) return fail(e, "a fold with a comma whose operator is a function");
+            }
+        }
         // (Written first is evaluated first, whichever side the "..." is on.)
         if (f.first != 0 && f.left) made = expr(e, f.first);
         for (u32 i = 0; i < f.use.count && e->why == nullptr; ++i) {
             u32 before = body_pack_begin(&e->typer, f.use, i);
-            Expr typed = body_expr(&e->typer, f.pattern);
-            TypeKind kind = typed.type != 0 ? canonical_type(s, typed.type).kind : TypeKind::Record;
-            if (typed.type == 0) {
-                fail(e, "a fold over something with no type");
-            } else if (kind == TypeKind::Record || kind == TypeKind::Enum) {
-                fail(e, "a fold with a comma over objects");
-            } else {
-                made = expr(e, f.pattern);
-            }
+            made = expr(e, f.pattern);
             body_pack_end(&e->typer, f.use, before);
         }
         if (f.first != 0 && !f.left && e->why == nullptr) made = expr(e, f.first);
         return e->why != nullptr ? Val{} : made;
     }
+    if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical_fold(e, f, op == Tok::AmpAmp);
     // ("(Counts + ...)": from the right, which for whole numbers all of one type and an
     // operator that groups either way is the same as from the left.)
     bool right = !f.left;
     if (right && op != Tok::Plus && op != Tok::Star && op != Tok::Amp && op != Tok::Pipe && op != Tok::Caret) return fail(e, "a fold of this form");
-    if (op == Tok::AmpAmp || op == Tok::PipePipe) return fail(e, "a fold of this form");
     QualType right_type = 0;
     if (f.first == 0 && f.use.count == 0) return fail(e, "a fold over no elements");
     Expr so_far = {};
@@ -11829,6 +11903,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
         u32 taken = 0;
         u32 init = 0;
         if (!decided_branch(e, node, &taken, &init)) {
+            if (n.tok != 0) e->at_tok = n.tok;
             fail(e, "an if constexpr whose condition has no value here");
             return;
         }

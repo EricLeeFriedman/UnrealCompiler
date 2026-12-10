@@ -1,0 +1,35 @@
+template <class T> struct Types;
+template <> struct Types<bool> { static constexpr unsigned char Id = 0; };
+template <> struct Types<int> { static constexpr unsigned char Id = 1; };
+template <> struct Types<float> { static constexpr unsigned char Id = 2; };
+enum class E : unsigned char { A, B, C, Count };
+using Func = bool (*)(const void*, void*);
+template <class A, class B> bool Convert(const void* in, void* out) { *static_cast<B*>(out) = B(*static_cast<const A*>(in)); return true; }
+struct Broad {
+    constexpr Broad() : Values{{false}}, Funcs{{nullptr}} {
+        for (unsigned char i = 0; i < (unsigned char)E::Count; ++i) Values[i][i] = true;
+#define B(F, S) Values[Types<F>::Id][Types<S>::Id] = true; Funcs[Types<F>::Id][Types<S>::Id] = &Convert<F, S>
+        B(bool, int);
+        B(int, float);
+#undef B
+    }
+    constexpr const bool* operator[](int i) const { return Values[i]; }
+    bool Values[(unsigned char)E::Count][(unsigned char)E::Count];
+    Func Funcs[(unsigned char)E::Count][(unsigned char)E::Count];
+};
+inline static constexpr Broad Table{};
+constexpr inline bool IsB(unsigned short a, unsigned short b) {
+    if (a >= (unsigned short)E::Count || b >= (unsigned short)E::Count) return false;
+    return Table[a][b];
+}
+template <class A, class B> constexpr inline bool IsB() { return IsB(Types<A>::Id, Types<B>::Id); }
+template <class A, class B> int f() { if constexpr (!IsB<A, B>()) return 1; else return 2; }
+
+using Fn = bool (*)(int);
+bool Plain(int) { return true; }
+struct Scalar { constexpr Scalar() : F(nullptr), V{} { F = &Plain; V[1] = true; } Fn F; bool V[3]; };
+struct Grid { constexpr Grid() : F{}, V{} { F[1][1] = &Plain; V[2] = true; } Fn F[3][3]; bool V[3]; };
+inline constexpr Scalar OneFn{};
+inline constexpr Grid ManyFns{};
+template <class T> int others() { int r = 0; if constexpr (OneFn.V[1]) r += 1; if constexpr (ManyFns.V[2] && !ManyFns.V[1]) r += 10; return r; }
+int run() { return f<bool, int>() * 1000 + f<int, bool>() * 100 + f<float, float>() * 10 + f<int, float>() + others<int>() * 10000; }

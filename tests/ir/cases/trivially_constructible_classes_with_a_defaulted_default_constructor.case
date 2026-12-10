@@ -1,0 +1,9 @@
+template <class T> struct V2 { union { struct { T X; T Y; }; T XY[2]; }; V2() = default; V2(T x, T y) : X(x), Y(y) {} };
+struct B { int x; B() = default; B(int v) : x(v) {} };
+struct WithInit { int x = 1; WithInit() = default; WithInit(int v) : x(v) {} };
+struct Provided { int x; Provided() {} };
+struct Dtor { int x; Dtor() = default; ~Dtor() {} };
+template <class T> int trivially() { if constexpr (__is_trivially_constructible(T)) return 1; else return 0; }
+int run() {
+    return trivially<V2<double>>() + trivially<B>() * 10 + trivially<WithInit>() * 100 + trivially<Provided>() * 1000 + trivially<Dtor>() * 10000;
+}

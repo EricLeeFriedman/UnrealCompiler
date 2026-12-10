@@ -1,0 +1,22 @@
+struct Status { int code; Status() : code(0) {} Status(int c) : code(c) {} };
+template <class T> struct StatusOr {
+    Status st; T value; int how;
+    StatusOr() : st(), value(), how(0) {}
+    StatusOr(const StatusOr& o) : st(o.st), value(o.value), how(o.how + 10) {}
+    StatusOr(StatusOr&& o) : st(o.st), value(o.value), how(o.how + 20) {}
+    StatusOr(Status s) : st(s), value(), how(1) {}
+    StatusOr(const T& v) : st(), value(v), how(2) {}
+    ~StatusOr() {}
+};
+struct Builder {
+    int code; int parts;
+    Builder(int c) : code(c), parts(0) {}
+    Builder& operator<<(int n) { parts += n; return *this; }
+    operator Status() { return Status(code); }
+    template <class T> operator StatusOr<T>() { return StatusOr<T>(Status(code * 100 + parts)); }
+};
+StatusOr<long long> write(int c) {
+    if (c > 0) return Builder(c) << 3 << 4;
+    return 9ll;
+}
+int run() { StatusOr<long long> a = write(2); StatusOr<long long> b = write(0); return a.st.code * 1000 + a.how * 10 + (int)b.value + b.how * 100000; }

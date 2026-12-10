@@ -1,0 +1,13 @@
+struct Name { int v; Name(const char* s) : v(s[0] + s[1]) {} bool operator==(const Name& o) const { return v == o.v; } };
+struct Selection { Name group; explicit Selection(const Name& g) : group(g) {} };
+struct TransformSelection : Selection {
+  inline static const Name GroupName = "Tr";
+  TransformSelection() : Selection(GroupName) {}
+};
+struct Style { inline static const Name TypeName = Name("St"); inline static Name Mutable = "Mu"; inline static int Count = 3; inline static const float Scale = 2.0f * 3; };
+int read(const Name& n) { return n.v; }
+int run() {
+  TransformSelection t;
+  Style::Mutable = Name("Zz");
+  return read(t.group) * 10000 + read(Style::TypeName) * 10 + (Style::TypeName == Name("St") ? 1 : 0) + read(Style::Mutable) * 100000000 + Style::Count + (int)Style::Scale;
+}

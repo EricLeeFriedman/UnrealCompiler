@@ -16,6 +16,8 @@
 
 namespace uc {
 
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* fn, u32* inst);
+
 namespace {
 
 enum class Rank : u8 {
@@ -47,6 +49,8 @@ struct Conv {
     Rank second_rank;
     bool second_qualifies;
     bool second_to_bool;
+    u8 second_depth;     // derived-to-base after it: how many classes up, 0 if none
+    bool second_to_void;
 };
 UC_ASSERT_PLAIN_DATA(Conv);
 
@@ -69,6 +73,10 @@ int compare_conv(const Conv& a, const Conv& b) {
         if (a.second_rank != b.second_rank) return a.second_rank < b.second_rank ? -1 : 1;
         if (a.second_qualifies != b.second_qualifies) return a.second_qualifies ? 1 : -1;
         if (a.second_to_bool != b.second_to_bool) return a.second_to_bool ? 1 : -1;
+        // (To the nearer of two bases, "operator T*()" of a TObjectPtr<T> to a
+        // UInteractiveToolPropertySet* before a UObject*; and to a base before void*.)
+        if (a.second_depth != 0 && b.second_depth != 0 && a.second_depth != b.second_depth) return a.second_depth < b.second_depth ? -1 : 1;
+        if (a.second_to_void != b.second_to_void && (a.second_depth != 0 || b.second_depth != 0)) return a.second_to_void ? 1 : -1;
         return 0;
     }
     if (a.rank == Rank::User || a.rank == Rank::Ellipsis) return 0;
@@ -92,6 +100,15 @@ bool has_keyword(Sema* s, u32 decl, Kw kw) {
     if (sx == nullptr) return false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Tok kind = tok_at(s, tok).kind;
+        // (Past "__declspec(dllimport)", "__attribute__((...))" and "alignas(...)":
+        // "CORE_API explicit FText(FString&&)".)
+        Kw before = tok > sx->spec_first ? kw_at(s, tok - 1) : Kw::none;
+        if (kind == Tok::LParen && (before == Kw::declspec || before == Kw::attribute || before == Kw::alignas_)) {
+            u32 after = skip_group(s, tok, sx->spec_end);
+            if (after <= tok) return false;
+            tok = after - 1;
+            continue;
+        }
         if (kind == Tok::Less || kind == Tok::LParen) return false;
         if (kw_at(s, tok) == kw) return true;
     }
@@ -547,6 +564,8 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             made.second_rank = pick.rank;
             made.second_qualifies = pick.qualifies;
             made.second_to_bool = pick.to_bool;
+            made.second_depth = pick.depth;
+            made.second_to_void = pick.to_void;
         }
         return made;
     }
@@ -860,6 +879,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             QualType from = canonical(s, arg.type) & ~kQualMask;
             if (from == (target & ~kQualMask)) return conv_of(Rank::Exact);
             if (type_of(s, from).kind != TypeKind::Record) return conv_of(Rank::None);
+            // (Nor from an object of a class with no conversion function to a number or an enum:
+            // "TArray({MakeTuple(a, b)})" beside TArray(EConstEval).)
+            u32 fn = 0;
+            u32 fn_inst = 0;
+            if (scalar_conversion(s, from, false, &fn, &fn_inst) == 0) return conv_of(Rank::None);
         }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a
@@ -1417,6 +1441,11 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         c.has_object = true;
     }
     bool maybe = (c.is_template && !deduced) || (c.has_object && c.conv[0].rank == Rank::Unknown);
+    // (A template whose arguments are not deduced: a parameter whose type names none of them,
+    // in the instance of the class it is a member of, takes its argument as any function's
+    // does, or not at all: "basic_string(const _Elem*, const _Alloc&)" beside a uint32.)
+    QualType owned = c.is_template && !deduced && owner_inst != 0 ? expr_decl_type(s, fn, owner_inst) : 0;
+    const Type ot2 = owned != 0 ? type_of(s, type_of(s, owned).canonical) : Type{};
     for (u32 i = 0; i < argc; ++i) {
         Conv conv = conv_of(Rank::Ellipsis);
         if (i < ft.c) {
@@ -1425,7 +1454,9 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
                 if (template_param_rejects(s, param, args[i])) {
                     return;
                 }
-                conv = conv_of(Rank::Unknown);
+                QualType known = !is_unresolved(s, param) ? param : ot2.kind == TypeKind::Function && ot2.c == ft.c ? s->type_lists.data[ot2.b + i] : 0;
+                if (known != 0 && is_unresolved(s, known)) known = 0;
+                conv = known != 0 && !args[i].is_list ? (set->no_user ? convert(s, args[i], known, false, false, 0) : convert_argument(s, args[i], known)) : conv_of(Rank::Unknown);
             } else {
                 conv = set->no_user ? convert(s, args[i], param, false, false, 0) : convert_argument(s, args[i], param);
             }
@@ -1855,10 +1886,20 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         // One template, as written and with its operands swapped ("a == b" where both are the
         // template's own kind): the operator as written.
         if (a.tmpl == b.tmpl && a.reversed != b.reversed) return a.reversed ? 1 : -1;
+        // One as written and one swapped, neither a member: ordered with the swapped one's
+        // parameters swapped back, and if that tells neither, the one as written.
+        if (a.reversed != b.reversed && !a.has_object && !b.has_object && a.conv_count == 2 && !a.tmpl_of_instance && !b.tmpl_of_instance) {
+            int order = function_template_order(s, a.tmpl, b.tmpl, 2, true);
+            if (order != 0) return order;
+            return a.reversed ? 1 : -1;
+        }
         if (a.reversed || b.reversed) return 0;
         if (a.has_object != b.has_object) return 0;
         // (Members of a class template's instance: only two templates of the one class.)
-        if ((a.tmpl_of_instance || b.tmpl_of_instance) && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
+        // A friend template defined in a class template, beside a template of a namespace: the
+        // class template's own parameters in the friend's are taken as types of their own.
+        bool friend_beside_free = a.tmpl_of_instance != b.tmpl_of_instance && !a.has_object;
+        if ((a.tmpl_of_instance || b.tmpl_of_instance) && !friend_beside_free && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
         int order = function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
         if (order != 0) return order;
         // (Alike but that one is constrained and the other is not: the constrained one.)
@@ -1974,6 +2015,8 @@ OverloadResult choose(Set* set) {
                 u8 level = c.conv[i].rank == Rank::Exact ? 1 : c.conv[i].rank == Rank::User || c.conv[i].rank == Rank::Ellipsis ? 3 : 2;
                 out.worst = max_of(out.worst, level);
                 if (c.conv[i].rank == Rank::Exact || c.conv[i].rank == Rank::Promotion) out.far = false;
+                u32 operand = c.reversed && c.conv_count == 2 ? 1 - i : i;
+                if (level == 3 && operand < 8) out.user_operands |= u8(1u << operand);
             }
             out.value = expr_of_declared(s, c.result, false);
             out.decl = c.decl;
@@ -2440,6 +2483,28 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             made.conv[made.conv_count++] = conv;
             set.list.push(made);
         }
+    }
+    if (copy_init && !braces && argc == 1 && !args[0].is_list && !same_class_argument && args[0].type != 0 && canonical_type(s, args[0].type).kind == TypeKind::Record) {
+        // "T x = s;" with s of another class: a constructor of T is given s itself, not what
+        // s converts itself to ([over.best.ics]/4); that is the conversion functions' part,
+        // which the copy and the move stand for here. ("return FIoStatusBuilder(..) << ..;"
+        // for a TIoStatusOr, by the builder's operator TIoStatusOr<T>, not TIoStatusOr(FIoStatus).)
+        u32 kept = 0;
+        for (u32 i = 0; i < set.list.count; ++i) {
+            const Candidate& cand = set.list.data[i];
+            bool to_self = cand.implicit == kImplicitCopy || cand.implicit == kImplicitMove;
+            if (cand.implicit == kImplicitNone && cand.decl != 0) {
+                QualType type = decl_type(s, cand.decl, cand.inst);
+                const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                if (ft.kind == TypeKind::Function && ft.c != 0) {
+                    const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+                    to_self = (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self;
+                }
+            }
+            if (!to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User) continue;
+            set.list.data[kept++] = cand;
+        }
+        set.list.count = kept;
     }
     if (braces && argc == 1 && args[0].is_list) {
         // "T{{a, b}}": the copy and the move are not made from the inner list by a constructor,

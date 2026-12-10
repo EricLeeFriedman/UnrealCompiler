@@ -1,0 +1,15 @@
+enum EName { A = 1, B = 2 };
+struct N {
+  int v;
+  N(EName e) : v(e) {}
+  N(const char* s) : v(*s) {}
+  N(const N& o) : v(o.v + 1000) {}
+};
+struct C { int m, k; C() : m(0), k(0) {} C(int a, int b) : m(a), k(b) {} ~C() {} };
+static int take(const C& c) { return c.m + c.k; }
+static C make() { return C(C(5, 6)); }
+struct H { N n; H() : n(N(N(A))) {} };
+int run() {
+  N n = N(N(B)); C c = C(C(3, 4)); H h;
+  return n.v + c.m * 10 + c.k * 100 + take(C(C(1, 2))) * 1000 + make().k * 10000 + N(N(A)).v * 100000 + h.n.v * 1000000;
+}

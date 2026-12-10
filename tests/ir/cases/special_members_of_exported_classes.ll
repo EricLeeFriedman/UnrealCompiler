@@ -388,6 +388,7 @@ define weak_odr dso_local dllexport void @"??1E27@N27@@UEAA@XZ"(ptr %this) comda
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
+  store ptr @"??_7E27@N27@@6B@", ptr %this, align 8
   %t0 = getelementptr inbounds i8, ptr %this, i64 24
   call void @"??1M27@@QEAA@XZ"(ptr %t0)
   call void @"??1D27@N27@@UEAA@XZ"(ptr %this)

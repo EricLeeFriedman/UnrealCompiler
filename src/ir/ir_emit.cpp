@@ -16676,13 +16676,15 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     Sema* s = m->s;
     ++stats->functions;
     u64 name_at = arena_pos(m->scratch);
-    bool named = decl != 0 ? sema_mangle(s, decl, 0, m->scratch) : sema_mangle_special(s, type, kind, is_virtual, m->scratch);
+    // (One declared "= default" in a class template: its instance's, "virtual ~TCommands() = default;".)
+    u32 decl_inst = decl != 0 && canonical_type(s, type).kind == TypeKind::Record ? canonical_type(s, type).d : 0;
+    bool named = decl != 0 ? sema_mangle(s, decl, decl_inst, m->scratch) : sema_mangle_special(s, type, kind, is_virtual, m->scratch);
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     if (!named || name.len == 0) {
         putf(m->out, "; not generated: a special member of an exported class: a function with no mangled name yet\n\n");
         return;
     }
-    u32 index = note_used(m, name, decl, 0, true);
+    u32 index = note_used(m, name, decl, decl_inst, true);
     if (m->used.data[index].defined) {
         --stats->functions;
         return;
@@ -16770,6 +16772,9 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
             // (Not the virtual bases: "??_D" ends those.)
             e->special_body = false;
             e->part = true;
+            // (The object is one of this class again while its members end, as a destructor
+            // written for it has it: its table, for virtual calls made meanwhile.)
+            if (plain_layout(s, type)->flags & kLayoutPolymorphic) store_table(e, str_lit("%this"), plain_layout(s, type));
             destroy_object(e, str_lit("%this"), type, 0);
             break;
         default: fail(e, "a special member of this kind"); break;

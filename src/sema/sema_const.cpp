@@ -1304,6 +1304,20 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
 
 // The value of member "o.f": see member_slot.
 bool eval_member(Eval* e, u32 node, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (e->cells == nullptr && s->p->nodes.data[node].first != 0 && s->p->nodes.data[s->p->nodes.data[node].first].kind == NodeKind::Construct) {
+        // Outside a call, "H().value" or "K{}.b": the object is made in cells of its own, and
+        // what is read of it outlives them where it is a number.
+        Temp temp = temp_begin(&s->scratch);
+        Cells own = {};
+        own.cap = 1024;
+        own.data = push_array<Value>(&s->scratch, own.cap);
+        e->cells = &own;
+        bool ok = eval_member(e, node, out, depth);
+        e->cells = nullptr;
+        temp_end(temp);
+        return ok && (out->object == 0 || fail(e, Why::Constant));
+    }
     u32 object = 0;
     u32 at = 0;
     QualType type = 0;
@@ -3232,6 +3246,33 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
         out->reserved = kArgMember;
         out->type = type_member_pointer(s, canonical(s, field_type), canonical(s, cls) & ~kQualMask);
         out->value = static_cast<u64>(offset);
+        return true;
+    }
+    if (d.kind == DeclKind::Function && !(d.flags & kDeclSpecialization)) {
+        // "&T::Create" of a static member function, found through a parameter's class
+        // ("Helper<F*, &T::Create>"): its address, where it is the only one of that name.
+        const Scope& scope = p->scopes.data[d.scope];
+        bool is_static = true;
+        if (scope.kind == ScopeKind::Class) {
+            const DeclSyntax* sx = syntax_or_null(s, member_declaration(s, decl, inst));
+            is_static = sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+        }
+        QualType type = decl_type(s, decl, inst);
+        if (!is_static || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+            const Decl& other = p->decls.data[x];
+            if (x == decl || other.scope != d.scope) continue;
+            if (++steps > 16 || other.kind != DeclKind::Function) return false;
+            // (Declared again, with the same type, is the same function.)
+            QualType again = decl_type(s, x, inst);
+            if (again == 0 || is_unresolved(s, again) || canonical(s, again) != canonical(s, type)) return false;
+        }
+        *out = {};
+        out->kind = ArgKind::Value;
+        out->reserved = kArgFunction;
+        out->type = type_pointer(s, canonical(s, type) & ~kQualMask);
+        out->value = (u64{inst} << 32) | decl;
         return true;
     }
     if (d.kind == DeclKind::FunctionTemplate && tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) {

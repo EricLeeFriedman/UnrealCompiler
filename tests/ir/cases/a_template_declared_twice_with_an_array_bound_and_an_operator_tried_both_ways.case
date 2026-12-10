@@ -1,0 +1,14 @@
+template <int N, class T> struct Vec { T v[N]; };
+template <class T> int eq(const Vec<1, T>&, const Vec<1, T>&) { return 1; }
+template <int N, class T> int eq(const Vec<N, T>&, const Vec<N, T>&) { return 2; }
+template <int SIZE> static int fmt(const char* f, char (&buf)[SIZE], int x);
+template <int SIZE> static int fmt(const char* f, char (&buf)[SIZE], int x) { return SIZE + x; }
+struct P { int* p; };
+template <class T> bool operator==(const T& a, decltype(nullptr)) { return a.p == nullptr; }
+template <class T> bool operator==(decltype(nullptr), const T& b) { return b.p == nullptr; }
+int run() {
+  Vec<1, int> a{}; Vec<2, int> b{};
+  char buf[8];
+  P p{nullptr};
+  return eq(a, a) + 10 * eq(b, b) + 100 * fmt("x", buf, 1) + (nullptr == p ? 1000 : 0);
+}

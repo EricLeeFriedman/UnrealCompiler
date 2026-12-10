@@ -1803,6 +1803,13 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         // One template, as written and with its operands swapped ("a == b" where both are the
         // template's own kind): the operator as written.
         if (a.tmpl == b.tmpl && a.reversed != b.reversed) return a.reversed ? 1 : -1;
+        // One as written and one swapped, neither a member: ordered with the swapped one's
+        // parameters swapped back, and if that tells neither, the one as written.
+        if (a.reversed != b.reversed && !a.has_object && !b.has_object && a.conv_count == 2 && !a.tmpl_of_instance && !b.tmpl_of_instance) {
+            int order = function_template_order(s, a.tmpl, b.tmpl, 2, true);
+            if (order != 0) return order;
+            return a.reversed ? 1 : -1;
+        }
         if (a.reversed || b.reversed) return 0;
         if (a.has_object != b.has_object) return 0;
         // (Members of a class template's instance: only two templates of the one class.)

@@ -1,0 +1,47 @@
+int g_seen = 0;
+struct Base {
+  int x;
+  Base(int v) : x(v) { g_seen += v; }
+  virtual int get() { return x; }
+  virtual ~Base() { g_seen += 1000; }
+};
+namespace ns {
+struct Left : virtual Base {
+  int l;
+  Left() : Base(7), l(1) {}
+  virtual int left() { return l + x; }
+};
+template <class T> struct Right : virtual Base {
+  T r;
+  Right() : Base(9), r(2) {}
+  virtual int right() { return static_cast<int>(r) * 10; }
+};
+}  // namespace ns
+struct Both : ns::Left, ns::Right<int> {
+  int z;
+  Both() : Base(5), z(3) {}
+  int left() override { return 100; }
+};
+struct Deeper : Both {
+  Deeper() : Base(11) {}
+};
+int pick(Base* b) { return b ? b->get() : -1; }
+int run() {
+  int r = 0;
+  {
+    Both b;
+    r += b.left() + b.right() + b.x * 1000 + b.z * 10000;
+    ns::Left* lp = &b;
+    r += lp->left() * 100000;
+    r += pick(&b) * 1000000;
+    Both* none = nullptr;
+    r += pick(none) + 1;
+  }
+  {
+    Deeper d;
+    r += d.x * 3;
+    ns::Left l;
+    r += l.left();
+  }
+  return r + g_seen;
+}

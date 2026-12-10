@@ -1555,6 +1555,38 @@ bool sema_mangle_class(Sema* s, QualType record, Arena* out) {
     return true;
 }
 
+bool sema_mangle_table(Sema* s, QualType record, const Entity* path, u32 path_len, bool vbtable, Arena* out) {
+    if (record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record || path_len > 4) return false;
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    u64 start = out->pos;
+    put(&m, vbtable ? str_lit("??_8") : str_lit("??_7"));
+    // Each class as a type is its key's letter and then its name: the letters are taken out
+    // once all is written (the names remembered for back-references point into the text).
+    u64 letters[5] = {};
+    u32 letter_count = 0;
+    letters[letter_count++] = out->pos;
+    bool ok = put_type(&m, canonical(s, record) & ~kQualMask, false);
+    if (ok) put(&m, vbtable ? str_lit("7B") : str_lit("6B"));
+    for (u32 i = 0; i < path_len && ok; ++i) {
+        QualType named = type_record(s, tag_key(s, path[i].decl), path[i].inst);
+        ok = named != 0 && !is_unresolved(s, named) && canonical_type(s, named).kind == TypeKind::Record;
+        letters[letter_count++] = out->pos;
+        ok = ok && put_type(&m, canonical(s, named) & ~kQualMask, false);
+    }
+    if (ok) put(&m, '@');
+    if (!ok) {
+        out->pos = start;
+        return false;
+    }
+    for (u32 i = letter_count; i-- > 0;) {
+        std::memmove(out->base + letters[i], out->base + letters[i] + 1, out->pos - letters[i] - 1);
+        --out->pos;
+    }
+    return true;
+}
+
 bool sema_mangle_type(Sema* s, QualType type, Arena* out) {
     if (type == 0 || is_unresolved(s, type)) return false;
     Mangler m = {};

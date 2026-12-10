@@ -69,6 +69,20 @@
 
 namespace uc {
 
+// The special members a class declares itself, by kSpecial kind: the declaration (the last
+// one of a kind), and whether it is "= default" or "= delete". `any_constructor` for any
+// constructor at all, a template's included.
+struct DeclaredSpecials {
+    u32 decl[kSpecialDestructor + 1];
+    bool defaulted[kSpecialDestructor + 1];
+    bool deleted[kSpecialDestructor + 1];
+    bool any_constructor;
+    bool callable_empty;  // a constructor that can be called with no arguments
+};
+UC_ASSERT_PLAIN_DATA(DeclaredSpecials);
+
+static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout);
+
 namespace {
 
 // kPair: a pointer to a member function of a class with more than one base, the function's address
@@ -206,6 +220,9 @@ struct Module {
     Array<QualType> tables;        // the classes whose table of virtual functions the module defines
     Array<QualType> deleters;      // the classes whose destructor for "delete" the module defines
     Array<u64> thunks;             // the deleting destructors with "this" adjusted the module defines: class << 32 | offset
+    Array<QualType> specials;      // the special members, given without being declared (or "= default"), of
+    Array<u32> special_kinds;      //   classes with virtual bases the module defines (called by name): the
+    Array<u32> special_decls;      //   class, the kSpecial kind, and the declaration that is "= default", or 0
     bool uses_delete;
     bool uses_new;                 // "operator new(size_t)", and the three below: the array form, and the two that free
     bool uses_new_array;
@@ -276,6 +293,11 @@ struct Emit {
     bool is_destructor;    // the function is a destructor: a return goes on to destroy the members
     bool moving;           // an object is being moved member by member: a member's own function that moves is the one called
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
+    bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
+                           //   object, whose virtual bases are not this one's to make or end
+    bool special_body;     // set for one object of a class with virtual bases: it is the special member
+                           //   being generated itself, made member by member and not by a call of it
+    bool part_call;        // set for one call of a constructor: of a base's part (its last argument 0)
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
     u32 epilogue;          // a destructor: the label where that begins
@@ -501,6 +523,8 @@ bool is_reference(Sema* s, QualType type) {
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth);
+bool part_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset);
+bool part_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset);
 
 // Whether objects of this type are plain bytes: a scalar, or an array or a plain class of them.
 bool plain_type(Sema* s, QualType type, u32 depth) {
@@ -535,9 +559,9 @@ bool takes_own_class(Sema* s, u32 fn, u32 inst, QualType self) {
     return (canonical(s, named) & ~kQualMask) == (canonical(s, self) & ~kQualMask);
 }
 
-// A class the generator handles: no virtual base, at most one table of virtual functions with
-// no destructor in it, and bases and members
-// that are handled too. Its objects are so many bytes in memory. Whether copying one is
+// A class the generator handles: no virtual base with a vtordisp, tables of virtual functions
+// whose functions take "this" where it can be given them, and bases and members that are
+// handled too. Its objects are so many bytes in memory. Whether copying one is
 // copying the bytes, and whether ending one does anything, bytes_class and needs_destruction
 // say.
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
@@ -546,8 +570,12 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
     // its members may be laid out since.)
     u64 key = (u64{layout->inst} << 32) | layout->decl;
     if (s->plain_classes.find(key) != nullptr) return true;
-    if (layout->flags & kLayoutVbptr) return false;
-    if (layout->vbase_count != 0 || depth > 32) return false;
+    if (depth > 32) return false;
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        // (A virtual base with a vtordisp in front of it: what the constructors put there, and
+        // the thunks that read it, are not made.)
+        if (s->bases.data[layout->first_base + i].vtordisp) return false;
+    }
     if (layout->flags & kLayoutPolymorphic) {
         // Its tables known; and each function in a table that is not at the object's start
         // taking "this" where that table is (one that takes it elsewhere, an override of
@@ -575,8 +603,8 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
                 const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &owner_why) : nullptr;
                 u64 owner_at = 0;
                 ok = ol != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) && place <= tables.data[t].offset &&
-                     (base_layout_at(s, layout, ol, tables.data[t].offset - place, 0) ||
-                      (base_layout_place(s, layout, ol, &owner_at, 0) && owner_at + place < tables.data[t].offset));
+                     (part_layout_at(s, layout, ol, tables.data[t].offset - place) ||
+                      (part_layout_place(s, layout, ol, &owner_at) && owner_at + place < tables.data[t].offset));
             }
         }
         temp_end(temp);
@@ -658,6 +686,8 @@ bool bytes_type(Sema* s, QualType type, u32 depth) {
 bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
     const Parser* p = s->p;
     if (depth > 32) return false;
+    // (One with virtual bases is made and copied by its special members, which find them.)
+    if (layout->vbase_count != 0) return false;
     const RecordLayout copy = *layout;
     QualType self = type_record(s, tag_key(s, copy.name_decl != 0 ? copy.name_decl : copy.decl), copy.inst);
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
@@ -884,6 +914,34 @@ bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
         const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
         u64 within = 0;
         if (inner != nullptr && base_layout_place(s, inner, target, &within, depth + 1)) {
+            *offset = base.offset + within;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The same in a whole object of `layout`'s class, where it is known: also in one of its virtual
+// bases, where the whole object has that.
+bool part_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset) {
+    if (base_layout_at(s, layout, target, offset, 0)) return true;
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (inner != nullptr && base.offset <= offset && base_layout_at(s, inner, target, offset - base.offset, 0)) return true;
+    }
+    return false;
+}
+
+bool part_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset) {
+    if (base_layout_place(s, layout, target, offset, 0)) return true;
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        u64 within = 0;
+        if (inner != nullptr && base_layout_place(s, inner, target, &within, 0)) {
             *offset = base.offset + within;
             return true;
         }
@@ -1268,6 +1326,8 @@ Str zero_text(Sema* s, QualType type, Scalar sc) {
     return str_lit("0");
 }
 
+Str temp_slot(Emit* e, u32 size, u32 align);
+
 Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
     Sema* s = e->s;
     Val made = {};
@@ -1349,6 +1409,30 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
             putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(v.text));
             putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %s%llu\n", S(moved), S(v.text), down ? "-" : "", static_cast<unsigned long long>(offset));
             putf(e->out, "  %.*s = select i1 %.*s, ptr null, ptr %.*s\n", S(made.text), S(is_null), S(moved));
+            return made;
+        }
+        if (classes && from_class != to_class && !class_offset(s, from_class, to_class, &offset, &down)) {
+            // To a virtual base: where the object's vbtable says it is. A null pointer stays
+            // null, and is not looked into.
+            Str slot = temp_slot(e, 8, 8);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str is_null = temp_name(e);
+            putf(e->out, "  store ptr null, ptr %.*s, align 8\n", S(slot));
+            putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(v.text));
+            u32 look = e->labels++;
+            u32 done = e->labels++;
+            branch_if(e, is_null, done, look);
+            begin_block(e, look);
+            Str place = virtual_base_part(e, v.text, from_class, to_class);
+            if (e->why != nullptr) return Val{};
+            if (place.len == 0) return fail(e, "a pointer converted to one to a class it is not derived from");
+            ensure_block(e);
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(place), S(slot));
+            branch(e, done);
+            begin_block(e, done);
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(made.text), S(slot));
             return made;
         }
     }
@@ -1639,25 +1723,38 @@ QualType layout_type(Sema* s, const RecordLayout* layout) {
 // then "@". On `out`; empty if a class has no name.
 Str table_name(Sema* s, QualType type, const VTableAt* tables, u32 count, u32 table, Arena* out) {
     u64 start = arena_pos(out);
-    put(out, str_lit("??_7"));
-    if (!sema_mangle_class(s, type, out)) {
+    (void)count;
+    if (!sema_mangle_table(s, type, tables[table].path, tables[table].path_len, false, out)) {
         arena_reset_to(out, start);
         return Str{};
     }
-    put(out, str_lit("6B"));
-    if (count > 1) {
-        QualType named = type_record(s, tag_key(s, tables[table].named_decl), tables[table].named_inst);
-        if (!sema_mangle_class(s, named, out)) {
-            arena_reset_to(out, start);
-            return Str{};
-        }
-    }
-    put(out, str_lit("@"));
     return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};
 }
 
 // Stores, in the object of `layout`'s class at `to`, the pointers to the class's tables of
 // virtual functions, if it has any; the module then defines the tables.
+// Where the pointer to the table `offset` bytes into an object of `layout`'s class is, in the
+// object at `object`: one in a virtual base is where the object's vbtable says that base is (the
+// object may be a part of a bigger one).
+Str table_address(Emit* e, Str object, const RecordLayout* layout, u64 offset) {
+    Sema* s = e->s;
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr || base.offset > offset || offset - base.offset >= (bl->nv_size != 0 ? bl->nv_size : 1)) continue;
+        u32 index = 0;
+        if (!vbtable_index(s, layout, bl, &index, 0)) {
+            fail(e, "a table of virtual functions in a virtual base whose place is not known");
+            return Str{};
+        }
+        return offset_address(e, virtual_base_address(e, object, layout->vbptr_offset, index), offset - base.offset);
+    }
+    return offset_address(e, object, offset);
+}
+
+u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
+
 void store_table(Emit* e, Str to, const RecordLayout* layout) {
     Sema* s = e->s;
     if (e->why != nullptr || !(layout->flags & kLayoutPolymorphic)) return;
@@ -1677,9 +1774,204 @@ void store_table(Emit* e, Str to, const RecordLayout* layout) {
             fail(e, "a class whose table of virtual functions has no name yet");
             return;
         }
-        Str at = offset_address(e, to, tables.data[t].offset);
+        Str at = table_address(e, to, layout, tables.data[t].offset);
+        if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr @\"%.*s\", ptr %.*s, align 8\n", S(name), S(at));
+    }
+}
+
+// ---- virtual bases ---------------------------------------------------------------------------
+//
+// An object of a class with virtual bases has a vbptr in each part that has virtual bases of
+// its own: it points at a vbtable, one for each part of each class, which says where the part's
+// virtual bases are from it. The constructor of the whole object (its last argument 1) stores
+// the vbptrs and makes the virtual bases, before its bases' constructors (given 0) make the
+// rest; its destructor ends the virtual bases after the rest ("??_D").
+
+// A vbptr of an object of a class: where it is, the part whose it is (the outermost there), and
+// the class that tells the object's vbtables apart in their names.
+struct VbptrAt {
+    u64 offset;
+    u64 owner_at;
+    const RecordLayout* owner;
+    Entity named;
+};
+UC_ASSERT_PLAIN_DATA(VbptrAt);
+
+static bool collect_vbptrs(Sema* s, const RecordLayout* layout, u64 at, Entity named, VbptrAt* out, u32* count, u32 depth) {
+    if (depth > 32) return false;
+    Entity self = Entity{layout->name_decl != 0 ? layout->name_decl : layout->decl, layout->inst};
+    if (layout->flags & kLayoutVbptr) {
+        u64 place = at + layout->vbptr_offset;
+        bool have = false;
+        for (u32 i = 0; i < *count && !have; ++i) have = out[i].offset == place;
+        if (!have) {
+            if (*count == 32) return false;
+            // (Shared with a base: named as that base's is, by the first base on the way.)
+            Entity name = named.decl != 0 ? named : layout->shared_vbptr_base.decl != 0 ? layout->shared_vbptr_base : self;
+            out[(*count)++] = VbptrAt{place, at, layout, name};
+        }
+    }
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) return false;
+        if (bl->vbase_count == 0) continue;
+        if (!collect_vbptrs(s, bl, at + base.offset, named.decl != 0 ? named : Entity{base.decl, base.inst}, out, count, depth + 1)) return false;
+    }
+    return true;
+}
+
+// The vbptrs of an object of `layout`'s class, its own parts' and then its virtual bases'.
+static bool object_vbptrs(Sema* s, const RecordLayout* layout, VbptrAt* out, u32* count) {
+    *count = 0;
+    if (!collect_vbptrs(s, layout, 0, Entity{}, out, count, 0)) return false;
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) return false;
+        if (bl->vbase_count != 0 && !collect_vbptrs(s, bl, base.offset, Entity{base.decl, base.inst}, out, count, 1)) return false;
+    }
+    return true;
+}
+
+// Where virtual base `vbase` is in a whole object of `layout`'s class.
+static bool vbase_offset(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u64* offset) {
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        if (layout_of(s, base.decl, base.inst, &why) == vbase) {
+            *offset = base.offset;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The entry of virtual base `vbase` among the bases of `layout`'s class, or null.
+static const BasePlace* vbase_entry(Sema* s, const RecordLayout* layout, const RecordLayout* vbase) {
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
+        const BasePlace* base = &s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        if (layout_of(s, base->decl, base->inst, &why) == vbase) return base;
+    }
+    return nullptr;
+}
+
+// Whether the class of `layout` is abstract: a slot of one of its tables is pure.
+bool class_abstract(Sema* s, const RecordLayout* layout) {
+    if (!(layout->flags & kLayoutPolymorphic)) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Array<VTableAt> tables = {};
+    tables.init(&s->scratch);
+    bool pure = false;
+    if (sema_vtables(s, layout->decl, layout->inst, &tables)) {
+        for (u32 t = 0; t < tables.count && !pure; ++t) {
+            Array<VSlot> slots = {};
+            slots.init(&s->scratch);
+            if (!sema_vtable_at(s, layout->decl, layout->inst, tables.data[t].offset, &slots)) continue;
+            for (u32 i = 0; i < slots.count && !pure; ++i) pure = slots.data[i].kind == kSlotPure;
+        }
+    }
+    temp_end(temp);
+    return pure;
+}
+
+// Where "this" points in an object of `layout`'s class for its destructor "delete" calls: at the
+// first of its tables that has the destructor's slot (at the start, but for a class whose
+// destructor overrides a virtual base's).
+u64 deleter_shift(Sema* s, const RecordLayout* layout) {
+    if (layout->vbase_count == 0 || !(layout->flags & kLayoutPolymorphic)) return 0;
+    Temp temp = temp_begin(&s->scratch);
+    Array<VTableAt> tables = {};
+    tables.init(&s->scratch);
+    u64 shift = 0;
+    bool found = false;
+    if (sema_vtables(s, layout->decl, layout->inst, &tables)) {
+        for (u32 t = 0; t < tables.count && !found; ++t) {
+            Array<VSlot> slots = {};
+            slots.init(&s->scratch);
+            if (!sema_vtable_at(s, layout->decl, layout->inst, tables.data[t].offset, &slots)) continue;
+            for (u32 i = 0; i < slots.count && !found; ++i) {
+                if (slots.data[i].kind != kSlotDestructor) continue;
+                shift = tables.data[t].offset;
+                found = true;
+            }
+        }
+    }
+    temp_end(temp);
+    return shift;
+}
+
+// Stores, in the whole object of `layout`'s class at `to`, its vbptrs; the vbtables are defined
+// in the module (and only that, with `to` empty).
+void store_vbptrs(Emit* e, Str to, const RecordLayout* layout) {
+    Sema* s = e->s;
+    Module* m = e->m;
+    if (e->why != nullptr) return;
+    VbptrAt vbptrs[32] = {};
+    u32 count = 0;
+    if (!object_vbptrs(s, layout, vbptrs, &count)) {
+        fail(e, "an object with more virtual bases than are followed");
+        return;
+    }
+    QualType type = layout_type(s, layout);
+    bool exported = layout->inst == 0 ? sema_declspec(s, layout->decl, str_lit("dllexport")) : sema_exported_base(s, layout->inst);
+    Array<VTableAt> names = {};
+    names.init(m->scratch);
+    if (!sema_vbtables(s, layout->decl, layout->inst, &names)) {
+        fail(e, "a class whose vbtables are not known");
+        return;
+    }
+    for (u32 v = 0; v < count && e->why == nullptr; ++v) {
+        const VbptrAt at = vbptrs[v];
+        const VTableAt* named = nullptr;
+        for (u32 k = 0; k < names.count && named == nullptr; ++k) {
+            if (names.data[k].offset == at.offset) named = &names.data[k];
+        }
+        u64 name_at = arena_pos(m->scratch);
+        if (named == nullptr || !sema_mangle_table(s, type, named->path, named->path_len, true, m->scratch)) {
+            fail(e, "a class whose vbtable has no name yet");
+            return;
+        }
+        Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+        // Its entries: the vbptr's place in its part, back; then each of the part's virtual
+        // bases, in the part's own order, from the vbptr.
+        const RecordLayout* order[32] = {};
+        u32 vbases = 0;
+        if (!collect_vbases(s, at.owner, order, &vbases, 32, 0)) {
+            fail(e, "an object with more virtual bases than are followed");
+            return;
+        }
+        i64 entries[33] = {};
+        entries[0] = -static_cast<i64>(at.offset - at.owner_at);
+        for (u32 k = 0; k < vbases; ++k) {
+            u32 index = 0;
+            u64 where = 0;
+            if (!vbtable_index(s, at.owner, order[k], &index, 0) || index > vbases || !vbase_offset(s, layout, order[k], &where)) {
+                fail(e, "a virtual base whose place is not known");
+                return;
+            }
+            entries[index] = static_cast<i64>(where) - static_cast<i64>(at.offset);
+        }
+        u64 text_at = arena_pos(m->scratch);
+        putf(m->scratch, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s unnamed_addr constant [%u x i32] [", S(name), S(name),
+             exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local", vbases + 1);
+        for (u32 k = 0; k <= vbases; ++k) putf(m->scratch, "%si32 %lld", k != 0 ? ", " : "", static_cast<long long>(entries[k]));
+        put(m->scratch, str_lit("], comdat, align 4\n\n"));
+        Str text = Str{reinterpret_cast<const char*>(m->scratch->base) + text_at, arena_pos(m->scratch) - text_at};
+        u32 used = note_used(m, name, 0, 0, false);
+        if (!m->used.data[used].defined) {
+            m->used.data[used].defined = true;
+            m->static_definitions.push(text);
+        }
+        if (to.len == 0) continue;  // (defined only)
+        Str place = offset_address(e, to, at.offset);
+        ensure_block(e);
+        putf(e->out, "  store ptr @\"%.*s\", ptr %.*s, align 8\n", S(name), S(place));
     }
 }
 
@@ -1801,11 +2093,28 @@ u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
 Val load(Emit* e, Val lvalue);
 void store(Emit* e, Val v, Str address);
 
+const Scope& home_scope(const Parser* p, u32 fn);
+
+// Whether `fn` (in `inst`) is a constructor of a class with virtual bases: one that takes, last,
+// whether it makes the whole object (1) or a base's part of one (0), which does not make the
+// virtual bases.
+bool constructor_takes_flag(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    if (p->decls.data[fn].name != kNameConstructor) return false;
+    u32 owner = home_scope(p, fn).owner;
+    if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, tag_key(s, owner), class_instance(s, inst), &why);
+    return layout != nullptr && layout->vbase_count != 0;
+}
+
 // A call of a class's own destructor, copy constructor or copy assignment, `fn`, for the
 // object at `object`, with the object at `other` for the two that take one.
 void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    bool part = e->part_call;
+    e->part_call = false;
     if (e->why != nullptr) return;
     u64 start = arena_pos(e->scratch);
     if (!sema_mangle(s, fn, inst, e->scratch)) {
@@ -1827,8 +2136,83 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
         putf(e->out, "  call void @\"%.*s\"(ptr %.*s)\n", S(name), S(object));
     } else {
         Str ignored = temp_name(e);
-        putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s, ptr %.*s)\n", S(ignored), S(name), S(object), S(other));
+        putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s, ptr %.*s", S(ignored), S(name), S(object), S(other));
+        if (constructor_takes_flag(s, fn, inst)) putf(e->out, ", i32 %d", part ? 0 : 1);
+        put(e->out, str_lit(")\n"));
     }
+}
+
+// Whether the class of `layout` names `base` among its bases itself.
+bool direct_base(Sema* s, const RecordLayout* layout, const RecordLayout* base) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, layout->decl, layout->inst, &def, &env, &why)) return false;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (layout_of(s, bases[i].decl, bases[i].inst, &why) == base) return true;
+    }
+    return false;
+}
+
+// A call of the special member `kind` (a constructor that is the default, a copy or a move, or
+// an assignment that copies or moves) of class `type`, which has virtual bases, for the object at
+// `to` (with the one at `from` for those that take one): the class's own by its name, or the one
+// it is given, which the module then defines. A constructor of a base's part (`part`) is told
+// so by its last argument.
+void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part) {
+    Sema* s = e->s;
+    Module* m = e->m;
+    if (e->why != nullptr) return;
+    const RecordLayout* found = plain_layout(s, type);
+    if (found == nullptr) {
+        fail(e, "an object of a class that is not plain");
+        return;
+    }
+    const RecordLayout layout = *found;
+    bool assign = kind == kSpecialCopyAssign || kind == kSpecialMoveAssign;
+    bool moving = kind == kSpecialMove || kind == kSpecialMoveAssign;
+    if (kind != kSpecialDefault) {
+        u32 own = own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, moving);
+        if (own != 0) {
+            e->part_call = part;
+            special_call(e, own, layout.inst, to, from);
+            return;
+        }
+    }
+    DeclaredSpecials declared = declared_specials(s, &layout);
+    if (moving) {
+        // (A class that declares a copy, an assignment or a destructor is given no move: its
+        // copy does.)
+        bool any = declared.decl[kSpecialCopy] != 0 || declared.decl[kSpecialCopyAssign] != 0 || declared.decl[kSpecialMoveAssign] != 0 ||
+                   declared.decl[kSpecialDestructor] != 0 || declared.decl[kSpecialMove] != 0;
+        if (any && declared.decl[kind] == 0) kind = assign ? kSpecialCopyAssign : kSpecialCopy;
+    }
+    u32 decl = declared.defaulted[kind] ? declared.decl[kind] : 0;
+    QualType self = canonical(s, type) & ~kQualMask;
+    u64 name_at = arena_pos(m->scratch);
+    bool named = decl != 0 ? sema_mangle(s, decl, 0, m->scratch) : sema_mangle_special(s, self, kind, false, m->scratch);
+    if (!named) {
+        fail(e, "a special member with no mangled name yet");
+        return;
+    }
+    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+    note_used(m, name, decl, 0, true);
+    bool listed = false;
+    for (u32 i = 0; i < m->specials.count && !listed; ++i) listed = m->specials.data[i] == self && m->special_kinds.data[i] == kind;
+    if (!listed) {
+        m->specials.push(self);
+        m->special_kinds.push(kind);
+        m->special_decls.push(decl);
+    }
+    ensure_block(e);
+    Str ignored = temp_name(e);
+    putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s", S(ignored), S(name), S(to));
+    if (kind != kSpecialDefault) putf(e->out, ", ptr %.*s", S(from));
+    if (!assign) putf(e->out, ", i32 %d", part ? 0 : 1);
+    put(e->out, str_lit(")\n"));
 }
 
 // Ends the object of `type` at `address`: its class's destructor, or with none of its own
@@ -1836,6 +2220,8 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
 void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    bool part = e->part;
+    e->part = false;
     if (e->why != nullptr) return;
     if (const LambdaInfo* held = closure_with_objects(e->m, s, type)) {
         // A closure: the objects it holds copies of, last captured first.
@@ -1905,20 +2291,39 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
     u32 own = own_special(s, &layout, kNameDestructor);
     if (own != 0) {
         special_call(e, own, layout.inst, address, Str{});
+    } else {
+        for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
+            u32 field = s->field_decls.data[layout.first_field + i];
+            if (p->decls.data[field].kind != DeclKind::Field) continue;
+            QualType field_type = decl_type(s, field, layout.inst);
+            if (!needs_destruction(s, field_type, 0)) continue;
+            destroy_object(e, offset_address(e, address, s->field_offsets.data[layout.first_field + i] / 8), field_type & ~kQualMask, depth + 1);
+        }
+        for (u32 i = layout.base_count - layout.vbase_count; i-- > 0 && e->why == nullptr;) {
+            const BasePlace base = s->bases.data[layout.first_base + i];
+            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+            if (bl == nullptr) continue;
+            e->part = true;
+            destroy_object(e, offset_address(e, address, base.offset), layout_type(s, bl), depth + 1);
+        }
+    }
+    // The whole object's virtual bases, last made first, after the rest (as "??_D" ends them):
+    // a part's are not its own to end.
+    if (part || layout.vbase_count == 0) return;
+    const RecordLayout* order[32] = {};
+    u32 vbases = 0;
+    if (!collect_vbases(s, &layout, order, &vbases, 32, 0)) {
+        fail(e, "an object with more virtual bases than are followed");
         return;
     }
-    for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
-        u32 field = s->field_decls.data[layout.first_field + i];
-        if (p->decls.data[field].kind != DeclKind::Field) continue;
-        QualType field_type = decl_type(s, field, layout.inst);
-        if (!needs_destruction(s, field_type, 0)) continue;
-        destroy_object(e, offset_address(e, address, s->field_offsets.data[layout.first_field + i] / 8), field_type & ~kQualMask, depth + 1);
-    }
-    for (u32 i = layout.base_count; i-- > 0 && e->why == nullptr;) {
-        const BasePlace base = s->bases.data[layout.first_base + i];
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr) continue;
-        destroy_object(e, offset_address(e, address, base.offset), layout_type(s, bl), depth + 1);
+    for (u32 i = vbases; i-- > 0 && e->why == nullptr;) {
+        u64 offset = 0;
+        if (!vbase_offset(s, &layout, order[i], &offset)) {
+            fail(e, "a virtual base whose place is not known");
+            return;
+        }
+        e->part = true;
+        destroy_object(e, offset_address(e, address, offset), layout_type(s, order[i]), depth + 1);
     }
 }
 
@@ -1981,6 +2386,10 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
 void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    bool part = e->part;
+    bool body = e->special_body;
+    e->part = false;
+    e->special_body = false;
     if (e->why != nullptr) return;
     const RecordLayout* found = plain_layout(s, type);
     if (found == nullptr || depth > 16) {
@@ -1988,6 +2397,12 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         return;
     }
     const RecordLayout layout = *found;
+    if (layout.vbase_count != 0 && !body) {
+        // (A class with virtual bases: by its special member, which finds them.)
+        u32 kind = assign ? (e->moving ? kSpecialMoveAssign : kSpecialCopyAssign) : (e->moving ? kSpecialMove : kSpecialCopy);
+        call_special(e, type, kind, to, from, part);
+        return;
+    }
     if (bytes_class(s, &layout, 0)) {
         copy_bytes(e, to, from, plain_layout(s, type), assign);
         return;
@@ -2014,8 +2429,25 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             return;
         }
         QualType base_type = layout_type(s, bl);
-        Str a = offset_address(e, to, base.offset);
-        Str b = offset_address(e, from, base.offset);
+        Str a = {};
+        Str b = {};
+        if (base.is_virtual) {
+            // A virtual base: a copy constructor's are made by the whole object's (see
+            // emit_special); an assignment assigns those it names directly, where each
+            // object's vbtable says they are.
+            if (!assign || !direct_base(s, &layout, bl)) continue;
+            u32 index = 0;
+            if (!vbtable_index(s, &layout, bl, &index, 0)) {
+                fail(e, "a virtual base whose place is not known");
+                return;
+            }
+            a = virtual_base_address(e, to, layout.vbptr_offset, index);
+            b = virtual_base_address(e, from, layout.vbptr_offset, index);
+        } else {
+            a = offset_address(e, to, base.offset);
+            b = offset_address(e, from, base.offset);
+        }
+        e->part = true;
         copy_object(e, a, b, base_type, assign, depth + 1);
     }
     if (!assign) store_table(e, to, plain_layout(s, type));
@@ -5172,6 +5604,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->into = Str{};
     bool direct = e->direct;
     e->direct = false;
+    bool part_call = e->part_call;
+    e->part_call = false;
     // (A constructor is called for an object at `constructed`, not for an expression.)
     Expr typed = constructed.len != 0 || e->call_type != 0 ? Expr{} : body_expr(&e->typer, node);
     if (constructed.len == 0 && e->call_type == 0 && typed.type == 0) return fail(e, "a call with no type");
@@ -5608,6 +6042,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if (args[i].scalar.kind == kNone || args[i].scalar.kind == kVoid) return fail(e, "an argument of this type");
         putf(e->out, "%s%s %.*s", reg_type(args[i].scalar), args[i].scalar.kind == kBool ? " zeroext" : "", S(args[i].text));
     }
+    if (constructed.len != 0 && constructor_takes_flag(s, callee, callee_inst)) putf(e->out, ", i32 %d", part_call ? 0 : 1);
     put(e->out, str_lit(")\n"));
     if (result.how == kPassCoerced) {
         // The integer is the object's bytes.
@@ -7007,6 +7442,7 @@ Val delete_expr(Emit* e, u32 node) {
     bool is_class = canonical_type(s, held).kind == TypeKind::Record;
     bool by_table = false;
     u32 table_slot = 0;
+    u64 table_at = 0;
     if (canonical_type(s, held).kind == TypeKind::Builtin && canonical_type(s, held).builtin == Builtin::Void) return fail(e, "delete of a pointer to void");
     if (canonical_type(s, held).kind == TypeKind::Array || !sema_size_align(s, held, &size, &align, &why) || size == 0) return fail(e, "delete of this type");
     if (align > 16 && is_array) return fail(e, "delete of an array of a type aligned more than the allocator aligns");
@@ -7016,13 +7452,21 @@ Val delete_expr(Emit* e, u32 node) {
         if (layout->flags & kLayoutPolymorphic) {
             // Through a virtual destructor the object's own class says what is ended and how
             // much is freed: the function in its table's destructor slot does both.
-            Array<VSlot> slots = {};
-            slots.init(e->scratch);
-            if (!sema_vtable(s, layout->decl, layout->inst, &slots)) return fail(e, "delete of an object whose table of virtual functions is not known");
-            for (u32 i = 0; i < slots.count && !by_table; ++i) {
-                if (slots.data[i].kind != kSlotDestructor) continue;
-                by_table = true;
-                table_slot = i;
+            // (Its slot is in the first table that has one: the one at the start, but for a
+            // class whose destructor overrides a virtual base's.)
+            Array<VTableAt> tables = {};
+            tables.init(e->scratch);
+            if (!sema_vtables(s, layout->decl, layout->inst, &tables)) return fail(e, "delete of an object whose table of virtual functions is not known");
+            for (u32 t = 0; t < tables.count && !by_table; ++t) {
+                Array<VSlot> slots = {};
+                slots.init(e->scratch);
+                if (!sema_vtable_at(s, layout->decl, layout->inst, tables.data[t].offset, &slots)) return fail(e, "delete of an object whose table of virtual functions is not known");
+                for (u32 i = 0; i < slots.count && !by_table; ++i) {
+                    if (slots.data[i].kind != kSlotDestructor) continue;
+                    by_table = true;
+                    table_slot = i;
+                    table_at = tables.data[t].offset;
+                }
             }
             if (by_table && is_array) return fail(e, "delete of an array of objects with virtual destructors");
         }
@@ -7104,14 +7548,16 @@ Val delete_expr(Emit* e, u32 node) {
         putf(e->out, "  call void @\"??_V@YAXPEAX@Z\"(ptr %.*s)\n", S(pointer.text));
         e->m->uses_delete_array = true;
     } else if (by_table) {
+        Str object = table_at != 0 ? table_address(e, pointer.text, plain_layout(s, held), table_at) : pointer.text;
+        if (e->why != nullptr) return Val{};
         Str table = temp_name(e);
         Str place = temp_name(e);
         Str deleter = temp_name(e);
         Str ignored = temp_name(e);
-        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(table), S(pointer.text));
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(table), S(object));
         putf(e->out, "  %.*s = getelementptr inbounds ptr, ptr %.*s, i64 %u\n", S(place), S(table), table_slot);
         putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(deleter), S(place));
-        putf(e->out, "  %.*s = call ptr %.*s(ptr %.*s, i32 1)\n", S(ignored), S(deleter), S(pointer.text));
+        putf(e->out, "  %.*s = call ptr %.*s(ptr %.*s, i32 1)\n", S(ignored), S(deleter), S(object));
     } else {
         if (is_class) destroy_object(e, pointer.text, held, 0);
         if (e->why != nullptr) return Val{};
@@ -7935,7 +8381,7 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth) {
     if (c.kind == TypeKind::Array) return default_does_nothing(e, c.a, depth + 1);
     if (c.kind != TypeKind::Record) return true;
     const RecordLayout* layout = plain_layout(s, type);
-    if (layout == nullptr || (layout->flags & (kLayoutPolymorphic | kLayoutUserCtorDtor))) return false;
+    if (layout == nullptr || (layout->flags & (kLayoutPolymorphic | kLayoutUserCtorDtor | kLayoutVbptr)) || layout->vbase_count != 0) return false;
     OverloadResult r = body_constructor(&e->typer, type & ~kQualMask, 0, true);
     if (r.kind != Overload::Chosen || r.implicit != kImplicitDefault) return false;
     const RecordLayout copy = *plain_layout(s, type);
@@ -8097,6 +8543,10 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
 // it with zeros ("T()" and "T{}").
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
     Sema* s = e->s;
+    bool part = e->part;
+    bool body = e->special_body;
+    e->part = false;
+    e->special_body = false;
     if (e->why != nullptr) return;
     const RecordLayout* layout = plain_layout(s, type);
     if (layout == nullptr || depth > 16) {
@@ -8104,6 +8554,11 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
         return;
     }
     if (zero) copy_bytes(e, to, Str{}, layout);
+    if (layout->vbase_count != 0 && !body) {
+        // (A class with virtual bases: by its default constructor, which makes them.)
+        call_special(e, type, kSpecialDefault, to, Str{}, part);
+        return;
+    }
     for (u32 i = 0; i + layout->vbase_count < layout->base_count && e->why == nullptr; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why base_why = Why::None;
@@ -8112,6 +8567,7 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
             fail(e, "a base whose layout is not known");
             return;
         }
+        e->part = true;
         construct_into(e, layout_type(s, bl), 0, true, offset_address(e, to, base.offset));
         layout = plain_layout(s, type);  // (making the base may have laid out more classes)
     }
@@ -8145,6 +8601,9 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    // (A base's part: its constructor is told so, and does not make the virtual bases.)
+    bool part = e->part;
+    e->part = false;
     if (e->why != nullptr) return;
     if (plain_layout(s, type) == nullptr) {
         fail(e, "an object of a class that is not plain");
@@ -8230,6 +8689,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         const Node& braces = p->nodes.data[init];
         bool polymorphic = (plain_layout(s, type)->flags & kLayoutPolymorphic) && plain_layout(s, type)->vbase_count == 0;
         if (empty_pack || (polymorphic && braces.kind == NodeKind::InitList && braces.first == 0)) {
+            e->part = part;
             default_into(e, type, to, true, 0);
             return;
         }
@@ -8294,6 +8754,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             if (made.type != 0 && (canonical(s, made.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
                 u32 inner = n.first != 0 ? p->nodes.data[n.first].next : 0;
                 if (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0 && p->toks.data[n.tok].kind != Tok::LParen) {
+                    e->part = part;
                     construct_into(e, type, inner, true, to);
                     return;
                 }
@@ -8333,6 +8794,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 args[argc++] = item;
             }
         }
+        e->part_call = part;
         list_constructed(e, r, args, argc, to);
         return;
     }
@@ -8349,7 +8811,8 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 // class's instance ("T def = T();" of a class template).
                 Typer around = e->typer;
                 body_begin(s, &e->typer, r.decl, r.inst);
-                default_into(e, type, to, empty_list, 0);
+                e->part = part;
+            default_into(e, type, to, empty_list, 0);
                 e->typer = around;
                 return;
             }
@@ -8367,7 +8830,8 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     if (r.implicit == kImplicitDefault) {
         // No constructor of the class's own: its members' initializers, after zeros if the
         // parentheses or braces are written.
-        default_into(e, type, to, empty_list, 0);
+        e->part = part;
+            default_into(e, type, to, empty_list, 0);
         return;
     }
     if (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) {
@@ -8388,6 +8852,17 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             }
         }
         // (A move: each member that is an object by its class's own constructor that moves, if it has one.)
+        if (plain_layout(s, type)->vbase_count != 0) {
+            // (A class with virtual bases: copied by its special member, from the object.)
+            Val source = expr(e, from);
+            if (e->why != nullptr) return;
+            if (!source.is_lvalue) return (void)fail(e, "a copy of a class with virtual bases from a value");
+            bool moving = e->moving;
+            e->moving = r.implicit == kImplicitMove;
+            call_special(e, type, e->moving ? kSpecialMove : kSpecialCopy, to, source.text, part);
+            e->moving = moving;
+            return;
+        }
         e->move_value = r.implicit == kImplicitMove;
         value_into(e, from, to, type);
         e->move_value = false;
@@ -8457,6 +8932,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             return;
         }
     }
+    e->part_call = part;
     emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, to);
 }
 
@@ -12398,10 +12874,45 @@ void member_initializers(Emit* e, u32 fn) {
         bool by_name = name.kind == Tok::Identifier && name.ident == p->decls.data[own].name && whole_name &&
                        (mi.ref == 0 || p->decls.data[mi.ref].kind != DeclKind::Field);
         if (!by_class && !by_name) continue;
+        if (layout->vbase_count != 0) return fail(e, "a constructor that hands the object to another, of a class with virtual bases"), void();
         construct_into(e, e->this_class & ~kQualMask, list_of(child), true, self);
         return;
     }
     u32 used = 0;
+    if (layout->vbase_count != 0) {
+        // The virtual bases, if the constructor makes the whole object (an abstract class's
+        // never does): the vbptrs, then each base from its initializer here if one is written.
+        const RecordLayout* order[32] = {};
+        u32 vbases = 0;
+        if (!collect_vbases(s, layout, order, &vbases, 32, 0)) return fail(e, "an object with more virtual bases than are followed"), void();
+        bool abstract = class_abstract(s, layout);
+        u32 rest = 0;
+        if (!abstract) {
+            ensure_block(e);
+            Str whole = temp_name(e);
+            putf(e->out, "  %.*s = icmp ne i32 %%is_most_derived, 0\n", S(whole));
+            u32 make = e->labels++;
+            rest = e->labels++;
+            branch_if(e, whole, make, rest);
+            begin_block(e, make);
+            store_vbptrs(e, self, layout);
+        }
+        for (u32 k = 0; k < vbases && e->why == nullptr; ++k) {
+            const BasePlace* base = vbase_entry(s, layout, order[k]);
+            if (base == nullptr) return fail(e, "a virtual base whose place is not known"), void();
+            base_inst = base->inst;
+            u32 mi = written(base->decl, true);
+            if (mi != 0) ++used;
+            if (abstract) continue;
+            e->part = true;
+            construct_into(e, layout_type(s, order[k]), list_of(mi), true, offset_address(e, self, base->offset));
+            layout = plain_layout(s, e->this_class);
+        }
+        if (!abstract && e->why == nullptr) {
+            branch(e, rest);
+            begin_block(e, rest);
+        }
+    }
     for (u32 i = 0; i + layout->vbase_count < layout->base_count && e->why == nullptr; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         base_inst = base.inst;
@@ -12421,6 +12932,7 @@ void member_initializers(Emit* e, u32 fn) {
         bool one_of_many = mi != 0 && expanded;
         PackUse use = expansion;
         u32 pack_before = one_of_many ? body_pack_begin(&e->typer, use, element) : 0;
+        e->part = true;
         construct_into(e, layout_type(s, bl), list_of(mi), true, offset_address(e, self, base.offset));
         if (one_of_many) body_pack_end(&e->typer, use, pack_before);
         layout = plain_layout(s, e->this_class);
@@ -13392,6 +13904,8 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             }
             putf(e->out, " %%a%u", i);
         }
+        // (A constructor of a class with virtual bases is told last whether it makes the whole object.)
+        if (is_constructor && constructor_takes_flag(s, fn, inst)) put(e->out, str_lit(", i32 %is_most_derived"));
         if (ft.flags & kTypeVariadic) put(e->out, first_param ? str_lit("...") : str_lit(", ..."));
         putf(e->out, ")%s {\nL0:\n", comdat ? " comdat" : "");
         e->labels = 1;
@@ -13484,11 +13998,14 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 if (!needs_destruction(s, field_type, 0)) continue;
                 destroy_object(e, offset_address(e, self, s->field_offsets.data[layout.first_field + i] / 8), field_type & ~kQualMask, 0);
             }
-            for (u32 i = layout.base_count; i-- > 0 && e->why == nullptr;) {
+            // (Not the virtual bases: whoever ends the whole object ends those.)
+            for (u32 i = layout.base_count - layout.vbase_count; i-- > 0 && e->why == nullptr;) {
                 const BasePlace base = s->bases.data[layout.first_base + i];
                 Why base_why = Why::None;
                 const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
-                if (bl != nullptr) destroy_object(e, offset_address(e, self, base.offset), layout_type(s, bl), 0);
+                if (bl == nullptr) continue;
+                e->part = true;
+                destroy_object(e, offset_address(e, self, base.offset), layout_type(s, bl), 0);
             }
             if (e->why == nullptr) {
                 ensure_block(e);
@@ -14433,6 +14950,7 @@ void declare_function(Module* m, const Used& used) {
             put(m->out, str_from_cstr(pass.how == kPassAddress ? "ptr" : reg_type(pass.scalar)));
         }
     }
+    if (constructor_takes_flag(s, used.decl, used.inst)) put(m->out, str_lit(", i32"));
     if (ft.flags & kTypeVariadic) put(m->out, first ? str_lit("...") : str_lit(", ..."));
     put(m->out, str_lit(")\n\n"));
 }
@@ -14493,7 +15011,24 @@ static void emit_deleter(Module* m, QualType type) {
     e->scratch = m->scratch;
     e->labels = 3;
     putf(m->out, "define linkonce_odr dso_local ptr @\"%.*s\"(ptr %%this, i32 %%flags) comdat {\nL0:\n", S(name));
-    destroy_object(e, str_lit("%this"), type, 0);
+    if (found->vbase_count != 0 && class_abstract(s, found)) {
+        // (An abstract class's, with virtual bases: never called, as clang makes it.)
+        put(m->out, str_lit("  call void @llvm.trap()\n  unreachable\n}\n\n"));
+        putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+        bool listed = false;
+        for (u32 i = 0; i < m->intrinsics.count; ++i) listed = listed || str_eq(m->intrinsics.data[i], str_lit("void @llvm.trap()"));
+        if (!listed) m->intrinsics.push(str_lit("void @llvm.trap()"));
+        return;
+    }
+    // ("this" is where the destructor's slot is: moved back to the object's start.)
+    u64 shift = deleter_shift(s, found);
+    if (shift != 0) {
+        putf(m->out, "  %%start = getelementptr inbounds i8, ptr %%this, i64 -%llu\n", static_cast<unsigned long long>(shift));
+        destroy_object(e, str_lit("%start"), type, 0);
+    } else {
+        destroy_object(e, str_lit("%this"), type, 0);
+    }
+    const char* self = shift != 0 ? "%start" : "%this";
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), e->why, S(name));
@@ -14520,17 +15055,17 @@ static void emit_deleter(Module* m, QualType type) {
             if (added) m->wanted.push(Entity{definition, delete_inst});
         }
         if (frees_sized) {
-            putf(m->out, "  call void @\"%.*s\"(ptr %%this, i64 %u)\n", S(free_name), size);
+            putf(m->out, "  call void @\"%.*s\"(ptr %s, i64 %u)\n", S(free_name), self, size);
         } else {
-            putf(m->out, "  call void @\"%.*s\"(ptr %%this)\n", S(free_name));
+            putf(m->out, "  call void @\"%.*s\"(ptr %s)\n", S(free_name), self);
         }
-        put(m->out, str_lit("  br label %L2\nL2:\n  ret ptr %this\n}\n\n"));
+        putf(m->out, "  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self);
     } else if (align > 16) {
         m->uses_delete_aligned = true;
-        putf(m->out, "  call void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %%this, i64 %u, i64 %u)\n  br label %%L2\nL2:\n  ret ptr %%this\n}\n\n", size, align);
+        putf(m->out, "  call void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %s, i64 %u, i64 %u)\n  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self, size, align, self);
     } else {
         m->uses_delete = true;
-        putf(m->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %%this, i64 %u)\n  br label %%L2\nL2:\n  ret ptr %%this\n}\n\n", size);
+        putf(m->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %s, i64 %u)\n  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self, size, self);
     }
     putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
 }
@@ -14730,8 +15265,9 @@ static void emit_table(Module* m, QualType type) {
                 Why slot_why = Why::None;
                 const RecordLayout* sl = layout_of(s, slot.decl, slot.inst, &slot_why);
                 QualType of = sl != nullptr ? layout_type(s, sl) : 0;
-                if (of != 0 && offset != 0) {
-                    entries.push(emit_deleter_thunk(m, of, offset));
+                u64 shift = sl != nullptr ? deleter_shift(s, sl) : 0;
+                if (of != 0 && offset != shift) {
+                    entries.push(offset > shift ? emit_deleter_thunk(m, of, offset - shift) : Str{});
                     continue;
                 }
                 Str deleter = of != 0 ? deleter_name(m, of) : Str{};
@@ -14817,18 +15353,6 @@ static bool class_is_exported(Sema* s, u32 decl) {
     }
     return false;
 }
-
-// The special members a class declares itself, by kSpecial kind: the declaration (the last
-// one of a kind), and whether it is "= default" or "= delete". `any_constructor` for any
-// constructor at all, a template's included.
-struct DeclaredSpecials {
-    u32 decl[kSpecialDestructor + 1];
-    bool defaulted[kSpecialDestructor + 1];
-    bool deleted[kSpecialDestructor + 1];
-    bool any_constructor;
-    bool callable_empty;  // a constructor that can be called with no arguments
-};
-UC_ASSERT_PLAIN_DATA(DeclaredSpecials);
 
 // How many parameters function `fn` must be given: those up to its last one with no default
 // argument (a pack needs none).
@@ -15046,26 +15570,64 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     }
     bool destructor = kind == kSpecialDestructor;
     bool takes_other = kind != kSpecialDefault && !destructor;
-    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s) comdat {\nL0:\n", exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
-         destructor ? "void" : "ptr", S(name), takes_other ? ", ptr %other" : "");
+    bool constructor = kind == kSpecialDefault || kind == kSpecialCopy || kind == kSpecialMove;
+    // (A constructor of a class with virtual bases is told last whether it makes the whole object.)
+    bool flagged = constructor && layout != nullptr && layout->vbase_count != 0;
+    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s) comdat {\nL0:\n", exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
+         destructor ? "void" : "ptr", S(name), takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "");
     e->slots_at = arena_pos(e->out);
     put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n  store ptr %this, ptr %this.addr, align 8\n"));
     if (layout == nullptr) fail(e, "a special member of a class that is not plain");
+    e->moving = kind == kSpecialMove || kind == kSpecialMoveAssign;
+    if (flagged && !class_abstract(s, layout)) {
+        // The whole object's: its vbptrs, and its virtual bases, made as the constructor's kind
+        // makes them, a copy's from where the other object's vbtable says they are.
+        const RecordLayout whole = *layout;
+        const RecordLayout* order[32] = {};
+        u32 vbases = 0;
+        if (!collect_vbases(s, &whole, order, &vbases, 32, 0)) fail(e, "an object with more virtual bases than are followed");
+        put(e->out, str_lit("  %whole = icmp ne i32 %is_most_derived, 0\n  br i1 %whole, label %L1, label %L2\nL1:\n"));
+        e->labels = 3;
+        store_vbptrs(e, str_lit("%this"), &whole);
+        for (u32 k = 0; k < vbases && e->why == nullptr; ++k) {
+            u64 offset = 0;
+            u32 index = 0;
+            if (!vbase_offset(s, &whole, order[k], &offset) || !vbtable_index(s, &whole, order[k], &index, 0)) {
+                fail(e, "a virtual base whose place is not known");
+                break;
+            }
+            Str at = offset_address(e, str_lit("%this"), offset);
+            e->part = true;
+            if (kind == kSpecialDefault) {
+                construct_into(e, layout_type(s, order[k]), 0, true, at);
+            } else {
+                copy_object(e, at, virtual_base_address(e, str_lit("%other"), whole.vbptr_offset, index), layout_type(s, order[k]), false, 0);
+            }
+        }
+        if (e->why == nullptr) {
+            ensure_block(e);
+            put(e->out, str_lit("  br label %L2\nL2:\n"));
+        }
+        layout = plain_layout(s, type);
+    }
+    // (The rest member by member, as the class's own: not by a call of this.)
+    e->special_body = true;
     switch (kind) {
         case kSpecialDefault: default_into(e, type, str_lit("%this"), false, 0); break;
         case kSpecialCopy:
         case kSpecialMove:
-            e->moving = kind == kSpecialMove;
             copy_object(e, str_lit("%this"), str_lit("%other"), type, false, 0);
             // (The object is one of this class, whatever the one copied is.)
             if (e->why == nullptr && (plain_layout(s, type)->flags & kLayoutPolymorphic)) store_table(e, str_lit("%this"), plain_layout(s, type));
             break;
         case kSpecialCopyAssign:
-        case kSpecialMoveAssign:
-            e->moving = kind == kSpecialMoveAssign;
-            copy_object(e, str_lit("%this"), str_lit("%other"), type, true, 0);
+        case kSpecialMoveAssign: copy_object(e, str_lit("%this"), str_lit("%other"), type, true, 0); break;
+        case kSpecialDestructor:
+            // (Not the virtual bases: "??_D" ends those.)
+            e->special_body = false;
+            e->part = true;
+            destroy_object(e, str_lit("%this"), type, 0);
             break;
-        case kSpecialDestructor: destroy_object(e, str_lit("%this"), type, 0); break;
         default: fail(e, "a special member of this kind"); break;
     }
     if (e->why == nullptr) flush_temps(e);
@@ -15688,6 +16250,15 @@ static void export_class_specials(Module* m, QualType type, IrStats* stats, u32 
         if (!made || (kind != kSpecialDestructor && special_deleted(s, &layout, kind, 0))) continue;
         emit_special(m, type, kind, own, kind == kSpecialDestructor && own == 0 && destructor_virtual(s, &layout, 0), stats, true);
     }
+    if (layout.vbase_count != 0 && depth == 0) {
+        // Its vbtables, exported with it whether or not a constructor here stores them.
+        Emit emit = {};
+        emit.m = m;
+        emit.s = s;
+        emit.out = m->out;
+        emit.scratch = m->scratch;
+        store_vbptrs(&emit, Str{}, &layout);
+    }
     for (u32 i = 0; i < layout.base_count; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
         if (base.inst == 0) continue;
@@ -15951,6 +16522,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->static_end_types.init(scratch, 16);
     m->captures.init(scratch, 32);
     m->deleters.init(scratch, 64);
+    m->specials.init(scratch, 16);
+    m->special_kinds.init(scratch, 16);
+    m->special_decls.init(scratch, 16);
     m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
     m->global_init_names.init(scratch, 16);
@@ -16084,7 +16658,12 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     u32 tables_done = 0;
     u32 deleters_done = 0;
     u32 ends_done = 0;
-    while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count) {
+    u32 specials_done = 0;
+    while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
+           specials_done < m->specials.count) {
+        for (; specials_done < m->specials.count; ++specials_done) {
+            emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+        }
         for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
         for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
         for (; wanted_done < m->wanted.count; ++wanted_done) {

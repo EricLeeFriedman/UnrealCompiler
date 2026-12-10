@@ -522,15 +522,21 @@ bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index);
 // A table of virtual functions in an object of a class: how far into the object its pointer
 // is, and the class that brought that pointer in (whose name the table's mangled name carries
 // where the object has several tables: "??_7C@@6BB@@@").
+// A table an object of a class points at: where the pointer is, and the classes that tell its
+// name from those of the object's other tables (the Microsoft names, as clang works them out:
+// none when there is one table; else, outward from the pointer, as many bases as it takes).
 struct VTableAt {
     u64 offset;
-    u32 named_decl;
-    u32 named_inst;
+    u32 path_len;
+    u32 reserved;
+    Entity path[3];
 };
 UC_ASSERT_PLAIN_DATA(VTableAt);
-// The tables an object of class `class_decl` (in `inst`) has, the one at its start first. False
-// if they are not worked out (a virtual base).
+// The tables of virtual functions an object of class `class_decl` (in `inst`) has, the one at
+// its start first. False if they are not worked out.
 bool sema_vtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out);
+// Its vbtables: where each vbptr is, and the name's classes. False if they are not worked out.
+bool sema_vbtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out);
 // The slots of the table whose pointer is `offset` bytes into an object of the class: the one
 // at its start is sema_vtable's; another is a base's, with the class's overriders in place.
 bool sema_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out);
@@ -545,6 +551,10 @@ Str sema_dump_vtables(Sema* s, Arena* arena);
 // The mangled name of class type `record` as it is inside other names: "S@N@@". False if it
 // has none yet.
 bool sema_mangle_class(Sema* s, QualType record, Arena* out);
+// The mangled name of a table of class type `record`: "??_7" (virtual functions) or "??_8"
+// (virtual bases), the class, "6B" or "7B", the classes of `path` (sema_vtables') that tell the
+// class's tables apart, and "@": "??_7D@@6BB@@@", "??_7V1@x@@6B01@@". False if it has none yet.
+bool sema_mangle_table(Sema* s, QualType record, const Entity* path, u32 path_len, bool vbtable, Arena* out);
 // The mangled name of type `type` as a type is written inside other names: "H", "PEAH",
 // "UFoo@@". False if it has none yet.
 bool sema_mangle_type(Sema* s, QualType type, Arena* out);

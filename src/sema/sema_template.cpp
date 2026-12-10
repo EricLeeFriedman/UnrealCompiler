@@ -974,6 +974,17 @@ bool at_least_as_specialized(Sema* s, const Match& a, const Match& b) {
     return ok;
 }
 
+// Whether a partial specialization's arguments are written with "noexcept" in them.
+bool spec_written_noexcept(Sema* s, u32 spec) {
+    u32 less = s->p->decls.data[spec].tok + 1;
+    if (!tok_is(s, less, Tok::Less)) return false;
+    u32 end = template_args_end(s, less);
+    for (u32 tok = less + 1; tok < end; ++tok) {
+        if (kw_at(s, tok) == Kw::noexcept_) return true;
+    }
+    return false;
+}
+
 // Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
 // select: 0 with Found::Yes if it is the template's own definition.
 Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, Why* why) {
@@ -1025,6 +1036,10 @@ Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args,
             bool defined = (p->decls.data[matches[i].spec].flags & kDeclDefinition) != 0 || p->decls.data[matches[i].spec].init != 0;
             bool best_defined = (p->decls.data[matches[best].spec].flags & kDeclDefinition) != 0 || p->decls.data[matches[best].spec].init != 0;
             if (defined && !best_defined) best = i;
+            // (Or two that differ only in "noexcept" on a function type in their arguments,
+            // "G<R(A...)>" and "G<R(A...) noexcept>", which the types here do not tell apart:
+            // the one without, as an argument is a function type that is not noexcept.)
+            if (defined == best_defined && spec_written_noexcept(s, matches[best].spec) && !spec_written_noexcept(s, matches[i].spec)) best = i;
         }
     }
     *chosen = matches[best];

@@ -1,0 +1,29 @@
+namespace fb {
+struct Str { int v; Str(const char*) : v(1) {} Str(char c, unsigned n = 1) : v(c + n) {} Str(int x) : v(x) {} Str(double d) : v(int(d)) {} };
+Str operator+(const Str& a, const Str& b) { return Str(a.v + b.v + 1000); }
+Str operator+(const Str& a, int v) { return Str(a.v + v + 2000); }
+Str operator+(const Str& a, double v) { return Str(a.v + int(v) + 3000); }
+int operator<<(const Str& a, int b) { return a.v + b + 4000; }
+}
+using namespace fb;
+struct Fields { enum Type { NumBits = 6, StartShift = 3 }; };
+struct Op { enum Type { Invalid, SetLongName, Num, Mask = 0xf, Shift = 1, NumBits = 4 }; };
+enum class Flag : int { A = 1, B = 2 };
+int operator|(Flag a, Flag b) { return int(a) * 10 + int(b); }
+struct S {
+    int Number;
+    void f() { Number |= Op::SetLongName << (Op::Shift + Fields::StartShift); }
+    template <typename TField> void SetField(typename TField::Type Value) {
+        int LocalNumber = Number;
+        LocalNumber &= ~(TField::Mask << (Fields::StartShift + TField::Shift));
+        LocalNumber |= Value << (Fields::StartShift + TField::Shift);
+        Number = LocalNumber;
+    }
+};
+int run() {
+    S s = {};
+    s.f();
+    s.SetField<Op>(Op::Num);
+    Str t = Str(5) + Op::Num;
+    return s.Number + (Flag::A | Flag::B) * 1000 + t.v * 100000;
+}

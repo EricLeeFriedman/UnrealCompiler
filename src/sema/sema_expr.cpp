@@ -4772,7 +4772,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (n.op == static_cast<u16>(Tok::Arrow) && oc.kind == TypeKind::Pointer) oc = canonical_type(s, oc.a);
             return no_such_member(s, oc, n.tok) ? 0 : -1;
         }
-        case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign: {
+        case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign:
+        case NodeKind::Subscript: {
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 int one = expr_valid(t, child, depth + 1);
@@ -4798,6 +4799,17 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 Tok op = static_cast<Tok>(n.op);
                 if (operand.kind == TypeKind::Builtin && (builtin_is_integer(operand.builtin) || operand.builtin == Builtin::Float || operand.builtin == Builtin::Double) && op == Tok::Star) return 0;
                 if (operand.kind == TypeKind::Pointer && (op == Tok::Minus || op == Tok::Tilde)) return 0;
+            }
+            if (e.type == 0 && n.kind == NodeKind::Subscript) {
+                // "a[i]" of two numbers: no operator takes them.
+                bool numbers = true;
+                for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                    Expr operand = type_expr(t, child, 0);
+                    Type oc = operand.type != 0 ? canonical_type(s, operand.type) : Type{};
+                    if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
+                    numbers = numbers && oc.kind == TypeKind::Builtin && oc.builtin > Builtin::Void;
+                }
+                if (numbers) return 0;
             }
             return e.type != 0 ? 1 : -1;
         }
@@ -4853,6 +4865,16 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // "TEqualTo<>{}": a class value-initialized, where it can be.
                 QualType target = node_type(t, n.first);
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) return class_list_value_inits(s, target);
+            }
+            if (operand == 0 || (p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList && p->nodes.data[operand].first == 0)) {
+                // "T()" and "T{}" of a scalar (std::default_initializable<int*>): a zero.
+                QualType target = node_type(t, n.first);
+                if (target != 0 && !is_unresolved(s, target)) {
+                    const Type tc = canonical_type(s, target);
+                    bool scalar = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::Enum ||
+                                  (tc.kind == TypeKind::Builtin && tc.builtin > Builtin::Void);
+                    if (scalar) return 1;
+                }
             }
             if (operand == 0 || p->nodes.data[operand].next != 0 || p->nodes.data[operand].kind == NodeKind::InitList) return -1;
             int inner = expr_valid(t, operand, depth + 1);

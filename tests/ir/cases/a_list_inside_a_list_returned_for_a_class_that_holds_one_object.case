@@ -1,0 +1,19 @@
+struct Info { int a; };
+template <class A, class B> struct Pair { A a; B b; Pair(const A& x, const B& y) : a(x), b(y) {} Pair(const Pair& o) : a(o.a), b(o.b) {} };
+struct EInPlace { };
+struct FNullOpt { explicit constexpr FNullOpt(int) {} };
+template <class T> struct Opt {
+    T v; bool set;
+    Opt(const T& in) : v(in), set(true) {}
+    Opt(T&& in) : v(in), set(true) { v.b += 1; }
+    template <class... A> explicit Opt(EInPlace, A&&... a) : v(a...), set(true) {}
+    Opt(FNullOpt) : v(Info{0}, 0), set(false) {}
+    Opt(const Opt& o) : v(o.v), set(o.set) {}
+    Opt(Opt&& o) : v(o.v), set(o.set) {}
+};
+Opt<Pair<Info, int>> find(int k) {
+    Info i = {k};
+    int s = 7;
+    return {{ i, s }};
+}
+int run() { Opt<Pair<Info, int>> o = find(4); return o.v.a.a * 100 + o.v.b * 10 + o.set; }

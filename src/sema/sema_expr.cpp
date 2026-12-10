@@ -1566,6 +1566,8 @@ static u32 first_token(const Parser* p, u32 node, u32 depth) {
     if (node == 0 || depth > 64) return ~0u;
     const Node& n = p->nodes.data[node];
     u32 least = n.tok;
+    // (A qualified name starts at its qualifier, "C::StaticStruct".)
+    if (n.kind == NodeKind::Name && n.extra != 0 && n.extra < least) least = n.extra;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
         u32 of_child = first_token(p, child, depth + 1);
         if (of_child < least) least = of_child;
@@ -2851,6 +2853,19 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             // initializer_list constructor is judged: one element that cannot be its element type
             // is enough to rule it out.)
             for (u32 item = p->nodes.data[w.node].first; item != 0; item = p->nodes.data[item].next) {
+                if (p->nodes.data[item].kind == NodeKind::Pack) {
+                    // ("{ Columns::StaticStruct()... }": an initializer for each element of the pack.)
+                    PackUse use = {};
+                    if (!body_pack_use(t, item, &use)) return Expr{};
+                    if (items == 0 && use.count != 0) {
+                        u32 before = body_pack_begin(t, use, 0);
+                        Expr one = type_expr(t, p->nodes.data[item].first, depth + 1);
+                        body_pack_end(t, use, before);
+                        if (one.type != 0 && !is_unresolved(s, one.type)) list.type = canonical(s, one.type) & ~kQualMask;
+                    }
+                    items += use.count;
+                    continue;
+                }
                 if (items++ != 0 || p->nodes.data[item].kind == NodeKind::InitList) continue;
                 Expr one = type_expr(t, item, depth + 1);
                 if (one.type != 0 && !is_unresolved(s, one.type)) list.type = canonical(s, one.type) & ~kQualMask;

@@ -1,0 +1,30 @@
+namespace std {
+using size_t = unsigned long long;
+template <class E> class initializer_list {
+  const E* b; const E* e;
+public:
+  constexpr const E* begin() const noexcept { return b; }
+  constexpr const E* end() const noexcept { return e; }
+  constexpr size_t size() const noexcept { return static_cast<size_t>(e - b); }
+};
+}
+struct FA { static int* S() { static int a = 1; return &a; } };
+struct FB { static int* S() { static int b = 20; return &b; } };
+struct View {
+  const int* const* d; unsigned long long n;
+  View(std::initializer_list<int*> l) : d(l.begin()), n(l.size()) {}
+};
+struct Floats { Floats(std::initializer_list<float> l) : n(l.size()) {} unsigned long long n; };
+int sum(const View& v) { int s = 0; for (unsigned long long i = 0; i < v.n; ++i) s += *v.d[i]; return s; }
+int one(unsigned long long r, View v) { return (int)r + sum(v) * 10; }
+int one(View r, Floats f) { return -1; }
+int two(int* a, int* b) { return *a + *b * 3; }
+template <class... C> int args() { return two(C::S()...); }
+template <class... C> int array() { int* arr[] = { C::S()... }; return *arr[sizeof...(C) - 1]; }
+template <class... C> int list() { std::initializer_list<int*> l = { C::S()... }; return (int)l.size(); }
+template <class... C> int view() { View v = { C::S()... }; return sum(v); }
+template <class... C> int overloaded(unsigned long long r) { return one(r, { C::S()... }); }
+int run() {
+  return args<FA, FB>() + array<FA, FB>() * 100 + list<FA, FB, FA>() * 1000 + view<FB, FA>() * 10000 +
+         overloaded<FA, FB>(3) * 100000;
+}

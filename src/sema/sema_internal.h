@@ -367,6 +367,8 @@ void body_begin(Sema* s, Typer* t, u32 function, u32 inst);
 // Starts on the initializer of `variable`, one of a namespace: its expressions are typed
 // where it is declared. (body_begin has been called before, for some function.)
 void body_begin_variable(Sema* s, Typer* t, u32 variable);
+// Its initializer as in `inst`, an instance of the class template it is a static member of.
+void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);

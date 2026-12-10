@@ -1,0 +1,23 @@
+struct Struct { int id; };
+template <class T> struct View {
+  const T* data; int num;
+  View(const T* d, int n) : data(d), num(n) {}
+};
+struct Desc { int x; Desc(int v) : x(v) {} };
+enum class Optional { Yes, No };
+struct Select {
+  int total = 0;
+  Select& ReadOnly(const Struct* s) { total += s->id; return *this; }
+  Select& ReadOnly(View<const Struct*> v) { total += 100 * v.num; return *this; }
+  Select& ReadOnly(const Desc& d) { total += 1000 * d.x; return *this; }
+  template <class... T> Select& ReadOnly(Optional o) { total += o == Optional::No ? 20000 : 10000; return *this; }
+};
+Struct gs{7};
+struct A { static Struct* StaticStruct() { return &gs; } };
+template <class... Ts> int read(Select& sel) { sel.ReadOnly({Ts::StaticStruct()...}); return sel.total; }
+int run() {
+  Select sel;
+  int a = read<A>(sel);
+  sel.ReadOnly<A>({Optional::No});
+  return a + sel.total;
+}

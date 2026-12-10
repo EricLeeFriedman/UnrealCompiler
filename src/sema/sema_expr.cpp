@@ -4067,6 +4067,13 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
             note_operator(t, r.decl, r.inst, kWhyNone);
             return r.value;
         }
+        // (A class whose only operator= are templates none of which takes the list: the
+        // assignment it is given, from an object the list makes, as for a class with none.)
+        bool declares = false;
+        bool can_move = false;
+        bool templates = false;
+        QualType self = canonical(s, operands[0].type) & ~kQualMask;
+        if (r.kind == Overload::None && assignment_members(s, self, &declares, &can_move, &templates) && !declares && templates) return lvalue(self);
     }
     if (op == Tok::Equal) {
         if (ca.kind == TypeKind::Record) {

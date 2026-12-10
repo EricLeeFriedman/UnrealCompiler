@@ -1206,7 +1206,7 @@ bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index) {
         u32 of = pt.d != 0 ? s->insts.data[pt.d].tmpl : 0;
         Str name = of != 0 && p->decls.data[of].name != 0 && p->decls.data[of].name < kNameSpecial ? ident_text(s, p->decls.data[of].name) : Str{};
         if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return false;
-    } else if (pt.kind != TypeKind::Param) {
+    } else if (pt.kind != TypeKind::Param && pt.kind != TypeKind::Pointer) {
         return false;
     }
     for (u32 i = 0; i < wt.c; ++i) {

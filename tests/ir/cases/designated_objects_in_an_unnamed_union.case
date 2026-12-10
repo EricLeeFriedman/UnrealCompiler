@@ -1,0 +1,16 @@
+struct Tok { const char* b; int n; };
+enum class Op : unsigned char { A, B, C };
+struct Visit {
+    Op Type;
+    union {
+        bool Private;
+        struct { Tok Token; } Binary;
+        struct { const char* Cursor; } Statement;
+    };
+};
+int run() {
+    const char* text = "hello";
+    Visit v { .Type = Op::B, .Statement = { .Cursor = text + 1 } };
+    Visit w { .Type = Op::C, .Binary = { .Token = { text, 3 } } };
+    return (int)v.Type + (v.Statement.Cursor[0] == 'e') * 10 + w.Binary.Token.n * 100;
+}

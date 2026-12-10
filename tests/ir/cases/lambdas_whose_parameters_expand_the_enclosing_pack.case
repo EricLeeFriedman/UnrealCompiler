@@ -1,0 +1,17 @@
+template <class F> struct Holder { F f; template <class... A> int call(A... a) const { return f(a...); } };
+template <class F> Holder<F> make(F f) { return Holder<F>{f}; }
+template <class... ArgsType> int twice(int k) {
+  auto h = make([k](ArgsType... Args) { return k + (Args + ... + 0); });
+  return h.call(ArgsType(2)...);
+}
+template <class... ArgsType> int direct(int k) {
+  auto l = [k](const ArgsType&... Args) { return k * (int)sizeof...(Args); };
+  return l(ArgsType(1)...);
+}
+struct Event { int (*fn)(double); int Execute(double v) const { return fn(v); } };
+template <class E, class... ArgsType> int forward(const E a, const E b, ArgsType... v) {
+  auto l = [a, b](ArgsType... Args) { return a.Execute(Args...) + b.Execute(Args...); };
+  return l(v...);
+}
+int half(double v) { return (int)(v / 2); }
+int run() { return twice<int, int>(1) + direct<double, char>(5) * 100 + forward(Event{half}, Event{half}, 9.0) * 10000; }

@@ -227,8 +227,8 @@ bool ends_trivially(Sema* s, QualType type);
 // Whether an object of type `type` is copied and moved by the plain copy (no constructor that
 // could throw), and ended trivially. False where not told.
 bool copies_trivially(Sema* s, QualType type);
-// A template argument that is the address of a function template's instance, "&f<A>", or a
-// constant holding one: *out a Value with kArgFunction. False if the node is neither.
+// A template argument that is the address of a function template's instance, "&f<A>", of a
+// member function, "&C::f", or a constant holding one: *out a Value with kArgFunction. False if the node is neither.
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);
 // The value as a number of the given integer type's width and sign.
 Value value_convert(const Sema* s, Value v, QualType to);
@@ -539,6 +539,7 @@ bool body_implicit_assignment(Typer* t, u32 node, QualType* cls);
 // The function the name at `node` ("f", "&f", "(f)") means where a value of `target`, a pointer
 // to a function, is wanted and several functions go by the name: the one of that type.
 bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst);
+bool body_member_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst);
 // Whether the operator function body_callee gives for the operator at `node` takes the
 // operands the other way round: "a == b" decided by b's operator==(a).
 bool body_operator_reversed(Typer* t, u32 node);

@@ -3265,6 +3265,41 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) {
         out->value = static_cast<u64>(offset);
         return true;
     }
+    if (d.kind == DeclKind::Function && address_of && n.extra != 0 && n.extra != n.tok && p->scopes.data[d.scope].kind == ScopeKind::Class &&
+        !(d.flags & (kDeclTemplated | kDeclSpecialization)) && !is_static_member(s, decl)) {
+        // "&C::f" of a member function that is not virtual, the only one of that name in its
+        // class, of a class with one line of bases: a pointer to it is the function's address.
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (x == decl || p->decls.data[x].scope != d.scope) continue;
+            if (++steps > 8 || p->decls.data[x].kind != DeclKind::Function) return false;
+            // (Declared again, with the same type, is the same function.)
+            QualType again = decl_type(s, x, inst);
+            QualType type = decl_type(s, decl, inst);
+            if (again == 0 || type == 0 || is_unresolved(s, again) || is_unresolved(s, type) || canonical(s, again) != canonical(s, type)) return false;
+        }
+        u32 owner = p->scopes.data[d.scope].owner;
+        if (owner == 0) return false;
+        bool outside = false;
+        u32 owner_instance = owner_inst(s, decl, inst, &outside);
+        if (outside) return false;
+        bool unknown = false;
+        if ((function_facts(s, decl, owner_instance, &unknown) & kFactVirtual) || unknown) return false;
+        QualType type = decl_type(s, decl, inst);
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
+        QualType cls = type_record(s, tag_key(s, owner), owner_instance);
+        QualType pointer = type_member_pointer(s, canonical(s, type) & ~kQualMask, canonical(s, cls) & ~kQualMask);
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, pointer, &size, &align, &why) || size != 8) return false;
+        *out = {};
+        out->kind = ArgKind::Value;
+        out->reserved = kArgFunction;
+        out->type = pointer;
+        out->value = (u64{inst} << 32) | decl;
+        return true;
+    }
     if (d.kind == DeclKind::FunctionTemplate && tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) {
         // "f<A>": the function of the instance the arguments make, where the template is the
         // only one of that name (declared again, it is the same template).

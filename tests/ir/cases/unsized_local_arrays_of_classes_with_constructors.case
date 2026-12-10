@@ -1,0 +1,20 @@
+struct V { const char* p; int n; constexpr V(const char* s) : p(s), n(0) { while (s[n]) ++n; } };
+template <typename T> struct TV { const T* p; int n; constexpr TV(const T* s) : p(s), n(0) { while (s[n]) ++n; } constexpr TV() : p(nullptr), n(0) {} };
+using FAnsiStringView = TV<char>;
+struct Id { int v; };
+struct Declared;
+struct Declared { unsigned short v; Declared() : v(0) {} static Declared From(int i) { Declared d; d.v = (unsigned short)i; return d; } };
+struct Name { int v; Name(int x) : v(x) {} };
+template <typename... T> int names(T... t) { Name a[] = { t... }; return sizeof(a) / sizeof(a[0]) + a[2].v; }
+struct Point { float x, y; };
+int points(const Point& q) { Point p0 = {1, 2}; Point p1 = {3, 4}; const Point pts[] = { p0, p1, q }; return (int)(pts[2].x + pts[1].y) + sizeof(pts) / sizeof(pts[0]); }
+int more() { return points(Point{5, 6}); }
+int run() {
+    V c[] = { "ab", "cde" };
+    TV<char> d[] = { "x", "yz", c[0].p };
+    FAnsiStringView e[] = { "abcd", "e", };
+    static constexpr FAnsiStringView f[] = { "x", "yy", "zzz" };
+    Declared g[] = { Declared::From(1), Declared::From(2), Declared() };
+    Id ids[] = { {1}, {2}, {3} };
+    return more() + c[1].n + d[2].n + ids[2].v + names(1, 2, 3) + sizeof(d) + e[0].n + sizeof(e) + f[2].n + g[1].v + sizeof(g);
+}

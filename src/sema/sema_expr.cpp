@@ -2960,6 +2960,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
         if (items++ == 0) {
             if (type != 0) list.type = type;
+            list.list_category = one.category;
         } else if (type == 0 || type != list.type) {
             uniform = false;
         }
@@ -5983,6 +5984,12 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                     if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
                 }
                 return r;
+            }
+            if (argc == 1 && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove)) {
+                // "T({x})" by the copy or the move the class is given without declaring it: the
+                // list must make a T ("FAssetCategoryPath({EAssetCategoryPaths::Basic})").
+                OverloadResult how = constructor_for(t, self, list_nodes[0], false, depth + 1);
+                return how.kind == Overload::Chosen || how.kind == Overload::None ? r : unknown_result;
             }
             if (ft.kind != TypeKind::Function || r.list_element != 0) return unknown_result;
             for (u32 i = 0; i < argc; ++i) {

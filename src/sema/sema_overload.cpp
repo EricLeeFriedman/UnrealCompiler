@@ -816,6 +816,18 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         u32 tmpl = rc.d != 0 ? s->insts.data[rc.d].tmpl : 0;
         Str name = tmpl != 0 && s->p->decls.data[tmpl].name != 0 && s->p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, s->p->decls.data[tmpl].name) : Str{};
         bool to_list = name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
+        if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
+            // One initializer of the class itself: the conversion is that initializer's own,
+            // [over.ics.list] ("FAssetCategoryPath({Basic})" by the copy constructor, not the
+            // move constructor, Basic being an lvalue). (Of a class derived from it, the same
+            // rule, not followed here.)
+            const Type et = canonical_type(s, arg.type);
+            if (et.a == rc.a && et.d == rc.d) {
+                Expr element = expr_of_declared(s, arg.type, false);
+                element.category = arg.list_category;
+                return convert(s, element, to, false, false, 0);
+            }
+        }
         if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (Several initializers of one class, for a class that is made of them only by a
             // std::initializer_list<E> constructor: not, where they do not convert to E,

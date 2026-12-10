@@ -1,0 +1,17 @@
+template <class T> struct NN;
+template <class T> struct Base;
+template <class T> struct Base<T*> { using Sub = NN<T*>; operator T*() const { return ((Sub*)this)->Val; } };
+template <class T> struct NN : Base<T> { T Val; NN(T v) : Val(v) {} };
+struct F {
+  static int get(void const* a) { return 1; }
+  static int get(void* a) { return 2 + *(int*)a; }
+};
+struct Num { operator int() const { return 5; } };
+int pick(long l) { return 10; }
+int pick(int i) { return 20 + i; }
+int run() {
+  int k = 7;
+  NN<void*> v(&k);
+  Num n;
+  return F::get(v) + pick(n) * 10;
+}

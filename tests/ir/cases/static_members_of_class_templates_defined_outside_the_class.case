@@ -1,0 +1,13 @@
+struct Label { int k; Label(int a) : k(a) {} };
+template <class T> struct Box {
+    static const int Min;
+    static int Count;
+    __declspec(dllexport) static const Label Undetermined;
+    T v;
+};
+template <class T> const int Box<T>::Min = 3;
+template <class T> int Box<T>::Count = 4;
+template <class T> const Label Box<T>::Undetermined = Label(7 + static_cast<int>(sizeof(T)));
+template <> const int Box<char>::Min = 9;
+template struct Box<float>;
+int run() { return Box<double>::Min + Box<double>::Count * 10 + Box<double>::Undetermined.k * 100 + Box<char>::Min * 1000 + Box<float>::Undetermined.k * 10000; }

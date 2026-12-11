@@ -1703,7 +1703,11 @@ u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst) {
         // definition outside the class does not repeat.)
         u32 pattern = s->insts.data[inst].pattern;
         for (u32 child = pattern != 0 ? p->decls.data[pattern].first_child : 0; child != 0 && found == 1; child = p->decls.data[child].next) {
-            if (p->decls.data[child].kind != DeclKind::Function || (child != decl && definition_of(s, child, inst) != decl)) continue;
+            // (A static data member's definition outside the class is the member of its name.)
+            const Decl& cd = p->decls.data[child];
+            bool same = cd.kind == DeclKind::Function ? child == decl || definition_of(s, child, inst) == decl
+                                                      : cd.kind == DeclKind::Var && cd.name == p->decls.data[decl].name;
+            if (!same) continue;
             if (sema_declspec(s, child, str_lit("dllexport"))) found = 2;
         }
     }

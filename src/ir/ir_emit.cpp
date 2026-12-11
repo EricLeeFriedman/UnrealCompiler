@@ -16541,11 +16541,21 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     // (A static member defined outside its class for one instance of its class template,
     // "template <> const Q<float> Q<float>::Identity(...);", is made the same way, but kept for
     // the program, and exported where its class declares it so: as clang-cl has it.)
-    bool for_instance = inst != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner;
+    // (A static member the class template defines outside the class for every instance is each
+    // object file's that uses it, but the program's where an explicit instantiation definition
+    // here makes its class, "template struct Box<float>;".)
+    bool outside_class = inst != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner;
+    bool for_instance = outside_class && specialized_member_inst(s, var) != 0;
+    u32 explicitly = outside_class && !for_instance ? sema_explicit_instance(s, var, inst) : 0;
     bool is_inline = inst != 0 || has_specifier(s, var, Kw::inline_);
     bool kept_comdat = false;
     const char* kept = for_instance ? variable_linkage(s, var, &kept_comdat) : "";
-    const char* inline_linkage = for_instance ? kept : "linkonce_odr dso_local ";
+    const char* inline_linkage = for_instance ? kept : explicitly == 2 ? "weak_odr dso_local dllexport " : explicitly == 1 ? "weak_odr dso_local " : "linkonce_odr dso_local ";
+    if (outside_class && !for_instance && explicitly == 0) {
+        // (Each object file's, and exported with the DLL where its class declares it so.)
+        bool comdat_unused = false;
+        if (std::strstr(variable_linkage(s, var, &comdat_unused), "dllexport") != nullptr) inline_linkage = "linkonce_odr dso_local dllexport ";
+    }
     // (So is a static member declared constexpr in its class: inline.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, var, Kw::constexpr_)) is_inline = true;
     if (d.init == 0 && zero_object(s, type, 0) && !is_inline) return;  // (defined above, as zero)
@@ -18487,6 +18497,41 @@ static void emit_defaulted_outside(Module* m, IrStats* stats) {
     }
 }
 
+// The definition outside its class template of static data member `member` for every instance,
+// "template <class T> const int Box<T>::Min = 3;" (not one for one instance, "template <> const
+// int Box<int>::Min = 1;", which emit_variable defines). 0 if there is none.
+static u32 generic_static_definition(Sema* s, u32 member) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[member];
+    if (sema_template_member_definition(s, member) == 0) return 0;  // (and outside_defs is filled)
+    const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+    for (u32 at = head != nullptr ? *head : 0, steps = 0; at != 0 && steps < 256; at = s->outside_list.data[at - 1].inst, ++steps) {
+        u32 x = s->outside_list.data[at - 1].decl;
+        if (p->decls.data[x].kind == DeclKind::Var && specialized_member_inst(s, x) == 0) return x;
+    }
+    return 0;
+}
+
+// The static data member of a class template's instance that m->used[index] names, where the
+// module uses it and the template defines it outside the class, "template <class T> const int
+// Box<T>::Min = 3;": each object file that uses it defines it (linkonce_odr), or keeps it for
+// the program where an explicit instantiation definition here makes its class (weak_odr).
+static void emit_template_static(Module* m, u32 index) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const Used used = m->used.data[index];
+    if (used.is_function || used.defined || used.inst == 0 || used.decl == 0 || m->pch_object) return;
+    const Decl& d = p->decls.data[used.decl];
+    const Scope& home = p->scopes.data[d.scope];
+    if (d.kind != DeclKind::Var || home.kind != ScopeKind::Class || d.parent != home.owner) return;
+    // (Not where another DLL defines it: "CORE_API" says dllimport outside Core.)
+    u32 outside = generic_static_definition(s, used.decl);
+    if (outside == 0 || sema_declspec(s, used.decl, str_lit("dllimport"))) return;
+    QualType type = decl_type(s, used.decl, used.inst);
+    if (type == 0 || is_unresolved(s, type)) return;
+    emit_global_made(m, outside, type, used.inst);
+}
+
 // Asks for member function `decl` of `inst`, which an explicit instantiation definition here
 // makes, where it has a body.
 static void want_explicit(Module* m, u32 decl, u32 inst) {
@@ -18847,6 +18892,12 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
             const Decl& cd = p->decls.data[child];
             if (cd.kind == DeclKind::Function && !(cd.flags & (kDeclFriend | kDeclTemplated))) want_explicit(m, child, made.inst);
+            if (cd.kind == DeclKind::Var) {
+                // A static data member the template defines outside the class.
+                u32 outside = generic_static_definition(s, child);
+                QualType type = outside != 0 ? decl_type(s, child, made.inst) : 0;
+                if (type != 0 && !is_unresolved(s, type)) emit_global_made(m, outside, type, made.inst);
+            }
         }
     }
     // The functions asked for, and the tables of the classes objects were made of; a table
@@ -18857,9 +18908,10 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     u32 ends_done = 0;
     u32 specials_done = 0;
     u32 deferred_done = 0;
+    u32 statics_done = 0;
     for (;;) {
         while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
-               specials_done < m->specials.count) {
+               specials_done < m->specials.count || statics_done < m->used.count) {
             for (; specials_done < m->specials.count; ++specials_done) {
                 emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, kLocalSpecial);
             }
@@ -18870,6 +18922,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 emit_one(m, wanted.decl, wanted.inst, stats);
             }
             for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
+            for (; statics_done < m->used.count; ++statics_done) emit_template_static(m, statics_done);
         }
         // Those that needed a closure from a function not generated then, tried again: while one
         // more is generated each time, and at last without deferring again.

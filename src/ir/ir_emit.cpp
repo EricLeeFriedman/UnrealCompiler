@@ -12519,7 +12519,8 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                     return;
                 }
                 Str held_at = temp_slot(e, static_cast<u32>(size), align);
-                construct_into(e, referred, init, false, held_at);
+                // (From a list, "const TArray<UObject*>& Assets = { SelectedAsset };": the list.)
+                construct_into(e, referred, !from_class && p->nodes.data[d.init].kind == NodeKind::InitList ? d.init : init, false, held_at);
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));

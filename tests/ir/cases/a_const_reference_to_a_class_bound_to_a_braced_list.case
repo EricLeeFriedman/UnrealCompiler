@@ -1,0 +1,5 @@
+namespace std { template <class E> class initializer_list { const E* f; unsigned long long n; public: const E* begin() const { return f; } const E* end() const { return f + n; } unsigned long long size() const { return n; } }; }
+struct O { int v; };
+template <class T> struct TA { int n; int first; TA(std::initializer_list<T> il) : n((int)il.size()), first((*il.begin())->v) {} ~TA() {} };
+int g(O* o) { const TA<O*>& a = { o }; return a.n * 10 + a.first; }
+int run() { O o = {7}; return g(&o); }

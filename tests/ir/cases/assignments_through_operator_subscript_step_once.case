@@ -1,0 +1,29 @@
+// "out[n++] = v" in a constant expression steps n once, whether out is an array or an object
+// whose operator[] returns a reference: the right operand first, then the place, once.
+struct Box {
+  int v[4];
+  constexpr int& operator[](int i) { return v[i]; }
+  constexpr const int& operator[](int i) const { return v[i]; }
+};
+
+constexpr int packed_box() {
+  Box b = {};
+  int n = 0;
+  for (int i = 1; i <= 6; ++i)
+    if (i % 2 == 0) b[n++] = i * 10;
+  b[n++] += 5;
+  return n * 10000 + b[0] + b[1] * 10 + b[2] * 100 + b[3];
+}
+
+constexpr int packed_array() {
+  int a[4] = {};
+  int n = 0;
+  for (int i = 1; i <= 6; ++i)
+    if (i % 3 == 0) a[n++] = i;
+  a[n++] = 7;
+  return n * 1000 + a[0] + a[1] * 10 + a[2] * 100;
+}
+
+template <int N> int value() { return N; }
+
+int run() { return value<packed_box()>() % 1000000 + value<packed_array()>() * 10; }

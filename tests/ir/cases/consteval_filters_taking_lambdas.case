@@ -1,0 +1,78 @@
+// A consteval template that filters an array by a lambda, and arrays made from what it keeps
+// through template arguments of class type: "constexpr TNumAndArray NA = FilterArray(A, [](...)
+// {...}); return ResizeArray<NA>();", as D3D12's barrier tables are built.
+template <class T, unsigned N> struct Arr {
+  using ElementType = T;
+  T data[N];
+  constexpr T& operator[](unsigned i) { return data[i]; }
+  constexpr const T& operator[](unsigned i) const { return data[i]; }
+  static constexpr unsigned Num() { return N; }
+};
+
+template <class T, unsigned N> constexpr Arr<T, N> make(const T (&a)[N]) {
+  Arr<T, N> r = {};
+  for (unsigned i = 0; i < N; ++i) r[i] = a[i];
+  return r;
+}
+
+template <class A, class V> constexpr bool contains(const A& a, const V& v) {
+  for (unsigned i = 0; i < a.Num(); ++i)
+    if (a[i] == v) return true;
+  return false;
+}
+
+template <class TArray> struct NumAndArray {
+  using ArrayType = TArray;
+  int Num;
+  ArrayType Array;
+};
+
+template <NumAndArray In> consteval auto resize() {
+  using Old = decltype(In)::ArrayType;
+  using E = Old::ElementType;
+  Arr<E, In.Num> out = {};
+  for (int i = 0; i < In.Num; ++i) out[i] = In.Array[i];
+  return out;
+}
+
+template <class F, class T, unsigned N> consteval auto filter(const Arr<T, N>& a, const F& f) {
+  int n = 0;
+  Arr<T, N> out = {};
+  for (unsigned i = 0; i < N; ++i)
+    if (f(a[i])) out[n++] = a[i];
+  return NumAndArray<Arr<T, N>>{n, out};
+}
+
+template <Arr A, Arr B> consteval auto intersect() {
+  using E = decltype(A)::ElementType;
+  constexpr NumAndArray NA = filter(A, [](const E& v) { return contains(B, v); });
+  return resize<NA>();
+}
+
+template <Arr A, Arr B> consteval auto only_in_first() {
+  using E = decltype(A)::ElementType;
+  constexpr NumAndArray NA = filter(A, [](const E& v) { return !contains(B, v); });
+  return resize<NA>();
+}
+
+enum Layout { Common, Read, Write, Copy, Resolve };
+
+static constexpr Arr Direct = make<Layout>({Common, Read, Write, Resolve});
+static constexpr Arr Compute = make<Layout>({Read, Copy, Resolve});
+static constexpr Arr Both = intersect<Direct, Compute>();
+static constexpr Arr DirectOnly = only_in_first<Direct, Compute>();
+
+template <NumAndArray In> consteval int count() { return In.Num; }
+
+int kept_count() {
+  constexpr NumAndArray<Arr<Layout, 4>> NA = filter(Direct, [](const Layout& v) { return v != Common; });
+  return count<NA>();
+}
+
+int run() {
+  int r = static_cast<int>(Both.Num()) * 1000 + static_cast<int>(DirectOnly.Num()) * 100 + kept_count() * 10;
+  r += contains(Both, Resolve) ? 1 : 0;
+  r += contains(Both, Common) ? 10000 : 0;
+  r += contains(DirectOnly, Write) ? 20000 : 0;
+  return r + static_cast<int>(Both[0]) * 100000;
+}

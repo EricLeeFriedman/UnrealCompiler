@@ -2572,7 +2572,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     }
                     if (declared == 0 || is_unresolved(s, declared)) return unknown();
                     TypeKind kind = canonical_type(s, declared).kind;
-                    if (kind != TypeKind::Builtin && kind != TypeKind::Enum) return unknown();
+                    // (Or a null pointer, "NetFreeDynamicStateFunction(nullptr)".)
+                    if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer && kind != TypeKind::MemberPointer) return unknown();
                     return prvalue(canonical(s, declared) & ~kQualMask);
                 }
                 return prvalue(canonical(s, arg.type) & ~kQualMask);
@@ -5421,6 +5422,23 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 if (r.kind == Overload::Chosen) {
                     *invalid = true;
                     return unknown();
+                }
+            } else if (converts == 1 && converted.type != 0 && co.kind == TypeKind::Pointer && canonical_type(s, converted.type).kind == TypeKind::Pointer) {
+                // The class converts to a pointer the other's pointer type is made from (a base
+                // class's, or more qualified), and is not made from it: a value of that type,
+                // "std::common_type_t<const UObject*, TNotNull<UScriptStruct*>>".
+                Expr pointer = prvalue(canonical(s, converted.type) & ~kQualMask);
+                bool common_invalid = false;
+                Expr common = conditional_of(s, pointer, other, &common_invalid);
+                QualType wanted = decayed(s, other);
+                if (!common_invalid && common.type != 0 && (canonical(s, common.type) & ~kQualMask) == (canonical(s, wanted) & ~kQualMask)) {
+                    OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                    bool not_made = r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate);
+                    if (not_made) return prvalue(canonical(s, wanted) & ~kQualMask);
+                    if (r.kind == Overload::Chosen) {
+                        *invalid = true;
+                        return unknown();
+                    }
                 }
             }
         } else if ((ta & ~kQualMask) != (tb & ~kQualMask)) {

@@ -1573,6 +1573,143 @@ bool sema_exported_base(Sema* s, u32 inst) {
     return false;
 }
 
+// Whether the tokens from `at` up to `name` are a qualifier, "A<int>::B::" or "::A::".
+static bool qualifier_reaches(const Sema* s, u32 at, u32 name) {
+    if (at < name && tok_is(s, at, Tok::ColonColon)) ++at;
+    while (at < name) {
+        if (!tok_is(s, at, Tok::Identifier)) return false;
+        ++at;
+        if (at < name && tok_is(s, at, Tok::Less)) {
+            at = skip_template_args(s, at);
+            if (at == 0) return false;
+        }
+        if (at >= name || !tok_is(s, at, Tok::ColonColon)) return false;
+        ++at;
+    }
+    return at == name;
+}
+
+// One explicit instantiation, at its "template" token: what it makes, added to
+// s->explicit_instances (a definition) or `declared` (one declared "extern", with dllexport).
+static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& classes, Array<ExplicitInstance>* declared) {
+    const Parser* p = s->p;
+    bool is_extern = tmpl > 0 && kw_at(s, tmpl - 1) == Kw::extern_;
+    u32 end = tmpl + 1;
+    while (end < p->toks.count && !tok_is(s, end, Tok::Semi) && !tok_is(s, end, Tok::LBrace) && end < tmpl + 512) ++end;
+    bool exported = declspec_in(s, tmpl, end, str_lit("dllexport"));
+    ExplicitInstance made = {};
+    made.exported = exported;
+    Kw kw = kw_at(s, tmpl + 1);
+    if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_) {
+        // "template class X<int>;": the class the parser declared for it.
+        const u32* cls = nullptr;
+        for (u32 t = tmpl + 1; t < end && cls == nullptr; ++t) cls = classes.find(t);
+        if (cls == nullptr) return;
+        made.inst = specialization_inst(s, *cls);
+        if (made.inst == 0) return;
+    } else {
+        // "template void X<int>::f(int);": the member function of X<int> named f with as many
+        // parameters as are written (where that is one of them).
+        // (Its parameters' "(": after a qualified name, not "__declspec(...)"'s.)
+        u32 open = tmpl + 1;
+        while (open < end && !(tok_is(s, open, Tok::LParen) && tok_is(s, open - 1, Tok::Identifier) && tok_is(s, open - 2, Tok::ColonColon))) {
+            open = tok_is(s, open, Tok::LParen) ? skip_group(s, open, end) : open + 1;
+        }
+        if (open >= end) return;
+        u32 name = open - 1;
+        u32 first = 0;
+        for (u32 t = tmpl + 1; t + 1 < name && first == 0; ++t) {
+            if ((tok_is(s, t, Tok::Identifier) || tok_is(s, t, Tok::ColonColon)) && qualifier_reaches(s, t, name)) first = t;
+        }
+        if (first == 0) return;
+        QualType type = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (!read_qualifier(s, first, name - 1, Env{0, p->global_decl}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return;
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Record || c.d == 0) return;
+        u32 def = 0;
+        u32 inst = 0;
+        if (!class_pattern(s, c.a, c.d, &def, &inst, &why) || inst == 0) return;
+        u32 after = skip_group(s, open, end);
+        if (after > end || after < open + 2 || !tok_is(s, after - 1, Tok::RParen)) return;
+        u32 close = after - 1;
+        u32 written = 0;
+        if (close > open + 2 || (close == open + 2 && kw_at(s, open + 1) != Kw::void_)) {
+            written = 1;
+            for (u32 t = open + 1; t < close; ++t) {
+                if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LSquare) || tok_is(s, t, Tok::LBrace)) {
+                    t = skip_group(s, t, close) - 1;
+                } else if (tok_is(s, t, Tok::Less) && skip_template_args(s, t) != 0) {
+                    t = skip_template_args(s, t) - 1;
+                } else if (tok_is(s, t, Tok::Comma)) {
+                    ++written;
+                }
+            }
+        }
+        u32 ident = tok_at(s, name).ident;
+        u32 matched = 0;
+        u32 count = 0;
+        for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& d = p->decls.data[child];
+            if (d.kind != DeclKind::Function || d.name != ident || (d.flags & (kDeclTemplated | kDeclFriend))) continue;
+            QualType ft = decl_type(s, child, inst);
+            if (ft == 0 || is_unresolved(s, ft) || canonical_type(s, ft).kind != TypeKind::Function || canonical_type(s, ft).c != written) continue;
+            matched = child;
+            ++count;
+        }
+        if (count != 1) return;
+        made.decl = matched;
+        made.inst = inst;
+    }
+    if (is_extern) {
+        if (exported) declared->push(made);
+        return;
+    }
+    s->explicit_instances.push(made);
+}
+
+u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    if (inst == 0) return 0;
+    if (!s->explicit_instances_built) {
+        s->explicit_instances_built = true;
+        if (p->explicit_instantiations.count == 0) return 0;
+        Temp temp = temp_begin(&s->scratch);
+        HashMap<u32, u32> classes = {};
+        classes.init(&s->scratch, 64);
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            if (p->decls.data[x].kind == DeclKind::Class && (p->decls.data[x].reserved & kClassInstantiation)) classes.put(p->decls.data[x].tok, x);
+        }
+        Array<ExplicitInstance> declared = {};
+        declared.init(&s->scratch, 16);
+        for (u32 i = 0; i < p->explicit_instantiations.count; ++i) read_explicit_instance(s, p->explicit_instantiations.data[i], classes, &declared);
+        // (Exported where an "extern template" declaration of the same says so.)
+        for (u32 i = 0; i < s->explicit_instances.count; ++i) {
+            ExplicitInstance* made = &s->explicit_instances.data[i];
+            for (u32 k = 0; k < declared.count && !made->exported; ++k) made->exported = declared.data[k].decl == made->decl && declared.data[k].inst == made->inst;
+        }
+        temp_end(temp);
+    }
+    u32 found = 0;
+    for (u32 i = 0; i < s->explicit_instances.count; ++i) {
+        const ExplicitInstance made = s->explicit_instances.data[i];
+        if (made.inst != inst) continue;
+        if (made.decl != 0 && made.decl != decl && definition_of(s, made.decl, inst) != decl) continue;
+        found = made.exported ? 2 : found == 0 ? 1 : found;
+    }
+    if (found == 1) {
+        // (Or where its declaration in the class says so, "CORE_API void Extend();", which a
+        // definition outside the class does not repeat.)
+        u32 pattern = s->insts.data[inst].pattern;
+        for (u32 child = pattern != 0 ? p->decls.data[pattern].first_child : 0; child != 0 && found == 1; child = p->decls.data[child].next) {
+            if (p->decls.data[child].kind != DeclKind::Function || (child != decl && definition_of(s, child, inst) != decl)) continue;
+            if (sema_declspec(s, child, str_lit("dllexport"))) found = 2;
+        }
+    }
+    return found;
+}
+
 // Whether the names at tokens `a` and `b` are followed by the same template arguments, as
 // written, or both by none.
 static bool same_written_args(Sema* s, u32 a, u32 b) {

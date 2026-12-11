@@ -1,0 +1,35 @@
+template <typename C> struct Builder {
+    C* data;
+    int len;
+    __declspec(dllexport) void Extend(unsigned long long more);
+    __declspec(dllexport) ~Builder();
+    int Twice() const { return len * 2; }
+    static int Count(int a, int b);
+};
+template <typename C> void Builder<C>::Extend(unsigned long long more) { len += static_cast<int>(more); }
+template <typename C> Builder<C>::~Builder() { len = 0; }
+template <typename C> int Builder<C>::Count(int a, int b) { return a + b + static_cast<int>(sizeof(C)); }
+template struct Builder<char>;
+template struct Builder<wchar_t>;
+
+template <int N> struct Heap {
+    struct Any {
+        int size;
+        void Resize(int a, int b, unsigned long long bytes);
+        void Resize(int a, int b, unsigned long long bytes, unsigned align);
+    };
+};
+template <int N> void Heap<N>::Any::Resize(int a, int b, unsigned long long bytes) { size = a + b + static_cast<int>(bytes) + N; }
+template <int N> void Heap<N>::Any::Resize(int a, int b, unsigned long long bytes, unsigned align) { size = a * b + static_cast<int>(bytes + align) + N; }
+extern template __declspec(dllexport) void Heap<32>::Any::Resize(int a, int b, unsigned long long bytes);
+template void Heap<32>::Any::Resize(int a, int b, unsigned long long bytes);
+template void Heap<32>::Any::Resize(int a, int b, unsigned long long bytes, unsigned align);
+
+int run() {
+    Builder<char> b;
+    b.len = 1;
+    b.Extend(4);
+    Heap<32>::Any h;
+    h.Resize(1, 2, 3);
+    return b.Twice() * 100 + h.size;
+}

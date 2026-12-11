@@ -415,6 +415,8 @@ struct Parser {
     u32 pack_depth;                 //   and how many pushes are open (parser_append)
     u32 pp_count;                   // how many of the preprocessor's tokens were taken
     Array<u32> linker_pragmas;      // #pragma comment(lib | linker, ...) and detect_mismatch: first token in pp->out, count
+    Array<u32> explicit_instantiations;  // the "template" token of each explicit instantiation, "template class
+                                         //   X<int>;" or "extern template void X<int>::f();", outside templates
 
     u32 pos;            // the current token
     u32 scope;          // the current scope

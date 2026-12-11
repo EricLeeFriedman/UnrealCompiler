@@ -1,0 +1,16 @@
+struct Name { int a; int b; Name(int x) : a(x), b(x + 1) {} Name(const Name&); Name& operator=(const Name&); Name(Name&&); };
+Name::Name(const Name&) = default;
+Name& Name::operator=(const Name&) = default;
+Name::Name(Name&&) = default;
+struct __declspec(dllexport) Sound { Name n; int v; Sound(int x) : n(x), v(x * 2) {} Sound(const Sound&); };
+Sound::Sound(const Sound&) = default;
+int run() {
+    Name a(3);
+    Name b(a);
+    Name c(1);
+    c = b;
+    Name d(static_cast<Name&&>(c));
+    Sound s(5);
+    Sound t(s);
+    return d.a * 1000 + d.b * 100 + t.n.a * 10 + t.v;
+}

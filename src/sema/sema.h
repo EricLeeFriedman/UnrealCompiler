@@ -202,6 +202,16 @@ struct Entity {
 };
 UC_ASSERT_PLAIN_DATA(Entity);
 
+// What an explicit instantiation definition here makes: the member function `decl` of the class
+// template's instance `inst`, or every member of `inst` (`decl` 0). `exported`: declared
+// "__declspec(dllexport)", here or by an explicit instantiation declaration of the same.
+struct ExplicitInstance {
+    u32 decl;
+    u32 inst;
+    bool exported;
+};
+UC_ASSERT_PLAIN_DATA(ExplicitInstance);
+
 // ---- layouts --------------------------------------------------------------------------------
 
 struct BasePlace {
@@ -442,6 +452,8 @@ struct Sema {
     Array<Entity> exported_bases;       // the instances of class templates (`decl` their class, `inst`) that a class declared
     bool exported_bases_built;          //   "__declspec(dllexport)" here derives from directly: exported
                                         //   with it. Filled the first time one is asked about.
+    Array<ExplicitInstance> explicit_instances;  // what the explicit instantiation definitions make
+    bool explicit_instances_built;               //   (sema_explicit_instance), filled when first asked about
     HashMap<u64, u32> body_inst_index;  // instance << 32 | function to its place in body_insts + 1
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the

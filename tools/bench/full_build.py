@@ -154,6 +154,26 @@ def frontend_pass(actions: List[Dict[str, Any]], fronts: set) -> List[Dict[str, 
     return [dict(a, PrerequisiteActions=[p for p in a.get("PrerequisiteActions", []) if p in needed]) for a in actions if a["Id"] in keep]
 
 
+def stop_slow_frontends(process: subprocess.Popen, limit: int) -> List[str]:
+    """Waits for the frontend pass, ending any sema_dump that has run longer than `limit` seconds
+    (ucc-build has no time limit of its own): its compile goes back to clang-cl. The job lists of
+    those ended."""
+    killed: List[str] = []
+    query = ("Get-CimInstance Win32_Process -Filter \"name='sema_dump.exe'\" | ForEach-Object { "
+             "'{0} {1} {2}' -f $_.ProcessId, [int]((Get-Date) - $_.CreationDate).TotalSeconds, $_.CommandLine }")
+    while process.poll() is None:
+        time.sleep(30)
+        if limit <= 0:
+            continue
+        listed = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True, errors="replace").stdout
+        for line in listed.splitlines():
+            parts = line.split(" ", 2)
+            if len(parts) == 3 and parts[1].isdigit() and int(parts[1]) > limit:
+                subprocess.run(["taskkill", "/F", "/PID", parts[0]], capture_output=True)
+                killed.append(parts[2].split("--jobs", 1)[-1].split()[0] if "--jobs" in parts[2] else parts[2])
+    return killed
+
+
 LLVM_REJECTED = "full_build: LLVM rejected our module; clang-cl compiles"
 
 
@@ -185,7 +205,10 @@ def cmd_build(args) -> int:
         (work / "plan-frontend.json").write_text(json.dumps(front_plan), encoding="utf-8")
         front_report = work / "frontend-report.json"
         front_started = time.time()
-        subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(front_report), str(work / "plan-frontend.json")])
+        front = subprocess.Popen([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(front_report), str(work / "plan-frontend.json")])
+        killed = stop_slow_frontends(front, args.frontend_timeout)
+        if killed:
+            print(f"stopped {len(killed)} frontend runs over {args.frontend_timeout} s: {killed}")
         front_wall = round(time.time() - front_started, 1)
         # A frontend that exited with errors may still have written a module, without the
         # functions it could not read: that compile goes back to clang-cl too.
@@ -267,6 +290,7 @@ def main() -> int:
     b.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     b.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     b.add_argument("--fallback", action="store_true", help="clang-cl compiles a file where our module is incomplete")
+    b.add_argument("--frontend-timeout", type=int, default=600, help="--fallback: seconds before a frontend run is stopped (0: never)")
     c = sub.add_parser("check")
     c.add_argument("--engine", required=True, help="the engine checkout that was built")
     c.add_argument("--project", required=True, help="the .uproject the editor opens (BlankCpp)")

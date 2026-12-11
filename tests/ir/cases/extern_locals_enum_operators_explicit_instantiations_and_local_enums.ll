@@ -97,7 +97,7 @@ L0:
   ret i32 %t10
 }
 
-define linkonce_odr dso_local i32 @"?thrice@?$Box@J@@QEBAHXZ"(ptr %this) comdat {
+define weak_odr dso_local i32 @"?thrice@?$Box@J@@QEBAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -109,7 +109,7 @@ L0:
 
 $"?thrice@?$Box@J@@QEBAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?twice@?$Box@J@@QEBAHXZ"(ptr %this) comdat {
+define weak_odr dso_local i32 @"?twice@?$Box@J@@QEBAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8

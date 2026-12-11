@@ -76,6 +76,12 @@ enum : u32 { kMaxObjectNesting = 64 };
 // The special members a class declares itself, by kSpecial kind: the declaration (the last
 // one of a kind), and whether it is "= default" or "= delete". `any_constructor` for any
 // constructor at all, a template's included.
+// emit_special's linkages.
+static const char* const kExportedSpecial = "weak_odr dso_local dllexport";
+static const char* const kLocalSpecial = "linkonce_odr dso_local";
+static const char* const kDefinedSpecial = "dso_local";
+static const char* const kDefinedExportedSpecial = "dso_local dllexport";
+
 struct DeclaredSpecials {
     u32 decl[kSpecialDestructor + 1];
     bool defaulted[kSpecialDestructor + 1];
@@ -308,8 +314,8 @@ struct Emit {
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
-    bool special_body;     // set for one object of a class with virtual bases: it is the special member
-                           //   being generated itself, made member by member and not by a call of it
+    bool special_body;     // set for the object a special member being generated makes, copies or
+                           //   ends: member by member, not by a call of that special member itself
     bool part_call;        // set for one call of a constructor: of a base's part (its last argument 0)
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
@@ -2679,7 +2685,8 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         return;
     }
     u32 own = own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
-    if (own != 0) {
+    // (Not the copy being generated, one "= default" outside its class: member by member.)
+    if (own != 0 && !body) {
         special_call(e, own, layout.inst, to, from);
         return;
     }
@@ -13984,6 +13991,15 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     // (A member of a class template's instance that an exported class derives from is exported
     // with it.)
     if (inst != 0 && is_function && plain[0] == 'l' && sema_exported_base(s, inst)) return "weak_odr dso_local dllexport ";
+    // (A member an explicit instantiation definition here makes, "template class X<int>;", is
+    // kept for the program, and exported where it or that instantiation is declared so.)
+    if (inst != 0 && is_function && plain[0] != 'i') {
+        u32 made = sema_explicit_instance(s, decl, inst);
+        if (made != 0) {
+            *comdat = true;
+            return made == 2 || sema_declspec(s, decl, str_lit("dllexport")) ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+        }
+    }
     // (A function template's explicit specialization is a function of its own, exported as one
     // where it is declared so.)
     bool specialization = inst != 0 && is_function && (s->p->decls.data[decl].flags & kDeclSpecialization) != 0;
@@ -15488,6 +15504,8 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         // An assignment: the bases and members assigned in order, then "*this" returned.
         bool moving = e->moving;
         e->moving = canonical_type(s, last_type).kind == TypeKind::RValueRef;
+        // (This assignment itself, where it is "= default" outside its class, is not called.)
+        e->special_body = true;
         copy_object(e, self, other, cls, true, 1);
         e->moving = moving;
         if (e->why != nullptr) return;
@@ -17415,8 +17433,10 @@ static bool destructor_virtual(Sema* s, const RecordLayout* layout, u32 depth) {
 }
 
 // Defines the special member `kind` of class `type` (whose own declaration, if it is declared
-// "= default", is `decl`), exported.
-static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported) {
+// "= default", is `decl`), with `linkage`: exported (kExportedSpecial), one only this module
+// needs (kLocalSpecial), or one this module alone defines for the program (kDefinedSpecial,
+// kDefinedExportedSpecial).
+static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, const char* linkage) {
     Sema* s = m->s;
     ++stats->functions;
     u64 name_at = arena_pos(m->scratch);
@@ -17462,8 +17482,10 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     // (A virtual destructor that overrides only a virtual base's is given "this" at that base's
     // table.)
     u64 shift = destructor && is_virtual && layout != nullptr ? deleter_shift(s, layout) : 0;
-    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) comdat {\nL0:\n", exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
-         destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "");
+    // (One the program defines here alone, "= default" outside its class, is no comdat's.)
+    bool in_comdat = linkage[0] == 'w' || linkage[0] == 'l';
+    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s)%s {\nL0:\n", linkage, destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "",
+         takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", in_comdat ? " comdat" : "");
     if (shift != 0) putf(m->out, "  %%this = getelementptr inbounds i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
     put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n  store ptr %this, ptr %this.addr, align 8\n"));
@@ -17545,7 +17567,11 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);
         return;
     }
-    putf(m->out, "}\n\n$\"%.*s\" = comdat any\n\n", S(name));
+    if (in_comdat) {
+        putf(m->out, "}\n\n$\"%.*s\" = comdat any\n\n", S(name));
+    } else {
+        put(m->out, str_lit("}\n\n"));
+    }
     m->used.data[index].defined = true;
     ++stats->generated;
 }
@@ -17622,7 +17648,7 @@ static Str eh_special(Emit* e, QualType type, u32 kind) {
     char* saved = static_cast<char*>(arena_push(m->scratch, fn_len + 1, 1));
     std::memcpy(saved, m->out->base + e->fn_start, fn_len);
     arena_reset_to(m->out, e->fn_start);
-    emit_special(m, type & ~kQualMask, kind, own, is_virtual, &ignored, false);
+    emit_special(m, type & ~kQualMask, kind, own, is_virtual, &ignored, kLocalSpecial);
     u64 special_len = arena_pos(m->out) - e->fn_start;
     char* special = static_cast<char*>(arena_push(m->scratch, special_len + 1, 1));
     std::memcpy(special, m->out->base + e->fn_start, special_len);
@@ -18290,7 +18316,7 @@ static void export_class_specials(Module* m, QualType type, IrStats* stats, u32 
             made = kind == kSpecialDestructor ? needs_destruction(s, type, 0) : assign || !special_trivial(s, &layout, kind, 0);
         }
         if (!made || (kind != kSpecialDestructor && special_deleted(s, &layout, kind, 0))) continue;
-        emit_special(m, type, kind, own, kind == kSpecialDestructor && own == 0 && destructor_virtual(s, &layout, 0), stats, true);
+        emit_special(m, type, kind, own, kind == kSpecialDestructor && own == 0 && destructor_virtual(s, &layout, 0), stats, kExportedSpecial);
     }
     if (layout.vbase_count != 0 && depth == 0) {
         // Its vbtables, exported with it whether or not a constructor here stores them.
@@ -18384,6 +18410,53 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
     }
     m->used.data[index].defined = true;
     ++stats->generated;
+}
+
+// The copy and move constructors and assignments the translation unit defines "= default"
+// outside their class, "X::X(const X&) = default;": functions of the program like any other,
+// exported where declared so. (A destructor or default constructor so defined is generated as
+// written: defaulted_outside.)
+static void emit_defaulted_outside(Module* m, IrStats* stats) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    for (u32 fn = 1; fn < p->decls.count; ++fn) {
+        const Decl& d = p->decls.data[fn];
+        if (d.kind != DeclKind::Function || d.init != 0 || (d.flags & (kDeclTemplated | kDeclFriend | kDeclLocal))) continue;
+        if (d.name != kNameConstructor && d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal)) continue;
+        const Scope& scope = p->scopes.data[d.scope];
+        if (scope.kind != ScopeKind::Class || scope.owner == 0 || d.parent == scope.owner || defaulted_outside(s, fn)) continue;
+        const DeclSyntax* fx = syntax_or_null(s, fn);
+        if (fx == nullptr || !(fx->extra & kSyntaxDefaulted)) continue;
+        u32 owner = scope.owner;
+        if ((p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner)) continue;
+        if (!m->pch_object && fn < m->prefix_decls) continue;  // (the precompiled prefix's object's)
+        QualType type = type_record(s, tag_key(s, owner), 0);
+        Why why = Why::None;
+        const RecordLayout* found = sema_type_layout(s, type, &why);
+        if (found == nullptr) continue;
+        const RecordLayout layout = *found;
+        DeclaredSpecials declared = declared_specials(s, &layout);
+        for (u32 kind = kSpecialCopy; kind < kSpecialDestructor; ++kind) {
+            u32 own = declared.decl[kind];
+            // (The declaration in the class of this definition: the one of its type.)
+            if (own == 0 || (own != fn && canonical(s, decl_type(s, own, 0)) != canonical(s, decl_type(s, fn, 0)))) continue;
+            bool comdat = false;
+            bool exported = class_is_exported(s, owner) || std::strstr(linkage_of(s, own, 0, true, &comdat), "dllexport") != nullptr;
+            emit_special(m, type, kind, own, false, stats, exported ? kDefinedExportedSpecial : kDefinedSpecial);
+        }
+    }
+}
+
+// Asks for member function `decl` of `inst`, which an explicit instantiation definition here
+// makes, where it has a body.
+static void want_explicit(Module* m, u32 decl, u32 inst) {
+    Sema* s = m->s;
+    u32 definition = definition_of(s, decl, inst);
+    bool comdat = false;
+    if (!has_body(s, definition) || linkage_of(s, definition, inst, true, &comdat)[0] != 'w') return;
+    bool added = false;
+    m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+    if (added) m->wanted.push(Entity{definition, inst});
 }
 
 // The special members every exported class defined in the translation unit exports.
@@ -18652,6 +18725,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         emit_one(m, decl, spec_inst, stats);
     }
     emit_exported_specials(m, stats);
+    emit_defaulted_outside(m, stats);
     // The members of the class templates' instances an exported class derives from: exported with
     // it, each one, whether used here or not.
     sema_exported_base(s, 1);
@@ -18716,6 +18790,25 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             if (added) m->wanted.push(Entity{definition, base.inst});
         }
     }
+    // The member functions the explicit instantiation definitions make, each one, whether used
+    // here or not.
+    sema_explicit_instance(s, 0, 1);
+    for (u32 i = 0; i < s->explicit_instances.count && !m->pch_object; ++i) {
+        const ExplicitInstance made = s->explicit_instances.data[i];
+        if (made.decl != 0) {
+            want_explicit(m, made.decl, made.inst);
+            continue;
+        }
+        const Inst& in = s->insts.data[made.inst];
+        if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) continue;
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, p->decls.data[in.tmpl].target, made.inst, &why);
+        if (layout == nullptr) continue;
+        for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& cd = p->decls.data[child];
+            if (cd.kind == DeclKind::Function && !(cd.flags & (kDeclFriend | kDeclTemplated))) want_explicit(m, child, made.inst);
+        }
+    }
     // The functions asked for, and the tables of the classes objects were made of; a table
     // asks for its functions, and a function may make objects of more classes.
     u32 wanted_done = 0;
@@ -18728,7 +18821,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
                specials_done < m->specials.count) {
             for (; specials_done < m->specials.count; ++specials_done) {
-                emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+                emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, kLocalSpecial);
             }
             for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
             for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);

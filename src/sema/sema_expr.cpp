@@ -1873,8 +1873,14 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
             // The returned expression is one of the lambda's body.
             Typer inner = *t;
             inner.lambdas[inner.lambda_count++] = lambda;
-            if (bound != nullptr) bind_auto_params(&inner, lambda, bound, variant, bound_count);
+            // (A pack of auto parameters, "auto&&... Args", is named by its elements' types.)
+            u32 pushed = 0;
+            if (bound != nullptr) {
+                bind_auto_params(&inner, lambda, bound, variant, bound_count);
+                pushed = bind_auto_subs(&inner);
+            }
             Expr e = type_expr(&inner, value, depth + 1);
+            s->pack_subs.truncate(s->pack_subs.count - pushed);
             NodeKind returned = p->nodes.data[value].kind;
             if (e.type != 0 && auto_form) {
                 QualType base = canonical(s, e.type);
@@ -6644,6 +6650,9 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             for (u32 i = s->pack_subs.count; i-- > 0;) {
                 const PackSub& sub = s->pack_subs.data[i];
                 if (sub.param != n.ref) continue;
+                // (The whole pack, bound again above the element being expanded, "(decltype(Args)&&)Args...":
+                // the element's.)
+                if (sub.arg.kind == ArgKind::Pack) continue;
                 if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0 && !is_unresolved(s, sub.arg.type)) return sub.arg.type;
                 break;
             }

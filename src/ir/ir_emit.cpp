@@ -214,6 +214,10 @@ struct Module {
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
+    Array<Entity> deferred;        // functions that needed the closure of a lambda in a function not generated
+                                   //   yet: tried again once the functions wanted are
+    bool closure_elsewhere;        // the function being generated failed for want of such a closure
+    bool no_deferring;             // the last try: such a failure is final
     Array<Str> strings;            // the bytes of the string literals used, each with its zero: "@.str.<index>"
     Array<u8> string_units;        // for each of them, how many bytes a character is: 1, 2 or 4; or for the
                                    //   bytes of a constant object, 0x80 | its alignment
@@ -5895,7 +5899,10 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
     }
     if (index < 0) index = namespace_lambda(e, c);
     if (e->why != nullptr) return Val{};
-    if (index < 0) return fail(e, "a function pointer made from a closure of a lambda written elsewhere");
+    if (index < 0) {
+        m->closure_elsewhere = true;
+        return fail(e, "a function pointer made from a closure of a lambda written elsewhere");
+    }
     const Type wanted_fn = canonical_type(s, target).kind == TypeKind::Pointer ? canonical_type(s, canonical_type(s, target).a) : Type{};
     if (m->lambdas.data[index].generic && m->lambdas.data[index].capture_count == 0 && wanted_fn.kind == TypeKind::Function && wanted_fn.c <= kMaxCallArgs) {
         // One with "auto" parameters: its function for the parameters of the function pointed to.
@@ -14515,6 +14522,22 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         }
     }
     if (c.kind != TypeKind::Closure || c.d != e->typer.body_inst) {
+        if (c.kind == TypeKind::Closure && c.d != 0) {
+            // (Written in a function template's instance, that instance is wanted: generated,
+            // it lays the closure out, and this function is tried again after it.)
+            e->m->closure_elsewhere = true;
+            const Inst& owner = e->s->insts.data[c.d];
+            const Decl& td = e->s->p->decls.data[owner.tmpl];
+            if (owner.tmpl != 0 && td.kind == DeclKind::FunctionTemplate && td.target != 0) {
+                u32 definition = definition_of(e->s, td.target, c.d);
+                bool comdat = false;
+                if (has_body(e->s, definition) && on_demand(e->s, definition, c.d, &comdat)) {
+                    bool added = false;
+                    e->m->is_wanted.find_or_add((u64{c.d} << 32) | definition, 1, &added);
+                    if (added) e->m->wanted.push(Entity{definition, c.d});
+                }
+            }
+        }
         fail(e, "a closure of a lambda written elsewhere");
         return false;
     }
@@ -15325,6 +15348,12 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
         if (m->debug && !has_nodebug(s, member_declaration(s, fn, inst)) && !has_nodebug(s, fn)) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name, fn, inst);
         putf(e->out, "define %s", linkage);
+        if (returned != 0 && !is_unresolved(s, returned)) {
+            // (A lambda of its own returned, "return [f]() {...};": its closure laid out now,
+            // for how it is returned.)
+            const Type rc = canonical_type(s, returned);
+            if (rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst && rc.d != 0) lambda_info(e, rc.a);
+        }
         Passing result = result_passing(e->m, s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;
         if (is_constructor) {
@@ -18181,9 +18210,16 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
             return;
         }
         m->fail_tok = 0;
+        m->closure_elsewhere = false;
         if (emit_function(m, decl, inst, name, &why)) {
             m->used.data[index].defined = true;
             ++stats->generated;
+            return;
+        }
+        if (m->closure_elsewhere && !m->no_deferring) {
+            // (Its lambda's function may be among those still to be generated: tried again then.)
+            m->deferred.push(Entity{decl, inst});
+            --stats->functions;
             return;
         }
     }
@@ -18297,6 +18333,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->string_of_node.init(scratch, 64);
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
+    m->deferred.init(scratch, 16);
     m->strings.init(scratch, 64);
     m->string_units.init(scratch, 64);
     m->tables.init(scratch, 64);
@@ -18448,18 +18485,32 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     u32 deleters_done = 0;
     u32 ends_done = 0;
     u32 specials_done = 0;
-    while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
-           specials_done < m->specials.count) {
-        for (; specials_done < m->specials.count; ++specials_done) {
-            emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+    u32 deferred_done = 0;
+    for (;;) {
+        while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
+               specials_done < m->specials.count) {
+            for (; specials_done < m->specials.count; ++specials_done) {
+                emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+            }
+            for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
+            for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
+            for (; wanted_done < m->wanted.count; ++wanted_done) {
+                Entity wanted = m->wanted.data[wanted_done];
+                emit_one(m, wanted.decl, wanted.inst, stats);
+            }
+            for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
         }
-        for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
-        for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
-        for (; wanted_done < m->wanted.count; ++wanted_done) {
-            Entity wanted = m->wanted.data[wanted_done];
-            emit_one(m, wanted.decl, wanted.inst, stats);
+        // Those that needed a closure from a function not generated then, tried again: while one
+        // more is generated each time, and at last without deferring again.
+        if (deferred_done == m->deferred.count) break;
+        u32 generated_before = stats->generated;
+        u32 end = m->deferred.count;
+        for (; deferred_done < end; ++deferred_done) emit_one(m, m->deferred.data[deferred_done].decl, m->deferred.data[deferred_done].inst, stats);
+        if (stats->generated == generated_before) {
+            m->no_deferring = true;
+            for (u32 i = deferred_done; i < m->deferred.count; ++i) emit_one(m, m->deferred.data[i].decl, m->deferred.data[i].inst, stats);
+            deferred_done = m->deferred.count;
         }
-        for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
     }
     if (m->uses_purecall) put(out, str_lit("declare dso_local void @_purecall()\n\n"));
     if (m->uses_guards) {

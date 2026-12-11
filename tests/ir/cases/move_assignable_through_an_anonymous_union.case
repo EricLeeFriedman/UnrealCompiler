@@ -1,0 +1,15 @@
+
+struct Handle { void* p; };
+template <class T> struct Ptr {
+    Ptr() : h{nullptr} {}
+    Ptr(Ptr&&) = default;
+    Ptr(const Ptr&) = default;
+    Ptr& operator=(Ptr&&) = default;
+    Ptr& operator=(const Ptr&) = default;
+    template <class U> Ptr& operator=(U&& u) { h.p = u; return *this; }
+    union { Handle h; T* debug; };
+};
+struct Color { float r, g, b, a; Color() : r(0), g(0), b(0), a(0) {} };
+struct Settings { int size; Ptr<int> material; Color color; };
+template <class T> int pick() { if constexpr (__is_assignable(T&, T&&)) return 1; else return 2; }
+int run() { return pick<Settings>() * 10 + pick<Ptr<int>>(); }

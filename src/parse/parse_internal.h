@@ -159,6 +159,7 @@ enum : u32 {
     kNameAfterDependent = 1 << 2,  // the caller consumed "decltype(...)::" or the like
     kNameDeclarator = 1 << 3,      // a declarator-id: stop before "::*"
     kNameNoGuess = 1 << 4,         // do not take <...> after an undeclared name as template arguments
+    kNameNamespace = 1 << 5,       // only a namespace is meant: "using namespace Generators;" in a class with a member Generators
 };
 
 enum : u32 {

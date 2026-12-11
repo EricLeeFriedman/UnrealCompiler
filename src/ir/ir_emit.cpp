@@ -10908,6 +10908,13 @@ Val expr(Emit* e, u32 node) {
             return only;
         }
         case NodeKind::Builtin: {
+            if (kw_at(s, n.tok) == Kw::noop) {
+                Val zero = {};
+                zero.text = str_lit("0");
+                zero.type = type_builtin(s, Builtin::Int);
+                zero.scalar = Scalar{kInt, 32, true};
+                return zero;
+            }
             if (kw_at(s, n.tok) == Kw::builtin_offsetof && n.first != 0 && n.first == n.last) {
                 // "offsetof(T, m)": how far into a T its member m is, which is where m would
                 // be in a T at address 0.
@@ -12500,8 +12507,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             u64 offset = 0;
             bool down = false;
             u32 converter_inst = 0;
-            if (from != 0 && from != referred && canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
-                !(class_offset(s, from, referred, &offset, &down) && !down) && class_conversion_to(s, from, referred, &converter_inst, false) == 0) {
+            // So too a number, a pointer or an array, "const FString& UserName = FPlatformProcess::UserName();".
+            bool from_class = from != 0 && canonical_type(s, from).kind == TypeKind::Record;
+            if (from != 0 && from != referred && canonical_type(s, referred).kind == TypeKind::Record &&
+                (!from_class || (!(class_offset(s, from, referred, &offset, &down) && !down) && class_conversion_to(s, from, referred, &converter_inst, false) == 0))) {
                 u64 size = 0;
                 u32 align = 0;
                 Why why = Why::None;
@@ -15342,13 +15351,22 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const QualType* explicit_ty
     call.with_this = info->this_offset != kNoThis;
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;
+    u32 passed = 0;  // (the arguments, a pack's elements each one)
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");
         args[argc++] = arg;
+        PackUse use = {};
+        if (p->nodes.data[arg].kind != NodeKind::Pack) {
+            ++passed;
+        } else if (body_pack_use(&e->typer, arg, &use)) {
+            passed += use.count;
+        } else {
+            return fail(e, "an argument that is a pack whose elements are not known");
+        }
     }
     // A parameter left out is its default, written in the lambda (in the function around it).
     for (u32 param = p->nodes.data[c.a].ref, i = 0; param != 0 && i < p->nodes.data[c.a].op; param = p->decls.data[param].next, ++i) {
-        if (i < argc || (p->decls.data[param].flags & kDeclPack)) continue;
+        if (i < passed || (p->decls.data[param].flags & kDeclPack)) continue;
         if (p->decls.data[param].init == 0 || argc == kMaxCallArgs) break;
         if (info->remote) return fail(e, "a call that leaves arguments of a lambda written elsewhere to their defaults");
         args[argc++] = p->decls.data[param].init;

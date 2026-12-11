@@ -310,7 +310,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
 
         if (!dependent) {
             decl = qualified ? lookup_member(p, ctx, name) : lookup_unqualified(p, name);
-            if (!qualified && decl != 0 && at(p, Tok::ColonColon)) {
+            if (!qualified && decl != 0 && (at(p, Tok::ColonColon) || (mode & kNameNamespace))) {
                 // Before "::" only a namespace, a type or a template is meant: a function or a
                 // variable of that name nearer by is passed over ("DebugDraw::Shapes()" inside
                 // a member function that is itself named DebugDraw).
@@ -810,8 +810,10 @@ bool parse_primary(Parser* p) {
             bump(p);
             return true;
         case Kw::noop:
+            // "__noop(x)": 0, its arguments neither evaluated nor kept.
             p->node = node_new(p, NodeKind::Builtin, p->pos);
             bump(p);
+            if (at(p, Tok::LParen) && !skip_balanced(p)) return fail(p, "expected ')' after the arguments of __noop");
             return true;
         case Kw::typename_: {
             bump(p);

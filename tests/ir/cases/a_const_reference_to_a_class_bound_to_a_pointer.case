@@ -1,0 +1,13 @@
+struct S {
+    const char* p;
+    int n;
+    S(const char* q) : p(q), n(0) { while (q[n]) ++n; }
+    ~S() {}
+};
+const char* name() { return "abcd"; }
+int count(const S& s) { return s.n; }
+int run() {
+    const S& r = name();
+    S&& w = "xy";
+    return r.n * 10 + w.n + count("hello") * 100;
+}

@@ -1,0 +1,7 @@
+int touched = 0;
+int touch() { return ++touched; }
+int run() {
+    __noop(touch());
+    do { __noop(1, 2); } while ((0, 0));
+    return __noop(touch(), 3) + 5 + touched * 10;
+}

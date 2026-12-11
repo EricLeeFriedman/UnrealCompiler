@@ -894,7 +894,17 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
     }
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
-        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember)) return Answer::Unknown;
+        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember)) {
+            // An anonymous union or struct: assigned bit for bit where all it holds is, as
+            // TObjectPtr's "union { FObjectPtr ObjectPtr; T* DebugPtr; };" is.
+            QualType inner = type_record(s, tag_key(s, child), env);
+            Entity held = {};
+            u32 facts = 0;
+            if (inner == 0 || is_unresolved(s, inner) || !member_class(s, inner, &held) || !class_facts(s, held.decl, held.inst, &facts, &why, 0)) return Answer::Unknown;
+            if (facts & (kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy)) return Answer::Unknown;
+            if (facts & kClassReferenceOrConst) return no;
+            continue;
+        }
         if (d.kind != DeclKind::Field) continue;
         QualType member = decl_type(s, child, env);
         if (member == 0 || is_unresolved(s, member)) return Answer::Unknown;

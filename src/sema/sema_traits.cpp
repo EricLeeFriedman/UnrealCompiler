@@ -1218,6 +1218,11 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     result = Answer::Yes;
                 } else if (implicit == Answer::No && !is_ref && !(c0.kind == TypeKind::Enum || plain.kind == TypeKind::Enum || c0.kind == TypeKind::Pointer)) {
                     result = Answer::No;
+                } else if (implicit == Answer::No && (c0.kind == TypeKind::Enum || c0.kind == TypeKind::Builtin) && (plain.kind == TypeKind::Enum || plain.kind == TypeKind::Builtin)) {
+                    // (An enum from another enum or a number, or a number from a scoped enum:
+                    // "T x(v)" is not a cast, it converts as "T x = v" does.
+                    // std::is_constructible_v<EZ, EForceInit>.)
+                    result = Answer::No;
                 } else if (implicit == Answer::No && c0.kind == TypeKind::Pointer && plain.kind == TypeKind::Pointer) {
                     // (A pointer from a pointer: "T x(p)" converts p as "T x = p" does, so not
                     // TNotNull<const B*> from a const A*.)

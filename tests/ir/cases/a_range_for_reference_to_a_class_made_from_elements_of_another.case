@@ -1,0 +1,22 @@
+// "for (const Ptr<X>& e : ArrayOfRefs)": each element made into a temporary Ptr for the one pass, destroyed after it.
+int dead = 0;
+template<class T> struct Ref { T* p; };
+template<class T> struct Ptr {
+    T* p;
+    Ptr(const Ref<T>& r) : p(r.p) {}
+    ~Ptr() { ++dead; }
+    bool ok() const { return p != nullptr; }
+};
+template<class T> struct Arr {
+    T d[2];
+    T* begin() { return d; }
+    T* end() { return d + 2; }
+};
+struct X { int v; };
+int run() {
+    X a{1}, b{2};
+    Arr<Ref<X>> arr{{{&a}, {&b}}};
+    int s = 0;
+    for (const Ptr<X>& e : arr) s += (e.ok() ? e.p->v : 0) * 10 + dead;
+    return s * 10 + dead;
+}

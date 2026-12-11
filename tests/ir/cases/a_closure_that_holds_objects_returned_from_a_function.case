@@ -1,0 +1,22 @@
+// "return (F&&)f;" of a lambda that captures an object by copy: the closure copied (or moved) capture by capture.
+int copies = 0, moves = 0, ends = 0;
+struct Box {
+    int n;
+    Box(int v) : n(v) {}
+    Box(const Box& o) : n(o.n) { ++copies; }
+    Box(Box&& o) : n(o.n) { ++moves; }
+    ~Box() { ++ends; }
+};
+template <typename I0>
+constexpr auto Proj(I0&& i0) { return (I0&&)i0; }
+template<class P> int use(P p) { return p(4); }
+int run() {
+    int r = 0;
+    {
+        Box k(3);
+        auto l = [k](int x) { return x + k.n; };
+        r = use(Proj(l));
+        r += use(Proj(static_cast<decltype(l)&&>(l)));
+    }
+    return r * 1000 + copies * 100 + moves * 10 + ends;
+}

@@ -1,0 +1,12 @@
+// "const int Id = Register(...)" at namespace scope: not a constant, a variable made when the program starts.
+int counter = 4;
+int Register(const char* s) { return ++counter + (s[0] == 'a'); }
+enum E { E0, E1 };
+E Pick(int n) { return n > 5 ? E1 : E0; }
+namespace M {
+    const int Id = Register("abc");
+    const E Which = Pick(counter);
+    const bool Big = counter > 5;
+    int GetId() { return Id; }
+}
+int run() { return M::GetId() * 100 + counter * 10 + M::Which * 2 + M::Big; }

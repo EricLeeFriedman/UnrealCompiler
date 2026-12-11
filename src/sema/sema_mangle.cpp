@@ -1730,7 +1730,18 @@ bool mangle_variable(Mangler* m, u32 var) {
     for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && !inline_var; ++tok) inline_var = kw_at(s, tok) == Kw::inline_;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var) && !inline_var && c.kind != TypeKind::Record &&
         c.kind != TypeKind::Closure) {
-        return false;
+        // (But one whose value is computed when the program starts, "const int32 Id =
+        // Register(...)", is a variable the module defines, named as any other.)
+        Value value = {};
+        Why why = Why::None;
+        // (A number or an enum: what the evaluator follows. A floating number or a pointer it
+        // may not, and those are computed where they are read, with no variable.)
+        bool counted = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Float && c.builtin != Builtin::Double &&
+                                                     c.builtin != Builtin::LongDouble && c.builtin != Builtin::Float16 && c.builtin != Builtin::Float128 &&
+                                                     c.builtin != Builtin::BFloat16 && c.builtin != Builtin::Void && c.builtin != Builtin::NullPtr);
+        bool computed = counted && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::ParenInit && p->nodes.data[d.init].kind != NodeKind::InitList &&
+                        (d.flags & kDeclTemplated) == 0 && !eval_node(s, d.init, Env{m->inst, 0}, &value, &why);
+        if (!computed) return false;
     }
     put(m, '?');
     const Inst* in = m->inst != 0 ? &s->insts.data[m->inst] : nullptr;

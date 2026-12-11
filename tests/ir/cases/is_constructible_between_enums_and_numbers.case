@@ -1,0 +1,7 @@
+// __is_constructible of an enum from another enum or a number, and of a number from a scoped enum: as an implicit conversion.
+enum class E8 : unsigned char { A, B };
+enum Plain { P0, P1 };
+int run() {
+    return __is_constructible(E8, Plain) * 1 + __is_constructible(E8, int) * 2 + __is_constructible(E8, E8) * 4 +
+           __is_constructible(Plain, int) * 8 + __is_constructible(int, Plain) * 16 + __is_constructible(Plain, E8) * 32 + __is_constructible(int, E8) * 64;
+}

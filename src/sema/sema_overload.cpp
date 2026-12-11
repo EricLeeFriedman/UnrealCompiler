@@ -1826,11 +1826,16 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
     for (u32 i = from; i < set->list.count; ++i) {
         const Candidate& c = set->list.data[i];
         bool hidden = false;
-        QualType type = c.inherited && !c.is_template ? expr_decl_type(s, c.decl, c.inst) : 0;
+        // (A member template the same: by template parameters alike and the same parameters
+        // once deduced, the clang branch of Eigen's EIGEN_INHERIT_ASSIGNMENT_EQUAL_OPERATOR
+        // beside the base's operator= it brings in.)
+        bool deduced = c.is_template && c.tmpl != 0 && c.inst != 0;
+        QualType type = c.inherited && (!c.is_template || deduced) ? expr_decl_type(s, c.decl, c.inst) : 0;
         const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
         for (u32 k = from; k < set->list.count && ft.kind == TypeKind::Function && !hidden; ++k) {
             const Candidate& own = set->list.data[k];
-            if (own.inherited || own.is_template || own.reversed != c.reversed) continue;
+            if (own.inherited || own.is_template != c.is_template || own.reversed != c.reversed) continue;
+            if (c.is_template && (own.tmpl == 0 || own.inst == 0 || !same_template_params(s, own.tmpl, c.tmpl))) continue;
             QualType other = expr_decl_type(s, own.decl, own.inst);
             const Type of = other != 0 && !is_unresolved(s, other) ? canonical_type(s, other) : Type{};
             if (of.kind != TypeKind::Function || of.c != ft.c || of.flags != ft.flags) continue;
@@ -3088,6 +3093,60 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
         if (found_in_base != 0) {
             *inst = base_inst;
             return found_in_base;
+        }
+    }
+    return 0;
+}
+
+// A conversion function of class `from` that gives a reference to an object of a class derived
+// from `to` (Eigen's sparse evaluator, "operator const Derived&() const", bound to a
+// "const SparseCompressedBase<Derived>&"): one const-qualified for a const object, else the
+// one that is not, if the class has it. 0 if there is none.
+u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) {
+    const Parser* p = s->p;
+    const Type fc = canonical_type(s, from);
+    const Type tc = canonical_type(s, to);
+    if (fc.kind != TypeKind::Record || tc.kind != TypeKind::Record) return 0;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, fc.a, fc.d, &def, &env, &why)) return 0;
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    u32 chosen = 0;
+    bool chosen_const = false;
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || has_keyword(s, x, Kw::explicit_)) continue;
+        QualType type = decl_type(s, x, env);
+        QualType target = conversion_target(s, x, env);
+        if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) continue;
+        const Type ft = canonical_type(s, type);
+        const Type rt = canonical_type(s, target);
+        if (ft.kind != TypeKind::Function || (rt.kind != TypeKind::LValueRef && rt.kind != TypeKind::RValueRef)) continue;
+        bool is_const = (ft.flags & kTypeConst) != 0;
+        if (from_const && !is_const) continue;
+        const Type held = canonical_type(s, rt.a);
+        bool derived = false;
+        if (held.kind != TypeKind::Record || !is_base_of(s, Entity{tc.a, tc.d}, Entity{held.a, held.d}, &derived, &why, 0) || !derived) continue;
+        // (Declared again where it is defined: the latest stands for it.)
+        if (chosen != 0 && (is_const == chosen_const || is_const)) continue;
+        chosen = x;
+        chosen_const = is_const;
+    }
+    *inst = env;
+    if (chosen != 0) return chosen;
+    // (Or a base's: evaluator<SparseMatrix> converts as evaluator<SparseCompressedBase<...>>.)
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return 0;
+    for (u32 i = 0; i < base_count; ++i) {
+        if (bases[i].decl == def) continue;
+        u32 base_inst = 0;
+        u32 in_base = class_conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, &base_inst);
+        if (in_base != 0) {
+            *inst = base_inst;
+            return in_base;
         }
     }
     return 0;

@@ -1,0 +1,44 @@
+// Member functions that change an object, called on locals in constants: on a copy declared
+// "auto y = x" or "auto y{x}" (which must be a copy of x's value, not of nothing), and on an
+// object of a derived class.
+typedef unsigned long long u64;
+template <bool V> int b() { if constexpr (V) return 1; else return 2; }
+namespace n0 {
+struct B {
+  u64 w[2];
+  constexpr void shl(unsigned char c) { if (c == 0) return; w[1] = (w[1] << c) | (w[0] >> (64 - c)); w[0] <<= c; }
+  constexpr void set1(u64 v) { w[1] = v; }
+};
+struct U : B {};
+template <class T> constexpr bool f1() { B x{}; x.set1(T(4)); return x.w[1] == 4; }
+template <class T> constexpr bool f2() { B x{}; x.w[0] = T(1); x.shl(3); return x.w[0] == 8; }
+template <class T> constexpr bool f3() { B x{}; x.w[0] = T(1); auto y{x}; y.shl(3); return y.w[0] == 8 && x.w[0] == 1; }
+template <class T> constexpr bool f4() { U x{}; x.w[0] = T(1); x.shl(3); return x.w[0] == 8; }
+template <class T> int c1() { return b<f1<T>()>(); }
+template <class T> int c2() { return b<f2<T>()>(); }
+template <class T> int c3() { return b<f3<T>()>(); }
+template <class T> int c4() { return b<f4<T>()>(); }
+}
+namespace n1 {
+struct B { u64 w[2]; constexpr void inc() { w[0] += 1; } };
+template <class T> constexpr bool f1() { B x{}; B y = x; y.inc(); return y.w[0] == 1 && x.w[0] == 0; }
+template <class T> constexpr bool f2() { B x{}; B y{x}; y.inc(); return y.w[0] == 1; }
+template <class T> constexpr bool f3() { B x{}; auto y = x; y.inc(); return y.w[0] == 1; }
+template <class T> constexpr bool f4() { B x{}; auto y{x}; y.inc(); return y.w[0] == 1; }
+template <class T> constexpr bool f5(const B& x) { auto y{x}; y.inc(); return y.w[0] == 1; }
+template <class T> int c1() { return b<f1<T>()>(); }
+template <class T> int c2() { return b<f2<T>()>(); }
+template <class T> int c3() { return b<f3<T>()>(); }
+template <class T> int c4() { return b<f4<T>()>(); }
+template <class T> int c5() { return b<f5<T>(B{})>(); }
+}
+namespace n2 {
+struct B { u64 w[2]; constexpr void inc() { w[0] += 1; } };
+template <class T> constexpr bool f3() { B x{}; auto y = x; return y.w[0] == 0; }
+template <class T> constexpr bool f4() { B x{}; x.w[0] = 3; auto y = x; return y.w[0] == 3; }
+template <class T> constexpr bool f5() { B x{}; auto y = x; y.w[0] = 2; return y.w[0] == 2; }
+template <class T> int c3() { return b<f3<T>()>(); }
+template <class T> int c4() { return b<f4<T>()>(); }
+template <class T> int c5() { return b<f5<T>()>(); }
+}
+int run() { return (n0::c1<u64>() + n0::c2<u64>() + n0::c3<u64>() + n0::c4<u64>()) * 100 + (n1::c1<u64>() + n1::c2<u64>() + n1::c3<u64>() + n1::c4<u64>() + n1::c5<u64>()) * 100 + (n2::c3<u64>() + n2::c4<u64>() + n2::c5<u64>()); }

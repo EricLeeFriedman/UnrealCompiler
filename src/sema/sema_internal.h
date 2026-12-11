@@ -743,6 +743,8 @@ QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
 // The operator function the operator expression at `node` calls in `env` (its declaration and
 // instance), as typing it chooses. False for a built-in operator or one not decided.
 bool unevaluated_invalid(Sema* s, u32 node, Env env);
+// The operator function an "operator@" at token `tok` names (kNameOperatorTok + the token, ...), or 0.
+u32 expr_operator_name(Sema* s, u32 tok);
 bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst);
 // For a requirement of a requires-expression: whether the expression at `node` is well-formed
 // read in `env` (the concept with its arguments), as far as that is certain: 1, 0 or -1. With
@@ -763,6 +765,7 @@ u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
+u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
 // in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
 // instance, 0 if it does not convert to that, -1 if that is not decided.

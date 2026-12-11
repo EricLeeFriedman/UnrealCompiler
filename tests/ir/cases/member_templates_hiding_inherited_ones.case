@@ -1,0 +1,27 @@
+// A member template that a class declares hides the base's one with the same template
+// parameters and parameters that a using-declaration brings in (the clang branch of Eigen's
+// EIGEN_INHERIT_ASSIGNMENT_EQUAL_OPERATOR, in Map): "m = w" calls the class's own, and does
+// not fall back to its copy assignment, which cannot take a w.
+template <class D> struct DenseBase {};
+struct Vec : DenseBase<Vec> { int v; };
+template <class D> struct MB {
+  template <class OD> D& operator=(const DenseBase<OD>&) { static_cast<D*>(this)->v = 5; return *static_cast<D*>(this); }
+  template <class OD> D& operator+=(const DenseBase<OD>&) { static_cast<D*>(this)->v += 50; return *static_cast<D*>(this); }
+};
+struct Map : MB<Map> {
+  typedef MB<Map> Base;
+  int v;
+  using Base::operator=;
+  using Base::operator+=;
+  Map& operator=(const Map&) { v = 1; return *this; }
+  template <class OD> Map& operator=(const DenseBase<OD>&) { v = 7; return *this; }
+  Map(int* p) : v(*p) {}
+};
+int run() {
+  int x = 1;
+  Map m(&x);
+  Vec w{};
+  m = w;
+  m += w;
+  return m.v;
+}

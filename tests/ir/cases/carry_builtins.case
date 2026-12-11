@@ -1,0 +1,18 @@
+// The add-with-carry and subtract-with-borrow builtins of clang's adcintrin.h, which MSVC's
+// _Unsigned128 calls at run time: the sum or difference written through the pointer, the carry
+// or borrow out returned.
+unsigned char add64(unsigned char c, unsigned long long x, unsigned long long y, unsigned long long* p) { return __builtin_ia32_addcarryx_u64(c, x, y, p); }
+unsigned char sub64(unsigned char c, unsigned long long x, unsigned long long y, unsigned long long* p) { return __builtin_ia32_subborrow_u64(c, x, y, p); }
+unsigned char add32(unsigned char c, unsigned x, unsigned y, unsigned* p) { return __builtin_ia32_addcarryx_u32(c, x, y, p); }
+unsigned char sub32(unsigned char c, unsigned x, unsigned y, unsigned* p) { return __builtin_ia32_subborrow_u32(c, x, y, p); }
+int run() {
+  unsigned long long s = 7;
+  unsigned char k1 = add64(1, ~0ull, 0, &s);
+  unsigned long long d = 7;
+  unsigned char k2 = sub64(1, 5, 2, &d);
+  unsigned s32 = 7;
+  unsigned char k3 = add32(0, 0xFFFFFFFFu, 2, &s32);
+  unsigned d32 = 7;
+  unsigned char k4 = sub32(0, 1, 2, &d32);
+  return (s == 0) + 2 * k1 + 4 * (d == 2) + 8 * k2 + 16 * (s32 == 1) + 32 * k3 + 64 * (d32 == 0xFFFFFFFFu) + 128 * k4;
+}

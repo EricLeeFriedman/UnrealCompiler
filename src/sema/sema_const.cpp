@@ -1378,6 +1378,68 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
     return (base + 1) | kValuePersist;
 }
 
+// The packs a pack expansion "pattern..." opens: template parameter packs bound in the
+// instance or for this reading, and function parameter packs held in the frame (one entry for
+// each element, one after another, as fill_frame puts them).
+struct Opened {
+    u32 tmpl[8];
+    u32 tmpl_count;
+    u32 params[4];
+    u32 param_at[4];
+    u32 param_count;
+    u32 count;  // elements in each
+};
+
+// Opens the packs named from the first token of `pattern` to `end` (the "..."). False if there
+// is none, or their lengths are not known or differ.
+static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    *o = {};
+    if (pattern == 0) return false;
+    u32 first = first_token(p, pattern, 0);
+    u32 count = 0;
+    bool known = find_packs(s, first, end, e->env, o->tmpl, 8, &o->tmpl_count, &count);
+    if (!known && o->tmpl_count != 0) return false;
+    bool have = o->tmpl_count != 0;
+    for (u32 tok = first; tok < end && e->frame != nullptr; ++tok) {
+        u32 decl = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
+        bool seen = false;
+        for (u32 k = 0; k < o->param_count; ++k) seen = seen || o->params[k] == decl;
+        if (seen) continue;
+        u32 at = 0;
+        while (at < e->frame->count && e->frame->decls[at] != decl) ++at;
+        u32 n = 0;
+        while (at + n < e->frame->count && e->frame->decls[at + n] == decl) ++n;
+        if (o->param_count == 4 || (have && n != count)) return false;
+        o->params[o->param_count] = decl;
+        o->param_at[o->param_count++] = at;
+        count = n;
+        have = true;
+    }
+    o->count = count;
+    return have;
+}
+
+// The `index`th element of each pack, for one reading of the pattern; pack_step_end undoes it.
+static bool pack_step_begin(Eval* e, const Opened& o, u32 index) {
+    if (o.param_count != 0 && e->frame->count + o.param_count > e->frame->cap) return false;
+    if (o.tmpl_count != 0) pack_begin(e->s, o.tmpl, o.tmpl_count, e->env, index);
+    for (u32 k = 0; k < o.param_count; ++k) {
+        // (Found again by name after those before it: eval_name reads the frame from its end.)
+        e->frame->decls[e->frame->count] = o.params[k];
+        e->frame->values[e->frame->count] = e->frame->values[o.param_at[k] + index];
+        ++e->frame->count;
+    }
+    return true;
+}
+
+static void pack_step_end(Eval* e, const Opened& o) {
+    if (o.tmpl_count != 0) pack_end(e->s, o.tmpl_count);
+    if (o.param_count != 0) e->frame->count -= o.param_count;
+}
+
 // The elements of an array of numbers, from its braces "{a, b}", or "{sizeof(Ts)...}" and
 // "{TSize<Ts>...}" with one element for each of the pack's: pushed onto e->cells, converted to
 // `element`, and in *length how many.
@@ -1389,19 +1451,19 @@ bool array_elements(Eval* e, const Node& in, QualType element_type, u64* length,
     for (u32 child = in.first; child != 0; child = p->nodes.data[child].next) {
         const Node c = p->nodes.data[child];
         u32 pattern = child;
-        u32 packs[8] = {};
-        u32 found = 0;
+        Opened o = {};
         u32 count = 1;
         if (c.kind == NodeKind::Pack) {
             // The packs named between the pattern's first token and the "...".
             pattern = c.first;
-            if (pattern == 0 || !find_packs(s, first_token(p, pattern, 0), c.tok, e->env, packs, 8, &found, &count)) return false;
+            if (!open_packs(e, pattern, c.tok, &o)) return false;
+            count = o.count;
         }
         for (u32 i = 0; i < count; ++i) {
             Value element = {};
-            if (found != 0) pack_begin(s, packs, found, e->env, i);
+            if (c.kind == NodeKind::Pack && !pack_step_begin(e, o, i)) return false;
             bool ok = eval(e, pattern, &element, depth + 1);
-            if (found != 0) pack_end(s, found);
+            if (c.kind == NodeKind::Pack) pack_step_end(e, o);
             if (ok && !is_unresolved(s, element_type)) element = convert_to(s, element, element_type, &ok);
             if (!ok || element.object != 0 || cells->count >= cells->cap) return false;
             cells->data[cells->count++] = element;
@@ -2432,68 +2494,6 @@ Expr value_expr(Sema* s, const Value& v) {
 // body runs: each from its member initializer in `body` (0 for none), else from its default
 // member initializer, else left zero. Bases that hold something, and members of class type or
 // references given a value, are not followed yet.
-// The packs a pack expansion "pattern..." opens: template parameter packs bound in the
-// instance or for this reading, and function parameter packs held in the frame (one entry for
-// each element, one after another, as fill_frame puts them).
-struct Opened {
-    u32 tmpl[8];
-    u32 tmpl_count;
-    u32 params[4];
-    u32 param_at[4];
-    u32 param_count;
-    u32 count;  // elements in each
-};
-
-// Opens the packs named from the first token of `pattern` to `end` (the "..."). False if there
-// is none, or their lengths are not known or differ.
-static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
-    Sema* s = e->s;
-    const Parser* p = s->p;
-    *o = {};
-    if (pattern == 0) return false;
-    u32 first = first_token(p, pattern, 0);
-    u32 count = 0;
-    bool known = find_packs(s, first, end, e->env, o->tmpl, 8, &o->tmpl_count, &count);
-    if (!known && o->tmpl_count != 0) return false;
-    bool have = o->tmpl_count != 0;
-    for (u32 tok = first; tok < end && e->frame != nullptr; ++tok) {
-        u32 decl = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
-        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
-        bool seen = false;
-        for (u32 k = 0; k < o->param_count; ++k) seen = seen || o->params[k] == decl;
-        if (seen) continue;
-        u32 at = 0;
-        while (at < e->frame->count && e->frame->decls[at] != decl) ++at;
-        u32 n = 0;
-        while (at + n < e->frame->count && e->frame->decls[at + n] == decl) ++n;
-        if (o->param_count == 4 || (have && n != count)) return false;
-        o->params[o->param_count] = decl;
-        o->param_at[o->param_count++] = at;
-        count = n;
-        have = true;
-    }
-    o->count = count;
-    return have;
-}
-
-// The `index`th element of each pack, for one reading of the pattern; pack_step_end undoes it.
-static bool pack_step_begin(Eval* e, const Opened& o, u32 index) {
-    if (o.param_count != 0 && e->frame->count + o.param_count > e->frame->cap) return false;
-    if (o.tmpl_count != 0) pack_begin(e->s, o.tmpl, o.tmpl_count, e->env, index);
-    for (u32 k = 0; k < o.param_count; ++k) {
-        // (Found again by name after those before it: eval_name reads the frame from its end.)
-        e->frame->decls[e->frame->count] = o.params[k];
-        e->frame->values[e->frame->count] = e->frame->values[o.param_at[k] + index];
-        ++e->frame->count;
-    }
-    return true;
-}
-
-static void pack_step_end(Eval* e, const Opened& o) {
-    if (o.tmpl_count != 0) pack_end(e->s, o.tmpl_count);
-    e->frame->count -= o.param_count;
-}
-
 // "{f()...}" among an array's elements: one element for each of the packs' elements, set from
 // *index on.
 static bool fill_array_pack(Eval* e, const Node& it, QualType element, u64 length, u32 object, u32 at, u64* index, u32 depth) {
@@ -3861,6 +3861,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     bool ambiguous = false;
     u32 best_exact = 0;
     bool chosen_by_ellipsis = false;
+    bool chosen_by_pack = false;
     u32 scope = p->decls.data[found].scope;
     u32 steps = 0;
     for (u32 x = found; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
@@ -3997,6 +3998,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (chosen != 0 && by_ellipsis && !chosen_by_ellipsis) continue;
         if (chosen != 0 && !by_ellipsis && chosen_by_ellipsis) chosen = 0;
         chosen_by_ellipsis = by_ellipsis;
+        // (Of two templates, one without a parameter pack is the more specialized:
+        // "Max(T, T)" over "Max(T, A...)", [temp.deduct.partial]/11.)
+        if (chosen != 0 && !by_ellipsis && pack && !chosen_by_pack) continue;
+        if (chosen != 0 && !by_ellipsis && !pack && chosen_by_pack) chosen = 0;
+        chosen_by_pack = pack;
         if (chosen != 0 && exact < best_exact) continue;
         ambiguous = chosen != 0 && exact == best_exact;
         best_exact = exact;

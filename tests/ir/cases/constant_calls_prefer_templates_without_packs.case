@@ -1,0 +1,21 @@
+// In a constant expression, of two function templates that both take the arguments, the one
+// without a parameter pack is chosen ("Max(T, T)" over "Max(T, A...)"), and a variadic one is
+// called where it is the only one.
+template <class T> constexpr T Max(T a, T b) { return a > b ? a : b; }
+template <class T, class... A> constexpr T Max(T a, A... rest) { return Max(a, Max(rest...)); }
+
+template <class... A> constexpr int Count(A... args) { return sizeof...(args); }
+template <class T, class... A> constexpr T Sum(T first, A... rest) {
+  T total = first;
+  T more[] = {T(rest)..., T(0)};
+  for (int i = 0; i < Count(rest...); ++i) total += more[i];
+  return total;
+}
+
+struct alignas(Max(4, 8)) Aligned {
+  char c;
+};
+
+template <int N> int value() { return N; }
+
+int run() { return value<Max(3, 9)>() + value<Max(1, 7, 4)>() * 10 + value<Sum(1, 2, 3, 4)>() * 100 + static_cast<int>(alignof(Aligned)) * 10000; }

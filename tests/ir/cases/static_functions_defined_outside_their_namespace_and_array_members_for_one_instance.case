@@ -1,0 +1,12 @@
+namespace Util {
+    static int Remove(int a);
+    static bool Eval(int a, int b);
+    static bool Eval(int a);
+}
+static int Util::Remove(int a) { return a + 1; }
+static bool Util::Eval(int a, int b) { return a < b; }
+static bool Util::Eval(int a) { return Eval(a, 3); }
+template <class T> struct Spaces { static const T Arr[4]; };
+template <> const char Spaces<char>::Arr[4] = "abc";
+template <> const wchar_t Spaces<wchar_t>::Arr[4] = L"xyz";
+int run() { return Util::Remove(4) + (Util::Eval(1) ? 10 : 0) + (Util::Eval(5, 2) ? 100 : 0) + Spaces<char>::Arr[1] + Spaces<wchar_t>::Arr[2] * 1000; }

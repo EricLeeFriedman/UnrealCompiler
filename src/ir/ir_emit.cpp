@@ -15911,9 +15911,11 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
     return name;
 }
 
+static const char* variable_linkage(Sema* s, u32 var, bool* comdat);
+
 // A variable of a namespace that is an array of whole numbers or of pointers: its definition
 // if it has no initializer, or a list of constants (null, or a variable's address, for pointers).
-void emit_array_variable(Module* m, u32 var, QualType type) {
+void emit_array_variable(Module* m, u32 var, QualType type, u32 inst) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
@@ -15930,29 +15932,29 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         Why why = Why::None;
         if (d.init == 0 && zero_object(s, type, 0) && sema_size_align(s, type, &size, &align, &why) && size != 0) {
             u64 at = arena_pos(m->scratch);
-            if (!sema_mangle(s, var, 0, m->scratch)) return;
+            if (!sema_mangle(s, var, inst, m->scratch)) return;
             Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
-            u32 index = note_used(m, name, var, 0, false);
+            u32 index = note_used(m, name, var, inst, false);
             if (m->used.data[index].defined) return;
             bool comdat = false;
-            const char* linkage = linkage_of(s, var, 0, false, &comdat);
+            const char* linkage = variable_linkage(s, var, &comdat);
             if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
             putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "", align);
             m->used.data[index].defined = true;
             return;
         }
-        emit_global_made(m, var, type, 0);
+        emit_global_made(m, var, type, inst);
         return;
     }
     u64 mark = arena_pos(m->scratch);
-    if (!sema_mangle(s, var, 0, m->scratch)) return;
+    if (!sema_mangle(s, var, inst, m->scratch)) return;
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
-    u32 index = note_used(m, name, var, 0, false);
+    u32 index = note_used(m, name, var, inst, false);
     if (m->used.data[index].defined) return;
     if (has_specifier(s, var, Kw::extern_) && d.init == 0) return;
     u64 start = arena_pos(m->out);
     bool comdat = false;
-    const char* linkage = linkage_of(s, var, 0, false, &comdat);
+    const char* linkage = variable_linkage(s, var, &comdat);
     // (A const one is a constant, as clang has it: in memory that is not written.)
     const bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(canonical(s, c.a))) & kQualConst) != 0;
     if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
@@ -15964,7 +15966,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     u32 only = d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == p->nodes.data[d.init].last ? p->nodes.data[d.init].first : d.init;
     if (only != 0 && p->nodes.data[only].kind == NodeKind::String) {
         arena_reset_to(m->out, start);
-        emit_global_made(m, var, type, 0);
+        emit_global_made(m, var, type, inst);
         return;
     }
     if (d.init == 0 || (p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == 0)) {
@@ -15997,13 +15999,13 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             // (Elements of other kinds, string literals among them: written as the object's
             // bytes where they are constants, else made when the program starts.)
             arena_reset_to(m->out, start);
-            emit_global_made(m, var, type, 0);
+            emit_global_made(m, var, type, inst);
             return;
         }
         put(m->out, str_lit("]"));
     } else {
         arena_reset_to(m->out, start);
-        emit_global_made(m, var, type, 0);
+        emit_global_made(m, var, type, inst);
         return;
     }
     putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", scalar_align(sc));
@@ -16060,7 +16062,7 @@ void emit_variable(Module* m, u32 var) {
     QualType type = decl_type(s, var, inst);
     if (type == 0 || is_unresolved(s, type)) return;
     if (canonical_type(s, type).kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete)) {
-        emit_array_variable(m, var, type);
+        emit_array_variable(m, var, type, inst);
         return;
     }
     Scalar sc = scalar_of(s, type);

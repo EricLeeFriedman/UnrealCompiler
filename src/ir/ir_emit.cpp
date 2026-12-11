@@ -1608,6 +1608,17 @@ Str reference_to(Emit* e, Val object, QualType referred) {
         if (object.is_lvalue) {
             Str place = virtual_base_part(e, object.text, from, to);
             if (place.len != 0 || e->why != nullptr) return place;
+            // (Or a reference to one of a class derived from this one: its part of that.)
+            converter = class_conversion_to_base(s, from, to, (canonical(s, object.type) & kQualConst) != 0, &converter_inst);
+            target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+            if (target != 0) {
+                Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
+                if (e->why != nullptr) return Str{};
+                Val held = made;
+                held.type = canonical(s, canonical_type(s, target).a);
+                held.is_lvalue = true;
+                return reference_to(e, held, referred);
+            }
         }
         fail(e, "a reference bound to an object of a class that is not derived from its own");
         return Str{};

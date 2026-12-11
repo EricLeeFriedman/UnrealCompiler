@@ -1,0 +1,27 @@
+// A reference to a base class bound to an object of an unrelated class whose conversion function
+// gives a reference to a class derived from it (Eigen's sparse evaluator, whose
+// "operator const Derived&() const" is how "InnerIterator it(lhsEval, j)" takes a
+// "const SparseCompressedBase&"): that function's result, then its part of the base. The
+// conversion function may be a base's, and is the const one for a const object.
+struct Pad { int p[3]; };
+struct SCB { int v; };
+struct SM : Pad, SCB { int w; };
+struct EvBase {
+  const SM* m;
+  operator SM&() { return *const_cast<SM*>(m); }
+  operator const SM&() const { return *m; }
+};
+struct Other { int q[5]; };
+struct Ev : Other, EvBase { };
+struct It { int got; It(const SCB& b, int j) : got(b.v + j) {} };
+int g(const SCB& b) { return b.v; }
+int run() {
+  SM sm{};
+  sm.v = 5;
+  sm.p[0] = 1;
+  Ev ev{};
+  ev.m = &sm;
+  const Ev cev = ev;
+  It it(ev, 2);
+  return it.got + g(cev) * 10;
+}

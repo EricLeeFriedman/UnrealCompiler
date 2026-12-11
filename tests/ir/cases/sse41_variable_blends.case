@@ -1,0 +1,24 @@
+// SSE4.1's blends by the sign bits of a mask: what _mm_blendv_ps, _mm_blendv_pd and
+// _mm_blendv_epi8 are made of.
+typedef float V4f __attribute__((__vector_size__(16), __aligned__(16)));
+typedef double V2d __attribute__((__vector_size__(16), __aligned__(16)));
+typedef char V16c __attribute__((__vector_size__(16), __aligned__(16)));
+
+__attribute__((target("sse4.1"))) int blends() {
+  V4f a = {1, 2, 3, 4};
+  V4f b = {10, 20, 30, 40};
+  V4f m = {-1, 1, -0.0f, 0};
+  V4f f = __builtin_ia32_blendvps(a, b, m);
+  V2d c = {1, 2};
+  V2d d = {5, 6};
+  V2d g = __builtin_ia32_blendvpd(c, d, (V2d){0, -3});
+  V16c x = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+  V16c y = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+  V16c k = {-1, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -128};
+  V16c h = __builtin_ia32_pblendvb128(x, y, k);
+  int sum = 0;
+  for (int i = 0; i < 16; ++i) sum += h[i] * (i + 1);
+  return static_cast<int>(f[0] + f[1] * 10 + f[2] * 100 + f[3] * 1000) % 100000 + static_cast<int>(g[0] + g[1] * 10) * 100000 + sum * 10000000;
+}
+
+int run() { return blends(); }

@@ -1,0 +1,36 @@
+// A partial specialization that brings in its base's assignment operators beside one of its
+// own. The base's functions are taken as members of the specialization when ranking the
+// object, so the specialization's own template, the better match for its argument, wins.
+template <class D> struct EigenBase {
+  D& derived() { return *static_cast<D*>(this); }
+  const D& derived() const { return *static_cast<const D*>(this); }
+};
+template <class D> struct DenseBase : EigenBase<D> {
+  using EigenBase<D>::derived;
+  template <class O> D& operator=(const EigenBase<O>&) { derived().v = 99; return derived(); }
+  template <class O> D& operator=(const DenseBase<O>& o) { derived().v = o.derived().get(); return derived(); }
+  D& operator=(const DenseBase& o) { derived().v = o.derived().get(); return derived(); }
+};
+struct Dense {};
+template <class X> struct Block;
+template <class X, class K> struct BlockImpl;
+template <class X> struct BlockImpl<X, Dense> : DenseBase<Block<X>> {
+  typedef DenseBase<Block<X>> Base;
+  using Base::operator=;
+  template <typename O> BlockImpl& operator=(const DenseBase<O>& other) { Base::operator=(other.derived()); this->derived().v += 1000; return *this; }
+};
+template <class X> struct Block : BlockImpl<X, Dense> {
+  int v;
+  int get() const { return v; }
+  typedef BlockImpl<X, Dense> Base;
+  using Base::operator=;
+  template <typename O> Block& operator=(const DenseBase<O>& other) { Base::operator=(other.derived()); return *this; }
+};
+struct Neg : DenseBase<Neg> { int get() const { return -7; } };
+
+int run() {
+  Block<int> b;
+  b.v = 0;
+  b = Neg();
+  return b.v;
+}

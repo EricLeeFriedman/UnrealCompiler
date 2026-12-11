@@ -69,6 +69,10 @@
 
 namespace uc {
 
+// How deep an object's bases and members are followed when it is copied, destroyed, made or
+// judged: an Eigen expression holds expressions by value, each with its chain of bases.
+enum : u32 { kMaxObjectNesting = 64 };
+
 // The special members a class declares itself, by kSpecial kind: the declaration (the last
 // one of a kind), and whether it is "= default" or "= delete". `any_constructor` for any
 // constructor at all, a template's included.
@@ -2532,7 +2536,7 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         begin_block(e, done);
         return;
     }
-    if (canonical_type(s, type).kind != TypeKind::Record || depth > 16) {
+    if (canonical_type(s, type).kind != TypeKind::Record || depth > kMaxObjectNesting) {
         fail(e, "an object with a destructor of this type");
         return;
     }
@@ -2647,7 +2651,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     e->special_body = false;
     if (e->why != nullptr) return;
     const RecordLayout* found = plain_layout(s, type);
-    if (found == nullptr || depth > 16) {
+    if (found == nullptr || depth > kMaxObjectNesting) {
         fail(e, "a copy of an object of a class that is not plain");
         return;
     }
@@ -3686,7 +3690,7 @@ bool inline_number_member(Sema* s, u32 decl, u32 inst) {
 // functions, and nothing is done to end it.
 bool zero_object(Sema* s, QualType type, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 16) return false;
+    if (depth > kMaxObjectNesting) return false;
     QualType q = canonical(s, type) & ~kQualMask;
     Type c = canonical_type(s, q);
     while (c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete)) {
@@ -7061,6 +7065,8 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         {"psignb128", "x86.ssse3.psign.b.128", 0},    {"psignw128", "x86.ssse3.psign.w.128", 0},
         {"psignd128", "x86.ssse3.psign.d.128", 0},    {"pmulhrsw128", "x86.ssse3.pmul.hr.sw.128", 0},
         {"pmaddubsw128", "x86.ssse3.pmadd.ub.sw.128", 0},
+        {"blendvps", "x86.sse41.blendvps", 0},        {"blendvpd", "x86.sse41.blendvpd", 0},
+        {"pblendvb128", "x86.sse41.pblendvb", 0},
     };
     for (const Direct& d : directs) {
         if (!ia32 || !str_eq(rest, str_from_cstr(d.name))) continue;
@@ -9285,7 +9291,7 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
 bool default_does_nothing(Emit* e, QualType type, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (depth > 16) return false;
+    if (depth > kMaxObjectNesting) return false;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return default_does_nothing(e, c.a, depth + 1);
     if (c.kind != TypeKind::Record) return true;
@@ -9458,7 +9464,7 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
     e->special_body = false;
     if (e->why != nullptr) return;
     const RecordLayout* layout = plain_layout(s, type);
-    if (layout == nullptr || depth > 16) {
+    if (layout == nullptr || depth > kMaxObjectNesting) {
         fail(e, "an object of a class that is not plain");
         return;
     }
@@ -17283,7 +17289,7 @@ static bool special_deleted(Sema* s, const RecordLayout* layout, u32 kind, u32 d
 // it from being made: a class whose own is deleted; for an assignment, a reference or a const
 // object.
 static bool member_blocks(Sema* s, QualType type, u32 kind, u32 depth) {
-    if (type == 0 || is_unresolved(s, type) || depth > 16) return true;
+    if (type == 0 || is_unresolved(s, type) || depth > kMaxObjectNesting) return true;
     QualType q = canonical(s, type);
     const Type c = type_of(s, q);
     bool assign = kind == kSpecialCopyAssign || kind == kSpecialMoveAssign;
@@ -17300,7 +17306,7 @@ static bool member_blocks(Sema* s, QualType type, u32 kind, u32 depth) {
 // rules for an implicit one; a move with none declared is the copy.
 static bool special_deleted(Sema* s, const RecordLayout* layout, u32 kind, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 16) return true;
+    if (depth > kMaxObjectNesting) return true;
     const RecordLayout copy = *layout;
     DeclaredSpecials d = declared_specials(s, &copy);
     if (d.decl[kind] != 0 && !d.defaulted[kind]) return d.deleted[kind];
@@ -17333,7 +17339,7 @@ static bool special_deleted(Sema* s, const RecordLayout* layout, u32 kind, u32 d
 // constructor, no member with an initializer).
 static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 16) return false;
+    if (depth > kMaxObjectNesting) return false;
     const RecordLayout copy = *layout;
     if (copy.flags & kLayoutPolymorphic) return false;
     DeclaredSpecials d = declared_specials(s, &copy);

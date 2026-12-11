@@ -1,0 +1,18 @@
+// A call found only by argument-dependent lookup, whose argument's associated classes number
+// more than 64: a template whose arguments each have a long chain of bases, the function in
+// the namespace of one of the last bases.
+namespace detail {
+template <class T> struct Root { int value() const { return 5; } };
+template <class T> int pick(const T& t, int scale) { return t.value() * scale; }
+}
+template <class T, int N> struct Chain : Chain<T, N - 1> {};
+template <class T> struct Chain<T, 0> : detail::Root<T> {};
+template <int K> struct Tag {};
+template <class A, class B, class C> struct Expr : Chain<Expr<A, B, C>, 20> {};
+
+typedef Expr<Chain<Tag<1>, 25>, Chain<Tag<2>, 25>, Chain<Tag<3>, 25>> Big;
+
+int run() {
+  Big b;
+  return pick(b, 3);
+}

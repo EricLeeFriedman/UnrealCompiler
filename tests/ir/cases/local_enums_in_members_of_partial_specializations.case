@@ -1,0 +1,25 @@
+// Members of partial specializations defined outside them, whose bodies declare an enum from
+// the template's arguments: Eigen's gemm_pack_lhs. Once with the class template only
+// declared (its first partial specialization lends its scope), once with it defined.
+enum { ColMajor = 0, RowMajor = 1 };
+template <class T> struct traits { enum { size = 1 }; };
+template <> struct traits<double> { enum { size = 4 }; };
+
+template <class S, class Pk, int P1, int Order, bool PM = false> struct pack;
+template <class S, class Pk, int P1, bool PM> struct pack<S, Pk, P1, ColMajor, PM> { int operator()(S* a) const; };
+template <class S, class Pk, int P1, bool PM> struct pack<S, Pk, P1, RowMajor, PM> { int operator()(S* a) const; };
+template <class S, class Pk, int P1, bool PM>
+int pack<S, Pk, P1, ColMajor, PM>::operator()(S* a) const { enum { Size = traits<Pk>::size }; a[0] = P1 + Size; return Size; }
+template <class S, class Pk, int P1, bool PM>
+int pack<S, Pk, P1, RowMajor, PM>::operator()(S* a) const { enum { Size = traits<Pk>::size, Half = Size / 2 }; int s = Size; a[0] = P1 * s + Half + (PM ? 1000 : 0); return Half; }
+
+template <class Pk, int Order> struct defined { int get() const { return -1; } };
+template <class Pk> struct defined<Pk, RowMajor> { int get() const; };
+template <class Pk> int defined<Pk, RowMajor>::get() const { enum { Size = traits<Pk>::size * 3 }; return Size; }
+
+int run() {
+  float a[2] = {};
+  int r = pack<float, double, 8, RowMajor, true>()(a);
+  r += pack<float, int, 3, ColMajor>()(a + 1) * 10;
+  return static_cast<int>(a[0]) * 1000 + static_cast<int>(a[1]) * 100 + r + defined<double, RowMajor>().get() * 100000 + defined<int, ColMajor>().get();
+}

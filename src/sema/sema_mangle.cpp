@@ -2053,7 +2053,10 @@ static u32 partial_member_declaration(Sema* s, u32 fn, u32 inst) {
     const Decl& pd = p->decls.data[placed];
     const Scope& scope = p->scopes.data[pd.scope];
     if (scope.kind != ScopeKind::Class || scope.owner == 0 || pd.parent == scope.owner) return fn;
-    if (p->decls.data[scope.owner].flags & kDeclSpecialization) return fn;
+    // (A class template only ever declared, and defined by its specializations, lends the
+    // first of those's scope to "A<T>::" qualifiers: the members defined outside any of them
+    // are placed there.)
+    if ((p->decls.data[scope.owner].flags & kDeclSpecialization) && scope_lent_by(s, scope.owner) == 0) return fn;
     // (The partial specialization is what the instance it is a member of was made from.)
     for (u32 i = inst, depth = 0; i != 0 && depth < 4; i = s->insts.data[i].parent, ++depth) {
         u32 pattern = s->insts.data[i].pattern;

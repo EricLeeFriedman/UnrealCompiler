@@ -1710,6 +1710,10 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
     // "Add<TI>(typename TI::FValueType)" beats "Add<TI, TV>(TV)".)
     if (non_deduced) {
         for (u32 i = 0; i < d.count; ++i) {
+            // (One with a default is taken to be named nowhere: "template <class _Dx2 = _Dx, ...>
+            // unique_ptr(pointer)".)
+            const DeclSyntax* sx = syntax_or_null(s, d.params[i]);
+            if (sx != nullptr && sx->spec_first != 0) continue;
             if (p->decls.data[d.params[i]].kind == DeclKind::TemplateTypeParam && !(p->decls.data[d.params[i]].flags & kDeclPack) && d.slots[i].kind == ArgKind::None) return false;
         }
     }

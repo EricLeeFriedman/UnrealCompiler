@@ -1,0 +1,18 @@
+template <class T> struct del { del() = default; template <class U> del(const del<U>&) {} void operator()(T* p) const { delete p; } };
+template <class T> T&& mv(T& t) { return static_cast<T&&>(t); }
+template <class T, class D = del<T>> struct up {
+    using pointer = T*;
+    T* p;
+    template <class D2 = D, int = 0> explicit up(pointer q) : p(q) {}
+    up(up&& o) : p(o.p) { o.p = nullptr; }
+    template <class T2, class D2, int = 0> up(up<T2, D2>&& o) : p(o.p) { o.p = nullptr; }
+    ~up() { if (p) D()(p); }
+};
+struct B { virtual ~B() {} int x; };
+struct Dd : B { int y; };
+int run() {
+    up<Dd> d(new Dd);
+    d.p->x = 6;
+    up<B> b = mv(d);
+    return b.p->x + (d.p == nullptr ? 10 : 0);
+}

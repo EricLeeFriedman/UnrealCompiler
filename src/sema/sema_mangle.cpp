@@ -1027,9 +1027,12 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             u32 around = 0;  // the instance its scopes are read in
             if (c.d != 0) {
                 const Inst& in = s->insts.data[c.d];
-                // (The class may be the partial specialization the instance was made from.)
-                bool own = c.kind == TypeKind::Record && in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate &&
-                           (tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, c.a) || ((d.flags & kDeclSpecialization) && d.target == in.tmpl));
+                // (The class may be the partial specialization the instance was made from, or the
+                // template's class as another declaration of the template declares it.)
+                const Decl& td = p->decls.data[in.tmpl];
+                bool own = c.kind == TypeKind::Record && in.tmpl != 0 && td.kind == DeclKind::ClassTemplate &&
+                           (tag_key(s, td.target) == tag_key(s, c.a) || ((d.flags & kDeclSpecialization) && d.target == in.tmpl) ||
+                            (d.name == td.name && d.scope == td.scope && !(d.flags & kDeclSpecialization)));
                 if (own) {
                     specialization = true;
                     around = in.parent;

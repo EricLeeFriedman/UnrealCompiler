@@ -3961,8 +3961,18 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
         }
         u64 first = 3;  // past '@', '"' and '?'
         while (first < name.len && name.data[first] != '@') ++first;
+        // (A variable named as its function is, "static FName Gutter" in Gutter(), names the
+        // function by a back-reference, "?Gutter@?1??0T@@..."; the guard's name has no such
+        // name before it, so the function's name is written whole.)
+        u64 function_at = 0;
+        for (u64 i = first; function_at == 0 && i + 2 < last; ++i) {
+            if (name.data[i] == '?' && name.data[i + 1] == '?') function_at = i + 1;
+        }
+        Str whole = function_at != 0 && name.data[function_at + 1] >= '0' && name.data[function_at + 1] <= '9' ? mangled(e, e->fn, e->inst) : Str{};
         u64 guard_at = arena_pos(e->scratch);
-        if (shared && first < last && last < name.len) {
+        if (shared && whole.len != 0 && first < function_at && last < name.len) {
+            putf(e->scratch, "@\"?$TSS%u%.*s%.*s@4HA\"", e->guards, static_cast<int>(function_at - first), name.data + first, S(whole));
+        } else if (shared && first < last && last < name.len) {
             putf(e->scratch, "@\"?$TSS%u%.*s@4HA\"", e->guards, static_cast<int>(last - first), name.data + first);
         } else {
             putf(e->scratch, "@\"static.%u.%u.guard\"", decl, e->inst);

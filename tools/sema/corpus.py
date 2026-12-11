@@ -141,7 +141,18 @@ WHERE = re.compile(r"^; not generated: \S+: (.*)\n;   at (.*)$", re.M)
 INITIALIZER = re.compile(r"^; not generated: the initializer of (\S+?)(?:: (.*))?$", re.M)
 
 
-def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=()):
+def verify_module(clang: str, ll: str) -> str:
+    """LLVM's own check of the module (parsed and verified, nothing generated): "" if it takes
+    it, else its first error."""
+    r = subprocess.run([clang, "-Wno-override-module", "--target=x86_64-pc-windows-msvc", "-x", "ir", "-S", "-emit-llvm", "-o", os.devnull, ll],
+                       capture_output=True, text=True, errors="replace")
+    if r.returncode == 0:
+        return ""
+    errors = [line for line in r.stderr.splitlines() if "error" in line]
+    return (errors[0] if errors else r.stderr.strip()[-300:] or "rejected")[:300]
+
+
+def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=(), verify_clang: str = ""):
     jobs_dir = os.path.join(work, "jobs")
     out_dir = os.path.join(work, "out")
     listing = os.path.join(out_dir, name + ".list")
@@ -166,6 +177,10 @@ def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=()):
         result["not_generated_names"] = [name for name, _why in NOT_GENERATED.findall(text)]
         result["not_generated_at"] = [f"{where} {why}" for why, where in WHERE.findall(text)]
         result["initializers_not_generated"] = [f"{var}: {why or 'not a constant'}" for var, why in INITIALIZER.findall(text)]
+        if verify_clang and not reasons and not result["initializers_not_generated"]:
+            invalid = verify_module(verify_clang, ll)
+            if invalid:
+                result["invalid_ir"] = invalid.replace(ll, name + ".ll")
         os.remove(ll)  # (hundreds of them: only what is said of them is kept)
     result["not_generated"] = reasons
     if r.returncode not in (0, 1) or not m:
@@ -177,6 +192,9 @@ def run_one(sema_dump: str, work: str, name: str, timeout: int, extra=()):
         # (A variable whose initializer was not generated is left undefined: the object file
         # would not link.)
         result["status"] = "incomplete"
+    elif result.get("invalid_ir"):
+        # (Every function generated, in a module LLVM does not take.)
+        result["status"] = "invalid"
     else:
         result["status"] = "complete"
     return result
@@ -191,13 +209,14 @@ def cmd_run(args) -> int:
     start = time.time()
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         extra = ["--windows-root", os.path.abspath(args.windows_root)] if args.windows_root else []
-        results = list(pool.map(lambda n: run_one(sema_dump, args.work, n, args.timeout, extra), names))
+        results = list(pool.map(lambda n: run_one(sema_dump, args.work, n, args.timeout, extra, args.verify_with or ""), names))
     wall = time.time() - start
     counts = collections.Counter(r["status"] for r in results)
     reasons = collections.Counter(why for r in results for why in r.get("not_generated", []))
     json.dump({"wall_s": wall, "counts": counts, "results": results}, open(os.path.join(args.work, "results.json"), "w"), indent=1)
     lines = [f"# Frontend corpus: {len(results)} compiles", "",
              f"{counts['complete']} complete, {counts['incomplete']} with functions or initializers not generated, {counts['errors']} with errors, "
+             + (f"{counts['invalid']} complete but rejected by LLVM, " if args.verify_with else "") +
              f"{counts['crash']} crashed, {counts['timeout']} timed out ({args.timeout} s). Wall {wall:.0f} s at {args.jobs} at a time.", "",
              "## Why functions were not generated", ""]
     lines += [f"- {n} × {why}" for why, n in reasons.most_common(40)]
@@ -207,11 +226,12 @@ def cmd_run(args) -> int:
     lines += [f"- {n} × {at}" for at, n in places.most_common(40)]
     lines += ["", f"## Initializers of namespace variables not generated ({sum(initializers.values())})", ""]
     lines += [f"- {n} × {why}" for why, n in initializers.most_common(40)]
-    for status in ("crash", "timeout", "errors"):
+    for status in ("crash", "timeout", "errors", "invalid"):
         bad = [r for r in results if r["status"] == status]
         if bad:
             lines += ["", f"## {status} ({len(bad)})", ""]
             lines += [f"- {r['name']}" + (f": {r.get('stderr', '').strip().splitlines()[-1] if r.get('stderr', '').strip() else ''}" if status == "crash" else "")
+                      + (f": {r['invalid_ir']}" if status == "invalid" else "")
                       for r in bad[:60]]
     open(os.path.join(args.work, "report.md"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
     print("\n".join(lines[:4]))
@@ -415,6 +435,7 @@ def main() -> int:
     sp.add_argument("--timeout", type=int, default=120)
     sp.add_argument("--only", action="append", default=[])
     sp.add_argument("--windows-root", help="where an unpacked corpus keeps its drives (off Windows)")
+    sp.add_argument("--verify-with", help="a clang to check each complete module with: one LLVM does not take is \"invalid\"")
     sp.set_defaults(func=cmd_run)
     sp = sub.add_parser("pack")
     sp.add_argument("--sema-dump", default=os.path.join(REPO, "build", "default", "tests", "sema", "Release", "sema_dump.exe"))

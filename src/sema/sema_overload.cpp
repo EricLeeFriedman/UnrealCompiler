@@ -521,6 +521,13 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         // none where no conversion function may be used (the parameter of a constructor that
         // converts), and none to anything but a pointer or a bool (a nullptr_t).
         bool may = user_ok && (t.kind == TypeKind::Pointer || (t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool));
+        // (Its conversion function makes a pointer to a function, which converts to no pointer
+        // to an object, "TFunctionRef<F>*"; and one that captures something has none.)
+        if (may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind != TypeKind::Function &&
+            !(type_of(s, canonical(s, t.a)).kind == TypeKind::Builtin && type_of(s, canonical(s, t.a)).builtin == Builtin::Void)) {
+            return conv_of(Rank::None);
+        }
+        if (may && !tok_is(s, s->p->nodes.data[f.a].tok + 1, Tok::RSquare)) return conv_of(Rank::None);
         if (may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Function) {
             // To a pointer to a function: one that captures nothing and is not generic, whose
             // function has that type exactly, converts (through its conversion function); one

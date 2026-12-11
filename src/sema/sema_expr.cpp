@@ -370,7 +370,10 @@ static bool specializes(Sema* s, u32 spec, u32 inst) {
     if (made == 0 || made == inst) return true;
     const Inst& a = s->insts.data[made];
     const Inst& b = s->insts.data[inst];
-    return a.tmpl == b.tmpl && a.parent == b.parent && same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count);
+    // (The template declared first and defined later is one template: "template <size_t E>
+    // float pow(float);", "template <> float pow<1u>(float)", then pow's definition.)
+    return (a.tmpl == b.tmpl || function_template_again(s, a.tmpl, b.tmpl)) && a.parent == b.parent &&
+           same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count);
 }
 
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
@@ -476,25 +479,47 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
 
 // A function in a template's instance that an expression means: if its body is here, the body
 // is wanted in that instance.
+// A hash of function `fn` in `inst` that two the same by same_args share.
+static u64 body_key(Sema* s, u32 fn, const Inst& in) {
+    u64 key = hash_u64((u64{fn} << 32) | in.tmpl);
+    key = hash_u64(key ^ ((u64{in.parent} << 32) | (u64{in.bind_count} << 16) | in.arg_count));
+    auto mix = [&](const TArg* args, u32 count) {
+        for (u32 i = 0; i < count; ++i) {
+            u64 part = static_cast<u64>(args[i].kind);
+            if (args[i].kind == ArgKind::Type && args[i].type != 0) part |= u64{canonical(s, args[i].type)} << 8;
+            if (args[i].kind != ArgKind::Type && args[i].kind != ArgKind::Pack && args[i].kind != ArgKind::Expansion) part ^= hash_u64(args[i].value);
+            key = hash_u64(key ^ part);
+        }
+    };
+    mix(s->targs.data + in.first_bind, in.bind_count);
+    mix(s->targs.data + in.first_arg, in.arg_count);
+    return key;
+}
+
 void want_body(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     if (s->unevaluated != 0 || inst == 0) return;
     fn = function_definition(s, fn, inst);
     if (p->decls.data[fn].init == 0 || p->nodes.data[p->decls.data[fn].init].kind != NodeKind::Body) return;
     // One body for each list of arguments: the instances deduction makes are not shared.
-    for (u32 i = 0; i < s->body_insts.count; ++i) {
-        const Entity& have = s->body_insts.data[i];
+    const Inst& b = s->insts.data[inst];
+    u64 key = body_key(s, fn, b);
+    const u32* head = s->body_inst_index.find(key);
+    for (u32 i = head != nullptr ? *head : 0; i != 0; i = s->body_inst_next.data[i - 1]) {
+        const Entity& have = s->body_insts.data[i - 1];
         if (have.decl != fn) continue;
         if (have.inst == inst) return;
         const Inst& a = s->insts.data[have.inst];
-        const Inst& b = s->insts.data[inst];
         if (a.tmpl == b.tmpl && a.parent == b.parent && a.bind_count == b.bind_count && a.arg_count == b.arg_count &&
             same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count) &&
             same_args(s, s->targs.data + a.first_arg, a.arg_count, s->targs.data + b.first_arg, b.arg_count)) {
             return;
         }
     }
-    if (s->body_insts.count < 100000) s->body_insts.push(Entity{fn, inst});
+    if (s->body_insts.count >= 100000) return;
+    s->body_insts.push(Entity{fn, inst});
+    s->body_inst_next.push(head != nullptr ? *head : 0);
+    s->body_inst_index.put(key, s->body_insts.count);
 }
 
 Expr prvalue(QualType type) {
@@ -5563,6 +5588,43 @@ Expr cast_expr(Typer* t, const Node& n) {
     }
     // "A{a, b}" of an array of unknown bound: as many as the list makes.
     u32 operand = s->p->nodes.data[n.first].next;
+    if (t->judging && n.kind == NodeKind::Construct && c.kind == TypeKind::Builtin && c.builtin == Builtin::Void && operand != 0 &&
+        s->p->nodes.data[operand].next == 0 && s->p->nodes.data[operand].kind != NodeKind::InitList && s->p->nodes.data[operand].kind != NodeKind::Pack) {
+        // ("void(e)", "decltype(void(T(x)))": valid where e is.)
+        type_expr(t, operand, 1);
+        if (t->invalid) return unknown();
+    }
+    if (t->judging && n.kind == NodeKind::Construct && c.kind == TypeKind::Record) {
+        // ("T(f())" where f returns void: no constructor takes a void, SFINAE's
+        // "decltype(FBinaryValue(DeclVal<B>().MakeOwned()))" for a MakeOwned that returns nothing.)
+        Expr given[kMaxCallArgs] = {};
+        u32 count = 0;
+        bool all_known = true;
+        for (u32 arg = operand; arg != 0; arg = s->p->nodes.data[arg].next) {
+            NodeKind kind = s->p->nodes.data[arg].kind;
+            if (kind == NodeKind::InitList || kind == NodeKind::Pack || count == kMaxCallArgs) {
+                all_known = false;
+                continue;
+            }
+            Expr one = type_expr(t, arg, 1);
+            if (one.type != 0 && !is_unresolved(s, one.type) && canonical_type(s, one.type).kind == TypeKind::Builtin &&
+                canonical_type(s, one.type).builtin == Builtin::Void) {
+                t->invalid = true;
+                return unknown();
+            }
+            if (one.type == 0 || is_unresolved(s, one.type)) all_known = false;
+            given[count++] = one;
+        }
+        // ("T(a, b)" that no constructor of T can take, every argument's type known: not valid,
+        // "decltype(FCompositeBuffer(DeclVal<B>().MakeOwned()))" for a B that makes none.)
+        if (all_known && count >= 1) {
+            OverloadResult r = constructors_for(s, canonical(s, type) & ~kQualMask, given, count, false, false, true);
+            if (r.kind == Overload::None) {
+                t->invalid = true;
+                return unknown();
+            }
+        }
+    }
     if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && operand != 0 && s->p->nodes.data[operand].kind == NodeKind::InitList &&
         s->p->nodes.data[operand].next == 0) {
         PacksAside aside = packs_aside_begin(s);

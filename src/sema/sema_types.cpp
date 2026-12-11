@@ -503,6 +503,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->plain_classes.init(&s->arena, 1 << 8);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
+    s->body_inst_next.init(&s->arena, 64);
     s->outside_defs.init(&s->arena, 1 << 8);
     s->outside_list.init(&s->arena, 64);
     s->exported_bases.init(&s->arena, 16);

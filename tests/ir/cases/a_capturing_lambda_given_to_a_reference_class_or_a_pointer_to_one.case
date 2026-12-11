@@ -1,0 +1,20 @@
+struct H { int v; };
+struct Ref {
+  void* obj;
+  int (*call)(void*, const H&);
+  template <class F> Ref(F& f) : obj(&f), call([](void* o, const H& h) { return (*static_cast<F*>(o))(h); }) {}
+  int operator()(const H& h) const { return call(obj, h); }
+};
+struct P {
+  int got = 0;
+  void Add(int a, Ref r) { H h{a}; got = r(h); }
+  void Add(int a, Ref* r) { got = -1; }
+  void Add(int a, bool b) { got = -2; }
+};
+int run() {
+  P p;
+  bool flag = false;
+  auto f = [&flag](const H& h) -> int { flag = true; return h.v * 2; };
+  p.Add(3, f);
+  return p.got + (flag ? 100 : 0);
+}

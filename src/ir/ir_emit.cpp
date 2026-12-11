@@ -221,6 +221,8 @@ struct Module {
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
+    bool too_deep;                 // the function being generated was asked for by a chain of more than 1024
+                                   //   others: not generated (a template that instantiates itself without end)
     Array<Entity> deferred;        // functions that needed the closure of a lambda in a function not generated
                                    //   yet: tried again once the functions wanted are
     bool closure_elsewhere;        // the function being generated failed for want of such a closure
@@ -18493,7 +18495,10 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
         }
         m->fail_tok = 0;
         m->closure_elsewhere = false;
-        if (emit_function(m, decl, inst, name, &why)) {
+        if (m->too_deep) {
+            why = "instances that ask for one another more than 1024 deep";
+            m->fail_tok = d.tok;
+        } else if (emit_function(m, decl, inst, name, &why)) {
             m->used.data[index].defined = true;
             ++stats->generated;
             return;
@@ -18763,6 +18768,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     // The functions asked for, and the tables of the classes objects were made of; a table
     // asks for its functions, and a function may make objects of more classes.
     u32 wanted_done = 0;
+    Array<u32> wanted_depth = {};  // by place in m->wanted
+    wanted_depth.init(scratch, 64);
     u32 tables_done = 0;
     u32 deleters_done = 0;
     u32 ends_done = 0;
@@ -18778,7 +18785,13 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
             for (; wanted_done < m->wanted.count; ++wanted_done) {
                 Entity wanted = m->wanted.data[wanted_done];
+                // (How many asked for it in a chain: those it asks for are one deeper.)
+                while (wanted_depth.count < wanted_done + 1) wanted_depth.push(0);
+                u32 depth = wanted_depth.data[wanted_done];
+                m->too_deep = depth > 1024;
                 emit_one(m, wanted.decl, wanted.inst, stats);
+                m->too_deep = false;
+                while (wanted_depth.count < m->wanted.count) wanted_depth.push(depth + 1);
             }
             for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
         }

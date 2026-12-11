@@ -306,6 +306,7 @@ struct Emit {
     u32 scope_ids[64];     // the statements being generated that end what is declared in them, outermost
     u32 scope_clean[64];   //   first: a number each, counted up through the function, and how many
                            //   objects were alive where each began
+    u32 scope_nodes[64];   //   and the statement itself
     u32 scope_depth;
     u32 scope_next;
     u32 goto_names[16];    // the labels of the function met so far, where they are or in a goto: the
@@ -4735,6 +4736,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 u64 at = arena_pos(e->scratch);
                 plain_address = (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) || address_constant(e->m, number_init, declared).len != 0;
                 arena_reset_to(e->scratch, at);
+                // (Or a number cast to a pointer, "reinterpret_cast<void*>(std::size_t(3))", a
+                // marker that is no address.)
+                if (!plain_address && inner != 0 && (p->nodes.data[inner].kind == NodeKind::CStyleCast || p->nodes.data[inner].kind == NodeKind::NamedCast) &&
+                    p->nodes.data[inner].first != 0) {
+                    u32 operand = p->nodes.data[p->nodes.data[inner].first].next;
+                    Value marker = {};
+                    Why marker_why = Why::None;
+                    plain_address = operand != 0 && eval_node(s, operand, e->typer.env, &marker, &marker_why) &&
+                                    marker.object == 0;
+                }
             }
             if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !(has_specifier(s, decl, Kw::constexpr_) || plain_constant || plain_address) ||
                 decl_is_dependent(s, decl) || e->initializers >= 4) {
@@ -12199,6 +12210,17 @@ void labels_placed(Emit* e) {
     }
 }
 
+// Whether the statement `node` has the label `name` in it.
+bool has_label(const Parser* p, u32 node, u32 name, u32 depth) {
+    if (depth > 200) return false;
+    for (u32 c = p->nodes.data[node].first; c != 0; c = p->nodes.data[c].next) {
+        const Node& n = p->nodes.data[c];
+        if (n.kind == NodeKind::Label && p->toks.data[n.tok].ident == name) return true;
+        if (n.first != 0 && has_label(p, c, name, depth + 1)) return true;
+    }
+    return false;
+}
+
 // A statement: what it declares is destroyed when it is done, and so are the temporaries of
 // an expression or a declaration that is a statement of its own.
 void statement(Emit* e, u32 node) {
@@ -12214,6 +12236,7 @@ void statement(Emit* e, u32 node) {
             return;
         }
         e->scope_clean[e->scope_depth] = e->clean_count;
+        e->scope_nodes[e->scope_depth] = node;
         e->scope_ids[e->scope_depth++] = ++e->scope_next;
     }
     if (kind != NodeKind::Compound) debug_at(e, e->s->p->nodes.data[node].tok);
@@ -13204,12 +13227,24 @@ void statement_inner(Emit* e, u32 node) {
                 }
                 if (!e->terminated) destroy_down_to(e, e->goto_clean[at]);
             } else {
-                if (!is_new && (e->goto_clean[at] != e->clean_count || e->goto_last[at] != last)) {
+                // Forward out of statements to a label after them: what was declared in those
+                // statements ends here. (The statement the label is in is the innermost one
+                // around both.)
+                u32 alive = e->clean_count;
+                for (u32 i = e->scope_depth; i-- > 0;) {
+                    if (has_label(p, e->scope_nodes[i], name, 0)) {
+                        if (i + 1 < e->scope_depth) alive = e->scope_clean[i + 1];
+                        break;
+                    }
+                }
+                u32 alive_last = alive != 0 ? e->clean_made_as[alive - 1] : 0;
+                if (!is_new && (e->goto_clean[at] != alive || e->goto_last[at] != alive_last)) {
                     fail(e, "gotos to one label from places with different objects alive");
                     return;
                 }
-                e->goto_clean[at] = e->clean_count;
-                e->goto_last[at] = last;
+                e->goto_clean[at] = alive;
+                e->goto_last[at] = alive_last;
+                if (!e->terminated) destroy_down_to(e, alive);
             }
             if (!e->terminated) branch(e, e->goto_labels[at]);
             return;

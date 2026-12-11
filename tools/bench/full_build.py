@@ -132,6 +132,25 @@ def incomplete(ll: Path) -> bool:
         return any(line.startswith("; not generated") for line in f)
 
 
+def frontend_pass(actions: List[Dict[str, Any]], fronts: set) -> List[Dict[str, Any]]:
+    """The frontend actions with what they read that the build makes first, apart from compiles:
+    a header copied from an ISPC compile's output, a .tlh a batch file writes. Those run again
+    in the build itself, which costs little. A PCH a frontend action waited on is left out: our
+    frontend reads its prefix as text."""
+    by_id = {a["Id"]: a for a in actions}
+    needed = set()
+    stack = [p for f in fronts for p in by_id[f].get("PrerequisiteActions", [])]
+    while stack:
+        p = stack.pop()
+        a = by_id.get(p)
+        if p in needed or a is None or (a.get("Type") == "Compile" and "clang-cl" in ntpath.basename(a.get("CommandPath", "")).lower()):
+            continue
+        needed.add(p)
+        stack += a.get("PrerequisiteActions", [])
+    keep = fronts | needed
+    return [dict(a, PrerequisiteActions=[p for p in a.get("PrerequisiteActions", []) if p in needed]) for a in actions if a["Id"] in keep]
+
+
 def cmd_build(args) -> int:
     work = Path(args.work)
     plan_path = work / "plan.json"
@@ -141,16 +160,23 @@ def cmd_build(args) -> int:
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
         summary = json.loads((work / "plan-summary.json").read_text(encoding="utf-8"))
         fronts = {o["frontend"] for o in summary["ours"]}
+        by_id = {a["Id"]: i for i, a in enumerate(plan["Actions"])}
         front_plan = dict(plan)
-        front_plan["Actions"] = [dict(a, PrerequisiteActions=[]) for a in plan["Actions"] if a["Id"] in fronts]
+        front_plan["Actions"] = frontend_pass(plan["Actions"], fronts)
         (work / "plan-frontend.json").write_text(json.dumps(front_plan), encoding="utf-8")
-        subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), str(work / "plan-frontend.json")])
+        front_report = work / "frontend-report.json"
+        front_started = time.time()
+        subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(front_report), str(work / "plan-frontend.json")])
+        front_wall = round(time.time() - front_started, 1)
+        # A frontend that exited with errors may still have written a module, without the
+        # functions it could not read: that compile goes back to clang-cl too.
+        front_failed = {a["id"] for a in json.loads(front_report.read_text(encoding="utf-8"))["action_list"]
+                        if a["id"] in fronts and (a.get("state") != "ok" or a.get("exit_code", 0) != 0)}
         originals = json.loads((work / "originals.json").read_text(encoding="utf-8"))
         swapped = 0
-        by_id = {a["Id"]: i for i, a in enumerate(plan["Actions"])}
         for o in summary["ours"]:
             ll = work / "ll" / f"{o['name']}.ll"
-            if incomplete(ll):
+            if o["frontend"] in front_failed or incomplete(ll):
                 original = dict(originals[str(o["backend"])])
                 original["PrerequisiteActions"] = [p for p in original.get("PrerequisiteActions", []) if p != o["frontend"]]
                 plan["Actions"][by_id[o["backend"]]] = original
@@ -160,7 +186,8 @@ def cmd_build(args) -> int:
             a["PrerequisiteActions"] = [p for p in a.get("PrerequisiteActions", []) if p not in fronts]
         plan_path = work / "plan-fallback.json"
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
-        print(f"{swapped} of {len(summary['ours'])} compiles go back to clang-cl (our module is incomplete)")
+        print(f"frontend pass {front_wall} s; {swapped} of {len(summary['ours'])} compiles go back to clang-cl "
+              f"(our module is incomplete, or the frontend failed: {len(front_failed)})")
     report = work / "build-report.json"
     started = time.time()
     r = subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(report), str(plan_path)],
@@ -168,6 +195,8 @@ def cmd_build(args) -> int:
     (work / "build.log").write_text(r.stdout + r.stderr, encoding="utf-8")
     failed = [line for line in (r.stdout + r.stderr).splitlines() if "error" in line.lower()]
     result = {"exit_code": r.returncode, "wall_s": round(time.time() - started, 1), "first_errors": failed[:50], "fallback": args.fallback}
+    if args.fallback:
+        result.update({"frontend_pass_wall_s": front_wall, "back_to_clang_cl": swapped, "frontend_failed": len(front_failed)})
     (work / "build.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(f"ucc-build exit code {r.returncode} in {result['wall_s']} s; {len(failed)} error lines (build.log)")
     return 0 if r.returncode == 0 else 1

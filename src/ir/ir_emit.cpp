@@ -7683,9 +7683,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         return v;
     }
     {
-        // The processor's fences: "_mm_sfence()" and the others.
+        // The processor's fences, "_mm_sfence()" and the others, and its spin-wait hint "_mm_pause()".
         static const char* const fences[][2] = {
-            {"_mm_sfence", "llvm.x86.sse.sfence"}, {"_mm_lfence", "llvm.x86.sse2.lfence"}, {"_mm_mfence", "llvm.x86.sse2.mfence"}};
+            {"_mm_sfence", "llvm.x86.sse.sfence"}, {"_mm_lfence", "llvm.x86.sse2.lfence"}, {"_mm_mfence", "llvm.x86.sse2.mfence"},
+            {"_mm_pause", "llvm.x86.sse2.pause"}};
         for (const auto& f : fences) {
             if (!str_eq(name, str_from_cstr(f[0])) || argc != 0) continue;
             char decl[64] = {};
@@ -8676,7 +8677,7 @@ Val call_expr(Emit* e, u32 node) {
         if (cd.kind == DeclKind::Function && cd.name != 0 && cd.name < kNameSpecial && home_scope(p, callee).kind != ScopeKind::Class) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
-                                                   "_mm_mfence", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
+                                                   "_mm_mfence", "_mm_pause", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
                                                    "_exception_info", "_exception_code"};
             bool is_declared = false;
@@ -18482,13 +18483,46 @@ static Str joined_strings(const Parser* p, Arena* scratch, const PpToken* t, u32
     return Str{joined, len};
 }
 
-// What the translation unit's pragmas tell the linker, as clang writes it into the object file:
+// "/DEFAULTLIB:x.lib" for library x, as clang writes it: ".lib" added unless it ends in ".lib" or
+// ".a", the whole quoted if it has a space. Into `scratch`.
+static Str default_lib_option(Arena* scratch, Str text) {
+    bool quote = false;
+    for (u64 k = 0; k < text.len; ++k) quote |= text.data[k] == ' ';
+    bool has_lib = text.len >= 4 && (text.data[text.len - 4] == '.') && (text.data[text.len - 3] | 32) == 'l' &&
+                   (text.data[text.len - 2] | 32) == 'i' && (text.data[text.len - 1] | 32) == 'b';
+    bool has_a = text.len >= 2 && text.data[text.len - 2] == '.' && (text.data[text.len - 1] | 32) == 'a';
+    u64 mark = arena_pos(scratch);
+    putf(scratch, "/DEFAULTLIB:%s%.*s%s%s", quote ? "\"" : "", S(text), has_lib || has_a ? "" : ".lib", quote ? "\"" : "");
+    return Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
+}
+
+// The metadata node of linker option number `index`.
+static void put_linker_option(Arena* out, u32 index, Str option) {
+    putf(out, "%s!%u = !{!\"", index == 0 ? "\n" : "", kLinkerOptionIds + index);
+    for (u64 k = 0; k < option.len; ++k) {
+        unsigned char c = static_cast<unsigned char>(option.data[k]);
+        if (c == '\\' || c == '"' || c < 0x20 || c >= 0x7F) {
+            putf(out, "\\%02X", c);
+        } else {
+            putf(out, "%c", c);
+        }
+    }
+    put(out, str_lit("\"}\n"));
+}
+
+// What the translation unit tells the linker, as clang writes it into the object file: first the
+// libraries the compile's runtime flags name (`default_libs`), then its pragmas':
 // "#pragma comment(lib, "x")" is /DEFAULTLIB:x.lib, "#pragma comment(linker, "...")" the text,
 // and "#pragma detect_mismatch("n", "v")" /FAILIFMISMATCH:"n=v".
-static void emit_linker_options(Sema* s, Arena* out, Arena* scratch) {
+static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> default_libs) {
     const Parser* p = s->p;
     const u32* words = p->keywords->words;
     u32 count = 0;
+    for (u64 i = 0; i < default_libs.count; ++i) {
+        Temp temp = temp_begin(scratch);
+        put_linker_option(out, count++, default_lib_option(scratch, default_libs.data[i]));
+        temp_end(temp);
+    }
     for (u32 i = 0; i + 1 < p->linker_pragmas.count; i += 2) {
         Temp temp = temp_begin(scratch);
         const PpToken* t = p->pp->out.data + p->linker_pragmas.data[i];
@@ -18499,15 +18533,8 @@ static void emit_linker_options(Sema* s, Arena* out, Arena* scratch) {
             u32 kind = t[2].ident;
             at = 4;
             Str text = joined_strings(p, scratch, t, n, &at);
-            u64 mark = arena_pos(scratch);
             if (kind == words[kWord_lib] && text.len != 0) {
-                bool quote = false;
-                for (u64 k = 0; k < text.len; ++k) quote |= text.data[k] == ' ';
-                bool has_lib = text.len >= 4 && (text.data[text.len - 4] == '.') && (text.data[text.len - 3] | 32) == 'l' &&
-                               (text.data[text.len - 2] | 32) == 'i' && (text.data[text.len - 1] | 32) == 'b';
-                bool has_a = text.len >= 2 && text.data[text.len - 2] == '.' && (text.data[text.len - 1] | 32) == 'a';
-                putf(scratch, "/DEFAULTLIB:%s%.*s%s%s", quote ? "\"" : "", S(text), has_lib || has_a ? "" : ".lib", quote ? "\"" : "");
-                option = Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
+                option = default_lib_option(scratch, text);
             } else if (kind == words[kWord_linker]) {
                 option = text;
             }
@@ -18521,19 +18548,7 @@ static void emit_linker_options(Sema* s, Arena* out, Arena* scratch) {
                 option = Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
             }
         }
-        if (option.len != 0) {
-            putf(out, "%s!%u = !{!\"", count == 0 ? "\n" : "", kLinkerOptionIds + count);
-            for (u64 k = 0; k < option.len; ++k) {
-                unsigned char c = static_cast<unsigned char>(option.data[k]);
-                if (c == '\\' || c == '"' || c < 0x20 || c >= 0x7F) {
-                    putf(out, "\\%02X", c);
-                } else {
-                    putf(out, "%c", c);
-                }
-            }
-            put(out, str_lit("\"}\n"));
-            ++count;
-        }
+        if (option.len != 0) put_linker_option(out, count++, option);
         temp_end(temp);
     }
     if (count == 0) return;
@@ -18884,7 +18899,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         putf(out, ", align %u\n\n", align);
     }
     if (m->debug) debug_finish(m, start);
-    emit_linker_options(s, out, scratch);
+    emit_linker_options(s, out, scratch, options.default_libs);
     temp_end(temp);
     return Str{reinterpret_cast<const char*>(out->base) + start, arena_pos(out) - start};
 }

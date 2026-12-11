@@ -189,6 +189,7 @@ int main(int argc, char** argv) {
             IrOptions object_options = ir_options;
             object_options.prefix_decls = parser.decls.count;
             object_options.pch_object = true;
+            object_options.default_libs = job.default_libs;
             IrStats ir_stats = {};
             Str text = ir_emit_module(&sema, &out_arena, &trace_arena, &ir_stats, object_options);
             char out_path[1024] = {};
@@ -219,6 +220,7 @@ int main(int argc, char** argv) {
             // main file's tokens after it, and those parsed.
             bool from_pch = false;
             IrOptions job_ir_options = ir_options;
+            job_ir_options.default_libs = job.default_libs;
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;
                 from_pch = pch_read(pch_in, pch_key(job), &torn);

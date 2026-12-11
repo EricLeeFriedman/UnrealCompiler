@@ -101,6 +101,7 @@ def write_job(clang: str, a, job_file: str, predefines_dir: str, predefines: dic
     for arg in flat:
         if arg.startswith(("/Zp", "-Zp")):
             pack = int(arg[3:]) if arg[3:].isdigit() else 1
+    deplibs = runtime_libraries(flat)
     key = (cwd, tuple(rest))
     if key not in predefines:
         empty = os.path.join(predefines_dir, "empty.cpp")
@@ -119,7 +120,20 @@ def write_job(clang: str, a, job_file: str, predefines_dir: str, predefines: dic
         f.writelines(f"I {d}\n" for d in includes)
         f.writelines(f"S {d}\n" for d in systems)
         f.writelines(f"FI {d}\n" for d in forced)
+        f.writelines(f"deplib {d}\n" for d in deplibs)
     return True
+
+
+def runtime_libraries(flat) -> list:
+    """The libraries clang-cl's object names for the linker for its runtime flags, in its order:
+    /MD msvcrt, /MDd msvcrtd, /MT (the default) libcmt, /MTd libcmtd, then oldnames; none with /Zl."""
+    runtime = "libcmt"
+    for arg in flat:
+        flag = arg[1:] if arg[:1] in ("/", "-") else ""
+        if flag == "Zl":
+            return []
+        runtime = {"MD": "msvcrt", "MDd": "msvcrtd", "MT": "libcmt", "MTd": "libcmtd"}.get(flag, runtime)
+    return [runtime, "oldnames"]
 
 
 def cmd_jobs(args) -> int:

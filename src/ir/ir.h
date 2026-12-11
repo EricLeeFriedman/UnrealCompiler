@@ -32,6 +32,9 @@ struct IrOptions {
     // all, and the module declares them, for the debugger to find by their unique names.
     u32 prefix_decls;
     bool pch_object;
+    // The libraries clang-cl's runtime flags name for the linker (/MD: msvcrt and oldnames),
+    // written as /DEFAULTLIB before those of #pragma comment(lib).
+    Slice<Str> default_libs;
 };
 UC_ASSERT_PLAIN_DATA(IrOptions);
 

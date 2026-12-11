@@ -7,6 +7,8 @@
 //   FI <forced include>                   predefines <file of #define lines>
 //   date <text>        time <text>
 //   pack <n>           the /Zp value, for semantic analysis (sema_dump)
+//   deplib <name>      a library the object names for the linker, as clang-cl's runtime flags do
+//                      (/MD: msvcrt and oldnames), before its #pragma comment(lib) ones (sema_dump --ir)
 #pragma once
 
 #include "pp/pp.h"
@@ -40,6 +42,7 @@ struct Job {
     Str out_path;
     PpOptions options;
     u32 pack;
+    Slice<Str> default_libs;
 };
 
 inline Str next_line(Str text, u64* at) {
@@ -57,16 +60,19 @@ inline bool parse_job(Arena* arena, Job* job) {
     u32 include_count = 0;
     u32 system_count = 0;
     u32 forced_count = 0;
+    u32 lib_count = 0;
     for (u64 at = 0; at < text.len;) {
         Str line = next_line(text, &at);
         if (line.len >= 2 && line.data[0] == 'I' && line.data[1] == ' ') ++include_count;
         if (line.len >= 2 && line.data[0] == 'S' && line.data[1] == ' ') ++system_count;
         if (line.len >= 3 && memcmp(line.data, "FI ", 3) == 0) ++forced_count;
+        if (line.len >= 7 && memcmp(line.data, "deplib ", 7) == 0) ++lib_count;
     }
     Str* includes = push_array<Str>(arena, include_count);
     Str* systems = push_array<Str>(arena, system_count);
     Str* forced = push_array<Str>(arena, forced_count);
-    include_count = system_count = forced_count = 0;
+    Str* libs = push_array<Str>(arena, lib_count);
+    include_count = system_count = forced_count = lib_count = 0;
     for (u64 at = 0; at < text.len;) {
         Str line = next_line(text, &at);
         u64 space = 0;
@@ -90,6 +96,8 @@ inline bool parse_job(Arena* arena, Job* job) {
             job->options.time = value;
         } else if (str_eq(key, str_lit("pack"))) {
             job->pack = static_cast<u32>(atoi(value.data));
+        } else if (str_eq(key, str_lit("deplib"))) {
+            libs[lib_count++] = value;
         } else if (str_eq(key, str_lit("predefines"))) {
             if (!read_file(arena, value.data, &job->options.predefines)) {
                 fprintf(stderr, "cannot read %s\n", value.data);
@@ -103,5 +111,6 @@ inline bool parse_job(Arena* arena, Job* job) {
     job->options.include_dirs = {includes, include_count};
     job->options.system_dirs = {systems, system_count};
     job->options.forced_includes = {forced, forced_count};
+    job->default_libs = {libs, lib_count};
     return true;
 }

@@ -1127,7 +1127,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 }
             }
             u32 around = 0;
-            if (fd.kind == DeclKind::Function && fd.init != 0 && lambda_around(p, fd.init, c.a, 0, &around, 0) && around != 0) {
+            if (fd.kind == DeclKind::Function && fd.init != 0 && lambda_around(p, fd.init, c.a, 0, &around, 0) && around != 0 && c.b == 0) {
                 // In another lambda's body: "<lambda_N>" counted in that body, from 1, and
                 // "?0?" and that lambda's call operator, "??R<lambda_M>@?0??f@@YAHXZ@QEBA...Z".
                 // (Inside a generic or mutable one, not written so: counted in the function, as
@@ -1193,8 +1193,10 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put_name(m, ident_text(s, p->decls.data[field].name));
                 return put_scope(m, field, 0);
             }
-            char text[24] = {};
-            int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
+            // (Inside a lambda with "auto" parameters, a class for each call of that one: told
+            // apart by the types it was typed with, a name this file's alone.)
+            char text[32] = {};
+            int len = c.b != 0 ? std::snprintf(text, sizeof(text), "<lambda_%u_%u>", number, c.b) : std::snprintf(text, sizeof(text), "<lambda_%u>", number);
             char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
             std::memcpy(kept, text, static_cast<u64>(len));
             put(m, 'V');

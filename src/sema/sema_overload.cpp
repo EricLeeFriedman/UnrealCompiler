@@ -521,7 +521,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             const Parser* p = s->p;
             const Node& n = p->nodes.data[f.a];
             if (!tok_is(s, n.tok + 1, Tok::RSquare)) return conv_of(Rank::None);
-            const QualType* result = s->closure_results.find((u64{f.d} << 32) | f.a);
+            const QualType* result = s->closure_results.find(closure_key(f.a, f.d, f.b));
             QualType params[kMaxCallArgs] = {};
             u32 count = 0;
             bool known = result != nullptr && *result != 0 && !is_unresolved(s, *result) && n.op <= kMaxCallArgs;

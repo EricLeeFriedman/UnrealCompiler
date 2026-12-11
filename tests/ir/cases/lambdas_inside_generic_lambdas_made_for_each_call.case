@@ -1,0 +1,44 @@
+// Lambdas written inside lambdas with "auto" parameters, or with template parameters of their
+// own, have a class for each call of the one around them: typed with that call's types wherever
+// they are called (a function template given one), laid out and generated apart. A lambda with
+// "auto" parameters inside another is generated for each call of both, and an alias declared
+// in the outer one names that call's type in a plain lambda inside it.
+template <class Func> decltype(auto) with_type(int id, Func cb) {
+  switch (id) {
+    case 0: return cb(int{});
+    case 1: return cb(double{});
+    default: return decltype(cb(double{})){};
+  }
+}
+template <class T> struct Arr { T v[4]; int n; T& add() { return v[n++]; } };
+template <class T> struct Box { T value; };
+template <class T, class A> Box<T> make(A a) { return Box<T>{T(a)}; }
+struct S1 { int v; S1(int x) : v(x) {} };
+struct S2 { int v; S2(int x) : v(x * 2) {} };
+struct P1 { static int cls() { return 1; } };
+struct P2 { static int cls() { return 2; } };
+struct UI { int total; template <class F> void reg(int c, F f) { auto s = f(c); total += s.value.v; } };
+int run() {
+  int total = 0;
+  int keys[3] = {1, 2, 3};
+  auto outer = [&total, &keys](auto match_dummy) {
+    using MatchType = decltype(match_dummy);
+    auto index_of = [&keys](int i) -> int { MatchType v{}; v = (MatchType)keys[i]; return (int)v + (int)sizeof(MatchType); };
+    auto inner = [&index_of, &total](auto set_dummy) {
+      using OutputType = decltype(set_dummy);
+      Arr<OutputType> values = {};
+      values.add() = (OutputType)index_of(0);
+      total += (int)values.v[0] * (int)sizeof(OutputType);
+      return true;
+    };
+    return with_type(1, inner) && with_type(0, inner);
+  };
+  bool ok = with_type(0, outer) && with_type(1, outer);
+  UI ui = {};
+  auto cb = [&ui]<typename Searcher, typename Prop>() {
+    ui.reg(Prop::cls(), [](int c) { return make<Searcher>(c); });
+  };
+  cb.operator()<S1, P1>();
+  cb.operator()<S2, P2>();
+  return ok ? total * 100 + ui.total : -1;
+}

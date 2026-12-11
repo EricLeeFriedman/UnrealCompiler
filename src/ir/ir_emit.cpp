@@ -143,6 +143,7 @@ UC_ASSERT_PLAIN_DATA(Capture);
 struct LambdaInfo {
     u32 node;
     u32 inst;            // the instance its body is typed in, as its closure type has it
+    u32 bind;            // and the types of the "auto" parameters around it, as it has them (its b)
     u32 first_capture;   // in Module::captures
     u32 capture_count;
     u32 size;
@@ -566,7 +567,7 @@ bool plain_type(Sema* s, QualType type, u32 depth) {
     if (c.kind == TypeKind::Closure) {
         // A lambda's closure the generator has laid out: so many bytes, and the objects it
         // holds copies of, copied and ended with it.
-        return s->closure_sizes.find((u64{c.d} << 32) | c.a) != nullptr;
+        return s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr;
     }
     Scalar sc = scalar_of(s, type);
     return sc.kind != kNone && sc.kind != kVoid;
@@ -700,7 +701,7 @@ bool bytes_type(Sema* s, QualType type, u32 depth) {
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return bytes_type(s, c.a, depth + 1);
     if (c.kind == TypeKind::Closure) {
-        const u64* known = s->closure_sizes.find((u64{c.d} << 32) | c.a);
+        const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
         return known == nullptr || !(*known & kClosureHasObjects);
     }
     if (c.kind != TypeKind::Record) return true;
@@ -820,7 +821,7 @@ bool needs_destruction(Sema* s, QualType type, u32 depth) {
     if (c.kind == TypeKind::Array) return needs_destruction(s, c.a, depth + 1);
     if (c.kind == TypeKind::Closure) {
         // (A closure that holds copies of objects: they are ended with it.)
-        const u64* known = s->closure_sizes.find((u64{c.d} << 32) | c.a);
+        const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
         return known != nullptr && (*known & kClosureHasObjects);
     }
     if (c.kind != TypeKind::Record) return false;
@@ -1716,7 +1717,7 @@ Passing param_passing(const Module* m, Sema* s, QualType type) {
     for (u32 i = 0; i < m->lambdas.count; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
         if (info.node != c.a || info.remote) continue;
-        if (info.inst == c.d) exact = i + 1;
+        if (info.inst == c.d && info.bind == c.b) exact = i + 1;
         by_node = i + 1;
         ++nodes;
     }
@@ -2844,7 +2845,7 @@ const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type) 
     if (c.kind != TypeKind::Closure) return nullptr;
     for (u32 i = 0; i < m->lambdas.count; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
-        if (info.node == c.a && info.inst == c.d) return info.has_objects ? &info : nullptr;
+        if (info.node == c.a && info.inst == c.d && info.bind == c.b) return info.has_objects ? &info : nullptr;
     }
     return nullptr;
 }
@@ -4233,7 +4234,7 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         const LambdaInfo* info = nullptr;
         for (u32 i = 0; i < m->lambdas.count && info == nullptr; ++i) {
             const LambdaInfo& one = m->lambdas.data[i];
-            if (one.node == owner_class.a && one.inst == owner_class.d && !one.generic && !one.remote) info = &one;
+            if (one.node == owner_class.a && one.inst == owner_class.d && one.bind == owner_class.b && !one.generic && !one.remote) info = &one;
         }
         if (info == nullptr || !info->emitted) return fail(e, "a pointer to the function of a lambda written elsewhere");
         char* text = static_cast<char*>(arena_push(e->scratch, 32, 1));
@@ -5916,7 +5917,7 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
     i32 index = -1;
     for (u32 i = 0; i < m->lambdas.count && index < 0; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
-        if (info.node == c.a && info.inst == c.d && !info.remote) index = static_cast<i32>(i);
+        if (info.node == c.a && info.inst == c.d && info.bind == c.b && !info.remote) index = static_cast<i32>(i);
     }
     if (index < 0) index = namespace_lambda(e, c);
     if (e->why != nullptr) return Val{};
@@ -11529,7 +11530,7 @@ static u32 debug_type(DebugTypes* t, QualType q) {
         }
         case TypeKind::Closure: {
             // A lambda's class: so many bytes.
-            const u64* known = s->closure_sizes.find((u64{ty.d} << 32) | ty.a);
+            const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
             id = t->next++;
             putf(t->out, "!%u = distinct !DICompositeType(tag: DW_TAG_class_type, name: \"<lambda>\", size: %llu, flags: DIFlagTypePassByValue, elements: !{})\n", id,
                  known != nullptr ? static_cast<unsigned long long>(*known & 0xFFFFFFFFull) * 8 : 8ull);
@@ -14474,8 +14475,13 @@ i32 lambda_info(Emit* e, u32 lambda) {
     const Parser* p = s->p;
     Module* m = e->m;
     u32 inst = e->typer.body_inst;
+    // (Inside a lambda with "auto" parameters, a closure for each call of that one.)
+    const Expr written = body_expr(&e->typer, lambda);
+    const Type wc = written.type != 0 ? canonical_type(s, written.type) : Type{};
+    u32 bind = wc.kind == TypeKind::Closure && wc.a == lambda ? wc.b : 0;
     for (u32 i = 0; i < m->lambdas.count; ++i) {
-        if (m->lambdas.data[i].node == lambda && m->lambdas.data[i].inst == inst) return static_cast<i32>(i);
+        const LambdaInfo& known = m->lambdas.data[i];
+        if (known.node == lambda && known.inst == inst && known.bind == bind && !known.remote) return static_cast<i32>(i);
     }
     const Node& ln = p->nodes.data[lambda];
     if (ln.last == 0 || p->nodes.data[ln.last].kind != NodeKind::Compound) {
@@ -14494,6 +14500,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     LambdaInfo info = {};
     info.node = lambda;
     info.inst = inst;
+    info.bind = bind;
     info.first_capture = m->captures.count;
     list_captures(e, lambda, lambda, info.first_capture, 0);
     find_captures(e, lambda, ln.last, info.first_capture, 0);
@@ -14554,7 +14561,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.size = (info.size + info.align - 1) / info.align * info.align;
     if (info.size == 0) info.size = 1;
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
-    s->closure_sizes.put((u64{info.inst} << 32) | lambda, u64{info.size} | (u64{info.align} << 32) | (info.has_objects ? kClosureHasObjects : 0));
+    s->closure_sizes.put(closure_key(lambda, info.inst, info.bind), u64{info.size} | (u64{info.align} << 32) | (info.has_objects ? kClosureHasObjects : 0));
     for (u32 i = 0; i < info.capture_count; ++i) {
         if (m->captures.data[info.first_capture + i].element == 0) continue;
         info.pack_param = e->pack_param;
@@ -14578,7 +14585,9 @@ i32 lambda_info(Emit* e, u32 lambda) {
     if (written_less < p->toks.count && tok_is(s, written_less, Tok::Less)) info.generic = true;
     if (info.generic) {
         // "auto" parameters: what it is called as is each call's to say.
-        if (e->typer.auto_count != 0) {
+        // (Inside another, its class is that call's of the other's: one whose types are not
+        // kept so, around a pack, is not followed.)
+        if (e->typer.auto_count != 0 && info.bind == 0) {
             fail(e, "a lambda with auto parameters inside another");
             return -1;
         }
@@ -14602,7 +14611,7 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
     if (c.kind == TypeKind::Closure && c.d != e->typer.body_inst) {
         // (A closure passed to another function, "TPass(InLambda)": as large as where its
         // lambda was generated found, if it was, and if it holds no objects.)
-        if (const u64* known = e->s->closure_sizes.find((u64{c.d} << 32) | c.a); known != nullptr && (*known & kClosureHasObjects) == 0) {
+        if (const u64* known = e->s->closure_sizes.find(closure_key(c.a, c.d, c.b)); known != nullptr && (*known & kClosureHasObjects) == 0) {
             *size = static_cast<u32>(*known);
             *align = static_cast<u32>((*known & ~kClosureHasObjects) >> 32);
             return true;
@@ -14613,7 +14622,7 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         // as that found.)
         for (u32 i = 0; i < e->m->lambdas.count; ++i) {
             const LambdaInfo& info = e->m->lambdas.data[i];
-            if (info.node != c.a || info.inst != c.d || info.remote) continue;
+            if (info.node != c.a || info.inst != c.d || info.bind != c.b || info.remote) continue;
             *size = info.size;
             *align = info.align;
             return true;
@@ -14827,7 +14836,7 @@ i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, 
     }
     for (u32 i = 0; i < e->m->lambdas.count; ++i) {
         const LambdaInfo& other = e->m->lambdas.data[i];
-        if (other.node != c.a || other.inst != c.d || other.generic || canonical(s, other.fn_type) != canonical(s, function)) continue;
+        if (other.node != c.a || other.inst != c.d || other.bind != c.b || other.generic || canonical(s, other.fn_type) != canonical(s, function)) continue;
         bool same = other.explicit_count == explicit_count;
         for (u32 k = 0; k < explicit_count && same; ++k) same = canonical(s, s->type_lists.data[other.explicit_at + k]) == canonical(s, explicit_types[k]);
         if (same) return static_cast<i32>(i);
@@ -14897,7 +14906,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const QualType* explicit_ty
     if (c.kind != TypeKind::Closure || !object.is_lvalue) return fail(e, "a call of something that is not a closure");
     const LambdaInfo* info = nullptr;
     for (u32 i = 0; i < e->m->lambdas.count && info == nullptr; ++i) {
-        if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d) info = &e->m->lambdas.data[i];
+        if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d && e->m->lambdas.data[i].bind == c.b) info = &e->m->lambdas.data[i];
     }
     if (info == nullptr) {
         i32 index = namespace_lambda(e, c);
@@ -15000,7 +15009,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     // (One generated where it is called: typed where it is written, for that call's types.)
     for (u32 k = 0; k < info.explicit_count; ++k) s->explicit_own[k] = s->type_lists.data[info.explicit_at + k];
     s->explicit_own_count = info.remote ? info.explicit_count : 0;
-    bool placed = !info.remote || body_closure_begin(s, &e->typer, type_closure(s, info.node, info.inst), info.fn_type);
+    bool placed = !info.remote || body_closure_begin(s, &e->typer, type_closure(s, info.node, info.inst, info.bind), info.fn_type);
     s->explicit_own_count = 0;
     if (info.remote && placed) {
         e->fn = e->typer.function;

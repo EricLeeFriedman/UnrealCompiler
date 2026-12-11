@@ -160,7 +160,7 @@ QualType type_pack_expansion(Sema* s, QualType pattern) {
     return make(s, TypeKind::PackExpansion, Builtin::None, 0, pattern, 0, 0, nullptr, 0, c);
 }
 
-QualType type_closure(Sema* s, u32 lambda, u32 inst) { return make(s, TypeKind::Closure, Builtin::None, 0, lambda, 0, 0, nullptr, 0, 0, inst); }
+QualType type_closure(Sema* s, u32 lambda, u32 inst, u32 bind) { return make(s, TypeKind::Closure, Builtin::None, 0, lambda, bind, 0, nullptr, 0, 0, inst); }
 
 QualType type_vector(Sema* s, QualType element, u32 bytes) {
     QualType canon = canonical(s, element);
@@ -368,7 +368,7 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
         }
         case TypeKind::Closure: {
             // As the generator lays it out, once it has.
-            const u64* known = s->closure_sizes.find((u64{ty.d} << 32) | ty.a);
+            const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
             if (known == nullptr) {
                 *why = Why::Closure;
                 return false;

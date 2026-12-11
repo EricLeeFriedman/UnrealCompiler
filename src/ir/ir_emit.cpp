@@ -10350,7 +10350,17 @@ Val expr(Emit* e, u32 node) {
             if (counted.type == 0) return fail(e, "a constant with no type");
             // ("sizeof...(Values)" of a lambda's own parameter pack: how many this call has.)
             for (u32 tok = n.tok; e->pack_param != 0 && tok < n.tok + 6 && tok < p->toks.count; ++tok) {
-                if (tok_at(s, tok).kind == Tok::Identifier && p->tok_ref.data[tok] == e->pack_param) return constant(e, counted.type, e->pack_count);
+                if (tok_at(s, tok).kind != Tok::Identifier) continue;
+                u32 named = p->tok_ref.data[tok];
+                if (named == e->pack_param) return constant(e, counted.type, e->pack_count);
+                // (Or of its own template parameter pack that pack's type expands, "sizeof...(TArgs)"
+                // of "TArgs&&... Args".)
+                if (named != 0 && p->decls.data[named].kind == DeclKind::TemplateTypeParam && (p->decls.data[named].flags & kDeclPack)) {
+                    const DeclSyntax* sx = syntax_or_null(s, e->pack_param);
+                    for (u32 k = sx != nullptr ? sx->spec_first : 0; sx != nullptr && k < sx->decl_end; ++k) {
+                        if (p->tok_ref.data[k] == named) return constant(e, counted.type, e->pack_count);
+                    }
+                }
             }
             return constant_expr(e, node, counted.type);
         }

@@ -1,0 +1,31 @@
+template <class T> T&& declval();
+template <class...> using void_t = void;
+template <bool B> struct bool_constant { static constexpr bool value = B; };
+struct Invoker { template <class C, class... Ts> static auto Call(C&& obj, Ts&&... args) -> decltype(static_cast<C&&>(obj)(static_cast<Ts&&>(args)...)) { return static_cast<C&&>(obj)(static_cast<Ts&&>(args)...); } };
+template <class R> struct Common { using type = R; using Is = bool_constant<true>; };
+template <class V, class... Ts> struct Traits { using Is = bool_constant<false>; };
+template <class F, class... A> using Result = decltype(Invoker::Call(declval<F>(), declval<A>()...));
+template <class F, class... A> struct Traits<void_t<Result<F, A...>>, F, A...> : Common<Result<F, A...>> {};
+template <class F, class... A> constexpr bool invocable = Traits<void, F, A...>::Is::value;
+struct Ctx { int sent; void Send(int t) { sent += t; } };
+template <class Sig> struct Fn;
+template <class R, class... P> struct Fn<R(P...)> {
+    int bound;
+    template <class L> requires invocable<L&, P...>
+    Fn& operator=(L&) { bound = (int)sizeof(L); return *this; }
+};
+int run() {
+    Ctx c = {0};
+    auto make = []<typename T, typename... TArgs>(T* node, const int tag, TArgs&&... args) -> int {
+        auto inner = [tag](Ctx& ctx, const int* p) { ctx.Send(tag + *p); };
+        Fn<void(Ctx&, const int*)> f = {};
+        f = inner;
+        int one = 1;
+        inner(*node, &one);
+        node->sent += f.bound * 100;
+        return (invocable<decltype(inner), Ctx&, const int*> ? 10 : 20) + (invocable<decltype(inner), int> ? 100 : 200) + (int)sizeof...(TArgs) * 1000;
+    };
+    auto plain = [](auto* node, const int tag) { auto add = [tag](int v) { return tag + v; }; return invocable<decltype(add), int> ? add(node->sent) : -1; };
+    int r = make(&c, 4, 'x', 2.0);
+    return r + c.sent * 10000 + plain(&c, 3) * 100000;
+}

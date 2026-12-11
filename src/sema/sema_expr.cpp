@@ -8674,7 +8674,10 @@ static bool names_generic(Sema* s, u32 inner, u32 outer) {
         if (named == 0) continue;
         const Decl& d = p->decls.data[named];
         for (u32 param = out.ref, k = 0; param != 0 && k < out.op; param = p->decls.data[param].next, ++k) {
-            if (param == named) return true;
+            if (param != named) continue;
+            // (One whose type the "auto" parameters do not make, "const int32 InTag": as it is.)
+            QualType type = expr_decl_type(s, param, 0);
+            if (type == 0 || is_unresolved(s, type)) return true;
         }
         if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition || d.kind == DeclKind::Binding) && (d.flags & kDeclLocal) && d.tok > outer_body && d.tok < in.tok) {
             QualType type = expr_decl_type(s, named, 0);

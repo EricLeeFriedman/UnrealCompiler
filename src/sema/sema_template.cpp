@@ -1655,13 +1655,15 @@ namespace {
 // are taken off both sides first, as the language has it for this comparison.
 // `swap`: two parameters, each paired with the other's other one (an operator tried with its
 // operands swapped).
-bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false) {
+// `general_inst`, `special_inst`: the class instance each is a member of, if it is to be read in
+// one (a base's member template beside the derived class's own).
+bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false, u32 general_inst = 0, u32 special_inst = 0) {
     const Parser* p = s->p;
     u32 general_fn = p->decls.data[general].target;
     u32 special_fn = p->decls.data[special].target;
     if (general_fn == 0 || special_fn == 0) return false;
-    QualType general_type = decl_type_written(s, general_fn);
-    QualType special_type = decl_type_written(s, special_fn);
+    QualType general_type = general_inst != 0 ? decl_type(s, general_fn, general_inst) : decl_type_written(s, general_fn);
+    QualType special_type = special_inst != 0 ? decl_type(s, special_fn, special_inst) : decl_type_written(s, special_fn);
     const Type gt = general_type != 0 ? type_of(s, type_of(s, general_type).canonical) : Type{};
     const Type st = special_type != 0 ? type_of(s, type_of(s, special_type).canonical) : Type{};
     if (gt.kind != TypeKind::Function || st.kind != TypeKind::Function) return false;
@@ -1840,6 +1842,13 @@ int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap) {
     if (!a_from_b) return 0;
     int order = reference_qualifier_order(s, a, b, argc, swap);
     return order == 2 ? 0 : order;
+}
+
+int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc) {
+    bool a_from_b = deducible_from(s, a, b, argc, false, a_inst, b_inst);
+    bool b_from_a = deducible_from(s, b, a, argc, false, b_inst, a_inst);
+    if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
+    return 0;
 }
 
 // Whether the type `t` names a parameter of the template being deduced other than its first

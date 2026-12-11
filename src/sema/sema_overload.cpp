@@ -729,6 +729,16 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
 
 // The implicit conversion sequence from `arg` to a parameter of type `to`.
 Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
+    if (arg.address_set != 0 && to != 0 && !is_unresolved(s, to)) {
+        // "&f" of function templates: to a pointer to a function, or to a member, of a type
+        // one of them deduces, exactly; to nothing else.
+        const Type tc = canonical_type(s, to);
+        QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer ? canonical(s, tc.a) & ~kQualMask : 0;
+        u32 decl = 0;
+        u32 inst = 0;
+        if (function == 0 || type_of(s, function).kind != TypeKind::Function) return conv_of(Rank::None);
+        return conv_of(template_function_for(s, arg.address_set, arg.address_inst, function, &decl, &inst) ? Rank::Exact : Rank::None);
+    }
     if (arg.type == 0 || to == 0 || is_unresolved(s, to) || is_unresolved(s, arg.type)) return conv_of(Rank::Unknown);
     const Type tc = canonical_type(s, to);
     if (tc.kind != TypeKind::LValueRef && tc.kind != TypeKind::RValueRef) return convert_value(s, arg, to, user_ok, contextual, depth);
@@ -1170,7 +1180,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.rref = tc.kind == TypeKind::RValueRef;
         return c;
     }
-    if (arg.type == 0 || to == 0 || arg.is_null || arg.bit_width != 0 || arg.category > kXvalue) return convert(s, arg, to, true, false, 0);
+    if (arg.type == 0 || to == 0 || arg.is_null || arg.bit_width != 0 || arg.category > kXvalue || arg.address_set != 0) return convert(s, arg, to, true, false, 0);
     HashMap<u64, u64>* cache = &s->conversions[arg.category];
     u64 key = (u64{arg.type} << 32) | to;
     if (const u64* known = cache->find(key)) {
@@ -1475,7 +1485,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         u32 made = 0;
         int r = 0;
         u64 key = hash_u64((u64{decl} << 32) | inst);
-        for (u32 i = 0; i < argc; ++i) key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}));
+        for (u32 i = 0; i < argc; ++i) key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}) ^ (u64{args[i].address_set} << 40) ^ args[i].address_inst);
         const u64* known = set->written_count == 0 ? s->deductions.find(key) : nullptr;
         if (known != nullptr) {
             r = static_cast<int>(*known & 3) - 1;

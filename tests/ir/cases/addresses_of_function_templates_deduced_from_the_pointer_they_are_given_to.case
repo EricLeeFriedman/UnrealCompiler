@@ -1,0 +1,21 @@
+template <class T> struct Opt { T v; };
+template <class N> inline N twice(int k) { return static_cast<N>(k * 2); }
+inline int take(float (*f)(int)) { return static_cast<int>(f(3)); }
+template <class R, class... P> struct Getter {
+    template <class U, class... V> using ConstMethod = R (U::*)(P..., V...) const;
+};
+template <class T> struct Args {
+    int got;
+    template <class U, class... V> Args& value(const U* o, typename Getter<Opt<T>>::template ConstMethod<U, V...> f, V... vs) { got = static_cast<int>((o->*f)(vs...).v); return *this; }
+};
+struct C {
+    int x;
+    template <class N> Opt<N> get(int k) const { return Opt<N>{static_cast<N>(k + x)}; }
+    int make() { Args<float> a{}; a.value(this, &C::get, 5); return a.got; }
+};
+int run() {
+    float (*f)(int) = &twice;
+    Opt<double> (C::*m)(int) const = &C::get;
+    C c{2};
+    return static_cast<int>(f(1)) + take(&twice) * 10 + take(twice) * 100 + static_cast<int>((c.*m)(4).v) * 1000 + c.make() * 10000;
+}

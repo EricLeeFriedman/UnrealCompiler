@@ -3507,11 +3507,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         u32 count = 0;
         if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return false;
         if (function_overloads(s, p->nodes.data[named].ref, fns, &count)) return true;
-        // (Or "f<A>" of several function templates.)
+        // (Or "f<A>" of several function templates, or "f" of function templates.)
         u32 tmpl = 0;
         u32 tmpl_inst = 0;
         u32 insts[4] = {};
         bool none = false;
+        if (!tok_is(s, p->nodes.data[named].tok + 1, Tok::Less)) {
+            return resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) && p->decls.data[tmpl].kind == DeclKind::FunctionTemplate;
+        }
         return resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) && template_id_functions(t, p->nodes.data[named], tmpl, tmpl_inst, fns, insts, &count, &none) && count > 1;
     };
     u32 found = 0;
@@ -3793,6 +3796,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 set_count = 0;
     u32 set_inst = 0;
     u32 set_insts[8] = {};
+    u32 templates_at = ~0u;  // the argument "&C::f" of function templates is, if one is
+    u32 templates_name = 0;
     for (; at < listed; ++at) {
         args[at] = arg_type(at);
         if (args[at].type != 0) continue;
@@ -3802,6 +3807,17 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (address) named = p->nodes.data[named].first;
         while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
         if (set_at != ~0u || named == 0 || p->nodes.data[named].kind != NodeKind::Name) return by_count;
+        if (u32 tmpl = 0, tmpl_inst = 0; !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) && resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) &&
+                                         p->decls.data[tmpl].kind == DeclKind::FunctionTemplate && templates_at == ~0u) {
+            // (Or "&C::f" of function templates, no arguments written: what it converts to is
+            // what the parameter it is given to deduces, "Value(this, &FCust::OnGetValue, Ptr)".)
+            args[at] = prvalue(type_builtin(s, Builtin::NullPtr));
+            args[at].address_set = tmpl;
+            args[at].address_inst = tmpl_inst;
+            templates_at = at;
+            templates_name = named;
+            continue;
+        }
         if (function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count)) {
             for (u32 i = 0; i < set_count; ++i) {
                 QualType fn_type = decl_type(s, set_fns[i], 0);
@@ -3898,6 +3914,22 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (fits != 1) return by_count;
         args[set_at] = prvalue(set_pointers[picked_at]);
         note_callee(s, node_key(t, set_name), picked, set_insts[picked_at]);
+        judge_chosen(t, picked);
+    }
+    if (templates_at != ~0u) {
+        // The instance of the templates the parameter chosen deduces: the function named.
+        if (r.kind != Overload::Chosen) return by_count;
+        QualType chosen_type = decl_type(s, r.decl, r.inst);
+        const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+        if (ct.kind != TypeKind::Function || templates_at >= ct.c) return by_count;
+        QualType param = canonical(s, s->type_lists.data[ct.b + templates_at]) & ~kQualMask;
+        const Type pt = type_of(s, param);
+        QualType function = pt.kind == TypeKind::Pointer || pt.kind == TypeKind::MemberPointer ? canonical(s, pt.a) & ~kQualMask : 0;
+        u32 picked = 0;
+        u32 picked_inst = 0;
+        if (function == 0 || !template_function_for(s, args[templates_at].address_set, args[templates_at].address_inst, function, &picked, &picked_inst)) return by_count;
+        args[templates_at] = prvalue(param);
+        note_callee(s, node_key(t, templates_name), picked, picked_inst);
         judge_chosen(t, picked);
     }
     if (r.kind == Overload::None) t->invalid = true;
@@ -9002,6 +9034,31 @@ bool body_member(Typer* t, u32 node, u32* decl, u32* inst) {
 
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst) { return resolve_name(t, t->s->p->nodes.data[node], decl, inst); }
 
+// "&f" naming function templates (no arguments written), given for a pointer to a function of
+// type `wanted`: the instance whose arguments that type deduces, where one template gives it.
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[found];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    Expr to = {};
+    to.type = wanted;
+    u32 matched = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& other = p->decls.data[x];
+        if (other.scope != d.scope || other.kind != DeclKind::FunctionTemplate || other.target == 0) continue;
+        u32 made = 0;
+        if (deduce_call(s, x, found_inst, nullptr, 0, &to, kDeduceAddress, &made) != 1 || made == 0) continue;
+        QualType type = expr_decl_type(s, other.target, made);
+        if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & ~kQualMask) != wanted) continue;
+        // (One declared again is the same function.)
+        if (matched != 0 && (*decl == other.target || *inst == made)) continue;
+        ++matched;
+        *decl = other.target;
+        *inst = made;
+    }
+    return matched == 1;
+}
+
 bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -9051,7 +9108,7 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         *inst = found_inst;
         return true;
     }
-    return false;
+    return template_function_for(s, found, found_inst, wanted, decl, inst);
 }
 
 // "&C::f" where several member functions of C are f, given for a pointer to a member of type
@@ -9072,7 +9129,12 @@ bool body_member_function_for(Typer* t, u32 node, QualType target, u32* decl, u3
     u32 fns[8] = {};
     QualType pointers[8] = {};
     u32 count = 0;
-    if (!resolve_name(t, n, &found, &found_inst) || !member_overloads(s, found, found_inst, fns, pointers, &count)) return false;
+    if (!resolve_name(t, n, &found, &found_inst)) return false;
+    if (!member_overloads(s, found, found_inst, fns, pointers, &count)) {
+        // ("&C::f" of member function templates: the instance the pointer's type deduces.)
+        if (p->decls.data[found].kind != DeclKind::FunctionTemplate) return false;
+        return template_function_for(s, found, found_inst, canonical(s, tc.a) & ~kQualMask, decl, inst);
+    }
     u32 matched = 0;
     u32 picked = 0;
     for (u32 i = 0; i < count; ++i) {

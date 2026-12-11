@@ -46,9 +46,12 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
 - **plan.** Each clang-cl compile of a `.cpp` file becomes our frontend (`sema_dump --ir`), then
   LLVM at the build's `/Ox` (`-O2`), writing the object where UBT expects it. Precompiled
   headers, C files, resources and links run as UBT wrote them. A PCH's object still holds what
-  the prefix exports, and our objects define everything else they use.
+  the prefix exports, and our objects define everything else they use. The modules have no
+  debug info unless `--debug-info` is given: with it they average about 32 MB of text a file, so
+  the 23,080 files would need some 750 GB of disk (all of them exist at once under `--fallback`).
 - **build.** `ucc-build` runs the plan. With `--fallback`, our frontend runs first, and any file
-  whose module is incomplete is compiled by clang-cl instead, so the rest can still be linked
-  and run. `plan-summary.json` and the log say how many files are ours.
+  whose module is incomplete, or whose frontend failed, is compiled by clang-cl instead, so the
+  rest can still be linked and run. The frontend pass also runs the actions that make headers
+  the files include (ISPC headers, `.tlh` files). `plan-summary.json` and the log say how many files are ours.
 - **check.** The editor starts with no window and quits, then runs the automation tests named
   by `--tests` (by default `System.Core`).

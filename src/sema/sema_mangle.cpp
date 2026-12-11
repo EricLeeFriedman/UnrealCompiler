@@ -2031,6 +2031,35 @@ bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Ar
     return ok;
 }
 
+// A member of a class template's partial specialization defined outside it, "C<T, void>::f",
+// which is placed among the class template's own: its declaration in the partial
+// specialization, the one whose definition it is in `inst`. Else `fn` itself.
+static u32 partial_member_declaration(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (inst == 0 || d.kind != DeclKind::Function || d.name == 0) return fn;
+    u32 placed = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate ? d.parent : fn;
+    const Decl& pd = p->decls.data[placed];
+    const Scope& scope = p->scopes.data[pd.scope];
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || pd.parent == scope.owner) return fn;
+    if (p->decls.data[scope.owner].flags & kDeclSpecialization) return fn;
+    // (The partial specialization is what the instance it is a member of was made from.)
+    for (u32 i = inst, depth = 0; i != 0 && depth < 4; i = s->insts.data[i].parent, ++depth) {
+        u32 pattern = s->insts.data[i].pattern;
+        if (pattern == 0 || p->decls.data[pattern].kind != DeclKind::Class || !(p->decls.data[pattern].flags & kDeclSpecialization)) continue;
+        u32 own = p->decls.data[pattern].own_scope;
+        const u32* members = own != 0 ? p->names.find((u64{own} << 32) | pd.name) : nullptr;
+        for (u32 y = members != nullptr ? *members : 0, count = 0; y != 0 && count < 64; y = p->decls.data[y].prev_named, ++count) {
+            const Decl& yd = p->decls.data[y];
+            if (yd.scope != own || yd.kind != pd.kind) continue;
+            u32 member = yd.kind == DeclKind::FunctionTemplate ? yd.target : y;
+            if (member != 0 && member != fn && definition_of(s, member, inst) == fn) return member;
+        }
+        break;
+    }
+    return fn;
+}
+
 u32 member_declaration(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     const Scope& scope = p->scopes.data[p->decls.data[fn].scope];
@@ -2048,6 +2077,7 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
         const Decl& td = p->decls.data[tmpl];
         if (tmpl != 0 && td.kind == DeclKind::FunctionTemplate && td.name == p->decls.data[decl].name && td.target != 0) decl = td.target;
     }
+    decl = partial_member_declaration(s, decl, inst);
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) return false;
     // (A member function defined for one instance of its class template, "template <> void

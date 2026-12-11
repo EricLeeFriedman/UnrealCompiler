@@ -1,0 +1,39 @@
+// Member templates and members of a partial specialization defined outside it, beside the
+// class template's own of the same name and type: each instance takes its own class's
+// definition, and an "auto" one returns what that definition returns.
+template <class A, class B> struct is_same { static constexpr bool value = false; };
+template <class A> struct is_same<A, A> { static constexpr bool value = true; };
+template <typename OpType, typename Last> struct Chain { int v; int Enqueue() { return v; } };
+template <typename Outer, typename OpType, typename Last> struct Base {
+  template <typename C> auto Then(C&& c, int policy = 0);
+  int Count(int x);
+};
+template <typename Outer, typename OpType> struct Base<Outer, OpType, void> {
+  template <typename C> auto Then(C&& c, int policy = 0);
+  int Count(int x);
+  auto Twice(int x);
+};
+template <typename OpType, typename Last> struct Op : Base<Op<OpType, Last>, OpType, Last> { int seen; };
+template <typename Outer, typename OpType, typename Last>
+template <typename C>
+auto Base<Outer, OpType, Last>::Then(C&& c, int policy) {
+  return Chain<OpType, Last>{static_cast<Outer*>(this)->seen + c + 100};
+}
+template <typename Outer, typename OpType>
+template <typename C>
+auto Base<Outer, OpType, void>::Then(C&& c, int policy) {
+  if constexpr (is_same<C, int&>::value) return Chain<OpType, void>{static_cast<Outer*>(this)->seen + c + 1000};
+  else return Chain<OpType, int>{c};
+}
+template <typename Outer, typename OpType, typename Last> int Base<Outer, OpType, Last>::Count(int x) { return x + 1; }
+template <typename Outer, typename OpType> int Base<Outer, OpType, void>::Count(int x) { return x + 2; }
+template <typename Outer, typename OpType> auto Base<Outer, OpType, void>::Twice(int x) { return x * 2; }
+struct L {};
+int run() {
+  Op<L, void> a = {};
+  a.seen = 1;
+  Op<L, int> b = {};
+  b.seen = 2;
+  int f = 3;
+  return a.Then(f).Enqueue() + b.Then(f).Enqueue() * 10 + a.Count(1) * 100000 + b.Count(1) * 1000000 + a.Twice(5) + a.Then(4).Enqueue();
+}

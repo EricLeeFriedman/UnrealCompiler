@@ -346,6 +346,8 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         if (defines(s, fn, other, inst, &type)) return other;
     }
     if (p->scopes.data[pd.scope].kind != ScopeKind::Class) return fn;
+    u32 scope_owner = p->scopes.data[pd.scope].owner;
+    bool class_templated = scope_owner != 0 && (p->decls.data[scope_owner].flags & kDeclTemplated) && !(p->decls.data[scope_owner].flags & kDeclSpecialization);
     outside_definitions(s);
     const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
@@ -356,7 +358,25 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // (One written for one instance of the class is that instance's alone: found above. So
         // is one written for a partial specialization.)
         if (in_class_template && (member_specialization_inst(s, x) != 0 || !qualifier_is_primary(s, x))) continue;
+        // (So is a member template's written for a partial specialization: "template <class C>
+        // auto B<O, void>::Then(C&&)" is not B<O, L>'s "Then".)
+        if (is_template && !in_class_template && class_templated && !qualifier_is_primary(s, xd.kind == DeclKind::FunctionTemplate ? xd.target : x)) continue;
         if (defines(s, fn, other, inst, &type)) return other;
+    }
+    // A member of a partial specialization defined outside it, "C<T, void>::f": among the
+    // class template's own, those whose qualifier is not its parameters.
+    u32 owner = p->scopes.data[pd.scope].owner;
+    if (owner != 0 && p->decls.data[owner].kind == DeclKind::Class && (p->decls.data[owner].flags & kDeclSpecialization) && p->decls.data[owner].target != 0) {
+        u32 primary = p->decls.data[p->decls.data[owner].target].target;
+        u32 primary_scope = primary != 0 ? p->decls.data[primary].own_scope : 0;
+        const u32* in_primary = primary_scope != 0 && primary_scope != pd.scope ? s->outside_defs.find((u64{primary_scope} << 32) | pd.name) : nullptr;
+        for (u32 at = in_primary != nullptr ? *in_primary : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            u32 x = s->outside_list.data[at - 1].decl;
+            const Decl& xd = p->decls.data[x];
+            u32 other = is_template ? xd.target : x;
+            if (xd.kind != pd.kind || other == 0 || member_specialization_inst(s, other) != 0 || qualifier_is_primary(s, other)) continue;
+            if (defines(s, fn, other, inst, &type)) return other;
+        }
     }
     return fn;
 }
@@ -1145,6 +1165,7 @@ Expr auto_source(Typer* t, u32 decl, u32 depth) {
 // a value. 0 if the variable is not declared so, or for an initializer that is a name or a
 // member not in parentheses, whose declared type is not worked out here.
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst);
+u32 operator_name_at(Sema* s, u32 tok);
 
 QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
@@ -2378,7 +2399,10 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             const PpToken& name = tok_at(s, n.tok);
             // ("A<T>::template f<U>": the name is after the word.)
             u32 named_at = kw_at(s, end) == Kw::template_ && end + 1 == n.tok ? n.tok : end;
-            if (named_at != n.tok || name.kind != Tok::Identifier || name.reserved != 0) return false;
+            // ("&A::operator()", "&A::operator==": the operator function's name.)
+            u32 ident = named_at == n.tok ? operator_name_at(s, n.tok) : 0;
+            if (named_at != n.tok || (ident == 0 && (name.kind != Tok::Identifier || name.reserved != 0))) return false;
+            if (ident == 0) ident = name.ident;
             QualType type = 0;
             bool is_namespace = false;
             Why why = Why::None;
@@ -2421,7 +2445,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                     if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer) t->invalid = true;
                     return false;
                 }
-                Found found = lookup_in_class(s, c.a, c.d, name.ident, decl, inst, &why, 0);
+                Found found = lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0);
                 if (found == Found::No) t->invalid = true;
                 return found == Found::Yes;
             }
@@ -4747,15 +4771,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     if (op == Tok::Equal && ca.kind == TypeKind::Record && !t->in_template && right_node != 0 && s->p->nodes.data[right_node].kind == NodeKind::InitList) {
         // "Array = {1, 2, 3}": the class's operator= that the list makes an argument for
         // ("operator=(std::initializer_list<T>)", or a copy from an object the list makes).
-        Expr list = prvalue(type_builtin(s, Builtin::Void));
-        list.is_list = true;
-        u32 items = 0;
-        for (u32 item = s->p->nodes.data[right_node].first; item != 0; item = s->p->nodes.data[item].next) {
-            if (items++ != 0 || s->p->nodes.data[item].kind == NodeKind::InitList) continue;
-            Expr one = type_expr(t, item, depth + 1);
-            if (one.type != 0 && !is_unresolved(s, one.type)) list.type = canonical(s, one.type) & ~kQualMask;
-        }
-        list.list_count = static_cast<u8>(items < 255 ? items : 255);
+        Expr list = list_argument(t, right_node, depth + 1);
+        if (!list.is_list) return unknown();
         Expr pair[2] = {operands[0], list};
         // (Where the class declares none that takes it, the assignment it is given, below.)
         OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), pair, 2, false);
@@ -4902,15 +4919,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     if (operands[1].type == 0 && ca.kind == TypeKind::Record && !t->in_template && right_node != 0 && s->p->nodes.data[right_node].kind == NodeKind::InitList) {
         // "p += {dx, dy}": the class's operator that the list makes an argument for, a
         // parameter of a class the list makes an object of.
-        Expr list = prvalue(type_builtin(s, Builtin::Void));
-        list.is_list = true;
-        u32 items = 0;
-        for (u32 item = s->p->nodes.data[right_node].first; item != 0; item = s->p->nodes.data[item].next) {
-            if (items++ != 0 || s->p->nodes.data[item].kind == NodeKind::InitList) continue;
-            Expr one = type_expr(t, item, depth + 1);
-            if (one.type != 0 && !is_unresolved(s, one.type)) list.type = canonical(s, one.type) & ~kQualMask;
-        }
-        list.list_count = static_cast<u8>(items < 255 ? items : 255);
+        Expr list = list_argument(t, right_node, depth + 1);
+        if (!list.is_list) return unknown();
         Expr pair[2] = {operands[0], list};
         OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
         if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
@@ -5761,10 +5771,23 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
     t->body_inst = inst;
     t->this_known = false;
     if (t->cls == 0) return;
+    // (A member of a partial specialization defined outside it, "C<T, void>::f", is placed
+    // among the class template's own: its class is the partial specialization the instance
+    // was made from.)
+    u32 partial_inst = 0;
+    if (!(p->decls.data[t->cls].flags & kDeclSpecialization) && p->decls.data[function].parent != t->cls) {
+        for (u32 i = inst, depth = 0; i != 0 && depth < 4 && partial_inst == 0; i = s->insts.data[i].parent, ++depth) {
+            const Inst& in = s->insts.data[i];
+            if (in.pattern == 0 || in.tmpl == 0 || p->decls.data[in.pattern].kind != DeclKind::Class || !(p->decls.data[in.pattern].flags & kDeclSpecialization)) continue;
+            if (p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, t->cls)) continue;
+            partial_inst = i;
+            t->cls = in.pattern;
+        }
+    }
     // The class's own instance: the one, among `inst` and those around it, the class is the
     // pattern of.
     bool outside = false;
-    u32 cls_inst = owner_inst(s, function, inst, &outside);
+    u32 cls_inst = partial_inst != 0 ? partial_inst : owner_inst(s, function, inst, &outside);
     if (outside) {
         t->cls = 0;
         return;

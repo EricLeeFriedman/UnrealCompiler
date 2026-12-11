@@ -1195,6 +1195,12 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         if (deduce_type(d, pattern, type_pointer(s, pointee) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
     }
+    if (ppt.kind == TypeKind::MemberPointer && fpt.kind == TypeKind::MemberPointer && qt_quals(canonical(s, ppt.a)) != 0) {
+        // "const E S::*" from "V C::*": likewise, a qualification added to the member's type.
+        QualType member = canonical(s, fpt.a) | qt_quals(canonical(s, ppt.a));
+        if (deduce_type(d, pattern, type_member_pointer(s, member, fpt.b) | qt_quals(from), 0)) return true;
+        std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+    }
     // (Through a pointer too: "const TArray<T, A>*" from a pointer to a class derived from a TArray.)
     bool pointers = ppt.kind == TypeKind::Pointer && fpt.kind == TypeKind::Pointer;
     const Type pct = pointers ? type_of(s, canonical(s, ppt.a)) : ppt;
@@ -1677,6 +1683,7 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
     Deduction d = {};
     deduction_begin(s, &d, general);
     if (d.count == 0 || d.count >= kMaxParams) return false;
+    bool non_deduced = false;
     for (u32 i = 0; i < argc; ++i) {
         if (i >= gt.c || i >= st.c || (swap && st.c != 2)) return false;
         QualType pattern = canonical(s, s->type_lists.data[gt.b + i]);
@@ -1695,7 +1702,16 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
             if (pattern != from) return false;
             continue;
         }
+        if (type_of(s, pattern).kind == TypeKind::Unresolved && pattern != from) non_deduced = true;
         if (!deduce_type(&d, pattern, from, 0)) return false;
+    }
+    // (A parameter named only where nothing is deduced, "typename TI::FValueType", left without a
+    // value: `special` is not at least as specialized, [temp.deduct.partial]/12. So
+    // "Add<TI>(typename TI::FValueType)" beats "Add<TI, TV>(TV)".)
+    if (non_deduced) {
+        for (u32 i = 0; i < d.count; ++i) {
+            if (p->decls.data[d.params[i]].kind == DeclKind::TemplateTypeParam && !(p->decls.data[d.params[i]].flags & kDeclPack) && d.slots[i].kind == ArgKind::None) return false;
+        }
     }
     return true;
 }
@@ -2359,6 +2375,18 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // (Or the parameter is the template's parameter itself, "const T", deduced as another
             // type from an argument before: "Clamp(int, int, EnumValue)".)
             if (want.kind == TypeKind::Param && args[i].type != 0) return 0;
+            // (Likewise through a pointer: "const E*" given an int*, after E took a char from
+            // "basic_ostream<E, T>&". Only a qualification is added to what a pointer points to.)
+            if (want.kind == TypeKind::Pointer && given.kind == TypeKind::Pointer) {
+                QualType pointee = canonical(s, want.a);
+                const Type named = type_of(s, pointee);
+                int slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
+                QualType known = slot >= 0 && d.slots[slot].kind == ArgKind::Type ? d.slots[slot].type : 0;
+                if (known != 0 && !is_unresolved(s, known) && !is_unresolved(s, given.a) &&
+                    (canonical(s, known) & ~kQualMask) != (canonical(s, given.a) & ~kQualMask)) {
+                    return 0;
+                }
+            }
             if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
                 s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0) {
                 return 0;

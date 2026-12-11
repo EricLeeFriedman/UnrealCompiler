@@ -3066,7 +3066,7 @@ Val member_expr(Emit* e, u32 node) {
     if (!body_member(&e->typer, node, &decl, &inst)) return fail(e, "a member that is not decided");
     const Decl& d = p->decls.data[decl];
     if (d.kind == DeclKind::Enumerator) return constant_expr(e, node, typed.type);
-    if (d.kind == DeclKind::Var) return declared_expr(e, node, decl);  // a static member: "a.m" is the class's m
+    if (d.kind == DeclKind::Var || (d.kind == DeclKind::Function && is_static_member(s, decl))) return declared_expr(e, node, decl);  // a static member: "a.m" is the class's m
     if (d.kind != DeclKind::Field) return fail(e, "a member that is not a field");
     bool arrow = n.op == static_cast<u16>(Tok::Arrow);
     Val object = arrow ? arrow_object(e, n.first) : expr(e, n.first);
@@ -4545,7 +4545,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         if (home_scope(p, decl).kind == ScopeKind::Class) {
             u32 named = 0;
             bool is_static = has_specifier(s, member_declaration(s, decl, 0), Kw::static_);
-            if (!is_static || p->nodes.data[node].kind != NodeKind::Name || !body_name(&e->typer, node, &named, &fn_inst) || named != decl) {
+            // (Or named through an object, "p->F": the class's.)
+            bool found = p->nodes.data[node].kind == NodeKind::Name ? body_name(&e->typer, node, &named, &fn_inst)
+                         : p->nodes.data[node].kind == NodeKind::Member && body_member(&e->typer, node, &named, &fn_inst);
+            if (!is_static || !found || named != decl) {
                 return fail(e, "a member function's name as a value");
             }
         }
@@ -6672,6 +6675,9 @@ Val through_conversion(Emit* e, Val object, bool explicit_too) {
     if (e->why != nullptr) return Val{};
     u32 inst = 0;
     u32 fn = class_scalar_function(s, object.type, explicit_too, &inst);
+    // (With none that converts implicitly, an explicit one, which direct-initialization takes:
+    // "ID(Forward<T>(Other))" of a member that is a number, given an object of the class.)
+    if (fn == 0 && !explicit_too) fn = class_scalar_function(s, object.type, true, &inst);
     if (fn == 0) return fail(e, "an object where a number is needed, with no operator or conversion chosen");
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }
@@ -8261,7 +8267,8 @@ Val new_expr(Emit* e, u32 node) {
             if (is_class) {
                 made_each = !default_does_nothing(e, made, 0);
                 counted = needs_destruction(s, made, 0);
-                if (made_each && has_init) return fail(e, "new of an array of objects with a constructor, with initializers");
+                // ("new T[n]()": each value-initialized, as "T()" is.)
+                if (made_each && has_init && p->nodes.data[init].first != 0) return fail(e, "new of an array of objects with a constructor, with initializers");
             }
             Val count = rvalue(e, bound);
             Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
@@ -8299,7 +8306,7 @@ Val new_expr(Emit* e, u32 node) {
                 begin_block(e, body);
                 Str element = temp_name(e);
                 putf(e->out, "  %.*s = getelementptr inbounds [%llu x i8], ptr %.*s, i64 %.*s\n", S(element), static_cast<unsigned long long>(size), S(v.text), S(at));
-                construct_into(e, made & ~kQualMask, 0, true, element);
+                construct_into(e, made & ~kQualMask, has_init ? init : 0, true, element);
                 if (e->why != nullptr) return Val{};
                 ensure_block(e);
                 Str next = temp_name(e);
@@ -8308,7 +8315,7 @@ Val new_expr(Emit* e, u32 node) {
                 branch(e, head);
                 begin_block(e, done);
             }
-            if (has_init) {
+            if (has_init && !made_each) {
                 // "new T[n]()": zeros.
                 if (p->nodes.data[init].first != 0 && (is_class || p->nodes.data[init].kind != NodeKind::InitList)) return fail(e, "new of an array with initializers");
                 e->m->uses_memset = true;
@@ -12675,6 +12682,7 @@ void declaration_statement(Emit* e, const Node& n) {
                 bind_names(e, decl, d.init);
                 break;
             case DeclKind::Binding: break;  // given its address with its Decomposition
+            case DeclKind::Param: break;  // a lambda's, in an operand not evaluated: "static_assert(... decltype([](const T&) {...}) ...)"
             case DeclKind::Typedef:
             case DeclKind::UsingDecl:
             case DeclKind::UsingDirective:

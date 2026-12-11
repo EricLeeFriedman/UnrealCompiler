@@ -3317,6 +3317,11 @@ Expr member_expr(Typer* t, const Node& n, u32 depth) {
         }
         case DeclKind::Var: return of_declared(s, expr_decl_type(s, decl, inst), true);
         case DeclKind::Enumerator: return decl_expr(t, decl, inst, depth);
+        // (A static member function named through an object, "((C*)0)->F" in
+        // GET_MEMBER_NAME_CHECKED: the function, as "C::F" names it.)
+        case DeclKind::Function:
+            if (is_static_member(s, decl)) return decl_expr(t, decl, inst, depth);
+            return unknown();
         default: return unknown();
     }
 }

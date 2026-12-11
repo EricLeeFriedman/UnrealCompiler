@@ -1,0 +1,12 @@
+// Two templates for one call: "Add<TI>(typename TI::FValueType)" is more specialized than "Add<TI, TV>(TV)", whose TI is not deduced from it ([temp.deduct.partial]/12).
+template<class T> struct Arr { T d[2]; T* begin() { return d; } T* end() { return d + 2; } };
+struct W { int* p; W(int* q) : p(q) {} };
+struct ItemActor { using FValueType = W; };
+struct Q {
+    int sum = 0;
+    template<typename TI> void Add(typename TI::FValueType v) { sum += *v.p; }
+    template<typename TI> void Add(Arr<typename TI::FValueType>& c) { sum += 1000; }
+    template<typename TI, typename TV> void Add(TV v) { Add<TI>((typename TI::FValueType)(v)); }
+    template<typename TI, typename TV> void Add(Arr<TV>& c) { for (auto& i : c) Add<TI>((typename TI::FValueType)(i)); }
+};
+int run() { int a = 3, b = 4; Arr<int*> c{{&a, &b}}; Q q; q.Add<ItemActor>(c); return q.sum; }

@@ -1,0 +1,9 @@
+inline constexpr int Table[] = {10, 20, 30, 40};
+struct Holder { int n; };
+inline Holder Shared = {};
+inline Holder& Ref = Shared;
+int run() {
+  volatile int i = 2;
+  Ref.n = 5;
+  return Table[i] + Shared.n;
+}

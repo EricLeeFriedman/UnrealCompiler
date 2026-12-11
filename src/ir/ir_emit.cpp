@@ -15919,6 +15919,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
     // (A const one is a constant, as clang has it: in memory that is not written.)
     const bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(canonical(s, c.a))) & kQualConst) != 0;
+    if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
     putf(m->out, "@\"%.*s\" = %s%s [%u x %s] ", S(name), linkage, is_constant ? "constant" : "global", c.b, mem_type(sc));
     u32 listed = 0;
     // (Characters from a string literal, "constexpr TCHAR Prefix[] = TEXT("TArray<")" or
@@ -15969,7 +15970,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         emit_global_made(m, var, type, 0);
         return;
     }
-    putf(m->out, ", align %u\n\n", scalar_align(sc));
+    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", scalar_align(sc));
     m->used.data[index].defined = true;
 }
 
@@ -16017,12 +16018,13 @@ void emit_variable(Module* m, u32 var) {
         m->used.data[index].defined = true;
         bool comdat = false;
         const char* linkage = linkage_of(s, var, 0, false, &comdat);
+        if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
         if (target != 0) {
-            putf(m->out, "@\"%.*s\" = %sconstant ptr @\"%.*s\", align 8\n\n", S(name), linkage, S(to));
+            putf(m->out, "@\"%.*s\" = %sconstant ptr @\"%.*s\"%s, align 8\n\n", S(name), linkage, S(to), comdat ? ", comdat" : "");
             return;
         }
         const RecordLayout* layout = plain_layout(s, type);
-        putf(m->out, "@\"%.*s\" = %sglobal [%u x i8] zeroinitializer, align %u\n\n", S(name), linkage, layout->size, layout->align);
+        putf(m->out, "@\"%.*s\" = %sglobal [%u x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, layout->size, comdat ? ", comdat" : "", layout->align);
         return;
     }
     // (A static member's definition outside its class too, "const T C::Member = {...};".)

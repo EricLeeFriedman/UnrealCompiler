@@ -66,12 +66,15 @@ def is_our_compile(a: Dict[str, Any]) -> bool:
 
 
 def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
-                 write_job=corpus.write_job) -> Dict[str, Any]:
+                 debug_info: bool = False, write_job=corpus.write_job) -> Dict[str, Any]:
     """UBT's actions with each of our compiles split into frontend and LLVM. The LLVM action keeps
     the compile's Id, so the actions that wait on it (a link) wait on the object as before; the
     frontend action takes a new Id and the compile's prerequisites (a PCH it waited on is then
     waited on for nothing, which costs little and keeps the order UBT chose). `clang` runs the
-    LLVM step; `clang_cl` lists the predefined macros for each compile's own clang-cl flags."""
+    LLVM step; `clang_cl` lists the predefined macros for each compile's own clang-cl flags.
+    Without `debug_info` the modules have none: with it they average about 32 MB of text a file
+    (some 750 GB for the editor build's 23,080 files, all on disk at once under --fallback), without
+    it about a sixth of that."""
     jobs_dir = work / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
     next_id = max((a["Id"] for a in actions), default=0) + 1
@@ -96,7 +99,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
         listing = jobs_dir / f"{name}.txt"
         listing.write_text(f"{job_file}\t{str(ll)[:-3]}\n", encoding="utf-8", newline="\n")
         front = dict(a)
-        front.update({"Id": next_id, "CommandPath": sema_dump, "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--ir"]),
+        front.update({"Id": next_id, "CommandPath": sema_dump, "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--ir", *([] if debug_info else ["--no-debug-info"])]),
                       "ProducedItems": [str(ll)], "StatusDescription": a.get("StatusDescription", name) + " (frontend)",
                       "bIsClangCompiler": False, "bProducesImportLibrary": False})
         back = dict(a)
@@ -111,7 +114,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
 def cmd_plan(args) -> int:
     work = Path(args.work)
     exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
-    planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl)
+    planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl, args.debug_info)
     plan = dict(exported)
     plan["Actions"] = planned["actions"]
     (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
@@ -237,6 +240,7 @@ def main() -> int:
     p.add_argument("--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "sema_dump.exe"))
     p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe", help="the LLVM step (our module to an object)")
     p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")
+    p.add_argument("--debug-info", action="store_true", help="modules with debug info (six times the disk)")
     b = sub.add_parser("build")
     b.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     b.add_argument("--jobs", type=int, default=os.cpu_count() or 8)

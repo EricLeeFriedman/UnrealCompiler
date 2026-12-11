@@ -247,6 +247,48 @@ void outside_definitions(Sema* s) {
 
 u32 member_specialization_inst(Sema* s, u32 function);
 
+// The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f":
+// the token after its '<' and its '>'. False if the qualifier has none.
+static bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
+    u32 tok = s->p->decls.data[member].tok;
+    if (tok < 3 || !tok_is(s, tok - 1, Tok::ColonColon) || !tok_is(s, tok - 2, Tok::Greater)) return false;
+    u32 depth = 0;
+    for (u32 t = tok - 2, steps = 0; t > 0 && steps < 512; --t, ++steps) {
+        Tok kind = tok_at(s, t).kind;
+        if (kind == Tok::Greater) ++depth;
+        if (kind == Tok::GreaterGreater) depth += 2;
+        if (kind == Tok::Less && --depth == 0) {
+            *first = t + 1;
+            *end = tok - 2;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a member defined outside its class is of the class template itself, "C<T, N>::f",
+// not of a partial specialization, "C<Mask, N>::f": each argument a template parameter.
+static bool qualifier_is_primary(Sema* s, u32 member) {
+    const Parser* p = s->p;
+    u32 first = 0;
+    u32 end = 0;
+    if (!qualifier_args(s, member, &first, &end)) return true;
+    bool expect_name = true;
+    for (u32 t = first; t < end; ++t) {
+        const PpToken& tok = tok_at(s, t);
+        if (tok.kind == Tok::Comma && !expect_name) {
+            expect_name = true;
+            continue;
+        }
+        if (tok.kind == Tok::Ellipsis && !expect_name) continue;
+        if (!expect_name || tok.kind != Tok::Identifier) return false;
+        u32 ref = p->tok_ref.data[t];
+        DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
+        if (kind != DeclKind::TemplateTypeParam && kind != DeclKind::TemplateValueParam && kind != DeclKind::TemplateTemplateParam) return false;
+        expect_name = false;
+    }
+    return true;
+}
 
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
 // class template, a member template or a function template that is declared first and defined
@@ -311,8 +353,9 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != pd.kind) continue;
         u32 other = is_template ? xd.target : x;
-        // (One written for one instance of the class is that instance's alone: found above.)
-        if (in_class_template && member_specialization_inst(s, x) != 0) continue;
+        // (One written for one instance of the class is that instance's alone: found above. So
+        // is one written for a partial specialization.)
+        if (in_class_template && (member_specialization_inst(s, x) != 0 || !qualifier_is_primary(s, x))) continue;
         if (defines(s, fn, other, inst, &type)) return other;
     }
     return fn;

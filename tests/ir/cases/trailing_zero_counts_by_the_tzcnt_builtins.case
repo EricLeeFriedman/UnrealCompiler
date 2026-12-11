@@ -1,0 +1,7 @@
+// The tzcnt builtins count the trailing zeros, and give the width for a zero.
+static int count32(unsigned int x) { return static_cast<int>(__builtin_ia32_tzcnt_u32(x)); }
+static int count64(unsigned long long x) { return static_cast<int>(__builtin_ia32_tzcnt_u64(x)); }
+
+int run() {
+    return count32(8u) + count32(0u) + count64(1ull << 40) + count64(0ull);  // 3 + 32 + 40 + 64
+}

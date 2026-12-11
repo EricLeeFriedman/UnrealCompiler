@@ -7667,6 +7667,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         {"__builtin_bswap64", 64, "bswap", 4},
         {"__lzcnt16", 16, "ctlz", 5},               {"__lzcnt", 32, "ctlz", 5},
         {"__lzcnt64", 64, "ctlz", 5},
+        {"__builtin_ia32_tzcnt_u16", 16, "cttz", 5}, {"__builtin_ia32_tzcnt_u32", 32, "cttz", 5},
+        {"__builtin_ia32_tzcnt_u64", 64, "cttz", 5},
     };
     for (const Bits& b : bits) {
         if (!str_eq(name, str_from_cstr(b.name))) continue;
@@ -7693,9 +7695,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             use_intrinsic(e, b.bits == 32 ? "i32 @llvm.ctpop.i32(i32)" : "i64 @llvm.ctpop.i64(i64)");
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value));
         } else if (b.operands == 5) {
-            // (MSVC's "__lzcnt": the lzcnt instruction, which gives the width for a zero.)
-            use_intrinsic(e, b.bits == 16 ? "i16 @llvm.ctlz.i16(i16, i1)" : b.bits == 32 ? "i32 @llvm.ctlz.i32(i32, i1)" : "i64 @llvm.ctlz.i64(i64, i1)");
-            putf(e->out, "  %.*s = call %s @llvm.ctlz.%s(%s %.*s, i1 false)\n", S(made.text), ty, ty, ty, S(value));
+            // (MSVC's "__lzcnt" and the tzcnt builtins: the lzcnt and tzcnt instructions, which
+            // give the width for a zero.)
+            bool leading = b.op[2] == 'l';
+            use_intrinsic(e, leading ? (b.bits == 16 ? "i16 @llvm.ctlz.i16(i16, i1)" : b.bits == 32 ? "i32 @llvm.ctlz.i32(i32, i1)" : "i64 @llvm.ctlz.i64(i64, i1)")
+                                     : (b.bits == 16 ? "i16 @llvm.cttz.i16(i16, i1)" : b.bits == 32 ? "i32 @llvm.cttz.i32(i32, i1)" : "i64 @llvm.cttz.i64(i64, i1)"));
+            putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, i1 false)\n", S(made.text), ty, b.op, ty, ty, S(value));
         } else if (b.operands == 3) {
             bool leading = b.op[2] == 'l';
             use_intrinsic(e, leading ? (b.bits == 32 ? "i32 @llvm.ctlz.i32(i32, i1)" : "i64 @llvm.ctlz.i64(i64, i1)")

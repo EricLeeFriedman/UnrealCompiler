@@ -3092,6 +3092,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__popcnt", Builtin::UInt},              {"__popcnt64", Builtin::ULongLong},
         {"__lzcnt16", Builtin::UShort},           {"__lzcnt", Builtin::UInt},
         {"__lzcnt64", Builtin::ULongLong},
+        {"__builtin_ia32_tzcnt_u16", Builtin::UShort}, {"__builtin_ia32_tzcnt_u32", Builtin::UInt},
+        {"__builtin_ia32_tzcnt_u64", Builtin::ULongLong},
         {"__builtin_huge_val", Builtin::Double},  {"__builtin_huge_valf", Builtin::Float},
         {"__builtin_inf", Builtin::Double},       {"__builtin_inff", Builtin::Float},
         {"__builtin_nan", Builtin::Double},       {"__builtin_nanf", Builtin::Float},

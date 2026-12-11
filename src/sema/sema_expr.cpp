@@ -5920,6 +5920,22 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if (scalar) return 1;
                 }
             }
+            if (operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList) {
+                // "size_t{1}" of a number, from one of its own type or a literal integer, which
+                // does not narrow: well-formed as that is ("_Alloc.allocate(size_t{1})").
+                u32 item = p->nodes.data[operand].first;
+                QualType target = node_type(t, n.first);
+                if (item == 0 || p->nodes.data[item].next != 0 || target == 0 || is_unresolved(s, target)) return -1;
+                const Type tc = canonical_type(s, target);
+                if (tc.kind != TypeKind::Builtin || tc.builtin <= Builtin::Void) return -1;
+                int inner = expr_valid(t, item, depth + 1);
+                if (inner <= 0) return inner;
+                Expr from = type_expr(t, item, 0);
+                if (from.type == 0) return -1;
+                const Type fc = canonical_type(s, from.type);
+                bool literal = p->nodes.data[item].kind == NodeKind::Number && fc.kind == TypeKind::Builtin && builtin_is_integer(fc.builtin) && builtin_is_integer(tc.builtin);
+                return literal || (canonical(s, from.type) & ~kQualMask) == (canonical(s, target) & ~kQualMask) ? 1 : -1;
+            }
             if (operand == 0 || p->nodes.data[operand].next != 0 || p->nodes.data[operand].kind == NodeKind::InitList) return -1;
             int inner = expr_valid(t, operand, depth + 1);
             if (inner <= 0) return inner;

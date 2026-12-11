@@ -1,0 +1,23 @@
+// "TArray<UEdGraph*>({BoundGraph})" of a TObjectPtr: its initializer_list constructor, not the one taking an enum, which the object does not become.
+namespace std { template<class E> class initializer_list { const E* b; const E* e; public: constexpr initializer_list() : b(nullptr), e(nullptr) {} const E* begin() const { return b; } const E* end() const { return e; } unsigned long long size() const { return e - b; } }; }
+struct G { int v; };
+template<class T> struct OP { T* p; operator T*() const { return p; } explicit operator bool() const { return p != nullptr; } };
+template<class T, class S = int> struct View { T* d; S n; };
+struct Alloc {};
+enum EConstEval { ConstEval };
+template<class T, class A = Alloc> struct Arr {
+    T d[4]; int n;
+    Arr() : n(0) {}
+    explicit constexpr Arr(EConstEval) : d{}, n(0) {}
+    Arr(const T* p, int c) : n(c) { for (int i = 0; i < c; ++i) d[i] = p[i]; }
+    template<class O, class S> explicit Arr(const View<O, S>& o) : n(0) {}
+    Arr(std::initializer_list<T> l) : n(0) { for (const T* x = l.begin(); x != l.end(); ++x) d[n++] = *x; }
+    template<class O, class OA> explicit Arr(const Arr<O, OA>& o) : n(0) {}
+    Arr(const Arr& o) : n(o.n) { for (int i = 0; i < n; ++i) d[i] = o.d[i]; }
+    Arr(const Arr& o, int extra) : n(o.n) {}
+    Arr(Arr&& o) : n(o.n) { for (int i = 0; i < n; ++i) d[i] = o.d[i]; }
+    template<class O, class OA> explicit Arr(Arr<O, OA>&& o) : n(0) {}
+    template<class O> Arr(Arr<O, A>&& o, int extra) : n(0) {}
+};
+struct Node { OP<G> Bound; Arr<G*> Subs() const { return Arr<G*>({ Bound }); } };
+int run() { G g{7}; Node n{{&g}}; Arr<G*> a = n.Subs(); return a.n * 10 + a.d[0]->v; }

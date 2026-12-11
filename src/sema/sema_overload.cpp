@@ -1046,7 +1046,19 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // "TArray({MakeTuple(a, b)})" beside TArray(EConstEval).)
             u32 fn = 0;
             u32 fn_inst = 0;
-            if (scalar_conversion(s, from, false, &fn, &fn_inst) == 0) return conv_of(Rank::None);
+            int converts = scalar_conversion(s, from, false, &fn, &fn_inst);
+            if (converts == 0) return conv_of(Rank::None);
+            // (Nor where its one conversion is to something that is not an enumeration: a
+            // number or a pointer does not become one implicitly, "TArray<UEdGraph*>({BoundGraph})"
+            // of a TObjectPtr beside TArray(EConstEval).)
+            if (converts == 1 && fn != 0) {
+                QualType made = conversion_target(s, fn, fn_inst);
+                if (made != 0 && !is_unresolved(s, made)) {
+                    const Type mc = type_of(s, made);
+                    const Type plain = mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef ? type_of(s, canonical(s, mc.a)) : mc;
+                    if (plain.kind != TypeKind::Enum) return conv_of(Rank::None);
+                }
+            }
         }
         if (target_kind == TypeKind::Array && arg.list_uniform && arg.list_count != 0 && arg.type != 0 && !is_unresolved(s, arg.type)) {
             // An array of a known bound from initializers all of its element type: an identity

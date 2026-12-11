@@ -1,0 +1,12 @@
+// __is_constructible of an aggregate from values (C++20 parentheses): each first member copy-initialized from one.
+struct MR {};
+struct CL { unsigned size; CL() = default; explicit CL(unsigned s) : size(s) {} };
+struct Agg { CL a; int b; };
+struct Ints { unsigned x; unsigned y; };
+struct Vec { Vec(MR*) {} int z; };
+struct Holds { Vec v; int k; };
+int run() {
+    return __is_constructible(Agg, MR*) * 1 + __is_constructible(Ints, MR*) * 2 + __is_constructible(Holds, MR*) * 4 + __is_constructible(Ints, unsigned) * 8 +
+           __is_constructible(Agg, int) * 16 + __is_constructible(Ints, unsigned, unsigned) * 32 + __is_constructible(Ints, MR*, int) * 64 +
+           __is_constructible(Ints, int, int, int) * 128 + __is_constructible(Ints, Ints) * 256 + __is_constructible(int, MR*) * 512;
+}

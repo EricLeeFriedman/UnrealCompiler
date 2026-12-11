@@ -3536,6 +3536,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_copysign", Builtin::Double},  {"__builtin_copysignf", Builtin::Float}, {"__builtin_copysignl", Builtin::LongDouble},
         {"__builtin_isnan", Builtin::Int},        {"__builtin_isinf", Builtin::Int},       {"__builtin_isfinite", Builtin::Int},
         {"__builtin_isnormal", Builtin::Int},     {"__builtin_signbit", Builtin::Int},
+        {"__rdtsc", Builtin::ULongLong},          {"__builtin_readcyclecounter", Builtin::ULongLong},
+        {"__builtin_ia32_tpause", Builtin::UChar}, {"__builtin_ia32_umwait", Builtin::UChar}, {"__builtin_ia32_umonitor", Builtin::Void},
     };
     for (const Known& k : known) {
         if (text.len == std::strlen(k.name) && std::memcmp(text.data, k.name, text.len) == 0) return prvalue(type_builtin(s, k.result));
@@ -3661,7 +3663,7 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         return prvalue(canonical(s, to) & ~kQualMask);
     }
     // What each gives: a vector of its first argument's type, or a type of its own.
-    enum Gives : u8 { kSame, kInt, kLongLong, kVoid, kInts4, kFloats4, kChars16, kShorts8 };
+    enum Gives : u8 { kSame, kInt, kLongLong, kVoid, kInts4, kFloats4, kChars16, kShorts8, kElement };
     struct Known {
         const char* name;
         Gives gives;
@@ -3699,6 +3701,15 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         {"phsubsw128", kSame}, {"psignb128", kSame}, {"psignw128", kSame}, {"psignd128", kSame}, {"pmulhrsw128", kSame},
         {"pmaddubsw128", kShorts8},
         {"blendvps", kSame}, {"blendvpd", kSame}, {"pblendvb128", kSame},
+        {"vcvtph2ps", kFloats4}, {"vcvtps2ph", kShorts8},
+        {"pcmpistri128", kInt}, {"pcmpistria128", kInt}, {"pcmpistric128", kInt}, {"pcmpistrio128", kInt}, {"pcmpistris128", kInt},
+        {"pcmpistriz128", kInt}, {"pcmpistrm128", kChars16},
+        {"pmaddwd128", kInts4}, {"ptestz128", kInt}, {"ptestc128", kInt}, {"ptestnzc128", kInt},
+        {"pmulhuw128", kSame}, {"pmulhw128", kSame}, {"psrldqi128_byteshift", kSame}, {"pslldqi128_byteshift", kSame},
+        {"vec_ext_v16qi", kElement}, {"vec_ext_v8hi", kElement}, {"vec_ext_v4si", kElement}, {"vec_ext_v2di", kElement},
+        {"vec_ext_v4sf", kElement}, {"vec_ext_v2df", kElement},
+        {"sha1rnds4", kSame}, {"sha1nexte", kSame}, {"sha1msg1", kSame}, {"sha1msg2", kSame},
+        {"sha256rnds2", kSame}, {"sha256msg1", kSame}, {"sha256msg2", kSame},
     };
     Gives gives = kSame;
     bool is_known = str_eq(text, str_lit("__builtin_elementwise_min")) || str_eq(text, str_lit("__builtin_elementwise_max")) ||
@@ -3726,6 +3737,7 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         case kFloats4: return prvalue(type_vector(s, type_builtin(s, Builtin::Float), 16));
         case kChars16: return prvalue(type_vector(s, type_builtin(s, Builtin::Char), 16));
         case kShorts8: return prvalue(type_vector(s, type_builtin(s, Builtin::Short), 16));
+        case kElement: return prvalue(canonical(s, fc.a) & ~kQualMask);
     }
     return unknown();
 }

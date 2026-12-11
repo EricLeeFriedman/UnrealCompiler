@@ -1218,9 +1218,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     result = Answer::Yes;
                 } else if (implicit == Answer::No && !is_ref && !(c0.kind == TypeKind::Enum || plain.kind == TypeKind::Enum || c0.kind == TypeKind::Pointer)) {
                     result = Answer::No;
-                } else if (implicit == Answer::No && (c0.kind == TypeKind::Enum || c0.kind == TypeKind::Builtin) && (plain.kind == TypeKind::Enum || plain.kind == TypeKind::Builtin)) {
-                    // (An enum from another enum or a number, or a number from a scoped enum:
-                    // "T x(v)" is not a cast, it converts as "T x = v" does.
+                } else if (implicit == Answer::No && (c0.kind == TypeKind::Enum || c0.kind == TypeKind::Builtin) &&
+                           (plain.kind == TypeKind::Enum || plain.kind == TypeKind::Builtin || plain.kind == TypeKind::Pointer)) {
+                    // (An enum from another enum or a number, or a number from a scoped enum or a
+                    // pointer: "T x(v)" is not a cast, it converts as "T x = v" does.
                     // std::is_constructible_v<EZ, EForceInit>.)
                     result = Answer::No;
                 } else if (implicit == Answer::No && c0.kind == TypeKind::Pointer && plain.kind == TypeKind::Pointer) {
@@ -1229,6 +1230,37 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     result = Answer::No;
                 }
                 break;
+            }
+            if (count >= 2 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) &&
+                plain_aggregate(s, t0 & ~kQualMask)) {
+                // An aggregate from values in parentheses (C++20, [dcl.init]/17.6.2.2): each of its
+                // first members copy-initialized from one, unless one value is of the class itself.
+                const Type source = canonical_type(s, types[1]);
+                const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
+                bool itself = count == 2 && plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d;
+                Why layout_why = Why::None;
+                const RecordLayout* layout = itself ? nullptr : layout_of(s, c0.a, c0.d, &layout_why);
+                if (layout != nullptr) {
+                    bool union_class = (layout->flags & kLayoutUnion) != 0;
+                    if (count - 1 > layout->field_count || (union_class && count > 2)) {
+                        result = Answer::No;
+                        break;
+                    }
+                    Answer all = Answer::Yes;
+                    for (u32 i = 1; i < count && all != Answer::No; ++i) {
+                        QualType member = decl_type(s, s->field_decls.data[layout->first_field + i - 1], layout->inst);
+                        if (member == 0 || is_unresolved(s, member)) {
+                            all = Answer::Unknown;
+                            continue;
+                        }
+                        Answer each = converts(s, types[i], member, why);
+                        if (each != Answer::Yes) all = each == Answer::No ? Answer::No : Answer::Unknown;
+                    }
+                    if (all == Answer::No || (all == Answer::Yes && trait == Trait::IsConstructible)) {
+                        result = all;
+                        break;
+                    }
+                }
             }
             if (count >= 3 && c0.kind != TypeKind::Array && (is_ref || element.kind != TypeKind::Record)) {
                 // A number, a pointer, an enum or a reference from several arguments: never.

@@ -455,6 +455,8 @@ struct Sema {
                                         //   calling function names, candidates beside what lookup finds
     u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared
                                         //   after it are not found by unqualified lookup. 0: no limit
+    u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
+                                        //   using-directives of the blocks open there. 0: none counted
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,

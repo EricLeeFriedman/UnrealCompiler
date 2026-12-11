@@ -4678,6 +4678,7 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         builtin = prvalue(type_builtin(s, Builtin::Bool));  // whichever conversion it is
     }
     if (!any_class && !any_enum) return builtin;
+    s->operator_tok = t->op_tok;
     OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual);
     if (r.kind == Overload::None && rewritten != 0) {
         OverloadResult other = resolve_operator(s, t->function, rewritten, operands, count, true);
@@ -5261,7 +5262,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
 }
 
-Expr conditional_of(Sema* s, const Expr& a, const Expr& b);
+Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid);
 
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
@@ -5273,11 +5274,15 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     if (throw_yes || throw_no) return unknown();
     Expr a = type_expr(t, yes, depth + 1);
     Expr b = type_expr(t, no, depth + 1);
-    return conditional_of(s, a, b);
+    bool invalid = false;
+    Expr e = conditional_of(s, a, b, &invalid);
+    if (invalid) t->invalid = true;
+    return e;
 }
 
-// "c ? a : b" for an `a` and a `b` of these types and categories.
-Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
+// "c ? a : b" for an `a` and a `b` of these types and categories. *invalid is set where
+// that is ill-formed, as far as is seen.
+Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
     if (a.type == 0 || b.type == 0) return unknown();
     QualType ta = canonical(s, a.type);
     QualType tb = canonical(s, b.type);
@@ -5343,6 +5348,12 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 bool not_made = r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate);
                 if (not_made) return prvalue(canonical(s, other.type) & ~kQualMask);
+                // (Made from it too: each converts to the other, which is ill-formed, [expr.cond]/4;
+                // "std::common_type_t<const T*, TNotNull<const T*>>" is no type.)
+                if (r.kind == Overload::Chosen) {
+                    *invalid = true;
+                    return unknown();
+                }
             }
         } else if ((ta & ~kQualMask) != (tb & ~kQualMask)) {
             // Two classes, neither a base of the other: a value of the one that is made from
@@ -5650,9 +5661,12 @@ Expr fold_expr(Typer* t, u32 node, u32 depth) {
 // The operator being decided is the innermost one: an operand's own typing keeps its key apart.
 Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
     u64 outer = t->op_key;
+    u32 outer_tok = t->op_tok;
     t->op_key = 0;
+    t->op_tok = 0;
     Expr e = type_expr_uncached_inner(t, node, depth);
     t->op_key = outer;
+    t->op_tok = outer_tok;
     return e;
 }
 
@@ -5803,8 +5817,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Unary: {
             if (n.first == 0) return unknown();
             t->op_key = node_key(t, node);
+            t->op_tok = n.tok;
             Expr e = unary_expr(t, n, depth);
             t->op_key = 0;
+            t->op_tok = 0;
             return e;
         }
         case NodeKind::Postfix: {
@@ -5813,14 +5829,18 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (operands[0].type == 0) return unknown();
             Tok op = static_cast<Tok>(n.op);
             t->op_key = node_key(t, node);
+            t->op_tok = n.tok;
             Expr e = operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
             t->op_key = 0;
+            t->op_tok = 0;
             return e;
         }
         case NodeKind::Binary: {
             t->op_key = node_key(t, node);
+            t->op_tok = n.tok;
             Expr e = binary_expr(t, n, depth);
             t->op_key = 0;
+            t->op_tok = 0;
             return e;
         }
         case NodeKind::Comma: {
@@ -9066,7 +9086,8 @@ QualType common_type_of(Sema* s, QualType a, QualType b) {
         if (c.kind == TypeKind::Function) plain = type_pointer(s, plain);
         value = prvalue(plain);
     }
-    Expr common = conditional_of(s, values[0], values[1]);
+    bool invalid = false;
+    Expr common = conditional_of(s, values[0], values[1], &invalid);
     if (common.type == 0) return 0;
     const Type c = canonical_type(s, common.type);
     return c.kind == TypeKind::Record ? canonical(s, common.type) & ~kQualMask : canonical(s, common.type) & ~kQualMask;

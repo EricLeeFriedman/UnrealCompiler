@@ -346,6 +346,7 @@ struct Typer {
     u32 pack_at;        // inside "pattern...": which element is being typed, + 1; 0 outside one
     u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
                         // operator_expr decides is kept under it. 0 where nothing is kept
+    u32 op_tok;         // that expression's operator token, or 0
     u32 auto_params[8];    // in the body of a lambda with "auto" parameters, called with arguments of
     QualType auto_types[8];  // some types: those parameters and what each is declared as for that call
     u32 auto_count;

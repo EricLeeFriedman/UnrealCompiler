@@ -1266,6 +1266,7 @@ struct Set {
     u32 using_depth;   // how many using-declarations deep the declarations being added are
     Entity using_class;  // while using_depth is not 0: the class the outermost one is in, if in a class
     u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
+    u32 directives_at; // an operator's token, where `before` is 0: the using-directives of blocks open there count
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
@@ -2050,7 +2051,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     u32 seen[96] = {};
     u32 seen_count = 0;
     u32 local[16] = {};
-    u32 local_count = block_directives(s, from, set->before, local, 16);
+    u32 local_count = block_directives(s, from, set->before != 0 ? set->before : set->directives_at, local, 16);
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
     for (u32 sc = from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
@@ -2398,6 +2399,8 @@ void keep_enum_operators(Set* set, const Expr* operands, u32 count) {
 }  // namespace
 
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
+    u32 at = s->operator_tok;
+    s->operator_tok = 0;
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     out.why = kWhyArgument;
@@ -2412,6 +2415,11 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     u32 scope = function != 0 ? p->decls.data[function].scope : 0;
     while (scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
     u64 key = hash_u64((u64{name} << 32) | scope) ^ (with_reversed ? 0x9E3779B97F4A7C15ull : 0);
+    // (And on the using-directives of the blocks around it: gtest's "using namespace
+    // ::testing::internal2; *os << value;".)
+    u32 local[16] = {};
+    u32 local_count = block_directives(s, function, at, local, 16);
+    for (u32 i = 0; i < local_count; ++i) key = hash_u64(key ^ (u64{local[i]} << 24) ^ 0xD6E8FEB86659FD93ull);
     for (u32 i = 0; i < count; ++i) {
         u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};
         key = hash_u64(key ^ operand ^ (u64{i} << 60));
@@ -2426,6 +2434,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     Set set = {};
     set.s = s;
     set.list.init(&s->scratch, 32);
+    set.directives_at = local_count != 0 ? at : 0;
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
     add_member_candidates(&set, name, &operands[0], operands + 1, count - 1, false);

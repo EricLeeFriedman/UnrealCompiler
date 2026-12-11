@@ -1,0 +1,4 @@
+struct A { int* p; A(); A(A&& o) noexcept : p(o.p) {} A(const A&); ~A() {} };
+struct B { int* p; B(); B(B&& o) : p(o.p) {} ~B() {} };
+struct C { int* p; C(); C(C&& o) noexcept(false) : p(o.p) {} ~C() {} };
+int run() { return (__is_nothrow_constructible(A, A) ? 1 : 0) + (__is_nothrow_constructible(B, B) ? 10 : 0) + (__is_nothrow_constructible(C, C&&) ? 100 : 0) + (__is_nothrow_constructible(A, const A&) ? 1000 : 0); }

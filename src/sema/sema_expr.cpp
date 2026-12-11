@@ -1254,6 +1254,17 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr || depth > 48) return unknown();
+    if (t->pack_at != 0 && (t->lambda_count == 0 || s->p->decls.data[decl].tok < s->p->nodes.data[t->lambdas[t->lambda_count - 1]].tok)) {
+        // (Named inside "pattern...", one declared before it, "auto L = MakeTuple(f<I>()...);
+        // ... g(L.Get<I>())...": its initializer is read with the whole packs, not with the
+        // element being typed.)
+        Typer outside = *t;
+        outside.pack_at = 0;
+        PacksAside kept = packs_aside_begin(s);
+        Expr value = auto_variable(&outside, decl, depth + 1);
+        packs_aside_end(s, kept);
+        return value;
+    }
     // Only "auto" and "const auto".
     u32 quals = 0;
     bool is_auto = false;
@@ -4132,6 +4143,16 @@ void note_operator(Typer* t, u32 fn, u32 inst, u8 why, bool reversed = false) {
 
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
+    // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
+    // it is the built-in comma.
+    if (op == Tok::Comma && count == 2) {
+        for (u32 i = 0; i < 2; ++i) {
+            const Type c = canonical_type(s, operands[i].type);
+            if (c.kind != TypeKind::Builtin || c.builtin != Builtin::Void) continue;
+            note_operator(t, 0, 0, kWhyNone);
+            return operands[1];
+        }
+    }
     bool any_class = false;
     bool any_enum = false;
     for (u32 i = 0; i < count; ++i) {
@@ -4753,6 +4774,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b) {
             // (A lambda's object, which converts to no class: "c ? MoveTemp(Lambda) : TUniqueFunction<...>(...)"
             // is a TUniqueFunction made from it.)
             if (co.kind == TypeKind::Closure) converts = 0;
+            // (Nor does a number become an enumeration: "p == nullptr ? INDEX_NONE : *p" of an ID
+            // that converts to int is an ID made from the enumerator.)
+            if (converts == 1 && co.kind == TypeKind::Enum && converted.type != 0 && (canonical(s, converted.type) & ~kQualMask) != (canonical(s, other.type) & ~kQualMask)) converts = 0;
             if (converts == 0) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 // (With the qualifiers the class operand has: "const T".)
@@ -5291,11 +5315,41 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return prvalue(type);
         }
         case NodeKind::Sizeof:
-        case NodeKind::Alignof:
+        case NodeKind::Alignof: {
+            // (Of a type the arguments do not fit, "decltype(sizeof(typename T::Custom))": no
+            // type, as substitution fails.)
+            const Node operand = n.first != 0 ? p->nodes.data[n.first] : Node{};
+            if (operand.kind == NodeKind::Type) {
+                u32 pushed = t->auto_count != 0 || t->auto_pack != 0 ? bind_auto_subs(t) : 0;
+                QualType of = read_type_id(s, operand.tok, operand.extra, t->env);
+                if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
+                if (of != 0 && is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution) {
+                    t->invalid = true;
+                    return unknown();
+                }
+            }
+            return prvalue(type_builtin(s, Builtin::ULongLong));
+        }
         case NodeKind::SizeofPack: return prvalue(type_builtin(s, Builtin::ULongLong));
         case NodeKind::Typeid: {
             // "__uuidof(T)": the GUID T is declared with, an object of type "const _GUID" (the
-            // global struct guiddef.h declares). typeid is not typed: Unreal builds without RTTI.
+            // global struct guiddef.h declares). "typeid(T)" of a type: the "const type_info"
+            // object that describes it, which needs no RTTI of the program's classes (Unreal
+            // builds without it; std::function's _Target_type names a lambda's so).
+            if (kw_at(s, n.tok) == Kw::typeid_) {
+                if (n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type) return unknown();
+                QualType of = node_type(t, n.first);
+                if (of == 0) return unknown();
+                StrId info_name = {};
+                if (!strtab_find(&p->pp->session->idents, str_lit("type_info"), &info_name)) return unknown();
+                const u32* latest = p->names.find((u64{1} << 32) | info_name.value);
+                u32 info = latest != nullptr ? *latest : 0;
+                while (info != 0 && p->decls.data[info].kind != DeclKind::Class) info = p->decls.data[info].prev_named;
+                if (info == 0) return unknown();
+                QualType type = type_record(s, (p->decls.data[info].flags & kDeclHidden) ? info : tag_key(s, info), 0);
+                if (type == 0) return unknown();
+                return lvalue(type | kQualConst);
+            }
             if (kw_at(s, n.tok) != Kw::uuidof) return unknown();
             StrId guid_name = {};
             if (!strtab_find(&p->pp->session->idents, str_lit("_GUID"), &guid_name)) return unknown();
@@ -6376,6 +6430,20 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             QualType type = decl_type(s, named, 0);
             return type != 0 && !is_unresolved(s, type) ? type : 0;
         }
+        if (n.kind == NodeKind::Call && env.of != 0) {
+            // A call, "struct G : decltype(f<int>(0)) {}": typed where it is written.
+            Typer t = {};
+            t.s = s;
+            t.env = env;
+            t.function = env.of;
+            t.judging = true;
+            ++s->unevaluated;
+            Expr e = type_expr(&t, *kept, 0);
+            --s->unevaluated;
+            if (t.invalid) *invalid = true;
+            if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+            return e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
         const Decl& d = p->decls.data[named];
@@ -6623,17 +6691,16 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
     for (u32 i = 0; i < n; ++i) {
         if (p->decls.data[params[i]].kind != DeclKind::TemplateTypeParam || (p->decls.data[params[i]].flags & kDeclPack)) return -1;
     }
-    // The expressions: the operand of the "decltype" its return type is written with.
+    // The expressions: the operand of the "decltype" its return type is written with (or a
+    // type written out, "-> typename T::PublicMetaData").
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return -1;
-    u32 operand = 0;
-    for (u32 tok = sx->decl_first; tok + 1 < sx->decl_end && operand == 0; ++tok) {
+    for (u32 tok = sx->decl_first; tok + 1 < sx->decl_end; ++tok) {
         if (!tok_is(s, tok, Tok::Arrow) || kw_at(s, tok + 1) != Kw::decltype_) continue;
         const u32* kept = p->decltypes.find(tok + 1);
         if (kept == nullptr || *kept == 0) return -1;
-        operand = *kept;
+        break;
     }
-    if (operand == 0) return -1;
     u32 inst = function_template_inst(s, tmpl, env, args, count);
     if (inst == 0) return -1;
     // The placeholders: a parameter whose type cannot be formed is a failure of its own.
@@ -8203,7 +8270,15 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
     if (as_decltype) {
         // (A name or a member not in parentheses is its declared type, which is not worked out here.)
         NodeKind returned = p->nodes.data[value].kind;
-        if (returned == NodeKind::Name || returned == NodeKind::Member) return 0;
+        if (returned == NodeKind::Name) {
+            // (A variable or parameter: its declared type, "decltype(auto) f(T& a) { return a; }" a T&.)
+            u32 named = p->nodes.data[value].ref;
+            DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::Var;
+            if (named == 0 || (kind != DeclKind::Var && kind != DeclKind::Param) || (p->decls.data[named].flags & kDeclPack)) return 0;
+            QualType declared = expr_decl_type(s, named, inst);
+            return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
+        }
+        if (returned == NodeKind::Member) return 0;
         if (e.category == kLvalue) return type_reference(s, type, false);
         if (e.category != kPrvalue) return type_reference(s, type, true);
         return c.kind == TypeKind::Record ? type : type & ~kQualMask;

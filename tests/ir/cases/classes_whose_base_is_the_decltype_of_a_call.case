@@ -1,0 +1,17 @@
+namespace std {
+template <class T, T v> struct integral_constant { static constexpr T value = v; };
+using true_type = integral_constant<bool, true>;
+using false_type = integral_constant<bool, false>;
+template <class T> T&& declval();
+}
+namespace traits {
+template<class> struct true_sink : std::true_type {};
+template<class T> static auto test_load_member(int) -> true_sink<decltype(std::declval<T>().load(std::declval<T&>()))>;
+template<class> static auto test_load_member(unsigned) -> std::false_type;
+template<class T> struct has_load_member : decltype(test_load_member<T>(0)) {};
+}
+struct L { void load(L&); };
+struct TT { static constexpr bool value = true; };
+TT g(int);
+struct G2 : decltype(g(0)) {};
+int run() { return (traits::has_load_member<int>::value ? 1 : 2) + (traits::has_load_member<L>::value ? 10 : 20) + (G2::value ? 100 : 200); }

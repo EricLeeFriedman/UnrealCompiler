@@ -1,0 +1,8 @@
+namespace std { template <class...> using void_t = void; }
+template <typename, typename = void> constexpr bool Has = false;
+template <typename T> constexpr bool Has<T, std::void_t<typename T::Custom>> = true;
+template <typename, typename = void> struct HasS { static constexpr bool v = false; };
+template <typename T> struct HasS<T, std::void_t<decltype(sizeof(typename T::Custom))>> { static constexpr bool v = true; };
+struct A { using Custom = int; };
+struct B { using Storage = bool; };
+int run() { return (Has<A> ? 1 : 0) + (Has<B> ? 10 : 0) + (HasS<A>::v ? 100 : 0) + (HasS<B>::v ? 1000 : 0); }

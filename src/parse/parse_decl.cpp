@@ -224,8 +224,15 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
         }
         bool known = false;
         if (at_kw(p, Kw::decltype_)) {
+            // (The operand kept, for semantic analysis to type: "struct has_load : decltype(test<T>(0)) {}".)
+            u32 decltype_tok = p->pos;
             bump(p);
-            if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '(' after decltype");
+            if (!expect(p, Tok::LParen, "expected '(' after decltype")) return false;
+            u32 saved = nest_begin(p);
+            bool ok = parse_expression(p);
+            if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(decltype_tok, p->node);
+            nest_end(p, saved);
+            if (!ok || !expect(p, Tok::RParen, "expected ')' after decltype's operand")) return false;
             if (eat(p, Tok::ColonColon)) {
                 NameInfo n = {};
                 if (!parse_name(p, &n, kNameAfterDependent | kNameWantType)) return false;
@@ -1795,7 +1802,12 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 if (eat(p, Tok::Equal)) {
                     u32 default_first = p->pos;
                     ParentSave inner = parent_begin(p, decl);
+                    // (The parameter is declared after its default: "class T = T" names another T.)
+                    u64 key = (u64{head->scope} << 32) | name;
+                    bool hide = decl != 0 && name != 0;
+                    if (hide) p->names.put(key, p->decls.data[decl].prev_named);
                     ok = parse_type_id(p, DeclCtx::TypeOnly);
+                    if (hide) p->names.put(key, decl);
                     parent_end(p, inner);
                     if (!ok) break;
                     if (decl != 0) {
@@ -1826,7 +1838,13 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 if (eat(p, Tok::Equal)) {
                     ParentSave inner = parent_begin(p, decl);
                     p->node = 0;
+                    // (The parameter is declared after its default: "bool IsPrimitive = IsPrimitive"
+                    // names the class's member.)
+                    u64 key = (u64{head->scope} << 32) | (d.has_name ? d.name : 0);
+                    bool hide = decl != 0 && d.has_name && d.name != 0;
+                    if (hide) p->names.put(key, p->decls.data[decl].prev_named);
                     ok = at(p, Tok::LBrace) ? parse_braced_init_list(p) : parse_constant_expression(p);
+                    if (hide) p->names.put(key, decl);
                     parent_end(p, inner);
                     if (!ok) break;
                     if (decl != 0) p->decls.data[decl].init = p->node;

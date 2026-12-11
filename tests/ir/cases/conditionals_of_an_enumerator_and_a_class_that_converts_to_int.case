@@ -1,0 +1,5 @@
+enum { NONE = -1 };
+struct EID { int v; EID() : v(-1) {} EID(int x) : v(x) {} operator int() const { return v; } };
+struct PG : EID { PG() {} PG(int x) : EID(x) {} };
+inline int f(PG* e) { PG m = e == nullptr ? NONE : *e; return m.v; }
+int run() { PG p(4); return f(&p) + f(nullptr) * 10; }

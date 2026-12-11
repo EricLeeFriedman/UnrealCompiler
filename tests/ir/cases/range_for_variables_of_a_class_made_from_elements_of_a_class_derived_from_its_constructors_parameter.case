@@ -1,0 +1,7 @@
+struct EID { int v; EID() : v(-1) {} EID(int x) : v(x) {} operator int() const { return v; } };
+struct Pad { int pad; Pad() : pad(7) {} };
+struct PID : Pad, EID { PID(int x) : EID(x) {} };
+struct TID : EID { TID() {} TID(const EID e) : EID(e.v) {} TID(int x) : EID(x) {} };
+inline int sum() { PID ps[3] = {PID(1), PID(2), PID(3)}; int t = 0; for (const TID id : ps) t += id.v; return t; }
+inline int one() { PID p(5); TID t = p; return t.v; }
+int run() { return sum() + one() * 10; }

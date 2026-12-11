@@ -1,0 +1,9 @@
+struct R {
+    template <typename T> friend inline R operator,(T, R) { return R{true}; }
+    friend inline R operator,(bool In, R) { return R{In}; }
+    bool Value;
+};
+inline int calls = 0;
+inline void act(int n) { calls += n; }
+inline bool test(int n) { calls += n; return false; }
+int run() { R r{true}; R a = (act(3), r); R b = (test(5), r); R c = (7, r); return calls + (a.Value ? 100 : 0) + (b.Value ? 1000 : 0) + (c.Value ? 10000 : 0); }

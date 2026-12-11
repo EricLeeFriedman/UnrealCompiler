@@ -1,0 +1,27 @@
+namespace std {
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> struct is_scalar { static constexpr bool value = __is_scalar(T); };
+}
+using dim_t = unsigned;
+template <dim_t N, typename T> struct vec {
+    T v[N];
+    vec() : v{} {}
+    template <typename U, typename std::enable_if<std::is_scalar<U>::value>::type* = nullptr> explicit vec(U s) { for (dim_t i = 0; i < N; ++i) v[i] = static_cast<T>(s); }
+    template <typename U> vec(const vec<N, U>& r) { for (dim_t i = 0; i < N; ++i) v[i] = static_cast<T>(r.v[i]); }
+};
+template <dim_t R, dim_t C, typename T> struct mat {
+    vec<C, T> values[R];
+    mat() : values{} {}
+    ~mat() = default;
+    mat(const mat&) = default;
+    mat& operator=(const mat&) = default;
+    mat(mat&&) = default;
+    mat& operator=(mat&&) = default;
+    template <typename U, typename std::enable_if<std::is_scalar<U>::value>::type* = nullptr> explicit mat(U scalar) {}
+    template <typename U> mat(const mat<R, C, U>& rhs) {}
+    template <typename... Us, typename std::enable_if<sizeof...(Us) == R>::type* = nullptr> mat(const vec<C, Us>&... vs) : values{vec<C, T>{vs}...} {}
+};
+using fmat3 = mat<3, 3, float>;
+inline int take(fmat3 m) { return static_cast<int>(m.values[1].v[2]); }
+int run() { fmat3 a; a.values[1].v[2] = 5.0f; vec<3, float> r(2.0f); fmat3 b(r, r, r); return take(a) + static_cast<int>(b.values[2].v[0]) * 10; }

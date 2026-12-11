@@ -6532,6 +6532,18 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         }
         if (t.auto_count != 0) t.variant = hash_u64(variant ^ 0xD6E8FEB86659FD93ull) | 1;
     }
+    if (t.variant == 0) {
+        // In an expansion of a template's pack, "TTuple<decltype(Get<Indices>())...>": each
+        // element is typed apart, since what is kept for a node would tell them not.
+        u64 elements = 0;
+        for (u32 i = 0; i < s->pack_subs.count; ++i) {
+            const PackSub& sub = s->pack_subs.data[i];
+            DeclKind kind = p->decls.data[sub.param].kind;
+            if (kind != DeclKind::TemplateTypeParam && kind != DeclKind::TemplateValueParam) continue;
+            elements = hash_u64(elements ^ sub.arg.value ^ (sub.arg.type != 0 ? canonical(s, sub.arg.type) : 0) ^ (u64{sub.param} << 32));
+        }
+        if (elements != 0) t.variant = hash_u64(elements ^ 0x9E3779B97F4A7C15ull) | 1;
+    }
     ++s->unevaluated;
     const Node n = p->nodes.data[*kept];
     QualType out = 0;

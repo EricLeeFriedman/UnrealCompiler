@@ -3457,8 +3457,10 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             TArg arg = {};
-            if (decl == 0 || !is_template_param(s->p->decls.data[decl].kind) || !find_whole_binding(s, e->env.inst, decl, &arg) ||
-                arg.kind != ArgKind::Pack) {
+            // (A lambda's own, "[]<uint32... I>", is bound for one call as a whole pack.)
+            bool bound_whole = decl != 0 && is_template_param(s->p->decls.data[decl].kind) && find_binding(s, e->env.inst, decl, &arg) && arg.kind == ArgKind::Pack;
+            if (!bound_whole && (decl == 0 || !is_template_param(s->p->decls.data[decl].kind) || !find_whole_binding(s, e->env.inst, decl, &arg) ||
+                                 arg.kind != ArgKind::Pack)) {
                 return fail(e, Why::Dependent);
             }
             for (u32 i = 0; i < pack_count(arg); ++i) {

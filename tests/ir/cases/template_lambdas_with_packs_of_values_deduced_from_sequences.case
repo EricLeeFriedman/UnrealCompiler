@@ -1,0 +1,11 @@
+template <typename T, T... N> struct Seq {};
+template <typename T, unsigned S> struct Arr { T v[S]; };
+template <typename T, unsigned Size>
+constexpr Arr<T, Size> make(const T (&in)[Size]) {
+    return []<unsigned... I>(const T (&vals)[Size], Seq<unsigned, I...>) { return Arr<T, Size>{{vals[I]...}}; }(in, Seq<unsigned, 0, 1, 2>{});
+}
+int more() { int src[3] = {4, 5, 6}; Arr<int, 3> a = make(src); return a.v[0] + a.v[1] * 10 + a.v[2] * 100; }
+int run() {
+    auto l = []<unsigned... I>(Seq<unsigned, I...>) { unsigned a[sizeof...(I) + 1] = {I..., 9}; return (int)(sizeof...(I) * 100 + a[sizeof...(I) - 1] * 10 + (0 + ... + I)); };
+    return l(Seq<unsigned, 0, 1, 2>{}) + l(Seq<unsigned, 5, 7>{}) * 1000 + more() * 100000;
+}

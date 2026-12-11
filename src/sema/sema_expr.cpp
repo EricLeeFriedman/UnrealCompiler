@@ -1565,8 +1565,9 @@ u32 lambda_pack_param(Sema* s, u32 lambda) {
     return 0;
 }
 
-// The template type parameters of the lambda's own ("[]<typename C>(Base<C>& Line)") that its
-// parameters' types name, up to `cap`: how many.
+// The template parameters of the lambda's own ("[]<typename C>(Base<C>& Line)") that its
+// parameters' types name, up to `cap`: how many. Types (not packs of them, which a parameter pack
+// of its own takes), and values, packs too ("[]<uint32... I>(TIntegerSequence<uint32, I...>)").
 u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[lambda];
@@ -1578,7 +1579,9 @@ u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
         u32 end = sx->decl_end > sx->spec_end ? sx->decl_end : sx->spec_end;
         for (u32 tok = sx->spec_first; tok < end; ++tok) {
             u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
-            if (named == 0 || p->decls.data[named].kind != DeclKind::TemplateTypeParam || (p->decls.data[named].flags & kDeclPack)) continue;
+            if (named == 0) continue;
+            DeclKind kind = p->decls.data[named].kind;
+            if (kind != DeclKind::TemplateValueParam && (kind != DeclKind::TemplateTypeParam || (p->decls.data[named].flags & kDeclPack))) continue;
             // (Declared between the "[" and the parameters: the lambda's own.)
             u32 at = p->decls.data[named].tok;
             if (at <= n.tok || at >= p->decls.data[n.ref].tok) continue;
@@ -1595,7 +1598,9 @@ u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
 QualType own_param_type(Sema* s, u32 param, Env env, const u32* own, const TArg* slots, u32 count) {
     const DeclSyntax* sx = syntax_or_null(s, param);
     Tok op = Tok::None;
-    if (sx == nullptr || !simple_declarator(s, param, &op)) return 0;
+    // (One with no name and no declarator, "(TIntegerSequence<uint32, I...>)", is its type alone.)
+    bool bare = sx != nullptr && s->p->decls.data[param].name == 0 && sx->decl_end == sx->decl_first;
+    if (sx == nullptr || (!bare && !simple_declarator(s, param, &op))) return 0;
     u32 pushed = 0;
     for (u32 i = 0; i < count; ++i) {
         if (slots[i].kind == ArgKind::None) continue;
@@ -1657,7 +1662,16 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             if (declared == 0 || !is_unresolved(s, declared)) continue;
             fits = deduce_own_params(s, own, own_count, declared, nullptr, bound[i], slots);
         }
+        inner->own_value_count = 0;
         for (u32 k = 0; k < own_count && fits; ++k) {
+            if (slots[k].kind == ArgKind::Value || slots[k].kind == ArgKind::Pack) {
+                // (One of values, "[]<uint32... I>(TIntegerSequence<uint32, I...>)": its value, or
+                // its pack's.)
+                if (inner->own_value_count == 4) continue;
+                inner->own_values[inner->own_value_count] = own[k];
+                inner->own_value_args[inner->own_value_count++] = slots[k];
+                continue;
+            }
             if (slots[k].kind != ArgKind::Type || inner->auto_count == 8) continue;
             inner->auto_params[inner->auto_count] = own[k];
             inner->auto_types[inner->auto_count++] = slots[k].type;
@@ -2163,6 +2177,13 @@ u32 bind_auto_subs(Typer* t) {
         s->pack_subs.push(sub);
         ++pushed;
     }
+    for (u32 i = 0; i < t->own_value_count; ++i) {
+        PackSub sub = {};
+        sub.param = t->own_values[i];
+        sub.arg = t->own_value_args[i];
+        s->pack_subs.push(sub);
+        ++pushed;
+    }
     if (t->auto_pack != 0) {
         u32 first = s->targs.count;
         for (u32 i = 0; i < t->auto_pack_count; ++i) {
@@ -2293,7 +2314,10 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
             case DeclKind::TemplateValueParam: {
                 // In an instance, the value it stands for there.
                 TArg arg = {};
-                if (t->body_inst == 0 || !find_binding(s, t->env.inst, decl, &arg) || arg.kind != ArgKind::Value) return unknown();
+                // (Or a lambda's own, "[]<uint32... I>", bound for one call: an element of it here.)
+                bool bound_here = false;
+                for (u32 i = 0; i < s->pack_subs.count && !bound_here; ++i) bound_here = s->pack_subs.data[i].param == decl;
+                if ((t->body_inst == 0 && !bound_here) || !find_binding(s, t->env.inst, decl, &arg) || arg.kind != ArgKind::Value) return unknown();
                 // (An object of a class: the template parameter object, a const lvalue.)
                 if (arg.reserved == kArgObject) return lvalue((canonical(s, arg.type) & ~kQualMask) | kQualConst);
                 if (arg.type == 0) {
@@ -2354,7 +2378,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             Why why = Why::None;
             // (In a lambda with "auto" parameters or template parameters of its own, the
             // qualifier may name them, "TTransform<T>::AreScale3DsEqual": read with this call's types.)
-            u32 pushed = (t->auto_count != 0 || t->auto_pack != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
+            u32 pushed = (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
             bool qualified = read_qualifier(s, n.extra, end - 1, t->env, &type, &is_namespace, &why);
             if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
             if (!qualified) {
@@ -2468,7 +2492,7 @@ static bool read_body_template_args(Typer* t, u32 less, Array<TArg>* out, Why* w
     Sema* s = t->s;
     // (Inside "pattern...", where the element being typed is bound already, they are read as
     // they were.)
-    u32 pushed = (t->auto_count != 0 || t->auto_pack != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
+    u32 pushed = (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
     bool read = read_template_args(s, less, t->env, out, why);
     if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
     return read;
@@ -4983,7 +5007,7 @@ QualType node_type(Typer* t, u32 type_node) {
         }
     }
     // (In a lambda with "auto" parameters, a type may name them: read with this call's types.)
-    u32 pushed = t->auto_count != 0 || t->auto_pack != 0 ? bind_auto_subs(t) : 0;
+    u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
     QualType type = read_type_id(s, tn.tok, tn.extra, t->env);
     if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
     if (type == 0 || is_unresolved(s, type)) return 0;
@@ -5420,7 +5444,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // type, as substitution fails.)
             const Node operand = n.first != 0 ? p->nodes.data[n.first] : Node{};
             if (operand.kind == NodeKind::Type) {
-                u32 pushed = t->auto_count != 0 || t->auto_pack != 0 ? bind_auto_subs(t) : 0;
+                u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
                 QualType of = read_type_id(s, operand.tok, operand.extra, t->env);
                 if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
                 if (of != 0 && is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution) {

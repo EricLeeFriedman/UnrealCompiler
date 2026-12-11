@@ -2355,7 +2355,9 @@ bool has_body(Sema* s, u32 fn) {
     return (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body) || defaulted_outside(s, fn) || defaulted_special(s, fn) != 0;
 }
 
+bool function_is_imported(Sema* s, u32 decl, u32 inst);
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
+    if (function_is_imported(s, definition, inst)) return false;
     const char* linkage = linkage_of(s, definition, inst, true, comdat);
     if (linkage[0] != 'd' && linkage[0] != 'w') return true;
     if (inst != 0 && linkage[0] == 'w') return true;  // (an exported class's base's member: see emit_exported_bases)
@@ -3747,15 +3749,17 @@ u32 reference_target(Sema* s, u32 ref) {
     return target;
 }
 
-// Whether `decl` is declared "__declspec(dllimport)": what it names is in another module's DLL.
-bool is_imported(Sema* s, u32 decl) {
-    const DeclSyntax* sx = syntax_or_null(s, decl);
-    if (sx == nullptr) return false;
-    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
-        const PpToken& word = tok_at(s, tok);
-        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("dllimport"))) return true;
-    }
-    return false;
+// Whether `decl` is declared "__declspec(dllimport)", or is a member of a class that is: what it
+// names is in another module's DLL.
+bool is_imported(Sema* s, u32 decl) { return sema_declspec(s, decl, str_lit("dllimport")); }
+
+// Whether function `decl` (in `inst`) is one another module's DLL defines and exports, which
+// this module calls through the address the loader fills in, as clang-cl does: generated nowhere
+// here, even where it is inline (a copy would need what that DLL does not export). Not a
+// template's instance, nor a friend defined in an imported class, which are this module's own.
+bool function_is_imported(Sema* s, u32 decl, u32 inst) {
+    if (inst != 0 || (s->p->decls.data[decl].flags & (kDeclFriend | kDeclTemplated | kDeclSpecialization))) return false;
+    return is_imported(s, decl);
 }
 
 // A static local variable: one object for the program, in the module and not in the function's
@@ -16713,7 +16717,7 @@ void declare_function(Module* m, const Used& used) {
     Emit emit = {};
     emit.s = s;
     emit.out = m->out;
-    put(m->out, str_lit("declare dso_local "));
+    put(m->out, function_is_imported(s, used.decl, used.inst) ? str_lit("declare dllimport ") : str_lit("declare dso_local "));
     if (d.name == kNameConstructor) {
         put(m->out, str_lit("ptr"));
     } else if (result.how == kPassScalar) {

@@ -10675,6 +10675,24 @@ Val expr(Emit* e, u32 node) {
                 none.scalar = scalar;
                 return none;
             }
+            if (canonical_type(s, typed.type).kind == TypeKind::Array) {
+                // "A{a, b}" of an array type: a temporary array, its elements from the list.
+                u32 list = n.first != 0 ? p->nodes.data[n.first].next : 0;
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList || p->nodes.data[list].next != 0 ||
+                    !sema_size_align(s, typed.type, &size, &align, &why) || size == 0) {
+                    return fail(e, "a temporary array of this form");
+                }
+                Val v = {};
+                v.text = temp_slot(e, size, align);
+                v.type = typed.type;
+                v.is_lvalue = true;
+                push_temp(e, v.text, typed.type & ~kQualMask);
+                array_into(e, list, v.text, typed.type & ~kQualMask);
+                return v;
+            }
             const RecordLayout* layout = plain_layout(s, typed.type);
             if (layout == nullptr) return fail(e, "a temporary object of a class that is not plain");
             Val v = {};

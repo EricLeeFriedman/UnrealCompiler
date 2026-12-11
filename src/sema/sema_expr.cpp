@@ -1031,6 +1031,7 @@ bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* arr
 
 
 static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type);
+static QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
 
 // (Asked where a pack is expanded, one element at a time: the initializer is not in that
 // expansion, and expands the packs it names itself, "T Sizes[] = { TSize<Vs>... }".)
@@ -1098,9 +1099,10 @@ static bool find_outer_packs(Sema* s, u32 pattern, u32 first, u32 end, Env env, 
     return *found != 0;
 }
 
-static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type) {
+// An array of unknown bound, `type`, given its bound by the initializer at `init`, read in `env`.
+static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
     const Parser* p = s->p;
-    u32 init = p->decls.data[decl].init;
+    u32 inst = env.inst;
     if (init == 0 || type == 0 || is_unresolved(s, type)) return type;
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Array || !(c.flags & kTypeIncomplete)) return type;
@@ -1158,8 +1160,8 @@ static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualTy
                 u32 count = 0;
                 u32 first = first_token(p, p->nodes.data[child].first, 0);
                 if (inst == 0 || first >= p->nodes.data[child].tok) return type;
-                if (!find_packs(s, first, p->nodes.data[child].tok, Env{inst, decl}, packs, 8, &found, &count) &&
-                    !find_outer_packs(s, p->nodes.data[child].first, first, p->nodes.data[child].tok, Env{inst, decl}, packs, 8, &found, &count)) {
+                if (!find_packs(s, first, p->nodes.data[child].tok, env, packs, 8, &found, &count) &&
+                    !find_outer_packs(s, p->nodes.data[child].first, first, p->nodes.data[child].tok, env, packs, 8, &found, &count)) {
                     // (A function parameter pack, "V(vs)..." of "Ts... vs": as many as the
                     // template parameter packs its type names.)
                     bool known = false;
@@ -1167,7 +1169,7 @@ static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualTy
                         u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
                         if (named == 0 || p->decls.data[named].kind != DeclKind::Param || !(p->decls.data[named].flags & kDeclPack)) continue;
                         const DeclSyntax* px = syntax_or_null(s, named);
-                        known = px != nullptr && px->spec_first != 0 && find_packs(s, px->spec_first, px->spec_end, Env{inst, decl}, packs, 8, &found, &count);
+                        known = px != nullptr && px->spec_first != 0 && find_packs(s, px->spec_first, px->spec_end, env, packs, 8, &found, &count);
                     }
                     if (!known) return type;
                 }
@@ -1182,6 +1184,10 @@ static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualTy
         return type;
     }
     return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), bound, false);
+}
+
+static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type) {
+    return array_from_list(s, s->p->decls.data[decl].init, Env{inst, decl}, type);
 }
 
 namespace {
@@ -5525,6 +5531,14 @@ Expr cast_expr(Typer* t, const Node& n) {
         e.category = canonical_type(s, c.a).kind == TypeKind::Function ? kLvalue : kXvalue;
         return e;
     }
+    // "A{a, b}" of an array of unknown bound: as many as the list makes.
+    u32 operand = s->p->nodes.data[n.first].next;
+    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && operand != 0 && s->p->nodes.data[operand].kind == NodeKind::InitList &&
+        s->p->nodes.data[operand].next == 0) {
+        PacksAside aside = packs_aside_begin(s);
+        type = array_from_list(s, operand, t->env, type);
+        packs_aside_end(s, aside);
+    }
     // A value: without qualifiers unless it is a class or an array.
     QualType result = canonical(s, type);
     if (c.kind != TypeKind::Record && c.kind != TypeKind::Array) result &= ~kQualMask;
@@ -6761,8 +6775,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
     // (A result of a class that is ended at the end of the expression: by its destructor.)
     Expr typed = type_expr(t, node, 0);
     if (typed.type == 0 || is_unresolved(s, typed.type)) return -1;
-    if (typed.category == kPrvalue && !ends_trivially(s, typed.type)) return -1;
-    int result = 0;
+    int result = typed.category == kPrvalue ? ending_throws(s, typed.type) : 0;
+    if (result == 1) return 1;
     auto child = [&](u32 c) {
         if (result == 1) return;
         int r = expression_throws(t, c, depth + 1);

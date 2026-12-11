@@ -1408,6 +1408,21 @@ bool ends_trivially(Sema* s, QualType type) {
     return class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassNonTrivialDtor | kClassDeletedDtor));
 }
 
+// Whether ending an object of `type` may throw: 0 if its destructor, and its members' and bases',
+// certainly throw nothing, 1 if one is noexcept(false), -1 if not told.
+int ending_throws(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return -1;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    if (c.kind == TypeKind::Closure) return -1;  // (its captures: not looked into)
+    if (c.kind != TypeKind::Record) return 0;
+    u32 facts = 0;
+    Why why = Why::None;
+    if (!class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & kClassDeletedDtor)) return -1;
+    if (facts & kClassThrowingDtor) return 1;
+    return (facts & kClassUnknown) ? -1 : 0;
+}
+
 bool copies_trivially(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);

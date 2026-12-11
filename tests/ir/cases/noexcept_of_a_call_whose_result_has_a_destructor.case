@@ -1,0 +1,24 @@
+struct Owner {
+  int* p;
+  Owner(int* q) : p(q) {}
+  Owner(Owner&& o) : p(o.p) { o.p = nullptr; }
+  ~Owner() { if (p) *p += 1; }
+};
+struct Loud {
+  ~Loud() noexcept(false) {}
+};
+struct HoldsLoud {
+  Loud l;
+};
+Owner make(int* q);
+Owner make_quiet(int* q) noexcept;
+HoldsLoud hold() noexcept;
+template <bool B> struct pick { static constexpr int value = 1; };
+template <> struct pick<false> { static constexpr int value = 2; };
+int run() {
+  int r = 0;
+  if constexpr (noexcept(make(nullptr))) r += 1; else r += 10;
+  if constexpr (noexcept(make_quiet(nullptr))) r += 100; else r += 1000;
+  if constexpr (noexcept(hold())) r += 10000; else r += 100000;
+  return r + pick<noexcept(make_quiet(nullptr))>::value;
+}

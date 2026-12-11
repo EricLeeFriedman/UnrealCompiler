@@ -14632,13 +14632,30 @@ Val closure_call(Emit* e, u32 node) {
     }
     if (info != nullptr && info->generic) {
         // One with "auto" parameters: the function its body is for arguments of these types,
-        // generated the first time it is called with them.
+        // generated the first time it is called with them. (By its index: a lambda laid out
+        // below moves the table.)
+        u32 generic_index = static_cast<u32>(info - e->m->lambdas.data);
+        info = nullptr;
         Expr given[kMaxCallArgs] = {};
         u32 given_count = 0;
         for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
             if (p->nodes.data[arg].kind != NodeKind::Pack) {
                 if (given_count == kMaxCallArgs) return fail(e, "a call with this many arguments");
                 given[given_count++] = body_expr(&e->typer, arg);
+                // (A lambda written as the argument, "Copy(Normals, [&](int32 V) { ... })": its
+                // closure laid out first, which the function for these types takes by value.)
+                u32 written = arg;
+                while (written != 0 && p->nodes.data[written].kind == NodeKind::Paren) written = p->nodes.data[written].first;
+                if (written != 0 && p->nodes.data[written].kind == NodeKind::Lambda) {
+                    i32 made = lambda_info(e, written);
+                    if (made < 0) return Val{};
+                    // (Its function too, which that one may call.)
+                    if (!e->m->lambdas.data[made].emitted && !e->m->lambdas.data[made].generic) {
+                        e->m->lambdas.data[made].emitted = true;
+                        const char* lambda_why = nullptr;
+                        if (!emit_lambda(e, static_cast<u32>(made), &lambda_why)) return fail(e, lambda_why != nullptr ? lambda_why : "a lambda");
+                    }
+                }
                 continue;
             }
             // ("f(args...)": an argument for each element of the pack, none for an empty one.)
@@ -14651,7 +14668,7 @@ Val closure_call(Emit* e, u32 node) {
                 body_pack_end(&e->typer, use, before);
             }
         }
-        i32 found = generic_lambda_for(e, static_cast<u32>(info - e->m->lambdas.data), object.type, given, given_count);
+        i32 found = generic_lambda_for(e, generic_index, object.type, given, given_count);
         if (found < 0) return Val{};
         info = &e->m->lambdas.data[found];
     }

@@ -163,6 +163,8 @@ enum : u32 {
     kClassReferenceOrConst = 1 << 18,    // a reference member, or a const one with no initializer
     kClassDeletedCopy = 1 << 19,
     kClassPureInBase = 1 << 20,          // a base declares a pure virtual function
+    kClassPrivateDtor = 1 << 21,         // its destructor is declared private
+    kClassProtectedDtor = 1 << 22,       // its destructor is declared protected
 };
 
 const u32 kClassInherited = kClassUnknown | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |
@@ -244,6 +246,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         u32 base = 0;
         if (!class_facts(s, bases[i].decl, bases[i].inst, &base, &why, depth + 1)) return kClassUnknown;
         facts |= base & kClassInherited;
+        // A base's private destructor deletes the class's own.
+        if (base & kClassPrivateDtor) facts |= kClassDeletedDtor;
         if (base & (kClassPolymorphic)) facts |= kClassPolymorphic | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |
                                                   kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign;
         if (base & kClassVirtualDtor) facts |= kClassVirtualDtor | kClassNonTrivialDtor;
@@ -285,6 +289,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     continue;
                 }
                 facts |= inner & kClassInherited;
+                // So does a member's that is not public.
+                if (inner & (kClassPrivateDtor | kClassProtectedDtor)) facts |= kClassDeletedDtor;
                 if (inner & kClassNotStandardLayout) facts |= kClassNotStandardLayout;
                 // A member with no usable default constructor takes the class's away.
                 if ((inner & kClassUserCtor) && !(inner & kClassDefaultCtor)) facts |= kClassDeletedDefault | kClassNonTrivialDefault;
@@ -296,6 +302,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
             if (extra & kSyntaxPure) facts |= kClassPure;
             if (member.name == kNameDestructor) {
                 if (extra & kSyntaxDeleted) facts |= kClassDeletedDtor;
+                if ((member.reserved & kDeclAccessMask) == kDeclPrivate) facts |= kClassPrivateDtor;
+                if ((member.reserved & kDeclAccessMask) == kDeclProtected) facts |= kClassProtectedDtor;
                 if (provided) facts |= kClassNonTrivialDtor;
                 if (extra & kSyntaxVirtual) facts |= kClassVirtualDtor | kClassNonTrivialDtor | kClassPolymorphic;
                 continue;
@@ -525,8 +533,10 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
             return unknown ? Answer::Unknown : answer(trivial_dtor);
         case Trait::IsDestructible:
         case Trait::IsNothrowDestructible:
-            // Deleted or private destructors are the exception; private ones are not followed.
-            return Answer::Unknown;
+            // (A destructor that is not public is not called from outside, friends aside. Whether
+            // one may throw is not followed.)
+            if (facts & (kClassDeletedDtor | kClassPrivateDtor | kClassProtectedDtor)) return Answer::No;
+            return unknown || trait == Trait::IsNothrowDestructible ? Answer::Unknown : Answer::Yes;
         case Trait::IsTriviallyCopyable:
             if (!copyable) return Answer::No;
             return unknown ? Answer::Unknown : Answer::Yes;

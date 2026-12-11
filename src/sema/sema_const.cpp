@@ -3148,7 +3148,7 @@ static bool param_or_variable(const Parser* p, const Node& n) {
     return kind == DeclKind::Param || kind == DeclKind::Var;
 }
 
-static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
+static bool convert_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     QualType type = expression_type(e, node, depth);
@@ -3191,7 +3191,7 @@ static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
         own.cap = 1024;
         own.data = push_array<Value>(&s->scratch, own.cap);
         e->cells = &own;
-        bool ok = eval_operand(e, node, op, out, depth);
+        bool ok = convert_operand(e, node, op, out, depth);
         if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
         e->cells = nullptr;
         temp_end(temp);
@@ -3230,6 +3230,28 @@ static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
         if (!construct(e, type_record(s, c.a, c.d), nullptr, nullptr, 0, &object, depth)) return false;
     }
     return run_function(e, chosen, inst, fn_type, nullptr, 0, object, out, depth);
+}
+
+// An operand: its own value, or where that is an object of a class or no value here, what the
+// class's conversion gives (convert_operand). Where neither is, the reason its own has none.
+static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (op == Tok::AmpAmp || op == Tok::PipePipe) return eval(e, node, out, depth);
+    Eval own = *e;
+    if (eval(&own, node, out, depth) && !is_record_value(s, *out)) {
+        *e = own;
+        return true;
+    }
+    Eval converting = *e;
+    Value converted = {};
+    if (convert_operand(&converting, node, op, &converted, depth) && !is_record_value(s, converted)) {
+        *e = converting;
+        *out = converted;
+        return true;
+    }
+    *e = own;
+    if (e->why == Why::None) fail(e, Why::Constant);
+    return false;
 }
 
 bool eval(Eval* e, u32 node, Value* out, u32 depth) {
@@ -3838,8 +3860,12 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
 }
 
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why) {
+    if (!param_or_variable(s->p, s->p->nodes.data[node])) {
+        *why = Why::Constant;
+        return false;
+    }
     Eval e = {s, env, Why::None, nullptr, 0};
-    if (eval_operand(&e, node, Tok::None, out, 0) && !own_kind(s, *out) && out->object == 0) return true;
+    if (convert_operand(&e, node, Tok::None, out, 0) && !own_kind(s, *out) && out->object == 0) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
 }

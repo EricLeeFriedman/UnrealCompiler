@@ -353,7 +353,9 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 u32 declared = 0;
                 bool pack = false;
                 u32 needed = ft.kind == TypeKind::Function ? required_params(s, fn, &declared, &pack) : 0;
-                if (ft.kind != TypeKind::Function || ft.c == 0 || (ft.c != 1 && (pack || declared != ft.c || needed > 1))) {
+                // (One that needs more arguments takes not one: "pair(_Other1&&, _Other2&&)".)
+                if (ft.kind == TypeKind::Function && !pack && declared == ft.c && needed > 1) continue;
+                if (ft.kind != TypeKind::Function || ft.c == 0 || (ft.c != 1 && (pack || declared != ft.c))) {
                     unknown = true;
                     continue;
                 }
@@ -1052,9 +1054,10 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         u32 tmpl = rc.d != 0 ? s->insts.data[rc.d].tmpl : 0;
         Str name = tmpl != 0 && s->p->decls.data[tmpl].name != 0 && s->p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, s->p->decls.data[tmpl].name) : Str{};
         bool to_list = name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
-        if (to_list && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record && s->insts.data[rc.d].arg_count == 1) {
-            // (Though a first initializer of a class that does not convert to the element type
-            // rules it out: "insert({Key, {}})" is not "insert(std::initializer_list<Pair>)".)
+        if (to_list && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void && s->insts.data[rc.d].arg_count == 1) {
+            // (Though a first initializer that does not convert to the element type rules it out:
+            // "insert({Key, {}})" is not "insert(std::initializer_list<Pair>)", nor is
+            // "insert({OldIndex, NewIndex})" of two numbers.)
             const TArg element_arg = s->targs.data[s->insts.data[rc.d].first_arg];
             if (element_arg.kind == ArgKind::Type && element_arg.type != 0 && !is_unresolved(s, element_arg.type)) {
                 Expr first = expr_of_declared(s, arg.type, false);

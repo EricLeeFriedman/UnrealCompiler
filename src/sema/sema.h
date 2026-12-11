@@ -455,6 +455,8 @@ struct Sema {
                                         // question, and whatever asked was left out for it
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
                                         //   began (an address), 0 outside one: how deep its calls go
+    u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
+                                        //   that are just its parameters are read as those parameters (deduce_class_arguments)
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and

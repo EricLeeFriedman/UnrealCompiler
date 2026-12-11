@@ -3963,8 +3963,29 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         !(d.flags & (kDeclTemplated | kDeclSpecialization)) && !is_static_member(s, decl)) {
         // "&C::f" of a member function that is not virtual, the only one of that name in its
         // class, of a class with one line of bases: a pointer to it is the function's address.
+        // (Or, given to a pointer to a member function of `target`'s type, the one of that
+        // type: "Helper<void (T::*)(const FResetParams&), &T::Reset>" of overloaded Resets.)
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (target != 0 && canonical_type(s, target).kind == TypeKind::Function) {
+            u32 matching = 0;
+            for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+                if (p->decls.data[x].scope != d.scope) continue;
+                if (++steps > 16 || p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & kDeclTemplated)) return false;
+                QualType type = decl_type(s, x, inst);
+                if (type == 0 || is_unresolved(s, type)) return false;
+                if ((canonical(s, type) & ~kQualMask) != (canonical(s, target) & ~kQualMask)) continue;
+                if (matching == 0 || p->decls.data[x].init != 0) matching = x;  // (of one declared again, the one with the body)
+            }
+            if (matching == 0) {
+                // (None of that type: the arguments do not fit, which is an answer.)
+                *out = {};
+                out->kind = ArgKind::Dependent;
+                out->value = static_cast<u64>(Why::Substitution);
+                return false;
+            }
+            decl = matching;
+        }
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && target == 0; x = p->decls.data[x].prev_named) {
             if (x == decl || p->decls.data[x].scope != d.scope) continue;
             if (++steps > 8 || p->decls.data[x].kind != DeclKind::Function) return false;
             // (Declared again, with the same type, is the same function.)

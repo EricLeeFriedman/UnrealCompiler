@@ -1409,6 +1409,14 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
         if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return 0;
         QualType written = decl_type_written(s, fn);
+        {
+            // (Read again with the class's typedefs that are its parameters seen through.)
+            u32 before = s->own_pattern;
+            s->own_pattern = p->scopes.data[scope].owner;
+            QualType seen = decl_type_fresh(s, fn, 0);
+            s->own_pattern = before;
+            if (seen != 0 && type_of(s, type_of(s, seen).canonical).kind == TypeKind::Function) written = seen;
+        }
         const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
         if (ft.kind != TypeKind::Function) return 0;
         // How many arguments it needs: up to the last parameter with no default.
@@ -3140,6 +3148,7 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
         return false;
     }
     u32 t = less + 1;
+    u32 first_out = out->count;
     while (t < end) {
         u32 first = t;
         u32 inner_until = 0;  // the tokens before this are inside an argument's own "<...>"
@@ -3164,6 +3173,19 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
         if (!expansion) {
             TArg one = {};
             if (!read_one_arg(s, first, stop, env, &one, why)) return false;
+            if (one.kind == ArgKind::Dependent && out->count > first_out && out->data[out->count - 1].kind == ArgKind::Type) {
+                // ("template <typename T, T> struct Helper;" given "Helper<void (C::*)(int), &C::f>":
+                // the member function of the type before it, of those of that name.)
+                QualType before = out->data[out->count - 1].type;
+                const Type bt = before != 0 && !is_unresolved(s, before) ? canonical_type(s, before) : Type{};
+                const u32* node = s->p->targ_nodes.find(first);
+                TArg chosen = {};
+                if (bt.kind == TypeKind::MemberPointer && canonical_type(s, bt.a).kind == TypeKind::Function && node != nullptr && *node != 0) {
+                    bool found = function_address_to(s, *node, env, canonical(s, bt.a) & ~kQualMask, &chosen, 0);
+                    // (Or none of them is of that type: the arguments do not fit.)
+                    if ((found && chosen.kind == ArgKind::Value) || (!found && chosen.kind == ArgKind::Dependent && chosen.value == static_cast<u64>(Why::Substitution))) one = chosen;
+                }
+            }
             out->push(one);
             continue;
         }

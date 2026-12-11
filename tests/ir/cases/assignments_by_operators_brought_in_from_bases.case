@@ -1,0 +1,24 @@
+struct Transform { int v[4]; float scale; };
+struct Bone : Transform { using Transform::operator=; };
+struct Tag { long long id; };
+struct Tagged : Tag, Transform { using Transform::operator=; int extra; };
+template <typename T> void set(T* data, int i, const void* p) { data[i] = *reinterpret_cast<const T*>(p); }
+template <typename T> int fill(T& out, bool additive) {
+    T identity{};
+    if (additive) identity = Transform{{1, 2, 3, 4}, 0.5f};
+    out = identity;
+    return out.v[3];
+}
+int run() {
+    Bone bones[2] = {};
+    Bone one = {};
+    one.v[1] = 7;
+    set(bones, 1, &one);
+    Tagged t = {};
+    t.id = 9;
+    t.extra = 5;
+    Transform from = {{6, 0, 0, 2}, 1.0f};
+    t = from;
+    Bone b = {};
+    return bones[1].v[1] + fill(b, true) * 10 + (int)t.id * 100 + t.v[0] * 1000 + t.extra * 10000;
+}

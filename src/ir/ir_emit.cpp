@@ -5386,6 +5386,19 @@ Val assign_expr(Emit* e, u32 node) {
     {
         // An object of a plain class is copied whole.
         Expr to = body_expr(&e->typer, n.first);
+        // (Or its part of a base whose operator= it brings in, "using Base::operator=;",
+        // assigned an object of that base: the assignment is of the base's type.)
+        u64 part_at = 0;
+        bool to_part = false;
+        Expr assigned = op == Tok::Equal && to.type != 0 ? body_expr(&e->typer, node) : Expr{};
+        if (assigned.type != 0 && canonical_type(s, assigned.type).kind == TypeKind::Record && canonical(s, assigned.type & ~kQualMask) != canonical(s, to.type & ~kQualMask)) {
+            bool down = false;
+            if (!class_offset(s, to.type & ~kQualMask, assigned.type & ~kQualMask, &part_at, &down) || down || in_virtual_base(s, to.type & ~kQualMask, assigned.type & ~kQualMask)) {
+                return fail(e, "an assignment to an object of a class from its base's operator= that is not at a known place");
+            }
+            to.type = assigned.type & ~kQualMask;
+            to_part = true;
+        }
         const RecordLayout* layout = op == Tok::Equal && to.type != 0 ? plain_layout(s, to.type) : nullptr;
         if (layout != nullptr) {
             if (e->s->p->nodes.data[n.last].kind == NodeKind::InitList) {
@@ -5398,6 +5411,7 @@ Val assign_expr(Emit* e, u32 node) {
                 Val target = expr(e, n.first);
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
+                if (part_at != 0) target.text = offset_address(e, target.text, part_at);
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
                 return target;
             }
@@ -5409,6 +5423,7 @@ Val assign_expr(Emit* e, u32 node) {
                 Val target = expr(e, n.first);
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
+                if (part_at != 0) target.text = offset_address(e, target.text, part_at);
                 e->moving = body_assignment_moves(&e->typer, node);
                 copy_bytes(e, target.text, converted, layout, true);
                 e->moving = false;
@@ -5417,6 +5432,10 @@ Val assign_expr(Emit* e, u32 node) {
             Val from = expr(e, n.last);
             Val left = expr(e, n.first);
             if (e->why != nullptr) return Val{};
+            if (to_part) {
+                if (part_at != 0) left.text = offset_address(e, left.text, part_at);
+                left.type = to.type;
+            }
             u64 base_at = 0;
             bool down = false;
             if (from.is_lvalue && left.is_lvalue && canonical(s, from.type & ~kQualMask) != canonical(s, left.type & ~kQualMask) &&

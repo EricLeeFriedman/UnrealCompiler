@@ -4586,7 +4586,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
 // "a = b" for a class: operator= is always a member. The one the class is given without
 // declaring any returns a reference to the class, and so does nearly every one that is
 // declared: if all of the class's own do, that is the answer whichever is chosen.
-Expr class_assignment(Sema* s, const Expr& a) {
+Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, a.type);
     QualType self = canonical(s, a.type) & ~kQualMask;
@@ -4600,6 +4600,9 @@ Expr class_assignment(Sema* s, const Expr& a) {
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
+        // ("using Base::operator=;": a base's, which an object of the class itself does not
+        // choose over the class's own copy or move.)
+        if (d.kind == DeclKind::UsingDecl && b.type != 0 && (canonical(s, b.type) & ~kQualMask) == self) continue;
         if (++steps > 64 || d.kind != DeclKind::Function) return unknown();
         QualType type = expr_decl_type(s, x, env);
         if (type == 0 || is_unresolved(s, type)) return unknown();
@@ -4638,7 +4641,8 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
     for (u32 x = assigns != nullptr ? *assigns : 0; x != 0; x = p->decls.data[x].prev_named) {
         if (p->decls.data[x].scope != scope) continue;
         bool takes_itself = true;
-        if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (p->decls.data[x].flags & kDeclTemplated)) {
+        if (p->decls.data[x].kind == DeclKind::FunctionTemplate || p->decls.data[x].kind == DeclKind::UsingDecl || (p->decls.data[x].flags & kDeclTemplated)) {
+            // (A base's, "using Base::operator=;", takes the base: beside the class's own.)
             takes_itself = false;
         } else if (p->decls.data[x].kind == DeclKind::Function) {
             QualType assign_type = expr_decl_type(s, x, env);
@@ -4703,6 +4707,22 @@ static bool only_self_assignments(Sema* s, QualType self) {
         any = true;
     }
     return any;
+}
+
+// Whether class `self` brings a base's operator= into itself, "using Base::operator=;".
+static bool class_uses_base_assignment(Sema* s, QualType self) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* assigns = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
+    for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].scope == scope && p->decls.data[x].kind == DeclKind::UsingDecl) return true;
+    }
+    return false;
 }
 
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
@@ -4772,7 +4792,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     if (op == Tok::Equal) {
         if (ca.kind == TypeKind::Record) {
             if (t->in_template && operands[1].type == 0) return unknown();
-            Expr quick = class_assignment(s, operands[0]);
+            Expr quick = class_assignment(s, operands[0], operands[1]);
             {
                 // A class whose only operator= are templates, assigned an object of itself:
                 // the copy or move assignment it is given, which a template never is.
@@ -4783,6 +4803,28 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                 if (quick.type == 0 && operands[1].type != 0 && (canonical(s, operands[1].type) & ~kQualMask) == whole &&
                     assignment_members(s, whole, &only_declares, &only_move, &only_templates) && !only_declares && only_templates) {
                     quick = lvalue(whole);
+                }
+            }
+            if (quick.type == 0 && operands[1].type != 0 && canonical_type(s, operands[1].type).kind == TypeKind::Record) {
+                // "using Base::operator=;" and an object of that base assigned: the base's own
+                // copy or move assignment, given to it and not declared, on the object's part of
+                // that base ("Identity = FTransformAnimationAttribute{...}").
+                QualType whole = canonical(s, operands[0].type) & ~kQualMask;
+                QualType base = canonical(s, operands[1].type) & ~kQualMask;
+                const Type wc = canonical_type(s, whole);
+                const Type bc = canonical_type(s, base);
+                bool is_base = false;
+                Why base_why = Why::None;
+                bool base_declares = true;
+                bool base_moves = false;
+                bool base_templates = false;
+                if (base != whole && class_uses_base_assignment(s, whole) && is_base_of(s, Entity{bc.a, bc.d}, Entity{wc.a, wc.d}, &is_base, &base_why, 0) && is_base &&
+                    assignment_members(s, base, &base_declares, &base_moves, &base_templates) && !base_declares && !base_templates) {
+                    if (t->op_key != 0) {
+                        bool moves = operands[1].category != kLvalue && base_moves;
+                        s->callees.put(t->op_key, (u64{moves ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(base));
+                    }
+                    return lvalue(base);
                 }
             }
             if (quick.type != 0 && operands[1].type != 0 && t->op_key != 0) {

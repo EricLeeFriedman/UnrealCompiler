@@ -320,6 +320,8 @@ u32 tag_definition(Sema* s, u32 decl) {
     return 0;
 }
 
+static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written);
+
 namespace {
 
 struct Reader {
@@ -510,6 +512,17 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                 if ((d.flags & kDeclLocal) && inst != 0 && (owner == 0 || outside)) {
                     owner = inst;
                     outside = false;
+                }
+                if (outside && inst == 0 && s->own_pattern != 0 && s->p->scopes.data[d.scope].owner == s->own_pattern) {
+                    // (In a class template's constructor read as a guide, one of its own that is
+                    // just a parameter of the template, "typedef InElementType ElementType;": that
+                    // parameter, which the guide deduces, "TArray(const ElementType* Ptr, SizeType Count)".)
+                    QualType under = read_decl_type(s, decl, 0, true);
+                    const Type ut = under != 0 ? type_of(s, canonical(s, under)) : Type{};
+                    if (ut.kind == TypeKind::Param && qt_quals(canonical(s, under)) == 0 && s->p->decls.data[ut.a].kind == DeclKind::TemplateTypeParam &&
+                        !(s->p->decls.data[ut.a].flags & kDeclPack)) {
+                        return named_type(s, type_typedef(s, decl, under, 0), tok);
+                    }
                 }
                 if (outside) return named_late(s, tok);
                 // (One declared in a lambda with "auto" parameters that names them, "using FType =

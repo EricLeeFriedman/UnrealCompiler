@@ -2406,7 +2406,7 @@ void keep_enum_operators(Set* set, const Expr* operands, u32 count) {
 }  // namespace
 
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
-    u32 at = s->operator_tok;
+    u32 operator_at = s->operator_tok;
     s->operator_tok = 0;
     OverloadResult out = {};
     out.kind = Overload::Unknown;
@@ -2425,7 +2425,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     // (And on the using-directives of the blocks around it: gtest's "using namespace
     // ::testing::internal2; *os << value;".)
     u32 local[16] = {};
-    u32 local_count = block_directives(s, function, at, local, 16);
+    u32 local_count = block_directives(s, function, operator_at, local, 16);
     for (u32 i = 0; i < local_count; ++i) key = hash_u64(key ^ (u64{local[i]} << 24) ^ 0xD6E8FEB86659FD93ull);
     for (u32 i = 0; i < count; ++i) {
         u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};
@@ -2441,7 +2441,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     Set set = {};
     set.s = s;
     set.list.init(&s->scratch, 32);
-    set.directives_at = local_count != 0 ? at : 0;
+    set.directives_at = local_count != 0 ? operator_at : 0;
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
     add_member_candidates(&set, name, &operands[0], operands + 1, count - 1, false);

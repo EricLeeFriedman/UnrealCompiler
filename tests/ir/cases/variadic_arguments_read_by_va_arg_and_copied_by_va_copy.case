@@ -1,0 +1,19 @@
+typedef char* va_list;
+struct Pair { long long a, b; };
+struct Small { int x; };
+int read_all(int n, ...) {
+    va_list ap;
+    __builtin_va_start(ap, n);
+    va_list again;
+    __builtin_va_copy(again, ap);
+    int i = __builtin_va_arg(ap, int);
+    double d = __builtin_va_arg(ap, double);
+    Pair p = __builtin_va_arg(ap, Pair);
+    Small s = __builtin_va_arg(ap, Small);
+    const char* text = __builtin_va_arg(ap, const char*);
+    int first = __builtin_va_arg(again, int);
+    __builtin_va_end(again);
+    __builtin_va_end(ap);
+    return i + (int)d * 10 + (int)p.b * 100 + s.x * 1000 + (text[0] == 'k' ? 10000 : 0) + first * 100000 + n * 0;
+}
+int run() { Pair p = {1, 3}; Small s = {4}; return read_all(5, 1, 2.0, p, s, "k"); }

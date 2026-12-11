@@ -214,6 +214,10 @@ struct Module {
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
+    Array<Entity> deferred;        // functions that needed the closure of a lambda in a function not generated
+                                   //   yet: tried again once the functions wanted are
+    bool closure_elsewhere;        // the function being generated failed for want of such a closure
+    bool no_deferring;             // the last try: such a failure is final
     Array<Str> strings;            // the bytes of the string literals used, each with its zero: "@.str.<index>"
     Array<u8> string_units;        // for each of them, how many bytes a character is: 1, 2 or 4; or for the
                                    //   bytes of a constant object, 0x80 | its alignment
@@ -5382,6 +5386,19 @@ Val assign_expr(Emit* e, u32 node) {
     {
         // An object of a plain class is copied whole.
         Expr to = body_expr(&e->typer, n.first);
+        // (Or its part of a base whose operator= it brings in, "using Base::operator=;",
+        // assigned an object of that base: the assignment is of the base's type.)
+        u64 part_at = 0;
+        bool to_part = false;
+        Expr assigned = op == Tok::Equal && to.type != 0 ? body_expr(&e->typer, node) : Expr{};
+        if (assigned.type != 0 && canonical_type(s, assigned.type).kind == TypeKind::Record && canonical(s, assigned.type & ~kQualMask) != canonical(s, to.type & ~kQualMask)) {
+            bool down = false;
+            if (!class_offset(s, to.type & ~kQualMask, assigned.type & ~kQualMask, &part_at, &down) || down || in_virtual_base(s, to.type & ~kQualMask, assigned.type & ~kQualMask)) {
+                return fail(e, "an assignment to an object of a class from its base's operator= that is not at a known place");
+            }
+            to.type = assigned.type & ~kQualMask;
+            to_part = true;
+        }
         const RecordLayout* layout = op == Tok::Equal && to.type != 0 ? plain_layout(s, to.type) : nullptr;
         if (layout != nullptr) {
             if (e->s->p->nodes.data[n.last].kind == NodeKind::InitList) {
@@ -5394,6 +5411,7 @@ Val assign_expr(Emit* e, u32 node) {
                 Val target = expr(e, n.first);
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
+                if (part_at != 0) target.text = offset_address(e, target.text, part_at);
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
                 return target;
             }
@@ -5405,6 +5423,7 @@ Val assign_expr(Emit* e, u32 node) {
                 Val target = expr(e, n.first);
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
+                if (part_at != 0) target.text = offset_address(e, target.text, part_at);
                 e->moving = body_assignment_moves(&e->typer, node);
                 copy_bytes(e, target.text, converted, layout, true);
                 e->moving = false;
@@ -5413,6 +5432,10 @@ Val assign_expr(Emit* e, u32 node) {
             Val from = expr(e, n.last);
             Val left = expr(e, n.first);
             if (e->why != nullptr) return Val{};
+            if (to_part) {
+                if (part_at != 0) left.text = offset_address(e, left.text, part_at);
+                left.type = to.type;
+            }
             u64 base_at = 0;
             bool down = false;
             if (from.is_lvalue && left.is_lvalue && canonical(s, from.type & ~kQualMask) != canonical(s, left.type & ~kQualMask) &&
@@ -5895,7 +5918,10 @@ Val closure_pointer(Emit* e, u32 node, QualType target) {
     }
     if (index < 0) index = namespace_lambda(e, c);
     if (e->why != nullptr) return Val{};
-    if (index < 0) return fail(e, "a function pointer made from a closure of a lambda written elsewhere");
+    if (index < 0) {
+        m->closure_elsewhere = true;
+        return fail(e, "a function pointer made from a closure of a lambda written elsewhere");
+    }
     const Type wanted_fn = canonical_type(s, target).kind == TypeKind::Pointer ? canonical_type(s, canonical_type(s, target).a) : Type{};
     if (m->lambdas.data[index].generic && m->lambdas.data[index].capture_count == 0 && wanted_fn.kind == TypeKind::Function && wanted_fn.c <= kMaxCallArgs) {
         // One with "auto" parameters: its function for the parameters of the function pointed to.
@@ -7261,10 +7287,23 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (e->why != nullptr) return Val{};
         return convert(e, pointer, type, false);
     }
-    if (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0) {
+    bool c11 = name.len > 13 && std::memcmp(name.data, "__c11_atomic_", 13) == 0;
+    if (c11 || (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0)) {
         // An atomic operation on what the first argument points to, always in the strictest
-        // order (the one asked for may be weaker, which this satisfies).
-        Str rest = Str{name.data + 9, name.len - 9};
+        // order (the one asked for may be weaker, which this satisfies). (C11's are the same,
+        // "__c11_atomic_compare_exchange_weak(p, expected, desired, order, order)" taking no
+        // "weak" argument.)
+        Str rest = c11 ? Str{name.data + 13, name.len - 13} : Str{name.data + 9, name.len - 9};
+        if (c11) {
+            if (str_eq(rest, str_lit("load"))) rest = str_lit("load_n");
+            else if (str_eq(rest, str_lit("store"))) rest = str_lit("store_n");
+            else if (str_eq(rest, str_lit("exchange"))) rest = str_lit("exchange_n");
+            else if (str_eq(rest, str_lit("compare_exchange_weak")) || str_eq(rest, str_lit("compare_exchange_strong"))) rest = str_lit("compare_exchange_n");
+            else if (!str_eq(rest, str_lit("fetch_add")) && !str_eq(rest, str_lit("fetch_sub")) && !str_eq(rest, str_lit("fetch_and")) && !str_eq(rest, str_lit("fetch_or")) &&
+                     !str_eq(rest, str_lit("fetch_xor"))) {
+                return fail(e, "an atomic operation not generated yet");
+            }
+        }
         const Type pointer = argc != 0 ? canonical_type(s, body_expr(&e->typer, args[0]).type) : Type{};
         if (pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
         QualType held = canonical(s, pointer.a) & ~kQualMask;
@@ -7305,7 +7344,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  store atomic %s %.*s, ptr %.*s seq_cst, align %u\n", ty, S(operand.text), S(place.text), align);
             return v;
         }
-        if (str_eq(rest, str_lit("compare_exchange_n")) && argc == 6) {
+        if (str_eq(rest, str_lit("compare_exchange_n")) && argc == (c11 ? 5u : 6u)) {
             // (p, expected, desired, weak, order if it exchanges, order if not): exchanges if
             // *p is *expected; if not, *expected is given what was there.
             u32 rest_args[3] = {};
@@ -7538,6 +7577,17 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         use_intrinsic(e, "void @llvm.va_start.p0(ptr)");
         ensure_block(e);
         putf(e->out, "  call void @llvm.va_start.p0(ptr %.*s)\n", S(list.text));
+        return v;
+    }
+    if (str_eq(name, str_lit("__builtin_va_copy")) && argc == 2) {
+        // "va_copy(dest, src)": dest goes on from where src is.
+        Val dest = with_address(e, expr(e, args[0]));
+        Val src = with_address(e, expr(e, args[1]));
+        if (e->why != nullptr) return Val{};
+        if (!dest.is_lvalue || !src.is_lvalue) return fail(e, "va_copy of something that is not a list");
+        use_intrinsic(e, "void @llvm.va_copy.p0(ptr, ptr)");
+        ensure_block(e);
+        putf(e->out, "  call void @llvm.va_copy.p0(ptr %.*s, ptr %.*s)\n", S(dest.text), S(src.text));
         return v;
     }
     if (str_eq(name, str_lit("__builtin_va_end")) && argc == 1) {
@@ -9553,7 +9603,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             case kWhyConversion: fail(e, "an object whose constructor is decided by a conversion that is not judged"); break;
             case kWhyAmbiguous: fail(e, "an object no constructor is the best for by the rules followed"); break;
             case kWhyTooMany: fail(e, "an object with more constructors than are looked at, or whose class's constructors are not found"); break;
-            case kWhyNoCandidate: { u64 at0 = arena_pos(e->scratch); sema_print_type(s, type, e->scratch); std::fprintf(stderr, "UCDBG type=%.*s init=%u kind=%d tok=%u fn=%u lc=%u\n", (int)(arena_pos(e->scratch)-at0), (const char*)e->scratch->base+at0, init, init ? (int)p->nodes.data[init].kind : -1, init ? p->nodes.data[init].tok : 0, e->fn, e->typer.lambda_count); if (init) { const Node& nn = p->nodes.data[init]; for (u32 c = nn.first; c; c = p->nodes.data[c].next) std::fprintf(stderr, "UCDBG  child kind=%d\n", (int)p->nodes.data[c].kind); } fail(e, "an object no constructor found can take the arguments of"); break; }
+            case kWhyNoCandidate: fail(e, "an object no constructor found can take the arguments of"); break;
             case kWhyInherited: fail(e, "an object of a class that inherits its base's constructors"); break;
             case kWhyList: fail(e, "an object from braces, of a class with a constructor from an initializer list"); break;
             case kWhyClass: fail(e, "an object of a class that is not complete"); break;
@@ -10324,7 +10374,17 @@ Val expr(Emit* e, u32 node) {
             if (counted.type == 0) return fail(e, "a constant with no type");
             // ("sizeof...(Values)" of a lambda's own parameter pack: how many this call has.)
             for (u32 tok = n.tok; e->pack_param != 0 && tok < n.tok + 6 && tok < p->toks.count; ++tok) {
-                if (tok_at(s, tok).kind == Tok::Identifier && p->tok_ref.data[tok] == e->pack_param) return constant(e, counted.type, e->pack_count);
+                if (tok_at(s, tok).kind != Tok::Identifier) continue;
+                u32 named = p->tok_ref.data[tok];
+                if (named == e->pack_param) return constant(e, counted.type, e->pack_count);
+                // (Or of its own template parameter pack that pack's type expands, "sizeof...(TArgs)"
+                // of "TArgs&&... Args".)
+                if (named != 0 && p->decls.data[named].kind == DeclKind::TemplateTypeParam && (p->decls.data[named].flags & kDeclPack)) {
+                    const DeclSyntax* sx = syntax_or_null(s, e->pack_param);
+                    for (u32 k = sx != nullptr ? sx->spec_first : 0; sx != nullptr && k < sx->decl_end; ++k) {
+                        if (p->tok_ref.data[k] == named) return constant(e, counted.type, e->pack_count);
+                    }
+                }
             }
             return constant_expr(e, node, counted.type);
         }
@@ -10569,6 +10629,39 @@ Val expr(Emit* e, u32 node) {
                 offset.scalar = Scalar{kInt, 64, false};
                 putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(offset.text), S(at.text));
                 return offset;
+            }
+            if (kw_at(s, n.tok) == Kw::builtin_va_arg && n.first != 0) {
+                // "__builtin_va_arg(ap, T)": ap points at the next argument's 8 bytes and moves
+                // past them. An argument of more than 8 bytes, or of a size that is not a power
+                // of two, is there as the address of a copy.
+                Expr typed = body_expr(&e->typer, node);
+                if (typed.type == 0) return fail(e, "a va_arg with no type");
+                Val list = with_address(e, expr(e, n.first));
+                if (e->why != nullptr) return Val{};
+                if (!list.is_lvalue || list.scalar.kind != kPointer) return fail(e, "a va_arg of something that is not a list");
+                u64 size = 0;
+                u32 align = 1;
+                Why why = Why::None;
+                if (!sema_size_align(s, typed.type, &size, &align, &why)) return fail(e, "a va_arg of a type with no size");
+                ensure_block(e);
+                Str slot = temp_name(e);
+                Str next = temp_name(e);
+                putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(slot), S(list.text));
+                putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 8\n", S(next), S(slot));
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(next), S(list.text));
+                Str at = slot;
+                if (size > 8 || (size & (size - 1)) != 0) {
+                    at = temp_name(e);
+                    putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(slot));
+                }
+                Val arg = {};
+                arg.type = canonical(s, typed.type) & ~kQualMask;
+                arg.scalar = scalar_of(s, typed.type);
+                arg.is_lvalue = true;
+                arg.text = at;
+                if (arg.scalar.kind == kNone) return arg;  // (an object: where it is)
+                if (arg.scalar.kind == kVoid) return fail(e, "a va_arg of this type");
+                return load(e, arg);
             }
             if (kw_at(s, n.tok) != Kw::builtin_bit_cast || n.first == 0 || s->p->nodes.data[n.first].next == 0) return fail(e, "an expression not generated yet");
             // "__builtin_bit_cast(T, x)": x's bytes, read as a T. Both are as many bytes.
@@ -14515,6 +14608,22 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         }
     }
     if (c.kind != TypeKind::Closure || c.d != e->typer.body_inst) {
+        if (c.kind == TypeKind::Closure && c.d != 0) {
+            // (Written in a function template's instance, that instance is wanted: generated,
+            // it lays the closure out, and this function is tried again after it.)
+            e->m->closure_elsewhere = true;
+            const Inst& owner = e->s->insts.data[c.d];
+            const Decl& td = e->s->p->decls.data[owner.tmpl];
+            if (owner.tmpl != 0 && td.kind == DeclKind::FunctionTemplate && td.target != 0) {
+                u32 definition = definition_of(e->s, td.target, c.d);
+                bool comdat = false;
+                if (has_body(e->s, definition) && on_demand(e->s, definition, c.d, &comdat)) {
+                    bool added = false;
+                    e->m->is_wanted.find_or_add((u64{c.d} << 32) | definition, 1, &added);
+                    if (added) e->m->wanted.push(Entity{definition, c.d});
+                }
+            }
+        }
         fail(e, "a closure of a lambda written elsewhere");
         return false;
     }
@@ -15325,6 +15434,12 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         const char* linkage = linkage_of(s, fn, inst, true, &comdat);
         if (m->debug && !has_nodebug(s, member_declaration(s, fn, inst)) && !has_nodebug(s, fn)) debug_begin(e, d.tok, debug_name(s, fn, m->scratch), name, fn, inst);
         putf(e->out, "define %s", linkage);
+        if (returned != 0 && !is_unresolved(s, returned)) {
+            // (A lambda of its own returned, "return [f]() {...};": its closure laid out now,
+            // for how it is returned.)
+            const Type rc = canonical_type(s, returned);
+            if (rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst && rc.d != 0) lambda_info(e, rc.a);
+        }
         Passing result = result_passing(e->m, s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;
         if (is_constructor) {
@@ -18181,9 +18296,16 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
             return;
         }
         m->fail_tok = 0;
+        m->closure_elsewhere = false;
         if (emit_function(m, decl, inst, name, &why)) {
             m->used.data[index].defined = true;
             ++stats->generated;
+            return;
+        }
+        if (m->closure_elsewhere && !m->no_deferring) {
+            // (Its lambda's function may be among those still to be generated: tried again then.)
+            m->deferred.push(Entity{decl, inst});
+            --stats->functions;
             return;
         }
     }
@@ -18297,6 +18419,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->string_of_node.init(scratch, 64);
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
+    m->deferred.init(scratch, 16);
     m->strings.init(scratch, 64);
     m->string_units.init(scratch, 64);
     m->tables.init(scratch, 64);
@@ -18448,18 +18571,32 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     u32 deleters_done = 0;
     u32 ends_done = 0;
     u32 specials_done = 0;
-    while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
-           specials_done < m->specials.count) {
-        for (; specials_done < m->specials.count; ++specials_done) {
-            emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+    u32 deferred_done = 0;
+    for (;;) {
+        while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
+               specials_done < m->specials.count) {
+            for (; specials_done < m->specials.count; ++specials_done) {
+                emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+            }
+            for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
+            for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
+            for (; wanted_done < m->wanted.count; ++wanted_done) {
+                Entity wanted = m->wanted.data[wanted_done];
+                emit_one(m, wanted.decl, wanted.inst, stats);
+            }
+            for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
         }
-        for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
-        for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
-        for (; wanted_done < m->wanted.count; ++wanted_done) {
-            Entity wanted = m->wanted.data[wanted_done];
-            emit_one(m, wanted.decl, wanted.inst, stats);
+        // Those that needed a closure from a function not generated then, tried again: while one
+        // more is generated each time, and at last without deferring again.
+        if (deferred_done == m->deferred.count) break;
+        u32 generated_before = stats->generated;
+        u32 end = m->deferred.count;
+        for (; deferred_done < end; ++deferred_done) emit_one(m, m->deferred.data[deferred_done].decl, m->deferred.data[deferred_done].inst, stats);
+        if (stats->generated == generated_before) {
+            m->no_deferring = true;
+            for (u32 i = deferred_done; i < m->deferred.count; ++i) emit_one(m, m->deferred.data[i].decl, m->deferred.data[i].inst, stats);
+            deferred_done = m->deferred.count;
         }
-        for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
     }
     if (m->uses_purecall) put(out, str_lit("declare dso_local void @_purecall()\n\n"));
     if (m->uses_guards) {

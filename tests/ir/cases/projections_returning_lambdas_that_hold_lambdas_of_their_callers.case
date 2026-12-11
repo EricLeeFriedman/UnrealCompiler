@@ -1,0 +1,30 @@
+template <typename T> struct Bare { using type = T; };
+template <typename T> struct Bare<T&> { using type = T; };
+template <typename T> struct Bare<T&&> { using type = T; };
+template <typename T> struct IsMember { static constexpr bool value = false; };
+template <typename T, typename C> struct IsMember<T C::*> { static constexpr bool value = true; };
+template <typename M> struct Field { M p; template <typename A> decltype(auto) operator()(A&& a) const { return a.*p; } };
+template <typename I0, typename... Is> constexpr auto Projection(I0&& i0, Is&&... is) {
+    if constexpr (sizeof...(Is) == 0) {
+        if constexpr (!IsMember<typename Bare<I0>::type>::value) return (I0&&)i0;
+        else return Field<typename Bare<I0>::type>{(I0&&)i0};
+    } else {
+        return [C0 = Projection((I0&&)i0), CR = Projection((Is&&)is...)](auto&&... a) -> decltype(auto) { return CR(C0((decltype(a)&&)a...)); };
+    }
+}
+struct Rate { unsigned value; };
+template <typename T, typename F> int Count(const T (&a)[3], F f) { int n = 0; for (const T& x : a) n += f(x) ? 1 : 0; return n; }
+struct Filter {
+    Rate rates[3];
+    unsigned scale;
+    int Fractional() const;
+};
+int Filter::Fractional() const {
+    const auto Within = [this](unsigned r) { return r > 0 && r < scale; };
+    return Count(rates, Projection(&Rate::value, Within)) * 10 + (Within(scale / 2) ? 1 : 0);
+}
+template <typename F> int Forward(F f) { return [f](auto&&... a) -> decltype(auto) { return f((decltype(a)&&)a...); }(3u, 4); }
+int run() {
+    Filter f = {{{0}, {5}, {9}}, 8};
+    return f.Fractional() + Forward([](unsigned a, int b) { return (int)a * b; }) * 100;
+}

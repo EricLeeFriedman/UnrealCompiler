@@ -896,6 +896,21 @@ struct Match {
 };
 
 // Whether specialization `spec` of `tmpl` is what the arguments select.
+bool is_constrained_param(const Sema* s, u32 param);
+
+// Whether the constrained parameters of a specialization ("template <C T>") take what was
+// deduced for them: 1, 0, or -1 if a concept is not evaluated.
+static int spec_params_fit(Sema* s, const Deduction* d, Env env) {
+    int all = 1;
+    for (u32 i = 0; i < d->count && all != 0; ++i) {
+        if (!is_constrained_param(s, d->params[i])) continue;
+        int fits = param_constraint_holds(s, d->params[i], d->slots[i], env);
+        if (fits == 0) return 0;
+        if (fits < 0) all = -1;
+    }
+    return all;
+}
+
 Found match_spec(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 spec, Match* out, Why* why) {
     SpecPattern pattern = {};
     if (!spec_pattern(s, tmpl, spec, parent, &pattern, why)) return *why == Why::Substitution ? Found::No : Found::Unknown;
@@ -974,6 +989,11 @@ Found match_spec(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32
                 result = Found::Unknown;
             } else if (!args_equal(s, bound.data, bound.count, args, count)) {
                 result = Found::No;
+            } else if (int fits = spec_params_fit(s, d, Env{temp_id, spec}); fits <= 0) {
+                // ("template <_Has_member_value_type T> struct X<T>": each constrained
+                // parameter's concept, with what was deduced for it.)
+                if (fits < 0) *why = Why::Constraint;
+                result = fits < 0 ? Found::Unknown : Found::No;
             } else if (has_requires(s, spec)) {
                 // "template <...> requires C struct A<...>": the clause, with what was deduced.
                 int holds = clause_holds(s, leading_requires(s, spec), Env{temp_id, spec});
@@ -1409,6 +1429,14 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
         if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return 0;
         QualType written = decl_type_written(s, fn);
+        {
+            // (Read again with the class's typedefs that are its parameters seen through.)
+            u32 before = s->own_pattern;
+            s->own_pattern = p->scopes.data[scope].owner;
+            QualType seen = decl_type_fresh(s, fn, 0);
+            s->own_pattern = before;
+            if (seen != 0 && type_of(s, type_of(s, seen).canonical).kind == TypeKind::Function) written = seen;
+        }
         const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
         if (ft.kind != TypeKind::Function) return 0;
         // How many arguments it needs: up to the last parameter with no default.
@@ -1627,13 +1655,15 @@ namespace {
 // are taken off both sides first, as the language has it for this comparison.
 // `swap`: two parameters, each paired with the other's other one (an operator tried with its
 // operands swapped).
-bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false) {
+// `general_inst`, `special_inst`: the class instance each is a member of, if it is to be read in
+// one (a base's member template beside the derived class's own).
+bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = false, u32 general_inst = 0, u32 special_inst = 0) {
     const Parser* p = s->p;
     u32 general_fn = p->decls.data[general].target;
     u32 special_fn = p->decls.data[special].target;
     if (general_fn == 0 || special_fn == 0) return false;
-    QualType general_type = decl_type_written(s, general_fn);
-    QualType special_type = decl_type_written(s, special_fn);
+    QualType general_type = general_inst != 0 ? decl_type(s, general_fn, general_inst) : decl_type_written(s, general_fn);
+    QualType special_type = special_inst != 0 ? decl_type(s, special_fn, special_inst) : decl_type_written(s, special_fn);
     const Type gt = general_type != 0 ? type_of(s, type_of(s, general_type).canonical) : Type{};
     const Type st = special_type != 0 ? type_of(s, type_of(s, special_type).canonical) : Type{};
     if (gt.kind != TypeKind::Function || st.kind != TypeKind::Function) return false;
@@ -1812,6 +1842,13 @@ int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap) {
     if (!a_from_b) return 0;
     int order = reference_qualifier_order(s, a, b, argc, swap);
     return order == 2 ? 0 : order;
+}
+
+int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc) {
+    bool a_from_b = deducible_from(s, a, b, argc, false, a_inst, b_inst);
+    bool b_from_a = deducible_from(s, b, a, argc, false, b_inst, a_inst);
+    if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
+    return 0;
 }
 
 // Whether the type `t` names a parameter of the template being deduced other than its first
@@ -3140,6 +3177,7 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
         return false;
     }
     u32 t = less + 1;
+    u32 first_out = out->count;
     while (t < end) {
         u32 first = t;
         u32 inner_until = 0;  // the tokens before this are inside an argument's own "<...>"
@@ -3164,6 +3202,19 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
         if (!expansion) {
             TArg one = {};
             if (!read_one_arg(s, first, stop, env, &one, why)) return false;
+            if (one.kind == ArgKind::Dependent && out->count > first_out && out->data[out->count - 1].kind == ArgKind::Type) {
+                // ("template <typename T, T> struct Helper;" given "Helper<void (C::*)(int), &C::f>":
+                // the member function of the type before it, of those of that name.)
+                QualType before = out->data[out->count - 1].type;
+                const Type bt = before != 0 && !is_unresolved(s, before) ? canonical_type(s, before) : Type{};
+                const u32* node = s->p->targ_nodes.find(first);
+                TArg chosen = {};
+                if (bt.kind == TypeKind::MemberPointer && canonical_type(s, bt.a).kind == TypeKind::Function && node != nullptr && *node != 0) {
+                    bool found = function_address_to(s, *node, env, canonical(s, bt.a) & ~kQualMask, &chosen, 0);
+                    // (Or none of them is of that type: the arguments do not fit.)
+                    if ((found && chosen.kind == ArgKind::Value) || (!found && chosen.kind == ArgKind::Dependent && chosen.value == static_cast<u64>(Why::Substitution))) one = chosen;
+                }
+            }
             out->push(one);
             continue;
         }

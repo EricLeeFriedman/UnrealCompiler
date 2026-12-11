@@ -1873,8 +1873,14 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
             // The returned expression is one of the lambda's body.
             Typer inner = *t;
             inner.lambdas[inner.lambda_count++] = lambda;
-            if (bound != nullptr) bind_auto_params(&inner, lambda, bound, variant, bound_count);
+            // (A pack of auto parameters, "auto&&... Args", is named by its elements' types.)
+            u32 pushed = 0;
+            if (bound != nullptr) {
+                bind_auto_params(&inner, lambda, bound, variant, bound_count);
+                pushed = bind_auto_subs(&inner);
+            }
             Expr e = type_expr(&inner, value, depth + 1);
+            s->pack_subs.truncate(s->pack_subs.count - pushed);
             NodeKind returned = p->nodes.data[value].kind;
             if (e.type != 0 && auto_form) {
                 QualType base = canonical(s, e.type);
@@ -3186,7 +3192,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__debugbreak", Builtin::Void},          {"__builtin_trap", Builtin::Void},
         {"__builtin_verbose_trap", Builtin::Void},
         {"__va_start", Builtin::Void},            {"__builtin_va_start", Builtin::Void},
-        {"__builtin_va_end", Builtin::Void},
+        {"__builtin_va_end", Builtin::Void},      {"__builtin_va_copy", Builtin::Void},
         {"__builtin_unreachable", Builtin::Void}, {"__builtin_expect", Builtin::Long},
         {"__builtin_assume", Builtin::Void},      {"_mm_prefetch", Builtin::Void},
         {"__assume", Builtin::Void},
@@ -3295,8 +3301,12 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         if (operand.type == 0 || s->p->nodes.data[first_arg].next != 0 || canonical_type(s, operand.type).kind != TypeKind::Pointer) return unknown();
         return prvalue(canonical(s, operand.type) & ~kQualMask);
     }
-    if (text.len < 10 || std::memcmp(text.data, "__atomic_", 9) != 0) return unknown();
-    Str rest = Str{text.data + 9, text.len - 9};
+    // (C11's, "__c11_atomic_store(p, v, order)" on what an "_Atomic T*" points to, are the same.)
+    bool c11 = text.len > 13 && std::memcmp(text.data, "__c11_atomic_", 13) == 0;
+    if (!c11 && (text.len < 10 || std::memcmp(text.data, "__atomic_", 9) != 0)) return unknown();
+    Str rest = c11 ? Str{text.data + 13, text.len - 13} : Str{text.data + 9, text.len - 9};
+    if (c11 && (str_eq(rest, str_lit("load")) || str_eq(rest, str_lit("store")) || str_eq(rest, str_lit("exchange")))) rest = str_eq(rest, str_lit("load")) ? str_lit("load_n") : str_eq(rest, str_lit("store")) ? str_lit("store_n") : str_lit("exchange_n");
+    if (c11 && (str_eq(rest, str_lit("compare_exchange_weak")) || str_eq(rest, str_lit("compare_exchange_strong")))) rest = str_lit("compare_exchange_n");
     Expr first = type_expr(t, first_arg, depth + 1);
     if (first.type == 0) return unknown();
     const Type pointer = canonical_type(s, first.type);
@@ -3533,6 +3543,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             for (u32 child = p->nodes.data[item].first; child != 0 && inner < 254; child = p->nodes.data[child].next) inner += p->nodes.data[child].kind == NodeKind::Pack ? 254 : 1;
             list.list_nested = items == 0 && p->nodes.data[item].next == 0 ? static_cast<u8>(inner + 1) : 0;
             if (items == 0 || (list.list_lists != 0 && inner + 1 < list.list_lists)) list.list_lists = static_cast<u8>(inner + 1);
+            if (inner == 0 && recorded == items && recorded < 8) elems[recorded++] = 0;  // ("{}": recorded as 0)
             ++items;
             continue;
         }
@@ -4580,7 +4591,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
 // "a = b" for a class: operator= is always a member. The one the class is given without
 // declaring any returns a reference to the class, and so does nearly every one that is
 // declared: if all of the class's own do, that is the answer whichever is chosen.
-Expr class_assignment(Sema* s, const Expr& a) {
+Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, a.type);
     QualType self = canonical(s, a.type) & ~kQualMask;
@@ -4594,6 +4605,9 @@ Expr class_assignment(Sema* s, const Expr& a) {
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
+        // ("using Base::operator=;": a base's, which an object of the class itself does not
+        // choose over the class's own copy or move.)
+        if (d.kind == DeclKind::UsingDecl && b.type != 0 && (canonical(s, b.type) & ~kQualMask) == self) continue;
         if (++steps > 64 || d.kind != DeclKind::Function) return unknown();
         QualType type = expr_decl_type(s, x, env);
         if (type == 0 || is_unresolved(s, type)) return unknown();
@@ -4632,7 +4646,8 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
     for (u32 x = assigns != nullptr ? *assigns : 0; x != 0; x = p->decls.data[x].prev_named) {
         if (p->decls.data[x].scope != scope) continue;
         bool takes_itself = true;
-        if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (p->decls.data[x].flags & kDeclTemplated)) {
+        if (p->decls.data[x].kind == DeclKind::FunctionTemplate || p->decls.data[x].kind == DeclKind::UsingDecl || (p->decls.data[x].flags & kDeclTemplated)) {
+            // (A base's, "using Base::operator=;", takes the base: beside the class's own.)
             takes_itself = false;
         } else if (p->decls.data[x].kind == DeclKind::Function) {
             QualType assign_type = expr_decl_type(s, x, env);
@@ -4697,6 +4712,22 @@ static bool only_self_assignments(Sema* s, QualType self) {
         any = true;
     }
     return any;
+}
+
+// Whether class `self` brings a base's operator= into itself, "using Base::operator=;".
+static bool class_uses_base_assignment(Sema* s, QualType self) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* assigns = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
+    for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].scope == scope && p->decls.data[x].kind == DeclKind::UsingDecl) return true;
+    }
+    return false;
 }
 
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
@@ -4766,7 +4797,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     if (op == Tok::Equal) {
         if (ca.kind == TypeKind::Record) {
             if (t->in_template && operands[1].type == 0) return unknown();
-            Expr quick = class_assignment(s, operands[0]);
+            Expr quick = class_assignment(s, operands[0], operands[1]);
             {
                 // A class whose only operator= are templates, assigned an object of itself:
                 // the copy or move assignment it is given, which a template never is.
@@ -4777,6 +4808,28 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                 if (quick.type == 0 && operands[1].type != 0 && (canonical(s, operands[1].type) & ~kQualMask) == whole &&
                     assignment_members(s, whole, &only_declares, &only_move, &only_templates) && !only_declares && only_templates) {
                     quick = lvalue(whole);
+                }
+            }
+            if (quick.type == 0 && operands[1].type != 0 && canonical_type(s, operands[1].type).kind == TypeKind::Record) {
+                // "using Base::operator=;" and an object of that base assigned: the base's own
+                // copy or move assignment, given to it and not declared, on the object's part of
+                // that base ("Identity = FTransformAnimationAttribute{...}").
+                QualType whole = canonical(s, operands[0].type) & ~kQualMask;
+                QualType base = canonical(s, operands[1].type) & ~kQualMask;
+                const Type wc = canonical_type(s, whole);
+                const Type bc = canonical_type(s, base);
+                bool is_base = false;
+                Why base_why = Why::None;
+                bool base_declares = true;
+                bool base_moves = false;
+                bool base_templates = false;
+                if (base != whole && class_uses_base_assignment(s, whole) && is_base_of(s, Entity{bc.a, bc.d}, Entity{wc.a, wc.d}, &is_base, &base_why, 0) && is_base &&
+                    assignment_members(s, base, &base_declares, &base_moves, &base_templates) && !base_declares && !base_templates) {
+                    if (t->op_key != 0) {
+                        bool moves = operands[1].category != kLvalue && base_moves;
+                        s->callees.put(t->op_key, (u64{moves ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(base));
+                    }
+                    return lvalue(base);
                 }
             }
             if (quick.type != 0 && operands[1].type != 0 && t->op_key != 0) {
@@ -4845,6 +4898,28 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         Expr plain = operands[1];
         plain.type = operands[0].type;
         return builtin_binary(s, op, operands[0], plain);
+    }
+    if (operands[1].type == 0 && ca.kind == TypeKind::Record && !t->in_template && right_node != 0 && s->p->nodes.data[right_node].kind == NodeKind::InitList) {
+        // "p += {dx, dy}": the class's operator that the list makes an argument for, a
+        // parameter of a class the list makes an object of.
+        Expr list = prvalue(type_builtin(s, Builtin::Void));
+        list.is_list = true;
+        u32 items = 0;
+        for (u32 item = s->p->nodes.data[right_node].first; item != 0; item = s->p->nodes.data[item].next) {
+            if (items++ != 0 || s->p->nodes.data[item].kind == NodeKind::InitList) continue;
+            Expr one = type_expr(t, item, depth + 1);
+            if (one.type != 0 && !is_unresolved(s, one.type)) list.type = canonical(s, one.type) & ~kQualMask;
+        }
+        list.list_count = static_cast<u8>(items < 255 ? items : 255);
+        Expr pair[2] = {operands[0], list};
+        OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
+        if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+            judge_chosen(t, r.decl);
+            want_body(s, r.decl, r.inst);
+            note_operator(t, r.decl, r.inst, kWhyNone);
+            return r.value;
+        }
+        return unknown();
     }
     if (operands[1].type == 0) return unknown();
     return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
@@ -5515,6 +5590,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // "__builtin_bit_cast(T, x)": the bytes of x as a T.
                 QualType to = node_type(t, n.first);
                 if (to == 0 || is_unresolved(s, to)) return unknown();
+                return prvalue(to & ~kQualMask);
+            }
+            if (k == Kw::builtin_va_arg && n.first != 0) {
+                // "__builtin_va_arg(ap, T)": the next argument, a T.
+                Expr list = type_expr(t, n.first, depth + 1);
+                QualType to = node_type(t, s->p->nodes.data[n.first].next);
+                if (list.type == 0 || to == 0 || is_unresolved(s, to)) return unknown();
                 return prvalue(to & ~kQualMask);
             }
             return unknown();
@@ -6644,6 +6726,9 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             for (u32 i = s->pack_subs.count; i-- > 0;) {
                 const PackSub& sub = s->pack_subs.data[i];
                 if (sub.param != n.ref) continue;
+                // (The whole pack, bound again above the element being expanded, "(decltype(Args)&&)Args...":
+                // the element's.)
+                if (sub.arg.kind == ArgKind::Pack) continue;
                 if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0 && !is_unresolved(s, sub.arg.type)) return sub.arg.type;
                 break;
             }
@@ -8623,7 +8708,10 @@ static bool names_generic(Sema* s, u32 inner, u32 outer) {
         if (named == 0) continue;
         const Decl& d = p->decls.data[named];
         for (u32 param = out.ref, k = 0; param != 0 && k < out.op; param = p->decls.data[param].next, ++k) {
-            if (param == named) return true;
+            if (param != named) continue;
+            // (One whose type the "auto" parameters do not make, "const int32 InTag": as it is.)
+            QualType type = expr_decl_type(s, param, 0);
+            if (type == 0 || is_unresolved(s, type)) return true;
         }
         if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition || d.kind == DeclKind::Binding) && (d.flags & kDeclLocal) && d.tok > outer_body && d.tok < in.tok) {
             QualType type = expr_decl_type(s, named, 0);

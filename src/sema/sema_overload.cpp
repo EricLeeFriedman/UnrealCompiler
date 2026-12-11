@@ -1044,6 +1044,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         u32 tmpl = rc.d != 0 ? s->insts.data[rc.d].tmpl : 0;
         Str name = tmpl != 0 && s->p->decls.data[tmpl].name != 0 && s->p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, s->p->decls.data[tmpl].name) : Str{};
         bool to_list = name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
+        if (to_list && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record && s->insts.data[rc.d].arg_count == 1) {
+            // (Though a first initializer of a class that does not convert to the element type
+            // rules it out: "insert({Key, {}})" is not "insert(std::initializer_list<Pair>)".)
+            const TArg element_arg = s->targs.data[s->insts.data[rc.d].first_arg];
+            if (element_arg.kind == ArgKind::Type && element_arg.type != 0 && !is_unresolved(s, element_arg.type)) {
+                Expr first = expr_of_declared(s, arg.type, false);
+                first.category = arg.list_category;
+                if (convert(s, first, element_arg.type, true, false, 0).rank == Rank::None) return conv_of(Rank::None);
+            }
+        }
         if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
             // One initializer of the class itself: the conversion is that initializer's own,
             // [over.ics.list] ("FAssetCategoryPath({Basic})" by the copy constructor, not the
@@ -1062,7 +1072,15 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // them: "Add({Key, Value})" is not "Add(const FString&)", whose class has no
             // constructor from an FString and a pointer.)
             Expr elems[8] = {};
-            for (u32 i = 0; i < arg.list_count; ++i) elems[i] = expr_of_declared(s, s->type_lists.data[arg.list_elems - 1 + i], false);
+            for (u32 i = 0; i < arg.list_count; ++i) {
+                QualType held = s->type_lists.data[arg.list_elems - 1 + i];
+                if (held != 0) {
+                    elems[i] = expr_of_declared(s, held, false);
+                } else {
+                    elems[i] = expr_of_declared(s, type_builtin(s, Builtin::Void), false);
+                    elems[i].is_list = true;
+                }
+            }
             OverloadResult made = constructors_in(s, target & ~kQualMask, elems, arg.list_count, true, true, true, false);
             if (made.kind == Overload::None) return conv_of(Rank::None);
         }
@@ -1216,6 +1234,7 @@ struct Candidate {
     u32 inst;
     u32 tmpl;          // the function template it is an instance of; else 0
     bool tmpl_of_instance;  // that template is a member of a class template's instance
+    u32 tmpl_owner;    // then: that instance
     bool inherited;    // found through a using-declaration in a class: a base's function
     QualType result;   // what it returns, 0 if that is not known
     u8 state;
@@ -1500,6 +1519,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             // ordered by their own parameters, the class's standing for themselves.)
             c.tmpl = decl;
             c.tmpl_of_instance = inst != 0;
+            c.tmpl_owner = inst;
             inst = made;
             c.inst = made;
             deduced = true;
@@ -2100,6 +2120,14 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         // A friend template defined in a class template, beside a template of a namespace: the
         // class template's own parameters in the friend's are taken as types of their own.
         bool friend_beside_free = a.tmpl_of_instance != b.tmpl_of_instance && !a.has_object;
+        // A base's member template brought in by a using-declaration, beside the class's own:
+        // the base's parameters read in the instance it is a member of.
+        if ((a.tmpl_of_instance || b.tmpl_of_instance) && a.has_object && a.inherited != b.inherited &&
+            s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) {
+            u32 argc = a.conv_count - 1;
+            int order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, argc);
+            return order;
+        }
         if ((a.tmpl_of_instance || b.tmpl_of_instance) && !friend_beside_free && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
         int order = function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
         if (order != 0) return order;

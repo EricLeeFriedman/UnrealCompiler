@@ -1,0 +1,29 @@
+struct Alloc { using SizeType = int; };
+template <typename InT, typename A = Alloc> struct Arr {
+    typedef InT ElementType;
+    typedef typename A::SizeType SizeType;
+    using Pointer = InT*;
+    ElementType* p;
+    SizeType n;
+    Arr(const ElementType* a, SizeType c) : p((ElementType*)a), n(c) {}
+    Arr(const Arr& o) : p(o.p), n(o.n) {}
+    ElementType First() const { return p[0]; }
+};
+template <typename T> struct Box {
+    using value_type = T;
+    value_type v;
+    explicit Box(const value_type& x) : v(x) {}
+};
+struct Queue {
+    int total;
+    void Enqueue(Arr<unsigned char>&& a) { total += a.n + a.First(); }
+};
+int run() {
+    Queue q = {0};
+    const int Size = 4;
+    q.Enqueue(Arr(reinterpret_cast<const unsigned char*>(&Size), sizeof(Size)));
+    const short values[2] = {7, 8};
+    auto shorts = Arr(values, 2);
+    Box b(2.5);
+    return q.total + shorts.First() * 100 + (int)(b.v * 2) * 1000;
+}

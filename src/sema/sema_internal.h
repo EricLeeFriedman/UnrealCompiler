@@ -145,6 +145,7 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // operators, one tried with its operands swapped, so each parameter is set against the other's
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
+int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
 // Of two function templates alike but for their constraints, where only one has any: -1 if it
 // is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
 // have constraints (which subsumes which is not worked out).
@@ -298,10 +299,10 @@ struct Expr {
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
                         // + 1 (255 for more); 0 if they are not all lists
-    u32 list_elems;     // of a list of a few initializers none of which is a list, a pack or a null
-                        // pointer constant: where their types start in Sema::type_lists, + 1, each
-                        // a reference for one that is not a prvalue (an lvalue's "T&", an xvalue's
-                        // "T&&"); 0 if not recorded
+    u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
+                        // or a null pointer constant: where their types start in Sema::type_lists,
+                        // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
+                        // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
     u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
     u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
                         // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])

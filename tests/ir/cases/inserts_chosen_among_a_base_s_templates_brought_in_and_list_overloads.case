@@ -1,0 +1,44 @@
+// A set's insert overloads as a standard library writes them: the base's member templates,
+// enabled for a unique tree, brought into the derived class beside its own forwarding
+// template, and a std::initializer_list overload and a node handle's one beside them, given
+// a pair and a list holding a key and "{}".
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+};
+}
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> T&& move_it(T& t) { return static_cast<T&&>(t); }
+struct Name { int id; };
+struct List { int count; };
+struct V { Name key; List items; };
+struct Node;
+struct Handle { Node* ptr; int alloc; Handle(Node* p, const int& a) : ptr(p), alloc(a) {} Handle() : ptr(nullptr), alloc(0) {} };
+template <class Traits> struct Tree {
+  using value_type = typename Traits::value_type;
+  int total;
+  template <bool M = Traits::multi, enable_if_t<!M, int> = 0> int insert(const value_type& v) { return total += v.key.id; }
+  template <bool M = Traits::multi, enable_if_t<!M, int> = 0> int insert(value_type&& v) { return total += v.key.id * 2; }
+  void insert(std::initializer_list<value_type> l) { total += 1000 * (int)l.size(); }
+  int insert(Handle&& h) { return total += 5000; }
+};
+struct Traits { using value_type = V; static constexpr bool multi = false; };
+template <class T> struct Map : Tree<T> {
+  using Tree<T>::insert;
+  template <class U, enable_if_t<__is_constructible(V, U), int> = 0> int insert(U&& v) { return this->total += 100; }
+};
+int run() {
+  Map<Traits> m = {};
+  Name k = {3};
+  V p = {k, {1}};
+  m.insert(move_it(p));
+  m.insert(p);
+  m.insert({k, {}});
+  return m.total;
+}

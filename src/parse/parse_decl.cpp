@@ -1550,6 +1550,11 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 }
                 case Kw::typeof_:
                 case Kw::atomic_:
+                    if (k == Kw::atomic_ && peek(p).kind != Tok::LParen) {
+                        // "_Atomic T", C11's qualifier (clang's in C++): read as the type it qualifies.
+                        bump(p);
+                        continue;
+                    }
                     if (ds->has_type) {
                         done = true;
                         break;

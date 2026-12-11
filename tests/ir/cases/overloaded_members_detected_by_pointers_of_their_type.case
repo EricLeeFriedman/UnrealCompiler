@@ -1,0 +1,32 @@
+struct Params { int x; };
+template <typename U> class HasReset {
+    template <typename T, T> struct Helper;
+    template <typename T> static char Check(Helper<void (T::*)(const Params&), &T::Reset>*);
+    template <typename T> static int Check(...);
+public:
+    static constexpr bool Value = sizeof(Check<U>(0)) == sizeof(char);
+};
+struct Both { int n; void Reset(const Params& p) { n = p.x; } void Reset() { n = 0; } };
+struct Plain { void Reset() {} };
+struct Only { int n; void Reset(const Params& p) { n = p.x * 2; } };
+struct Other { void Reset(int) {} void Reset(const Params&, int) {} };
+template <typename T> struct Adapter {
+    static void (*Get())(void*, const Params&) {
+        if (HasReset<T>::Value) return &Adapter::Call;
+        return nullptr;
+    }
+    static void Call(void* object, const Params& p) {
+        if constexpr (HasReset<T>::Value) static_cast<T*>(object)->Reset(p);
+    }
+};
+int run() {
+    Both b = {5};
+    Only o = {1};
+    Params p = {21};
+    if (auto f = Adapter<Both>::Get()) f(&b, p);
+    if (auto f = Adapter<Only>::Get()) f(&o, p);
+    int r = b.n + o.n * 100;
+    if (Adapter<Plain>::Get() == nullptr) r += 10000;
+    if (!HasReset<Other>::Value) r += 100000;
+    return r;
+}

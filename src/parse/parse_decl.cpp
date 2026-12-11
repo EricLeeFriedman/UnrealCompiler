@@ -1163,7 +1163,7 @@ bool parse_using(Parser* p) {
     if (eat_kw(p, Kw::namespace_)) {
         skip_attributes(p);
         NameInfo n = {};
-        if (!parse_name(p, &n, kNameNoGuess)) return false;
+        if (!parse_name(p, &n, kNameNoGuess | kNameNamespace)) return false;
         u32 directive = declare_unnamed(p, DeclKind::UsingDirective, 0, using_tok, scope, 0);
         if (n.decl != 0 && p->tentative == 0) {
             bool dependent = false;

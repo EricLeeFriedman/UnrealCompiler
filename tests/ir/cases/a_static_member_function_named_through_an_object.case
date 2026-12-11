@@ -1,0 +1,14 @@
+// "l.F" and "((C*)0)->F" of a static member function: the function, as "C::F" names it (GET_MEMBER_NAME_CHECKED's sizeof).
+template<typename T> bool Junk(const T&);
+template<typename T> bool Junk(const volatile T&);
+template<typename R, typename... Args> bool Junk(R(*)(Args...));
+struct Obj {};
+struct Lib { static bool IsValid(const Obj* o) { return o != nullptr; } int Member; };
+int run() {
+    Lib l;
+    bool (*f)(const Obj*) = l.IsValid;
+    Lib* p = &l;
+    bool (*g)(const Obj*) = p->IsValid;
+    Obj o;
+    return f(nullptr) + g(&o) * 2 + ((void)sizeof(Junk(((Lib*)0)->IsValid)), 4) + (int)sizeof(Junk(((Lib*)0)->Member)) * 8;
+}

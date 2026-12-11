@@ -1,0 +1,17 @@
+namespace Gen { struct O { int v; }; using FO = O; }
+template <class T> struct Ex { int k; };
+struct C : public Ex<C> {
+    int Execute() {
+        using namespace Gen;
+        int t = 0;
+        for (FO& g : Gen) t += g.v;
+        return t;
+    }
+    Gen::FO Gen[2];
+};
+int run() {
+    C c = {};
+    c.Gen[0].v = 4;
+    c.Gen[1].v = 5;
+    return c.Execute();
+}

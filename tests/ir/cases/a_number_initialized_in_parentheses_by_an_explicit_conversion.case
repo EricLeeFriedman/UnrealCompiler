@@ -1,0 +1,16 @@
+// A member of a number initialized from an object in parentheses: direct-initialization, which takes an explicit conversion function too.
+template<class T> struct RR { using type = T; };
+template<class T> struct RR<T&> { using type = T; };
+template<class T> T&& Fwd(typename RR<T>::type& x) { return static_cast<T&&>(x); }
+struct NodeID {
+    unsigned long long ID;
+    NodeID() = default;
+    template<typename T> explicit NodeID(T&& ID) : ID(Fwd<T>(ID)) {}
+    explicit operator unsigned long long() const { return ID; }
+};
+int run() {
+    NodeID a(5ull);
+    NodeID b(a);
+    unsigned long long n(b);
+    return (int)b.ID * 10 + (int)n;
+}

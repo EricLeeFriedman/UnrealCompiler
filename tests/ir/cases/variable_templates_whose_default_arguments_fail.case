@@ -1,0 +1,30 @@
+// "decltype(P::template static_query_v<T>)" where the variable template's default argument,
+// the return type of a static_query that has none for T, is no type: no specialization, so
+// the partial specialization that asks for it is not chosen (asio's static_query_trait).
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class...> using void_t = void;
+template <bool C, class A, class B> struct cond { using type = A; };
+struct blk { constexpr blk() : v(0) {} int v; };
+struct E { constexpr blk query(blk) const { return blk(); } static constexpr int query(int) { return 4; } };
+template <class T, class P, class = void> struct qscm { static constexpr bool is_valid = false; };
+template <class T, class P> struct qscm<T, P, typename enable_if<(static_cast<void>(T::query(P{})), true)>::type> {
+  static constexpr bool is_valid = true;
+  using result_type = decltype(T::query(P{}));
+  static constexpr result_type value() { return T::query(P{}); }
+};
+template <class T> struct proxy {
+  struct type {
+    template <class P> static constexpr auto query(P&& p) -> decltype(cond<true, T, P>::type::query(static_cast<P&&>(p))) { return T::query(static_cast<P&&>(p)); }
+  };
+};
+template <class Prop> struct property {
+  template <class T> struct qm : qscm<typename proxy<T>::type, Prop> {};
+  template <class T> static constexpr typename qm<T>::result_type static_query() { return qm<T>::value(); }
+  template <class X, class T = decltype(property::static_query<X>())> static constexpr const T static_query_v = property::static_query<X>();
+};
+struct nev : property<nev> { constexpr nev() {} };
+struct num : property<int> {};
+template <class T, class P, class = void> struct sq { static constexpr bool is_valid = false; };
+template <class T, class P> struct sq<T, P, void_t<decltype(P::template static_query_v<T>)>> { static constexpr bool is_valid = true; };
+int run() { return sq<E, nev>::is_valid + 10 * sq<E, num>::is_valid; }

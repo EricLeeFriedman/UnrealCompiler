@@ -740,6 +740,10 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid);
 // The type of the expression at `node`, which is not evaluated ("sizeof(f((T*)nullptr))"),
 // read in `env`. 0 if it is not known; *invalid if it is ill-formed there.
 QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
+// The operator function the operator expression at `node` calls in `env` (its declaration and
+// instance), as typing it chooses. False for a built-in operator or one not decided.
+bool unevaluated_invalid(Sema* s, u32 node, Env env);
+bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst);
 // For a requirement of a requires-expression: whether the expression at `node` is well-formed
 // read in `env` (the concept with its arguments), as far as that is certain: 1, 0 or -1. With
 // 1, *of_expression is what decltype((expression)) is.

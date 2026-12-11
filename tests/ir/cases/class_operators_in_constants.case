@@ -1,0 +1,15 @@
+// Operators of classes in constants: "A::value() == B::value()" and "P{1} < P{n}" of objects
+// calls and constructors make, by a constexpr friend or member operator function, in an "if
+// constexpr" and in a partial specialization's enable_if (asio's static_require).
+struct B { int v; constexpr B(int x) : v(x) {} friend constexpr bool operator==(const B& a, const B& b) { return a.v == b.v; } };
+struct P { int k; constexpr bool operator<(const P& o) const { return k < o.k; } };
+struct Never { static constexpr B value() { return B(2); } };
+template <class T> struct Q { static constexpr B value() { return B(T::n); } };
+struct E1 { static constexpr int n = 2; };
+struct E2 { static constexpr int n = 3; };
+template <bool C> struct en {};
+template <> struct en<true> { using type = void; };
+template <class T, class = void> struct req { static constexpr bool ok = false; };
+template <class T> struct req<T, typename en<Never::value() == Q<T>::value()>::type> { static constexpr bool ok = true; };
+template <class T> int f() { if constexpr (P{1} < P{T::n}) return 10; else return 20; }
+int run() { return (req<E1>::ok ? 1 : 0) + (req<E2>::ok ? 2 : 0) + f<E1>() + f<E2>() * 100; }

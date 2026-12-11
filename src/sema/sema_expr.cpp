@@ -2602,8 +2602,12 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                     return true;
                 }
                 if (c.kind != TypeKind::Record) {
-                    // "int::x", "T*::x": nothing has a member but a class and an enum.
-                    if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer) t->invalid = true;
+                    // "int::x", "T*::x": nothing has a member but a class and an enum. (Nor a
+                    // reference to a class, "T::query(p)" with T "const E&".)
+                    if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ||
+                        c.kind == TypeKind::Array || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Function) {
+                        t->invalid = true;
+                    }
                     return false;
                 }
                 Found found = lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0);
@@ -2704,6 +2708,9 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     bool ok = read_body_template_args(t, less, &args, &why) &&
               variable_template_instance(s, template_key(s, decl), inst, args.data, args.count, pattern, inst_out, &why);
     temp_end(temp);
+    // (Arguments it cannot take, "static_query_v<E>" whose default argument is no type for E:
+    // no variable, as substitution fails.)
+    if (!ok && why == Why::Substitution) t->invalid = true;
     return ok;
 }
 
@@ -3781,6 +3788,22 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     return list;
 }
 
+// Whether what `t` types is where no "this" can be: outside every function, or in a function
+// that is not a member, or in a static member function.
+static bool without_this(Typer* t) {
+    const Parser* p = t->s->p;
+    if (t->cls != 0) return false;
+    u32 f = t->function;
+    if (f == 0) return true;
+    const Decl& d = p->decls.data[f];
+    // (In a class template's arguments, a partial specialization's "C<T, decltype(T::g())>":
+    // no function at all.)
+    if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate) return true;
+    if (d.kind != DeclKind::Function) return false;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    return is_static_member(t->s, f);
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -3858,6 +3881,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 using_also = 0;    // what a using-declaration inside the function names
     Expr object = {};
     const Expr* object_or_null = nullptr;
+    // A member named by its qualified name, "T::f(x)", where there is no "this" to call it on.
+    bool qualified_member = false;
     const Node* target = &callee;
     Node inner = {};
     while (target->kind == NodeKind::Paren && target->first != 0) {
@@ -4057,6 +4082,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             object_quals = t->is_const ? u32{kQualConst} : 0u;
             object_or_null = &object;
             if (t->this_known) object = lvalue((t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0)) | object_quals);
+            qualified_member = qualified && without_this(t);
         }
         if (!qualified && !is_member && !(p->decls.data[found].flags & kDeclLocal)) {
             // An unqualified call of a function that is not a member: which functions are
@@ -4231,6 +4257,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             if (read_body_template_args(t, written_less, &written, &why)) {
                 s->lookup_before = with_adl ? target->tok : 0;
                 s->lookup_adl_all = t->body_inst != 0 || t->judging;
+                s->contrived_object = qualified_member;
                 got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, written.data, written.count);
             }
             temp_end(temp);
@@ -4238,6 +4265,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             s->lookup_before = with_adl ? target->tok : 0;
             s->lookup_adl_all = t->body_inst != 0 || t->judging;
             s->lookup_also = with_adl ? using_also : 0;
+            s->contrived_object = qualified_member;
             got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
             s->lookup_also = 0;
         }
@@ -4300,6 +4328,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         judge_chosen(t, picked);
     }
     if (r.kind == Overload::None) t->invalid = true;
+    if (r.kind == Overload::Chosen && qualified_member && p->decls.data[r.decl].kind == DeclKind::Function && p->decls.data[r.decl].name != kNameConstructor &&
+        !is_static_member(s, r.decl)) {
+        // "T::query(p)" of a member function that is not static, from where there is no
+        // object to call it on: not a call, even unevaluated ([expr.prim.id]/3; asio's
+        // static_query, which this makes not valid).
+        t->invalid = true;
+        return unknown();
+    }
     if (r.kind == Overload::Chosen && any_list) {
         // Each list in braces must make the parameter it is given to: an object of that
         // class, by a constructor that is chosen or member by member.
@@ -5858,10 +5894,15 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
             e.category = static_cast<u8>((*kept >> 32) & 3);
             e.is_null = ((*kept >> 34) & 1) != 0;
             e.bit_width = static_cast<u8>(*kept >> 40);
+            // (Found not valid when it was typed: so again, "decltype(T::query(P{}), void())"
+            // asked twice of one partial specialization's arguments.)
+            if ((*kept >> 35) & 1) t->invalid = true;
             return e;
         }
+        bool was_invalid = t->invalid;
         Expr e = type_expr_uncached(t, node, depth);
-        s->inst_exprs.put(key, u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{e.bit_width} << 40));
+        bool found_invalid = t->invalid && !was_invalid;
+        s->inst_exprs.put(key, u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{found_invalid} << 35) | (u64{e.bit_width} << 40));
         return e;
     }
     // Kept by node: an operand is asked about by each expression above it.
@@ -6843,38 +6884,93 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
     return r;
 }
 
-QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid) {
+// A typer for the expression at `node` in `env`, as unevaluated_type types it. False if there
+// is none: in the function's own declaration, which the typer cannot begin in.
+static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     const Parser* p = s->p;
-    *invalid = false;
-    if (node == 0 || env.of == 0 || s->unevaluated > 8) return 0;
+    if (node == 0 || env.of == 0 || s->unevaluated > 8) return false;
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
-    Typer t = {};
+    *t = {};
     if (fn == 0) {
         // In no function: a variable template's or a static member's initializer, in an instance.
-        if (env.inst == 0) return 0;
-        t.s = s;
-        t.env = env;
-        t.function = env.of;
-        t.body_inst = env.inst;
-        t.judging = true;
-    } else {
-        // (In the function's own declaration the typer cannot begin: it reads the function's type.)
-        const DeclSyntax* sx = syntax_or_null(s, fn);
-        u32 tok = p->nodes.data[node].tok;
-        if (sx == nullptr || (tok >= sx->spec_first && tok < sx->decl_end)) return 0;
-        if (env.inst != 0) {
-            typer_begin_inst(s, &t, fn, env.inst);
-        } else {
-            typer_begin(s, &t, fn);
-        }
+        if (env.inst == 0) return false;
+        t->s = s;
+        t->env = env;
+        t->function = env.of;
+        t->body_inst = env.inst;
+        t->judging = true;
+        return true;
     }
+    // (In the function's own declaration the typer cannot begin: it reads the function's type.)
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    u32 tok = p->nodes.data[node].tok;
+    if (sx == nullptr || (tok >= sx->spec_first && tok < sx->decl_end)) return false;
+    if (env.inst != 0) {
+        typer_begin_inst(s, t, fn, env.inst);
+    } else {
+        typer_begin(s, t, fn);
+    }
+    return true;
+}
+
+bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return false;
+    ++s->unevaluated;
+    Expr e = type_expr(&t, node, 0);
+    --s->unevaluated;
+    const u64* chosen = e.type != 0 ? s->callees.find(node_key(&t, node)) : nullptr;
+    if (chosen == nullptr || static_cast<u32>(*chosen >> 32) >= 0xFFFFFFF0u || static_cast<u32>(*chosen) == 0) return false;
+    *fn = static_cast<u32>(*chosen);
+    *inst = static_cast<u32>(*chosen >> 32);
+    return true;
+}
+
+QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid) {
+    *invalid = false;
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return 0;
     ++s->unevaluated;
     Expr e = type_expr(&t, node, 0);
     --s->unevaluated;
     if (t.invalid) *invalid = true;
     if (e.type == 0 || is_unresolved(s, e.type)) return 0;
     return e.type;
+}
+
+// Whether the expression at `node` certainly is not valid where env says, as an operand that is
+// typed but not evaluated: "static_cast<void>(T::query(P{}))" where that call is no call.
+bool unevaluated_invalid(Sema* s, u32 node, Env env) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return false;
+    ++s->unevaluated;
+    type_expr(&t, node, 0);
+    bool invalid = t.invalid || expr_valid(&t, node, 0) == 0;
+    --s->unevaluated;
+    return invalid;
+}
+
+// "decltype(v)" of a name alone, where it names a variable, a parameter, a data member or a
+// variable template's specialization ("decltype(P::template static_query_v<T>)"): the type
+// declared for it, which is no reference unless declared one. 0 where it names none of those.
+static QualType declared_type_of_name(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (n.kind != NodeKind::Name || !resolve_name(t, n, &decl, &inst)) return 0;
+    DeclKind kind = s->p->decls.data[decl].kind;
+    if (kind == DeclKind::VarTemplate) {
+        u32 pattern = 0;
+        u32 var_inst = 0;
+        if (!variable_instance(t, n, &pattern, &var_inst)) return 0;
+        decl = pattern;
+        inst = var_inst;
+        kind = DeclKind::Var;
+    }
+    if (kind != DeclKind::Var && kind != DeclKind::Param && kind != DeclKind::Field) return 0;
+    QualType declared = expr_decl_type(s, decl, inst);
+    return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
 }
 
 // The type "decltype(operand)" stands for in instance env.inst of template env.of, where the
@@ -6892,8 +6988,10 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     Expr e = type_expr(&t, operand, 0);
     // (One with no type may be one that certainly has none: the alias is no type then.)
     if (e.type == 0 && !t.invalid && expr_valid(&t, operand, 0) == 0) t.invalid = true;
+    QualType named = e.type != 0 && !t.invalid ? declared_type_of_name(&t, s->p->nodes.data[operand]) : 0;
     --s->unevaluated;
     if (t.invalid) *invalid = true;
+    if (named != 0) return named;
     if (e.type == 0 || is_unresolved(s, e.type)) return 0;
     return e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
 }
@@ -7071,6 +7169,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         u32 inst = 0;
         if (resolve_name(&t, n, &decl, &inst)) {
             DeclKind kind = p->decls.data[decl].kind;
+            if (kind == DeclKind::VarTemplate) out = declared_type_of_name(&t, n);
             if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field) {
                 QualType declared = expr_decl_type(s, decl, inst);
                 if (declared != 0 && !is_unresolved(s, declared)) {

@@ -1,0 +1,10 @@
+// "T::query(1)" with T a reference to a class names nothing: a reference has no members, so a
+// partial specialization that asks for it is not chosen (asio's static_proxy<const E&>).
+template <class T, class U = void> struct vt { using type = U; };
+struct E { static constexpr int query(int) { return 3; } };
+template <class T, class = void> struct tr { static constexpr bool v = false; };
+template <class T> struct tr<T, typename vt<decltype(T::query(1))>::type> { static constexpr bool v = true; };
+template <bool C, class A, class B> struct cond { using type = A; };
+template <class T, class = void> struct tr2 { static constexpr bool v = false; };
+template <class T> struct tr2<T, typename vt<decltype(cond<true, T, int>::type::query(1))>::type> { static constexpr bool v = true; };
+int run() { return tr<const E&>::v + 10 * tr<E>::v + 100 * tr2<const E&>::v + 1000 * tr2<E>::v + 10000 * tr<E&&>::v; }

@@ -1637,6 +1637,7 @@ static bool array_of_arrays(Eval* e, const Node& in, const Type& array, Value* p
 }
 
 bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth);
+Expr value_expr(Sema* s, const Value& v);
 bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth);
 
 Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
@@ -1677,6 +1678,21 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
             if (n.first == 0 || !eval(e, n.first, result, depth + 1)) {
                 fail(e, Why::Call);
                 return Flow::Fail;
+            }
+            if (is_record_value(s, *result) && e->env.of != 0 && p->decls.data[e->env.of].kind == DeclKind::Function) {
+                // An object of another class, "return never_t();" from a function that returns
+                // blocking_t: the result made from it, by its converting constructor.
+                QualType fn_type = decl_type(s, e->env.of, e->env.inst);
+                const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+                QualType returned = ft.kind == TypeKind::Function && !is_unresolved(s, ft.a) ? canonical(s, ft.a) & ~kQualMask : 0;
+                if (returned != 0 && type_of(s, returned).kind == TypeKind::Record && returned != (canonical(s, result->type) & ~kQualMask)) {
+                    Value given = *result;
+                    Expr typed = value_expr(s, given);
+                    if (!construct(e, returned, &given, &typed, 1, result, depth + 1)) {
+                        fail(e, Why::Call);
+                        return Flow::Fail;
+                    }
+                }
             }
             return Flow::Return;
         case NodeKind::If: {
@@ -2584,6 +2600,26 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     const Type ft = canonical_type(s, fn_type);
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
         QualType pt = s->type_lists.data[ft.b + i];
+        if (!is_unresolved(s, pt) && args[i].object != 0 && e->cells != nullptr && is_record_value(s, args[i])) {
+            // An object of another class, "query(tracked_t())" for a parameter of class
+            // outstanding_work_t: the parameter made from it, by its converting constructor.
+            const Type ct = canonical_type(s, pt);
+            QualType target = canonical(s, ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef ? ct.a : pt) & ~kQualMask;
+            QualType given = canonical(s, args[i].type) & ~kQualMask;
+            const Type tc = canonical_type(s, target);
+            const Type gc = canonical_type(s, given);
+            if (tc.kind == TypeKind::Record && gc.kind == TypeKind::Record && target != given) {
+                bool derived = false;
+                Why why = Why::None;
+                if (!is_base_of(s, Entity{tc.a, tc.d}, Entity{gc.a, gc.d}, &derived, &why, 0)) return fail(e, why == Why::None ? Why::Call : why);
+                if (!derived) {
+                    Value from = args[i];
+                    Expr typed = value_expr(s, from);
+                    if (!construct(e, target, &from, &typed, 1, &args[i], depth + 1)) return fail(e, Why::Call);
+                }
+            }
+            continue;
+        }
         if (is_unresolved(s, pt) || args[i].object != 0 || args[i].width == 0) continue;
         const Type ct = canonical_type(s, pt);
         QualType target = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef ? ct.a : pt;
@@ -2647,6 +2683,19 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     }
     *out = result;
     return true;
+}
+
+// Whether what is evaluated for `of` has no "this" to call a member function on: in a class's
+// own arguments (a partial specialization's), outside every function, or in a function that is
+// not a member or is a static one.
+static bool no_this_here(Sema* s, u32 of) {
+    const Parser* p = s->p;
+    if (of == 0) return true;
+    const Decl& d = p->decls.data[of];
+    if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate) return true;
+    if (d.kind != DeclKind::Function) return false;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    return is_static_member(s, of);
 }
 
 bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
@@ -2727,6 +2776,27 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         // ("f()" naming a member function, in another of the same object's: that object.)
         if (found != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) this_value = e->this_value;
+        if (found != 0 && callee.extra != 0 && callee.extra != callee.tok && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class &&
+            !(p->decls.data[found].flags & kDeclFriend) && no_this_here(s, e->env.of)) {
+            // "Q::value()" of member functions none of which is static, from where there is no
+            // object at all (a partial specialization's arguments): no call, as substitution
+            // fails ([expr.prim.id]/3).
+            bool any_static = false;
+            bool any_function = false;
+            u32 scope = p->decls.data[found].scope;
+            for (u32 x = found, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+                const Decl& xd = p->decls.data[x];
+                if (xd.scope != scope || xd.name != p->decls.data[found].name) continue;
+                u32 fn = xd.kind == DeclKind::FunctionTemplate ? xd.target : x;
+                if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) {
+                    any_static = true;  // (something else of that name: not judged here)
+                    continue;
+                }
+                any_function = true;
+                if (is_static_member(s, fn)) any_static = true;
+            }
+            if (any_function && !any_static) return fail(e, Why::Substitution);
+        }
     }
     // The arguments' values.
     Value args[16];  // plain-data-ok: filled below up to `argc`
@@ -2822,7 +2892,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             bool all_typed = true;
             for (u32 i = 0; i < argc; ++i) {
                 const Value& v = args[i];
-                if (v.object != 0) all_typed = false;
+                // (An object of a class: of its type, as a temporary is, "query(tracked_t())"
+                // deducing P of "P&&".)
+                if (v.object != 0 && !is_record_value(s, v)) all_typed = false;
                 typed[i].type = v.type != 0 ? v.type : type_builtin(s, v.width == 64 ? (v.is_unsigned ? Builtin::ULongLong : Builtin::LongLong) : (v.is_unsigned ? Builtin::UInt : Builtin::Int));
             }
             u32 made = 0;
@@ -2843,6 +2915,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 // (An object of the parameter's class, or a vector of its vector type.)
                 if (ct.kind == TypeKind::Record) {
                     viable = is_record_value(s, args[i]) && ct.kind == TypeKind::Record && ct.a == canonical_type(s, args[i].type).a && ct.d == canonical_type(s, args[i].type).d;
+                    if (!viable && is_record_value(s, args[i]) && (e->cells != nullptr) && canonical_type(s, args[i].type).kind == TypeKind::Record) {
+                        // (An object of another class the parameter's converts from, by a
+                        // constructor: made from it as the function is run.)
+                        Expr given = value_expr(s, args[i]);
+                        given.category = kPrvalue;
+                        viable = expr_converts(s, given, type_record(s, ct.a, ct.d)) == 1;
+                    }
                 } else {
                     QualType held = canonical(s, pt) & ~kQualMask;
                     if (type_of(s, held).kind == TypeKind::LValueRef || type_of(s, held).kind == TypeKind::RValueRef) held = canonical(s, type_of(s, held).a) & ~kQualMask;
@@ -3245,7 +3324,8 @@ static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
     Sema* s = e->s;
     if (op == Tok::AmpAmp || op == Tok::PipePipe) return eval(e, node, out, depth);
     Eval own = *e;
-    if (eval(&own, node, out, depth) && !is_record_value(s, *out)) {
+    bool made = eval(&own, node, out, depth);
+    if (made && !is_record_value(s, *out)) {
         *e = own;
         return true;
     }
@@ -3256,9 +3336,84 @@ static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
         *out = converted;
         return true;
     }
+    // (An object of a class that converts to nothing the operator takes: the object, for the
+    // operator function of its class, where there are cells to keep it in.)
+    if (made && e->cells != nullptr) {
+        *e = own;
+        return true;
+    }
     *e = own;
     if (e->why == Why::None) fail(e, Why::Constant);
     return false;
+}
+
+// "a op b" of a binary operator (Eval's own case, with or without cells for objects).
+static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
+    Sema* s = e->s;
+    Tok op = static_cast<Tok>(n.op);
+    Value a = {};
+    u32 right = s->p->nodes.data[n.first].next;
+    if (!eval_operand(e, n.first, op, &a, depth + 1)) {
+        // "A && B" where A needs the answer being worked out (a trait asked about
+        // itself while its specializations are chosen) and B cannot be written with
+        // these arguments: the arguments do not fit, which is an answer. So is B
+        // deciding the whole by itself.
+        // (Likewise where A is only not worked out here, a trait this does not compute:
+        // B that is false decides "A && B", and B that is true "A || B".)
+        Why first = e->why;
+        if (first == Why::Substitution || (op != Tok::AmpAmp && op != Tok::PipePipe) || right == 0) return false;
+        e->why = Why::None;
+        Value b = {};
+        if (!eval(e, right, &b, depth + 1)) {
+            if (e->why != Why::Substitution) e->why = first;
+            return false;
+        }
+        if (is_true(b) != (op == Tok::PipePipe)) return fail(e, first);
+        *out = bool_value(s, is_true(b));
+        return true;
+    }
+    if (op == Tok::AmpAmp && !is_true(a)) {
+        *out = bool_value(s, false);
+        return true;
+    }
+    if (op == Tok::PipePipe && is_true(a)) {
+        *out = bool_value(s, true);
+        return true;
+    }
+    Value b = {};
+    if (!eval_operand(e, right, op, &b, depth + 1)) return false;
+    if (op == Tok::AmpAmp || op == Tok::PipePipe) {
+        *out = bool_value(s, is_true(b));
+        return true;
+    }
+    if (is_record_value(s, a) || is_record_value(s, b)) {
+        // Of an object of a class: the operator function typing chooses, "a == b" by a
+        // constexpr "friend bool operator==(const T&, const T&)" or a member taking b.
+        u32 fn = 0;
+        u32 fn_inst = 0;
+        if (!operator_function(s, node, e->env, &fn, &fn_inst)) return fail(e, Why::Constant);
+        u32 defined = definition_of(s, fn, fn_inst);
+        if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+        QualType fn_type = decl_type(s, fn, fn_inst);
+        const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c == 0 || ft.c > 2 || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) {
+            return fail(e, Why::Call);
+        }
+        Value args[2] = {a, b};
+        if (ft.c == 1) return run_function(e, fn, fn_inst, fn_type, args + 1, 1, a, out, depth);
+        return run_function(e, fn, fn_inst, fn_type, args, 2, Value{}, out, depth);
+    }
+    if (a.object != 0 || b.object != 0) return pointer_binary(e, op, a, b, out);
+    if (!apply_binary(s, op, a, b, out)) return fail(e, Why::Constant);
+    if ((op == Tok::Pipe || op == Tok::Amp || op == Tok::Caret) && a.type != 0 && b.type != 0 &&
+        (canonical(s, a.type) & ~kQualMask) == (canonical(s, b.type) & ~kQualMask)) {
+        // "A | B" of an enum class's values, which no built-in operator takes: the one
+        // the program declares for its flags (Unreal's ENUM_CLASS_FLAGS), whose value
+        // is the enum's of those bits.
+        const Type ct = canonical_type(s, a.type);
+        if (ct.kind == TypeKind::Enum && expr_is_scoped_enum(s, ct)) out->type = canonical(s, a.type) & ~kQualMask;
+    }
+    return true;
 }
 
 bool eval(Eval* e, u32 node, Value* out, u32 depth) {
@@ -3351,52 +3506,33 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         }
         case NodeKind::Binary: {
             Tok op = static_cast<Tok>(n.op);
-            Value a = {};
             u32 right = s->p->nodes.data[n.first].next;
-            if (!eval_operand(e, n.first, op, &a, depth + 1)) {
-                // "A && B" where A needs the answer being worked out (a trait asked about
-                // itself while its specializations are chosen) and B cannot be written with
-                // these arguments: the arguments do not fit, which is an answer. So is B
-                // deciding the whole by itself.
-                // (Likewise where A is only not worked out here, a trait this does not compute:
-                // B that is false decides "A && B", and B that is true "A || B".)
-                Why first = e->why;
-                if (first == Why::Substitution || (op != Tok::AmpAmp && op != Tok::PipePipe) || right == 0) return false;
-                e->why = Why::None;
-                Value b = {};
-                if (!eval(e, right, &b, depth + 1)) {
-                    if (e->why != Why::Substitution) e->why = first;
-                    return false;
+            if (e->cells == nullptr && op != Tok::AmpAmp && op != Tok::PipePipe && right != 0) {
+                // Outside any call, of objects calls or constructors make ("A::value() ==
+                // B::value()" of classes, by their operator==): cells for them, gone after.
+                NodeKind lk = s->p->nodes.data[n.first].kind;
+                NodeKind rk = s->p->nodes.data[right].kind;
+                bool makes = lk == NodeKind::Call || lk == NodeKind::Construct || rk == NodeKind::Call || rk == NodeKind::Construct;
+                if (makes) {
+                    Eval probe = *e;
+                    if (eval_binary_plain(&probe, node, n, out, depth)) {
+                        *e = probe;
+                        return true;
+                    }
+                    if (probe.why == Why::Substitution) return fail(e, Why::Substitution);
+                    Temp temp = temp_begin(&s->scratch);
+                    Cells own = {};
+                    own.cap = 1024;
+                    own.data = push_array<Value>(&s->scratch, own.cap);
+                    e->cells = &own;
+                    bool ok = eval_binary_plain(e, node, n, out, depth);
+                    if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+                    e->cells = nullptr;
+                    temp_end(temp);
+                    return ok;
                 }
-                if (is_true(b) != (op == Tok::PipePipe)) return fail(e, first);
-                *out = bool_value(s, is_true(b));
-                return true;
             }
-            if (op == Tok::AmpAmp && !is_true(a)) {
-                *out = bool_value(s, false);
-                return true;
-            }
-            if (op == Tok::PipePipe && is_true(a)) {
-                *out = bool_value(s, true);
-                return true;
-            }
-            Value b = {};
-            if (!eval_operand(e, right, op, &b, depth + 1)) return false;
-            if (op == Tok::AmpAmp || op == Tok::PipePipe) {
-                *out = bool_value(s, is_true(b));
-                return true;
-            }
-            if (a.object != 0 || b.object != 0) return pointer_binary(e, op, a, b, out);
-            if (!apply_binary(s, op, a, b, out)) return fail(e, Why::Constant);
-            if ((op == Tok::Pipe || op == Tok::Amp || op == Tok::Caret) && a.type != 0 && b.type != 0 &&
-                (canonical(s, a.type) & ~kQualMask) == (canonical(s, b.type) & ~kQualMask)) {
-                // "A | B" of an enum class's values, which no built-in operator takes: the one
-                // the program declares for its flags (Unreal's ENUM_CLASS_FLAGS), whose value
-                // is the enum's of those bits.
-                const Type ct = canonical_type(s, a.type);
-                if (ct.kind == TypeKind::Enum && expr_is_scoped_enum(s, ct)) out->type = canonical(s, a.type) & ~kQualMask;
-            }
-            return true;
+            return eval_binary_plain(e, node, n, out, depth);
         }
         case NodeKind::Conditional: {
             Value c = {};
@@ -3406,7 +3542,13 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             // Only the branch taken has to be a constant.
             return eval(e, is_true(c) ? yes : no, out, depth + 1);
         }
-        case NodeKind::Comma: return eval(e, n.last, out, depth + 1);
+        case NodeKind::Comma:
+            // (What stands before the last must be valid too: "(static_cast<void>(T::query(P{})),
+            // true)" in an enable_if is no constant where that call is no call.)
+            for (u32 c = n.first; c != 0 && c != n.last; c = s->p->nodes.data[c].next) {
+                if (unevaluated_invalid(s, c, e->env)) return fail(e, Why::Substitution);
+            }
+            return eval(e, n.last, out, depth + 1);
         case NodeKind::Name:
             // (A field of the object a constructor makes.)
             if (n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::Field && is_record_value(s, e->this_value)) return eval_member(e, node, out, depth);
@@ -3526,6 +3668,30 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 } else if (!eval(e, operand, &v, depth + 1)) {
                     return false;
                 }
+            }
+            if (is_record_value(s, v)) {
+                // An object, "static_cast<P&&>(p)": itself, as a reference to its class or as its
+                // class names it. (Of another class: made from it, where objects can be made.)
+                const Type tc = canonical_type(s, type);
+                QualType target = canonical(s, tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef ? tc.a : type) & ~kQualMask;
+                if (target == (canonical(s, v.type) & ~kQualMask)) {
+                    *out = v;
+                    return true;
+                }
+                if (e->cells == nullptr || canonical_type(s, target).kind != TypeKind::Record || n.kind == NodeKind::CStyleCast ||
+                    kw_at(s, n.tok) != Kw::static_cast_) {
+                    return fail(e, Why::Constant);
+                }
+                const Type to = canonical_type(s, target);
+                const Type from = canonical_type(s, v.type);
+                bool derived = false;
+                Why base_why = Why::None;
+                // (To a base of its class, its part of it: not followed yet.)
+                if (from.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &base_why, 0) || derived) {
+                    return fail(e, Why::Constant);
+                }
+                Expr typed = value_expr(s, v);
+                return construct(e, target, &v, &typed, 1, out, depth + 1);
             }
             bool ok = false;
             *out = convert_to(s, v, type, &ok);
@@ -3696,7 +3862,27 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     Value result = {};
     QualType result_type = 0;
     const Decl d = p->decls.data[decl];
-    if (d.init == 0) {
+    // (A constexpr object of a class with no initializer, "static constexpr tracked_t tracked;":
+    // made by its default constructor, which must be constexpr.)
+    bool made_by_default = false;
+    if (d.init == 0 && d.kind == DeclKind::Var) {
+        const DeclSyntax* syntax = syntax_or_null(s, decl);
+        bool is_constexpr = false;
+        for (u32 t = syntax != nullptr ? syntax->spec_first : 0; syntax != nullptr && t < syntax->spec_end; ++t) {
+            if (kw_at(s, t) == Kw::constexpr_) is_constexpr = true;
+        }
+        QualType type = decl_type(s, decl, inst);
+        const Type tc = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        made_by_default = is_constexpr && tc.kind == TypeKind::Record;
+        if (!made_by_default && tc.kind == TypeKind::Record) {
+            // (Or of a class that holds nothing, "static const tracked_t tracked;" as asio
+            // declares it for MSVC: copying it reads nothing, so a constant may.)
+            Why layout_why = Why::None;
+            const RecordLayout* layout = layout_of(s, tc.a, tc.d, &layout_why);
+            made_by_default = layout != nullptr && (layout->flags & kLayoutEmpty) != 0;
+        }
+    }
+    if (d.init == 0 && !made_by_default) {
         reason = Why::Constant;
     } else {
         QualType type = decl_type(s, decl, inst);
@@ -3720,7 +3906,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             // }".)
             PacksAside aside = packs_aside_begin(s);
             u32 init = d.init;
-            const Node in = p->nodes.data[init];
+            const Node in = init != 0 ? p->nodes.data[init] : Node{};
             QualType record = is_auto ? 0 : canonical(s, type) & ~kQualMask;
             TypeKind kind = record != 0 ? canonical_type(s, record).kind : TypeKind::None;
             const Type array = kind == TypeKind::Array ? canonical_type(s, record) : Type{};

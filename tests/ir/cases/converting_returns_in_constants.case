@@ -1,0 +1,18 @@
+// A constexpr function that returns an object of another class, "return never_t();" from one
+// that returns blocking_t: the result made by the returned class's converting constructor, in
+// a constant (asio's blocking properties).
+template <int I> struct nev;
+template <int I = 0> struct blk {
+  constexpr blk() : v(0) {}
+  constexpr blk(nev<I>) : v(3) {}
+  friend constexpr bool operator==(const blk& a, const blk& b) { return a.v == b.v; }
+  int v;
+};
+template <int I> struct nev {
+  constexpr nev() {}
+  static constexpr blk<I> value() { return nev(); }
+};
+template <class T> struct SQ { static constexpr blk<0> value() { return blk<0>(nev<0>()); } };
+template <class T> int t4() { if constexpr (nev<0>::value() == SQ<T>::value()) return 1; else return 2; }
+template <class T> int t5() { if constexpr (nev<0>::value() == blk<0>()) return 1; else return 2; }
+int run() { return t4<int>() + 10 * t5<int>(); }

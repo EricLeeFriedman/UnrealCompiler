@@ -1011,7 +1011,7 @@ QualType read_specifiers(Reader* r) {
                     } else {
                         bool invalid = false;
                         QualType operand = r->pos == after ? decltype_type(s, t, r->env, &invalid) : 0;
-                        named = operand != 0 ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
+                        named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
                     }
                     continue;
                 }

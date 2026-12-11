@@ -10239,6 +10239,33 @@ Val cast_expr(Emit* e, u32 node) {
         construct_into(e, typed.type & ~kQualMask, node, true, made.text);
         return made;
     }
+    if (typed.category != kPrvalue && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_) {
+        // "static_cast<const T&>(p)" of an object of a class T is not related to: a temporary T
+        // made from it, as "const T& t(p);" binds ([expr.static.cast]/4).
+        Expr operand = body_expr(&e->typer, n.last);
+        QualType from = operand.type != 0 ? canonical(s, operand.type) & ~kQualMask : 0;
+        QualType to = canonical(s, typed.type) & ~kQualMask;
+        const Type fc = from != 0 ? canonical_type(s, from) : Type{};
+        const Type tc = canonical_type(s, to);
+        if (from != to && fc.kind == TypeKind::Record && tc.kind == TypeKind::Record && (typed.category == kXvalue || (qt_quals(canonical(s, typed.type)) & kQualConst))) {
+            bool up = false;
+            bool down = false;
+            Why why = Why::None;
+            bool known = is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &up, &why, 0) && is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &down, &why, 0);
+            bool related = !known || up || down;
+            if (!related) {
+                Str holder = converted_for_reference(e, n.last, to);
+                if (e->why != nullptr) return Val{};
+                if (holder.len == 0) return fail(e, "a cast to a reference to a class that is not a base");
+                Val v = {};
+                v.text = holder;
+                v.type = typed.type;
+                v.scalar = scalar_of(s, typed.type);
+                v.is_lvalue = true;
+                return v;
+            }
+        }
+    }
     if (typed.category != kPrvalue) {
         // A cast to a reference names the same object: "static_cast<T&&>(x)" is x. To a base
         // class, the base's part of it.

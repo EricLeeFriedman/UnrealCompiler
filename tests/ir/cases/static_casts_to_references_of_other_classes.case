@@ -1,0 +1,17 @@
+// "static_cast<const T&>(p)" of an object of a class T is not related to: a temporary T made
+// from it by T's converting constructor, as "const T& t(p);" would bind (asio's any_executor
+// prefer). To a base or a derived class, the same object.
+struct In { int v; };
+struct Wrap { constexpr Wrap(const In& i) : x(i.v + 1) {} int x; };
+struct Base { int b; };
+struct Der : Base { int d; };
+static int get(const Wrap* w) { return w->x; }
+int run() {
+  In i{41};
+  Der d;
+  d.b = 3;
+  d.d = 4;
+  const Base& br = static_cast<const Base&>(d);
+  const Der& dr = static_cast<const Der&>(br);
+  return get(&static_cast<const Wrap&>(i)) + static_cast<Wrap&&>(i).x * 100 + dr.d * 10000 + br.b * 100000;
+}

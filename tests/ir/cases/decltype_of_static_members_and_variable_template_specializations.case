@@ -1,0 +1,22 @@
+// decltype of a static data member or of a variable template's specialization, named alone in
+// a class template: the type declared for it, "const ow", not a reference to it. A function
+// that returns it returns a value (asio's static_query_trait<T, P>::value()).
+struct ow { constexpr ow() : v(3) {} int v; };
+struct P {
+  static constexpr const ow x = ow();
+  template <class E> static constexpr const ow sq = ow();
+};
+template <class E, class Pr> struct tr {
+  using r1 = decltype(Pr::x);
+  using r2 = decltype(Pr::template sq<E>);
+  static constexpr r1 v1() { return Pr::x; }
+  static constexpr r2 v2() { return Pr::template sq<E>; }
+};
+template <class E> constexpr const ow gsq = ow();
+template <class E> struct tr3 { using r3 = decltype(gsq<E>); static constexpr r3 v3() { return gsq<E>; } };
+template <class A, class B> struct same { static constexpr int value = 0; };
+template <class A> struct same<A, A> { static constexpr int value = 1; };
+int run() {
+  return tr<int, P>::v1().v + tr<int, P>::v2().v + tr3<int>::v3().v + 10 * same<tr<int, P>::r2, const ow>::value +
+         100 * same<tr3<int>::r3, const ow>::value;
+}

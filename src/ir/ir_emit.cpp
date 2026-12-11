@@ -10454,9 +10454,30 @@ Val expr(Emit* e, u32 node) {
             u64 size_from = 0;
             u32 align = 0;
             Why why = Why::None;
-            if (to.kind == kNone || to.kind == kVoid || !sema_size_align(s, typed.type, &size_to, &align, &why) || !sema_size_align(s, from.type, &size_from, &align, &why) ||
+            u32 align_to = 1;
+            if (to.kind == kVoid || !sema_size_align(s, typed.type, &size_to, &align_to, &why) || !sema_size_align(s, from.type, &size_from, &align, &why) ||
                 size_to != size_from || from.bit_width != 0) {
                 return fail(e, "a bit cast between these types");
+            }
+            if (to.kind == kNone) {
+                // To an object of a class (a trivially copyable one, "BitCast<VFloat>(Bits)"):
+                // a temporary of it, given x's bytes.
+                if (canonical_type(s, typed.type).kind != TypeKind::Record) return fail(e, "a bit cast between these types");
+                Str source = from.text;
+                if (!from.is_lvalue) {
+                    if (from.scalar.kind == kNone || from.scalar.kind == kVoid) return fail(e, "a bit cast of a temporary object");
+                    source = temp_slot(e, static_cast<u32>(size_from), align);
+                    store(e, from, source);
+                }
+                Val made = {};
+                made.type = canonical(s, typed.type) & ~kQualMask;
+                made.is_lvalue = true;
+                made.text = temp_slot(e, static_cast<u32>(size_to), align_to);
+                ensure_block(e);
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align 1 %.*s, i64 %llu, i1 false)\n", align_to, S(made.text), S(source),
+                     static_cast<unsigned long long>(size_to));
+                return made;
             }
             Val bytes = {};
             bytes.type = typed.type;

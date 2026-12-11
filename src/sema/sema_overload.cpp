@@ -348,7 +348,14 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 }
                 QualType type = deduced == 1 ? decl_type(s, fn, made) : 0;
                 const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-                if (ft.kind != TypeKind::Function || ft.c != 1) {
+                // (Its parameters after the first given by default: "FPCGAttributeIdentifier(const
+                // T& InName, FPCGMetadataDomainID InMetadataDomainID = Default)".)
+                u32 declared = 0;
+                bool pack = false;
+                u32 needed = ft.kind == TypeKind::Function ? required_params(s, fn, &declared, &pack) : 0;
+                // (One that needs more arguments takes not one: "pair(_Other1&&, _Other2&&)".)
+                if (ft.kind == TypeKind::Function && !pack && declared == ft.c && needed > 1) continue;
+                if (ft.kind != TypeKind::Function || ft.c == 0 || (ft.c != 1 && (pack || declared != ft.c))) {
                     unknown = true;
                     continue;
                 }
@@ -1047,9 +1054,10 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         u32 tmpl = rc.d != 0 ? s->insts.data[rc.d].tmpl : 0;
         Str name = tmpl != 0 && s->p->decls.data[tmpl].name != 0 && s->p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, s->p->decls.data[tmpl].name) : Str{};
         bool to_list = name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
-        if (to_list && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record && s->insts.data[rc.d].arg_count == 1) {
-            // (Though a first initializer of a class that does not convert to the element type
-            // rules it out: "insert({Key, {}})" is not "insert(std::initializer_list<Pair>)".)
+        if (to_list && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void && s->insts.data[rc.d].arg_count == 1) {
+            // (Though a first initializer that does not convert to the element type rules it out:
+            // "insert({Key, {}})" is not "insert(std::initializer_list<Pair>)", nor is
+            // "insert({OldIndex, NewIndex})" of two numbers.)
             const TArg element_arg = s->targs.data[s->insts.data[rc.d].first_arg];
             if (element_arg.kind == ArgKind::Type && element_arg.type != 0 && !is_unresolved(s, element_arg.type)) {
                 Expr first = expr_of_declared(s, arg.type, false);
@@ -1261,6 +1269,7 @@ struct Set {
     u32 using_depth;   // how many using-declarations deep the declarations being added are
     Entity using_class;  // while using_depth is not 0: the class the outermost one is in, if in a class
     u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
+    u32 directives_at; // an operator's token, where `before` is 0: the using-directives of blocks open there count
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
     bool overflow;     // more candidates than are looked at: nothing is decided
@@ -1347,6 +1356,15 @@ bool type_names_deducible(Sema* s, QualType t, u32 depth) {
             const Inst& in = s->insts.data[c.d];
             for (u32 i = 0; i < in.arg_count; ++i) {
                 if (arg_names_deducible(s, s->targs.data[in.first_arg + i], depth + 1)) return true;
+            }
+            return false;
+        }
+        case TypeKind::Function: {
+            // "void(const typename M::Key&, int)": deducible if the result or any parameter is.
+            if (is_unresolved(s, c.a) && type_names_deducible(s, c.a, depth + 1)) return true;
+            for (u32 i = 0; i < c.c; ++i) {
+                QualType param = s->type_lists.data[c.b + i];
+                if (is_unresolved(s, param) && type_names_deducible(s, param, depth + 1)) return true;
             }
             return false;
         }
@@ -2036,7 +2054,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     u32 seen[96] = {};
     u32 seen_count = 0;
     u32 local[16] = {};
-    u32 local_count = block_directives(s, from, set->before, local, 16);
+    u32 local_count = block_directives(s, from, set->before != 0 ? set->before : set->directives_at, local, 16);
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
     for (u32 sc = from != 0 ? p->decls.data[from].scope : 0; sc != 0; sc = p->scopes.data[sc].parent) {
@@ -2196,13 +2214,17 @@ OverloadResult choose(Set* set) {
     // (Whether every candidate is far: the built-in operator, which takes operands that are not
     // classes exactly or by a promotion, beats each then.)
     out.all_far = true;
+    out.each_user = true;
     for (const Candidate& c : set->list) {
         if (c.state != kViable && c.state != kMaybe) continue;
         if (c.conv_count == 0 || (c.state == kMaybe && c.is_template)) out.all_far = false;
+        bool user = false;
         for (u32 i = 0; i < c.conv_count; ++i) {
             Rank rank = c.conv[i].rank;
             if (rank == Rank::Exact || rank == Rank::Promotion || (rank == Rank::Unknown && !c.conv[i].user_at_best)) out.all_far = false;
+            if (rank == Rank::User) user = true;
         }
+        if (!user || (c.state == kMaybe && c.is_template)) out.each_user = false;
     }
     if (viable == 0 && maybe == 0) {
         out.kind = Overload::None;
@@ -2384,6 +2406,8 @@ void keep_enum_operators(Set* set, const Expr* operands, u32 count) {
 }  // namespace
 
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
+    u32 operator_at = s->operator_tok;
+    s->operator_tok = 0;
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     out.why = kWhyArgument;
@@ -2398,6 +2422,11 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     u32 scope = function != 0 ? p->decls.data[function].scope : 0;
     while (scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
     u64 key = hash_u64((u64{name} << 32) | scope) ^ (with_reversed ? 0x9E3779B97F4A7C15ull : 0);
+    // (And on the using-directives of the blocks around it: gtest's "using namespace
+    // ::testing::internal2; *os << value;".)
+    u32 local[16] = {};
+    u32 local_count = block_directives(s, function, operator_at, local, 16);
+    for (u32 i = 0; i < local_count; ++i) key = hash_u64(key ^ (u64{local[i]} << 24) ^ 0xD6E8FEB86659FD93ull);
     for (u32 i = 0; i < count; ++i) {
         u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};
         key = hash_u64(key ^ operand ^ (u64{i} << 60));
@@ -2412,6 +2441,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     Set set = {};
     set.s = s;
     set.list.init(&s->scratch, 32);
+    set.directives_at = local_count != 0 ? operator_at : 0;
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
     add_member_candidates(&set, name, &operands[0], operands + 1, count - 1, false);
@@ -2601,7 +2631,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 ++list_constructors;
                 QualType element_type = element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) ? canonical(s, element.type) : kAnyElements;
                 any_element = any_element == 0 || any_element == element_type ? element_type : kAnyElements;
-                if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed == 1) {
+                if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed <= 1) {
                     ++list_alone;
                     list_constructor = x;
                     list_element = element.type;

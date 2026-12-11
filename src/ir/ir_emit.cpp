@@ -288,6 +288,7 @@ struct Emit {
     u32 break_to[64];      // by loop or switch, innermost last
     u32 continue_to[64];   // kNoLabel in a switch outside every loop
     u32 loop_depth;
+    u32 conversion_depth;  // temporaries being made for references, one inside another's making
     u32 case_nodes[1024];   // the Case and Default nodes of the switches being generated, innermost last
     u32 case_labels[1024];
     u32 case_count;
@@ -2970,6 +2971,7 @@ Val local_value(Emit* e, u32 decl, QualType declared);
 void value_into(Emit* e, u32 node, Str to, QualType type);
 Val call_given(Emit* e, u32 node, u32 fn, u32 inst, QualType type, const Val* operands, u32 count, Str into);
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to);
+void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualType type, u32 converter, u32 converter_inst, Str to);
 void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
 bool default_does_nothing(Emit* e, QualType type, u32 depth);
 void bind_member(Emit* e, QualType field_type, u32 init, Str address);
@@ -6091,10 +6093,29 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
         fail(e, "an object of a class that is not plain");
         return Str{};
     }
+    // (A constructor chosen for it that takes the class itself by reference again would make
+    // one more for ever.)
+    if (e->conversion_depth >= 16) {
+        fail(e, "a temporary for a reference made by a constructor that takes one of its own");
+        return Str{};
+    }
     Str holder = temp_slot(e, layout->size, layout->align);
     if (e->why != nullptr) return Str{};
     push_temp(e, holder, target);
+    if (canonical_type(s, from).kind == TypeKind::Record) {
+        // An object of another class with a conversion function to this one that returns it by
+        // value: what that returns ("TSharedPtr<FMessageEndpoint>" from the endpoint's builder),
+        // not a copy made by the class's own constructor, which would take it by reference again.
+        u32 converter_inst = 0;
+        u32 converter = class_conversion_to(s, from, target, &converter_inst, false);
+        if (converter != 0 && !is_reference(s, conversion_target(s, converter, converter_inst))) {
+            converted_into(e, arg, written, from, target, converter, converter_inst, holder);
+            return holder;
+        }
+    }
+    ++e->conversion_depth;
     construct_into(e, target, arg, false, holder);
+    --e->conversion_depth;
     return holder;
 }
 

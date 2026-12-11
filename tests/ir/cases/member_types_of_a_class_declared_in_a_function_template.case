@@ -1,0 +1,22 @@
+struct Base { mutable const int* p = nullptr; };
+template <class T, bool B> struct Inner : Base { int Get() const { return T::Value() + (B ? 1 : 0); } };
+template <class T> struct Holder : Inner<T, T::TGroup::On> {};
+struct FGroup { enum { On = true }; };
+struct FGroup2 { int pad; };
+template <typename F> int TDispatch(F f) {
+  struct FStat_X { typedef FGroup TGroup; static int Value() { return 5; } };
+  static struct Holder<FStat_X> StatPtr;
+  return StatPtr.Get() + f();
+}
+int Plain() {
+  struct FStat_Y { typedef FGroup TGroup; static int Value() { return 6; } };
+  static struct Holder<FStat_Y> StatPtr;
+  return StatPtr.Get();
+}
+
+template <typename F> int A5(F f) { struct L { typedef int I; I a; }; L l{}; return f() + (int)sizeof(l); }
+template <typename F> int A6(F f) { struct L { typedef int I; }; L::I v = 3; return f() + v; }
+template <typename F> int A7(F f) { struct L { typedef FGroup2 G; }; L::G v{}; return f() + v.pad; }
+template <typename F> int A8(F f) { struct L { using G = FGroup2; }; typename L::G v{}; return f() + v.pad; }
+
+int run() { auto f = [] { return 1; }; return TDispatch(f) * 1000 + Plain() * 10 + A5(f) + A6(f) + A7(f) + A8(f); }

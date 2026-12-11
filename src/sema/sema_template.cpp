@@ -2747,6 +2747,17 @@ bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out) {
     return false;
 }
 
+// Whether declaration `decl` is written in a function's body, a member of a class declared
+// there too.
+static bool in_function_body(const Parser* p, u32 decl) {
+    for (u32 sc = p->decls.data[decl].scope, steps = 0; sc > 1 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        ScopeKind kind = p->scopes.data[sc].kind;
+        if (kind == ScopeKind::Function || kind == ScopeKind::Block) return true;
+        if (kind == ScopeKind::Namespace) return false;
+    }
+    return false;
+}
+
 u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside) {
     const Parser* p = s->p;
     *outside = false;
@@ -2760,7 +2771,9 @@ u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside) {
         }
     }
     // (What a function template's body declares is read in the function's instance.)
-    if (cls == 0) return (p->decls.data[decl].flags & kDeclLocal) && inst != 0 && decl_is_dependent(s, decl) ? inst : 0;
+    // (So is what a class its body declares has, "struct FStat_X { typedef FStatGroup_Y TGroup; };"
+    // of DECLARE_SCOPE_CYCLE_COUNTER.)
+    if (cls == 0) return (p->decls.data[decl].flags & kDeclLocal || in_function_body(p, decl)) && inst != 0 && decl_is_dependent(s, decl) ? inst : 0;
     // (What a function's body declares is read in the function's own instance, which for a
     // member template is inside the class's: "using N = decltype(n);" names the body's n.)
     // (So is what the body of a partial specialization's member defined outside it declares:

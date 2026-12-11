@@ -1,0 +1,22 @@
+template <class T> T&& declval();
+template <class A, class B> using common_t = decltype(false ? declval<A>() : declval<B>());
+template <class T> struct is_ptr { static constexpr bool value = false; };
+template <class T> struct is_ptr<T*> { static constexpr bool value = true; };
+template <class T> struct is_ptr<T* const> { static constexpr bool value = true; };
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> struct NotNull {
+  T Val;
+  template <class... A> requires (sizeof...(A) == 1) NotNull(A&&... a) : Val((A&&)a...) {}  // made from the pointer, and converts to it: "b ? p : n" is ill-formed
+  operator T() const { return Val; }
+};
+struct Wrapped { const int* p; operator const int*() const { return p; } };
+// As UE's CoerceToPointer: through "const T*", or through the common type where there is one.
+template <class T> int Coerce(const T* p) { return *p + 100; }
+template <class T, class U, typename enable_if<is_ptr<common_t<const T*, U>>::value, int>::type = 0> int Coerce(const U& u) { const T* p = u; return *p + 200; }
+int run() {
+  int v = 5;
+  NotNull<const int*> n(&v);
+  Wrapped w{&v};
+  return Coerce<int>(n) * 1000 + Coerce<int>(w);  // 105 * 1000 + 205
+}

@@ -1,0 +1,26 @@
+template <typename Sig> class Fn;
+template <typename R, typename... P> class Fn<R(P...)> {
+  void* o = nullptr;
+  R (*call)(void*, P...) = nullptr;
+public:
+  Fn() = default;
+  template <typename F> Fn(F&& f) : o((void*)&f), call([](void* p, P... a) -> R { return (*(F*)p)(a...); }) {}
+  explicit operator bool() const { return o != nullptr; }
+  R operator()(P... a) const { return call(o, a...); }
+};
+struct M { using KeyType = int; int n; };
+template <typename MapType>
+int Visit(const MapType& m, Fn<void(const typename MapType::KeyType&, int)>&& pv = {}) {
+  if (pv) pv(m.n, 10);
+  return m.n + (pv ? 1 : 0);
+}
+template <typename MapType>
+int Peek(const MapType& m, const Fn<int(typename MapType::KeyType)>& f) { return f(m.n); }
+int run() {
+  M m{3};
+  int t = 0;
+  int b = Visit(m, [&t](const int& k, int d) { t += k * d; });
+  int c = Visit(m);
+  int e = Peek(m, [](int k) { return k + 100; });
+  return b * 1000 + c * 100 + t + e;  // 4000 + 300 + 30 + 103
+}

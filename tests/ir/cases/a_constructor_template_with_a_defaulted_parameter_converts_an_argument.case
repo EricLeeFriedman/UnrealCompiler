@@ -1,0 +1,20 @@
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+enum EName { NAME_None = 0, NAME_Other = 1 };
+struct FName { int n; FName() : n(0) {} FName(EName e) : n((int)e + 10) {} };
+struct FIdent {
+  FName Name; int Domain;
+  FIdent() = default;
+  template <typename T = FName, enable_if_t<__is_constructible(FName, T), bool> = true>
+  FIdent(const T& In, int D = 3) : Name(In), Domain(D) {}
+};
+int Take(FIdent N) { return N.Name.n + N.Domain; }
+template <typename T> int TakeT(FIdent N, const T& v) { return N.Name.n * 100 + N.Domain + v; }
+template <typename Func> int WithType(Func Callback) { return Callback(int{}); }
+int run() {
+  int a = Take(NAME_Other);           // 14
+  int b = TakeT(NAME_Other, 5);       // 1108
+  int c = WithType([]<typename T>(T) -> int { T v = T(); return TakeT(NAME_None, v); });  // 1003
+  return a + b + c;
+}

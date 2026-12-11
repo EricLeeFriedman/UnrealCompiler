@@ -189,6 +189,12 @@ QualType add_quals(Sema* s, QualType t, u32 quals) {
         const Type ac = type_of(s, ty.canonical);
         return type_array(s, add_quals(s, ac.a, quals | qt_quals(t)), ac.b, (ac.flags & kTypeIncomplete) != 0);
     }
+    // (A function type or a reference qualified through a name for it, "const T" with T int():
+    // the qualifiers are ignored.)
+    if (ty.kind != TypeKind::Unresolved && ty.kind != TypeKind::Param) {
+        TypeKind ck = ty.canonical != 0 ? type_of(s, ty.canonical).kind : ty.kind;
+        if (ck == TypeKind::Function || ck == TypeKind::LValueRef || ck == TypeKind::RValueRef) return t;
+    }
     return t | quals;
 }
 

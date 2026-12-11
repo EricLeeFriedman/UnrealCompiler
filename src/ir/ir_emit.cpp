@@ -7530,6 +7530,26 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (e->why != nullptr) return Val{};
         return convert(e, value, type, false);
     }
+    if (((str_eq(name, str_lit("__builtin_return_address")) || str_eq(name, str_lit("__builtin_frame_address"))) && argc == 1) ||
+        (str_eq(name, str_lit("_ReturnAddress")) && argc == 0)) {
+        // (Of this function only, level 0: what clang-cl emits for _ReturnAddress too.)
+        Value level = {};
+        Why why = Why::None;
+        if (argc == 1 && (!eval_node(s, args[0], e->typer.env, &level, &why) || level.bits != 0)) return fail(e, "a return or frame address of a level other than 0");
+        bool frame = str_eq(name, str_lit("__builtin_frame_address"));
+        use_intrinsic(e, frame ? "ptr @llvm.frameaddress.p0(i32)" : "ptr @llvm.returnaddress(i32)");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.%s(i32 0)\n", S(v.text), frame ? "frameaddress.p0" : "returnaddress");
+        return v;
+    }
+    if (str_eq(name, str_lit("_AddressOfReturnAddress")) && argc == 0) {
+        use_intrinsic(e, "ptr @llvm.addressofreturnaddress.p0()");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.addressofreturnaddress.p0()\n", S(v.text));
+        return v;
+    }
     if (str_eq(name, str_lit("__builtin_is_constant_evaluated")) && argc == 0) {
         v.text = str_lit("false");  // nothing generated runs at compile time
         return v;
@@ -10099,21 +10119,15 @@ void object_into(Emit* e, u32 node, Str to, QualType type) { construct_into(e, t
 void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualType type, u32 converter, u32 converter_inst, Str to) {
     Sema* s = e->s;
     QualType target = conversion_target(s, converter, converter_inst);
-    if (is_reference(s, target)) {
-        // (One that returns a reference to an object of the class: a copy of that.)
-        if ((canonical(s, canonical_type(s, target).a) & ~kQualMask) != (canonical(s, type) & ~kQualMask) || source.category == kPrvalue) {
-            fail(e, "an object made by a conversion function that returns a reference");
-            return;
-        }
-        Val object = expr(e, node);
-        if (e->why != nullptr) return;
-        Val referred = call_given(e, node, converter, converter_inst, target, &object, 1, Str{});
-        if (e->why != nullptr) return;
-        copy_object(e, to, referred.text, type & ~kQualMask, false, 0);
+    bool by_reference = is_reference(s, target);
+    // (One that returns a reference to an object of the class: a copy of that.)
+    if (by_reference && (canonical(s, canonical_type(s, target).a) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
+        fail(e, "an object made by a conversion function that returns a reference");
         return;
     }
     Val object = {};
     if (source.category == kPrvalue) {
+        // (A temporary of the class converted, ended with the full expression.)
         const RecordLayout* whole = plain_layout(s, from);
         if (whole == nullptr) {
             fail(e, "an object of a class that is not plain");
@@ -10128,6 +10142,12 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
         object = expr(e, node);
     }
     if (e->why != nullptr) return;
+    if (by_reference) {
+        Val referred = call_given(e, node, converter, converter_inst, target, &object, 1, Str{});
+        if (e->why != nullptr) return;
+        copy_object(e, to, referred.text, type & ~kQualMask, false, 0);
+        return;
+    }
     Val made = call_given(e, node, converter, converter_inst, type & ~kQualMask, &object, 1, to);
     (void)made;
 }
@@ -10682,11 +10702,11 @@ Val expr(Emit* e, u32 node) {
                 u32 align = 0;
                 Why why = Why::None;
                 if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList || p->nodes.data[list].next != 0 ||
-                    !sema_size_align(s, typed.type, &size, &align, &why) || size == 0) {
+                    !sema_size_align(s, typed.type, &size, &align, &why) || size == 0 || size > 0xFFFFFFFFu) {
                     return fail(e, "a temporary array of this form");
                 }
                 Val v = {};
-                v.text = temp_slot(e, size, align);
+                v.text = temp_slot(e, static_cast<u32>(size), align);
                 v.type = typed.type;
                 v.is_lvalue = true;
                 push_temp(e, v.text, typed.type & ~kQualMask);

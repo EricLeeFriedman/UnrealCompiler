@@ -1361,6 +1361,7 @@ QualType auto_list_variable(Typer* t, u32 decl) {
 
 namespace {
 static Expr list_argument(Typer* t, u32 node, u32 depth);
+static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr* args, const u32* list_nodes, u32 listed, u32 depth);
 }  // namespace
 
 // "T{a, b}" with a class template T: the arguments a constructor that takes a
@@ -1839,7 +1840,10 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             if (p->decls.data[param].flags & kDeclPack) break;
             QualType declared = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
             if (declared == 0 || !is_unresolved(s, declared)) continue;
-            fits = deduce_own_params(s, own, own_count, declared, nullptr, bound[i], slots);
+            // (From an argument of the parameter's type, an lvalue for a reference: "T&& P"
+            // given an lvalue of X makes T an X&.)
+            Expr given = of_declared(s, bound[i], false);
+            fits = given.type != 0 && deduce_own_params(s, own, own_count, declared, &given, 0, slots);
         }
         inner->own_value_count = 0;
         for (u32 k = 0; k < own_count && fits; ++k) {
@@ -3402,8 +3406,18 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         // Not told by the number of arguments: the class's operator() chosen for their types.
         const Parser* p = s->p;
         Expr args[kMaxCallArgs] = {};
+        u32 list_nodes[kMaxCallArgs] = {};
+        bool any_list = false;
         u32 at = 0;
         for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) {
+            if (p->nodes.data[arg].kind == NodeKind::InitList && !t->in_template && at < kMaxCallArgs) {
+                // "f({a, b})": the list has no type; the operator() chosen says what it makes.
+                args[at] = list_argument(t, arg, depth);
+                if (args[at].type == 0) return quick;
+                list_nodes[at++] = arg;
+                any_list = true;
+                continue;
+            }
             if (!typed_arguments(t, arg, args, &at, depth)) return quick;
         }
         u32 found = 0;
@@ -3411,6 +3425,7 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         Why why = Why::None;
         if (lookup_in_class(s, c.a, c.d, kNameOperatorCall, &found, &inst, &why, 0) != Found::Yes) return quick;
         OverloadResult r = resolve_call(s, t->function, found, kNameOperatorCall, inst, &object, args, at, false, nullptr, 0);
+        if (r.kind == Overload::Chosen && any_list && !lists_make_parameters(t, r, args, list_nodes, at, depth)) return quick;
         if (call != 0) {
             if (r.kind == Overload::Chosen) {
                 judge_chosen(t, r.decl);
@@ -3498,6 +3513,11 @@ Expr builtin_call(Sema* s, u32 tok) {
     };
     for (const Known& k : known) {
         if (text.len == std::strlen(k.name) && std::memcmp(text.data, k.name, text.len) == 0) return prvalue(type_builtin(s, k.result));
+    }
+    // (Where the function returns to, and its frame: addresses.)
+    if (str_eq(text, str_lit("__builtin_return_address")) || str_eq(text, str_lit("__builtin_frame_address")) || str_eq(text, str_lit("_ReturnAddress")) ||
+        str_eq(text, str_lit("_AddressOfReturnAddress"))) {
+        return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     }
     // (They return the destination.)
     if (str_eq(text, str_lit("__builtin_memcpy")) || str_eq(text, str_lit("__builtin_memmove"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
@@ -3878,6 +3898,44 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
     s->callees.put(node_key(t, node), (u64{moves && can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
     *out = lvalue(self);
     return true;
+}
+
+// Whether each list in braces among the arguments of a call, for which `r` chose a function,
+// makes the parameter it is given to. `list_nodes[i]` is argument i's node where it is a list.
+static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr* args, const u32* list_nodes, u32 listed, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    // Each list in braces must make the parameter it is given to: an object of that
+    // class, by a constructor that is chosen or member by member.
+    QualType chosen_type = decl_type(s, r.decl, r.inst);
+    const Type ft = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+    bool made = ft.kind == TypeKind::Function;
+    for (u32 i = 0; i < listed && made; ++i) {
+        if (!args[i].is_list || list_nodes[i] == 0) continue;
+        QualType param = i < ft.c ? canonical(s, s->type_lists.data[ft.b + i]) : 0;
+        Type pc = param != 0 ? type_of(s, param) : Type{};
+        if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) {
+            param = canonical(s, pc.a);
+            pc = type_of(s, param);
+        }
+        // (A std::initializer_list is made from the elements by no constructor: chosen
+        // for them, they convert.)
+        u32 list_tmpl = pc.kind == TypeKind::Record && pc.d != 0 ? s->insts.data[pc.d].tmpl : 0;
+        Str list_name = list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[list_tmpl].name) : Str{};
+        if (list_name.len == 16 && std::memcmp(list_name.data, "initializer_list", 16) == 0) continue;
+        // (A number or a pointer from "{}": a zero.)
+        if (args[i].list_count == 0 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
+        // (A number or a pointer from one initializer: that one converted, as judged.)
+        if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
+        // (An array of a known bound from initializers all of its element type, "count({1, 2})".)
+        if (pc.kind == TypeKind::Array && pc.b != 0 && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].type != 0 &&
+            !is_unresolved(s, args[i].type) && (canonical(s, args[i].type) & ~kQualMask) == (canonical(s, pc.a) & ~kQualMask)) {
+            continue;
+        }
+        OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, list_nodes[i], false, depth + 1) : OverloadResult{};
+        made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
+    }
+    return made;
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -4399,37 +4457,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         return unknown();
     }
     if (r.kind == Overload::Chosen && any_list) {
-        // Each list in braces must make the parameter it is given to: an object of that
-        // class, by a constructor that is chosen or member by member.
-        QualType chosen_type = decl_type(s, r.decl, r.inst);
-        const Type ft = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
-        bool made = ft.kind == TypeKind::Function;
-        for (u32 i = 0; i < listed && made; ++i) {
-            if (!args[i].is_list) continue;
-            QualType param = i < ft.c ? canonical(s, s->type_lists.data[ft.b + i]) : 0;
-            Type pc = param != 0 ? type_of(s, param) : Type{};
-            if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) {
-                param = canonical(s, pc.a);
-                pc = type_of(s, param);
-            }
-            // (A std::initializer_list is made from the elements by no constructor: chosen
-            // for them, they convert.)
-            u32 list_tmpl = pc.kind == TypeKind::Record && pc.d != 0 ? s->insts.data[pc.d].tmpl : 0;
-            Str list_name = list_tmpl != 0 && p->decls.data[list_tmpl].name != 0 && p->decls.data[list_tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[list_tmpl].name) : Str{};
-            if (list_name.len == 16 && std::memcmp(list_name.data, "initializer_list", 16) == 0) continue;
-            // (A number or a pointer from "{}": a zero.)
-            if (args[i].list_count == 0 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
-            // (A number or a pointer from one initializer: that one converted, as judged.)
-            if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) continue;
-            // (An array of a known bound from initializers all of its element type, "count({1, 2})".)
-            if (pc.kind == TypeKind::Array && pc.b != 0 && args[i].list_uniform && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].type != 0 &&
-                !is_unresolved(s, args[i].type) && (canonical(s, args[i].type) & ~kQualMask) == (canonical(s, pc.a) & ~kQualMask)) {
-                continue;
-            }
-            OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, written_args[i].node, false, depth + 1) : OverloadResult{};
-            made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
-        }
-        if (!made) return unknown();
+        u32 list_nodes[kMaxCallArgs] = {};
+        for (u32 i = 0; i < listed; ++i) list_nodes[i] = written_args[i].use == 0 ? written_args[i].node : 0;
+        if (!lists_make_parameters(t, r, args, list_nodes, listed, depth)) return unknown();
     }
     if (r.kind == Overload::Chosen) judge_chosen(t, r.decl);
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
@@ -7612,6 +7642,23 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
     return true;
 }
 
+// Whether the list in braces at `list` makes an array of type `array` (a known bound): no more
+// initializers than it holds, each converting to the element type.
+static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (array.kind != TypeKind::Array || array.b == 0 || (array.flags & kTypeIncomplete)) return false;
+    QualType element = canonical(s, array.a);
+    u32 count = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
+        NodeKind kind = p->nodes.data[item].kind;
+        if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
+        Expr one = type_expr(t, item, depth + 1);
+        if (one.type == 0 || ++count > array.b || expr_converts(s, one, element) != 1) return false;
+    }
+    return true;
+}
+
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -7829,17 +7876,9 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 QualType member = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
                 if (member == 0 || is_unresolved(s, member)) return unknown_result;
                 const Type mc = canonical_type(s, member);
-                if (args[i].is_list && mc.kind == TypeKind::Array && mc.b != 0) {
-                    // (A member array from a list of its elements, "std::array<int, 2>{{a, b}}":
-                    // no more of them than it holds, each converting to the element type.)
-                    QualType element = canonical(s, mc.a);
-                    u32 count = 0;
-                    for (u32 item = p->nodes.data[list_nodes[i]].first; item != 0; item = p->nodes.data[item].next) {
-                        NodeKind kind = p->nodes.data[item].kind;
-                        if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
-                        Expr one = type_expr(t, item, depth + 1);
-                        if (one.type == 0 || ++count > mc.b || expr_converts(s, one, element) != 1) return unknown_result;
-                    }
+                if (args[i].is_list && mc.kind == TypeKind::Array) {
+                    // (A member array from a list of its elements, "std::array<int, 2>{{a, b}}".)
+                    if (!list_makes_array(t, list_nodes[i], mc, depth)) return unknown_result;
                     continue;
                 }
                 if (args[i].is_list) {
@@ -7943,6 +7982,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                     }
                     Expr one = type_expr(t, item, depth + 1);
                     if (one.type == 0 || expr_converts(s, one, param) != 1) return unknown_result;
+                    continue;
+                }
+                if (pc.kind == TypeKind::Array) {
+                    // ("FAsciiSet({'/', '['})" for "const C (&)[N]": the array from the list.)
+                    if (!list_makes_array(t, list_nodes[i], pc, depth)) return unknown_result;
                     continue;
                 }
                 OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, list_nodes[i], false, depth + 1) : OverloadResult{};

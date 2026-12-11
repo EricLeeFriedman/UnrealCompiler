@@ -1,0 +1,26 @@
+// Lambdas with template parameters of their own that their parameters do not name, called by
+// "f.operator()<T>(args)" with those written: one function for each list of arguments, the
+// body typed with them; and "f.operator()(args)" of a plain lambda.
+struct Line { int len; };
+struct EvA { int v; EvA(int t, const Line& l) : v(t + l.len) {} static int kind() { return 1; } };
+struct EvB { int v; int w; EvB(int t, const Line& l) : v(t * l.len), w(2) {} static int kind() { return 2; } };
+struct Parent { int total; int count; };
+int run() {
+  Parent parent = {0, 0};
+  Parent* where = &parent;
+  auto create = [where]<typename EventType>(const Line& line) {
+    EventType event(10, line);
+    where->total += event.v * EventType::kind() + (int)sizeof(EventType);
+    ++where->count;
+  };
+  auto named = [&create](const Line& line, int nested = 0) {
+    create.operator()<EvA>(Line{line.len + nested});
+  };
+  Line one = {3};
+  named(one);
+  named(one, 2);
+  create.operator()<EvB>(one);
+  auto sized = []<typename T, typename U>() { return (int)(sizeof(T) * 10 + sizeof(U)); };
+  auto plain = [](int a) { return a + 1; };
+  return parent.total + parent.count * 1000 + sized.operator()<EvB, EvA>() * 10000 + plain.operator()(4) * 1000000;
+}

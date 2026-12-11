@@ -858,6 +858,9 @@ static bool list_may_make(Sema* s, QualType target, u32 n, bool lists) {
         if (++steps > 256) return true;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : d.kind == DeclKind::Function ? x : 0;
         if (fn == 0) return true;
+        // (An explicit one makes no parameter of a list, as clang has it: "Opt = {{...}, {}}"
+        // is not Opt's operator=(Opt&&) by "explicit Opt(EInPlace, Args&&...)".)
+        if (explicit_token(s, fn) != 0 && !explicit_is_conditional(s, fn)) continue;
         u32 count = 0;
         bool pack = false;
         u32 needed = required_params(s, fn, &count, &pack);

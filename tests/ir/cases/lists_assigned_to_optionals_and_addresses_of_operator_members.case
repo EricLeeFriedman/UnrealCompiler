@@ -1,0 +1,54 @@
+// An optional assigned a list of a key list and "{}": its class's explicit in-place
+// constructor makes no operator=(Opt&&) of it, so operator=(T&&) is chosen; and pointers to
+// members that are operators, named "&C::operator()", "&C::operator[]" and "&C::operator==",
+// in decltype too.
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+};
+}
+enum EInPlace { InPlace };
+struct K { int k; };
+struct Pair { K a; int b; };
+struct Map { int n; Map() : n(0) {} Map(std::initializer_list<Pair> l) : n((int)l.size()) {} };
+struct Set { int n; Set() : n(0) {} Set(std::initializer_list<K> l) : n((int)l.size()) {} };
+struct Changes { Map m; Set s; };
+template <class T> struct Opt {
+  T v; bool set;
+  Opt() : v(), set(false) {}
+  Opt(const T& x) : v(x), set(true) {}
+  Opt(T&& x) : v(x), set(true) {}
+  template <class... A> explicit Opt(EInPlace, A&&... a) : v(a...), set(true) {}
+  Opt(const Opt& o) : v(o.v), set(o.set) {}
+  Opt(Opt&& o) : v(o.v), set(o.set) {}
+  Opt& operator=(const Opt& o) { v = o.v; set = o.set; return *this; }
+  Opt& operator=(Opt&& o) { v = o.v; set = o.set; return *this; }
+  Opt& operator=(const T& x) { v = x; set = true; return *this; }
+  Opt& operator=(T&& x) { v = x; set = true; return *this; }
+};
+template <typename R, typename... P> struct Takes { static constexpr int k = 0; };
+template <typename R, typename O> struct Takes<R, O&> { static constexpr int k = 1; };
+template <typename C> struct Call {};
+template <typename R, typename Ob, typename... P> struct Call<R(Ob::*)(P...) const> : Takes<R, P...> {};
+struct Op { int x; };
+struct Plain {
+  int operator()(Op& o) const { return o.x; }
+  int operator[](int i) const { return i * 2; }
+  bool operator==(const Plain&) const { return true; }
+};
+int run() {
+  K id = {1};
+  int val = 2;
+  Opt<Changes> o;
+  o = { { { id, val } }, {} };
+  int (Plain::*call)(Op&) const = &Plain::operator();
+  auto at = &Plain::operator[];
+  auto eq = &Plain::operator==;
+  Plain p = {};
+  Op op = {7};
+  return o.v.m.n + o.set * 10 + (p.*call)(op) * 100 + (p.*at)(3) * 1000 + (p.*eq)(p) * 10000 + Call<decltype(&Plain::operator())>::k * 100000;
+}

@@ -1973,6 +1973,37 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
     return 1;
 }
 
+// Whether the class `given` (a reference to it taken as the class) certainly neither is nor
+// derives from a specialization of the template `wanted` is a specialization of, with
+// arguments that could be its.
+static bool class_certainly_unrelated(Sema* s, QualType wanted, QualType given_type) {
+    const Type w = type_of(s, canonical(s, wanted));
+    const Type g0 = canonical_type(s, given_type);
+    const Type given = g0.kind == TypeKind::LValueRef || g0.kind == TypeKind::RValueRef ? canonical_type(s, g0.a) : g0;
+    if (w.kind != TypeKind::Record || given.kind != TypeKind::Record || w.d == 0 || s->insts.data[w.d].tmpl == 0) return false;
+    u32 tmpl_wanted = s->insts.data[w.d].tmpl;
+    Entity stack[32] = {};
+    u32 count = 0;
+    stack[count++] = Entity{given.a, given.d};
+    for (u32 next = 0; next < count; ++next) {
+        if (stack[next].inst != 0 && s->insts.data[stack[next].inst].tmpl == tmpl_wanted &&
+            !certainly_differs(s, canonical(s, wanted) & ~kQualMask, canonical(s, type_record(s, stack[next].decl, stack[next].inst)) & ~kQualMask, 0)) {
+            return false;
+        }
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return false;
+        for (u32 b = 0; b < base_count; ++b) {
+            if (count == 32) return false;
+            stack[count++] = Entity{bases[b].decl, bases[b].inst};
+        }
+    }
+    return true;
+}
+
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
@@ -2171,6 +2202,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 from &= ~kQualMask;
             }
             list[k] = type_arg(from);
+        }
+        // (An argument of a class that neither is nor derives from a specialization of the
+        // pattern's template, "const vec<C, Us>&... vs" given a mat: not this template.)
+        bool unrelated = false;
+        for (u32 k = 0; k < rest - skip && !as_written && typed && !unrelated; ++k) unrelated = class_certainly_unrelated(s, pattern & ~kQualMask, list[k].type);
+        if (unrelated) {
+            temp_end(temp);
+            return 0;
         }
         bool matched = as_written || (typed && deduce_expansion(&d, type_arg(pattern), list, rest - skip));
         temp_end(temp);

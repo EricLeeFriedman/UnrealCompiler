@@ -1665,10 +1665,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 }
                 break;
             case NameKind::Dependent:
-                // (Not a parameter of a function type that is a template argument,
+                // (Not a parameter of a function type that is a template argument in a template,
                 // "conditional<bool(traits<D>::Flags), ...>": a dependent name is no type there
                 // without "typename", and the argument is an expression.)
-                if ((name_mode & kNameWantType) && !(ctx == DeclCtx::Param && p->targ_type != 0)) {
+                if ((name_mode & kNameWantType) && !(ctx == DeclCtx::Param && p->targ_type != 0 && p->template_depth != 0)) {
                     is_type = true;
                     // A dependent name that is called is a constructor-like declarator only
                     // in a class; elsewhere what follows decides nothing more.

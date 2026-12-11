@@ -1,0 +1,26 @@
+// Traits of classes the standard library's containers and algorithms ask about: whether one is
+// destroyed, copied or moved without throwing, and assigned a number by an operator= of its own.
+struct Throwing { Throwing() {} Throwing(const Throwing&) {} ~Throwing() noexcept(false) {} };
+struct Quiet { Quiet() {} Quiet(const Quiet&) noexcept {} Quiet(Quiet&&) noexcept {} };
+struct HoldsThrowing { Throwing t; };
+struct HoldsQuiet { Quiet q; int n; };
+struct Inserter {
+    Inserter& operator=(const char& c) { return *this; }
+    Inserter& operator=(char&& c) { return *this; }
+};
+struct Plain { int x; };
+
+template <class T, class U> concept assigns = requires(T& l, U&& r) { l = static_cast<U&&>(r); };
+
+template <bool B> int bit(int value) {
+    if constexpr (B) return value; else return 0;
+}
+
+int run() {
+    return bit<__is_nothrow_destructible(Quiet)>(1) + bit<__is_nothrow_destructible(Throwing)>(2) +
+           bit<__is_nothrow_destructible(HoldsThrowing)>(4) +
+           bit<__is_nothrow_constructible(HoldsThrowing, const HoldsThrowing&)>(8) +
+           bit<__is_nothrow_constructible(HoldsQuiet, HoldsQuiet&&)>(16) +
+           bit<__is_assignable(Inserter&, const char&)>(32) + bit<__is_trivially_assignable(Inserter&, const char&)>(64) +
+           bit<__is_assignable(Inserter&, double*)>(128) + bit<assigns<Plain, Plain>>(256) + bit<assigns<Inserter, char>>(512);  // 1 + 16 + 32 + 256 + 512
+}

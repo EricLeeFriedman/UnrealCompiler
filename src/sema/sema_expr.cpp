@@ -5839,8 +5839,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // "x = value": to a class, its operator= is not judged; to anything else, the
                 // value must convert.
                 const Type target = canonical_type(s, left.type);
-                if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
                 Expr value = type_expr(t, p->nodes.data[n.first].next, 0);
+                if (target.kind == TypeKind::Record && left.category == kLvalue && value.type != 0 && !is_unresolved(s, value.type)) {
+                    // To a class, as __is_assignable judges it: by the operator= it declares or is given.
+                    QualType from = value.category == kPrvalue ? canonical(s, value.type) & ~kQualMask : type_reference(s, value.type, value.category == kXvalue);
+                    return assignable_types(s, type_reference(s, left.type, false), from);
+                }
+                if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
                 if (value.type == 0) return -1;
                 return expr_converts(s, value, canonical(s, left.type) & ~kQualMask);
             }

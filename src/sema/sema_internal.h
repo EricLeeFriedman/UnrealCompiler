@@ -761,6 +761,9 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
 
 // __is_enum(T) and the like: the TypeTrait node's value.
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
+// Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
+// as __is_assignable says: 1, 0, or -1 where that is not decided.
+int assignable_types(Sema* s, QualType target, QualType source);
 
 // ---- printing (sema_dump.cpp) ---------------------------------------------------------------
 

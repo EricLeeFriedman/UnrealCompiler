@@ -9043,6 +9043,16 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 return true;
             }
             Scalar sc = scalar_of(s, field_type);
+            if (sc.kind != kNone && sc.kind != kVoid && p->nodes.data[from].kind == NodeKind::InitList && !is_bit_field) {
+                // A number or a pointer in braces, ".FirstArraySlice = {}" (zero) or "{v}".
+                u32 inner = p->nodes.data[from].first;
+                if (inner == 0) {
+                    ensure_block(e);
+                    putf(e->out, "  store %s zeroinitializer, ptr %.*s, align %u\n", mem_type(sc), S(address), scalar_align(sc));
+                    return true;
+                }
+                if (p->nodes.data[inner].next == 0 && p->nodes.data[inner].kind != NodeKind::InitList && p->nodes.data[inner].kind != NodeKind::Designator) from = inner;
+            }
             if (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[from].kind == NodeKind::InitList) {
                 fail(e, "a list of initializers for a member that is not a number, a pointer or an object");
                 return false;

@@ -3083,6 +3083,28 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth) {
             t->invalid = true;
             return unknown();
         }
+        if (t->judging && result != nullptr && *result != 0 && lambda_pack_param(s, c.a) == 0) {
+            // (Judged: an argument that certainly does not convert to its parameter, "is
+            // [](A&){} invocable with a B&", makes no call.)
+            u32 arg = p->nodes.data[callee].next;
+            for (u32 param = p->nodes.data[c.a].ref, i = 0; param != 0 && i < argc && i < p->nodes.data[c.a].op; param = p->decls.data[param].next, ++i) {
+                Expr given = {};
+                if (packs) {
+                    given = expanded[i];
+                } else {
+                    if (arg == 0) break;
+                    given = type_expr(t, arg, depth + 1);
+                    arg = p->nodes.data[arg].next;
+                }
+                QualType declared = expr_decl_type(s, param, c.d);
+                if (declared == 0 || is_unresolved(s, declared)) continue;
+                if (given.type == 0 || is_unresolved(s, given.type)) continue;
+                if (expr_converts(s, given, declared) == 0) {
+                    t->invalid = true;
+                    return unknown();
+                }
+            }
+        }
         if (result == nullptr || *result == 0) {
             // One with "auto" parameters, perhaps: what it returns for arguments of these types.
             Expr args[kMaxCallArgs] = {};
@@ -5855,6 +5877,15 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 bool scalar = oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::Array || (oc.kind == TypeKind::Pointer && !arrow);
                 if (scalar) return 0;
                 if (no_such_member(s, oc, callee.tok)) return 0;
+            }
+            if (e.type == 0 && callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) {
+                // "static_cast<char*&>(Obj)(Arg)": what is called is a number or a pointer to no
+                // function, which no call can be made of.
+                Expr called = type_expr(t, n.first, 0);
+                const Type cc = called.type != 0 && !is_unresolved(s, called.type) ? canonical_type(s, called.type) : Type{};
+                bool callable = cc.kind == TypeKind::Record || cc.kind == TypeKind::Closure || cc.kind == TypeKind::Function || cc.kind == TypeKind::None ||
+                                (cc.kind == TypeKind::Pointer && canonical_type(s, cc.a).kind == TypeKind::Function);
+                if (!callable && (cc.kind == TypeKind::Builtin || cc.kind == TypeKind::Enum || cc.kind == TypeKind::Pointer || cc.kind == TypeKind::Array)) return 0;
             }
             return e.type != 0 ? 1 : -1;
         }

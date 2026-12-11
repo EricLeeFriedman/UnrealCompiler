@@ -9553,7 +9553,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             case kWhyConversion: fail(e, "an object whose constructor is decided by a conversion that is not judged"); break;
             case kWhyAmbiguous: fail(e, "an object no constructor is the best for by the rules followed"); break;
             case kWhyTooMany: fail(e, "an object with more constructors than are looked at, or whose class's constructors are not found"); break;
-            case kWhyNoCandidate: fail(e, "an object no constructor found can take the arguments of"); break;
+            case kWhyNoCandidate: { u64 at0 = arena_pos(e->scratch); sema_print_type(s, type, e->scratch); std::fprintf(stderr, "UCDBG type=%.*s init=%u kind=%d tok=%u fn=%u lc=%u\n", (int)(arena_pos(e->scratch)-at0), (const char*)e->scratch->base+at0, init, init ? (int)p->nodes.data[init].kind : -1, init ? p->nodes.data[init].tok : 0, e->fn, e->typer.lambda_count); if (init) { const Node& nn = p->nodes.data[init]; for (u32 c = nn.first; c; c = p->nodes.data[c].next) std::fprintf(stderr, "UCDBG  child kind=%d\n", (int)p->nodes.data[c].kind); } fail(e, "an object no constructor found can take the arguments of"); break; }
             case kWhyInherited: fail(e, "an object of a class that inherits its base's constructors"); break;
             case kWhyList: fail(e, "an object from braces, of a class with a constructor from an initializer list"); break;
             case kWhyClass: fail(e, "an object of a class that is not complete"); break;

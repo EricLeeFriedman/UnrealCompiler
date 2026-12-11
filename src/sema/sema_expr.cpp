@@ -2405,7 +2405,25 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
         if (!plain || t->cls == 0 || !t->this_known || name.kind != Tok::Identifier || name.reserved != 0) return false;
         const Type own = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
         Why why = Why::None;
-        return own.kind == TypeKind::Record && lookup_in_class(s, own.a, own.d, name.ident, decl, inst, &why, 0) == Found::Yes;
+        if (own.kind != TypeKind::Record) return false;
+        if (lookup_in_class(s, own.a, own.d, name.ident, decl, inst, &why, 0) == Found::Yes) return true;
+        // (Or a member of a class around it declared after it, "unsigned Id = ID_NONE;" in a
+        // nested class, which the parser met before that member.)
+        const Parser* p = s->p;
+        for (u32 sc = p->decls.data[t->cls].scope, steps = 0; sc > 1 && steps < 8; sc = p->scopes.data[sc].parent, ++steps) {
+            const Scope& scope = p->scopes.data[sc];
+            if (scope.kind != ScopeKind::Class || scope.owner == 0 || p->decls.data[scope.owner].kind != DeclKind::Class) continue;
+            why = Why::None;
+            u32 outer = 0;
+            u32 outer_inst = 0;
+            if (lookup_in_class(s, tag_key(s, scope.owner), own.d, name.ident, &outer, &outer_inst, &why, 0) != Found::Yes) continue;
+            DeclKind kind = p->decls.data[outer].kind;
+            if (kind != DeclKind::Var && kind != DeclKind::Enumerator) return false;
+            *decl = outer;
+            *inst = outer_inst;
+            return true;
+        }
+        return false;
     }
     bool outside = false;
     *inst = owner_inst(s, n.ref, t->env.inst, &outside);

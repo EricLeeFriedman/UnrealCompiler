@@ -335,6 +335,35 @@ TEST(ir_modules_are_the_ones_that_ran_as_clangs_do) {
     fixture_end(&f);
 }
 
+TEST(ir_calls_what_another_dll_exports_through_its_import) {
+    // What a class declared "__declspec(dllimport)" has, as clang-cl has it: its functions, even
+    // inline ones, are declared dllimport and generated nowhere here (a copy of Inl would need
+    // Hidden, which that DLL need not export), and so is its static member. A member template's
+    // instance and a friend defined in the class are this module's own.
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "struct __declspec(dllimport) A {\n"
+                      "  int Inl() { return Hidden() + 1; }\n"
+                      "  template <class T> int Tm(T t) { return (int)t; }\n"
+                      "  friend int Fr(A&) { return 4; }\n"
+                      "  int Hidden();\n"
+                      "  static int Count;\n"
+                      "};\n"
+                      "int use(A& a) { return a.Inl() + a.Tm(1.0) + Fr(a) + A::Count; }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "declare dllimport i32 @\"?Inl@A@@QEAAHXZ\"(ptr)") != nullptr);
+    CHECK(std::strstr(text, "@\"?Inl@A@@QEAAHXZ\"(ptr %this)") == nullptr);
+    CHECK(std::strstr(text, "?Hidden@A@@") == nullptr);
+    CHECK(std::strstr(text, "@\"?Count@A@@2HA\" = external dllimport global") != nullptr);
+    CHECK(std::strstr(text, "define linkonce_odr dso_local i32 @\"??$Tm@N@A@@QEAAHN@Z\"") != nullptr);
+    CHECK(std::strstr(text, "define linkonce_odr dso_local i32 @\"?Fr@@YAHAEAUA@@@Z\"") != nullptr);
+    fixture_end(&f);
+}
+
 TEST(sema_expression_types_match_clang_on_every_case) {
     Fixture f = {};
     fixture_begin(&f);

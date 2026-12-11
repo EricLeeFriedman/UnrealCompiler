@@ -79,6 +79,49 @@ def cmd_export(args) -> int:
     return 0
 
 
+def action_source(a) -> str | None:
+    """The source file a compile action of UBT's compiles."""
+    return split_job(clang_args.flatten(a["CommandArguments"], a["WorkingDirectory"]))[0]
+
+
+def write_job(clang: str, a, job_file: str, predefines_dir: str, predefines: dict) -> bool:
+    """A sema_dump job file for UBT's compile action `a` (clang-cl): its folder, source, search
+    directories, forced includes, packing, and clang's own predefined macros for its flags, written
+    once for each set of flags into predefines_dir (`predefines` remembers them). False, with a
+    message, where clang cannot list those."""
+    cwd = a["WorkingDirectory"]
+    flat = clang_args.flatten(a["CommandArguments"], cwd)
+    source, includes, systems, forced, rest = split_job(flat)
+    if source is None:
+        return False
+    for arg in rest:
+        if arg.startswith("-resource-dir="):
+            systems.insert(0, arg[len("-resource-dir="):] + "\\include")
+    pack = 0
+    for arg in flat:
+        if arg.startswith(("/Zp", "-Zp")):
+            pack = int(arg[3:]) if arg[3:].isdigit() else 1
+    key = (cwd, tuple(rest))
+    if key not in predefines:
+        empty = os.path.join(predefines_dir, "empty.cpp")
+        if not os.path.exists(empty):
+            open(empty, "w").close()
+        path = os.path.join(predefines_dir, f"predefines_{len(predefines)}.h")
+        env = dict(os.environ, SOURCE_DATE_EPOCH=SOURCE_DATE_EPOCH)
+        result = subprocess.run([clang, empty, *rest, "-E", "-Xclang", "-dM"], cwd=cwd, capture_output=True, env=env)
+        if result.returncode != 0:
+            print(f"clang could not list its predefined macros for {source}:\n{result.stderr.decode(errors='replace')[:500]}")
+            return False
+        open(path, "wb").write(result.stdout.replace(b"\r\n", b"\n"))
+        predefines[key] = path
+    with open(job_file, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"cwd {cwd}\nmain {source}\npredefines {predefines[key]}\ndate {DATE}\ntime {TIME}\npack {pack}\n")
+        f.writelines(f"I {d}\n" for d in includes)
+        f.writelines(f"S {d}\n" for d in systems)
+        f.writelines(f"FI {d}\n" for d in forced)
+    return True
+
+
 def cmd_jobs(args) -> int:
     exported = json.load(open(os.path.join(args.work, "actions.json"), encoding="utf-8-sig"))
     # A C++ compile: its object is <module folder>/<file>.cpp.obj, and its source is named in its
@@ -94,42 +137,15 @@ def cmd_jobs(args) -> int:
         picked += group if args.per_module == 0 else group[:args.per_module]
     jobs_dir = os.path.join(args.work, "jobs")
     os.makedirs(jobs_dir, exist_ok=True)
-    clang = args.clang
-    env = dict(os.environ, SOURCE_DATE_EPOCH=SOURCE_DATE_EPOCH)
-    empty = os.path.join(args.work, "empty.cpp")
-    open(empty, "w").close()
     predefines = {}
     written = []
     for index, a in enumerate(picked):
-        cwd = a["WorkingDirectory"]
-        flat = clang_args.flatten(a["CommandArguments"], cwd)
-        source, includes, systems, forced, rest = split_job(flat)
+        source = action_source(a)
         if source is None:
             continue
-        for arg in rest:
-            if arg.startswith("-resource-dir="):
-                systems.insert(0, arg[len("-resource-dir="):] + "\\include")
-        pack = 0
-        for arg in flat:
-            if arg.startswith(("/Zp", "-Zp")):
-                pack = int(arg[3:]) if arg[3:].isdigit() else 1
-        key = (cwd, tuple(rest))
-        if key not in predefines:
-            path = os.path.join(jobs_dir, f"predefines_{len(predefines)}.h")
-            result = subprocess.run([clang, empty, *rest, "-E", "-Xclang", "-dM"], cwd=cwd, capture_output=True, env=env)
-            if result.returncode != 0:
-                print(f"clang could not list its predefined macros for {source}:\n{result.stderr.decode(errors='replace')[:500]}")
-                continue
-            open(path, "wb").write(result.stdout.replace(b"\r\n", b"\n"))
-            predefines[key] = path
         name = f"{index:04d}_{os.path.basename(os.path.dirname(a['ProducedItems'][0]))}_{os.path.basename(source)}"
-        job_file = os.path.join(jobs_dir, name + ".job")
-        with open(job_file, "w", encoding="utf-8", newline="\n") as f:
-            f.write(f"cwd {cwd}\nmain {source}\npredefines {predefines[key]}\ndate {DATE}\ntime {TIME}\npack {pack}\n")
-            f.writelines(f"I {d}\n" for d in includes)
-            f.writelines(f"S {d}\n" for d in systems)
-            f.writelines(f"FI {d}\n" for d in forced)
-        written.append(name)
+        if write_job(args.clang, a, os.path.join(jobs_dir, name + ".job"), jobs_dir, predefines):
+            written.append(name)
     json.dump({"modules": len(by_module), "compiles": len(compiles), "jobs": written}, open(os.path.join(args.work, "jobs.json"), "w"), indent=1)
     print(f"{len(compiles)} compiles in {len(by_module)} modules; {len(written)} jobs written to {jobs_dir}")
     return 0

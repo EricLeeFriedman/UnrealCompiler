@@ -7,7 +7,8 @@ r"""Would our object files link where clang-cl's do? Checked for whole corpus jo
 
 With no job names, every job in <work>/jobs. For each job, our module (sema_dump --ir) and
 clang's (from our preprocessor's tokens, as tools/ir/compare_corpus_abi.py makes it) are each
-compiled to a COFF object for x86_64-pc-windows-msvc, and their symbols are compared:
+compiled to a COFF object for x86_64-pc-windows-msvc, and their symbols are compared. clang's
+symbols are kept in <out>/<name>.clang.json, so a second run makes only ours:
 
   missing     external symbols clang's object defines, outside a COMDAT the linker keeps one of,
               that ours does not define: another object that wants one would not link.
@@ -83,25 +84,55 @@ def data_names(undname, names):
     return out
 
 
+def clang_symbols(args, name, base):
+    """clang's object's symbols for the job, as symbols() gives them, kept in <out>/<name>.clang.json
+    (they do not change with our compiler, and making them is most of the time); or an error."""
+    cache = base + ".clang.json"
+    if os.path.exists(cache):
+        with open(cache) as f:
+            kept = json.load(f)
+        return tuple(set(kept[k]) for k in ("strong", "weak", "undefined")), None
+    abi = compare_corpus_abi.compare(args, name)
+    for ext in (".tok", ".cpp", ".tok.list"):
+        if os.path.exists(base + ext):
+            os.remove(base + ext)
+    if os.path.exists(base + ".ours.ll"):
+        os.remove(base + ".ours.ll")  # (made again, by this run's sema_dump)
+    if not os.path.exists(base + ".clang.ll"):
+        return None, abi.splitlines()[0] if abi else "no module"
+    r = subprocess.run([args.backend, *BACKEND, base + ".clang.ll", "-o", base + ".clang.obj"], capture_output=True)
+    if r.returncode != 0:
+        return None, "clang object: " + r.stderr.decode(errors="replace")[:300]
+    found = symbols(args.readobj, base + ".clang.obj")
+    with open(cache, "w") as f:
+        json.dump({"strong": sorted(found[0]), "weak": sorted(found[1]), "undefined": sorted(found[2])}, f)
+    return found, None
+
+
 def compare(args, name):
     base = os.path.join(args.out, name)
     result = {"name": name}
-    abi = compare_corpus_abi.compare(args, name)
-    for ext in (".tok", ".cpp", ".tok.list", ".ours.list"):
-        if os.path.exists(base + ext):
-            os.remove(base + ext)
-    if not os.path.exists(base + ".clang.ll") or not os.path.exists(base + ".ours.ll"):
-        result["error"] = abi.splitlines()[0] if abi else "no module"
+    theirs, error = clang_symbols(args, name, base)
+    if error:
+        result["error"] = error
         return result
-    for side in ("ours", "clang"):
-        r = subprocess.run([args.backend, *BACKEND, f"{base}.{side}.ll", "-o", f"{base}.{side}.obj"], capture_output=True)
-        if r.returncode != 0:
-            result["error"] = f"{side} object: " + r.stderr.decode(errors="replace")[:300]
-            return result
+    job = os.path.join(args.work, "jobs", name + ".job")
+    with open(base + ".ours.list", "w") as f:
+        f.write(f"{job}\t{base}.ours\n")
+    subprocess.run([os.path.join(args.build, "tests", "sema", "sema_dump"), "--jobs", base + ".ours.list", "--ir", "--no-debug-info",
+                    "--windows-root", args.windows_root], capture_output=True)
+    os.remove(base + ".ours.list")
+    if not os.path.exists(base + ".ours.ll"):
+        result["error"] = "no module of ours"
+        return result
+    r = subprocess.run([args.backend, *BACKEND, base + ".ours.ll", "-o", base + ".ours.obj"], capture_output=True)
+    if r.returncode != 0:
+        result["error"] = "our object: " + r.stderr.decode(errors="replace")[:300]
+        return result
     with open(base + ".ours.ll", encoding="utf-8", errors="replace") as f:
         result["not_generated"] = sum(1 for line in f if line.startswith("; not generated"))
     o_strong, o_weak, o_undef = symbols(args.readobj, base + ".ours.obj")
-    c_strong, c_weak, c_undef = symbols(args.readobj, base + ".clang.obj")
+    c_strong, c_weak, c_undef = theirs
     c_all = c_strong | c_weak | c_undef
     result["missing"] = sorted(c_strong - o_strong)
     data_import, unknown = [], []
@@ -114,8 +145,8 @@ def compare(args, name):
             if u in data:
                 data_import.append(u)
             continue
-        if not u.startswith("?"):
-            continue  # a C name: the runtime's, or Windows'
+        if not u.startswith("?") or u.startswith(("??2@", "??3@", "??_U@", "??_V@")):
+            continue  # a C name (the runtime's, or Windows'), or the runtime's operator new or delete
         unknown.append(u)
     result["data_import"] = data_import
     result["unknown"] = unknown

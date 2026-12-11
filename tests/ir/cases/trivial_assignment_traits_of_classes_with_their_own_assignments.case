@@ -1,0 +1,9 @@
+struct Own { int* p; Own& operator=(Own&& o) { p = o.p; return *this; } Own& operator=(const Own& o) { p = o.p; return *this; } };
+struct Plain { int x; };
+struct MoveOnly { int x; MoveOnly& operator=(MoveOnly&&) { return *this; } };
+template <bool B> struct Pick { static int get() { return 2; } };
+template <> struct Pick<true> { static int get() { return 1; } };
+int run() {
+    return Pick<__is_trivially_assignable(Own&, Own&&)>::get() + Pick<__is_trivially_assignable(Own&, const Own&)>::get() * 10 +
+           Pick<__is_trivially_assignable(Plain&, Plain&&)>::get() * 100 + Pick<__is_trivially_assignable(MoveOnly&, MoveOnly&&)>::get() * 1000;
+}

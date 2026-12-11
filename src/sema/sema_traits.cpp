@@ -1199,6 +1199,12 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                 if (!(facts & (other | kClassReferenceOrConst))) result = Answer::Yes;
                 // (A const or reference member, and no assignment of the class's own: none.)
                 if ((facts & kClassReferenceOrConst) && !(facts & other)) result = Answer::No;
+                if (trait == Trait::IsTriviallyAssignable && !(facts & kClassUnknown)) {
+                    // Trivially: not where the assignment taken from it is not the plain one
+                    // (std::vector's own move, which _Iter_move_cat asks about).
+                    bool rvalue = from.kind != TypeKind::LValueRef;
+                    if (facts & (rvalue ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign)) result = Answer::No;
+                }
                 // An assignment of its own, or one it is given that is not the plain one: by
                 // the one chosen, or the members and bases it assigns.
                 if (result == Answer::Unknown && trait == Trait::IsAssignable) result = class_assignable(s, target & ~kQualMask, 0, from.kind != TypeKind::LValueRef, false, 0);

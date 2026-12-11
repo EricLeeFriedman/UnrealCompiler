@@ -468,6 +468,9 @@ def main() -> int:
     sp.add_argument("after")
     sp.set_defaults(func=cmd_diff)
     args = parser.parse_args()
+    # Absolute: clang and sema_dump run in the engine's folders, and job files name their
+    # predefines by this path.
+    args.work = os.path.abspath(args.work)
     return args.func(args)
 
 

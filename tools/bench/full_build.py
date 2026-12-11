@@ -65,11 +65,13 @@ def is_our_compile(a: Dict[str, Any]) -> bool:
     return not any(arg.startswith(("/Yc", "-Yc")) for arg in flat)
 
 
-def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, write_job=corpus.write_job) -> Dict[str, Any]:
+def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
+                 write_job=corpus.write_job) -> Dict[str, Any]:
     """UBT's actions with each of our compiles split into frontend and LLVM. The LLVM action keeps
     the compile's Id, so the actions that wait on it (a link) wait on the object as before; the
     frontend action takes a new Id and the compile's prerequisites (a PCH it waited on is then
-    waited on for nothing, which costs little and keeps the order UBT chose)."""
+    waited on for nothing, which costs little and keeps the order UBT chose). `clang` runs the
+    LLVM step; `clang_cl` lists the predefined macros for each compile's own clang-cl flags."""
     jobs_dir = work / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
     next_id = max((a["Id"] for a in actions), default=0) + 1
@@ -85,7 +87,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
         obj = a["ProducedItems"][0]
         name = f"{len(ours):05d}_{ntpath.basename(ntpath.dirname(obj))}_{ntpath.basename(obj)[:-len('.obj')]}"
         job_file = jobs_dir / f"{name}.job"
-        if not write_job(clang, a, str(job_file), str(jobs_dir), predefines):
+        if not write_job(clang_cl, a, str(job_file), str(jobs_dir), predefines):
             out.append(a)
             kept += 1
             continue
@@ -109,7 +111,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
 def cmd_plan(args) -> int:
     work = Path(args.work)
     exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
-    planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang)
+    planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl)
     plan = dict(exported)
     plan["Actions"] = planned["actions"]
     (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
@@ -130,6 +132,25 @@ def incomplete(ll: Path) -> bool:
         return any(line.startswith("; not generated") for line in f)
 
 
+def frontend_pass(actions: List[Dict[str, Any]], fronts: set) -> List[Dict[str, Any]]:
+    """The frontend actions with what they read that the build makes first, apart from compiles:
+    a header copied from an ISPC compile's output, a .tlh a batch file writes. Those run again
+    in the build itself, which costs little. A PCH a frontend action waited on is left out: our
+    frontend reads its prefix as text."""
+    by_id = {a["Id"]: a for a in actions}
+    needed = set()
+    stack = [p for f in fronts for p in by_id[f].get("PrerequisiteActions", [])]
+    while stack:
+        p = stack.pop()
+        a = by_id.get(p)
+        if p in needed or a is None or (a.get("Type") == "Compile" and "clang-cl" in ntpath.basename(a.get("CommandPath", "")).lower()):
+            continue
+        needed.add(p)
+        stack += a.get("PrerequisiteActions", [])
+    keep = fronts | needed
+    return [dict(a, PrerequisiteActions=[p for p in a.get("PrerequisiteActions", []) if p in needed]) for a in actions if a["Id"] in keep]
+
+
 def cmd_build(args) -> int:
     work = Path(args.work)
     plan_path = work / "plan.json"
@@ -139,16 +160,23 @@ def cmd_build(args) -> int:
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
         summary = json.loads((work / "plan-summary.json").read_text(encoding="utf-8"))
         fronts = {o["frontend"] for o in summary["ours"]}
+        by_id = {a["Id"]: i for i, a in enumerate(plan["Actions"])}
         front_plan = dict(plan)
-        front_plan["Actions"] = [dict(a, PrerequisiteActions=[]) for a in plan["Actions"] if a["Id"] in fronts]
+        front_plan["Actions"] = frontend_pass(plan["Actions"], fronts)
         (work / "plan-frontend.json").write_text(json.dumps(front_plan), encoding="utf-8")
-        subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), str(work / "plan-frontend.json")])
+        front_report = work / "frontend-report.json"
+        front_started = time.time()
+        subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(front_report), str(work / "plan-frontend.json")])
+        front_wall = round(time.time() - front_started, 1)
+        # A frontend that exited with errors may still have written a module, without the
+        # functions it could not read: that compile goes back to clang-cl too.
+        front_failed = {a["id"] for a in json.loads(front_report.read_text(encoding="utf-8"))["action_list"]
+                        if a["id"] in fronts and (a.get("state") != "ok" or a.get("exit_code", 0) != 0)}
         originals = json.loads((work / "originals.json").read_text(encoding="utf-8"))
         swapped = 0
-        by_id = {a["Id"]: i for i, a in enumerate(plan["Actions"])}
         for o in summary["ours"]:
             ll = work / "ll" / f"{o['name']}.ll"
-            if incomplete(ll):
+            if o["frontend"] in front_failed or incomplete(ll):
                 original = dict(originals[str(o["backend"])])
                 original["PrerequisiteActions"] = [p for p in original.get("PrerequisiteActions", []) if p != o["frontend"]]
                 plan["Actions"][by_id[o["backend"]]] = original
@@ -158,7 +186,8 @@ def cmd_build(args) -> int:
             a["PrerequisiteActions"] = [p for p in a.get("PrerequisiteActions", []) if p not in fronts]
         plan_path = work / "plan-fallback.json"
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
-        print(f"{swapped} of {len(summary['ours'])} compiles go back to clang-cl (our module is incomplete)")
+        print(f"frontend pass {front_wall} s; {swapped} of {len(summary['ours'])} compiles go back to clang-cl "
+              f"(our module is incomplete, or the frontend failed: {len(front_failed)})")
     report = work / "build-report.json"
     started = time.time()
     r = subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(report), str(plan_path)],
@@ -166,6 +195,8 @@ def cmd_build(args) -> int:
     (work / "build.log").write_text(r.stdout + r.stderr, encoding="utf-8")
     failed = [line for line in (r.stdout + r.stderr).splitlines() if "error" in line.lower()]
     result = {"exit_code": r.returncode, "wall_s": round(time.time() - started, 1), "first_errors": failed[:50], "fallback": args.fallback}
+    if args.fallback:
+        result.update({"frontend_pass_wall_s": front_wall, "back_to_clang_cl": swapped, "frontend_failed": len(front_failed)})
     (work / "build.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(f"ucc-build exit code {r.returncode} in {result['wall_s']} s; {len(failed)} error lines (build.log)")
     return 0 if r.returncode == 0 else 1
@@ -204,7 +235,8 @@ def main() -> int:
     p = sub.add_parser("plan")
     p.add_argument("--actions", default=str(REPO / "bench-results" / "corpus" / "actions.json"), help="UBT's actions (corpus.py export)")
     p.add_argument("--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "sema_dump.exe"))
-    p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe")
+    p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe", help="the LLVM step (our module to an object)")
+    p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")
     b = sub.add_parser("build")
     b.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     b.add_argument("--jobs", type=int, default=os.cpu_count() or 8)

@@ -56,6 +56,18 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(listing.read_text().split("\t")[1].strip() + ".ll", front["ProducedItems"][0])
             json.dumps(out)
 
+    def test_frontend_pass_keeps_generated_headers_not_pchs(self):
+        actions = [
+            action(1, "Compile", CLANG_CL, "/c /YcSharedPCH.h Core.cpp", ["X/SharedPCH.h.obj"]),
+            action(2, "Compile", "cmd.exe", "/C ispc A.ispc", ["X/A.ispc.generated.dummy.h"]),
+            action(3, "BuildProject", "cmd.exe", "/C copy dummy.h", ["X/A.ispc.generated.h"], [2]),
+            action(5, "Compile", "sema_dump.exe", "--jobs a.txt --ir", ["ll/A.ll"], [1, 3]),
+            action(6, "Link", "lld-link.exe", "@X/Mod.dll.rsp", ["X/Mod.dll"], [1, 5]),
+        ]
+        out = full_build.frontend_pass(actions, {5})
+        self.assertEqual([a["Id"] for a in out], [2, 3, 5])
+        self.assertEqual([a["PrerequisiteActions"] for a in out], [[], [2], [3]])
+
 
 if __name__ == "__main__":
     unittest.main()

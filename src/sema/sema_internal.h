@@ -258,6 +258,7 @@ int noexcept_operand(Sema* s, u32 operand, Env env);
 int declared_noexcept(Sema* s, u32 fn);
 // The Node of the condition of `fn`'s "noexcept(condition)", or 0.
 u32 noexcept_condition(Sema* s, u32 fn);
+int noexcept_in(Sema* s, u32 fn, u32 inst);
 // Whether ending an object of type `type` certainly throws nothing and calls nothing that
 // could: not a class, or a class whose destructor is trivial. False where not told.
 bool ends_trivially(Sema* s, QualType type);

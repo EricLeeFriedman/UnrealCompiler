@@ -47,6 +47,19 @@ u32 noexcept_condition(Sema* s, u32 fn) {
     return 0;
 }
 
+// Whether function `fn`, in instance `inst`, is declared not to throw: as declared_noexcept, with
+// a "noexcept(condition)" told by the condition, in that instance, where it has a value.
+int noexcept_in(Sema* s, u32 fn, u32 inst) {
+    int declared = declared_noexcept(s, fn);
+    if (declared >= 0) return declared;
+    u32 condition = noexcept_condition(s, fn);
+    if (condition == 0 || s->unevaluated > 8) return -1;
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
+    return value.bits != 0 ? 1 : 0;
+}
+
 namespace {
 
 enum class Trait : u32 {
@@ -1238,7 +1251,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 if (usable == Answer::Yes && trait == Trait::IsConstructible) result = Answer::Yes;
                 if (usable != Answer::Yes) break;
                 if (chosen.kind == Overload::Chosen && trait == Trait::IsNothrowConstructible && chosen.decl != 0) {
-                    int no_throw = declared_noexcept(s, chosen.decl);
+                    int no_throw = noexcept_in(s, chosen.decl, chosen.inst);
                     if (no_throw == 0) result = Answer::No;
                     // (Destructors do not throw unless declared to.)
                     if (no_throw == 1) result = Answer::Yes;
@@ -1276,7 +1289,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                             // (one the class does not declare is not followed here, but for the
                             // copy it is given from a const object of itself, which throws where
                             // a member's or base's copy may).
-                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? declared_noexcept(s, chosen.decl) : -1;
+                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? noexcept_in(s, chosen.decl, chosen.inst) : -1;
                             bool const_copy = source.kind == TypeKind::LValueRef && (qt_quals(canonical(s, source.a)) & kQualConst) && plain.a == c0.a && plain.d == c0.d;
                             if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && const_copy && (facts & kClassThrowingCopy)) no_throw = 0;
                             // (The move it is given, from an rvalue of itself.)

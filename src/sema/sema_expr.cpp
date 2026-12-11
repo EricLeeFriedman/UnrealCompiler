@@ -6753,16 +6753,9 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
         if (tok >= sx->decl_end) break;
         if (tok_is(s, tok, Tok::Equal) && kw_at(s, tok + 1) == Kw::default_) return -1;
     }
-    int declared = declared_noexcept(s, fn);
-    if (declared == 1) return 0;
-    if (declared == 0) return 1;
-    // "noexcept(condition)": the condition, in that instance.
-    u32 condition = noexcept_condition(s, fn);
-    if (condition == 0 || depth > 8 || s->unevaluated > 8) return -1;
-    Value value = {};
-    Why why = Why::None;
-    if (!eval_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
-    return value.bits != 0 ? 0 : 1;
+    // ("noexcept(condition)": the condition, in that instance.)
+    int declared = depth > 8 ? declared_noexcept(s, fn) : noexcept_in(s, fn, inst);
+    return declared < 0 ? -1 : declared == 1 ? 0 : 1;
 }
 
 // Whether evaluating the expression at `node`, typed by `t`, may throw: 0 if it certainly does
@@ -7836,6 +7829,19 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 QualType member = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
                 if (member == 0 || is_unresolved(s, member)) return unknown_result;
                 const Type mc = canonical_type(s, member);
+                if (args[i].is_list && mc.kind == TypeKind::Array && mc.b != 0) {
+                    // (A member array from a list of its elements, "std::array<int, 2>{{a, b}}":
+                    // no more of them than it holds, each converting to the element type.)
+                    QualType element = canonical(s, mc.a);
+                    u32 count = 0;
+                    for (u32 item = p->nodes.data[list_nodes[i]].first; item != 0; item = p->nodes.data[item].next) {
+                        NodeKind kind = p->nodes.data[item].kind;
+                        if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
+                        Expr one = type_expr(t, item, depth + 1);
+                        if (one.type == 0 || ++count > mc.b || expr_converts(s, one, element) != 1) return unknown_result;
+                    }
+                    continue;
+                }
                 if (args[i].is_list) {
                     if (mc.kind != TypeKind::Record) return unknown_result;
                     OverloadResult how = constructor_for(t, canonical(s, member) & ~kQualMask, list_nodes[i], false, depth + 1);

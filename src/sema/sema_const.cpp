@@ -754,7 +754,37 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
     u32 count = template_params(s, decl, params, 64);
     bool ends_in_pack = count != 0 && (p->decls.data[params[count - 1]].flags & kDeclPack);
     u32 fixed = ends_in_pack ? count - 1 : count;
-    if (ends_in_pack ? arg_count < fixed : count != arg_count) return fail(e, Why::Constraint);
+    if (ends_in_pack ? arg_count < fixed : count < arg_count) return fail(e, Why::Constraint);
+    TArg filled[64] = {};
+    if (!ends_in_pack && arg_count < count) {
+        // "C<T>" of "template <class T, class Cat = P> concept C": the defaults for the rest,
+        // each read with the arguments before it.
+        for (u32 i = 0; i < arg_count; ++i) filled[i] = args[i];
+        for (u32 i = arg_count; i < count; ++i) {
+            u32 param = params[i];
+            const Decl& pd = p->decls.data[param];
+            Env env = {function_template_inst(s, decl, 0, filled, i), param};
+            if (pd.kind == DeclKind::TemplateTypeParam) {
+                const DeclSyntax* sx = syntax_or_null(s, param);
+                if (sx == nullptr || sx->spec_first == 0) return fail(e, Why::Constraint);
+                QualType type = read_type_id(s, sx->spec_first, sx->spec_end, env);
+                if (type == 0 || is_unresolved(s, type)) return fail(e, Why::Constraint);
+                filled[i].kind = ArgKind::Type;
+                filled[i].type = type;
+            } else if (pd.kind == DeclKind::TemplateValueParam && pd.init != 0) {
+                Value v = {};
+                Why w = Why::None;
+                if (!eval_node(s, pd.init, env, &v, &w)) return fail(e, w == Why::None ? Why::Constraint : w);
+                filled[i].kind = ArgKind::Value;
+                filled[i].type = v.type;
+                filled[i].value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            } else {
+                return fail(e, Why::Constraint);
+            }
+        }
+        args = filled;
+        arg_count = count;
+    }
     for (u32 i = 0; i < fixed; ++i) {
         if (p->decls.data[params[i]].flags & kDeclPack) return fail(e, Why::Constraint);
         if (args[i].kind != ArgKind::Type && args[i].kind != ArgKind::Value) return fail(e, Why::Constraint);

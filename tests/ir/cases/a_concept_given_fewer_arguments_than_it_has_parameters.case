@@ -1,0 +1,19 @@
+struct Partial {};
+struct Strong {};
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+template <class T, class Cat = Partial> concept Ordered = same<Cat, Partial> && sizeof(T) >= 1;
+template <class T, int N = sizeof(T)> concept Small = N <= 4;
+template <class T, class U = T*> concept PointsTo = sizeof(U) == sizeof(void*);
+template <class T> concept Returns = requires(T t) { { t.get() } -> Ordered; };
+struct G { int get() { return 1; } };
+int run() {
+  int r = 0;
+  if constexpr (Ordered<int>) r |= 1;
+  if constexpr (Ordered<int, Strong>) r |= 2;
+  if constexpr (Small<int>) r |= 4;
+  if constexpr (Small<double>) r |= 8;
+  if constexpr (PointsTo<char>) r |= 16;
+  if constexpr (Returns<G>) r |= 32;
+  return r;
+}

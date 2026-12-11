@@ -1,0 +1,8 @@
+typedef unsigned long long size_t;
+template <class T> struct Al { using value_type = T; T* allocate(const size_t) { return nullptr; } void deallocate(T*, size_t) {} };
+template <class A> concept AllocatorLike = requires(A& a) { typename A::value_type; a.deallocate(a.allocate(size_t{1}), size_t{1}); };
+template <class A> concept FromSame = requires(A a) { int{a}; };
+template <class A> struct Is { static constexpr bool value = AllocatorLike<A>; };
+template <class A = Al<int>, bool = Is<A>::value> struct Pick { static int get() { return 2; } };
+template <class A> struct Pick<A, true> { static int get() { return 1; } };
+int run() { return Pick<>::get() + (FromSame<int> ? 10 : 20); }

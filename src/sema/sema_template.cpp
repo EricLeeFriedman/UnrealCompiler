@@ -1126,6 +1126,8 @@ namespace {
 // type than the argument's, and a specialization "TFoo<T>" for an argument derived from one.
 bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     Sema* s = d->s;
+    // ("&f" of function templates: the parameter is not deduced from it, [temp.deduct.call]/6.)
+    if (arg.address_set != 0) return true;
     QualType pattern = canonical(s, param);
     QualType from = canonical(s, arg.type);
     const Type pt = type_of(s, pattern);

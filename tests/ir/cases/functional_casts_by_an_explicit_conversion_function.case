@@ -1,0 +1,4 @@
+struct V { float x; float y; V() : x(0), y(0) {} V(float a, float b) : x(a), y(b) {} explicit V(float f) : x(f), y(f) {} template <class F> explicit V(const V& o) : x(o.x), y(o.y) {} };
+struct I { int x; int y; explicit operator V() const { return V(static_cast<float>(x), static_cast<float>(y)); } };
+inline int take(V v) { return static_cast<int>(v.x + v.y * 10); }
+int run() { I i{1, 2}; V a = V(i); V b(i); V c = static_cast<V>(i); return take(a) + take(b) * 100 + take(c) * 10000; }

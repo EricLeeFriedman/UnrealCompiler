@@ -1,0 +1,21 @@
+// A class that is no template, with a base that is an instance of one: a name found through
+// that base is a type in the parameters of a function type given as a template argument.
+namespace data { struct Provider { int value; }; }
+template <typename... Bases> struct Forwarder : Bases... {};
+template <typename F> struct Function { F* call; };
+
+struct Storage : Forwarder<data::Provider> {
+    static int walk(const Provider& context, Function<int(const Provider& context, int row)> visit) {
+        return visit.call(context, 2);
+    }
+};
+
+static int visit(const data::Provider& context, int row) { return context.value * row; }
+
+int run() {
+    data::Provider provider = {};
+    provider.value = 21;
+    Function<int(const data::Provider&, int)> f = {};
+    f.call = visit;
+    return Storage::walk(provider, f);
+}

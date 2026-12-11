@@ -1,0 +1,10 @@
+template <int... I> struct Seq {};
+template <class... T> struct Sizes { static constexpr int n = (sizeof(T) * ... * 1); };
+template <int N> struct G { char c[N]; };
+struct Acc { template <int N> G<N + 2> Get() const { return {}; } };
+template <class...> struct Impl;
+template <int... Indices> struct Impl<Seq<Indices...>> {
+    Acc a;
+    int sizes() const { using All = Sizes<decltype(a.template Get<Indices>())...>; return All::n; }
+};
+int run() { Impl<Seq<0, 1, 2>> i; return i.sizes(); }

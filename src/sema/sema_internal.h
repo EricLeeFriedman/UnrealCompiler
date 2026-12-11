@@ -299,6 +299,9 @@ struct Expr {
                         // pointer constant: where their types start in Sema::type_lists, + 1, each
                         // a reference for one that is not a prvalue (an lvalue's "T&", an xvalue's
                         // "T&&"); 0 if not recorded
+    u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
+    u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
+                        // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 
@@ -747,6 +750,9 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
 // in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
 // instance, 0 if it does not convert to that, -1 if that is not decided.
 int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out);
+// Of the function templates named as function template `found` is (in instance `found_inst`),
+// the one instance whose function is of type `wanted`, the address given to a pointer to it.
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 

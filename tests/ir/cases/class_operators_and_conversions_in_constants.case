@@ -1,0 +1,43 @@
+// Objects of classes in constants, as MSVC's _Unsigned128 uses them in <random>: ++ and -- by
+// the class's operators (prefix, and postfix, which returns a copy made by "auto t = *this"),
+// "static_cast<uint64_t>(x)" by a template conversion function, a defaulted operator== given a
+// number on one side, "return 0;" from a function that returns the class, and an overload
+// chosen by an integer argument of its parameter's own type.
+template <bool V> int b() { if constexpr (V) return 1; else return 2; }
+template <bool C, class T = void> struct en {};
+template <class T> struct en<true, T> { using type = T; };
+struct B {
+  unsigned long long w[2];
+  constexpr B() : w{} {}
+  template <class T, typename en<(T(1) > 0) || (T(-1) < 0), int>::type = 0> constexpr B(const T v) : w{(unsigned long long)v, 0} {}
+  template <class T, typename en<(T(1) > 0), int>::type = 0> constexpr explicit operator T() const { return static_cast<T>(w[0]); }
+  constexpr explicit operator bool() const { return (w[0] | w[1]) != 0; }
+  constexpr void ls(unsigned char c) { if (c == 0) return; w[1] = (w[1] << c) | (w[0] >> (64 - c)); w[0] <<= c; }
+  constexpr B& operator--() { if (w[0]-- == 0) --w[1]; return *this; }
+  constexpr B& operator++() { if (++w[0] == 0) ++w[1]; return *this; }
+  constexpr B operator++(int) { auto t = *this; ++*this; return t; }
+  friend constexpr bool operator==(const B&, const B&) = default;
+  static constexpr B dv(const B& n, const unsigned d) { B r; r.w[0] = n.w[0] / d; return r; }
+  static constexpr B dv(const B& n, const unsigned long long d) { B r; r.w[0] = n.w[0] / d + 100; return r; }
+  static constexpr B dv(B n, B d) {
+    if (d.w[1] >= n.w[1]) return n.w[1] == 0 ? n.w[0] / d.w[0] : n.w[0] >= d.w[0];
+    return dv(n, static_cast<unsigned>(d.w[0]));
+  }
+};
+struct U : B {
+  using B::B;
+  friend constexpr U operator<<(const U& l, const B& r) { auto t{l}; t.ls(static_cast<unsigned char>(r.w[0])); return t; }
+};
+template <class T> constexpr bool k1() { B p = 9; --p; return p == 8; }
+template <class T> constexpr bool k2() { B p = 0; --p; return p.w[1] == ~0ull && p.w[0] == ~0ull; }
+template <class T> constexpr bool k3() { B p = 9; B r = p++; return p == 10 && r == 9; }
+template <class T> constexpr bool k4() { B a{T(12)}; return static_cast<unsigned long long>(a) == 12 && static_cast<bool>(a); }
+template <class T> constexpr bool k5() { return B{T(3)} == 3 && !(4 == B{T(3)}); }
+template <class T> constexpr bool k6() { return B::dv(B{T(12)}, B{T(4)}).w[0] == 3 && B::dv(B{T(12)}, 4u).w[0] == 3; }
+template <class T> constexpr bool k7() { B n{T(1)}; n.w[1] = 1; return B::dv(n, B{T(2)}).w[0] == 0; }
+template <class T> constexpr bool k8() { return (U{T(1)} << 24) == U{1u << 24}; }
+template <class T> int run1() {
+  return b<k1<T>()>() + 2 * b<k2<T>()>() + 4 * b<k3<T>()>() + 8 * b<k4<T>()>() + 16 * b<k5<T>()>() + 32 * b<k6<T>()>() +
+         64 * b<k7<T>()>() + 128 * b<k8<T>()>();
+}
+int run() { return run1<unsigned long long>(); }

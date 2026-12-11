@@ -3423,6 +3423,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__lzcnt64", Builtin::ULongLong},
         {"__builtin_ia32_tzcnt_u16", Builtin::UShort}, {"__builtin_ia32_tzcnt_u32", Builtin::UInt},
         {"__builtin_ia32_tzcnt_u64", Builtin::ULongLong},
+        {"__builtin_ia32_addcarryx_u32", Builtin::UChar}, {"__builtin_ia32_addcarryx_u64", Builtin::UChar},
+        {"__builtin_ia32_subborrow_u32", Builtin::UChar}, {"__builtin_ia32_subborrow_u64", Builtin::UChar},
         {"__builtin_huge_val", Builtin::Double},  {"__builtin_huge_valf", Builtin::Float},
         {"__builtin_inf", Builtin::Double},       {"__builtin_inff", Builtin::Float},
         {"__builtin_nan", Builtin::Double},       {"__builtin_nanf", Builtin::Float},
@@ -7360,6 +7362,7 @@ static void put_text(Arena* out, Str text) {
 }
 
 Expr expr_of_declared(Sema* s, QualType type, bool is_object) { return of_declared(s, type, is_object); }
+u32 expr_operator_name(Sema* s, u32 tok) { return operator_name_at(s, tok); }
 Builtin expr_promoted(Sema* s, const Expr& e) { return promoted(s, e); }
 bool expr_is_scoped_enum(Sema* s, const Type& c) { return is_scoped_enum(s, c); }
 

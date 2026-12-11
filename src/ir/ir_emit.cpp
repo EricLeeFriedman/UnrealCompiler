@@ -7718,6 +7718,40 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             return convert(e, made, type, false);
         }
     }
+    if ((str_eq(name, str_lit("__builtin_ia32_addcarryx_u32")) || str_eq(name, str_lit("__builtin_ia32_addcarryx_u64")) ||
+         str_eq(name, str_lit("__builtin_ia32_subborrow_u32")) || str_eq(name, str_lit("__builtin_ia32_subborrow_u64"))) &&
+        argc == 4) {
+        // "addcarryx_u64(carry, x, y, &sum)": x + y + carry, written to *sum, and the carry out;
+        // subborrow the same of x - (y + borrow). LLVM's x86 intrinsic gives both.
+        bool add = name.data[15] == 'a';
+        u8 width = name.data[name.len - 2] == '6' ? 64 : 32;
+        Scalar wide = {kInt, width, false, 0, false};
+        Scalar byte = {kInt, 8, false, 0, false};
+        Val c = rvalue(e, args[0]);
+        Str carry = to_scalar(e, c, byte, false);
+        Val a = rvalue(e, args[1]);
+        Str x = to_scalar(e, a, wide, false);
+        Val b = rvalue(e, args[2]);
+        Str y = to_scalar(e, b, wide, false);
+        Val where = rvalue(e, args[3]);
+        if (e->why != nullptr) return Val{};
+        if (where.scalar.kind != kPointer) return fail(e, "a carry builtin whose result has no address");
+        ensure_block(e);
+        const char* ty = width == 64 ? "i64" : "i32";
+        const char* op = add ? "addcarry" : "subborrow";
+        use_intrinsic(e, add ? (width == 64 ? "{ i8, i64 } @llvm.x86.addcarry.64(i8, i64, i64)" : "{ i8, i32 } @llvm.x86.addcarry.32(i8, i32, i32)")
+                             : (width == 64 ? "{ i8, i64 } @llvm.x86.subborrow.64(i8, i64, i64)" : "{ i8, i32 } @llvm.x86.subborrow.32(i8, i32, i32)"));
+        Str pair = temp_name(e);
+        Str sum = temp_name(e);
+        putf(e->out, "  %.*s = call { i8, %s } @llvm.x86.%s.%u(i8 %.*s, %s %.*s, %s %.*s)\n", S(pair), ty, op, unsigned{width}, S(carry), ty, S(x), ty, S(y));
+        putf(e->out, "  %.*s = extractvalue { i8, %s } %.*s, 1\n", S(sum), ty, S(pair));
+        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(sum), S(where.text), unsigned{width} / 8);
+        Val made = {};
+        made.scalar = byte;
+        made.text = temp_name(e);
+        putf(e->out, "  %.*s = extractvalue { i8, %s } %.*s, 0\n", S(made.text), ty, S(pair));
+        return convert(e, made, type, false);
+    }
     if ((str_eq(name, str_lit("_umul128")) || str_eq(name, str_lit("_mul128")) || str_eq(name, str_lit("__umulh")) || str_eq(name, str_lit("__mulh"))) &&
         (argc == 2 || argc == 3)) {
         // The whole product of two 64-bit integers: "_umul128(a, b, &high)" returns the low

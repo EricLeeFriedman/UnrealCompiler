@@ -2567,7 +2567,8 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         TypeKind wanted_kind = canonical_type(s, wanted.type).kind;
         if (written.kind == TypeKind::Record) return 0;
         if (written.kind == TypeKind::Pointer && wanted_kind != TypeKind::Pointer && !(wanted_kind == TypeKind::Builtin && canonical_type(s, wanted.type).builtin == Builtin::Bool)) return 0;
-        return -1;
+        // ("template <class T> operator T()" to a number: T is that type.)
+        if (written.kind != TypeKind::Param || (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum)) return -1;
     }
     if (!deduce_from_argument(&d, pattern, wanted)) return 0;
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)

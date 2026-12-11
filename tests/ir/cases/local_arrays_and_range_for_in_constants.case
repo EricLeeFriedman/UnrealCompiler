@@ -1,0 +1,40 @@
+// Local arrays of numbers in constexpr functions run for a constant: one with no initializer
+// ("uint32_t __w[4];", each element written before it is read), one from "= {}" whose elements
+// are zero, a range-for over one by reference (which writes the elements) and by value, and
+// arrays passed by reference to a template that deduces their bounds (MSVC's _Knuth_4_3_1_M,
+// which multiplies 128-bit integers in <random>).
+template <bool V> int b() { if constexpr (V) return 1; else return 2; }
+template <unsigned M, unsigned N>
+constexpr void mul(const unsigned (&u)[M], const unsigned (&v)[N], unsigned (&w)[M + N]) {
+  for (auto& e : w) e = 0;
+  for (unsigned j = 0; j < N; ++j) {
+    unsigned long long k = 0;
+    for (unsigned i = 0; i < M; ++i) {
+      unsigned long long t = (unsigned long long)u[i] * v[j] + w[i + j] + k;
+      w[i + j] = (unsigned)t;
+      k = t >> 32;
+    }
+    w[j + M] = (unsigned)k;
+  }
+}
+constexpr unsigned long long um(unsigned long long a, unsigned long long c, unsigned long long& hi) {
+  const unsigned u[2] = {(unsigned)a, (unsigned)(a >> 32)};
+  const unsigned v[2] = {(unsigned)c, (unsigned)(c >> 32)};
+  unsigned w[4];
+  mul(u, v, w);
+  hi = ((unsigned long long)w[3] << 32) | w[2];
+  return ((unsigned long long)w[1] << 32) | w[0];
+}
+template <unsigned M> constexpr unsigned last(const unsigned (&u)[M]) { return u[M - 1]; }
+constexpr bool h1() { unsigned w[4]; w[3] = 7; return w[3] == 7; }
+constexpr bool h2() { unsigned w[4] = {}; for (auto& e : w) e = 7; return w[3] == 7 && w[0] == 7; }
+constexpr bool h3() { unsigned w[4] = {}; for (unsigned& e : w) e += 2; return w[1] == 2; }
+constexpr bool h4() { unsigned w[4] = {1, 2, 3, 4}; unsigned s = 0; for (auto e : w) s += e; return s == 10; }
+constexpr bool h5() { unsigned w[4] = {1, 2}; return w[2] == 0 && w[1] == 2; }
+constexpr bool h6() { const unsigned u[3] = {3, 9, 11}; return last(u) == 11; }
+constexpr bool h7() { unsigned long long hi = 9; unsigned long long lo = um(3, 4, hi); return lo == 12 && hi == 0; }
+constexpr bool h8() { unsigned long long hi = 0; unsigned long long lo = um(~0ull, ~0ull, hi); return lo == 1 && hi == ~0ull - 1; }
+int run() {
+  return b<h1()>() + 2 * b<h2()>() + 4 * b<h3()>() + 8 * b<h4()>() + 16 * b<h5()>() + 32 * b<h6()>() + 64 * b<h7()>() +
+         128 * b<h8()>();
+}

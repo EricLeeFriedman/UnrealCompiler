@@ -1,0 +1,38 @@
+// __builtin_is_constant_evaluated() in constants, and constexpr functions that write through a
+// reference parameter, into a local or a member array's element.
+typedef unsigned long long u64;
+template <bool V> int b() { if constexpr (V) return 1; else return 2; }
+namespace n0 {
+constexpr bool ice() noexcept { return __builtin_is_constant_evaluated(); }
+struct B {
+  u64 w[2];
+  static constexpr unsigned char add0(unsigned char c, u64 l, u64 r, u64& out) noexcept { const u64 sum = l + r + c; out = sum; return c ? sum <= l : sum < l; }
+  static constexpr unsigned char add1(unsigned char c, u64 l, u64 r, u64& out) noexcept { if (!ice()) { return 7; } const u64 sum = l + r + c; out = sum; return c ? sum <= l : sum < l; }
+};
+template <class T> constexpr bool f0() { T r = 0; auto c = B::add0(0, T(4), T(5), r); return r == 9 && c == 0; }
+template <class T> constexpr bool f1() { T r = 0; auto c = B::add1(0, T(4), T(5), r); return r == 9 && c == 0; }
+template <class T> constexpr bool f2() { B x{}; auto c = B::add0(0, T(4), T(5), x.w[1]); return x.w[1] == 9 && c == 0; }
+template <class T> int c0() { return b<f0<T>()>(); }
+template <class T> int c1() { return b<f1<T>()>(); }
+template <class T> int c2() { return b<f2<T>()>(); }
+}
+namespace n1 {
+constexpr bool ice() noexcept { return __builtin_is_constant_evaluated(); }
+template <class T> int c0() { return b<__builtin_is_constant_evaluated()>(); }
+template <class T> int c1() { return b<ice()>(); }
+template <class T> constexpr int g() { if (!ice()) { return 7; } return 3; }
+template <class T> int c2() { return b<g<T>() == 3>(); }
+}
+namespace n2 {
+struct B { u64 w[2]; };
+constexpr void set(u64& out, u64 v) { out = v; }
+template <class T> constexpr bool f1() { B x{}; return x.w[1] == 0; }
+template <class T> constexpr bool f2() { B x{}; x.w[1] = 9; return x.w[1] == 9; }
+template <class T> constexpr bool f3() { B x{}; set(x.w[1], 9); return x.w[1] == 9; }
+template <class T> constexpr bool f4() { T y = 0; set(y, 9); return y == 9; }
+template <class T> int c1() { return b<f1<T>()>(); }
+template <class T> int c2() { return b<f2<T>()>(); }
+template <class T> int c3() { return b<f3<T>()>(); }
+template <class T> int c4() { return b<f4<T>()>(); }
+}
+int run() { return (n0::c0<u64>() + n0::c1<u64>() + n0::c2<u64>()) * 100 + (n1::c0<int>() + n1::c1<int>() + n1::c2<int>()) * 100 + (n2::c1<u64>() + n2::c2<u64>() + n2::c3<u64>() + n2::c4<u64>()); }

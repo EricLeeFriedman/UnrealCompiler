@@ -1,0 +1,44 @@
+// Assignments of objects of classes in constants: the implicit one, a user operator= that calls
+// the base's, compound operators, and "*this = ..." inside member functions (MSVC's
+// _Unsigned128 in <random>).
+typedef unsigned long long u64;
+template <bool V> int b() { if constexpr (V) return 1; else return 2; }
+namespace n0 {
+struct B { u64 w[2]; };
+struct U : B {
+  constexpr U& operator=(const B& t) { B::operator=(t); return *this; }
+  constexpr U& operator+=(const B& t) { w[0] += t.w[0]; return *this; }
+  constexpr U& operator*=(const B& t) { *this = mul(*this, t); return *this; }
+  static constexpr B mul(const B& a, const B& b) { B r{}; r.w[0] = a.w[0] * b.w[0]; return r; }
+};
+template <class T> constexpr bool f1() { B x{}; B y{}; y.w[0] = T(3); x = y; return x.w[0] == 3; }
+template <class T> constexpr bool f2() { U x{}; U y{}; y.w[0] = T(3); x += y; return x.w[0] == 3; }
+template <class T> constexpr bool f3() { U x{}; B y{}; y.w[0] = T(3); x = y; return x.w[0] == 3; }
+template <class T> constexpr bool f4() { U x{}; x.w[0] = T(2); U y{}; y.w[0] = T(3); x *= y; return x.w[0] == 6; }
+template <class T> int c1() { return b<f1<T>()>(); }
+template <class T> int c2() { return b<f2<T>()>(); }
+template <class T> int c3() { return b<f3<T>()>(); }
+template <class T> int c4() { return b<f4<T>()>(); }
+
+template <class T> constexpr bool f5() { U x{}; x.w[0] = T(2); B r = U::mul(x, x); return r.w[0] == 4; }
+template <class T> constexpr bool f6() { U x{}; B y{}; y.w[0] = T(3); x = U::mul(y, y); return x.w[0] == 9; }
+template <class T> int c5() { return b<f5<T>()>(); }
+template <class T> int c6() { return b<f6<T>()>(); }
+}
+namespace n1 {
+struct B { u64 w[2]; };
+struct U : B {
+  constexpr U& operator=(const B& t) { B::operator=(t); return *this; }
+  static constexpr B mul(const B& a, const B& b) { B r{}; r.w[0] = a.w[0] * b.w[0]; return r; }
+  constexpr void m1(const B& t) { *this = t; }
+  constexpr void m2(const B& t) { *this = mul(*this, t); }
+  constexpr void m3(const B& t) { B q = mul(*this, t); w[0] = q.w[0]; }
+};
+template <class T> constexpr bool f1() { U x{}; B y{}; y.w[0] = T(3); x.m1(y); return x.w[0] == 3; }
+template <class T> constexpr bool f2() { U x{}; x.w[0] = T(2); B y{}; y.w[0] = T(3); x.m2(y); return x.w[0] == 6; }
+template <class T> constexpr bool f3() { U x{}; x.w[0] = T(2); B y{}; y.w[0] = T(3); x.m3(y); return x.w[0] == 6; }
+template <class T> int c1() { return b<f1<T>()>(); }
+template <class T> int c2() { return b<f2<T>()>(); }
+template <class T> int c3() { return b<f3<T>()>(); }
+}
+int run() { return (n0::c1<u64>() + n0::c2<u64>() + n0::c3<u64>() + n0::c4<u64>() + n0::c5<u64>() + n0::c6<u64>()) * 100 + (n1::c1<u64>() + n1::c2<u64>() + n1::c3<u64>()); }

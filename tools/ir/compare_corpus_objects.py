@@ -53,6 +53,12 @@ def symbols(readobj, obj):
         if storage.group(1) != "External" and storage.group(1) != "WeakExternal":
             continue
         n = name.group(1).strip()
+        if storage.group(1) == "WeakExternal":
+            # (LLVM's linkonce_odr outside a COMDAT: an undefined name with a default definition
+            # here that the linker takes when no other object defines it. It is defined.)
+            defined.append((n, "weak"))
+            shared.add("weak")
+            continue
         if section.group(1) == "0":
             undefined.add(n)
         else:

@@ -90,7 +90,15 @@ bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, 
             }
         }
         u32 name_first = t;
-        QualType type = read_type_name_at(s, &t, end, env);
+        QualType type = 0;
+        if (kw_at(s, t) == Kw::decltype_ && t + 1 < end && tok_is(s, t + 1, Tok::LParen) && !tok_is(s, skip_group(s, t + 1, end), Tok::ColonColon)) {
+            // "struct has_load : decltype(test<T>(0)) {}": the type of that expression.
+            u32 close = skip_group(s, t + 1, end);
+            type = read_type_id(s, t, close, env);
+            t = close;
+        } else {
+            type = read_type_name_at(s, &t, end, env);
+        }
         u32 name_end = t;
         u32 packs[8] = {};
         u32 found = 0;

@@ -16111,6 +16111,19 @@ static void put_image_bytes(Arena* out, const u8* bytes, u64 from, u64 to) {
     put(out, str_lit("\""));
 }
 
+// The lambdas written in a variable's initializer `node`, typed first, where they are written:
+// each is then known to be the variable's, which the evaluator's judging of a conversion of its
+// closure needs, "static const H Helper([]{ ... });".
+static void type_lambdas_in(Emit* e, u32 node, u32 depth) {
+    const Parser* p = e->s->p;
+    if (node == 0 || depth > 16) return;
+    if (p->nodes.data[node].kind == NodeKind::Lambda) {
+        (void)body_expr(&e->typer, node);
+        return;
+    }
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) type_lambdas_in(e, child, depth + 1);
+}
+
 // Writes the definition of variable `name` with `linkage` as the constant bytes its
 // initializer `init` gives an object of `type`, if every part of it is a constant. Nothing is
 // written, and false returned, if one is not.
@@ -16234,6 +16247,7 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     e->labels = 1;
     pack_end(s, s->pack_subs.count);
     body_begin(s, &e->typer, var, inst);
+    type_lambdas_in(e, d.init, 0);
     // One whose initializer is all constants is those bytes, as clang has it: nothing made
     // when the program starts.
     bool reference = is_reference(s, held);

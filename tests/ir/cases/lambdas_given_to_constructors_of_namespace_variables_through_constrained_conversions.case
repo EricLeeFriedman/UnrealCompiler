@@ -1,0 +1,10 @@
+template <typename T> T&& declval();
+template <typename F> struct Fn;
+template <typename R> struct Fn<R()> {
+    R (*call)();
+    template <typename L, typename = decltype(declval<L&>()())> Fn(L&& l) : call(l) {}
+};
+struct H { int v; H(Fn<int()> f) : v(f.call()) {} };
+static const H a([] { return 7; });
+static const H b(Fn<int()>([] { return 30; }));
+int run() { return a.v + b.v; }

@@ -1,0 +1,18 @@
+struct Hazards {
+    int records;
+    template <bool Cached> __declspec(dllexport) int* Grow();
+};
+template <bool Cached> int* Hazards::Grow() { records += Cached ? 2 : 1; return &records; }
+template __declspec(dllexport) int* Hazards::Grow<true>();
+template __declspec(dllexport) int* Hazards::Grow<false>();
+struct Base64 {
+    template <typename C> static int Decode(const C* src, unsigned len);
+};
+template <typename C> int Base64::Decode(const C* src, unsigned len) { return static_cast<int>(len) + static_cast<int>(sizeof(C)) + (src != nullptr ? 1 : 0); }
+template int Base64::Decode<wchar_t>(const wchar_t* src, unsigned len);
+template <typename T> struct Sphere {
+    T r;
+    template <typename U> T Scaled(U by) const { return r * static_cast<T>(by); }
+};
+template double Sphere<double>::Scaled<int>(int by) const;
+int run() { Hazards h; h.records = 0; h.Grow<true>(); h.Grow<false>(); Sphere<double> sp; sp.r = 2.0; return h.records + Base64::Decode<wchar_t>(L"ab", 4) * 10 + static_cast<int>(sp.Scaled<int>(3)) * 100; }

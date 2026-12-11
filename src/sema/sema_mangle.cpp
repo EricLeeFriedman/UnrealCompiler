@@ -1612,14 +1612,29 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
         if (made.inst == 0) return;
     } else {
         // "template void X<int>::f(int);": the member function of X<int> named f with as many
-        // parameters as are written (where that is one of them).
+        // parameters as are written (where that is one of them); "template R C::g<true>();" the
+        // instance of member function template g those arguments make.
         // (Its parameters' "(": after a qualified name, not "__declspec(...)"'s.)
         u32 open = tmpl + 1;
-        while (open < end && !(tok_is(s, open, Tok::LParen) && tok_is(s, open - 1, Tok::Identifier) && tok_is(s, open - 2, Tok::ColonColon))) {
-            open = tok_is(s, open, Tok::LParen) ? skip_group(s, open, end) : open + 1;
+        u32 name = 0;
+        u32 less = 0;
+        for (; open < end && name == 0; ++open) {
+            if (!tok_is(s, open, Tok::LParen)) continue;
+            if (tok_is(s, open - 1, Tok::Identifier) && tok_is(s, open - 2, Tok::ColonColon)) {
+                name = open - 1;
+                break;
+            }
+            for (u32 t = tmpl + 1; t + 1 < open && name == 0; ++t) {
+                if (tok_is(s, t, Tok::Identifier) && tok_is(s, t + 1, Tok::Less) && skip_template_args(s, t + 1) == open && t > tmpl + 1 &&
+                    tok_is(s, t - 1, Tok::ColonColon)) {
+                    name = t;
+                    less = t + 1;
+                }
+            }
+            if (name != 0) break;
+            open = skip_group(s, open, end) - 1;
         }
-        if (open >= end) return;
-        u32 name = open - 1;
+        if (name == 0 || open >= end) return;
         u32 first = 0;
         for (u32 t = tmpl + 1; t + 1 < name && first == 0; ++t) {
             if ((tok_is(s, t, Tok::Identifier) || tok_is(s, t, Tok::ColonColon)) && qualifier_reaches(s, t, name)) first = t;
@@ -1630,10 +1645,11 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
         Why why = Why::None;
         if (!read_qualifier(s, first, name - 1, Env{0, p->global_decl}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return;
         const Type c = canonical_type(s, type);
-        if (c.kind != TypeKind::Record || c.d == 0) return;
-        u32 def = 0;
+        if (c.kind != TypeKind::Record) return;
+        u32 def = c.a;
         u32 inst = 0;
-        if (!class_pattern(s, c.a, c.d, &def, &inst, &why) || inst == 0) return;
+        if (c.d != 0 && (!class_pattern(s, c.a, c.d, &def, &inst, &why) || inst == 0)) return;
+        if (less == 0 && inst == 0) return;  // (a class that is no template's: nothing to make)
         u32 after = skip_group(s, open, end);
         if (after > end || after < open + 2 || !tok_is(s, after - 1, Tok::RParen)) return;
         u32 close = after - 1;
@@ -1652,18 +1668,39 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
         }
         u32 ident = tok_at(s, name).ident;
         u32 matched = 0;
+        u32 matched_inst = 0;
         u32 count = 0;
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> args = {};
+        args.init(&s->scratch, 8);
+        if (less != 0 && !read_template_args(s, less, Env{0, p->global_decl}, &args, &why)) {
+            temp_end(temp);
+            return;
+        }
         for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
             const Decl& d = p->decls.data[child];
-            if (d.kind != DeclKind::Function || d.name != ident || (d.flags & (kDeclTemplated | kDeclFriend))) continue;
-            QualType ft = decl_type(s, child, inst);
+            u32 fn = child;
+            u32 fn_inst = inst;
+            if (less != 0) {
+                // The instance the written arguments make of each member template of that name.
+                if (d.kind != DeclKind::FunctionTemplate || d.name != ident || d.target == 0) continue;
+                u32 made_inst = 0;
+                if (deduce_call(s, template_key(s, child), inst, args.data, args.count, nullptr, kDeduceAddress, &made_inst) != 1 || made_inst == 0) continue;
+                fn = d.target;
+                fn_inst = made_inst;
+            } else if (d.kind != DeclKind::Function || d.name != ident || (d.flags & (kDeclTemplated | kDeclFriend))) {
+                continue;
+            }
+            QualType ft = decl_type(s, fn, fn_inst);
             if (ft == 0 || is_unresolved(s, ft) || canonical_type(s, ft).kind != TypeKind::Function || canonical_type(s, ft).c != written) continue;
-            matched = child;
+            matched = fn;
+            matched_inst = fn_inst;
             ++count;
         }
+        temp_end(temp);
         if (count != 1) return;
         made.decl = matched;
-        made.inst = inst;
+        made.inst = matched_inst;
     }
     if (is_extern) {
         if (exported) declared->push(made);
@@ -1697,8 +1734,22 @@ u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst) {
     u32 found = 0;
     for (u32 i = 0; i < s->explicit_instances.count; ++i) {
         const ExplicitInstance made = s->explicit_instances.data[i];
-        if (made.inst != inst) continue;
-        if (made.decl != 0 && made.decl != decl && definition_of(s, made.decl, inst) != decl) continue;
+        if (made.inst != inst) {
+            // (A member function template's instance a call made is another instance of the same
+            // arguments: the same function where its name is.)
+            if (made.decl == 0 || s->insts.data[made.inst].tmpl == 0 || s->insts.data[made.inst].tmpl != s->insts.data[inst].tmpl) continue;
+            if (made.decl != decl && definition_of(s, made.decl, inst) != decl) continue;
+            Temp temp = temp_begin(&s->scratch);
+            u64 a = s->scratch.pos;
+            bool same = sema_mangle(s, made.decl, made.inst, &s->scratch);
+            u64 b = s->scratch.pos;
+            same = same && sema_mangle(s, made.decl, inst, &s->scratch) && s->scratch.pos - b == b - a &&
+                   std::memcmp(s->scratch.base + a, s->scratch.base + b, b - a) == 0;
+            temp_end(temp);
+            if (!same) continue;
+        } else if (made.decl != 0 && made.decl != decl && definition_of(s, made.decl, inst) != decl) {
+            continue;
+        }
         found = made.exported ? 2 : found == 0 ? 1 : found;
     }
     if (found == 1) {
@@ -2253,7 +2304,9 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) return false;
     // (A member function defined for one instance of its class template, "template <> void
     // C<int>::f() {}", is that instance's member like any other.)
-    bool for_instance = d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && inst != 0 && specialized_member_inst(s, decl) == inst;
+    // (And a static data member so defined, "template <> const FTransform3f FTransform3f::Identity(...);".)
+    bool for_instance = (d.kind == DeclKind::Function || d.kind == DeclKind::Var) && (d.flags & kDeclSpecialization) && inst != 0 &&
+                        specialized_member_inst(s, decl) == inst;
     // (So is a variable template's specialization chosen for an instance, "template <class T>
     // constexpr X v<T*> = ...": named as the template's instance.)
     if (d.kind == DeclKind::Var && (d.flags & kDeclSpecialization) && inst != 0 && s->insts.data[inst].pattern == decl && s->insts.data[inst].tmpl != 0 &&

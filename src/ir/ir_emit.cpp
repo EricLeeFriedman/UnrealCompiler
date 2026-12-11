@@ -16564,6 +16564,10 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     if (d.init == 0 && zero_object(s, type, 0) && !is_inline) return;  // (defined above, as zero)
     u64 at = arena_pos(m->scratch);
     if (!sema_mangle(s, var, inst, m->scratch)) {
+        // (Said, so that the module is not taken for complete: an object file without it would
+        // not link.)
+        Str shown = d.name != 0 && d.name < kNameSpecial ? ident_text(s, d.name) : str_lit("(a variable)");
+        putf(m->out, "; not generated: the initializer of %.*s: a variable with no mangled name yet\n\n", S(shown));
         m->failed_globals.push(var);
         return;
     }
@@ -16576,6 +16580,7 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     QualType held = canonical(s, type) & ~kQualMask;
     bool object = canonical_type(s, held).kind == TypeKind::Record;
     if (!sema_size_align(s, held, &size, &align, &why) || size == 0 || (object && plain_layout(s, held) == nullptr)) {
+        putf(m->out, "; not generated: the initializer of %.*s: an object of a class that is not laid out or not plain\n\n", S(name));
         m->failed_globals.push(var);
         return;
     }

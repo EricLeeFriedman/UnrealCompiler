@@ -1116,7 +1116,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     if (!class_facts(s, c0.a, c0.d, &facts, why, 0)) break;
                     if (!(facts & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassDeletedDtor | kClassNonTrivialDtor))) result = Answer::Yes;
                 }
-                if (result == Answer::Unknown && trait == Trait::IsConstructible && !is_ref) {
+                if (result == Answer::Unknown && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) && !is_ref) {
                     // From anything else, or by a copy or a move the class declares: yes if a
                     // constructor is chosen for a value of that type, and the object can be
                     // ended; no if every constructor was seen and none takes it.
@@ -1132,6 +1132,12 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
                     // deleted copy may be one a requires-clause rules out, TOptional's.)
                     if (usable == Answer::Yes && class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor))) {
                         result = Answer::Yes;
+                        if (trait == Trait::IsNothrowConstructible) {
+                            // Without throwing: where the constructor chosen is declared noexcept
+                            // (one the class does not declare is not followed here).
+                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? declared_noexcept(s, chosen.decl) : -1;
+                            result = no_throw == 1 ? Answer::Yes : no_throw == 0 ? Answer::No : Answer::Unknown;
+                        }
                     }
                     if (usable == Answer::No) result = Answer::No;
                 }

@@ -455,6 +455,8 @@ struct Sema {
                                         // question, and whatever asked was left out for it
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
                                         //   began (an address), 0 outside one: how deep its calls go
+    QualType explicit_own[4];           // the template arguments written for a call of a lambda with template parameters
+    u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:

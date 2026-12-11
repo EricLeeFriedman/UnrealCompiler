@@ -2046,7 +2046,7 @@ static u32 partial_member_declaration(Sema* s, u32 fn, u32 inst) {
     // (The partial specialization is what the instance it is a member of was made from.)
     for (u32 i = inst, depth = 0; i != 0 && depth < 4; i = s->insts.data[i].parent, ++depth) {
         u32 pattern = s->insts.data[i].pattern;
-        if (pattern == 0 || p->decls.data[pattern].kind != DeclKind::Class || !(p->decls.data[pattern].flags & kDeclSpecialization)) continue;
+        if (pattern == 0 || p->decls.data[pattern].kind != DeclKind::Class || !(p->decls.data[pattern].flags & kDeclSpecialization) || is_explicit_specialization(s, pattern)) continue;
         u32 own = p->decls.data[pattern].own_scope;
         const u32* members = own != 0 ? p->names.find((u64{own} << 32) | pd.name) : nullptr;
         for (u32 y = members != nullptr ? *members : 0, count = 0; y != 0 && count < 64; y = p->decls.data[y].prev_named, ++count) {

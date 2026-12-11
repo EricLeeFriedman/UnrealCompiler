@@ -336,6 +336,8 @@ struct Typer {
     u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
     bool this_known;    // the class is not a template: "this" has a type that can be written
+    bool partial_member;  // a member of a partial specialization defined outside it: the names the parser
+                          //   found in the class template's own class are looked up again in its class
     QualType this_type; // in an instance: the class "this" points to; 0 where it is tag_key(cls)
     u32 pack_at;        // inside "pattern...": which element is being typed, + 1; 0 outside one
     u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
@@ -413,6 +415,9 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
 // body is for that call, its result and its parameters. For a lambda with "auto" parameters
 // each call with other types is another function. 0 if that is not known.
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc);
+// Whether call `call` is "f.operator()(args)" or "f.operator()<T>(args)" of a lambda's closure:
+// then *object_node is f, and the template arguments written (types, up to 4) are set.
+bool body_closure_member_call(Typer* t, u32 call, u32* object_node, QualType* explicit_types, u32* explicit_count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.

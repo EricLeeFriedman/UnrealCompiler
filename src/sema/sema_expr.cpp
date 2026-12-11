@@ -1671,6 +1671,8 @@ u32 lambda_pack_param(Sema* s, u32 lambda) {
     return 0;
 }
 
+}  // namespace
+
 // The template parameters of the lambda's own ("[]<typename C>(Base<C>& Line)") that its
 // parameters' types name, up to `cap`: how many. Types (not packs of them, which a parameter pack
 // of its own takes), and values, packs too ("[]<uint32... I>(TIntegerSequence<uint32, I...>)").
@@ -1698,6 +1700,8 @@ u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     }
     return count;
 }
+
+namespace {
 
 // The template parameters of the lambda's own, "[]<typename S, typename P>()", in the order
 // written, up to `cap`: how many. 0 if it has none that it names, or one that is not a type.

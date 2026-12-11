@@ -1,0 +1,22 @@
+// A constexpr function that hands an array to a lambda with a value pack of its own, deduced
+// from an integer sequence, which spreads the elements over a constructor's parameters:
+// "[]<unsigned... I>(const T (&V)[N], Seq<I...>) { return A(V[I]...); }(V, Seq<0, 1, 2>{})".
+template <unsigned... I> struct Seq {};
+
+struct Three {
+  int v[3];
+  constexpr Three(int a, int b, int c) : v{a, b, c} {}
+};
+
+constexpr Three spread(const int (&in)[3]) {
+  return []<unsigned... I>(const int (&values)[3], Seq<I...>) { return Three(values[I]...); }(in, Seq<0, 1, 2>{});
+}
+
+constexpr int sum(const int (&in)[3]) {
+  Three t = spread(in);
+  return t.v[0] + t.v[1] * 10 + t.v[2] * 100;
+}
+
+template <int N> int value() { return N; }
+
+int run() { return value<sum({1, 2, 3})>(); }

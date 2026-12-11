@@ -1,0 +1,20 @@
+// A template parameter of class type read in a function that is not consteval, "template <Arr
+// A> int first() { return A[0]; }": the object is a constant with the argument's bytes.
+template <class T, unsigned N> struct Arr {
+  T data[N];
+  constexpr const T& operator[](unsigned i) const { return data[i]; }
+};
+
+struct Pair {
+  int a;
+  long long b;
+};
+
+template <Arr A> int first() { return A[0] + A[2] * 10; }
+template <Pair P> long long both() { return P.a + P.b; }
+template <Arr A> const int* address() { return &A.data[1]; }
+
+int run() {
+  constexpr Arr<int, 3> x = {{4, 5, 6}};
+  return first<x>() + static_cast<int>(both<Pair{3, 40}>()) * 100 + *address<x>() * 10000 + (address<x>() == address<x>() ? 100000 : 0);
+}

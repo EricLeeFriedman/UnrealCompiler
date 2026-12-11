@@ -4408,6 +4408,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             return offset;
         }
     }
+    if (d.kind == DeclKind::TemplateValueParam && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Record) {
+        // An object of a class, "template <TStaticArray A>": a constant with its bytes.
+        Val object = constant_object(e, node, typed.type);
+        if (object.text.len != 0 || e->why != nullptr) return object;
+        return fail(e, "a template's object parameter whose value is not known");
+    }
     if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::TemplateValueParam) return constant_expr(e, node, typed.type);
     if (d.kind == DeclKind::Field) {
         // A member named alone in a member function: this->m.

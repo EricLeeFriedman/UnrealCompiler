@@ -1597,6 +1597,9 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
     u32 end = tmpl + 1;
     while (end < p->toks.count && !tok_is(s, end, Tok::Semi) && !tok_is(s, end, Tok::LBrace) && end < tmpl + 512) ++end;
     bool exported = declspec_in(s, tmpl, end, str_lit("dllexport"));
+    // (One that says dllimport, as the MSVC library's headers write "template class
+    // _CRTIMP2_PURE_IMPORT basic_istream<char>;", makes nothing here: the DLL has it.)
+    if (declspec_in(s, tmpl, end, str_lit("dllimport"))) return;
     ExplicitInstance made = {};
     made.exported = exported;
     Kw kw = kw_at(s, tmpl + 1);

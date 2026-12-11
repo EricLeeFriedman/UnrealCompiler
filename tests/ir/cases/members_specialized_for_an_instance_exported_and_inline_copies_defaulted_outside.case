@@ -1,0 +1,10 @@
+template <class T> struct Single { static unsigned& Slot(); };
+struct Mem {};
+template<> __declspec(dllexport) unsigned& Single<Mem>::Slot();
+template<> __declspec(dllexport) unsigned& Single<Mem>::Slot() { static unsigned value = 5; return value; }
+struct Piece { int* p; Piece() : p(nullptr) {} Piece(const Piece& o) : p(o.p) {} Piece& operator=(const Piece& o) { p = o.p; return *this; } };
+struct Args { Piece a; int b; Args() : b(1) {} Args(const Args&); Args& operator=(const Args&); Args(Args&&); };
+inline Args::Args(const Args&) = default;
+inline Args& Args::operator=(const Args&) = default;
+inline Args::Args(Args&&) = default;
+int run() { Args x; x.b = 4; Args y(x); Args z; z = y; Args w(static_cast<Args&&>(z)); return static_cast<int>(Single<Mem>::Slot()) * 10 + w.b; }

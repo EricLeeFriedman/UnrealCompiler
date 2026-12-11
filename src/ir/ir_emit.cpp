@@ -14002,7 +14002,10 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     }
     // (A function template's explicit specialization is a function of its own, exported as one
     // where it is declared so.)
-    bool specialization = inst != 0 && is_function && (s->p->decls.data[decl].flags & kDeclSpecialization) != 0;
+    // (So is a class template's member defined for one instance, "template <> CORE_API uint32&
+    // TThreadSingleton<FMemStack>::GetTlsSlot() {...}".)
+    bool specialization = inst != 0 && is_function &&
+                          ((s->p->decls.data[decl].flags & kDeclSpecialization) != 0 || specialized_member_inst(s, decl) == inst);
     if ((inst != 0 && !specialization) || plain[0] == 'i') return plain;
     bool exported = sema_declspec(s, decl, str_lit("dllexport"));
     if (!is_function && s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class && sema_declspec(s, decl, str_lit("selectany"))) {
@@ -18492,7 +18495,11 @@ static void emit_defaulted_outside(Module* m, IrStats* stats) {
             if (own == 0 || (own != fn && canonical(s, decl_type(s, own, 0)) != canonical(s, decl_type(s, fn, 0)))) continue;
             bool comdat = false;
             bool exported = class_is_exported(s, owner) || std::strstr(linkage_of(s, own, 0, true, &comdat), "dllexport") != nullptr;
-            emit_special(m, type, kind, own, false, stats, exported ? kDefinedExportedSpecial : kDefinedSpecial);
+            // (One declared inline, "inline X::X(const X&) = default;" in a header, is each object
+            // file's that includes it: kept only where it is exported.)
+            bool is_inline = has_specifier(s, fn, Kw::inline_) || has_specifier(s, own, Kw::inline_);
+            const char* linkage = is_inline ? (exported ? kExportedSpecial : kLocalSpecial) : exported ? kDefinedExportedSpecial : kDefinedSpecial;
+            emit_special(m, type, kind, own, false, stats, linkage);
         }
     }
 }

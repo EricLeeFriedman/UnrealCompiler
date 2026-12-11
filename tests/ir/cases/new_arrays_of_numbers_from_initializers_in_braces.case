@@ -1,0 +1,3 @@
+inline char* make(int n) { return new char[n]{0}; }
+inline int* make2(int n) { return new int[n]{5, 6}; }
+int run() { char* c = make(4); int* i = make2(3); int r = c[0] + c[3] + i[0] + i[1] * 10 + i[2] * 100; delete[] c; delete[] i; return r; }

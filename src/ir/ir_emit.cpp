@@ -7923,9 +7923,22 @@ Val new_expr(Emit* e, u32 node) {
             }
             if (has_init) {
                 // "new T[n]()": zeros.
-                if (p->nodes.data[init].first != 0) return fail(e, "new of an array with initializers");
+                if (p->nodes.data[init].first != 0 && (is_class || p->nodes.data[init].kind != NodeKind::InitList)) return fail(e, "new of an array with initializers");
                 e->m->uses_memset = true;
                 putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
+                // "new char[n]{0}" of numbers or pointers: the first elements from the
+                // initializers, and the rest zeros.
+                u64 at = 0;
+                for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++at) {
+                    NodeKind item_kind = p->nodes.data[item].kind;
+                    if (item_kind == NodeKind::Pack || item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
+                    Val given = rvalue(e, item);
+                    if (e->why != nullptr) return Val{};
+                    Val value = convert(e, given, made, false);
+                    if (e->why != nullptr) return Val{};
+                    ensure_block(e);
+                    store(e, value, at == 0 ? v.text : offset_address(e, v.text, at * size));
+                }
             }
             return v;
         } else {

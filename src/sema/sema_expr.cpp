@@ -255,7 +255,15 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     }
     if (*type == 0 || is_unresolved(s, *type)) return false;
     QualType other_type = decl_type(s, other, inst);
-    return other_type != 0 && !is_unresolved(s, other_type) && canonical(s, other_type) == canonical(s, *type);
+    if (other_type == 0 || is_unresolved(s, other_type) || canonical(s, other_type) != canonical(s, *type)) return false;
+    // A conversion function's type has no result: what it converts to tells two apart
+    // ("operator T*()" and "operator BitmapRef<T, N>()").
+    if (p->decls.data[fn].name == kNameConversion) {
+        QualType a = conversion_target(s, fn, inst);
+        QualType b = conversion_target(s, other, inst);
+        if (a == 0 || b == 0 || is_unresolved(s, a) || is_unresolved(s, b) || canonical(s, a) != canonical(s, b)) return false;
+    }
+    return true;
 }
 
 // A member defined outside its class is not among the class's names: they are gathered

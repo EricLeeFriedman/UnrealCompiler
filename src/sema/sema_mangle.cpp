@@ -1679,11 +1679,14 @@ bool sema_declspec_own(Sema* s, u32 decl, Str word) {
 
 bool variable_is_extern(Sema* s, u32 var) {
     const Parser* p = s->p;
-    u32 scope = p->decls.data[var].scope;
-    u32 steps = 0;
-    for (u32 x = var; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+    // (Its declarations up to this one, a definition outside its namespace among them,
+    // "const int64 NS::Offset = -1;" after "namespace NS { extern const int64 Offset; }".)
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, var, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        u32 x = all[i];
         const Decl& d = p->decls.data[x];
-        const DeclSyntax* sx = d.scope == scope && d.kind == DeclKind::Var ? syntax_or_null(s, x) : nullptr;
+        const DeclSyntax* sx = x <= var && d.kind == DeclKind::Var ? syntax_or_null(s, x) : nullptr;
         if (sx == nullptr) continue;
         for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
             Tok kind = tok_at(s, tok).kind;

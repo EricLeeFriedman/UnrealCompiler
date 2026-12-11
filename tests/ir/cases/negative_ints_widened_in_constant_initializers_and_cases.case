@@ -1,0 +1,26 @@
+long long g = -1;
+unsigned long long mask = ~0;
+struct S { long long a; int b; };
+const S so = { -1, -2 };
+long long arr[] = { -1, 2 };
+namespace NS { extern const long long Off; }
+const long long NS::Off = -3;
+static int sw(long long v) {
+  switch (v) {
+    case -1: return 1;
+    case -3: return 2;
+    default: return 0;
+  }
+}
+int run() {
+  volatile long long one = 1;
+  int r = 0;
+  if (g + one == 0) r += 1;
+  if ((mask >> 63) == 1) r += 2;
+  if (so.a + one == 0) r += 4;
+  if (arr[0] + one == 0) r += 8;
+  if (sw(g) == 1) r += 16;
+  if (sw(NS::Off) == 2) r += 32;
+  if (NS::Off + 3 * one == 0) r += 64;
+  return r;
+}

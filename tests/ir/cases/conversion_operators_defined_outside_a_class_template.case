@@ -1,0 +1,12 @@
+template <typename T, int N> struct Ref { T* p; };
+template <typename T, int N> class Bitmap {
+public:
+  operator T *();
+  operator const T *() const;
+  operator Ref<T, N>();
+  T* pixels;
+};
+template <typename T, int N> Bitmap<T, N>::operator T *() { return pixels; }
+template <typename T, int N> Bitmap<T, N>::operator const T *() const { return pixels; }
+template <typename T, int N> Bitmap<T, N>::operator Ref<T, N>() { return Ref<T, N>{pixels}; }
+int run() { unsigned char c = 7; Bitmap<unsigned char, 1> b; b.pixels = &c; unsigned char* q = b; const Bitmap<unsigned char, 1>& cb = b; const unsigned char* r = cb; Ref<unsigned char, 1> rf = b; return *q + *r + *rf.p; }

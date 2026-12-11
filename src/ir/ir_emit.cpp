@@ -7566,6 +7566,17 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  call void @llvm.va_start.p0(ptr %.*s)\n", S(list.text));
         return v;
     }
+    if (str_eq(name, str_lit("__builtin_va_copy")) && argc == 2) {
+        // "va_copy(dest, src)": dest goes on from where src is.
+        Val dest = with_address(e, expr(e, args[0]));
+        Val src = with_address(e, expr(e, args[1]));
+        if (e->why != nullptr) return Val{};
+        if (!dest.is_lvalue || !src.is_lvalue) return fail(e, "va_copy of something that is not a list");
+        use_intrinsic(e, "void @llvm.va_copy.p0(ptr, ptr)");
+        ensure_block(e);
+        putf(e->out, "  call void @llvm.va_copy.p0(ptr %.*s, ptr %.*s)\n", S(dest.text), S(src.text));
+        return v;
+    }
     if (str_eq(name, str_lit("__builtin_va_end")) && argc == 1) {
         // "va_end(ap)": the list is done with.
         Val list = with_address(e, expr(e, args[0]));
@@ -10605,6 +10616,39 @@ Val expr(Emit* e, u32 node) {
                 offset.scalar = Scalar{kInt, 64, false};
                 putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(offset.text), S(at.text));
                 return offset;
+            }
+            if (kw_at(s, n.tok) == Kw::builtin_va_arg && n.first != 0) {
+                // "__builtin_va_arg(ap, T)": ap points at the next argument's 8 bytes and moves
+                // past them. An argument of more than 8 bytes, or of a size that is not a power
+                // of two, is there as the address of a copy.
+                Expr typed = body_expr(&e->typer, node);
+                if (typed.type == 0) return fail(e, "a va_arg with no type");
+                Val list = with_address(e, expr(e, n.first));
+                if (e->why != nullptr) return Val{};
+                if (!list.is_lvalue || list.scalar.kind != kPointer) return fail(e, "a va_arg of something that is not a list");
+                u64 size = 0;
+                u32 align = 1;
+                Why why = Why::None;
+                if (!sema_size_align(s, typed.type, &size, &align, &why)) return fail(e, "a va_arg of a type with no size");
+                ensure_block(e);
+                Str slot = temp_name(e);
+                Str next = temp_name(e);
+                putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(slot), S(list.text));
+                putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 8\n", S(next), S(slot));
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(next), S(list.text));
+                Str at = slot;
+                if (size > 8 || (size & (size - 1)) != 0) {
+                    at = temp_name(e);
+                    putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(slot));
+                }
+                Val arg = {};
+                arg.type = canonical(s, typed.type) & ~kQualMask;
+                arg.scalar = scalar_of(s, typed.type);
+                arg.is_lvalue = true;
+                arg.text = at;
+                if (arg.scalar.kind == kNone) return arg;  // (an object: where it is)
+                if (arg.scalar.kind == kVoid) return fail(e, "a va_arg of this type");
+                return load(e, arg);
             }
             if (kw_at(s, n.tok) != Kw::builtin_bit_cast || n.first == 0 || s->p->nodes.data[n.first].next == 0) return fail(e, "an expression not generated yet");
             // "__builtin_bit_cast(T, x)": x's bytes, read as a T. Both are as many bytes.

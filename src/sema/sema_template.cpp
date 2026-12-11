@@ -896,6 +896,21 @@ struct Match {
 };
 
 // Whether specialization `spec` of `tmpl` is what the arguments select.
+bool is_constrained_param(const Sema* s, u32 param);
+
+// Whether the constrained parameters of a specialization ("template <C T>") take what was
+// deduced for them: 1, 0, or -1 if a concept is not evaluated.
+static int spec_params_fit(Sema* s, const Deduction* d, Env env) {
+    int all = 1;
+    for (u32 i = 0; i < d->count && all != 0; ++i) {
+        if (!is_constrained_param(s, d->params[i])) continue;
+        int fits = param_constraint_holds(s, d->params[i], d->slots[i], env);
+        if (fits == 0) return 0;
+        if (fits < 0) all = -1;
+    }
+    return all;
+}
+
 Found match_spec(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32 spec, Match* out, Why* why) {
     SpecPattern pattern = {};
     if (!spec_pattern(s, tmpl, spec, parent, &pattern, why)) return *why == Why::Substitution ? Found::No : Found::Unknown;
@@ -974,6 +989,11 @@ Found match_spec(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32
                 result = Found::Unknown;
             } else if (!args_equal(s, bound.data, bound.count, args, count)) {
                 result = Found::No;
+            } else if (int fits = spec_params_fit(s, d, Env{temp_id, spec}); fits <= 0) {
+                // ("template <_Has_member_value_type T> struct X<T>": each constrained
+                // parameter's concept, with what was deduced for it.)
+                if (fits < 0) *why = Why::Constraint;
+                result = fits < 0 ? Found::Unknown : Found::No;
             } else if (has_requires(s, spec)) {
                 // "template <...> requires C struct A<...>": the clause, with what was deduced.
                 int holds = clause_holds(s, leading_requires(s, spec), Env{temp_id, spec});

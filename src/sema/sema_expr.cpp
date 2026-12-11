@@ -3192,7 +3192,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__debugbreak", Builtin::Void},          {"__builtin_trap", Builtin::Void},
         {"__builtin_verbose_trap", Builtin::Void},
         {"__va_start", Builtin::Void},            {"__builtin_va_start", Builtin::Void},
-        {"__builtin_va_end", Builtin::Void},
+        {"__builtin_va_end", Builtin::Void},      {"__builtin_va_copy", Builtin::Void},
         {"__builtin_unreachable", Builtin::Void}, {"__builtin_expect", Builtin::Long},
         {"__builtin_assume", Builtin::Void},      {"_mm_prefetch", Builtin::Void},
         {"__assume", Builtin::Void},
@@ -4894,6 +4894,28 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         plain.type = operands[0].type;
         return builtin_binary(s, op, operands[0], plain);
     }
+    if (operands[1].type == 0 && ca.kind == TypeKind::Record && !t->in_template && right_node != 0 && s->p->nodes.data[right_node].kind == NodeKind::InitList) {
+        // "p += {dx, dy}": the class's operator that the list makes an argument for, a
+        // parameter of a class the list makes an object of.
+        Expr list = prvalue(type_builtin(s, Builtin::Void));
+        list.is_list = true;
+        u32 items = 0;
+        for (u32 item = s->p->nodes.data[right_node].first; item != 0; item = s->p->nodes.data[item].next) {
+            if (items++ != 0 || s->p->nodes.data[item].kind == NodeKind::InitList) continue;
+            Expr one = type_expr(t, item, depth + 1);
+            if (one.type != 0 && !is_unresolved(s, one.type)) list.type = canonical(s, one.type) & ~kQualMask;
+        }
+        list.list_count = static_cast<u8>(items < 255 ? items : 255);
+        Expr pair[2] = {operands[0], list};
+        OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
+        if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+            judge_chosen(t, r.decl);
+            want_body(s, r.decl, r.inst);
+            note_operator(t, r.decl, r.inst, kWhyNone);
+            return r.value;
+        }
+        return unknown();
+    }
     if (operands[1].type == 0) return unknown();
     return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
 }
@@ -5563,6 +5585,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // "__builtin_bit_cast(T, x)": the bytes of x as a T.
                 QualType to = node_type(t, n.first);
                 if (to == 0 || is_unresolved(s, to)) return unknown();
+                return prvalue(to & ~kQualMask);
+            }
+            if (k == Kw::builtin_va_arg && n.first != 0) {
+                // "__builtin_va_arg(ap, T)": the next argument, a T.
+                Expr list = type_expr(t, n.first, depth + 1);
+                QualType to = node_type(t, s->p->nodes.data[n.first].next);
+                if (list.type == 0 || to == 0 || is_unresolved(s, to)) return unknown();
                 return prvalue(to & ~kQualMask);
             }
             return unknown();

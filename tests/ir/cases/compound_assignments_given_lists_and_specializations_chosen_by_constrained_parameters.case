@@ -1,0 +1,22 @@
+struct Pt {
+    float x, y;
+    void operator+=(const Pt& v) { x += v.x; y += v.y; }
+    Pt& operator-=(Pt v) { x -= v.x; y -= v.y; return *this; }
+};
+template <class T> concept HasValue = requires { typename T::value_type; };
+template <class T> concept HasElement = requires { typename T::element_type; };
+template <class T> struct Cond { using value_type = T; };
+template <class> struct Readable {};
+template <class T> struct Readable<T*> : Cond<T> {};
+template <HasValue T> struct Readable<T> : Cond<typename T::value_type> {};
+template <HasElement T> struct Readable<T> : Cond<typename T::element_type> {};
+struct Iter { using value_type = short; };
+struct Ptr { using element_type = long long; };
+template <class T> int size_of_value() { return (int)sizeof(typename Readable<T>::value_type); }
+int run() {
+    Pt pts[2] = {{1, 2}, {3, 4}};
+    float dx = 1, dy = 2;
+    for (auto& p : pts) p += {dx, dy};
+    (pts[0] -= {0.5f, 0.5f}) -= {0.25f, 0};
+    return (int)(pts[0].x * 100 + pts[1].y) + size_of_value<Iter>() * 1000 + size_of_value<Ptr>() * 10000 + size_of_value<char*>() * 100000;
+}

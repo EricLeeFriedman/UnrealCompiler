@@ -373,6 +373,8 @@ bool variable_is_extern(Sema* s, u32 var);
 // Whether a declaration of `decl` (this one or one before it in its scope), or the class it is
 // a member of, says "__declspec(<word>)": "dllexport", "selectany".
 bool sema_declspec(Sema* s, u32 decl, Str word);
+// Whether a declaration of `decl` itself says "__declspec(<word>)", its class aside.
+bool sema_declspec_own(Sema* s, u32 decl, Str word);
 // The declarations of the same function or variable as `decl` in its scope, `decl` first (a
 // member function's in its class among them): at most `cap` into `out`; returns how many.
 u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap);

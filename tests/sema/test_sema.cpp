@@ -349,7 +349,12 @@ TEST(ir_calls_what_another_dll_exports_through_its_import) {
                       "  int Hidden();\n"
                       "  static int Count;\n"
                       "};\n"
-                      "int use(A& a) { return a.Inl() + a.Tm(1.0) + Fr(a) + A::Count; }\n"));
+                      "template <class T> struct __declspec(dllimport) TT { int f() { return Hid(); } int Hid(); };\n"
+                      "template <class T> struct Info;\n"
+                      "template <> struct Info<int> { static __declspec(dllimport) int Id(); };\n"
+                      "struct B { template <class T> __declspec(dllimport) static int Parse(T); };\n"
+                      "int use(A& a) { return a.Inl() + a.Tm(1.0) + Fr(a) + A::Count; }\n"
+                      "int use2(TT<int>& t) { return t.f() + Info<int>::Id() + B::Parse(1); }\n"));
     arena_reset(&f.out_arena);
     IrStats stats = {};
     IrOptions options = {};
@@ -361,6 +366,12 @@ TEST(ir_calls_what_another_dll_exports_through_its_import) {
     CHECK(std::strstr(text, "@\"?Count@A@@2HA\" = external dllimport global") != nullptr);
     CHECK(std::strstr(text, "define linkonce_odr dso_local i32 @\"??$Tm@N@A@@QEAAHN@Z\"") != nullptr);
     CHECK(std::strstr(text, "define linkonce_odr dso_local i32 @\"?Fr@@YAHAEAUA@@@Z\"") != nullptr);
+    // An imported class template's instance is imported too, and so is a template's instance or
+    // an explicit specialization's member that says so itself.
+    CHECK(std::strstr(text, "declare dllimport i32 @\"?f@?$TT@H@@QEAAHXZ\"(ptr)") != nullptr);
+    CHECK(std::strstr(text, "?Hid@?$TT@H@@") == nullptr);
+    CHECK(std::strstr(text, "declare dllimport i32 @\"?Id@?$Info@H@@SAHXZ\"()") != nullptr);
+    CHECK(std::strstr(text, "declare dllimport i32 @\"??$Parse@H@B@@SAHH@Z\"(i32)") != nullptr);
     fixture_end(&f);
 }
 

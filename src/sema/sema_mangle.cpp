@@ -1667,6 +1667,16 @@ bool sema_declspec(Sema* s, u32 decl, Str word) {
     return head < name && declspec_in(s, head, name, word);
 }
 
+bool sema_declspec_own(Sema* s, u32 decl, Str word) {
+    u32 all[16] = {};
+    u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        const DeclSyntax* sx = syntax_or_null(s, all[i]);
+        if (sx != nullptr && declspec_in(s, sx->spec_first, sx->spec_end, word)) return true;
+    }
+    return false;
+}
+
 bool variable_is_extern(Sema* s, u32 var) {
     const Parser* p = s->p;
     u32 scope = p->decls.data[var].scope;

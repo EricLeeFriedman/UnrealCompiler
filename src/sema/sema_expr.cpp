@@ -6738,6 +6738,10 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
         case NodeKind::Call: {
             u32 fn = 0;
             u32 inst = 0;
+            // (Through a pointer to a function or a member function, "(Obj.*Pmf)(Args...)": its
+            // type, which says nothing of noexcept here, so it may throw.)
+            const u64* through = s->callees.find(node_key(t, node));
+            if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) != 0) return 1;
             int found = callee_of(&fn, &inst);
             if (found != 1) return -1;
             QualType fn_type = 0;

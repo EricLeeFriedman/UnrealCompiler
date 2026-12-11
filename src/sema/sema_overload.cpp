@@ -2787,7 +2787,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 if (ct.kind == TypeKind::Function && args[0].category == kLvalue) {
                     Conv object = conv_of(Rank::Exact);
                     object.is_ref = true;
-                    object.ref_quals = static_cast<u8>((ct.flags & kTypeConst) ? kQualConst : 0);
+                    object.ref_quals = static_cast<u8>((ct.flags & kTypeConst) ? static_cast<u32>(kQualConst) : 0u);
                     if (compare_conv(cand.conv[0], object) >= 0) continue;
                 }
             }

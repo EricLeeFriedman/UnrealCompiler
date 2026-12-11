@@ -1,0 +1,36 @@
+// What a partial specialization's arguments call must be a call: "T::query(p)" of a member
+// function that is not static, from where there is no object, is none ([expr.prim.id]/3),
+// nor is one no function takes, before a comma, inside a cast to void or in enable_if's
+// constant (asio's query_static_constexpr_member and static_query traits).
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> T&& declval();
+struct blk { constexpr blk() : v(0) {} constexpr blk(int x) : v(x) {} int v; };
+struct nev { constexpr nev() {} };
+struct E {
+  constexpr blk query(blk) const { return blk(1); }
+  static constexpr int query(int) { return 3; }
+  int g() const { return 1; }
+};
+template <class T> struct proxy {
+  struct type {
+    template <class P> static constexpr auto query(P&& p) -> decltype(T::query(static_cast<P&&>(p))) { return T::query(static_cast<P&&>(p)); }
+  };
+};
+template <class T, class P, class = void> struct trait { static constexpr bool is_valid = false; };
+template <class T, class P> struct trait<T, P, typename enable_if<(static_cast<void>(T::query(P{})), true)>::type> { static constexpr bool is_valid = true; };
+template <class T, class = void> struct tr2 { static constexpr bool is_valid = false; };
+template <class T> struct tr2<T, typename enable_if<(T::query(nev{}), true)>::type> { static constexpr bool is_valid = true; };
+template <class T, class = void> struct tr3 { static constexpr bool is_valid = false; };
+template <class T> struct tr3<T, decltype(T::query(nev{}), void())> { static constexpr bool is_valid = true; };
+template <class T, class = void> struct tr4 { static constexpr bool is_valid = false; };
+template <class T> struct tr4<T, decltype(T::g(), void())> { static constexpr bool is_valid = true; };
+template <class T, class = void> struct tr5 { static constexpr bool is_valid = false; };
+template <class T> struct tr5<T, decltype(declval<T>().query(nev{}), void())> { static constexpr bool is_valid = true; };
+template <class T, class = void> struct tr6 { static constexpr bool is_valid = false; };
+template <class T> struct tr6<T, decltype(declval<T>().g(), void())> { static constexpr bool is_valid = true; };
+int run() {
+  return trait<proxy<E>::type, nev>::is_valid + 2 * trait<proxy<E>::type, int>::is_valid + 4 * trait<E, nev>::is_valid +
+         8 * trait<E, int>::is_valid + 16 * tr2<E>::is_valid + 32 * tr3<E>::is_valid + 64 * tr4<E>::is_valid +
+         128 * tr5<E>::is_valid + 256 * tr6<E>::is_valid;
+}

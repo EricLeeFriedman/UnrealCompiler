@@ -1,0 +1,21 @@
+// A class template declared in a class (or a namespace) and defined outside it,
+// "template <class A, unsigned long long B> class Ctx::Exec : Base { ... }": its member templates'
+// parameters are a level below the class's, so calls of them deduce them (asio's
+// io_context::basic_executor_type::execute).
+struct Arch { template <class... A> void operator()(A&&...) {} };
+struct Ctx {
+  template <class Alloc, unsigned long long Bits> class basic_executor_type;
+  using executor_type = basic_executor_type<int, 0>;
+  int n;
+};
+struct Base { int k; };
+template <class Alloc, unsigned long long Bits>
+class Ctx::basic_executor_type : public Base {
+ public:
+  template <class Function> void execute(Function&& f) const;
+  Ctx* c;
+};
+template <class Alloc, unsigned long long Bits>
+template <class Function>
+void Ctx::basic_executor_type<Alloc, Bits>::execute(Function&& f) const { c->n += 1; f(); }
+int run() { Ctx x{}; Ctx::executor_type e{}; e.c = &x; Arch a; e.execute(a); return x.n; }

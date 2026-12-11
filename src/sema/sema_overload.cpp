@@ -1266,6 +1266,8 @@ struct Set {
     bool overflow;     // more candidates than are looked at: nothing is decided
     bool copy_init;    // constructors for "T x = a": one that is explicit is not a candidate
     bool no_user;      // the arguments convert by standard conversions only ([over.best.ics]/4)
+    bool contrived;    // there is no "this" at all, "T::f(x)" from outside every member: a member function
+                       // that takes an object fits the contrived one ([over.call.func]/3)
     const Entity* friend_classes;  // while the arguments' classes' friends are found: those classes, as `friend_defs` has their definitions
 };
 
@@ -1577,7 +1579,9 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         // No object, "FChannel::Toggle(Name, b)" outside the class: a contrived one, which is
         // not judged here; but an argument the function cannot take still rules it out (beside
         // a static member that takes them).
-        c.conv[c.conv_count++] = conv_of(Rank::Unknown);
+        // (Where there is no "this" at all, the contrived object fits it: then the call is no
+        // call if that function is chosen.)
+        c.conv[c.conv_count++] = conv_of(set->contrived ? Rank::Exact : Rank::Unknown);
         c.has_object = true;
     } else if (takes_object) {
         u32 oq = qt_quals(canonical(s, object->type));
@@ -2420,6 +2424,9 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     out.why = kWhyArgument;
+    // (For this call only: not for those the candidates' deduction may resolve.)
+    bool contrived = s->contrived_object;
+    s->contrived_object = false;
     for (u32 i = 0; i < argc; ++i) {
         if (args[i].type == 0 || is_unresolved(s, args[i].type)) return out;
     }
@@ -2434,6 +2441,7 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     set.written_count = written_count;
     set.before = s->lookup_before;
     set.adl_all = s->lookup_adl_all;
+    set.contrived = contrived;
     s->lookup_before = 0;
     if (unqualified) {
         // The name is looked up again from the function the call is in: the parser's lookup

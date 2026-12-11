@@ -605,7 +605,13 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
             if (tt.kind == TypeKind::LValueRef) return answer(from_lvalue || const_ref);
             return answer(!from_lvalue);
         }
-        if (st.kind == TypeKind::Record || rt.kind == TypeKind::Record) return Answer::Unknown;  // a conversion function or constructor
+        if (st.kind == TypeKind::Record || rt.kind == TypeKind::Record) {
+            // A conversion function or a constructor: as an argument given to a parameter of
+            // that reference type is judged.
+            Expr value = expr_of_declared(s, from, false);
+            int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+            return judged < 0 ? Answer::Unknown : answer(judged == 1);
+        }
         if (tt.kind == TypeKind::LValueRef && !const_ref) return Answer::No;
         // A temporary of the target's type, if the source converts to it.
         return converts(s, source & ~kQualMask, target & ~kQualMask, why);

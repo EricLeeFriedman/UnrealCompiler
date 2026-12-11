@@ -456,6 +456,7 @@ struct Sema {
     u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared
                                         //   after it are not found by unqualified lookup. 0: no limit
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
+    bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
                                         //   1 none, 2 some
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its

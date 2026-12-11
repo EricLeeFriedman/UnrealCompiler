@@ -1,0 +1,12 @@
+// __is_convertible_to (std::is_convertible) of a reference to a reference of another class:
+// by a conversion function or a constructor, as an argument given to a parameter of that
+// reference type is judged, and no when neither makes it (asio's constraint that tells a
+// socket from an execution context).
+struct X { int a; };
+struct Y { int b; operator X&() { static X x{5}; return x; } };
+struct Z { int c; };
+struct W { int d; W(const Z& z) : d(z.c) {} };
+template <class F, class T> int conv() { if constexpr (__is_convertible_to(F, T)) return 1; else return 0; }
+int run() {
+  return conv<Y&, X&>() + conv<Z&, X&>() * 2 + conv<Z&, const W&>() * 4 + conv<Z&, W&>() * 8 + conv<Y, X&>() * 16 + conv<Z, W&&>() * 32;
+}

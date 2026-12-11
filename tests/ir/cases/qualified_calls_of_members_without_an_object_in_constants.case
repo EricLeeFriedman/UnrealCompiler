@@ -1,0 +1,10 @@
+// In a partial specialization's arguments, "Q::value() == ..." where Q's value() is a member
+// function that is not static: no call there, so the specialization is not chosen (asio's
+// static_require of a prefer_only property, whose value() takes an object).
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+struct Inner { static constexpr int value() { return 1; } };
+struct Wrapped { constexpr int value() const { return 1; } };
+template <class T, class P, class = void> struct req { static constexpr bool is_valid = false; };
+template <class T, class P> struct req<T, P, typename enable_if<P::value() == 1>::type> { static constexpr bool is_valid = true; };
+int run() { return req<int, Inner>::is_valid + 10 * req<int, Wrapped>::is_valid; }

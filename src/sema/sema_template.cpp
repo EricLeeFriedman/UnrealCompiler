@@ -69,6 +69,13 @@ u32 param_depth(Sema* s, u32 param) {
         } else if (scope.kind == ScopeKind::Class && scope.owner != 0) {
             // An explicit specialization is a level with no parameters.
             if ((p->decls.data[scope.owner].flags & kDeclSpecialization) && !has_own_params(s, scope.owner)) ++depth;
+            // (A class template's class defined outside where it is declared, "template <class
+            // A> class N::C { ... }": its scope is in N's, not in its head's, which is a level.)
+            const Decl& cls = p->decls.data[scope.owner];
+            if ((cls.flags & kDeclTemplated) && !(cls.flags & kDeclSpecialization) && cls.parent != 0 &&
+                p->decls.data[cls.parent].kind == DeclKind::ClassTemplate && p->scopes.data[scope.parent].kind != ScopeKind::TemplateParams) {
+                ++depth;
+            }
         }
     }
     // A member template defined outside a class the program specializes itself,

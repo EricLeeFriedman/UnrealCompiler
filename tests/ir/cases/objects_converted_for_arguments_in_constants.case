@@ -1,0 +1,27 @@
+// In a constant, an object given for a parameter of another class is made into one by that
+// class's converting constructor ("query(tracked_t())" for an outstanding_work_t); deduced
+// for "P&&" as a temporary is; and "static_cast<P&&>(p)" of an object is that object.
+struct trk { constexpr trk() {} };
+struct ow {
+  constexpr ow() : value_(-1) {}
+  constexpr ow(trk) : value_(1) {}
+  friend constexpr bool operator==(const ow& a, const ow& b) { return a.value_ == b.value_; }
+  int value_;
+};
+template <unsigned B> struct Ex { static constexpr ow query(ow x) noexcept { return B ? x : ow(); } };
+template <bool C, class A, class B2> struct cond { using type = A; };
+template <class T> struct sp { struct type {
+  template <class P> static constexpr auto query(P&& p) -> decltype(cond<true, T, P>::type::query(static_cast<P&&>(p))) { return T::query(static_cast<P&&>(p)); }
+}; };
+struct S {
+  template <class P> static constexpr int q2(P&& p) { ow x(static_cast<P&&>(p)); return x.value_; }
+  static constexpr int g(ow x) { return x.value_; }
+  template <class P> static constexpr int q3(P&& p) { return g(static_cast<P&&>(p)); }
+};
+template <bool V> int b() { if constexpr (V) return 1; else return 2; }
+template <class T> int e6() { return b<(ow(trk()) == sp<T>::type::query(trk()))>(); }
+template <class T> int e7() { return b<(ow(trk()) == T::query(trk()))>(); }
+template <class T> int e8() { return b<(T::q2(trk()) == 1)>(); }
+template <class T> int e9() { return b<(T::q3(trk()) == 1)>(); }
+template <class T> int e10() { return b<(T::g(trk()) == 1)>(); }
+int run() { return e6<Ex<1>>() + 10 * e6<Ex<0>>() + 100 * e7<Ex<1>>() + 1000 * e8<S>() + 10000 * e9<S>() + 100000 * e10<S>(); }

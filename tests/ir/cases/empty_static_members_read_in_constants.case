@@ -1,0 +1,28 @@
+// A static member of a class that holds nothing, declared with no initializer ("static
+// constexpr tracked_t tracked;", or "static const tracked_t tracked;" as asio declares it for
+// MSVC): copying it reads nothing, so a constant may, and a constructor that takes it runs.
+template <int I> struct trk;
+template <int I> struct utrk;
+template <int I = 0> struct ow {
+  typedef trk<I> tracked_t;
+  typedef utrk<I> untracked_t;
+  constexpr ow() : value_(-1) {}
+  constexpr ow(tracked_t) : value_(1) {}
+  constexpr ow(untracked_t) : value_(0) {}
+  static constexpr tracked_t tracked;
+  static const untracked_t untracked;
+  friend constexpr bool operator==(const ow& a, const ow& b) { return a.value_ == b.value_; }
+  int value_;
+};
+template <int I> struct trk { constexpr trk() {} };
+template <int I> struct utrk { constexpr utrk() {} };
+template <int I> const typename ow<I>::tracked_t ow<I>::tracked;
+template <int I> const typename ow<I>::untracked_t ow<I>::untracked;
+constexpr ow<> outstanding_work;
+template <unsigned B> struct Ex {
+  static constexpr ow<> query(ow<>) noexcept { return (B & 4) ? ow<>(outstanding_work.tracked) : ow<>(outstanding_work.untracked); }
+};
+template <bool V> int b() { if constexpr (V) return 1; else return 2; }
+template <class T> int d1() { return b<(T::query(ow<>()) == ow<>(trk<0>()))>(); }
+template <class T> int d2() { return b<(ow<>(ow<>::untracked) == ow<>())>(); }
+int run() { return d1<Ex<4>>() + 10 * d1<Ex<0>>() + 100 * d2<int>(); }

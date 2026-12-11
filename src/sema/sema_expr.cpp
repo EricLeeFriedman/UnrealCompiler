@@ -9623,7 +9623,33 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
 
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
 
-u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
+u32 definition_of(Sema* s, u32 fn, u32 inst) {
+    u32 found = function_definition(s, fn, inst);
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[found];
+    if (d.kind != DeclKind::Function || d.init != 0 || (d.name != kNameDestructor && d.name != kNameConstructor)) return found;
+    // (A constructor or destructor "= default" outside its class, "inline X::~X() = default;",
+    // is defined there: that declaration has no body for function_definition to find.)
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Class || d.parent != scope.owner || (d.flags & kDeclTemplated)) return found;
+    outside_definitions(s);
+    const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+    QualType type = 0;
+    for (u32 at = head != nullptr ? *head : 0, steps = 0; at != 0 && steps < 64; at = s->outside_list.data[at - 1].inst, ++steps) {
+        u32 x = s->outside_list.data[at - 1].decl;
+        const Decl& other = p->decls.data[x];
+        if (other.kind != DeclKind::Function || other.init != 0) continue;
+        const DeclSyntax* sx = syntax_or_null(s, x);
+        if (sx == nullptr || !(sx->extra & kSyntaxDefaulted) || (other.flags & kDeclTemplated)) continue;
+        if (d.name == kNameConstructor) {
+            if (type == 0) type = decl_type(s, found, inst);
+            QualType other_type = decl_type(s, x, inst);
+            if (type == 0 || other_type == 0 || is_unresolved(s, type) || is_unresolved(s, other_type) || canonical(s, type) != canonical(s, other_type)) continue;
+        }
+        return x;
+    }
+    return found;
+}
 
 void special_definitions(Sema* s) {
     if (s->special_built) return;

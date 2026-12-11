@@ -1,0 +1,19 @@
+int ended = 0;
+struct Text { int n; Text() : n(1) {} ~Text() { ended += n; } };
+struct Attribute {
+    Text name;
+    int value;
+    Attribute() : value(2) {}
+    Attribute(int v);
+    ~Attribute();
+};
+inline Attribute::Attribute(int v) : value(v) {}
+inline Attribute::~Attribute() = default;
+int run() {
+    {
+        Attribute a;
+        Attribute b(5);
+        ended += a.value * 10 + b.value * 100;
+    }
+    return ended;
+}

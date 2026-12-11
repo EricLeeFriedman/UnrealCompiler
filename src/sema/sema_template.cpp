@@ -2980,7 +2980,39 @@ bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
 
 // ---- reading arguments ----------------------------------------------------------------------
 
-bool find_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count) {
+// Whether the name at token `t`, in [first, end), is inside a template argument (or a function
+// parameter) of that range that ends with "..." of its own: a pack that expansion opens, not
+// the one around the range, "FlatTupleElemBase<FlatTuple<T...>, Idx>...".
+static bool expanded_within(Sema* s, u32 t, u32 end) {
+    i32 depth = 0;
+    bool checked = false;  // the argument at the level being walked out of was looked at
+    for (u32 x = t + 1; x < end; ++x) {
+        Tok k = tok_at(s, x).kind;
+        if (k == Tok::Less || k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) {
+            ++depth;
+            continue;
+        }
+        u32 closes = k == Tok::GreaterGreater ? 2 : (k == Tok::Greater || k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) ? 1 : 0;
+        if (closes == 0 && !(k == Tok::Comma && depth == 0)) continue;
+        if (k == Tok::Comma) {
+            if (!checked && tok_is(s, x - 1, Tok::Ellipsis)) return true;
+            checked = true;
+            continue;
+        }
+        for (u32 i = 0; i < closes; ++i) {
+            if (depth > 0) {
+                --depth;
+                continue;
+            }
+            // (The end of the argument the name is in, at this level: then the level around it.)
+            if (!checked && i == 0 && tok_is(s, x - 1, Tok::Ellipsis)) return true;
+            checked = false;
+        }
+    }
+    return false;
+}
+
+static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count, bool skip_inner) {
     const Parser* p = s->p;
     *found = 0;
     *count = 0;
@@ -2998,6 +3030,7 @@ bool find_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* fo
             for (u32 i = 0; i < s->pack_subs.count; ++i) bound_pack = bound_pack || (s->pack_subs.data[i].param == decl && s->pack_subs.data[i].arg.kind == ArgKind::Pack);
         }
         if ((!is_template_param(d.kind) && !bound_pack) || !(d.flags & kDeclPack)) continue;
+        if (skip_inner && expanded_within(s, t, end)) continue;
         bool seen = false;
         for (u32 i = 0; i < *found; ++i) seen = seen || out[i] == decl;
         for (u32 i = 0; i < s->pack_subs.count; ++i) seen = seen || (s->pack_subs.data[i].param == decl && s->pack_subs.data[i].arg.kind != ArgKind::Pack);
@@ -3017,6 +3050,14 @@ bool find_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* fo
         if (*found < cap) out[(*found)++] = decl;
     }
     return ok && *found != 0;
+}
+
+bool find_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count) {
+    return find_packs_in(s, first, end, env, out, cap, found, count, false);
+}
+
+bool find_base_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count) {
+    return find_packs_in(s, first, end, env, out, cap, found, count, true);
 }
 
 void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index) {

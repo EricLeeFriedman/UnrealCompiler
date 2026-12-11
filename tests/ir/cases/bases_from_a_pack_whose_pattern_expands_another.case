@@ -1,0 +1,112 @@
+namespace std { template <class T> T&& move(T& t) { return static_cast<T&&>(t); } typedef unsigned long long size_t; }
+
+
+template <size_t... Is>
+struct IndexSequence {
+  using type = IndexSequence;
+};
+
+template <bool plus_one, typename T, size_t sizeofT>
+struct DoubleSequence;
+template <size_t... I, size_t sizeofT>
+struct DoubleSequence<true, IndexSequence<I...>, sizeofT> {
+  using type = IndexSequence<I..., (sizeofT + I)..., 2 * sizeofT>;
+};
+template <size_t... I, size_t sizeofT>
+struct DoubleSequence<false, IndexSequence<I...>, sizeofT> {
+  using type = IndexSequence<I..., (sizeofT + I)...>;
+};
+
+template <size_t N>
+struct MakeIndexSequence
+    : DoubleSequence<N % 2 == 1, typename MakeIndexSequence<N / 2>::type,
+                     N / 2>::type {};
+
+template <>
+struct MakeIndexSequence<0> : IndexSequence<> {};
+
+template <typename T, size_t, size_t>
+struct ElemFromListImpl {};
+
+template <typename T, size_t I>
+struct ElemFromListImpl<T, I, I> {
+  using type = T;
+};
+
+template <size_t N, typename I, typename... T>
+struct ElemFromList;
+
+template <size_t N, size_t... I, typename... T>
+struct ElemFromList<N, IndexSequence<I...>, T...>
+    : ElemFromListImpl<T, N, I>... {};
+
+template <typename... T>
+class FlatTuple;
+
+template <typename Derived, size_t I>
+struct FlatTupleElemBase;
+
+template <typename... T, size_t I>
+struct FlatTupleElemBase<FlatTuple<T...>, I> {
+  using value_type =
+      typename ElemFromList<I, typename MakeIndexSequence<sizeof...(T)>::type,
+                            T...>::type;
+  FlatTupleElemBase() = default;
+  explicit FlatTupleElemBase(value_type t) : value(std::move(t)) {}
+  value_type value;
+};
+
+template <typename Derived, typename Idx>
+struct FlatTupleBase;
+
+template <size_t... Idx, typename... T>
+struct FlatTupleBase<FlatTuple<T...>, IndexSequence<Idx...>>
+    : FlatTupleElemBase<FlatTuple<T...>, Idx>... {
+  using Indices = IndexSequence<Idx...>;
+  FlatTupleBase() = default;
+  explicit FlatTupleBase(T... t)
+      : FlatTupleElemBase<FlatTuple<T...>, Idx>(std::move(t))... {}
+};
+
+template <typename... T>
+class FlatTuple
+    : private FlatTupleBase<FlatTuple<T...>,
+                            typename MakeIndexSequence<sizeof...(T)>::type> {
+  using Indices = typename FlatTuple::FlatTupleBase::Indices;
+
+ public:
+  FlatTuple() = default;
+  explicit FlatTuple(T... t) : FlatTuple::FlatTupleBase(std::move(t)...) {}
+
+  template <size_t I>
+  const typename ElemFromList<I, Indices, T...>::type& Get() const {
+    return static_cast<const FlatTupleElemBase<FlatTuple, I>*>(this)->value;
+  }
+
+  template <size_t I>
+  typename ElemFromList<I, Indices, T...>::type& Get() {
+    return static_cast<FlatTupleElemBase<FlatTuple, I>*>(this)->value;
+  }
+};
+
+template <typename... Ts> class ValueArray {
+ public:
+  explicit ValueArray(Ts... v) : v_(std::move(v)...) {}
+  int sum() const { return (int)v_.template Get<0>() + (int)v_.template Get<1>(); }
+ private:
+  FlatTuple<Ts...> v_;
+};
+template <typename... T> ValueArray<T...> Values(T... v) { return ValueArray<T...>(std::move(v)...); }
+int G0() { FlatTuple<unsigned, unsigned> f(1u, 2u); return (int)f.Get<1>(); }
+int G1() { auto v = Values(1u, 2u); return v.sum(); }
+
+template <size_t I> struct E { int v[I + 1]; };
+template <size_t... I> struct B1 : E<I>... {};
+template <typename... T> struct L {};
+template <typename X, size_t I> struct E2 { int v[I + 1]; };
+template <typename X, typename S> struct B2;
+template <typename... T, size_t... I> struct B2<L<T...>, L<E<I>...>> : E2<L<T...>, I>... {};
+template <class Q> struct Show { Q v; };
+int K1() { Show<B1<0, 1>> s{}; return (int)sizeof(s); }
+int K2() { Show<B2<L<int, char>, L<E<0>, E<1>>>> s{}; return (int)sizeof(s); }
+int run() { return G0() * 1000 + G1() * 100 + K1() + K2(); }

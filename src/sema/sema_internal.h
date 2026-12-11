@@ -179,6 +179,9 @@ Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, 
 // declarations in `out`, and the number of elements they agree on in *count. False if a pack
 // there has no argument, the counts differ, or there is none.
 bool find_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count);
+// The same for a base-specifier "pattern...": not counting a pack that an expansion inside the
+// pattern opens, "FlatTupleElemBase<FlatTuple<T...>, Idx>...".
+bool find_base_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count);
 // Makes element `index` of each of those packs what the pack's name stands for, until pack_end.
 void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index);
 void pack_end(Sema* s, u32 found);

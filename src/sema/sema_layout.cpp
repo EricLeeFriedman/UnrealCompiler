@@ -107,7 +107,7 @@ bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, 
         if (expands) {
             // "Bases...": one base for each element of the pack.
             ++t;
-            if (!find_packs(s, name_first, name_end, env, packs, 8, &found, &elements)) return fail(why, Why::Dependent);
+            if (!find_base_packs(s, name_first, name_end, env, packs, 8, &found, &elements)) return fail(why, Why::Dependent);
         }
         for (u32 i = 0; i < elements; ++i) {
             if (expands) {

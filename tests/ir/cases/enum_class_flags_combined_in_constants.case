@@ -1,0 +1,10 @@
+// "A | B" of an enum class's values in a constant, by the operator the program declares for
+// its flags: a value of that enum, from which a function template's parameter is deduced.
+enum class EF : unsigned { None = 0, A = 1, B = 2 };
+constexpr EF operator|(EF a, EF b) { return (EF)((unsigned)a | (unsigned)b); }
+template <class Enum> constexpr bool HasAll(Enum f, Enum c) { return ((unsigned)f & (unsigned)c) == (unsigned)c; }
+template <class T> struct Arg { static constexpr EF Flags = EF::A | EF::B; };
+template <class T> int t7() { if constexpr (HasAll(Arg<T>::Flags, EF::A | EF::B)) return 1; else return 2; }
+template <class T> int t8() { if constexpr (HasAll(EF::B, EF::A | EF::B)) return 1; else return 2; }
+template <class T> int t9() { if constexpr (HasAll(EF::A | EF::B, EF::B)) return 1; else return 2; }
+int run() { return t7<int>() + t8<int>() * 10 + t9<int>() * 100; }

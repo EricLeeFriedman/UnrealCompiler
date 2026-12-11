@@ -1,0 +1,14 @@
+// "noexcept(e)" of a call through a pointer to a function or a member function, as the
+// standard library asks of what std::bind makes when std::function is given it: such a call
+// may throw (the pointers here are not of noexcept functions).
+struct M { int v; int get(int k) { return v + k; } };
+int twice(int x) { return x * 2; }
+template <class P> int through_member() {
+  M m{1};
+  P p = &M::get;
+  if constexpr (noexcept((m.*p)(2))) return -1; else return (m.*p)(2);
+}
+template <class F> int through_pointer(F f) {
+  if constexpr (noexcept(f(3))) return -1; else return f(3);
+}
+int run() { return through_member<int (M::*)(int)>() + through_pointer(&twice) * 10; }

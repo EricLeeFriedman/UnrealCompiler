@@ -2876,7 +2876,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             viable = ct.kind == TypeKind::Param || ct.kind == TypeKind::Enum || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
         }
         if (!viable) continue;
-        if (p->decls.data[fn].init == 0) continue;  // declared here, defined elsewhere or not at all: not followed
+        if (p->decls.data[fn].init == 0) {
+            // Declared here and defined after, "template <class... A> template <EFlags F>
+            // constexpr int32 TInfo<A...>::First() {...}" for a static member's initializer an
+            // instance reads later: that definition. (Defined nowhere: not followed.)
+            u32 defined = definition_of(s, fn, candidate_inst);
+            if (defined == 0 || defined == fn || p->decls.data[defined].init == 0) continue;
+            fn = defined;
+        }
         // (A match by "..." is worse than any other, [over.ics.rank]/2.)
         bool by_ellipsis = ft.c != argc;
         if (chosen != 0 && by_ellipsis && !chosen_by_ellipsis) continue;
@@ -3380,7 +3387,16 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             if (a.object != 0 || b.object != 0) return pointer_binary(e, op, a, b, out);
-            return apply_binary(s, op, a, b, out) || fail(e, Why::Constant);
+            if (!apply_binary(s, op, a, b, out)) return fail(e, Why::Constant);
+            if ((op == Tok::Pipe || op == Tok::Amp || op == Tok::Caret) && a.type != 0 && b.type != 0 &&
+                (canonical(s, a.type) & ~kQualMask) == (canonical(s, b.type) & ~kQualMask)) {
+                // "A | B" of an enum class's values, which no built-in operator takes: the one
+                // the program declares for its flags (Unreal's ENUM_CLASS_FLAGS), whose value
+                // is the enum's of those bits.
+                const Type ct = canonical_type(s, a.type);
+                if (ct.kind == TypeKind::Enum && expr_is_scoped_enum(s, ct)) out->type = canonical(s, a.type) & ~kQualMask;
+            }
+            return true;
         }
         case NodeKind::Conditional: {
             Value c = {};

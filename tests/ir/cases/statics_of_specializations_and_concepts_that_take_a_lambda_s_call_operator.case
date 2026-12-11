@@ -1,0 +1,34 @@
+// Explicit specializations of a function template that have the same type, "get<int>()" and
+// "get<float>()", are each the instance their arguments name, and a static local of one is
+// named with those arguments, so two of them are two variables. And a concept that
+// asks for "&T::operator()" holds for a lambda's closure (not generic), so a function template
+// constrained by it takes a lambda, and a constructor template excluded for its own result type
+// leaves that call to the constructor that takes it.
+struct Desc { int t; };
+namespace N {
+template <class T> const Desc& get();
+template <> inline const Desc& get<int>() { static const Desc d{1}; return d; }
+template <> inline const Desc& get<float>() { static const Desc d{2}; return d; }
+}
+template <class T> struct rr { using type = T; };
+template <class T> struct rr<T&> { using type = T; };
+template <class T> struct rc { using type = T; };
+template <class T> struct rc<const T> { using type = T; };
+template <class A, class B> struct same { static constexpr bool value = false; };
+template <class A> struct same<A, A> { static constexpr bool value = true; };
+template <class T> concept FunctionType = requires { &rr<T>::type::operator(); };
+template <class R> struct QF { int v; };
+template <class R, FunctionType F> QF<R> build(F&& f) { return QF<R>{f(2)}; }
+struct Node {
+  int v;
+  Node(int a, const QF<bool>& q) : v(a + q.v) {}
+  template <class F, int = 0>
+    requires(!same<typename rc<typename rr<F>::type>::type, QF<bool>>::value)
+  Node(int a, F&& f) : Node(a, build<bool>(static_cast<F&&>(f))) {}
+};
+int run() {
+  int k = 3;
+  auto l = [k](int x) { return x * k; };
+  Node n(1, [k](int x) { return x * k; });
+  return N::get<int>().t + N::get<float>().t * 10 + build<bool>(l).v * 100 + n.v * 1000;
+}

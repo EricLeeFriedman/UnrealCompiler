@@ -51,7 +51,9 @@ enum class TypeKind : u8 {
                     // parameter, or 0 if the bound is some other expression
     PackExpansion,  // "T..." in a list of types: a: the pattern
     Closure,        // the class of a lambda's object: a: the Lambda node, d: the instance its body
-                    // is typed in. Nothing is known of it but how it is called.
+                    // is typed in, b: written inside a lambda with "auto" parameters, 1 + the
+                    // ClosureBind it was typed with in Sema::closure_bind_list (one class for each
+                    // call of that one), or 0. Nothing is known of it but how it is called.
 };
 
 enum class Builtin : u8 {
@@ -73,6 +75,13 @@ enum : u16 {
 // Why a type, a value or a layout is not known.
 // In Sema::closure_sizes: the closure holds a copy of an object with a constructor or a destructor.
 inline constexpr u64 kClosureHasObjects = u64{1} << 63;
+
+// The key a closure's class is kept by, in Sema::closure_sizes and closure_results: its Lambda
+// node, and the instance it is typed in or, written inside a lambda with "auto" parameters, the
+// ClosureBind it was typed with (a Closure type's a, d and b).
+inline u64 closure_key(u32 lambda, u32 inst, u32 bind) {
+    return bind != 0 ? (u64{bind | 0x80000000u} << 32) | lambda : (u64{inst} << 32) | lambda;
+}
 
 enum class Why : u16 {
     None,
@@ -355,9 +364,12 @@ UC_ASSERT_PLAIN_DATA(PackSub);
 // The types the "auto" parameters of the lambdas around a lambda had where its expression was
 // typed: what its body is typed with wherever its class is called (Sema::closure_binds).
 struct ClosureBind {
+    u32 lambda;
+    u32 inst;
     u32 count;
     u32 params[8];
     QualType types[8];
+    u64 variants[8];
     u64 variant;
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
@@ -468,13 +480,15 @@ struct Sema {
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an
                                         //   instance with none of the template's own arguments (deduce_call)
     HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance
+    HashMap<u32, u32> function_spec_insts;  // a function template's explicit specialization to the instance it
+                                            //   is (specialized_template), or 0 if that is not known
     HashMap<u32, u32> inst_specs; // an instance to the explicit specialization that declares it, or 0
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
     Array<Entity> completed;      // classes in an instance whose definition was needed, in order
     Array<PackSub> pack_subs;
-    HashMap<u64, u32> closure_binds;     // a Lambda node | instance << 32, written inside a lambda with "auto"
-                                         //   parameters, to 1 + its ClosureBind in closure_bind_list, or ~0u
-                                         //   where it was typed with two different sets of types
+    HashMap<u64, u32> closure_binds;     // a Lambda node written inside a lambda with "auto" parameters, the
+                                         //   instance it is typed in and the types they had (hashed), to 1 + its
+                                         //   ClosureBind in closure_bind_list
     Array<ClosureBind> closure_bind_list;
     Array<Value> const_cells;     // objects of classes and arrays that constants hold, past the call that
                                   //   made them: each a cell holding its length and type, then its slots

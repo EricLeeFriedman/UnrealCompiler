@@ -1,0 +1,22 @@
+// A function template named with no arguments as an operator's operand, "os << endl": the
+// operator function's parameter, a pointer to a function, deduces it; and "->" applied to an
+// array, which is its first element's pointer.
+template <class E> struct OS {
+  int n;
+  OS& operator<<(OS& (*f)(OS&)) { return f(*this); }
+  OS& operator<<(int v) { n += v; return *this; }
+  OS& operator<<(bool v) { n += 100; return *this; }
+};
+template <class E> OS<E>& endl(OS<E>& o) { o.n += 10; return o; }
+template <class E> OS<E>& ends(OS<E>& o) { o.n += 20; return o; }
+struct B { int v; int get() const { return v + 1; } };
+struct M { B seg[2]; int a() { return seg->v; } int b() { return this->seg->get(); } };
+int arrays() { B arr[2] = {{3}, {4}}; return arr->v + arr->get() * 10; }
+int run() {
+  OS<char> o = {0};
+  o << 1;
+  o << endl;
+  o << 2 << ends << 3;
+  M m = {{{1}, {2}}};
+  return o.n + m.a() * 1000 + m.b() * 10000 + arrays() * 100000;
+}

@@ -2938,7 +2938,8 @@ bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* c
             type = next.type;
         }
         const Type c = canonical_type(s, type);
-        if (c.kind != TypeKind::Pointer) return false;
+        // (An array is its first element's pointer: "Segments->List".)
+        if (c.kind != TypeKind::Pointer && c.kind != TypeKind::Array) return false;
         type = canonical(s, c.a);
         *category = kLvalue;
     }
@@ -4740,6 +4741,20 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     Tok op = static_cast<Tok>(n.op);
     u32 right_node = s->p->nodes.data[n.first].next;
     Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
+    if (operands[0].type != 0 && operands[1].type == 0 && op != Tok::ArrowStar && op != Tok::PeriodStar && canonical_type(s, operands[0].type).kind == TypeKind::Record) {
+        // "os << std::endl": function templates named with no arguments, which have no type of
+        // their own; the parameter of the operator function they are given to deduces one.
+        u32 named = right_node;
+        while (named != 0 && s->p->nodes.data[named].kind == NodeKind::Paren) named = s->p->nodes.data[named].first;
+        u32 tmpl = 0;
+        u32 tmpl_inst = 0;
+        if (named != 0 && s->p->nodes.data[named].kind == NodeKind::Name && !tok_is(s, s->p->nodes.data[named].tok + 1, Tok::Less) &&
+            resolve_name(t, s->p->nodes.data[named], &tmpl, &tmpl_inst) && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
+            operands[1] = prvalue(type_builtin(s, Builtin::NullPtr));
+            operands[1].address_set = tmpl;
+            operands[1].address_inst = tmpl_inst;
+        }
+    }
     if (operands[0].type == 0 || operands[1].type == 0) return unknown();
     if (op == Tok::ArrowStar || op == Tok::PeriodStar) {
         // "p->*m" and "o.*m": the member m points to, of the object. A member function so

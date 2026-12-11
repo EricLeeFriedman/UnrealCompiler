@@ -8254,7 +8254,15 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
     if (as_decltype) {
         // (A name or a member not in parentheses is its declared type, which is not worked out here.)
         NodeKind returned = p->nodes.data[value].kind;
-        if (returned == NodeKind::Name || returned == NodeKind::Member) return 0;
+        if (returned == NodeKind::Name) {
+            // (A variable or parameter: its declared type, "decltype(auto) f(T& a) { return a; }" a T&.)
+            u32 named = p->nodes.data[value].ref;
+            DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::Var;
+            if (named == 0 || (kind != DeclKind::Var && kind != DeclKind::Param) || (p->decls.data[named].flags & kDeclPack)) return 0;
+            QualType declared = expr_decl_type(s, named, inst);
+            return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
+        }
+        if (returned == NodeKind::Member) return 0;
         if (e.category == kLvalue) return type_reference(s, type, false);
         if (e.category != kPrvalue) return type_reference(s, type, true);
         return c.kind == TypeKind::Record ? type : type & ~kQualMask;

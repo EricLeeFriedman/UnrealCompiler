@@ -1,0 +1,30 @@
+namespace std {
+template <class...> using void_t = void;
+template <class T> T&& declval();
+template <class T> struct remove_reference { using type = T; };
+template <class T> struct remove_reference<T&> { using type = T; };
+template <class T> using remove_reference_t = typename remove_reference<T>::type;
+}
+template <class A, class = void> struct Helper { static decltype(auto) Fn(A& a) { return a; } };
+template <class A> struct Helper<A, std::void_t<decltype(std::declval<A&>().outer_allocator())>> {
+    using Outer = decltype(std::declval<A&>().outer_allocator());
+    static decltype(auto) Fn(A& a) { return Helper<Outer>::Fn(a.outer_allocator()); }
+};
+template <class A> decltype(auto) Outermost(A& a) { return Helper<A>::Fn(a); }
+template <class A> using Outermost_t = std::remove_reference_t<decltype(Outermost(std::declval<A&>()))>;
+template <class A> struct Traits { static int destroy(A& a, int* p) { return a.v + *p; } };
+template <class A> using OTraits = Traits<Outermost_t<A>>;
+struct Base { int v; };
+struct Adaptor : Base {
+    Base& outer_allocator() { return *this; }
+    int destroy(int* p) { return *p; }
+};
+
+int f1(Base& b) { return Helper<Base>::Fn(b).v; }
+int f2(Adaptor& a) { return Helper<Adaptor>::Fn(a).v; }
+int f3(Adaptor& a) { return Outermost(a).v; }
+int f4(Base& b) { return Outermost(b).v; }
+decltype(auto) DA(Base& a) { return a; }
+decltype(auto) DC(int& a) { return a; }
+decltype(auto) DD(Base a) { return a; }
+int run() { Adaptor a; a.v = 3; Base b{5}; int i = 6; DC(i) = 7; DA(b).v += 1; return f1(b) + f3(a) * 10 + i * 100 + DD(b).v * 1000; }

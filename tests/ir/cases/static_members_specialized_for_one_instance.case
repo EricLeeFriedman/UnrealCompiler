@@ -1,0 +1,13 @@
+template <typename T> struct Quat {
+    T x, y;
+    Quat() : x(0), y(0) {}
+    Quat(T a, T b) : x(a), y(b) {}
+    __declspec(dllexport) static const Quat<T> Identity;
+    static const int Order;
+    static T Scale;
+};
+template <> const Quat<float> Quat<float>::Identity(0.f, 1.f);
+template <> const Quat<double> Quat<double>::Identity(0.0, 2.0);
+template <> const int Quat<double>::Order = 7;
+template <> double Quat<double>::Scale = 1.5;
+int run() { return static_cast<int>(Quat<double>::Identity.y * 10 + Quat<float>::Identity.y + Quat<double>::Order * 100 + Quat<double>::Scale * 2); }

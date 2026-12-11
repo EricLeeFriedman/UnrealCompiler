@@ -16018,12 +16018,43 @@ static bool says_extern(Sema* s, u32 var) {
     return sx != nullptr && sx->spec_first >= 2 && tok_is(s, sx->spec_first - 1, Tok::StringLiteral) && kw_at(s, sx->spec_first - 2) == Kw::extern_;
 }
 
+// linkage_of for variable `var`. A static member defined outside its class is exported where
+// its declaration in the class says so, "CORE_API static const T Identity;", which a
+// definition for one instance of a class template does not repeat; and that definition,
+// "template <> const Q<float> Q<float>::Identity(...);", is one the program keeps once (weak_odr),
+// as clang-cl has it.
+static const char* variable_linkage(Sema* s, u32 var, bool* comdat) {
+    const Parser* p = s->p;
+    const char* linkage = linkage_of(s, var, 0, false, comdat);
+    const Decl& d = p->decls.data[var];
+    const Scope& home = p->scopes.data[d.scope];
+    if (linkage[0] != 'd' || home.kind != ScopeKind::Class || home.owner == 0 || d.parent == home.owner) return linkage;
+    bool exported = std::strstr(linkage, "dllexport") != nullptr;
+    for (u32 child = p->decls.data[home.owner].first_child; child != 0 && !exported; child = p->decls.data[child].next) {
+        exported = p->decls.data[child].kind == DeclKind::Var && p->decls.data[child].name == d.name && sema_declspec(s, child, str_lit("dllexport"));
+    }
+    u32 owner_flags = p->decls.data[home.owner].flags;
+    if ((owner_flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, home.owner)) {
+        *comdat = true;
+        return exported ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+    }
+    return exported ? "dso_local dllexport " : linkage;
+}
+
 void emit_variable(Module* m, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
-    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden)) || decl_is_dependent(s, var)) return;
-    QualType type = decl_type(s, var, 0);
+    // (A static member defined for one instance of its class template, "template <> const
+    // Q<float> Q<float>::Identity(...);", is a variable like any other, named as that instance's.)
+    u32 inst = 0;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind == ScopeKind::Class && home.owner != 0 && d.parent != home.owner && !(d.flags & (kDeclTemplated | kDeclLocal | kDeclHidden)) &&
+        ((p->decls.data[home.owner].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, home.owner))) {
+        inst = specialized_member_inst(s, var);
+    }
+    if (inst == 0 && ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden)) || decl_is_dependent(s, var))) return;
+    QualType type = decl_type(s, var, inst);
     if (type == 0 || is_unresolved(s, type)) return;
     if (canonical_type(s, type).kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete)) {
         emit_array_variable(m, var, type);
@@ -16036,9 +16067,9 @@ void emit_variable(Module* m, u32 var) {
     if (object || target != 0) {
         // An object of plain bytes that starts as zero; a reference to one, which holds its address.
         u64 at = arena_pos(m->scratch);
-        if (!sema_mangle(s, var, 0, m->scratch)) return;
+        if (!sema_mangle(s, var, inst, m->scratch)) return;
         Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
-        u32 index = note_used(m, name, var, 0, false);
+        u32 index = note_used(m, name, var, inst, false);
         if (m->used.data[index].defined) return;
         Str to = {};
         if (target != 0) {
@@ -16047,10 +16078,10 @@ void emit_variable(Module* m, u32 var) {
             to = Str{reinterpret_cast<const char*>(m->scratch->base) + to_at, arena_pos(m->scratch) - to_at};
             note_used(m, to, target, 0, false);
         }
-        index = note_used(m, name, var, 0, false);
+        index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
         bool comdat = false;
-        const char* linkage = linkage_of(s, var, 0, false, &comdat);
+        const char* linkage = variable_linkage(s, var, &comdat);
         if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
         if (target != 0) {
             putf(m->out, "@\"%.*s\" = %sconstant ptr @\"%.*s\"%s, align 8\n\n", S(name), linkage, S(to), comdat ? ", comdat" : "");
@@ -16064,13 +16095,13 @@ void emit_variable(Module* m, u32 var) {
     bool static_member = p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner;
     if (is_reference(s, type) && d.init != 0 && (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member)) {
         // A reference bound when the program starts, to an object or a temporary.
-        emit_global_made(m, var, type);
+        emit_global_made(m, var, type, inst);
         return;
     }
     bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && !says_extern(s, var) &&
                          (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member);
     if (made_at_start) {
-        emit_global_made(m, var, type);
+        emit_global_made(m, var, type, inst);
         return;
     }
     if (canonical_type(s, type).kind == TypeKind::Closure && d.init != 0 && d.init == canonical_type(s, type).a &&
@@ -16078,13 +16109,13 @@ void emit_variable(Module* m, u32 var) {
         // "auto F = [](...) { ... };": the closure of a lambda that captures nothing, which has
         // no bytes to set.
         u64 at = arena_pos(m->scratch);
-        if (!sema_mangle(s, var, 0, m->scratch)) return;
+        if (!sema_mangle(s, var, inst, m->scratch)) return;
         Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
-        u32 index = note_used(m, name, var, 0, false);
+        u32 index = note_used(m, name, var, inst, false);
         if (m->used.data[index].defined) return;
         m->used.data[index].defined = true;
         bool comdat = false;
-        const char* linkage = linkage_of(s, var, 0, false, &comdat);
+        const char* linkage = variable_linkage(s, var, &comdat);
         bool is_const = (qt_quals(canonical(s, type)) & kQualConst) != 0;
         putf(m->out, "@\"%.*s\" = %s%s [1 x i8] zeroinitializer%s, align 1\n\n", S(name), linkage, is_const ? "constant" : "global", comdat ? ", comdat" : "");
         if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
@@ -16092,9 +16123,9 @@ void emit_variable(Module* m, u32 var) {
     }
     if (sc.kind == kNone || sc.kind == kVoid || is_reference(s, type)) return;
     u64 mark = arena_pos(m->scratch);
-    if (!sema_mangle(s, var, 0, m->scratch)) return;
+    if (!sema_mangle(s, var, inst, m->scratch)) return;
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
-    u32 index = note_used(m, name, var, 0, false);
+    u32 index = note_used(m, name, var, inst, false);
     if (m->used.data[index].defined) return;
     bool is_extern = says_extern(s, var);
     if (is_extern && d.init == 0) return;  // a declaration: defined elsewhere, or later here
@@ -16131,7 +16162,7 @@ void emit_variable(Module* m, u32 var) {
             // object of its own (a string literal's): computed when the program starts, or
             // written as a constant there if it is one.
             if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member) {
-                emit_global_made(m, var, type);
+                emit_global_made(m, var, type, inst);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
             }
@@ -16142,7 +16173,7 @@ void emit_variable(Module* m, u32 var) {
             // An address ("const TCHAR* const X = TEXT("...")", "&Y"): written as a constant
             // where it is one, else computed when the program starts.
             if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member) {
-                emit_global_made(m, var, type);
+                emit_global_made(m, var, type, inst);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
             }
@@ -16150,7 +16181,7 @@ void emit_variable(Module* m, u32 var) {
         }
     }
     bool comdat = false;
-    const char* linkage = linkage_of(s, var, 0, false, &comdat);
+    const char* linkage = variable_linkage(s, var, &comdat);
     if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
     const bool is_constant = (qt_quals(canonical(s, type)) & kQualConst) != 0;
     putf(m->out, "@\"%.*s\" = %s%s %s ", S(name), linkage, is_constant ? "constant" : "global", mem_type(sc));
@@ -16505,7 +16536,16 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     const Decl& d = p->decls.data[var];
     // (A variable template's specialization, `inst`, is each object file's that uses it, as an
     // inline variable is.)
+    // (Not a static member defined outside its class for one instance, "template <> const
+    // Q<float> Q<float>::Identity(...);": the program's one definition.)
+    // (A static member defined outside its class for one instance of its class template,
+    // "template <> const Q<float> Q<float>::Identity(...);", is made the same way, but kept for
+    // the program, and exported where its class declares it so: as clang-cl has it.)
+    bool for_instance = inst != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner;
     bool is_inline = inst != 0 || has_specifier(s, var, Kw::inline_);
+    bool kept_comdat = false;
+    const char* kept = for_instance ? variable_linkage(s, var, &kept_comdat) : "";
+    const char* inline_linkage = for_instance ? kept : "linkonce_odr dso_local ";
     // (So is a static member declared constexpr in its class: inline.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, var, Kw::constexpr_)) is_inline = true;
     if (d.init == 0 && zero_object(s, type, 0) && !is_inline) return;  // (defined above, as zero)
@@ -16548,7 +16588,7 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
         bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
         bool comdat = is_inline;
-        const char* linkage = is_inline ? "linkonce_odr dso_local " : linkage_of(s, var, 0, false, &comdat);
+        const char* linkage = is_inline ? inline_linkage : variable_linkage(s, var, &comdat);
         if (constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align)) {
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
@@ -16582,7 +16622,7 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     if (own_copy) is_inline = false;
     bool zero_inline = is_inline && d.init == 0 && zero_object(s, type, 0);
     if (zero_inline) {
-        putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name),
+        putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name), inline_linkage,
              static_cast<unsigned long long>(size), align);
         index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
@@ -16707,14 +16747,14 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
              static_cast<unsigned long long>(temporary_size), is_inline ? ", comdat" : "", temporary_align);
     }
     if (is_inline) {
-        putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n",
-             S(init_name), S(name), S(name), static_cast<unsigned long long>(size), align);
+        putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, comdat, align %u\n\n",
+             S(init_name), S(name), S(name), inline_linkage, static_cast<unsigned long long>(size), align);
         index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
         return;
     }
     bool comdat = false;
-    const char* linkage = own_copy ? "internal " : linkage_of(s, var, 0, false, &comdat);
+    const char* linkage = own_copy ? "internal " : variable_linkage(s, var, &comdat);
     putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), align);
     index = note_used(m, name, var, inst, false);
     m->used.data[index].defined = true;

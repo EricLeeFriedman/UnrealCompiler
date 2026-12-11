@@ -426,6 +426,8 @@ struct Parser {
     u32 class_depth;    // classes being defined around the current token
     u32 template_depth; // template parameter lists around the current token
     u32 no_greater;     // > 0: a top-level '>' ends the expression (inside template arguments)
+    u32 targ_type;      // > 0: reading a template argument as a type-id, where a qualified name
+                        // that depends on template parameters is no type without "typename"
     u32 stamp;
     u32 error_count;
     u32 global_decl;    // the translation unit

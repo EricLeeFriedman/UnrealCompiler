@@ -141,7 +141,9 @@ bool parse_template_args(Parser* p) {
             u32 arg_first = p->pos;
             bool looking = p->tentative != 0;
             Mark mark = look_begin(p);
+            ++p->targ_type;
             bool is_type = parse_type_id(p, DeclCtx::TypeId) && (at(p, Tok::Comma) || at_greater(p) || at(p, Tok::Ellipsis));
+            --p->targ_type;
             // (While looking ahead already, the look is all there is to do: it is kept. Looking
             // twice at each of the arguments inside one another takes time that doubles with
             // every level.)
@@ -155,9 +157,14 @@ bool parse_template_args(Parser* p) {
             if (is_type) {
                 if (looking) {
                     // (kept above)
-                } else if (!parse_type_id(p, DeclCtx::TypeId)) {
-                    ok = false;
-                    break;
+                } else {
+                    ++p->targ_type;
+                    bool parsed = parse_type_id(p, DeclCtx::TypeId);
+                    --p->targ_type;
+                    if (!parsed) {
+                        ok = false;
+                        break;
+                    }
                 }
             } else {
                 p->node = 0;

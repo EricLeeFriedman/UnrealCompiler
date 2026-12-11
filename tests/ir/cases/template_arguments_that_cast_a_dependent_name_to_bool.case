@@ -1,0 +1,19 @@
+namespace E {
+namespace internal {
+template <bool C, class T, class F> struct cond { typedef T type; };
+template <class T, class F> struct cond<false, T, F> { typedef F type; };
+template <class D> struct traits;
+}
+template <class D> struct Base {
+    typedef typename internal::traits<D>::Scalar Scalar;
+    typedef typename internal::cond<bool(internal::traits<D>::Flags), const Scalar&, long>::type R;
+    typedef typename internal::cond<bool(internal::traits<D>::Flags & 1), const Scalar&, short>::type R2;
+    Scalar v;
+    R get() const { return v; }
+    R2 get2() const { return static_cast<R2>(v); }
+};
+struct V;
+namespace internal { template <> struct traits<V> { enum { Flags = 0x20 }; typedef int Scalar; }; }
+struct V : Base<V> {};
+}
+int run() { E::V x; x.v = 3; return (sizeof(x.get()) == 4 ? x.get() : 100) + static_cast<int>(sizeof(x.get2())) * 10; }

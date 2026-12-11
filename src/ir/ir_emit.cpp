@@ -9553,7 +9553,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             case kWhyConversion: fail(e, "an object whose constructor is decided by a conversion that is not judged"); break;
             case kWhyAmbiguous: fail(e, "an object no constructor is the best for by the rules followed"); break;
             case kWhyTooMany: fail(e, "an object with more constructors than are looked at, or whose class's constructors are not found"); break;
-            case kWhyNoCandidate: fail(e, "an object no constructor found can take the arguments of"); break;
+            case kWhyNoCandidate: { u64 at0 = arena_pos(e->scratch); sema_print_type(s, type, e->scratch); std::fprintf(stderr, "UCDBG type=%.*s init=%u kind=%d tok=%u fn=%u lc=%u\n", (int)(arena_pos(e->scratch)-at0), (const char*)e->scratch->base+at0, init, init ? (int)p->nodes.data[init].kind : -1, init ? p->nodes.data[init].tok : 0, e->fn, e->typer.lambda_count); if (init) { const Node& nn = p->nodes.data[init]; for (u32 c = nn.first; c; c = p->nodes.data[c].next) std::fprintf(stderr, "UCDBG  child kind=%d\n", (int)p->nodes.data[c].kind); } fail(e, "an object no constructor found can take the arguments of"); break; }
             case kWhyInherited: fail(e, "an object of a class that inherits its base's constructors"); break;
             case kWhyList: fail(e, "an object from braces, of a class with a constructor from an initializer list"); break;
             case kWhyClass: fail(e, "an object of a class that is not complete"); break;
@@ -10344,7 +10344,7 @@ Val expr(Emit* e, u32 node) {
             {
                 // (In a lambda with "auto" parameters or template parameters of its own, a type
                 // that names them is read with this call's types: "sizeof(V)".)
-                u32 pushed = e->typer.auto_count != 0 && e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
+                u32 pushed = (e->typer.auto_count != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
                 bool evaluated = eval_node(s, node, e->typer.env, &value, &why);
                 s->pack_subs.truncate(s->pack_subs.count - pushed);
                 if (evaluated) return constant(e, typed.type, value.bits);
@@ -13405,7 +13405,7 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init) {
     Value value = {};
     Why why = Why::None;
     // (In a lambda with "auto" parameters, the condition may name them: "sizeof...(Values)".)
-    u32 pushed = e->typer.auto_count != 0 || e->typer.auto_pack != 0 ? bind_auto_subs(&e->typer) : 0;
+    u32 pushed = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0 ? bind_auto_subs(&e->typer) : 0;
     bool known = eval_node(s, kids[at], e->typer.env, &value, &why);
     if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
     if (!known) {
@@ -14991,6 +14991,16 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
         }
         e->body = ln.last;
+        // (Template parameters of values of its own, "[]<uint32... I>(TIntegerSequence<uint32,
+        // I...>)", are what this call's types make them all through the body.)
+        u32 own_values = 0;
+        for (u32 i = 0; i < e->typer.own_value_count; ++i) {
+            PackSub sub = {};
+            sub.param = e->typer.own_values[i];
+            sub.arg = e->typer.own_value_args[i];
+            s->pack_subs.push(sub);
+            ++own_values;
+        }
         put_local_slots(e, ln.last, 0);
         // What it captures: each slot is given the address of the variable, which the closure
         // holds or holds a copy at.
@@ -15025,6 +15035,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
         }
         statement(e, ln.last);
+        s->pack_subs.truncate(s->pack_subs.count - own_values);
         labels_placed(e);
         if (e->why == nullptr && !e->terminated) leave(e);
         if (e->why == nullptr && e->slot_count != 0) {

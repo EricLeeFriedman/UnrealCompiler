@@ -1,0 +1,21 @@
+template <class T> T&& declval();
+template <class...> using void_t = void;
+template <bool B> struct bc { static constexpr bool value = B; };
+using true_type = bc<true>; using false_type = bc<false>;
+template <class T> struct is_void : false_type {}; template <> struct is_void<void> : true_type {};
+struct Common { using Is = true_type; template <class R> using IsR = bc<is_void<R>::value>; };
+template <class V, class... T> struct Nonzero { using Is = false_type; template <class R> using IsR = false_type; };
+struct Invoker { template <class F, class T> static constexpr auto Call(F&& f, T&& t) noexcept(noexcept(static_cast<F&&>(f)(static_cast<T&&>(t)))) -> decltype(static_cast<F&&>(f)(static_cast<T&&>(t))) { return static_cast<F&&>(f)(static_cast<T&&>(t)); } };
+template <class C, class T1> using Dt = decltype(Invoker::Call(declval<C>(), declval<T1>()));
+template <class C, class T1> struct Nonzero<void_t<Dt<C, T1>>, C, T1> : Common {};
+template <class C, class... A> using Sel = Nonzero<void, C, A...>;
+template <class R, class C, class... A> using IsR_ = typename Sel<C, A...>::template IsR<R>;
+template <class R, class C, class... A> struct IsRS : IsR_<R, C, A...> {};
+struct A {}; struct B {};
+int run() {
+    int k = 1;
+    auto l = [&](A& w) { (void)w; (void)k; };
+    auto m = [](A& w) { (void)w; };
+    return Sel<char*&, A&>::Is::value * 100000 + Sel<int, A&>::Is::value * 1000000 + Sel<decltype(l)&, B&>::Is::value * 1 + IsRS<void, decltype(l)&, B&>::value * 10 + IsRS<void, decltype(m)&, B&>::value * 100 + IsRS<void, decltype(m)&, A&>::value * 1000
+           + Sel<decltype(l)&, A&>::Is::value * 10000;
+}

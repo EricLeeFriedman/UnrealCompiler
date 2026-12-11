@@ -1,0 +1,63 @@
+// A constant array class built as Unreal's TStaticArray is: a variadic constructor that
+// delegates to a private one with a lambda for each argument, each capturing its own element of
+// the pack ("[&Args] { return E(Forward<A>(Args)); }..."), which sets "Elements{Gen()...}". The
+// arrays are made by a lambda with a value pack of its own, and used as template arguments.
+template <class T> struct RemoveRef { using Type = T; };
+template <class T> struct RemoveRef<T&> { using Type = T; };
+template <class T> struct RemoveRef<T&&> { using Type = T; };
+template <class T> constexpr T&& Forward(typename RemoveRef<T>::Type& v) { return (T&&)v; }
+template <class T> constexpr T&& Forward(typename RemoveRef<T>::Type&& v) { return (T&&)v; }
+
+template <unsigned... I> struct Seq {};
+template <unsigned N, unsigned... I> struct MakeSeqT { using Type = typename MakeSeqT<N - 1, N - 1, I...>::Type; };
+template <unsigned... I> struct MakeSeqT<0, I...> { using Type = Seq<I...>; };
+template <unsigned N> using MakeSeq = typename MakeSeqT<N>::Type;
+
+struct EPerElement {
+  explicit EPerElement() = default;
+};
+inline constexpr EPerElement PerElement{};
+
+template <class E, unsigned N> class StaticArray {
+public:
+  using ElementType = E;
+  E Elements[N];
+
+  constexpr StaticArray() = default;
+  template <class... A>
+    requires(sizeof...(A) > 0 && sizeof...(A) <= N)
+  constexpr StaticArray(A&&... Args) : StaticArray{PerElement, [&Args] { return E(Forward<A>(Args)); }...} {}
+  constexpr StaticArray(const StaticArray&) = default;
+
+  constexpr const E& operator[](unsigned i) const {
+    (void)(i < N);
+    return Elements[i];
+  }
+  constexpr int Num() const { return N; }
+
+private:
+  template <class... G> constexpr explicit StaticArray(EPerElement, G... Gen) : Elements{Gen()...} {}
+};
+
+template <class T, unsigned Size> constexpr StaticArray<T, Size> MakeStaticArray(const T (&In)[Size]) {
+  return []<unsigned... Indices>(const T(&V)[Size], Seq<Indices...>) { return StaticArray<T, Size>(V[Indices]...); }(In, MakeSeq<Size>{});
+}
+
+enum Layout { Common, Read, Write, Copy, Resolve, Present, Undefined = -1 };
+
+static constexpr StaticArray Layouts = MakeStaticArray<Layout>({Common, Read, Write, Copy, Resolve, Present, Undefined, Read, Write, Copy,
+                                                               Resolve, Present, Common, Read, Write, Copy, Resolve, Present, Write, Undefined});
+static constexpr StaticArray Small = MakeStaticArray<int>({7, 8, 9});
+
+template <StaticArray A> int at(unsigned i) { return A[i]; }
+template <StaticArray A> consteval int sum() {
+  int total = 0;
+  for (int i = 0; i < A.Num(); ++i) total += static_cast<int>(A[i]);
+  return total;
+}
+
+template <int N> int value() { return N; }
+
+int run() {
+  return value<sum<Layouts>()>() + at<Layouts>(19) * 100 + at<Small>(2) * 1000 + value<sum<Small>()>() * 10000 + Layouts.Num() * 1000000;
+}

@@ -1,0 +1,51 @@
+// Unreal's Algo::Contains in a constant expression: a range-for over a class's begin() and
+// end(), a projection called through Invoke ("((F&&)Func)((A&&)Args...)" of a function object
+// whose operator() is a template), the address of the element found, or nullptr, and "!!" of it.
+template <class T> struct RemoveRef { using Type = T; };
+template <class T> struct RemoveRef<T&> { using Type = T; };
+template <class T> constexpr T&& Forward(typename RemoveRef<T>::Type& v) { return (T&&)v; }
+template <class T> constexpr T&& Forward(typename RemoveRef<T>::Type&& v) { return (T&&)v; }
+
+struct Identity {
+  template <class T> constexpr T&& operator()(T&& v) const { return (T&&)v; }
+};
+
+template <class F, class... A> constexpr auto Invoke(F&& f, A&&... args) -> decltype(((F&&)f)((A&&)args...)) {
+  return ((F&&)f)((A&&)args...);
+}
+
+template <class R, class V, class P> constexpr auto FindBy(R&& range, const V& value, P proj) {
+  for (auto&& elem : Forward<R>(range)) {
+    if (Invoke(proj, elem) == value) return &elem;
+  }
+  return decltype(&*range.begin())(nullptr);
+}
+
+template <class R, class V> constexpr bool Contains(R&& range, const V& value) { return !!FindBy(Forward<R>(range), value, Identity()); }
+
+template <class T, unsigned N> struct Arr {
+  T data[N];
+  constexpr const T* begin() const { return data; }
+  constexpr const T* end() const { return data + N; }
+  constexpr T* begin() { return data; }
+  constexpr T* end() { return data + N; }
+};
+
+template <Arr A, Arr B> consteval int shared() {
+  int n = 0;
+  for (unsigned i = 0; i < 5; ++i) {
+    const int& v = A.data[i];
+    if (Contains(B, v)) ++n;
+  }
+  return n;
+}
+
+template <int N> int value() { return N; }
+
+int run() {
+  constexpr Arr<int, 5> a = {{1, 2, 3, 4, 5}};
+  constexpr Arr<int, 5> b = {{4, 5, 6, 7, 1}};
+  constexpr bool has = Contains(a, 3);
+  constexpr bool lacks = Contains(b, 3);
+  return value<shared<a, b>()>() + (has ? 10 : 0) + (lacks ? 100 : 0);
+}

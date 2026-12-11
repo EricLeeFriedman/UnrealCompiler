@@ -1,0 +1,19 @@
+// Which classes can be destroyed from outside: not one whose destructor is deleted, private or
+// protected, nor one with a member or private base like that.
+struct Plain { int x; };
+struct Owned { ~Owned() {} int x; };
+struct Gone { ~Gone() = delete; };
+class Hidden { ~Hidden() {} };
+class Guarded { protected: ~Guarded() {} };
+struct FromGuarded : Guarded {};
+struct HoldsHidden { Hidden h; };
+struct Holder { Plain p; Owned o; };
+
+template <typename T> int score() {
+    if constexpr (__is_destructible(T)) return 1; else return 0;
+}
+
+int run() {
+    return score<Plain>() + 2 * score<Owned>() + 4 * score<Gone>() + 8 * score<Hidden>() + 16 * score<Guarded>() +
+           32 * score<FromGuarded>() + 64 * score<HoldsHidden>() + 128 * score<Holder>();  // 1 + 2 + 32 + 128
+}

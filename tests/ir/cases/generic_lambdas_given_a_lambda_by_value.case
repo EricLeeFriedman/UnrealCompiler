@@ -1,0 +1,6 @@
+inline int f(int base) {
+    auto apply = [base](auto get) { return get(base) + 1; };
+    int k = 10;
+    return apply([&](int v) { return v * k; }) + apply([](int v) { return v; }) * 1000;
+}
+int run() { return f(3); }

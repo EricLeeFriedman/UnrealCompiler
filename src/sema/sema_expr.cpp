@@ -247,6 +247,48 @@ void outside_definitions(Sema* s) {
 
 u32 member_specialization_inst(Sema* s, u32 function);
 
+// The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f":
+// the token after its '<' and its '>'. False if the qualifier has none.
+static bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
+    u32 tok = s->p->decls.data[member].tok;
+    if (tok < 3 || !tok_is(s, tok - 1, Tok::ColonColon) || !tok_is(s, tok - 2, Tok::Greater)) return false;
+    u32 depth = 0;
+    for (u32 t = tok - 2, steps = 0; t > 0 && steps < 512; --t, ++steps) {
+        Tok kind = tok_at(s, t).kind;
+        if (kind == Tok::Greater) ++depth;
+        if (kind == Tok::GreaterGreater) depth += 2;
+        if (kind == Tok::Less && --depth == 0) {
+            *first = t + 1;
+            *end = tok - 2;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a member defined outside its class is of the class template itself, "C<T, N>::f",
+// not of a partial specialization, "C<Mask, N>::f": each argument a template parameter.
+static bool qualifier_is_primary(Sema* s, u32 member) {
+    const Parser* p = s->p;
+    u32 first = 0;
+    u32 end = 0;
+    if (!qualifier_args(s, member, &first, &end)) return true;
+    bool expect_name = true;
+    for (u32 t = first; t < end; ++t) {
+        const PpToken& tok = tok_at(s, t);
+        if (tok.kind == Tok::Comma && !expect_name) {
+            expect_name = true;
+            continue;
+        }
+        if (tok.kind == Tok::Ellipsis && !expect_name) continue;
+        if (!expect_name || tok.kind != Tok::Identifier) return false;
+        u32 ref = p->tok_ref.data[t];
+        DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
+        if (kind != DeclKind::TemplateTypeParam && kind != DeclKind::TemplateValueParam && kind != DeclKind::TemplateTemplateParam) return false;
+        expect_name = false;
+    }
+    return true;
+}
 
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
 // class template, a member template or a function template that is declared first and defined
@@ -311,8 +353,9 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != pd.kind) continue;
         u32 other = is_template ? xd.target : x;
-        // (One written for one instance of the class is that instance's alone: found above.)
-        if (in_class_template && member_specialization_inst(s, x) != 0) continue;
+        // (One written for one instance of the class is that instance's alone: found above. So
+        // is one written for a partial specialization.)
+        if (in_class_template && (member_specialization_inst(s, x) != 0 || !qualifier_is_primary(s, x))) continue;
         if (defines(s, fn, other, inst, &type)) return other;
     }
     return fn;
@@ -2362,7 +2405,25 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
         if (!plain || t->cls == 0 || !t->this_known || name.kind != Tok::Identifier || name.reserved != 0) return false;
         const Type own = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
         Why why = Why::None;
-        return own.kind == TypeKind::Record && lookup_in_class(s, own.a, own.d, name.ident, decl, inst, &why, 0) == Found::Yes;
+        if (own.kind != TypeKind::Record) return false;
+        if (lookup_in_class(s, own.a, own.d, name.ident, decl, inst, &why, 0) == Found::Yes) return true;
+        // (Or a member of a class around it declared after it, "unsigned Id = ID_NONE;" in a
+        // nested class, which the parser met before that member.)
+        const Parser* p = s->p;
+        for (u32 sc = p->decls.data[t->cls].scope, steps = 0; sc > 1 && steps < 8; sc = p->scopes.data[sc].parent, ++steps) {
+            const Scope& scope = p->scopes.data[sc];
+            if (scope.kind != ScopeKind::Class || scope.owner == 0 || p->decls.data[scope.owner].kind != DeclKind::Class) continue;
+            why = Why::None;
+            u32 outer = 0;
+            u32 outer_inst = 0;
+            if (lookup_in_class(s, tag_key(s, scope.owner), own.d, name.ident, &outer, &outer_inst, &why, 0) != Found::Yes) continue;
+            DeclKind kind = p->decls.data[outer].kind;
+            if (kind != DeclKind::Var && kind != DeclKind::Enumerator) return false;
+            *decl = outer;
+            *inst = outer_inst;
+            return true;
+        }
+        return false;
     }
     bool outside = false;
     *inst = owner_inst(s, n.ref, t->env.inst, &outside);
@@ -3092,6 +3153,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__popcnt", Builtin::UInt},              {"__popcnt64", Builtin::ULongLong},
         {"__lzcnt16", Builtin::UShort},           {"__lzcnt", Builtin::UInt},
         {"__lzcnt64", Builtin::ULongLong},
+        {"__builtin_ia32_tzcnt_u16", Builtin::UShort}, {"__builtin_ia32_tzcnt_u32", Builtin::UInt},
+        {"__builtin_ia32_tzcnt_u64", Builtin::ULongLong},
         {"__builtin_huge_val", Builtin::Double},  {"__builtin_huge_valf", Builtin::Float},
         {"__builtin_inf", Builtin::Double},       {"__builtin_inff", Builtin::Float},
         {"__builtin_nan", Builtin::Double},       {"__builtin_nanf", Builtin::Float},
@@ -5794,8 +5857,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // "x = value": to a class, its operator= is not judged; to anything else, the
                 // value must convert.
                 const Type target = canonical_type(s, left.type);
-                if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
                 Expr value = type_expr(t, p->nodes.data[n.first].next, 0);
+                if (target.kind == TypeKind::Record && left.category == kLvalue && value.type != 0 && !is_unresolved(s, value.type)) {
+                    // To a class, as __is_assignable judges it: by the operator= it declares or is given.
+                    QualType from = value.category == kPrvalue ? canonical(s, value.type) & ~kQualMask : type_reference(s, value.type, value.category == kXvalue);
+                    return assignable_types(s, type_reference(s, left.type, false), from);
+                }
+                if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
                 if (value.type == 0) return -1;
                 return expr_converts(s, value, canonical(s, left.type) & ~kQualMask);
             }

@@ -1,0 +1,21 @@
+// A default member initializer in a nested class that names a static member of the class
+// around it, declared after the nested class.
+template <class K> struct Registry {
+    class Handle {
+    public:
+        bool valid() const { return Id != ID_NONE; }
+        unsigned Id = ID_NONE;
+    };
+    static constexpr unsigned ID_NONE = 7;
+};
+
+struct Plain {
+    struct Inner { int a = B * 2; };
+    static constexpr int B = 5;
+};
+
+int run() {
+    Registry<int>::Handle h;
+    Plain::Inner i;
+    return (h.valid() ? 100 : static_cast<int>(h.Id)) + i.a;  // 7 + 10
+}

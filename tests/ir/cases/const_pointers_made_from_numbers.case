@@ -1,0 +1,16 @@
+// A const pointer that is not constexpr, made from a number, "reinterpret_cast<void*>(size_t(3))":
+// a marker compared with where it is read.
+using size_type = unsigned long long;
+static void* const rehash_flag = reinterpret_cast<void*>(size_type(3));
+static void* const empty_flag = (void*)0;
+
+struct Node { int value; };
+
+template <typename T> bool marked(T* node) { return reinterpret_cast<void*>(node) == rehash_flag; }
+template <typename T> bool empty(T* node) { return reinterpret_cast<void*>(node) == empty_flag; }
+
+int run() {
+    Node n = {};
+    Node* fake = reinterpret_cast<Node*>(size_type(3));
+    return (marked(&n) ? 1 : 0) + (marked(fake) ? 2 : 0) + (empty(&n) ? 4 : 0) + (empty<Node>(nullptr) ? 8 : 0);
+}

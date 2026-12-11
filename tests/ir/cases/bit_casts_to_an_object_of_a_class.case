@@ -1,0 +1,4 @@
+struct VF { double d; };
+inline VF from_bits(const long long& b) { return __builtin_bit_cast(VF, b); }
+inline long long to_bits(VF v) { return __builtin_bit_cast(long long, v); }
+int run() { VF v = from_bits(0x4000000000000000ll); long long b = to_bits(v); return (v.d == 2.0 ? 1 : 0) + (b == 0x4000000000000000ll ? 10 : 0); }

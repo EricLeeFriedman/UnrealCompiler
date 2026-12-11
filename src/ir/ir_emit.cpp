@@ -306,6 +306,7 @@ struct Emit {
     u32 scope_ids[64];     // the statements being generated that end what is declared in them, outermost
     u32 scope_clean[64];   //   first: a number each, counted up through the function, and how many
                            //   objects were alive where each began
+    u32 scope_nodes[64];   //   and the statement itself
     u32 scope_depth;
     u32 scope_next;
     u32 goto_names[16];    // the labels of the function met so far, where they are or in a goto: the
@@ -4735,6 +4736,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 u64 at = arena_pos(e->scratch);
                 plain_address = (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) || address_constant(e->m, number_init, declared).len != 0;
                 arena_reset_to(e->scratch, at);
+                // (Or a number cast to a pointer, "reinterpret_cast<void*>(std::size_t(3))", a
+                // marker that is no address.)
+                if (!plain_address && inner != 0 && (p->nodes.data[inner].kind == NodeKind::CStyleCast || p->nodes.data[inner].kind == NodeKind::NamedCast) &&
+                    p->nodes.data[inner].first != 0) {
+                    u32 operand = p->nodes.data[p->nodes.data[inner].first].next;
+                    Value marker = {};
+                    Why marker_why = Why::None;
+                    plain_address = operand != 0 && eval_node(s, operand, e->typer.env, &marker, &marker_why) &&
+                                    marker.object == 0;
+                }
             }
             if (d.init == 0 || (number && !plain_init) || (!number && layout == nullptr) || !(has_specifier(s, decl, Kw::constexpr_) || plain_constant || plain_address) ||
                 decl_is_dependent(s, decl) || e->initializers >= 4) {
@@ -7667,6 +7678,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         {"__builtin_bswap64", 64, "bswap", 4},
         {"__lzcnt16", 16, "ctlz", 5},               {"__lzcnt", 32, "ctlz", 5},
         {"__lzcnt64", 64, "ctlz", 5},
+        {"__builtin_ia32_tzcnt_u16", 16, "cttz", 5}, {"__builtin_ia32_tzcnt_u32", 32, "cttz", 5},
+        {"__builtin_ia32_tzcnt_u64", 64, "cttz", 5},
     };
     for (const Bits& b : bits) {
         if (!str_eq(name, str_from_cstr(b.name))) continue;
@@ -7693,9 +7706,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             use_intrinsic(e, b.bits == 32 ? "i32 @llvm.ctpop.i32(i32)" : "i64 @llvm.ctpop.i64(i64)");
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value));
         } else if (b.operands == 5) {
-            // (MSVC's "__lzcnt": the lzcnt instruction, which gives the width for a zero.)
-            use_intrinsic(e, b.bits == 16 ? "i16 @llvm.ctlz.i16(i16, i1)" : b.bits == 32 ? "i32 @llvm.ctlz.i32(i32, i1)" : "i64 @llvm.ctlz.i64(i64, i1)");
-            putf(e->out, "  %.*s = call %s @llvm.ctlz.%s(%s %.*s, i1 false)\n", S(made.text), ty, ty, ty, S(value));
+            // (MSVC's "__lzcnt" and the tzcnt builtins: the lzcnt and tzcnt instructions, which
+            // give the width for a zero.)
+            bool leading = b.op[2] == 'l';
+            use_intrinsic(e, leading ? (b.bits == 16 ? "i16 @llvm.ctlz.i16(i16, i1)" : b.bits == 32 ? "i32 @llvm.ctlz.i32(i32, i1)" : "i64 @llvm.ctlz.i64(i64, i1)")
+                                     : (b.bits == 16 ? "i16 @llvm.cttz.i16(i16, i1)" : b.bits == 32 ? "i32 @llvm.cttz.i32(i32, i1)" : "i64 @llvm.cttz.i64(i64, i1)"));
+            putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, i1 false)\n", S(made.text), ty, b.op, ty, ty, S(value));
         } else if (b.operands == 3) {
             bool leading = b.op[2] == 'l';
             use_intrinsic(e, leading ? (b.bits == 32 ? "i32 @llvm.ctlz.i32(i32, i1)" : "i64 @llvm.ctlz.i64(i64, i1)")
@@ -7923,9 +7939,22 @@ Val new_expr(Emit* e, u32 node) {
             }
             if (has_init) {
                 // "new T[n]()": zeros.
-                if (p->nodes.data[init].first != 0) return fail(e, "new of an array with initializers");
+                if (p->nodes.data[init].first != 0 && (is_class || p->nodes.data[init].kind != NodeKind::InitList)) return fail(e, "new of an array with initializers");
                 e->m->uses_memset = true;
                 putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 0, i64 %.*s, i1 false)\n", S(v.text), S(bytes));
+                // "new char[n]{0}" of numbers or pointers: the first elements from the
+                // initializers, and the rest zeros.
+                u64 at = 0;
+                for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++at) {
+                    NodeKind item_kind = p->nodes.data[item].kind;
+                    if (item_kind == NodeKind::Pack || item_kind == NodeKind::InitList || item_kind == NodeKind::Designator) return fail(e, "new of an array with initializers");
+                    Val given = rvalue(e, item);
+                    if (e->why != nullptr) return Val{};
+                    Val value = convert(e, given, made, false);
+                    if (e->why != nullptr) return Val{};
+                    ensure_block(e);
+                    store(e, value, at == 0 ? v.text : offset_address(e, v.text, at * size));
+                }
             }
             return v;
         } else {
@@ -10454,9 +10483,30 @@ Val expr(Emit* e, u32 node) {
             u64 size_from = 0;
             u32 align = 0;
             Why why = Why::None;
-            if (to.kind == kNone || to.kind == kVoid || !sema_size_align(s, typed.type, &size_to, &align, &why) || !sema_size_align(s, from.type, &size_from, &align, &why) ||
+            u32 align_to = 1;
+            if (to.kind == kVoid || !sema_size_align(s, typed.type, &size_to, &align_to, &why) || !sema_size_align(s, from.type, &size_from, &align, &why) ||
                 size_to != size_from || from.bit_width != 0) {
                 return fail(e, "a bit cast between these types");
+            }
+            if (to.kind == kNone) {
+                // To an object of a class (a trivially copyable one, "BitCast<VFloat>(Bits)"):
+                // a temporary of it, given x's bytes.
+                if (canonical_type(s, typed.type).kind != TypeKind::Record) return fail(e, "a bit cast between these types");
+                Str source = from.text;
+                if (!from.is_lvalue) {
+                    if (from.scalar.kind == kNone || from.scalar.kind == kVoid) return fail(e, "a bit cast of a temporary object");
+                    source = temp_slot(e, static_cast<u32>(size_from), align);
+                    store(e, from, source);
+                }
+                Val made = {};
+                made.type = canonical(s, typed.type) & ~kQualMask;
+                made.is_lvalue = true;
+                made.text = temp_slot(e, static_cast<u32>(size_to), align_to);
+                ensure_block(e);
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align 1 %.*s, i64 %llu, i1 false)\n", align_to, S(made.text), S(source),
+                     static_cast<unsigned long long>(size_to));
+                return made;
             }
             Val bytes = {};
             bytes.type = typed.type;
@@ -12160,6 +12210,17 @@ void labels_placed(Emit* e) {
     }
 }
 
+// Whether the statement `node` has the label `name` in it.
+bool has_label(const Parser* p, u32 node, u32 name, u32 depth) {
+    if (depth > 200) return false;
+    for (u32 c = p->nodes.data[node].first; c != 0; c = p->nodes.data[c].next) {
+        const Node& n = p->nodes.data[c];
+        if (n.kind == NodeKind::Label && p->toks.data[n.tok].ident == name) return true;
+        if (n.first != 0 && has_label(p, c, name, depth + 1)) return true;
+    }
+    return false;
+}
+
 // A statement: what it declares is destroyed when it is done, and so are the temporaries of
 // an expression or a declaration that is a statement of its own.
 void statement(Emit* e, u32 node) {
@@ -12175,6 +12236,7 @@ void statement(Emit* e, u32 node) {
             return;
         }
         e->scope_clean[e->scope_depth] = e->clean_count;
+        e->scope_nodes[e->scope_depth] = node;
         e->scope_ids[e->scope_depth++] = ++e->scope_next;
     }
     if (kind != NodeKind::Compound) debug_at(e, e->s->p->nodes.data[node].tok);
@@ -13165,12 +13227,24 @@ void statement_inner(Emit* e, u32 node) {
                 }
                 if (!e->terminated) destroy_down_to(e, e->goto_clean[at]);
             } else {
-                if (!is_new && (e->goto_clean[at] != e->clean_count || e->goto_last[at] != last)) {
+                // Forward out of statements to a label after them: what was declared in those
+                // statements ends here. (The statement the label is in is the innermost one
+                // around both.)
+                u32 alive = e->clean_count;
+                for (u32 i = e->scope_depth; i-- > 0;) {
+                    if (has_label(p, e->scope_nodes[i], name, 0)) {
+                        if (i + 1 < e->scope_depth) alive = e->scope_clean[i + 1];
+                        break;
+                    }
+                }
+                u32 alive_last = alive != 0 ? e->clean_made_as[alive - 1] : 0;
+                if (!is_new && (e->goto_clean[at] != alive || e->goto_last[at] != alive_last)) {
                     fail(e, "gotos to one label from places with different objects alive");
                     return;
                 }
-                e->goto_clean[at] = e->clean_count;
-                e->goto_last[at] = last;
+                e->goto_clean[at] = alive;
+                e->goto_last[at] = alive_last;
+                if (!e->terminated) destroy_down_to(e, alive);
             }
             if (!e->terminated) branch(e, e->goto_labels[at]);
             return;
@@ -14598,13 +14672,30 @@ Val closure_call(Emit* e, u32 node) {
     }
     if (info != nullptr && info->generic) {
         // One with "auto" parameters: the function its body is for arguments of these types,
-        // generated the first time it is called with them.
+        // generated the first time it is called with them. (By its index: a lambda laid out
+        // below moves the table.)
+        u32 generic_index = static_cast<u32>(info - e->m->lambdas.data);
+        info = nullptr;
         Expr given[kMaxCallArgs] = {};
         u32 given_count = 0;
         for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
             if (p->nodes.data[arg].kind != NodeKind::Pack) {
                 if (given_count == kMaxCallArgs) return fail(e, "a call with this many arguments");
                 given[given_count++] = body_expr(&e->typer, arg);
+                // (A lambda written as the argument, "Copy(Normals, [&](int32 V) { ... })": its
+                // closure laid out first, which the function for these types takes by value.)
+                u32 written = arg;
+                while (written != 0 && p->nodes.data[written].kind == NodeKind::Paren) written = p->nodes.data[written].first;
+                if (written != 0 && p->nodes.data[written].kind == NodeKind::Lambda) {
+                    i32 made = lambda_info(e, written);
+                    if (made < 0) return Val{};
+                    // (Its function too, which that one may call.)
+                    if (!e->m->lambdas.data[made].emitted && !e->m->lambdas.data[made].generic) {
+                        e->m->lambdas.data[made].emitted = true;
+                        const char* lambda_why = nullptr;
+                        if (!emit_lambda(e, static_cast<u32>(made), &lambda_why)) return fail(e, lambda_why != nullptr ? lambda_why : "a lambda");
+                    }
+                }
                 continue;
             }
             // ("f(args...)": an argument for each element of the pack, none for an empty one.)
@@ -14617,7 +14708,7 @@ Val closure_call(Emit* e, u32 node) {
                 body_pack_end(&e->typer, use, before);
             }
         }
-        i32 found = generic_lambda_for(e, static_cast<u32>(info - e->m->lambdas.data), object.type, given, given_count);
+        i32 found = generic_lambda_for(e, generic_index, object.type, given, given_count);
         if (found < 0) return Val{};
         info = &e->m->lambdas.data[found];
     }

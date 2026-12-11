@@ -1,0 +1,28 @@
+// A goto forward out of blocks to a label after them ends what was declared in those blocks.
+static int ended = 0;
+struct Lock { int weight; ~Lock() { ended += weight; } };
+
+static int find(int key) {
+    int found = 0;
+    {
+        Lock outer = {1};
+        if (key > 0) {
+            Lock inner = {10};
+            if (key == 2) goto done;
+            found = key;
+        }
+        if (key == 3) goto done;
+        found += 100;
+    }
+done:
+    return found + ended * 1000;
+}
+
+int run() {
+    int a = find(1);  // 101 + 11 * 1000
+    ended = 0;
+    int b = find(2);  // 0 + 11 * 1000
+    ended = 0;
+    int c = find(3);  // 3 + 11 * 1000
+    return a - b - c;  // 98 - 11000
+}

@@ -239,6 +239,9 @@ bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The same, of a variable or parameter of a class with one constexpr conversion function to a
+// number: what that function gives.
+bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);
 // "noexcept(e)": 1 if evaluating `operand` certainly throws nothing, 0 if it may throw, -1 if
 // that is not told here. Read where `env` is, as a decltype's operand is.
 int noexcept_operand(Sema* s, u32 operand, Env env);
@@ -758,6 +761,9 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
 
 // __is_enum(T) and the like: the TypeTrait node's value.
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
+// Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
+// as __is_assignable says: 1, 0, or -1 where that is not decided.
+int assignable_types(Sema* s, QualType target, QualType source);
 
 // ---- printing (sema_dump.cpp) ---------------------------------------------------------------
 

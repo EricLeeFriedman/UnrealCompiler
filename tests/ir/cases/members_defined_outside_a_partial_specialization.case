@@ -1,0 +1,23 @@
+// A class template and a partial specialization of it each have a member defined outside the
+// class: the class template's instances have the template's definition.
+using Index = unsigned int;
+struct ValueMask {};
+
+template <typename T, Index Log2Dim> struct Leaf {
+    static const Index DIM = 1 << Log2Dim;
+    T values[DIM];
+    static Index offset(const int* xyz);
+};
+
+template <Index Log2Dim> struct Leaf<ValueMask, Log2Dim> {
+    static const Index DIM = 1 << Log2Dim;
+    static Index offset(const int* xyz);
+};
+
+template <typename T, Index Log2Dim> inline Index Leaf<T, Log2Dim>::offset(const int* xyz) { return (xyz[0] & (DIM - 1u)) + 1000; }
+template <Index Log2Dim> inline Index Leaf<ValueMask, Log2Dim>::offset(const int* xyz) { return (xyz[0] & (DIM - 1u)) << 2 * Log2Dim; }
+
+int run() {
+    int xyz[1] = {13};
+    return static_cast<int>(Leaf<int, 3>::offset(xyz)) + static_cast<int>(Leaf<float, 2>::offset(xyz));  // 1005 + 1001
+}

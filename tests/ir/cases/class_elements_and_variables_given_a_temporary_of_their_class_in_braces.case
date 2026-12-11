@@ -1,0 +1,12 @@
+struct N { int v; N(int x) : v(x) {} N(const N& o) : v(o.v + 1) {} };
+namespace K { const N a(7); }
+inline int arrays() {
+    static const N remap[][2] = { { { N(1) }, { K::a } }, { { N(2) }, { N(3) } } };
+    const N local[2][2] = { { { N(4) }, { K::a } }, { N(5), N(6) } };
+    return remap[0][0].v + remap[0][1].v * 10 + remap[1][1].v * 100 + local[0][1].v * 1000 + local[1][0].v * 10000;
+}
+
+struct M { int v; int w; M(int x, int y) : v(x), w(y) {} };
+inline int more() { N a = { N(4) }; N b{ N(5) }; M m = { M(1, 2) }; return a.v + b.v * 10 + m.w * 100; }
+int run2() { return more(); }
+int run() { return arrays() + run2() * 1000000; }

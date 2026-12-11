@@ -1,0 +1,13 @@
+struct Args {
+    int got;
+    template <class C, class F> Args& Bind(C* self, F fn) { got += (self->*fn)(2); return *this; }
+};
+struct Base { int k; int Plain(int x) { return x + k; } };
+struct W : Base {
+    template <class T> int Twice(int x) { return static_cast<int>(sizeof(T)) * x; }
+    template <class T> Args Make() { Args a{0}; a.Bind(this, &W::Twice<T>).Bind(this, &W::Plain); return a; }
+};
+int run1() { W w; w.k = 1; return w.Make<double>().got; }
+struct W2 { int k; template <class T> int Twice(int x) { return static_cast<int>(sizeof(T)) * x + k; } };
+int run2() { W2 w{1}; auto p = &W2::Twice<double>; int (W2::*q)(int) = &W2::Twice<char>; return (w.*p)(2) + (w.*q)(3) * 100; }
+int run() { return run1() + run2() * 1000; }

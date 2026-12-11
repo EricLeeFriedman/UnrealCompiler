@@ -1,0 +1,6 @@
+bool up(const int& a, const int& b) { return a < b; }
+bool down(const int& a, const int& b) { return a > b; }
+typedef bool Cmp(const int&, const int&);
+Cmp& pick(bool asc) { return (asc ? up : down); }
+Cmp& pick2(bool asc) { return asc ? up : down; }
+int run() { int a = 1, b = 2; return pick(true)(a, b) + pick2(false)(a, b) * 10 + (&pick(false) == &down) * 100; }

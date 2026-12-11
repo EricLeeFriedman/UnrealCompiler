@@ -1,0 +1,22 @@
+enum class Op { A, B, C };
+struct M { int k; Op get(int h) const { return h == 0 ? Op::A : h == 1 ? Op::B : Op::C; } };
+template <class F> int each(F f) { M m{3}; int s = 0; for (int h = 0; h < 3; ++h) s += f(m, h); return s; }
+inline int switches() {
+    int total = 0;
+    total += each([&total](M& m, int h) {
+        switch (Op o = m.get(h)) {
+        case Op::A: return 1;
+        case Op::B: return static_cast<int>(o) * 10;
+        default: return m.k * 100;
+        }
+    });
+    for (int i = 0; i < 4; ++i) {
+        switch (int j = i * 2; long v = j + 1) {
+        case 1: total += 1000; break;
+        case 3: total += 2000 + static_cast<int>(v); break;
+        default: total += static_cast<int>(v) * 10000;
+        }
+    }
+    return total;
+}
+int run() { return switches(); }

@@ -18,6 +18,8 @@ namespace uc {
 
 static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* fn, u32* inst);
 
+static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only);
+
 namespace {
 
 enum class Rank : u8 {
@@ -1045,6 +1047,15 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             }
         }
         if (!to_list && arg.list_count > 1 && !list_may_make(s, target, arg.list_count, arg.list_lists >= 3 && arg.list_lists < 255)) return conv_of(Rank::None);
+        if (!to_list && arg.list_count > 1 && arg.list_elems != 0) {
+            // (Initializers whose types are known, of a class none of whose constructors can take
+            // them: "Add({Key, Value})" is not "Add(const FString&)", whose class has no
+            // constructor from an FString and a pointer.)
+            Expr elems[8] = {};
+            for (u32 i = 0; i < arg.list_count; ++i) elems[i] = expr_of_declared(s, s->type_lists.data[arg.list_elems - 1 + i], false);
+            OverloadResult made = constructors_in(s, target & ~kQualMask, elems, arg.list_count, true, true, true, false);
+            if (made.kind == Overload::None) return conv_of(Rank::None);
+        }
         if (!to_list && arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u)) return conv_of(Rank::None);
         if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (Several initializers of one class, for a class that is made of them only by a
@@ -2064,7 +2075,8 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         if (a.tmpl == 0 || b.tmpl == 0 || a.conv_count != b.conv_count) return 0;
         // One template, as written and with its operands swapped ("a == b" where both are the
         // template's own kind): the operator as written.
-        if (a.tmpl == b.tmpl && a.reversed != b.reversed) return a.reversed ? 1 : -1;
+        // (Or one template declared twice, in its namespace and as a friend in a class.)
+        if (a.reversed != b.reversed && (a.tmpl == b.tmpl || function_template_again(s, a.tmpl, b.tmpl))) return a.reversed ? 1 : -1;
         // One as written and one swapped, neither a member: ordered with the swapped one's
         // parameters swapped back, and if that tells neither, the one as written.
         if (a.reversed != b.reversed && !a.has_object && !b.has_object && a.conv_count == 2 && !a.tmpl_of_instance && !b.tmpl_of_instance) {
@@ -2748,6 +2760,11 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         // s converts itself to ([over.best.ics]/4); that is the conversion functions' part,
         // which the copy and the move stand for here. ("return FIoStatusBuilder(..) << ..;"
         // for a TIoStatusOr, by the builder's operator TIoStatusOr<T>, not TIoStatusOr(FIoStatus).)
+        // The conversion function they stand for, if one that is no template: it is set against
+        // each constructor by how s binds to its object, "Fmt&" for one that is not const.
+        u32 converter_inst = 0;
+        u32 converter = class_conversion_to(s, args[0].type, self, &converter_inst, false);
+        if (converter != 0 && (s->p->decls.data[converter].flags & kDeclTemplated)) converter = 0;
         u32 kept = 0;
         for (u32 i = 0; i < set.list.count; ++i) {
             const Candidate& cand = set.list.data[i];
@@ -2761,6 +2778,19 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 }
             }
             if (!to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User) continue;
+            if (!to_self && converter != 0 && cand.is_template && cand.state == kViable && cand.conv_count != 0) {
+                // (A constructor template no better for s than the conversion function, a
+                // function that is no template, loses to it: "TAttribute(const OtherType&)"
+                // beside FTextAttributeFormatted's "operator TAttribute<FText>()".)
+                QualType conv_type = decl_type(s, converter, converter_inst);
+                const Type ct = conv_type != 0 && !is_unresolved(s, conv_type) ? canonical_type(s, conv_type) : Type{};
+                if (ct.kind == TypeKind::Function && args[0].category == kLvalue) {
+                    Conv object = conv_of(Rank::Exact);
+                    object.is_ref = true;
+                    object.ref_quals = static_cast<u8>((ct.flags & kTypeConst) ? static_cast<u32>(kQualConst) : 0u);
+                    if (compare_conv(cand.conv[0], object) >= 0) continue;
+                }
+            }
             set.list.data[kept++] = cand;
         }
         set.list.count = kept;

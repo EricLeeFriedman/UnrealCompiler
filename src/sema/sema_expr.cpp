@@ -1500,13 +1500,15 @@ u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
 
 // In the body of the lambda at `lambda`, called with parameters of the types `bound`: its
 // "auto" parameters are of those types.
-// The lambda's parameter pack ("auto&&... Values"), its last parameter; 0 if it has none.
+// The lambda's parameter pack ("auto&&... Values", its last parameter; or "const Ts&... In"
+// of the enclosing template's pack, which others may follow); 0 if it has none.
 u32 lambda_pack_param(Sema* s, u32 lambda) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[lambda];
-    u32 last = 0;
-    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) last = param;
-    return last != 0 && (p->decls.data[last].flags & kDeclPack) ? last : 0;
+    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+        if (p->decls.data[param].flags & kDeclPack) return param;
+    }
+    return 0;
 }
 
 // The template type parameters of the lambda's own ("[]<typename C>(Base<C>& Line)") that its
@@ -1563,11 +1565,24 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
     const Node n = p->nodes.data[lambda];
     for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
         if (p->decls.data[param].flags & kDeclPack) {
-            // "auto&&... Values": the arguments from here on, one element each.
+            // "auto&&... Values": the arguments from here on, one element each (but for those of
+            // the parameters after it, "const Ts&... In, const N& Next").
+            u32 after = n.op - i - 1;
+            u32 elements = bound_count > i + after ? bound_count - i - after : 0;
             inner->auto_pack = param;
             inner->auto_pack_types = s->type_lists.count;
-            inner->auto_pack_count = bound_count > i ? bound_count - i : 0;
-            for (u32 k = i; k < bound_count; ++k) s->type_lists.push(bound[k]);
+            inner->auto_pack_count = elements;
+            for (u32 k = i; k < i + elements; ++k) s->type_lists.push(bound[k]);
+            if (after == 0) break;
+            // (The parameters after it take the arguments after its elements.)
+            u32 shift = elements;
+            for (param = p->decls.data[param].next, ++i; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+                QualType later = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
+                if (later != 0 && !is_unresolved(s, later)) continue;
+                if (inner->auto_count == 8 || i - 1 + shift >= bound_count) break;
+                inner->auto_params[inner->auto_count] = param;
+                inner->auto_types[inner->auto_count++] = bound[i - 1 + shift];
+            }
             break;
         }
         QualType type = expr_decl_type(s, param, inner->body_inst != 0 ? inner->env.inst : 0);
@@ -3363,6 +3378,8 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     list.is_list = true;
     bool uniform = true;
     u32 items = 0;
+    QualType elems[8] = {};
+    u32 recorded = 0;
     // (The first initializer's type stands for the list's elements where an
     // initializer_list constructor is judged: one element that cannot be its element type
     // is enough to rule it out.)
@@ -3399,6 +3416,11 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.list_lists = 0;
         Expr one = type_expr(t, item, depth + 1);
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
+        if (recorded == items && recorded < 8 && type != 0 && !one.is_null && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
+            canonical_type(s, type).builtin != Builtin::Void) {
+            QualType held = canonical(s, one.type);
+            elems[recorded++] = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
+        }
         if (items++ == 0) {
             if (type != 0) list.type = type;
             list.list_category = one.category;
@@ -3408,6 +3430,11 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
     list.list_uniform = uniform && items != 0 && canonical_type(s, list.type).builtin != Builtin::Void;
+    if (items >= 2 && items <= 8 && recorded == items) {
+        // (Each initializer's type, for judging a constructor of a parameter's class.)
+        list.list_elems = s->type_lists.count + 1;
+        for (u32 i = 0; i < recorded; ++i) s->type_lists.push(elems[i]);
+    }
     return list;
 }
 
@@ -4207,6 +4234,25 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
                     }
                 }
                 if (builtin_better && !function_better) return builtin;
+                // (And one that takes an operand of a class exactly, where the built-in operator
+                // would need a conversion function for it, and takes each other as well as the
+                // built-in operator would: the function, "Ptr == Other" of two TComPtr by the
+                // member operator==(T*), the other converted by its operator T*() for both.)
+                if (function_better && !builtin_better) {
+                    bool exact_class = false;
+                    for (u32 i = 0; i < count; ++i) {
+                        if (canonical_type(s, operands[i].type).kind == TypeKind::Record && !((r.user_operands >> i) & 1u)) exact_class = true;
+                    }
+                    bool others_classes = true;
+                    for (u32 i = 0; i < count; ++i) {
+                        if (canonical_type(s, operands[i].type).kind != TypeKind::Record) others_classes = false;
+                    }
+                    if (exact_class && others_classes) {
+                        want_body(s, r.decl, r.inst);
+                        note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
+                        return r.value;
+                    }
+                }
             }
             note_operator(t, 0, 0, kWhyConversion);  // the function or the built-in operator: not decided
             return same_result(s, r.value, builtin) ? r.value : unknown();
@@ -4252,15 +4298,18 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         }
         if (operand.kind == NodeKind::Name && operand.extra != 0 && operand.extra != operand.tok && resolve_name(t, operand, &decl, &inst)) {
             const Decl& d = p->decls.data[decl];
-            const DeclSyntax* sx = syntax_or_null(s, decl);
-            bool is_static = d.kind == DeclKind::Function && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
+            // (Of a member function template, "&C::f<A>": its specialization the name chooses.)
+            bool from_template = d.kind == DeclKind::FunctionTemplate && d.target != 0;
+            const DeclSyntax* sx = syntax_or_null(s, from_template ? d.target : decl);
+            bool is_static = (d.kind == DeclKind::Function || from_template) && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
             bool member = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class;
-            if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function)) {
+            if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function || from_template)) {
                 // Not for a member of an anonymous struct: the class the pointer is into is then
                 // not simply where the member is written. (In a template's instance, the class
                 // is that instance's: "&STableRow::GetBorder" in STableRow<T>.)
                 if (p->decls.data[d.parent].name == 0 || is_explicit_specialization(s, d.parent)) return unknown();
-                Expr member_type = decl_expr(t, decl, inst, depth);
+                Expr member_type = from_template ? type_expr(t, n.first, depth + 1) : decl_expr(t, decl, inst, depth);
+                if (from_template && (member_type.type == 0 || canonical_type(s, member_type.type).kind != TypeKind::Function)) return unknown();
                 if (d.kind == DeclKind::Field) {
                     QualType declared = expr_decl_type(s, decl, inst);
                     if (declared == 0 || is_unresolved(s, declared)) return unknown();
@@ -4397,6 +4446,12 @@ Expr class_assignment(Sema* s, const Expr& a) {
 // (*declares only for a copy or a move assignment, one that takes the class itself. *templates
 // if it declares any other operator=, a template or one that takes something else: the class
 // is still given its copy and move assignments beside those, for an object of the class.)
+// Whether class `def` declares a constructor.
+static bool declares_constructor(Sema* s, u32 def) {
+    u32 scope = s->p->decls.data[def].own_scope;
+    return scope == 0 || s->p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr;
+}
+
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, self);
@@ -4596,6 +4651,23 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         // chosen need not take the value exactly, "ObjectPtr = DerivedPointer".)
                         if (r.kind == Overload::Chosen && (r.worst == 1 || declares) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                             note = (u64{r.inst} << 32) | r.decl;
+                        } else if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated) && r.decl != 0 &&
+                                   canonical_type(s, operands[1].type).kind == TypeKind::Record && (canonical(s, operands[1].type) & ~kQualMask) != self) {
+                            // (Or one the class declares, given an object of another class that is
+                            // not derived from it, where the class declares no constructor: the
+                            // copy and the move it is given take only objects of itself, so are no
+                            // candidates. "Planes = Source" by operator=(const FImagePlaneDesc&),
+                            // Source being derived from FImagePlaneDesc.)
+                            const Type sc = canonical_type(s, self);
+                            const Type rc = canonical_type(s, operands[1].type);
+                            bool derived = false;
+                            Why base_why = Why::None;
+                            u32 def = 0;
+                            u32 env = 0;
+                            Why why = Why::None;
+                            bool related = !is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &derived, &base_why, 0) || derived;
+                            bool constructs = !class_pattern(s, sc.a, sc.d, &def, &env, &why) || declares_constructor(s, def);
+                            if (!related && !constructs) note = (u64{r.inst} << 32) | r.decl;
                         }
                     }
                 }
@@ -8399,18 +8471,23 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     u32 own[8] = {};
     u32 own_count = 0;
     TArg own_slots[8] = {};
-    for (u32 param = n.ref; param != 0 && count < n.op; param = p->decls.data[param].next, ++count) {
+    for (u32 param = n.ref, written = 0; param != 0 && written < n.op && count < kMaxCallArgs; param = p->decls.data[param].next, ++count, ++written) {
         if (param == pack) {
             // "auto&&... Values": one parameter for each argument left, as declared.
             generic = true;
             QualType expanded[kMaxCallArgs] = {};
             u32 expanded_count = 0;
             if (lambda_pack_types(s, param, there.env, expanded, kMaxCallArgs, &expanded_count)) {
-                // ("ArgsType... Args": the types the enclosing template's pack has.)
-                if (count + expanded_count != argc) return 0;
+                // ("ArgsType... Args": the types the enclosing template's pack has, with the
+                // parameters after it, "const Ts&... In, const N& Next", after them.)
+                u32 after = n.op - written - 1;
+                if (count + expanded_count + after != argc) return 0;
                 for (u32 k = 0; k < expanded_count; ++k) params[count++] = expanded[k];
-                break;
+                if (after == 0) break;
+                --count;  // (the loop's step)
+                continue;
             }
+            if (n.op - written - 1 != 0) return 0;  // (one of its own that others follow: not deduced)
             for (; count < argc; ++count) {
                 params[count] = auto_param_type(s, param, args[count]);
                 if (params[count] == 0) return 0;

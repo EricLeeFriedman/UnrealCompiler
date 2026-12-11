@@ -137,7 +137,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
 // args, args[0].type is the function type the address is given to, which deduces too.
 enum : u32 { kDeduceAddress = 0xFFFFFFFFu };
 // The most arguments a call or an initializer may have and still be resolved.
-enum : u32 { kMaxCallArgs = 32 };
+enum : u32 { kMaxCallArgs = 80 };
 enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as deep as a body is typed
 // Which of two function templates is the more specialized for a call with `argc` arguments, by
 // whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`
@@ -295,6 +295,10 @@ struct Expr {
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
                         // + 1 (255 for more); 0 if they are not all lists
+    u32 list_elems;     // of a list of a few initializers none of which is a list, a pack or a null
+                        // pointer constant: where their types start in Sema::type_lists, + 1, each
+                        // a reference for one that is not a prvalue (an lvalue's "T&", an xvalue's
+                        // "T&&"); 0 if not recorded
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 

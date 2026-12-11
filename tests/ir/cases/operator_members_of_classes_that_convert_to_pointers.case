@@ -1,0 +1,12 @@
+struct IDev { int x; };
+template <class T> struct ComPtr {
+    T* p;
+    bool operator==(T* const o) const { return p == o; }
+    bool operator!=(T* const o) const { return p != o; }
+    operator T*() const { return p; }
+};
+struct Client {
+    ComPtr<IDev> held;
+    bool same(const ComPtr<IDev>& d) const { return held == d; }
+};
+int run() { IDev a{1}, b{2}; Client c{{&a}}; ComPtr<IDev> x{&a}, y{&b}; return c.same(x) + c.same(y) * 10 + (x != y) * 100; }

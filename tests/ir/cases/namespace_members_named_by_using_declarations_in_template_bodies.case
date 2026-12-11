@@ -1,0 +1,7 @@
+namespace G { struct M { int v; }; template <class T> struct Tree { const T* m; Tree(const T* s, bool b = true) : m(s) { (void)b; } int get() const { return m->v; } }; }
+template <class E> int make(const G::M& in, E e) {
+    using G::M;
+    G::Tree<M> t(&in);
+    return t.get() + e;
+}
+int run() { G::M m{4}; return make(m, 1); }

@@ -3144,10 +3144,12 @@ bool float_text(Sema* s, Arena* scratch, u32 tok, u32 bits, bool negative, Str* 
     char digits[128] = {};
     u32 count = 0;
     bool hex = text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
+    bool exponent = false;  // (in hexadecimal, past the "p": "0x1p-24f" ends in a suffix)
     for (u64 i = 0; i < text.len && count + 1 < sizeof(digits); ++i) {
         char c = text.data[i];
         if (c == '\'') continue;
-        bool suffix = c == 'l' || c == 'L' || ((c == 'f' || c == 'F') && !hex);
+        if (hex && (c == 'p' || c == 'P')) exponent = true;
+        bool suffix = c == 'l' || c == 'L' || ((c == 'f' || c == 'F') && (!hex || exponent));
         if (suffix) break;
         digits[count++] = c;
     }
@@ -4178,9 +4180,14 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
     u32 decl = 0;
     u32 inst = 0;
-    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !body_name(&e->typer, named, &decl, &inst) || p->decls.data[decl].kind != DeclKind::Function) {
+    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !body_name(&e->typer, named, &decl, &inst)) {
         return fail(e, "a pointer to a member function that is not named");
     }
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) {
+        // "&C::f<A>": the specialization semantic analysis chose for it.
+        if (!body_callee(&e->typer, named, &decl, &inst)) return fail(e, "a pointer to a member function template's specialization not chosen");
+    }
+    if (p->decls.data[decl].kind != DeclKind::Function) return fail(e, "a pointer to a member function that is not named");
     return member_function_value(e, decl, inst, type);
 }
 
@@ -9884,10 +9891,18 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             copy_bytes(e, to, Str{}, layout);
         } else if (p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0) {
             value_into(e, after, to, type);
-        } else if (p->nodes.data[after].next == 0) {
-            value_into(e, after, to, type);  // "T(x)": x, which must be of the class
         } else {
-            fail(e, "a temporary made from several arguments");
+            // "T(x)": x, where it is of the class; else, and "T(a, b)", by its constructor.
+            Expr only = p->nodes.data[after].next == 0 && p->nodes.data[after].kind != NodeKind::Pack ? body_expr(&e->typer, after) : Expr{};
+            if (only.type != 0 && canonical(s, only.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+                value_into(e, after, to, type);
+            } else if (body_constructor(&e->typer, type, node, false).kind != Overload::None) {
+                construct_into(e, type, node, false, to);
+            } else if (p->nodes.data[after].next == 0) {
+                value_into(e, after, to, type);  // (converted by a conversion function of x's)
+            } else {
+                fail(e, "a temporary made by no constructor from what it is given");
+            }
         }
         return;
     }
@@ -12905,6 +12920,8 @@ void statement_inner(Emit* e, u32 node) {
             if (is_reference(s, e->result)) {
                 Val object = with_address(e, expr(e, n.first));
                 if (e->why != nullptr) return;
+                // (A function, "F& pick() { return c ? f : g; }": its address, the value its name is.)
+                if (!object.is_lvalue && object.scalar.kind == kPointer && canonical_type(s, canonical_type(s, e->result).a).kind == TypeKind::Function) object.is_lvalue = true;
                 if (!object.is_lvalue) {
                     fail(e, "a reference returned to a temporary");
                     return;
@@ -13233,15 +13250,43 @@ void switch_statement(Emit* e, const Node& n) {
         statement(e, subject);
         subject = subject != 0 ? p->nodes.data[subject].next : 0;
     }
-    if (subject == 0 || subject == n.last || p->nodes.data[subject].kind == NodeKind::DeclStmt) {
-        fail(e, "a condition that declares a variable");
+    if (subject == 0 || subject == n.last) {
+        fail(e, "a switch statement of this form");
         return;
     }
     if (e->loop_depth == 64) {
         fail(e, "loops nested this deep");
         return;
     }
-    Val value = rvalue(e, subject);
+    Val value = {};
+    if (p->nodes.data[subject].kind == NodeKind::DeclStmt) {
+        // "switch (T x = init)": x, a number or an enumerator, made first.
+        const Node& declared = p->nodes.data[subject];
+        u32 variable = 0;
+        for (u32 decl = declared.ref; decl < declared.extra; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.parent != declared.last) continue;
+            if (d.kind != DeclKind::Var || variable != 0) {
+                fail(e, "a condition that declares more than a variable");
+                return;
+            }
+            variable = decl;
+        }
+        if (variable == 0 || has_specifier(s, variable, Kw::static_) || has_specifier(s, variable, Kw::thread_local_)) {
+            fail(e, "a condition that declares more than a variable");
+            return;
+        }
+        declaration_statement(e, declared);
+        if (e->why != nullptr) return;
+        value = local_value(e, variable, declared_type(e, variable));
+        if (value.scalar.kind == kNone) {
+            fail(e, "a switch on a variable of this type");
+            return;
+        }
+        value = load(e, value);
+    } else {
+        value = rvalue(e, subject);
+    }
     if (e->why != nullptr) return;
     Scalar sc = promoted(value.scalar);
     if (sc.kind != kInt) {
@@ -13870,6 +13915,27 @@ void member_initializers(Emit* e, u32 fn) {
 // ("lambda.<number>", internal). The function takes the closure's address first; in its body a
 // captured variable is reached through a slot that holds its address.
 
+void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth);
+
+// What the capture list of the lambda at `node` names, in order, is captured first: clang lays
+// out a closure so, and one named there is captured whether or not its body uses it. (Of a
+// lambda inside `lambda`, captured from around `lambda` too.)
+void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 square = 0;
+    for (u32 tok = n.tok + 1, steps = 0; steps < 512 && e->why == nullptr; ++tok, ++steps) {
+        Tok kind = tok_at(s, tok).kind;
+        if (square == 0 && kind == Tok::RSquare) break;
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++square;
+        if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --square;
+        if (square != 0 || kind != Tok::Identifier || p->tok_ref.data[tok] == 0) continue;
+        bool starts = tok == n.tok + 1 || tok_is(s, tok - 1, Tok::Comma) || (tok_is(s, tok - 1, Tok::Amp) && (tok == n.tok + 2 || tok_is(s, tok - 2, Tok::Comma)));
+        if (starts) capture_decl(e, lambda, p->tok_ref.data[tok], first, depth);
+    }
+}
+
 // The variables the lambda at `lambda` names from around it, found in its body (and in the
 // bodies of the lambdas inside it, which capture from it what they capture from further out).
 void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
@@ -13881,8 +13947,27 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         return;
     }
     const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) list_captures(e, lambda, node, first, depth);
     if (n.kind == NodeKind::Name && n.ref != 0) {
-        u32 decl = n.ref;
+        capture_decl(e, lambda, n.ref, first, depth);
+        return;
+    }
+    if (n.kind == NodeKind::DeclStmt) {
+        // The variables it declares: what their initializers name.
+        for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.kind == DeclKind::Var && d.init != 0) find_captures(e, lambda, d.init, first, depth + 1);
+        }
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) find_captures(e, lambda, child, first, depth + 1);
+}
+
+// Declaration `decl`, named in the lambda at `lambda` (in its body or capture list): captured,
+// if it is a variable from around the lambda.
+void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    {
         const Decl& d = p->decls.data[decl];
         const Node& ln = p->nodes.data[lambda];
         u32 body_tok = p->nodes.data[ln.last].tok;
@@ -13974,16 +14059,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
             c.by_ref = body_capture_mode(s, lambda, d.name) == 2;
         }
         e->m->captures.push(c);
-        return;
     }
-    if (n.kind == NodeKind::DeclStmt) {
-        // The variables it declares: what their initializers name.
-        for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
-            const Decl& d = p->decls.data[decl];
-            if (d.kind == DeclKind::Var && d.init != 0) find_captures(e, lambda, d.init, first, depth + 1);
-        }
-    }
-    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) find_captures(e, lambda, child, first, depth + 1);
 }
 
 // Whether the tree at `node` names "this", or a member of the class that is not static by its
@@ -14093,6 +14169,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.node = lambda;
     info.inst = inst;
     info.first_capture = m->captures.count;
+    list_captures(e, lambda, lambda, info.first_capture, 0);
     find_captures(e, lambda, ln.last, info.first_capture, 0);
     if (e->why != nullptr) return -1;
     info.capture_count = m->captures.count - info.first_capture;
@@ -14584,11 +14661,17 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         u32 params[kMaxCallArgs] = {};
         Passing passed[kMaxCallArgs] = {};
         u32 count = 0;
-        for (u32 param = ln.ref; param != 0 && count < ln.op && count <= ft.c && e->why == nullptr; param = p->decls.data[param].next) {
+        for (u32 param = ln.ref, declared = 0; param != 0 && declared < ln.op && count <= ft.c && e->why == nullptr; param = p->decls.data[param].next, ++declared) {
             // ("auto&&... Values": the parameters left, one for each element, with slots of
-            // their own as a function's parameter pack has.)
+            // their own as a function's parameter pack has; but for those of the parameters
+            // after it, "const Ts&... In, const N& Next".)
             bool is_pack = (p->decls.data[param].flags & kDeclPack) != 0;
-            u32 elements = is_pack ? ft.c - count : 1;
+            u32 after = ln.op - declared - 1;
+            if (is_pack && count + after > ft.c) {
+                fail(e, "a function whose parameters are not all declared");
+                break;
+            }
+            u32 elements = is_pack ? ft.c - count - after : 1;
             if (is_pack) {
                 if (e->pack_param != 0 || e->pack_captured) {
                     fail(e, "a lambda with a parameter pack inside a function with one");
@@ -14613,7 +14696,6 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 putf(e->out, " %%a%u", count);
                 ++count;
             }
-            if (is_pack) break;
         }
         if (e->why == nullptr && count != ft.c) fail(e, "a function whose parameters are not all declared");
         put(e->out, str_lit(") {\nL0:\n"));

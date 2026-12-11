@@ -1171,6 +1171,8 @@ bool parse_lambda(Parser* p) {
             u32 name_tok = p->pos;
             bump(p);
             eat(p, Tok::Ellipsis);
+            // (A variable captured by name: what lookup finds, for its place in the closure.)
+            if (!at(p, Tok::Equal) && !at(p, Tok::LBrace) && !at(p, Tok::LParen)) p->tok_ref.data[name_tok] = lookup_unqualified(p, name);
             if (at(p, Tok::Equal) || at(p, Tok::LBrace) || at(p, Tok::LParen)) {
                 // An init-capture declares a variable, which its own initializer does not see:
                 // "[x = x + 1]" reads the x around the lambda. It is named once that is read.

@@ -1,0 +1,16 @@
+struct FColumn {};
+template <class T, class B> concept derived_from = __is_base_of(B, T) && __is_convertible_to(const volatile T*, const volatile B*);
+template <class T> concept TDataColumnType = derived_from<T, FColumn>;
+struct FString { int n; };
+struct FText { int m; FText() = default; FText(const FString& s) : m(s.n) {} };
+struct FName { int k; };
+struct FArgValue { int v; FArgValue() = default; FArgValue(int x) : v(x) {} };
+struct LabelColumn : FColumn { FString Label; };
+struct Fmt {
+    int got;
+    Fmt& Arg(FString name, FArgValue value) { got += 1; return *this; }
+    template <TDataColumnType C> Fmt& Arg(FString name, FText C::* v, FArgValue d = {}, FName id = {}) { got += 10; return *this; }
+    template <TDataColumnType C> Fmt& Arg(FString name, FString C::* v, FArgValue d = {}, FName id = {}) { got += 100; return *this; }
+    template <TDataColumnType C> Fmt& Arg(FString name, FName C::* v, FArgValue d = {}, FName id = {}) { got += 1000; return *this; }
+};
+int run() { Fmt f{0}; f.Arg(FString{1}, &LabelColumn::Label); return f.got; }

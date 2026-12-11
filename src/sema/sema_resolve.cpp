@@ -420,6 +420,8 @@ Named resolve_using(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
     Reader q = {s, first, name_tok - 1, 0, Env{owner, decl}, false};
     bool single = false;
     Named base = read_name(&q, &single);
+    // ("using G::M;" in a template's body: the member of a namespace the parser found.)
+    if (base.kind == NamedKind::Namespace && d.target != 0) return resolve_decl(s, d.target, inst, tok, with_args);
     if (base.kind != NamedKind::Type) return base.kind == NamedKind::None ? base : named_none(s, Why::Syntax, tok);
     if (is_unresolved(s, base.type)) return named_none(s, unresolved_why(s, base.type), tok);
     const Type& ct = canonical_type(s, base.type);

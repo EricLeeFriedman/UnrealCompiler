@@ -9396,14 +9396,19 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         value_into(e, init, to, type);
         return;
     }
-    if (r.kind != Overload::Chosen && r.why == kWhyNoCandidate && direct && init != 0) {
-        // "T x(v)", "(T)v" and "static_cast<T>(v)" of an object of another class that no
+    if (r.kind != Overload::Chosen && r.why == kWhyNoCandidate && init != 0 && (direct || p->nodes.data[init].kind == NodeKind::Construct)) {
+        // "T x(v)", "(T)v", "T(v)" and "static_cast<T>(v)" of an object of another class that no
         // constructor of T takes: what v's conversion function to T returns, an explicit one
         // too, as direct-initialization has it ("(FQuat4d)Rotation" of a TQuaternion).
         const Node& n = p->nodes.data[init];
         u32 only = init;
         if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit) only = n.first != 0 && n.first == n.last ? n.first : 0;
-        if (n.kind == NodeKind::InitList || n.kind == NodeKind::Construct) only = 0;
+        if (n.kind == NodeKind::InitList) only = 0;
+        if (n.kind == NodeKind::Construct) {
+            // ("T(v)": its one argument, after the type.)
+            u32 arg = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            only = arg != 0 && p->nodes.data[arg].next == 0 ? arg : 0;
+        }
         NodeKind only_kind = only != 0 ? p->nodes.data[only].kind : NodeKind::None;
         Expr source = only != 0 && only_kind != NodeKind::InitList && only_kind != NodeKind::Pack ? body_expr(&e->typer, only) : Expr{};
         QualType from = source.type != 0 ? canonical(s, source.type) & ~kQualMask : 0;

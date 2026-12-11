@@ -426,6 +426,8 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     if (p->scopes.data[pd.scope].kind != ScopeKind::Class) return fn;
     u32 scope_owner = p->scopes.data[pd.scope].owner;
     bool class_templated = scope_owner != 0 && (p->decls.data[scope_owner].flags & kDeclTemplated) && !(p->decls.data[scope_owner].flags & kDeclSpecialization);
+    bool owner_partial = scope_owner != 0 && p->decls.data[scope_owner].kind == DeclKind::Class && (p->decls.data[scope_owner].flags & kDeclSpecialization) &&
+                         !is_explicit_specialization(s, scope_owner);
     outside_definitions(s);
     const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
@@ -439,6 +441,10 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // (So is a member template's written for a partial specialization: "template <class C>
         // auto B<O, void>::Then(C&&)" is not B<O, L>'s "Then".)
         if (is_template && !in_class_template && class_templated && !qualifier_is_primary(s, xd.kind == DeclKind::FunctionTemplate ? xd.target : x)) continue;
+        // (A partial specialization whose scope "A<T>::" names, the template being only
+        // declared, holds what is written for its fellow specializations too: its own are
+        // those written with its arguments.)
+        if (owner_partial && other != 0 && !qualifier_is_primary(s, other) && !qualifier_is_spec(s, other, scope_owner)) continue;
         if (defines(s, fn, other, inst, &type)) return other;
     }
     // A member of a partial specialization defined outside it, "C<T, void>::f": among the
@@ -3608,6 +3614,7 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         {"phaddw128", kSame}, {"phaddd128", kSame}, {"phaddsw128", kSame}, {"phsubw128", kSame}, {"phsubd128", kSame},
         {"phsubsw128", kSame}, {"psignb128", kSame}, {"psignw128", kSame}, {"psignd128", kSame}, {"pmulhrsw128", kSame},
         {"pmaddubsw128", kShorts8},
+        {"blendvps", kSame}, {"blendvpd", kSame}, {"pblendvb128", kSame},
     };
     Gives gives = kSame;
     bool is_known = str_eq(text, str_lit("__builtin_elementwise_min")) || str_eq(text, str_lit("__builtin_elementwise_max")) ||
@@ -6033,14 +6040,16 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
     // among the class template's own: its class is the partial specialization the instance
     // was made from.)
     u32 partial_inst = 0;
-    if (!(p->decls.data[t->cls].flags & kDeclSpecialization) && p->decls.data[function].parent != t->cls) {
+    u32 lender = scope_lent_by(s, t->cls);
+    u32 primary_cls = lender != 0 ? lender : t->cls;
+    if ((!(p->decls.data[t->cls].flags & kDeclSpecialization) || lender != 0) && p->decls.data[function].parent != t->cls) {
         for (u32 i = inst, depth = 0; i != 0 && depth < 4 && partial_inst == 0; i = s->insts.data[i].parent, ++depth) {
             const Inst& in = s->insts.data[i];
             if (in.pattern == 0 || in.tmpl == 0 || p->decls.data[in.pattern].kind != DeclKind::Class || !(p->decls.data[in.pattern].flags & kDeclSpecialization) ||
                 is_explicit_specialization(s, in.pattern)) {
                 continue;
             }
-            if (p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, t->cls)) continue;
+            if (p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, primary_cls)) continue;
             partial_inst = i;
             t->cls = in.pattern;
             t->partial_member = true;

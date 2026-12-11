@@ -1452,6 +1452,21 @@ bool null_not_deduced(Sema* s, QualType param, const Expr& arg) {
     return pt.kind == TypeKind::Pointer && type_names_deducible(s, param, 0);
 }
 
+// Class `decl` of instance `inst` as types name it: its first declaration, "template <class T>
+// struct TVector2;" before the definition a member is in, and a class template's own class
+// for an instance a partial specialization makes.
+static Entity class_as_named(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    if (decl == 0) return Entity{0, inst};
+    Entity named = Entity{tag_key(s, decl), inst};
+    if (inst != 0) {
+        const Inst& in = s->insts.data[inst];
+        const Decl& td = p->decls.data[in.tmpl];
+        if (in.tmpl != 0 && td.kind == DeclKind::ClassTemplate && td.target != 0 && in.pattern == decl) named.decl = tag_key(s, td.target);
+    }
+    return named;
+}
+
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.
 // `object` is what a member function is called on, or null.
 void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed) {
@@ -1599,18 +1614,9 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         // a conversion ranked by how far up the base is. (For a function a using-declaration
         // brings in, the class is the one the declaration is in.)
         const Type ot = canonical_type(s, object->type);
-        Entity owner = Entity{p->decls.data[fn].parent, owner_inst};
-        if (owner.decl != 0 && p->decls.data[owner.decl].kind == DeclKind::FunctionTemplate) owner.decl = p->decls.data[owner.decl].parent;
-        // (The class as types name it: its first declaration, "template <class T> struct
-        // TVector2;" before the definition the member is in.)
-        u32 member_class = owner.decl;
-        if (owner.decl != 0) owner.decl = tag_key(s, owner.decl);
-        if (owner.decl != 0 && owner.inst != 0) {
-            const Inst& in = s->insts.data[owner.inst];
-            const Decl& td = p->decls.data[in.tmpl];
-            if (in.tmpl != 0 && td.kind == DeclKind::ClassTemplate && td.target != 0 && in.pattern == member_class) owner.decl = tag_key(s, td.target);
-        }
-        if (set->using_depth != 0) owner = set->using_class;
+        u32 member_class = p->decls.data[fn].parent;
+        if (member_class != 0 && p->decls.data[member_class].kind == DeclKind::FunctionTemplate) member_class = p->decls.data[member_class].parent;
+        Entity owner = set->using_depth != 0 ? set->using_class : class_as_named(s, member_class, owner_inst);
         if (ot.kind == TypeKind::Record && owner.decl != 0 && !(ot.a == owner.decl && ot.d == owner.inst)) {
             int distance = base_distance(s, Entity{ot.a, ot.d}, owner, 0);
             if (distance > 0) {
@@ -1704,17 +1710,15 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             if (inst == 0 && set->friend_classes != nullptr && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) {
                 // A friend written in a class template is a function of each instance of
                 // the class: of each of the arguments' classes that is one, here.
+                // (Each instance once, however many of the classes name it: Eigen's operands
+                // bring in a dozen instances of MatrixBase, each with its "scalar * matrix".)
                 ++set->declared;
-                u32 added[8] = {};
-                u32 added_count = 0;
                 for (u32 i = 0; i < friend_def_count; ++i) {
                     u32 of = set->friend_classes[i].inst;
                     if (friend_defs[i] != cls || of == 0) continue;
                     bool have = false;
-                    for (u32 k = 0; k < added_count; ++k) have = have || added[k] == of;
-                    if (have || added_count == 8) continue;
-                    added[added_count++] = of;
-                    add_candidate(set, x, of, object, args, argc, reversed);
+                    for (u32 k = 0; k < i && !have; ++k) have = friend_defs[k] == cls && set->friend_classes[k].inst == of;
+                    if (!have) add_candidate(set, x, of, object, args, argc, reversed);
                 }
                 continue;
             }
@@ -1763,7 +1767,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                     if (follow && pack) {
                         // "using TBase<Ts>::f...;": each base's functions of that name.
                         u32 before = set->list.count;
-                        if (set->using_depth == 0) set->using_class = Entity{p->scopes.data[scope].owner, inst};
+                        if (set->using_depth == 0) set->using_class = class_as_named(s, p->scopes.data[scope].owner, inst);
                         ++set->using_depth;
                         for (u32 i = 0; i < count; ++i) {
                             u32 one = 0;
@@ -1801,7 +1805,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 u32 before = set->list.count;
                 if (set->using_depth == 0) {
                     bool in_a_class = p->scopes.data[scope].kind == ScopeKind::Class;
-                    set->using_class = in_a_class ? Entity{p->scopes.data[scope].owner, inst} : Entity{};
+                    set->using_class = in_a_class ? class_as_named(s, p->scopes.data[scope].owner, inst) : Entity{};
                 }
                 ++set->using_depth;
                 // (What a using-declaration in a namespace names is found as it would be
@@ -1862,9 +1866,12 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap) {
 }
 
 // The classes and namespaces argument-dependent lookup looks in for an argument of type `type`.
+// (Eigen's expressions reach past 64 classes: a product of blocks of blocks, each with its
+// chain of bases, and those of each template argument.)
+constexpr u32 kMaxAssociated = 256;
 struct Associated {
-    Entity classes[64];
-    u32 defs[64];      // their definitions, 0 for one that has none
+    Entity classes[kMaxAssociated];
+    u32 defs[kMaxAssociated];      // their definitions, 0 for one that has none
     u32 class_count;
     u32 scopes[64];
     u32 scope_count;
@@ -1913,12 +1920,13 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth) {
     for (u32 i = 0; i < a->class_count; ++i) {
         if (a->classes[i].decl == cls.decl && a->classes[i].inst == cls.inst) return;
     }
-    if (a->class_count == 64 || depth > 64) {
+    if (a->class_count == kMaxAssociated || depth > 64) {
         a->unknown = true;
         return;
     }
     u32 slot = a->class_count++;
     a->classes[slot] = cls;
+    a->defs[slot] = 0;
     // Its namespace: the innermost one around it, with those inline in it or it is inline in.
     u32 sc = p->decls.data[cls.decl].scope;
     while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
@@ -2015,7 +2023,13 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
 void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u32 argc, bool reversed) {
     Sema* s = set->s;
     const Parser* p = s->p;
-    Associated assoc = {};
+    // (On the scratch arena: too big for the stack the evaluator's calls nest on. Its arrays
+    // are filled as they are counted.)
+    Temp temp = temp_begin(&s->scratch);
+    Associated& assoc = *push_struct<Associated>(&s->scratch);
+    assoc.class_count = 0;
+    assoc.scope_count = 0;
+    assoc.unknown = false;
     for (u32 i = 0; i < argc; ++i) associate_type(s, &assoc, args[i].type, 0);
     if (assoc.unknown) set->overflow = true;
     set->friend_classes = assoc.classes;
@@ -2063,6 +2077,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     }
     set->phase = 0;
     set->friend_classes = nullptr;
+    temp_end(temp);
 }
 
 // The members named `name` of the class `object` is.

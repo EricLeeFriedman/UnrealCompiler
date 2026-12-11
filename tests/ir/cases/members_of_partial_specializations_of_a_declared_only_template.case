@@ -1,0 +1,23 @@
+// A class template that is only declared and is defined by its partial specializations. Members
+// of those defined outside them are found for the right one, first or not.
+enum { ColMajor = 0, RowMajor = 1 };
+
+template <class S, int Order, int V = 0> struct Product;
+
+template <class S, int V> struct Product<S, RowMajor, V> {
+  static int run(S x);
+  static int twice(S x) { return 2 * run(x); }
+};
+
+template <class S, int V> struct Product<S, ColMajor, V> {
+  enum { Extra = V + 3 };
+  static int run(S x);
+};
+
+template <class S, int V> int Product<S, RowMajor, V>::run(S x) { return static_cast<int>(x) + 100 + Product<S, ColMajor, V>::run(x); }
+
+template <class S, int V> int Product<S, ColMajor, V>::run(S x) { return static_cast<int>(x) * 2 + Extra; }
+
+int run() {
+  return Product<float, ColMajor>::run(4) + Product<double, RowMajor, 5>::twice(1) * 1000 + Product<int, ColMajor, 2>::run(3) * 100000;
+}

@@ -2763,9 +2763,20 @@ u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside) {
     if (cls == 0) return (p->decls.data[decl].flags & kDeclLocal) && inst != 0 && decl_is_dependent(s, decl) ? inst : 0;
     // (What a function's body declares is read in the function's own instance, which for a
     // member template is inside the class's: "using N = decltype(n);" names the body's n.)
+    // (So is what the body of a partial specialization's member defined outside it declares:
+    // that body is placed among the class template's own, "C<T, void>::f() { enum {...}; }",
+    // and its instance's class was made from the partial specialization.)
     if ((p->decls.data[decl].flags & kDeclLocal) && inst != 0) {
+        u32 lender = scope_lent_by(s, cls);
+        u32 primary = lender != 0 ? lender : (p->decls.data[cls].flags & kDeclSpecialization) ? 0 : cls;
         for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
-            if (s->insts.data[i].pattern == cls) return inst;
+            const Inst& in = s->insts.data[i];
+            if (in.pattern == cls) return inst;
+            if (primary != 0 && in.pattern != 0 && in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate &&
+                p->decls.data[in.pattern].kind == DeclKind::Class && (p->decls.data[in.pattern].flags & kDeclSpecialization) &&
+                tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, primary)) {
+                return inst;
+            }
         }
     }
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
@@ -2809,6 +2820,15 @@ u32 specialization_inst(Sema* s, u32 class_decl) {
 
 bool is_explicit_specialization(const Sema* s, u32 class_decl) {
     return (s->p->decls.data[class_decl].flags & kDeclSpecialization) && !has_own_params(s, class_decl) && !decl_is_dependent(s, class_decl);
+}
+
+u32 scope_lent_by(const Sema* s, u32 class_decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[class_decl];
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclSpecialization) || d.own_scope == 0 || is_explicit_specialization(s, class_decl)) return 0;
+    u32 tmpl = d.target;
+    u32 primary = tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate ? p->decls.data[tmpl].target : 0;
+    return primary != 0 && primary != class_decl && p->decls.data[primary].own_scope == d.own_scope ? primary : 0;
 }
 
 u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count) { return temp_inst(s, tmpl, parent, args, count); }

@@ -120,6 +120,10 @@ bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why*
 // A class written "template <> struct A<int>": a specialization with no parameters of its own,
 // outside every template.
 bool is_explicit_specialization(const Sema* s, u32 class_decl);
+// A class template only ever declared, and defined by its partial specializations, lends the
+// first of those's scope to "A<T>::" qualifiers, so members defined outside any of them are
+// placed there. For that partial specialization: the template's own class. Else 0.
+u32 scope_lent_by(const Sema* s, u32 class_decl);
 // The instance of an explicit specialization's class, or 0.
 u32 specialization_inst(Sema* s, u32 class_decl);
 // An instance for reading a function template's body with the template arguments a call

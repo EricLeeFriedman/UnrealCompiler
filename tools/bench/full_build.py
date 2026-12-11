@@ -65,11 +65,13 @@ def is_our_compile(a: Dict[str, Any]) -> bool:
     return not any(arg.startswith(("/Yc", "-Yc")) for arg in flat)
 
 
-def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, write_job=corpus.write_job) -> Dict[str, Any]:
+def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
+                 write_job=corpus.write_job) -> Dict[str, Any]:
     """UBT's actions with each of our compiles split into frontend and LLVM. The LLVM action keeps
     the compile's Id, so the actions that wait on it (a link) wait on the object as before; the
     frontend action takes a new Id and the compile's prerequisites (a PCH it waited on is then
-    waited on for nothing, which costs little and keeps the order UBT chose)."""
+    waited on for nothing, which costs little and keeps the order UBT chose). `clang` runs the
+    LLVM step; `clang_cl` lists the predefined macros for each compile's own clang-cl flags."""
     jobs_dir = work / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
     next_id = max((a["Id"] for a in actions), default=0) + 1
@@ -85,7 +87,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
         obj = a["ProducedItems"][0]
         name = f"{len(ours):05d}_{ntpath.basename(ntpath.dirname(obj))}_{ntpath.basename(obj)[:-len('.obj')]}"
         job_file = jobs_dir / f"{name}.job"
-        if not write_job(clang, a, str(job_file), str(jobs_dir), predefines):
+        if not write_job(clang_cl, a, str(job_file), str(jobs_dir), predefines):
             out.append(a)
             kept += 1
             continue
@@ -109,7 +111,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
 def cmd_plan(args) -> int:
     work = Path(args.work)
     exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
-    planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang)
+    planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl)
     plan = dict(exported)
     plan["Actions"] = planned["actions"]
     (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
@@ -204,7 +206,8 @@ def main() -> int:
     p = sub.add_parser("plan")
     p.add_argument("--actions", default=str(REPO / "bench-results" / "corpus" / "actions.json"), help="UBT's actions (corpus.py export)")
     p.add_argument("--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "sema_dump.exe"))
-    p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe")
+    p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe", help="the LLVM step (our module to an object)")
+    p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")
     b = sub.add_parser("build")
     b.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     b.add_argument("--jobs", type=int, default=os.cpu_count() or 8)

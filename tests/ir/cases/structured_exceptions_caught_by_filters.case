@@ -1,0 +1,25 @@
+struct _EXCEPTION_POINTERS;
+extern "C" void* _exception_info(void);
+extern "C" unsigned long _exception_code(void);
+int seen;
+int count_record(_EXCEPTION_POINTERS* info) { seen += info != nullptr ? 10 : 1000; return 1; }
+void boom(int at) { *(volatile int*)(long long)at = 1; }
+int calm(int x) { return x + 1; }
+int guarded(int at) {
+    int r = 0;
+    __try { r = calm(at); boom(at); r += 100; }
+    __except (_exception_code() == 0xC0000005ul ? count_record((_EXCEPTION_POINTERS*)_exception_info()) : 0) { return r + 7; }
+    return r;
+}
+int leaves(int x) {
+    int r = 0;
+    __try { r = calm(x); if (r > 5) __leave; r += calm(r); }
+    __except (1) { r = -1; }
+    return r;
+}
+int caught_by_any(int at) {
+    __try { boom(at); }
+    __except (1) { return 3; }
+    return 4;
+}
+int run() { return guarded(0) * 1000 + leaves(10) * 100 + leaves(1) * 10 + caught_by_any(0) + seen; }

@@ -356,6 +356,10 @@ struct Emit {
     Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
     u32 try_depth;               // how many try blocks and handlers deep what is generated is
     bool personality;            // the function has been given __CxxFrameHandler3 as its personality
+    bool seh_personality;        //   or __C_specific_handler, for "__try"
+    bool seh_filter;             // a "__except (filter)"'s function: _exception_info() is its first parameter
+    u32 seh_filters;             // how many filters the function's "__except"s have been given
+    u32 seh_leave;               // inside a "__try" block: the label "__leave" goes to (0 outside one)
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
 
@@ -1874,6 +1878,24 @@ Str temp_slot(Emit* e, u32 size, u32 align) {
     return Str{text, static_cast<u64>(n)};
 }
 
+// In Emit::slot_aligns: the slot is a byte that is 0 when the function starts.
+inline constexpr u32 kSlotZeroed = 0x80000000u;
+
+// The slots temp_slot gave out, put where the function's slots go (Emit::slots_at).
+void put_temp_slots(Emit* e) {
+    if (e->why != nullptr || e->slot_count == 0) return;
+    u64 mark = arena_pos(e->scratch);
+    for (u32 i = 0; i < e->slot_count; ++i) {
+        putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
+        if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
+    }
+    u64 len = arena_pos(e->scratch) - mark;
+    u64 tail = arena_pos(e->out) - e->slots_at;
+    arena_push(e->out, len, 1);
+    std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
+    std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
+}
+
 // `address` + `offset` bytes.
 Str offset_address(Emit* e, Str address, u64 offset) {
     if (offset == 0 || e->why != nullptr) return address;
@@ -2807,8 +2829,6 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     }
 }
 
-// In Emit::slot_aligns: the slot is a byte that is 0 when the function starts.
-inline constexpr u32 kSlotZeroed = 0x80000000u;
 
 // The lambda whose closure `type` is, if the module has come to it and its closure holds copies
 // of objects that are ended with it; else null.
@@ -2932,7 +2952,7 @@ Val rvalue_for(Emit* e, u32 node, QualType target);
 // The value of "this".
 Str this_pointer(Emit* e) {
     if (e->this_at.len != 0) return e->this_at;
-    if (e->this_class == 0) {
+    if (e->this_class == 0 || e->seh_filter) {
         fail(e, "this outside a member function");
         return Str{};
     }
@@ -4511,6 +4531,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     Val v = {};
     v.is_lvalue = true;
     bool local = d.kind == DeclKind::Param || (d.flags & kDeclLocal) != 0;
+    if (local && e->seh_filter) return fail(e, "a filter that names a variable of the function it is in");
     if (local && d.kind == DeclKind::Var && e->typer.lambda_count != 0 && d.tok < p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok &&
         has_specifier(s, decl, Kw::constexpr_)) {
         // A constexpr number of the function a lambda is written in, which the lambda does not
@@ -7537,6 +7558,20 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         return v;
     }
+    if ((str_eq(name, str_lit("_exception_info")) || str_eq(name, str_lit("_exception_code"))) && argc == 0) {
+        // GetExceptionInformation() and GetExceptionCode() in a filter: the EXCEPTION_POINTERS
+        // the filter is given, and the code in the EXCEPTION_RECORD it points to first.
+        if (!e->seh_filter) return fail(e, "an exception's information outside a filter");
+        ensure_block(e);
+        if (str_eq(name, str_lit("_exception_info"))) {
+            v.text = str_lit("%seh.info");
+            return v;
+        }
+        Str record = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %%seh.info, align 8\n  %.*s = load i32, ptr %.*s, align 4\n", S(record), S(v.text), S(record));
+        return v;
+    }
     if ((str_eq(name, str_lit("_ReadWriteBarrier")) || str_eq(name, str_lit("_ReadBarrier")) || str_eq(name, str_lit("_WriteBarrier"))) && argc == 0) {
         // Memory is not to be reordered across it by the compiler: a fence for this thread.
         ensure_block(e);
@@ -8497,7 +8532,8 @@ Val call_expr(Emit* e, u32 node) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
                                                    "_mm_mfence", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
-                                                   "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh"};
+                                                   "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
+                                                   "_exception_info", "_exception_code"};
             bool is_declared = false;
             for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));
             if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0) ||
@@ -10242,6 +10278,7 @@ Val subscript_expr(Emit* e, u32 node) {
 }  // namespace
 Val throw_expr(Emit* e, u32 node);  // (below, with the special members it makes)
 void try_statement(Emit* e, u32 node);
+void seh_try_statement(Emit* e, u32 node);
 namespace {
 
 Val expr(Emit* e, u32 node) {
@@ -13292,10 +13329,16 @@ void statement_inner(Emit* e, u32 node) {
         }
         case NodeKind::CoReturn:
         case NodeKind::Handler:
-        case NodeKind::SehTry:
+        case NodeKind::SehTry: seh_try_statement(e, node); return;
+        case NodeKind::SehLeave:
+            if (e->seh_leave == 0) {
+                fail(e, "a __leave outside a __try");
+                return;
+            }
+            branch(e, e->seh_leave);
+            return;
         case NodeKind::SehExcept:
         case NodeKind::SehFinally:
-        case NodeKind::SehLeave:
         case NodeKind::MsIfExists: fail(e, "a statement not generated yet"); return;
         case NodeKind::Asm: {
             // The one the compiler's headers have, __asm__ volatile("nop"): that instruction.
@@ -16484,6 +16527,7 @@ static void emit_deleter(Module* m, QualType type) {
     const Type deleted = canonical_type(s, type);
     bool own = deleted.kind == TypeKind::Record && object_file_class(s, deleted.a, deleted.d);
     putf(m->out, "define %s ptr @\"%.*s\"(ptr %%this, i32 %%flags) %s{\nL0:\n", own ? "internal" : "linkonce_odr dso_local", S(name), own ? "" : "comdat ");
+    e->slots_at = arena_pos(m->out);
     if (found->vbase_count != 0 && class_abstract(s, found)) {
         // (An abstract class's, with virtual bases: never called, as clang makes it.)
         put(m->out, str_lit("  call void @llvm.trap()\n  unreachable\n}\n\n"));
@@ -16502,6 +16546,7 @@ static void emit_deleter(Module* m, QualType type) {
         destroy_object(e, str_lit("%this"), type, 0);
     }
     const char* self = shift != 0 ? "%start" : "%this";
+    put_temp_slots(e);  // (the count of an array member ended in a loop)
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), e->why, S(name));
@@ -16554,7 +16599,9 @@ static void emit_static_end(Module* m, u32 index) {
     e->labels = 1;
     u64 start = arena_pos(m->out);
     putf(m->out, "define internal void @\"static.end.%u\"() {\nL0:\n", index);
+    e->slots_at = arena_pos(m->out);
     destroy_object(e, m->static_end_names.data[index], m->static_end_types.data[index], 0);
+    put_temp_slots(e);  // (the count of an array ended in a loop)
     if (e->why != nullptr) {
         // (Still defined, so that the module is whole: the object is then not ended.)
         arena_reset_to(m->out, start);
@@ -16714,7 +16761,20 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     put(m->out, params);
     put(m->out, str_lit(")\n"));
     if (value) {
-        putf(m->out, "  ret %.*s %%t1\n}\n\n", S(returned));
+        // (Returned as its type alone: "zeroext i1" is said of the function, not of the ret.)
+        Str plain = returned;
+        for (bool more = true; more;) {
+            more = false;
+            static const char* const attributes[] = {"zeroext ", "signext ", "noundef "};
+            for (const char* attribute : attributes) {
+                Str a = str_from_cstr(attribute);
+                if (plain.len > a.len && std::memcmp(plain.data, a.data, a.len) == 0) {
+                    plain = Str{plain.data + a.len, plain.len - a.len};
+                    more = true;
+                }
+            }
+        }
+        putf(m->out, "  ret %.*s %%t1\n}\n\n", S(plain));
     } else {
         put(m->out, str_lit("  ret void\n}\n\n"));
     }
@@ -17457,23 +17517,32 @@ Val throw_expr(Emit* e, u32 node) {
 // try statement ends or to wherever it jumps or returns. The blocks are written as any others
 // are, then their text is changed: a try in a try or in a handler is not generated yet.
 
-// The function is given __CxxFrameHandler3 as its personality, once.
-static bool put_personality(Emit* e) {
-    if (e->personality) return true;
+// The function is given __CxxFrameHandler3 as its personality, once; or __C_specific_handler,
+// for structured exceptions ("__try"), which a function cannot have beside a try.
+static bool put_personality(Emit* e, bool seh) {
+    if (seh ? e->seh_personality : e->personality) return true;
+    if (seh ? e->personality : e->seh_personality) {
+        fail(e, "a try and a __try in one function");
+        return false;
+    }
     const char* tail = " {\nL0:\n";
     if (e->slots_at < e->fn_start + 7 || std::memcmp(e->out->base + e->slots_at - 7, tail, 7) != 0) {
         fail(e, "a try in a function whose start is not followed");
         return false;
     }
-    use_intrinsic(e, "i32 @__CxxFrameHandler3(...)");
-    Str text = str_lit(" personality ptr @__CxxFrameHandler3");
+    use_intrinsic(e, seh ? "i32 @__C_specific_handler(...)" : "i32 @__CxxFrameHandler3(...)");
+    Str text = seh ? str_lit(" personality ptr @__C_specific_handler") : str_lit(" personality ptr @__CxxFrameHandler3");
     u64 at = e->slots_at - 7;
     u64 tail_len = arena_pos(e->out) - at;
     arena_push(e->out, text.len, 1);
     std::memmove(e->out->base + at + text.len, e->out->base + at, tail_len);
     std::memcpy(e->out->base + at, text.data, text.len);
     e->slots_at += text.len;
-    e->personality = true;
+    if (seh) {
+        e->seh_personality = true;
+    } else {
+        e->personality = true;
+    }
     return true;
 }
 
@@ -17690,7 +17759,7 @@ void try_statement(Emit* e, u32 node) {
         }
         handlers[count++] = child;
     }
-    if (!put_personality(e)) return;
+    if (!put_personality(e, false)) return;
     ensure_block(e);
     u32 dispatch = e->labels++;
     u32 after = e->labels++;
@@ -17765,6 +17834,142 @@ void try_statement(Emit* e, u32 node) {
         eh_funclet(e, from, pad);
     }
     if (e->why != nullptr) return;
+    e->terminated = true;
+    begin_block(e, after);
+}
+
+// ---- __try --------------------------------------------------------------------------------
+//
+// "__try { ... } __except (filter) { ... }" as clang-cl writes it: the personality is
+// __C_specific_handler, every call in the __try block is an invoke that unwinds to a catchswitch
+// with one catchpad, which names the filter's function (or null for a filter that is 1, which
+// takes every exception). The pad leaves by catchret to the __except block, which is written as
+// any other block is: it is no funclet. A function with a __try has no objects whose destructors
+// would have to run as an exception passes (clang-cl and MSVC refuse one), so nothing else unwinds.
+
+// The filter's function, "?filt$<n>@0@<the function's name>", written before the function it is
+// in, as emit_lambda writes a lambda's. The personality calls it with the exception's
+// EXCEPTION_POINTERS and the frame; it names nothing of the function's own, which would need
+// llvm.localrecover. False, with nothing written, if it cannot be generated.
+static bool emit_seh_filter(Emit* outer, u32 filter, Str name) {
+    Module* m = outer->m;
+    u64 from = outer->fn_start;
+    u64 kept = arena_pos(m->out) - from;
+    char* saved = static_cast<char*>(arena_push(m->scratch, kept != 0 ? kept : 1, 1));
+    std::memcpy(saved, m->out->base + from, kept);
+    arena_reset_to(m->out, from);
+    Emit emit = {};
+    Emit* e = &emit;
+    e->m = m;
+    e->s = outer->s;
+    e->out = m->out;
+    e->scratch = m->scratch;
+    e->fn = outer->fn;
+    e->inst = outer->inst;
+    e->fn_start = from;
+    e->typer = outer->typer;
+    e->initializers = outer->initializers;
+    e->seh_filter = true;
+    putf(e->out, "define internal noundef i32 @\"%.*s\"(ptr noundef %%seh.info, ptr noundef %%seh.frame) {\nL0:\n", S(name));
+    e->labels = 1;
+    e->slots_at = arena_pos(e->out);
+    Val value = rvalue(e, filter);
+    Str result = e->why == nullptr ? to_scalar(e, value, Scalar{kInt, 32, true}, false) : Str{};
+    if (e->why == nullptr && e->temp_count != 0) fail(e, "a filter that makes an object with a destructor");
+    if (e->why == nullptr) {
+        ensure_block(e);
+        putf(e->out, "  ret i32 %.*s\n}\n\n", S(result));
+    }
+    put_temp_slots(e);
+    bool ok = e->why == nullptr;
+    if (!ok) {
+        outer->why = e->why;  // (and Module::fail_tok, where the filter stopped)
+        arena_reset_to(m->out, from);
+    }
+    // The function the __try is in goes on after it.
+    u64 added = arena_pos(m->out) - from;
+    std::memcpy(arena_push(m->out, kept, 1), saved, kept);
+    outer->fn_start += added;
+    outer->slots_at += added;
+    return ok;
+}
+
+void seh_try_statement(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 body = n.first;
+    u32 handler = body != 0 ? p->nodes.data[body].next : 0;
+    if (handler == 0 || p->nodes.data[handler].kind != NodeKind::SehExcept) {
+        fail(e, "a __try with a __finally");
+        return;
+    }
+    if (e->try_depth != 0) {
+        fail(e, "a __try in a try or in a handler");
+        return;
+    }
+    u32 filter = p->nodes.data[handler].first;
+    u32 block = filter != 0 ? p->nodes.data[filter].next : 0;
+    if (block == 0) {
+        fail(e, "a __except with no block");
+        return;
+    }
+    Value known = {};
+    Why known_why = Why::None;
+    bool catch_all = eval_node(s, filter, e->typer.env, &known, &known_why) && known.bits == 1;
+    Str filter_name = {};
+    if (!catch_all) {
+        if (e->typer.lambda_count != 0) {
+            fail(e, "a __try with a filter in a lambda");
+            return;
+        }
+        // "?run@@YAHH@Z": the function's name is what is between the "?" and the "@@" that ends it.
+        Str parent = mangled(e, e->fn, e->inst);
+        u64 end = 0;
+        bool plain = parent.len > 2 && parent.data[0] == '?';
+        for (u64 i = 1; plain && i + 1 < parent.len && end == 0; ++i) {
+            if (parent.data[i] == '?' || parent.data[i] == '$') plain = false;
+            if (parent.data[i] == '@' && parent.data[i + 1] == '@') end = i + 2;
+        }
+        if (!plain || end == 0) {
+            fail(e, "a __try with a filter in a function of this name");
+            return;
+        }
+        char* text = static_cast<char*>(arena_push(e->scratch, end + 32, 1));
+        int len = std::snprintf(text, end + 32, "?filt$%u@0@%.*s", e->seh_filters++, static_cast<int>(end - 1), parent.data + 1);
+        filter_name = Str{text, static_cast<u64>(len)};
+        if (!emit_seh_filter(e, filter, filter_name)) return;
+    }
+    if (!put_personality(e, true)) return;
+    ensure_block(e);
+    u32 dispatch = e->labels++;
+    u32 after = e->labels++;
+    u32 start_block = e->block;
+    u64 body_from = arena_pos(e->out) - e->fn_start;
+    u32 outer_leave = e->seh_leave;
+    e->seh_leave = after;
+    ++e->try_depth;
+    statement(e, body);
+    --e->try_depth;
+    e->seh_leave = outer_leave;
+    if (e->why != nullptr) return;
+    if (!e->terminated) branch(e, after);
+    eh_invokes(e, body_from, start_block, dispatch);
+    u32 pad = e->labels++;
+    u32 handler_block = e->labels++;
+    putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [label %%L%u] unwind to caller\nL%u:\n  %%cp%u = catchpad within %%cs%u [ptr ", dispatch, dispatch, pad, pad, pad,
+         dispatch);
+    if (catch_all) {
+        put(e->out, str_lit("null"));
+    } else {
+        putf(e->out, "@\"%.*s\"", S(filter_name));
+    }
+    putf(e->out, "]\n  catchret from %%cp%u to label %%L%u\n", pad, handler_block);
+    e->terminated = true;
+    begin_block(e, handler_block);
+    statement(e, block);
+    if (e->why != nullptr) return;
+    if (!e->terminated) branch(e, after);
     e->terminated = true;
     begin_block(e, after);
 }

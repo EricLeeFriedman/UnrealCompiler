@@ -1,0 +1,15 @@
+// GCC assembly with several outputs, registers named by letter, inputs tied to outputs and an operand modifier, as cpuid.h's __cpuid_count.
+#define cpuid_count(leaf, count, a, b, c, d) \
+    __asm("  xchgq  %%rbx,%q1\n" \
+          "  cpuid\n" \
+          "  xchgq  %%rbx,%q1" \
+        : "=a"(a), "=r"(b), "=c"(c), "=d"(d) \
+        : "0"(leaf), "2"(count))
+int run() {
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    cpuid_count(0u, 0u, a, b, c, d);
+    // Leaf 0: the highest leaf, and the vendor's name in b, d, c ("GenuineIntel", "AuthenticAMD").
+    unsigned x = 5, y = 7;
+    __asm__("addl %1, %0" : "+r"(x) : "r"(y));
+    return (a > 0 ? 1 : 0) + (b != 0 ? 2 : 0) + static_cast<int>(x) * 10;
+}

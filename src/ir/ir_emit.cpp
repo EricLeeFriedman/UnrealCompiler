@@ -7067,6 +7067,66 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         putf(e->out, "  %.*s = bitcast <2 x i64> %.*s to %s\n", S(v.text), S(product), reg_type(a.scalar));
         return v;
     }
+    if (ia32 && str_eq(rest, str_lit("vcvtph2ps")) && argc == 1) {
+        // Four half-precision numbers, the low half of the vector, widened to floats.
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (a.scalar.kind != kVector || !str_eq(str_from_cstr(reg_type(a.scalar)), str_lit("<8 x i16>"))) return fail(e, "an argument of this type to one of the compiler's own functions");
+        ensure_block(e);
+        Str low = temp_name(e);
+        Str halves = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = shufflevector <8 x i16> %.*s, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>\n", S(low), S(a.text));
+        putf(e->out, "  %.*s = bitcast <4 x i16> %.*s to <4 x half>\n", S(halves), S(low));
+        putf(e->out, "  %.*s = fpext <4 x half> %.*s to <4 x float>\n", S(v.text), S(halves));
+        return v;
+    }
+    if (ia32 && (str_eq(rest, str_lit("psrldqi128_byteshift")) || str_eq(rest, str_lit("pslldqi128_byteshift"))) && argc == 2) {
+        // The 16 bytes shifted by a whole number of bytes, zeros shifted in: a shuffle with zero.
+        bool right = rest.data[1] == 's' && rest.data[2] == 'r';
+        u64 count = 0;
+        if (!immediate(args[1], &count)) return fail(e, "a byte shift by a number that is not a constant");
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (a.scalar.kind != kVector) return fail(e, "an argument of this type to one of the compiler's own functions");
+        ensure_block(e);
+        Str bytes = temp_name(e);
+        Str shifted = temp_name(e);
+        putf(e->out, "  %.*s = bitcast %s %.*s to <16 x i8>\n", S(bytes), reg_type(a.scalar), S(a.text));
+        // (Lanes 0-15 are the value's, 16-31 zero's: as clang writes it.)
+        Str zero = str_lit("zeroinitializer");
+        putf(e->out, "  %.*s = shufflevector <16 x i8> %.*s, <16 x i8> %.*s, <16 x i32> <", S(shifted), S(right ? bytes : zero), S(right ? zero : bytes));
+        u32 n = count > 16 ? 16 : static_cast<u32>(count);
+        for (u32 i = 0; i < 16; ++i) {
+            // (Left: zeros, the first operand, below the value's first byte.)
+            u32 lane = right ? i + n : 16 + i - n;
+            putf(e->out, "%si32 %u", i == 0 ? "" : ", ", lane);
+        }
+        put(e->out, str_lit(">\n"));
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = bitcast <16 x i8> %.*s to %s\n", S(v.text), S(shifted), ty);
+        return v;
+    }
+    if (ia32 && rest.len > 8 && std::memcmp(rest.data, "vec_ext_", 8) == 0 && argc == 2) {
+        // One of the vector's lanes.
+        u64 lane = 0;
+        if (!immediate(args[1], &lane)) return fail(e, "a lane that is not a constant");
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        QualType vector_type = canonical(s, body_expr(&e->typer, args[0]).type);
+        const Type vc = canonical_type(s, vector_type);
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why size_why = Why::None;
+        if (a.scalar.kind != kVector || vc.kind != TypeKind::Vector || !sema_size_align(s, vc.a, &element_size, &element_align, &size_why) || element_size == 0) {
+            return fail(e, "an argument of this type to one of the compiler's own functions");
+        }
+        u64 lanes = vc.b / element_size;
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = extractelement %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
+        return v;
+    }
     // The rest are LLVM's intrinsics for the instruction, called with the arguments as they
     // are; an immediate is an integer of the size the instruction takes.
     struct Direct {
@@ -7121,6 +7181,18 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         {"pmaddubsw128", "x86.ssse3.pmadd.ub.sw.128", 0},
         {"blendvps", "x86.sse41.blendvps", 0},        {"blendvpd", "x86.sse41.blendvpd", 0},
         {"pblendvb128", "x86.sse41.pblendvb", 0},
+        {"vcvtps2ph", "x86.vcvtps2ph.128", 32},
+        {"pcmpistri128", "x86.sse42.pcmpistri128", 8},  {"pcmpistria128", "x86.sse42.pcmpistria128", 8},
+        {"pcmpistric128", "x86.sse42.pcmpistric128", 8}, {"pcmpistrio128", "x86.sse42.pcmpistrio128", 8},
+        {"pcmpistris128", "x86.sse42.pcmpistris128", 8}, {"pcmpistriz128", "x86.sse42.pcmpistriz128", 8},
+        {"pcmpistrm128", "x86.sse42.pcmpistrm128", 8},
+        {"pmaddwd128", "x86.sse2.pmadd.wd", 0},       {"ptestz128", "x86.sse41.ptestz", 0},
+        {"ptestc128", "x86.sse41.ptestc", 0},         {"ptestnzc128", "x86.sse41.ptestnzc", 0},
+        {"pmulhuw128", "x86.sse2.pmulhu.w", 0},       {"pmulhw128", "x86.sse2.pmulh.w", 0},
+        {"sha1rnds4", "x86.sha1rnds4", 8},            {"sha1nexte", "x86.sha1nexte", 0},
+        {"sha1msg1", "x86.sha1msg1", 0},              {"sha1msg2", "x86.sha1msg2", 0},
+        {"sha256rnds2", "x86.sha256rnds2", 0},        {"sha256msg1", "x86.sha256msg1", 0},
+        {"sha256msg2", "x86.sha256msg2", 0},
     };
     for (const Direct& d : directs) {
         if (!ia32 || !str_eq(rest, str_from_cstr(d.name))) continue;
@@ -7550,6 +7622,41 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         ensure_block(e);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = call ptr @llvm.%s(i32 0)\n", S(v.text), frame ? "frameaddress.p0" : "returnaddress");
+        return v;
+    }
+    if ((str_eq(name, str_lit("__builtin_ia32_tpause")) || str_eq(name, str_lit("__builtin_ia32_umwait"))) && argc == 3) {
+        // A wait for a while (until the time-stamp counter passes the deadline, given in two
+        // halves), or for a write to the address umonitor watches: whether it ran out.
+        Str texts[3] = {};
+        for (u32 i = 0; i < 3; ++i) {
+            Val arg = rvalue(e, args[i]);
+            if (e->why != nullptr) return Val{};
+            texts[i] = to_scalar(e, arg, Scalar{kInt, 32, false}, false);
+            if (e->why != nullptr) return Val{};
+        }
+        bool pause = str_eq(name, str_lit("__builtin_ia32_tpause"));
+        use_intrinsic(e, pause ? "i8 @llvm.x86.tpause(i32, i32, i32)" : "i8 @llvm.x86.umwait(i32, i32, i32)");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call i8 @llvm.x86.%s(i32 %.*s, i32 %.*s, i32 %.*s)\n", S(v.text), pause ? "tpause" : "umwait", S(texts[0]), S(texts[1]), S(texts[2]));
+        return v;
+    }
+    if (str_eq(name, str_lit("__builtin_ia32_umonitor")) && argc == 1) {
+        Val address = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (address.scalar.kind != kPointer) return fail(e, "an argument of this type to one of the compiler's own functions");
+        use_intrinsic(e, "void @llvm.x86.umonitor(ptr)");
+        ensure_block(e);
+        putf(e->out, "  call void @llvm.x86.umonitor(ptr %.*s)\n", S(address.text));
+        return v;
+    }
+    if ((str_eq(name, str_lit("__rdtsc")) || str_eq(name, str_lit("__builtin_readcyclecounter"))) && argc == 0) {
+        // The processor's time-stamp counter.
+        bool tsc = str_eq(name, str_lit("__rdtsc"));
+        use_intrinsic(e, tsc ? "i64 @llvm.x86.rdtsc()" : "i64 @llvm.readcyclecounter()");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call i64 @llvm.%s()\n", S(v.text), tsc ? "x86.rdtsc" : "readcyclecounter");
         return v;
     }
     if (str_eq(name, str_lit("_AddressOfReturnAddress")) && argc == 0) {
@@ -13094,16 +13201,20 @@ void gnu_asm(Emit* e, u32 node) {
         fail(e, "assembly whose operands are not all read");
         return;
     }
-    // Constraints LLVM takes for each: an output "=r" (and "0" for one that is read too), an input
-    // "r" (what may be a register or memory is given in a register here).
+    // Constraints LLVM takes for each: an output "=r" (and its number for one that is read too,
+    // "+r"), an input "r" (what may be a register or memory is given in a register here); a
+    // register named by its letter ("=a", "=b", ...) as that register, and an input tied to an
+    // output ("0") as that output.
     char cbuf[256] = {};  // plain-data-ok: filled by the appends below
     u32 clen = 0;
     bool first = true;
-    Val output = {};
-    Str output_address = {};
+    Val outs[kMaxOperands] = {};
     u32 outputs = 0;
-    Val inputs[kMaxOperands + 1] = {};
+    Val inputs[kMaxOperands] = {};
     u32 input_count = 0;
+    Val tied[kMaxOperands] = {};  // the values "+" outputs start with
+    u32 tied_to[kMaxOperands] = {};
+    u32 tied_count = 0;
     for (u32 i = 0; i < operand_count && e->why == nullptr; ++i) {
         Str c = constraints[i];
         bool plus = c.len != 0 && c.data[0] == '+';
@@ -13111,36 +13222,44 @@ void gnu_asm(Emit* e, u32 node) {
         Str letters = plus || equal ? Str{c.data + 1, c.len - 1} : c;
         while (letters.len != 0 && letters.data[0] == '&') letters = Str{letters.data + 1, letters.len - 1};
         bool reg = true;
+        bool digits = !is_output[i];
         for (u64 k = 0; k < letters.len; ++k) {
             char l = letters.data[k];
             if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'i' && l != 'n') reg = false;
+            if (l < '0' || l > '9') digits = false;
+        }
+        const char* fixed = nullptr;
+        if (letters.len == 1) {
+            switch (letters.data[0]) {
+                case 'a': fixed = "{ax}"; break;
+                case 'b': fixed = "{bx}"; break;
+                case 'c': fixed = "{cx}"; break;
+                case 'd': fixed = "{dx}"; break;
+                case 'S': fixed = "{si}"; break;
+                case 'D': fixed = "{di}"; break;
+                default: break;
+            }
         }
         bool sse = letters.len == 1 && letters.data[0] == 'x';
-        if (!reg || letters.len == 0) {
+        if (letters.len == 0 || (!reg && fixed == nullptr && !digits)) {
             fail(e, "assembly with a constraint not followed");
             return;
         }
-        const char* code = sse ? "x" : (letters.len == 1 && (letters.data[0] == 'i' || letters.data[0] == 'n')) ? "i" : "r";
+        const char* code = fixed != nullptr ? fixed : sse ? "x" : (letters.len == 1 && (letters.data[0] == 'i' || letters.data[0] == 'n')) ? "i" : "r";
         if (is_output[i]) {
-            if (outputs == 1) {
-                fail(e, "assembly with more than one output");
-                return;
-            }
             Val place = expr(e, children[i]);
             if (e->why != nullptr) return;
             if (!place.is_lvalue || place.scalar.kind == kNone || place.scalar.kind == kVoid) {
                 fail(e, "assembly whose output is not a number or a pointer");
                 return;
             }
-            output = place;
-            output_address = place.text;
-            ++outputs;
-            clen = cons_add(cbuf, clen, "%s=%s", first ? "" : ",", sse ? "x" : "r");
+            clen = cons_add(cbuf, clen, "%s=%s", first ? "" : ",", code);
             first = false;
             if (plus) {
-                Val now = load(e, place);
-                inputs[input_count++] = now;
+                tied[tied_count] = load(e, place);
+                tied_to[tied_count++] = outputs;
             }
+            outs[outputs++] = place;
             continue;
         }
         Val value = rvalue(e, children[i]);
@@ -13149,15 +13268,26 @@ void gnu_asm(Emit* e, u32 node) {
             fail(e, "assembly whose input is not a number or a pointer");
             return;
         }
+        if (digits) {
+            // (Tied to an output: given as that output's type.)
+            u32 number = 0;
+            for (u64 k = 0; k < letters.len; ++k) number = number * 10 + static_cast<u32>(letters.data[k] - '0');
+            if (number >= outputs) {
+                fail(e, "assembly with an input tied to no output");
+                return;
+            }
+            value = convert(e, value, outs[number].type & ~kQualMask, false);
+            if (e->why != nullptr) return;
+            clen = cons_add(cbuf, clen, "%s%u", first ? "" : ",", number);
+        } else {
+            clen = cons_add(cbuf, clen, "%s%s", first ? "" : ",", code);
+        }
         inputs[input_count++] = value;
-        clen = cons_add(cbuf, clen, "%s%s", first ? "" : ",", code);
         first = false;
     }
     if (e->why != nullptr) return;
     // The inputs of "+" outputs come after the others, tied to their output by its number.
-    for (u32 i = 0; i < operand_count; ++i) {
-        if (is_output[i] && constraints[i].len != 0 && constraints[i].data[0] == '+') clen = cons_add(cbuf, clen, ",0");
-    }
+    for (u32 k = 0; k < tied_count; ++k) clen = cons_add(cbuf, clen, ",%u", tied_to[k]);
     for (u32 i = 0; i < clobber_count; ++i) {
         Str c = clobbers[i];
         if (str_eq(c, str_lit("cc"))) continue;  // (the flags, clobbered always)
@@ -13168,9 +13298,20 @@ void gnu_asm(Emit* e, u32 node) {
     Str cons = Str{cbuf, clen};
     ensure_block(e);
     Str result = {};
+    // (Several outputs: a structure of them.)
+    u64 shape_at = arena_pos(e->scratch);
+    if (outputs > 1) {
+        put(e->scratch, str_lit("{ "));
+        for (u32 k = 0; k < outputs; ++k) putf(e->scratch, "%s%s", k == 0 ? "" : ", ", reg_type(outs[k].scalar));
+        put(e->scratch, str_lit(" }"));
+    }
+    Str shape = Str{reinterpret_cast<const char*>(e->scratch->base) + shape_at, arena_pos(e->scratch) - shape_at};
     if (outputs == 1) {
         result = temp_name(e);
-        putf(e->out, "  %.*s = call %s asm sideeffect \"", S(result), reg_type(output.scalar));
+        putf(e->out, "  %.*s = call %s asm sideeffect \"", S(result), reg_type(outs[0].scalar));
+    } else if (outputs > 1) {
+        result = temp_name(e);
+        putf(e->out, "  %.*s = call %.*s asm sideeffect \"", S(result), S(shape));
     } else {
         put(e->out, str_lit("  call void asm sideeffect \""));
     }
@@ -13179,6 +13320,15 @@ void gnu_asm(Emit* e, u32 node) {
         if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
             put(e->out, str_lit("%"));
             ++i;
+        } else if (c == '%' && i + 2 < text.len && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z')) &&
+                   text.data[i + 2] >= '0' && text.data[i + 2] <= '9') {
+            // An operand with a modifier, "%q1": "${1:q}".
+            char modifier = text.data[i + 1];
+            i += 2;
+            put(e->out, str_lit("${"));
+            for (; i < text.len && text.data[i] >= '0' && text.data[i] <= '9'; ++i) *static_cast<char*>(arena_push(e->out, 1, 1)) = text.data[i];
+            --i;
+            putf(e->out, ":%c}", modifier);
         } else if (c == '%') {
             put(e->out, str_lit("$"));
         } else if (c == '$') {
@@ -13190,31 +13340,27 @@ void gnu_asm(Emit* e, u32 node) {
         }
     }
     putf(e->out, "\", \"%.*s\"(", S(cons));
-    // Plain inputs first (in order), then the "+" output's value.
+    // The inputs in order, then the values the "+" outputs start with.
     bool comma = false;
-    u32 tied_input = ~0u;
-    {
-        u32 at = 0;
-        for (u32 i = 0; i < operand_count; ++i) {
-            if (is_output[i] && constraints[i].len != 0 && constraints[i].data[0] == '+') tied_input = at++;
-            else if (!is_output[i]) ++at;
-        }
-    }
     for (u32 k = 0; k < input_count; ++k) {
-        if (k == tied_input) continue;
         putf(e->out, "%s%s %.*s", comma ? ", " : "", reg_type(inputs[k].scalar), S(inputs[k].text));
         comma = true;
     }
-    if (tied_input != ~0u && tied_input < input_count) {
-        putf(e->out, "%s%s %.*s", comma ? ", " : "", reg_type(inputs[tied_input].scalar), S(inputs[tied_input].text));
+    for (u32 k = 0; k < tied_count; ++k) {
+        putf(e->out, "%s%s %.*s", comma ? ", " : "", reg_type(tied[k].scalar), S(tied[k].text));
+        comma = true;
     }
     put(e->out, str_lit(")\n"));
-    if (outputs == 1) {
+    for (u32 k = 0; k < outputs; ++k) {
         Val made = {};
         made.text = result;
-        made.scalar = output.scalar;
-        made.type = output.type;
-        store(e, made, output_address);
+        if (outputs > 1) {
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = extractvalue %.*s %.*s, %u\n", S(made.text), S(shape), S(result), k);
+        }
+        made.scalar = outs[k].scalar;
+        made.type = outs[k].type;
+        store(e, made, outs[k].text);
     }
 }
 
@@ -15639,6 +15785,50 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
 }
 
 // One function's definition. False, with nothing written and *why set, if it cannot be generated.
+// The instruction sets a function asks for with "__attribute__((__target__("f16c")))", as
+// clang's headers declare their intrinsics: written after its parameters as LLVM's
+// "target-features" ("+f16c"), without which its instructions are not selected.
+static void put_target_features(Emit* e, u32 fn) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr) return;
+    for (u32 tok = sx->spec_first; tok + 2 < sx->spec_end; ++tok) {
+        const PpToken& word = tok_at(s, tok);
+        if (word.kind != Tok::Identifier || word.reserved != 0) continue;
+        Str named = ident_text(s, word.ident);
+        if (!str_eq(named, str_lit("__target__")) && !str_eq(named, str_lit("target"))) continue;
+        if (!tok_is(s, tok + 1, Tok::LParen) || tok_at(s, tok + 2).kind != Tok::StringLiteral) continue;
+        Temp temp = temp_begin(&s->scratch);
+        Str spelled = pp_spelling(p->pp, &s->scratch, tok_at(s, tok + 2));
+        put(e->out, str_lit(" \"target-features\"=\""));
+        bool first = true;
+        u64 start = 1;
+        // (Between the quotes, separated by commas.)
+        for (u64 i = 1; i < spelled.len; ++i) {
+            bool at_end = i + 1 == spelled.len;
+            if (!at_end && spelled.data[i] != ',') continue;
+            Str item = Str{spelled.data + start, i - start};
+            start = i + 1;
+            // (Not "arch=" or "tune=", which name a processor, nor what is not a plain name.)
+            bool plain = item.len != 0;
+            for (u64 k = 0; k < item.len && plain; ++k) {
+                char c = item.data[k];
+                plain = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_';
+            }
+            if (plain) {
+                bool off = item.len > 3 && std::memcmp(item.data, "no-", 3) == 0;
+                putf(e->out, "%s%c%.*s", first ? "" : ",", off ? '-' : '+', static_cast<int>(off ? item.len - 3 : item.len), off ? item.data + 3 : item.data);
+                first = false;
+            }
+            if (at_end) break;
+        }
+        put(e->out, str_lit("\""));
+        temp_end(temp);
+        return;
+    }
+}
+
 bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -15768,7 +15958,9 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         // (A constructor of a class with virtual bases is told last whether it makes the whole object.)
         if (is_constructor && constructor_takes_flag(s, fn, inst)) put(e->out, str_lit(", i32 %is_most_derived"));
         if (ft.flags & kTypeVariadic) put(e->out, first_param ? str_lit("...") : str_lit(", ..."));
-        putf(e->out, ")%s {\nL0:\n", comdat ? " comdat" : "");
+        put(e->out, str_lit(")"));
+        put_target_features(e, fn);
+        putf(e->out, "%s {\nL0:\n", comdat ? " comdat" : "");
         e->labels = 1;
         e->slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
         if (has_this) {

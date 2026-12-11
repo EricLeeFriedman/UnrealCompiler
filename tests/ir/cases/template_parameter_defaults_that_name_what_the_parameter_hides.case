@@ -1,0 +1,18 @@
+namespace std {
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+}
+struct Res { int id; };
+struct Alloc { Res* r; Res* getMemoryResource() const { return r; } };
+struct Val { int id; explicit Val(Res* r) : id(r->id) {} Val() : id(-1) {} };
+template <class T> struct Factory {
+    static constexpr bool NeedsMem = true;
+    static constexpr bool IsPrimitive = false;
+    template <class PA, bool IsPrimitive = IsPrimitive>
+    static typename std::enable_if<IsPrimitive, T>::type create(const PA&) { return T{}; }
+    template <class PA, bool IsPrimitive = IsPrimitive>
+    static typename std::enable_if<!IsPrimitive && NeedsMem, T>::type create(const PA& a) { return T{a.getMemoryResource()}; }
+    template <class PA, bool IsPrimitive = IsPrimitive>
+    static typename std::enable_if<!IsPrimitive && !NeedsMem, T>::type create(const PA& a) { return T{}; }
+};
+int run() { Res r{7}; Alloc a{&r}; return Factory<Val>::create(a).id; }

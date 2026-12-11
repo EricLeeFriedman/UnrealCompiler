@@ -358,6 +358,13 @@ struct Emit {
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
 
+}  // namespace
+
+// The TypeDescriptor of a type, defined: its name (with the exception tables, below).
+Str type_descriptor(Emit* e, QualType type);
+
+namespace {
+
 // ---- text ------------------------------------------------------------------------------------
 
 void put(Arena* a, Str text) {
@@ -3402,6 +3409,30 @@ Val string_literal(Emit* e, u32 node) {
     Str into = e->into;
     e->into = Str{};
     return call_given(e, node, fn, inst, typed.type, operands, 2, into);
+}
+
+// "typeid(T)": the TypeDescriptor of T, without its references and qualifiers, which is the
+// type_info object that describes it.
+Val typeid_expr(Emit* e, u32 node) {
+    Sema* s = e->s;
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0) return fail(e, "a __uuidof or typeid with no type");
+    u32 operand = s->p->nodes.data[node].first;
+    const Node tn = operand != 0 ? s->p->nodes.data[operand] : Node{};
+    if (tn.kind != NodeKind::Type) return fail(e, "a typeid of an expression");
+    QualType of = read_type_id(s, tn.tok, tn.extra, e->typer.env);
+    if (of == 0 || is_unresolved(s, of)) return fail(e, "a typeid of a type not known here");
+    const Type c = canonical_type(s, of);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) of = c.a;
+    Str td = type_descriptor(e, canonical(s, of) & ~kQualMask);
+    if (e->why != nullptr) return Val{};
+    char* text = static_cast<char*>(arena_push(e->scratch, td.len + 4, 1));
+    int text_len = std::snprintf(text, td.len + 4, "@\"%.*s\"", S(td));
+    Val v = {};
+    v.text = Str{text, static_cast<u64>(text_len)};
+    v.type = typed.type;
+    v.is_lvalue = true;
+    return v;
 }
 
 // "__uuidof(T)": the GUID T's class is declared with, as clang-cl has it: a constant of the
@@ -10245,7 +10276,7 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::NamedCast: return cast_expr(e, node);
         case NodeKind::Subscript: return subscript_expr(e, node);
         case NodeKind::String: return string_literal(e, node);
-        case NodeKind::Typeid: return uuid_expr(e, node);
+        case NodeKind::Typeid: return kw_at(s, n.tok) == Kw::typeid_ ? typeid_expr(e, node) : uuid_expr(e, node);
         case NodeKind::Member: return member_expr(e, node);
         case NodeKind::This: {
             Expr typed = body_expr(&e->typer, node);
@@ -17112,7 +17143,9 @@ static Str eh_type_descriptor(Emit* e, QualType type) {
     Sema* s = e->s;
     Module* m = e->m;
     Arena* a = m->scratch;
-    bool record = canonical_type(s, type).kind == TypeKind::Record;
+    // (A lambda's closure is a class too: ".?AV<lambda_1>@...".)
+    TypeKind kind = canonical_type(s, type).kind;
+    bool record = kind == TypeKind::Record || kind == TypeKind::Closure;
     u64 code_at = arena_pos(a);
     if (!sema_mangle_type(s, canonical(s, type) & ~kQualMask, a)) {
         fail(e, "an exception of a type with no mangled name yet");
@@ -17130,6 +17163,8 @@ static Str eh_type_descriptor(Emit* e, QualType type) {
     eh_define(m, td, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     return td;
 }
+
+Str type_descriptor(Emit* e, QualType type) { return eh_type_descriptor(e, type); }
 
 // One catchable type: its TypeDescriptor and CatchableType, defined; the CatchableType's name.
 static Str eh_catchable(Emit* e, QualType type, u64 offset, bool simple, Str copy, u64 size) {

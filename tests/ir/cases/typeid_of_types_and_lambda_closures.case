@@ -1,0 +1,12 @@
+class type_info;
+namespace std { using ::type_info; }
+struct A { int x; };
+template <class T> const type_info& info() { return typeid(T); }
+inline int check() {
+    auto l = [](int) {};
+    const type_info& a = typeid(A);
+    const type_info& b = typeid(const A&);
+    const type_info& c = info<decltype(l)>();
+    return (&a == &b ? 1 : 0) + (&a != &c ? 10 : 0) + (&typeid(int) == &info<int>() ? 100 : 0);
+}
+int run() { return check(); }

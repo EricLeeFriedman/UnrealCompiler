@@ -5333,7 +5333,23 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::SizeofPack: return prvalue(type_builtin(s, Builtin::ULongLong));
         case NodeKind::Typeid: {
             // "__uuidof(T)": the GUID T is declared with, an object of type "const _GUID" (the
-            // global struct guiddef.h declares). typeid is not typed: Unreal builds without RTTI.
+            // global struct guiddef.h declares). "typeid(T)" of a type: the "const type_info"
+            // object that describes it, which needs no RTTI of the program's classes (Unreal
+            // builds without it; std::function's _Target_type names a lambda's so).
+            if (kw_at(s, n.tok) == Kw::typeid_) {
+                if (n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type) return unknown();
+                QualType of = node_type(t, n.first);
+                if (of == 0) return unknown();
+                StrId info_name = {};
+                if (!strtab_find(&p->pp->session->idents, str_lit("type_info"), &info_name)) return unknown();
+                const u32* latest = p->names.find((u64{1} << 32) | info_name.value);
+                u32 info = latest != nullptr ? *latest : 0;
+                while (info != 0 && p->decls.data[info].kind != DeclKind::Class) info = p->decls.data[info].prev_named;
+                if (info == 0) return unknown();
+                QualType type = type_record(s, (p->decls.data[info].flags & kDeclHidden) ? info : tag_key(s, info), 0);
+                if (type == 0) return unknown();
+                return lvalue(type | kQualConst);
+            }
             if (kw_at(s, n.tok) != Kw::uuidof) return unknown();
             StrId guid_name = {};
             if (!strtab_find(&p->pp->session->idents, str_lit("_GUID"), &guid_name)) return unknown();

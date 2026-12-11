@@ -1,0 +1,33 @@
+// Objects of a class like std::integral_constant, whose constexpr conversion gives its value,
+// used where a constant is needed: in an "if constexpr" as a parameter, as a generic lambda's
+// "auto" parameter, as a constexpr local, and as a template argument.
+using size_t = unsigned long long;
+template <class T, T v> struct integral_constant {
+    static constexpr T value = v;
+    constexpr operator T() const noexcept { return value; }
+};
+
+template <size_t Limit> int by_parameter(integral_constant<size_t, 2> index) {
+    if constexpr (index < Limit) return 1;
+    return 2;
+}
+
+template <size_t Start, class Pred> bool call(Pred pred) { return pred(integral_constant<size_t, 1>()); }
+template <size_t Start> int by_lambda() {
+    return call<Start>([&](const auto index) -> bool {
+        if constexpr (index < Start) return false;
+        return true;
+    }) ? 4 : 8;
+}
+
+template <size_t I> int at(const int (&values)[3]) { return values[I]; }
+template <size_t Iter> int by_local(const int (&values)[3]) {
+    constexpr auto index = integral_constant<size_t, Iter>();
+    if constexpr (index > 0) return at<index>(values) * 16;
+    return 0;
+}
+
+int run() {
+    int values[3] = {1, 2, 3};
+    return by_parameter<3>({}) + by_parameter<1>({}) + by_lambda<0>() + by_lambda<5>() + by_local<2>(values) + by_local<0>(values);
+}

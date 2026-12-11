@@ -906,6 +906,9 @@ int requirement_holds(Eval* e, const Node& r) {
     return type_constraint_holds(e, r, of_expression);
 }
 
+bool is_constexpr_function(const Sema* s, u32 fn);
+bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth);
+
 bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -955,8 +958,16 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
             case DeclKind::Enumerator:
             case DeclKind::Var: {
                 Why why = Why::None;
-                if (!decl_value_any(s, decl, inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
-                return true;
+                if (decl_value_any(s, decl, inst, out, &why)) return true;
+                // (A constexpr local of a class, "constexpr auto Idx = std::integral_constant<size_t,
+                // I>();": the object its initializer makes, where objects can be made.)
+                if (d.kind == DeclKind::Var && d.init != 0 && e->cells != nullptr && p->scopes.data[d.scope].kind != ScopeKind::Namespace &&
+                    p->scopes.data[d.scope].kind != ScopeKind::Class && is_constexpr_function(s, decl)) {
+                    QualType type = decl_type(s, decl, e->env.inst);
+                    if (type == 0 || is_unresolved(s, type)) type = expression_type(e, d.init, depth + 1);
+                    if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) return local_object(e, type, d.init, out, depth + 1);
+                }
+                return fail(e, why == Why::None ? Why::Constant : why);
             }
             case DeclKind::UsingDecl: {
                 // "using Base::Rows;" where the base depends on the class's arguments: the base's
@@ -3126,6 +3137,101 @@ static bool subscript_call(Eval* e, const Node& n, Value* out, u32 depth) {
     return run_function(e, chosen, inst, fn_type, args, 1, object, out, depth);
 }
 
+// An operand of a built-in operator that is an object of a class with one constexpr
+// conversion function and no operator `op` of its own ("Idx < Start" of an
+// std::integral_constant): what that function gives for it. An object of an empty class that
+// is not held here, a parameter "const auto Idx", is any object of it: the function reads none
+// of it. Otherwise the operand's own value.
+static bool param_or_variable(const Parser* p, const Node& n) {
+    if (n.kind != NodeKind::Name || n.ref == 0) return false;
+    DeclKind kind = p->decls.data[n.ref].kind;
+    return kind == DeclKind::Param || kind == DeclKind::Var;
+}
+
+static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    QualType type = expression_type(e, node, depth);
+    if (type != 0 && is_unresolved(s, type)) type = 0;
+    const Node& named = p->nodes.data[node];
+    bool param = named.kind == NodeKind::Name && named.ref != 0 && p->decls.data[named.ref].kind == DeclKind::Param;
+    // (A parameter "const auto Idx" of a generic lambda's instance, or a variable "constexpr
+    // auto Idx = ...": its own type, or the type of what it holds.)
+    if (type == 0 && param) type = decl_type(s, named.ref, e->env.inst);
+    if (type != 0 && is_unresolved(s, type)) type = 0;
+    Value object = {};
+    bool held = false;
+    if (type == 0 && e->cells != nullptr) {
+        Eval probe = *e;
+        held = eval(&probe, node, &object, depth);
+        if (held && !is_record_value(s, object)) {
+            *out = object;
+            return true;
+        }
+        if (held) type = object.type;
+    }
+    Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+    if (type == 0 && param) {
+        // (The type a lambda's "auto" parameter has in the instance being generated.)
+        for (u32 i = s->pack_subs.count; i-- > 0;) {
+            const PackSub& sub = s->pack_subs.data[i];
+            if (sub.param != named.ref || sub.arg.kind != ArgKind::Type) continue;
+            type = sub.arg.type;
+            c = canonical_type(s, type);
+            if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+            break;
+        }
+    }
+    if (c.kind != TypeKind::Record && (type != 0 || e->cells != nullptr || !param_or_variable(p, named))) return eval(e, node, out, depth);
+    if (e->cells == nullptr) {
+        // (Cells for an object made on the way, as subscript_call has.)
+        Temp temp = temp_begin(&s->scratch);
+        Cells own = {};
+        own.cap = 1024;
+        own.data = push_array<Value>(&s->scratch, own.cap);
+        e->cells = &own;
+        bool ok = eval_operand(e, node, op, out, depth);
+        if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+        e->cells = nullptr;
+        temp_end(temp);
+        return ok;
+    }
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (op != Tok::None && lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(op), &found, &inst, &why, 0) != Found::No) return fail(e, Why::Constant);
+    why = Why::None;
+    if (lookup_in_class(s, c.a, c.d, kNameConversion, &found, &inst, &why, 0) != Found::Yes) return fail(e, Why::Constant);
+    u32 chosen = 0;
+    QualType fn_type = 0;
+    u32 scope = p->decls.data[found].scope;
+    for (u32 x = found, steps = 0; x != 0 && steps < 16; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.name != kNameConversion) continue;
+        if (d.kind != DeclKind::Function || d.init == 0 || chosen != 0) return fail(e, Why::Constant);
+        const DeclSyntax* sx = syntax_or_null(s, x);
+        for (u32 t = sx != nullptr ? sx->spec_first : 0; sx != nullptr && t < sx->spec_end; ++t) {
+            if (kw_at(s, t) == Kw::explicit_) return fail(e, Why::Constant);
+        }
+        QualType ft = decl_type(s, x, inst);
+        if (ft == 0 || is_unresolved(s, ft) || canonical_type(s, ft).kind != TypeKind::Function) return fail(e, Why::Constant);
+        QualType result = canonical_type(s, ft).a;
+        if (result == 0 || is_unresolved(s, result) || canonical_type(s, result).kind == TypeKind::Record) return fail(e, Why::Constant);
+        chosen = x;
+        fn_type = ft;
+    }
+    if (chosen == 0 || !is_constexpr_function(s, chosen)) return fail(e, Why::Constant);
+    Eval probe = *e;
+    if (!held && (!eval(&probe, node, &object, depth) || !is_record_value(s, object))) {
+        Why layout_why = Why::None;
+        const RecordLayout* layout = param ? layout_of(s, c.a, c.d, &layout_why) : nullptr;
+        if (layout == nullptr || !(layout->flags & kLayoutEmpty)) return fail(e, probe.why == Why::None ? Why::Constant : probe.why);
+        if (!construct(e, type_record(s, c.a, c.d), nullptr, nullptr, 0, &object, depth)) return false;
+    }
+    return run_function(e, chosen, inst, fn_type, nullptr, 0, object, out, depth);
+}
+
 bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 256) return fail(e, Why::Constant);
@@ -3218,7 +3324,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             Tok op = static_cast<Tok>(n.op);
             Value a = {};
             u32 right = s->p->nodes.data[n.first].next;
-            if (!eval(e, n.first, &a, depth + 1)) {
+            if (!eval_operand(e, n.first, op, &a, depth + 1)) {
                 // "A && B" where A needs the answer being worked out (a trait asked about
                 // itself while its specializations are chosen) and B cannot be written with
                 // these arguments: the arguments do not fit, which is an answer. So is B
@@ -3246,7 +3352,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             Value b = {};
-            if (!eval(e, right, &b, depth + 1)) return false;
+            if (!eval_operand(e, right, op, &b, depth + 1)) return false;
             if (op == Tok::AmpAmp || op == Tok::PipePipe) {
                 *out = bool_value(s, is_true(b));
                 return true;
@@ -3727,6 +3833,13 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     // (A floating value is the evaluator's own: what asks for a value here reads its bits as
     // an integer's.)
     if (eval(&e, node, out, 0) && !own_kind(s, *out)) return true;
+    *why = e.why == Why::None ? Why::Constant : e.why;
+    return false;
+}
+
+bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    if (eval_operand(&e, node, Tok::None, out, 0) && !own_kind(s, *out) && out->object == 0) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
 }

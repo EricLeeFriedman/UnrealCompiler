@@ -3023,6 +3023,15 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             if (v.type == 0) out->reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
             return true;
         }
+        // A variable or parameter of a class that converts to a number, "get<Idx>(t)" of an
+        // std::integral_constant: what it converts to.
+        if (w != Why::Dependent && p->nodes.data[*node].kind == NodeKind::Name && eval_node_converted(s, *node, env, &v, &w)) {
+            out->kind = ArgKind::Value;
+            out->type = v.type;
+            out->value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            if (v.type == 0) out->reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
+            return true;
+        }
         // An object of a class made here, "V{3}": kept in Sema::const_cells.
         if (w != Why::Dependent && object_value_arg(s, *node, env, out)) return true;
         const Node& n = p->nodes.data[*node];

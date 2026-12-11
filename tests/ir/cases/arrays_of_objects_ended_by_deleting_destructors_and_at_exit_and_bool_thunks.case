@@ -1,0 +1,20 @@
+int ended;
+struct Part { int v; ~Part() { ended += v; } };
+struct Holder { virtual ~Holder() {} Part parts[12]; };
+struct First { virtual bool ready() const { return false; } int a; };
+struct Second { virtual bool ready() const { return false; } int b; };
+struct Both : First, Second { bool ready() const override { return a + b > 3; } };
+bool ask(const Second* s) { return s->ready(); }
+int statics(int n) {
+    static Part kept[8] = {{100}, {200}};
+    return kept[0].v + n;
+}
+int run() {
+    Holder* h = new Holder;
+    for (int i = 0; i < 12; ++i) h->parts[i].v = i + 1;
+    delete h;
+    Both both;
+    both.a = 2;
+    both.b = 2;
+    return ended * 10 + (ask(&both) ? 1 : 0) + statics(0) * 1000;
+}

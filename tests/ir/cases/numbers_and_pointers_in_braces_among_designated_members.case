@@ -1,0 +1,8 @@
+struct R { unsigned a; unsigned b; unsigned c; };
+struct B { int x; R sub; int* p; };
+int g;
+int run() {
+    B b = { .x = 3, .sub = { .a = 5, .b = 0, .c = {} }, .p = {} };
+    B c{ .x = 1, .sub = {}, .p = &g };
+    return b.x + (int)b.sub.a + (int)b.sub.c + (b.p == nullptr ? 10 : 0) + c.x + (int)c.sub.b;
+}

@@ -1,0 +1,7 @@
+int made;
+struct N { int v; N(int x) : v(x) { ++made; } };
+struct T {
+    static N& Gutter() { static N Gutter = 1; return Gutter; }
+    static N& Label() { static N Label = 2; return Label; }
+};
+int run() { return T::Gutter().v + T::Label().v * 10 + T::Gutter().v * 100 + made * 1000; }

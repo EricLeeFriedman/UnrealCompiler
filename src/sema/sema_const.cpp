@@ -329,7 +329,14 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
         char c = text.data[i];
         if (c != '\\') {
             value = static_cast<u8>(c);
-            if (narrow && value >= 0x80) value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
+            if (narrow && value >= 0x80) {
+                value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
+            } else if (value >= 0xC0) {
+                // u'é', L'é': the character the source's UTF-8 bytes spell.
+                u32 more = value >= 0xF0 ? 3 : value >= 0xE0 ? 2 : 1;
+                value &= 0x3Fu >> more;
+                for (u32 n = 0; n < more && i + 1 < text.len; ++n) value = value << 6 | (static_cast<u8>(text.data[++i]) & 0x3F);
+            }
         } else {
             ++i;
             ok = i < text.len;
@@ -342,13 +349,19 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
                     for (u32 n = 0; n < 3 && i < text.len && text.data[i] >= '0' && text.data[i] <= '7'; ++n, ++i) value = value * 8 + (text.data[i] - '0');
                     break;
                 case 'x':
-                    for (++i; i < text.len; ++i) {
+                case 'u':
+                case 'U': {
+                    // \x as many hex digits as follow; \u four and \U eight, the code point.
+                    u32 limit = c == 'u' ? 4 : c == 'U' ? 8 : ~0u;
+                    ++i;
+                    for (u32 n = 0; n < limit && i < text.len; ++n, ++i) {
                         char h = text.data[i];
                         u32 d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 99;
                         if (d == 99) break;
                         value = value * 16 + d;
                     }
                     break;
+                }
                 case 'a': value = 7; break;
                 case 'b': value = 8; break;
                 case 'f': value = 12; break;

@@ -154,6 +154,22 @@ def frontend_pass(actions: List[Dict[str, Any]], fronts: set) -> List[Dict[str, 
     return [dict(a, PrerequisiteActions=[p for p in a.get("PrerequisiteActions", []) if p in needed]) for a in actions if a["Id"] in keep]
 
 
+LLVM_REJECTED = "full_build: LLVM rejected our module; clang-cl compiles"
+
+
+def backend_or_clang_cl(back: Dict[str, Any], original: Dict[str, Any]) -> Dict[str, Any]:
+    """The LLVM action, and where it fails, the compile as UBT wrote it (with its prerequisites,
+    a PCH), through cmd.exe. The log names each file that went back so."""
+    def quoted(path: str) -> str:
+        return f'"{path}"'
+    chain = (f"{quoted(back['CommandPath'])} {back['CommandArguments']} || (echo {LLVM_REJECTED} {ntpath.basename(back['ProducedItems'][0])}"
+             f" & {quoted(original['CommandPath'])} {original['CommandArguments']})")
+    out = dict(back)
+    out.update({"CommandPath": r"C:\Windows\System32\cmd.exe", "CommandArguments": f'/C "{chain}"',
+                "PrerequisiteActions": sorted(set(back.get("PrerequisiteActions", [])) | set(original.get("PrerequisiteActions", [])))})
+    return out
+
+
 def cmd_build(args) -> int:
     work = Path(args.work)
     plan_path = work / "plan.json"
@@ -184,6 +200,9 @@ def cmd_build(args) -> int:
                 original["PrerequisiteActions"] = [p for p in original.get("PrerequisiteActions", []) if p != o["frontend"]]
                 plan["Actions"][by_id[o["backend"]]] = original
                 swapped += 1
+            else:
+                # A module LLVM rejects goes to clang-cl too, when LLVM says so.
+                plan["Actions"][by_id[o["backend"]]] = backend_or_clang_cl(plan["Actions"][by_id[o["backend"]]], originals[str(o["backend"])])
         plan["Actions"] = [a for a in plan["Actions"] if a["Id"] not in fronts]
         for a in plan["Actions"]:
             a["PrerequisiteActions"] = [p for p in a.get("PrerequisiteActions", []) if p not in fronts]
@@ -196,10 +215,13 @@ def cmd_build(args) -> int:
     r = subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(report), str(plan_path)],
                        capture_output=True, text=True, errors="replace")
     (work / "build.log").write_text(r.stdout + r.stderr, encoding="utf-8")
-    failed = [line for line in (r.stdout + r.stderr).splitlines() if "error" in line.lower()]
+    # (Not the progress lines of files named "...Error...".)
+    failed = [line for line in (r.stdout + r.stderr).splitlines() if "error:" in line.lower() or "failed with exit code" in line]
     result = {"exit_code": r.returncode, "wall_s": round(time.time() - started, 1), "first_errors": failed[:50], "fallback": args.fallback}
     if args.fallback:
-        result.update({"frontend_pass_wall_s": front_wall, "back_to_clang_cl": swapped, "frontend_failed": len(front_failed)})
+        rejected = [line.split(LLVM_REJECTED, 1)[1].strip() for line in (r.stdout + r.stderr).splitlines() if LLVM_REJECTED in line]
+        result.update({"frontend_pass_wall_s": front_wall, "back_to_clang_cl": swapped, "frontend_failed": len(front_failed),
+                       "llvm_rejected": rejected})
     (work / "build.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(f"ucc-build exit code {r.returncode} in {result['wall_s']} s; {len(failed)} error lines (build.log)")
     return 0 if r.returncode == 0 else 1

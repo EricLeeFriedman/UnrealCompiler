@@ -18771,7 +18771,19 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     }
     if (m->uses_atexit) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));
     if (m->uses_tlregdtor) put(out, str_lit("declare dso_local i32 @__tlregdtor(ptr)\n\n"));
-    for (u32 i = 0; i < m->intrinsics.count; ++i) putf(out, "declare %.*s\n\n", S(m->intrinsics.data[i]));
+    for (u32 i = 0; i < m->intrinsics.count; ++i) {
+        // (Not a C library function the module defines itself: "__builtin_wmemcmp" calls the
+        // inline wmemcmp of <wchar.h>.)
+        Str d = m->intrinsics.data[i];
+        u64 at = 0;
+        while (at < d.len && d.data[at] != '@') ++at;
+        u64 end = at;
+        while (end < d.len && d.data[end] != '(') ++end;
+        Str name = at < d.len ? Str{d.data + at + 1, end - at - 1} : Str{};
+        bool defined_here = false;
+        for (u32 k = 0; k < m->used.count && name.len != 0 && !defined_here; ++k) defined_here = m->used.data[k].defined && str_eq(m->used.data[k].name, name);
+        if (!defined_here) putf(out, "declare %.*s\n\n", S(d));
+    }
     // (Not where the program calls that function by name too: its own declaration is written.)
     if (m->uses_delete && !is_used(m, str_lit("??3@YAXPEAX_K@Z"))) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
     if (m->uses_new_aligned) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)\n\n"));

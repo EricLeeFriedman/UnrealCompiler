@@ -68,6 +68,16 @@ class PlanTests(unittest.TestCase):
         self.assertEqual([a["Id"] for a in out], [2, 3, 5])
         self.assertEqual([a["PrerequisiteActions"] for a in out], [[], [2], [3]])
 
+    def test_backend_or_clang_cl(self):
+        back = action(2, "Compile", "C:/LLVM/clang.exe", "-c -x ir ll/A.ll -o X/A.cpp.obj", ["X/A.cpp.obj"], [])
+        original = action(2, "Compile", CLANG_CL, "@X/A.cpp.obj.rsp", ["X/A.cpp.obj"], [1])
+        out = full_build.backend_or_clang_cl(back, original)
+        self.assertTrue(out["CommandPath"].lower().endswith("cmd.exe"))
+        self.assertEqual(out["CommandArguments"],
+                         '/C ""C:/LLVM/clang.exe" -c -x ir ll/A.ll -o X/A.cpp.obj || (echo ' + full_build.LLVM_REJECTED
+                         + ' A.cpp.obj & "' + CLANG_CL + '" @X/A.cpp.obj.rsp)"')
+        self.assertEqual(out["PrerequisiteActions"], [1])
+
 
 if __name__ == "__main__":
     unittest.main()

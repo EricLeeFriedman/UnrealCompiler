@@ -1,0 +1,16 @@
+typedef unsigned long long size_t;
+inline void* operator new[](size_t, void* where) noexcept { return where; }
+struct Arena { char bytes[64]; size_t asked; };
+inline void* operator new[](size_t size, Arena& arena) { arena.asked = size; return arena.bytes; }
+int run() {
+    long long raw[4] = {};
+    int* numbers = new (raw) int[6];
+    for (int i = 0; i < 6; ++i) numbers[i] = i * 3;
+    Arena arena = {};
+    short* shorts = new (arena) short[5];
+    shorts[4] = 7;
+    int n = 3;
+    double* doubles = new (arena) double[n];
+    doubles[2] = 2.5;
+    return numbers[5] + (int)((char*)numbers - (char*)raw) + (int)arena.asked * 10 + (int)(doubles[2] * 2) + (int)((char*)shorts - arena.bytes);
+}

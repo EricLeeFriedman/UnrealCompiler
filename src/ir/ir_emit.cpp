@@ -6984,6 +6984,12 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         {"dpps", "x86.sse41.dpps", 8},                {"dppd", "x86.sse41.dppd", 8},
         {"packsswb128", "x86.sse2.packsswb.128", 0},  {"packuswb128", "x86.sse2.packuswb.128", 0},
         {"packssdw128", "x86.sse2.packssdw.128", 0},  {"packusdw128", "x86.sse41.packusdw", 0},
+        {"phaddw128", "x86.ssse3.phadd.w.128", 0},    {"phaddd128", "x86.ssse3.phadd.d.128", 0},
+        {"phaddsw128", "x86.ssse3.phadd.sw.128", 0},  {"phsubw128", "x86.ssse3.phsub.w.128", 0},
+        {"phsubd128", "x86.ssse3.phsub.d.128", 0},    {"phsubsw128", "x86.ssse3.phsub.sw.128", 0},
+        {"psignb128", "x86.ssse3.psign.b.128", 0},    {"psignw128", "x86.ssse3.psign.w.128", 0},
+        {"psignd128", "x86.ssse3.psign.d.128", 0},    {"pmulhrsw128", "x86.ssse3.pmul.hr.sw.128", 0},
+        {"pmaddubsw128", "x86.ssse3.pmadd.ub.sw.128", 0},
     };
     for (const Direct& d : directs) {
         if (!ia32 || !str_eq(rest, str_from_cstr(d.name))) continue;
@@ -7808,12 +7814,47 @@ Val new_expr(Emit* e, u32 node) {
     if (placement != 0) {
         // The memory is given: one argument that is a pointer.
         u32 where = p->nodes.data[placement].first;
-        if (where == 0 || bound != 0) return fail(e, "new with these placement arguments");
+        if (where == 0) return fail(e, "new with these placement arguments");
         Expr where_typed = body_expr(&e->typer, where);
         TypeKind where_kind = where_typed.type != 0 ? canonical_type(s, where_typed.type).kind : TypeKind::None;
+        bool given_memory = p->nodes.data[where].next == 0 && (where_kind == TypeKind::Pointer || where_kind == TypeKind::Array);
+        if (bound != 0) {
+            // An array, "new (FMemStack::Get()) T[n]", of elements nothing makes or ends: an
+            // operator new[] of the program's, given the bytes and what is written.
+            u32 allocator = 0;
+            u32 allocator_inst = 0;
+            bool plain = !has_init && (!is_class || (default_does_nothing(e, made, 0) && !needs_destruction(s, made, 0)));
+            if (!plain) return fail(e, "new with these placement arguments");
+            if (given_memory) {
+                // "new (Buffer) T[n]": the memory given, with nothing in front of the elements.
+                Val given = rvalue(e, where);
+                if (e->why != nullptr) return Val{};
+                v.text = given.text;
+                return v;
+            }
+            if (!body_callee(&e->typer, node, &allocator, &allocator_inst)) return fail(e, "new with these placement arguments");
+            u32 given[kMaxCallArgs] = {};
+            u32 given_count = 0;
+            for (u32 arg = where; arg != 0; arg = p->nodes.data[arg].next) {
+                if (given_count == kMaxCallArgs) return fail(e, "new with these placement arguments");
+                given[given_count++] = arg;
+            }
+            Val count = rvalue(e, bound);
+            Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str bytes = temp_name(e);
+            putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(elements), static_cast<unsigned long long>(size));
+            e->leading = bytes;
+            Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, given, given_count, false);
+            if (e->why != nullptr) return Val{};
+            if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
+            v.text = memory.text;
+            return v;
+        }
         u32 allocator = 0;
         u32 allocator_inst = 0;
-        if (p->nodes.data[where].next == 0 && (where_kind == TypeKind::Pointer || where_kind == TypeKind::Array)) {
+        if (given_memory) {
             Val given = rvalue(e, where);
             if (e->why != nullptr) return Val{};
             v.text = given.text;

@@ -3331,6 +3331,9 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         {"cvtps2dq", kInts4}, {"cvttps2dq", kInts4}, {"cvtpd2dq", kInts4}, {"cvttpd2dq", kInts4}, {"cvtpd2ps", kFloats4},
         {"packsswb128", kChars16}, {"packuswb128", kChars16}, {"packssdw128", kShorts8}, {"packusdw128", kShorts8},
         {"pmuludq128", kSame}, {"pmuldq128", kSame},
+        {"phaddw128", kSame}, {"phaddd128", kSame}, {"phaddsw128", kSame}, {"phsubw128", kSame}, {"phsubd128", kSame},
+        {"phsubsw128", kSame}, {"psignb128", kSame}, {"psignw128", kSame}, {"psignd128", kSame}, {"pmulhrsw128", kSame},
+        {"pmaddubsw128", kShorts8},
     };
     Gives gives = kSame;
     bool is_known = str_eq(text, str_lit("__builtin_elementwise_min")) || str_eq(text, str_lit("__builtin_elementwise_max")) ||
@@ -5098,7 +5101,9 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
         if (s->p->nodes.data[child].kind == NodeKind::NewPlacement) placement = child;
     }
-    if (placement != 0 && !array && s->p->nodes.data[placement].first != 0) {
+    if (placement != 0 && s->p->nodes.data[placement].first != 0) {
+        // (An array's, "new (Mem) T[n]": operator new[].)
+        const u32 allocation = array ? kNameOperatorNewArray : kNameOperatorNew;
         Expr args[kMaxCallArgs] = {};
         u32 argc = 0;
         args[argc++] = prvalue(type_builtin(s, Builtin::ULongLong));
@@ -5118,12 +5123,12 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         u32 own = 0;
         u32 own_inst = 0;
         Why why = Why::None;
-        Found in_class = typed && made.kind == TypeKind::Record ? lookup_in_class(s, made.a, made.d, kNameOperatorNew, &own, &own_inst, &why, 0) : Found::No;
+        Found in_class = typed && made.kind == TypeKind::Record ? lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) : Found::No;
         if (in_class == Found::Yes) {
-            OverloadResult r = resolve_call(s, t->function, own, kNameOperatorNew, own_inst, nullptr, args, argc, false, nullptr, 0);
+            OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, args, argc, false, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
         } else if (typed && in_class == Found::No && only != TypeKind::Pointer && only != TypeKind::Array) {
-            OverloadResult r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
+            OverloadResult r = resolve_call(s, t->function, 0, allocation, 0, nullptr, args, argc, true, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
         }
     } else if (placement == 0 && !array) {

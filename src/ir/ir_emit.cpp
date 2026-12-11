@@ -7287,10 +7287,23 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (e->why != nullptr) return Val{};
         return convert(e, pointer, type, false);
     }
-    if (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0) {
+    bool c11 = name.len > 13 && std::memcmp(name.data, "__c11_atomic_", 13) == 0;
+    if (c11 || (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0)) {
         // An atomic operation on what the first argument points to, always in the strictest
-        // order (the one asked for may be weaker, which this satisfies).
-        Str rest = Str{name.data + 9, name.len - 9};
+        // order (the one asked for may be weaker, which this satisfies). (C11's are the same,
+        // "__c11_atomic_compare_exchange_weak(p, expected, desired, order, order)" taking no
+        // "weak" argument.)
+        Str rest = c11 ? Str{name.data + 13, name.len - 13} : Str{name.data + 9, name.len - 9};
+        if (c11) {
+            if (str_eq(rest, str_lit("load"))) rest = str_lit("load_n");
+            else if (str_eq(rest, str_lit("store"))) rest = str_lit("store_n");
+            else if (str_eq(rest, str_lit("exchange"))) rest = str_lit("exchange_n");
+            else if (str_eq(rest, str_lit("compare_exchange_weak")) || str_eq(rest, str_lit("compare_exchange_strong"))) rest = str_lit("compare_exchange_n");
+            else if (!str_eq(rest, str_lit("fetch_add")) && !str_eq(rest, str_lit("fetch_sub")) && !str_eq(rest, str_lit("fetch_and")) && !str_eq(rest, str_lit("fetch_or")) &&
+                     !str_eq(rest, str_lit("fetch_xor"))) {
+                return fail(e, "an atomic operation not generated yet");
+            }
+        }
         const Type pointer = argc != 0 ? canonical_type(s, body_expr(&e->typer, args[0]).type) : Type{};
         if (pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
         QualType held = canonical(s, pointer.a) & ~kQualMask;
@@ -7331,7 +7344,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  store atomic %s %.*s, ptr %.*s seq_cst, align %u\n", ty, S(operand.text), S(place.text), align);
             return v;
         }
-        if (str_eq(rest, str_lit("compare_exchange_n")) && argc == 6) {
+        if (str_eq(rest, str_lit("compare_exchange_n")) && argc == (c11 ? 5u : 6u)) {
             // (p, expected, desired, weak, order if it exchanges, order if not): exchanges if
             // *p is *expected; if not, *expected is given what was there.
             u32 rest_args[3] = {};

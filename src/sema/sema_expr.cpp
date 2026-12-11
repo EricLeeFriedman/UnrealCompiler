@@ -3301,8 +3301,12 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         if (operand.type == 0 || s->p->nodes.data[first_arg].next != 0 || canonical_type(s, operand.type).kind != TypeKind::Pointer) return unknown();
         return prvalue(canonical(s, operand.type) & ~kQualMask);
     }
-    if (text.len < 10 || std::memcmp(text.data, "__atomic_", 9) != 0) return unknown();
-    Str rest = Str{text.data + 9, text.len - 9};
+    // (C11's, "__c11_atomic_store(p, v, order)" on what an "_Atomic T*" points to, are the same.)
+    bool c11 = text.len > 13 && std::memcmp(text.data, "__c11_atomic_", 13) == 0;
+    if (!c11 && (text.len < 10 || std::memcmp(text.data, "__atomic_", 9) != 0)) return unknown();
+    Str rest = c11 ? Str{text.data + 13, text.len - 13} : Str{text.data + 9, text.len - 9};
+    if (c11 && (str_eq(rest, str_lit("load")) || str_eq(rest, str_lit("store")) || str_eq(rest, str_lit("exchange")))) rest = str_eq(rest, str_lit("load")) ? str_lit("load_n") : str_eq(rest, str_lit("store")) ? str_lit("store_n") : str_lit("exchange_n");
+    if (c11 && (str_eq(rest, str_lit("compare_exchange_weak")) || str_eq(rest, str_lit("compare_exchange_strong")))) rest = str_lit("compare_exchange_n");
     Expr first = type_expr(t, first_arg, depth + 1);
     if (first.type == 0) return unknown();
     const Type pointer = canonical_type(s, first.type);

@@ -1,0 +1,13 @@
+typedef unsigned char uint8_t;
+static inline void store8(uint8_t* ptr, uint8_t value) { __c11_atomic_store((_Atomic uint8_t*)ptr, value, 5); }
+static inline bool cas8(uint8_t* ptr, uint8_t old_value, uint8_t new_value) { return __c11_atomic_compare_exchange_weak((_Atomic uint8_t*)ptr, &old_value, new_value, 5, 5); }
+static inline unsigned load32(unsigned* ptr) { return __c11_atomic_load((_Atomic unsigned*)ptr, 5); }
+static inline bool cas32(unsigned* ptr, unsigned old_value, unsigned new_value) { return __c11_atomic_compare_exchange_strong((_Atomic unsigned*)ptr, &old_value, new_value, 5, 5); }
+int run() {
+    uint8_t b = 1; unsigned w = 7;
+    store8(&b, 9);
+    bool ok1 = cas8(&b, 9, 4);
+    bool ok2 = cas32(&w, 6, 1);
+    bool ok3 = cas32(&w, 7, 2);
+    return b + load32(&w) * 10 + ok1 * 100 + ok2 * 1000 + ok3 * 10000;
+}

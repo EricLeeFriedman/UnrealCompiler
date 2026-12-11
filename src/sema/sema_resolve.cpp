@@ -1063,6 +1063,11 @@ QualType read_specifiers(Reader* r) {
                 case Kw::typeof_:
                 case Kw::atomic_:
                 case Kw::complex_:
+                    if (k == Kw::atomic_ && !(t + 1 < r->end && tok_is(s, t + 1, Tok::LParen))) {
+                        // "_Atomic T": the type it qualifies, which is laid out the same here.
+                        r->pos = t + 1;
+                        continue;
+                    }
                     if (named != 0 || base != Builtin::None) goto done;
                     r->pos = t + 1 < r->end && tok_is(s, t + 1, Tok::LParen) ? skip_group(s, t + 1, r->end) : t + 1;
                     named = type_unresolved(s, Why::Decltype, t);

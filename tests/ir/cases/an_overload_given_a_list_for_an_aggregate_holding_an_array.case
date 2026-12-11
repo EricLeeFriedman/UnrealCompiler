@@ -1,0 +1,17 @@
+template <class T, int N> struct arr { T e[N]; };
+struct V {
+  int last;
+  void push(const arr<int, 2>& x) { last = x.e[0] * 10 + x.e[1]; }
+  void push(arr<int, 2>&& x) { last = x.e[0] * 10 + x.e[1] + 100; }
+  void put(const arr<int, 3>& x) { last += x.e[2]; }
+  void put(int) { last = -1; }
+};
+int run() {
+  V v;
+  int a = 1, b = 2;
+  v.push({{a, b}});
+  int r = v.last;
+  v.put({{a, b, 7}});
+  v.push({{3}});
+  return r * 1000 + v.last;
+}

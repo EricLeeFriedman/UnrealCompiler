@@ -1009,6 +1009,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             c.rref = tc.kind == TypeKind::RValueRef;
             return c;
         }
+        if (arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 &&
+            (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
+            // (A list holding a list of several, "{{a, b}}": nothing that is not a class or an
+            // array is made of it.)
+            return conv_of(Rank::None);
+        }
         if (arg.list_count == 1 && !is_ref && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void &&
             (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer)) {
             // One initializer of a number or a pointer: its own conversion, [over.ics.list]. One

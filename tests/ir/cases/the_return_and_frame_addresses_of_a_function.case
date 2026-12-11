@@ -1,0 +1,9 @@
+__attribute__((noinline)) int where(void** out) {
+  out[0] = __builtin_return_address(0);
+  out[1] = __builtin_frame_address(0);
+  return out[0] != nullptr && out[1] != nullptr ? 1 : 0;
+}
+int run() {
+  void* got[2] = {};
+  return where(got);
+}

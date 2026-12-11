@@ -1,0 +1,5 @@
+extern const char Name[];
+template <class L, class R> bool eq(const L& l, const R& r) { return r[0] == 97 && l == 1; }
+int count(const char (*p)[]) { return (*p)[1] == 98 ? 2 : 0; }
+int run() { return (eq(1, Name) ? 1 : 0) + count(&Name); }
+const char Name[] = "abc";

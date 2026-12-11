@@ -1,0 +1,20 @@
+struct Str {
+  int v;
+  Str(int x) : v(x) {}
+  Str(const Str& o) : v(o.v + 1) {}
+};
+struct Path {
+  Str s;
+  int* ended;
+  Path(int x, int* e) : s(x), ended(e) {}
+  ~Path() { *ended += 1; }
+  operator const Str&() const { return s; }
+};
+Path make(int x, int* e) { return Path(x, e); }
+int keep(Str s) { return s.v; }
+int run() {
+  int ended = 0;
+  int a = keep(make(5, &ended));
+  Str b = make(7, &ended);
+  return a * 100 + b.v * 10 + ended;
+}

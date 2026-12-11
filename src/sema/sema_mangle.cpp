@@ -916,8 +916,9 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 for (;;) {
                     const Type ec = type_of(s, element);
                     if (ec.kind != TypeKind::Array) break;
-                    if (count == 8 || (ec.flags & kTypeIncomplete)) return false;
-                    bounds[count++] = ec.b;
+                    // (Only the first bound can be left out: "T (&)[]", written as a bound of 0.)
+                    if (count == 8 || ((ec.flags & kTypeIncomplete) && count != 0)) return false;
+                    bounds[count++] = (ec.flags & kTypeIncomplete) ? 0 : ec.b;
                     element = canonical(s, ec.a);
                 }
                 put(m, str_lit("AY"));

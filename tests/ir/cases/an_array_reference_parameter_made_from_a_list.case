@@ -1,0 +1,10 @@
+struct Set {
+  unsigned long long lo;
+  template <typename C, int N> constexpr Set(const C (&chars)[N]) : lo(0) { for (int i = 0; i < N; ++i) lo |= 1ull << (chars[i] & 63); }
+  constexpr Set(unsigned long long l) : lo(l) {}
+  constexpr Set operator|(Set o) const { return Set(lo | o.lo); }
+};
+static constexpr char Delim = '/';
+static constexpr Set A("abc");
+static constexpr Set B = A | Set({Delim, '[', ']', '\0'});
+int run() { return static_cast<int>(B.lo % 1000); }

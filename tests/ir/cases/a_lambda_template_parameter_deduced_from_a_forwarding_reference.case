@@ -1,0 +1,17 @@
+template <class T> struct rr { using type = T; };
+template <class T> struct rr<T&> { using type = T; };
+template <class T> T&& fwd(typename rr<T>::type& x) { return static_cast<T&&>(x); }
+struct Pay { int n; Pay() : n(0) {} Pay(const Pay& o) : n(o.n + 1) {} Pay(Pay&& o) : n(o.n + 10) {} };
+struct Obj { int path; Pay payload; };
+int run() {
+  int total = 0;
+  auto keep = [&total]<typename T>(T&& p) { Obj o{1, fwd<T>(p)}; total = total * 100 + o.payload.n; };
+  auto copy = [&total]<typename T>(T&& p) { Pay q = fwd<T>(p); total = total * 100 + q.n; };
+  Pay a;
+  keep(a);
+  keep(Pay{});
+  const Pay b;
+  copy(b);
+  copy(static_cast<Pay&&>(a));
+  return total;
+}

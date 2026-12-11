@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+r"""The whole editor build with our frontend in place of clang-cl, linked, then run. Windows.
+
+The end-to-end proof that the frontend works: every C++ file of a known-good build is compiled
+by our frontend and LLVM, every module is linked with the build's own lld-link commands, and the
+editor that comes out starts and runs tests.
+
+  plan   From UBT's actions for the build (tools/sema/corpus.py export writes them: the non-unity
+         BlankCpp editor build, clang-cl), a plan for ucc-build: each clang-cl compile of a .cpp
+         file becomes two actions, our frontend (sema_dump --ir, from a job file written as
+         corpus.py jobs writes them) and LLVM (clang -c on the module, at the build's own
+         optimisation level), writing the object UBT expects where it expects it. Everything else
+         runs as UBT wrote it: the precompiled headers (their objects hold what the prefix
+         exports), C files, resources and every link. plan.json, and plan-summary.json with how many
+         compiles are ours.
+  build  ucc-build runs the plan. The engine's binaries are overwritten, as a build would. Writes
+         build.json: ucc-build's exit code, the time, and the first error lines.
+  check  Runs the editor that was built: it starts with no window and quits
+         (-nullrhi -unattended -ExecCmds=Quit), then runs the automation tests named by --tests
+         (default "System.Core"), each with a time limit. check.json.
+
+    python tools/bench/full_build.py plan  [--work bench-results/full-build]
+    python tools/bench/full_build.py build [--jobs N]
+    python tools/bench/full_build.py check [--tests System.Core]
+
+A failed compile of ours leaves its object missing, so the links that need it are skipped:
+build.json has the first error lines, build.log all of them. --fallback compiles a file with clang-cl
+where our module is incomplete (has "; not generated" lines), so that the rest can still be
+linked and run; it prints how many.
+
+Rules for every UBT command (docs/setup.md section 5): no remote execution or caches, so nothing
+leaves this machine (corpus.py export already runs UBT so).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import ntpath
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, List
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+sys.path.insert(0, str(REPO / "tools" / "sema"))
+sys.path.insert(0, str(REPO / "tools" / "pp"))
+import clang_args  # noqa: E402
+import corpus  # noqa: E402
+
+# How LLVM makes the object from our module: the build's /Ox /Gy /Gw (frontend_vs_compilers.py).
+BACKEND_FLAGS = ["--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O2", "-ffunction-sections", "-fdata-sections"]
+
+
+def is_our_compile(a: Dict[str, Any]) -> bool:
+    """A clang-cl compile of one C++ file into an object, not a precompiled header's (/Yc)."""
+    if a.get("Type") != "Compile" or "clang-cl" not in ntpath.basename(a.get("CommandPath", "")).lower():
+        return False
+    produced = a.get("ProducedItems", [])
+    if not produced or not produced[0].lower().endswith(".cpp.obj"):
+        return False
+    flat = clang_args.flatten(a["CommandArguments"], a["WorkingDirectory"])
+    return not any(arg.startswith(("/Yc", "-Yc")) for arg in flat)
+
+
+def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, write_job=corpus.write_job) -> Dict[str, Any]:
+    """UBT's actions with each of our compiles split into frontend and LLVM. The LLVM action keeps
+    the compile's Id, so the actions that wait on it (a link) wait on the object as before; the
+    frontend action takes a new Id and the compile's prerequisites (a PCH it waited on is then
+    waited on for nothing, which costs little and keeps the order UBT chose)."""
+    jobs_dir = work / "jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    next_id = max((a["Id"] for a in actions), default=0) + 1
+    predefines: Dict[Any, str] = {}
+    out: List[Dict[str, Any]] = []
+    ours: List[Dict[str, Any]] = []
+    kept = 0
+    for a in actions:
+        if not is_our_compile(a):
+            out.append(a)
+            kept += a.get("Type") == "Compile"
+            continue
+        obj = a["ProducedItems"][0]
+        name = f"{len(ours):05d}_{ntpath.basename(ntpath.dirname(obj))}_{ntpath.basename(obj)[:-len('.obj')]}"
+        job_file = jobs_dir / f"{name}.job"
+        if not write_job(clang, a, str(job_file), str(jobs_dir), predefines):
+            out.append(a)
+            kept += 1
+            continue
+        ll = work / "ll" / f"{name}.ll"
+        (work / "ll").mkdir(parents=True, exist_ok=True)
+        listing = jobs_dir / f"{name}.txt"
+        listing.write_text(f"{job_file}\t{str(ll)[:-3]}\n", encoding="utf-8", newline="\n")
+        front = dict(a)
+        front.update({"Id": next_id, "CommandPath": sema_dump, "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--ir"]),
+                      "ProducedItems": [str(ll)], "StatusDescription": a.get("StatusDescription", name) + " (frontend)",
+                      "bIsClangCompiler": False, "bProducesImportLibrary": False})
+        back = dict(a)
+        back.update({"CommandPath": clang, "CommandArguments": subprocess.list2cmdline([*BACKEND_FLAGS, "-c", "-x", "ir", str(ll), "-o", obj]),
+                     "PrerequisiteActions": [next_id], "PrerequisiteItems": [str(ll)], "ProducedItems": [obj], "bIsClangCompiler": False})
+        out += [front, back]
+        ours.append({"name": name, "object": obj, "frontend": next_id, "backend": a["Id"], "original": a})
+        next_id += 1
+    return {"actions": out, "ours": ours, "kept_compiles": kept}
+
+
+def cmd_plan(args) -> int:
+    work = Path(args.work)
+    exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
+    planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang)
+    plan = dict(exported)
+    plan["Actions"] = planned["actions"]
+    (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
+    summary = {"compiles_ours": len(planned["ours"]), "compiles_kept": planned["kept_compiles"],
+               "links": sum(1 for a in planned["actions"] if a.get("Type") == "Link"),
+               "ours": [{k: v for k, v in o.items() if k != "original"} for o in planned["ours"]]}
+    (work / "plan-summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    originals = {o["backend"]: o["original"] for o in planned["ours"]}
+    (work / "originals.json").write_text(json.dumps(originals), encoding="utf-8")
+    print(f"{summary['compiles_ours']} compiles ours, {summary['compiles_kept']} kept as UBT wrote them (PCHs, C files), {summary['links']} links")
+    return 0
+
+
+def incomplete(ll: Path) -> bool:
+    if not ll.exists():
+        return True
+    with ll.open(encoding="utf-8", errors="replace") as f:
+        return any(line.startswith("; not generated") for line in f)
+
+
+def cmd_build(args) -> int:
+    work = Path(args.work)
+    plan_path = work / "plan.json"
+    if args.fallback:
+        # Our frontend first, on its own, so that an incomplete module's compile can go back to
+        # clang-cl before anything is linked.
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        summary = json.loads((work / "plan-summary.json").read_text(encoding="utf-8"))
+        fronts = {o["frontend"] for o in summary["ours"]}
+        front_plan = dict(plan)
+        front_plan["Actions"] = [dict(a, PrerequisiteActions=[]) for a in plan["Actions"] if a["Id"] in fronts]
+        (work / "plan-frontend.json").write_text(json.dumps(front_plan), encoding="utf-8")
+        subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), str(work / "plan-frontend.json")])
+        originals = json.loads((work / "originals.json").read_text(encoding="utf-8"))
+        swapped = 0
+        by_id = {a["Id"]: i for i, a in enumerate(plan["Actions"])}
+        for o in summary["ours"]:
+            ll = work / "ll" / f"{o['name']}.ll"
+            if incomplete(ll):
+                original = dict(originals[str(o["backend"])])
+                original["PrerequisiteActions"] = [p for p in original.get("PrerequisiteActions", []) if p != o["frontend"]]
+                plan["Actions"][by_id[o["backend"]]] = original
+                swapped += 1
+        plan["Actions"] = [a for a in plan["Actions"] if a["Id"] not in fronts]
+        for a in plan["Actions"]:
+            a["PrerequisiteActions"] = [p for p in a.get("PrerequisiteActions", []) if p not in fronts]
+        plan_path = work / "plan-fallback.json"
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        print(f"{swapped} of {len(summary['ours'])} compiles go back to clang-cl (our module is incomplete)")
+    report = work / "build-report.json"
+    started = time.time()
+    r = subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(report), str(plan_path)],
+                       capture_output=True, text=True, errors="replace")
+    (work / "build.log").write_text(r.stdout + r.stderr, encoding="utf-8")
+    failed = [line for line in (r.stdout + r.stderr).splitlines() if "error" in line.lower()]
+    result = {"exit_code": r.returncode, "wall_s": round(time.time() - started, 1), "first_errors": failed[:50], "fallback": args.fallback}
+    (work / "build.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    print(f"ucc-build exit code {r.returncode} in {result['wall_s']} s; {len(failed)} error lines (build.log)")
+    return 0 if r.returncode == 0 else 1
+
+
+def cmd_check(args) -> int:
+    work = Path(args.work)
+    editor = Path(args.engine) / "Engine" / "Binaries" / "Win64" / "UnrealEditor-Cmd.exe"
+    common = [str(editor), args.project, "-nullrhi", "-unattended", "-nosplash", "-nosound", "-stdout", "-NoXGE", "-nop4", "-ddc=NoShared"]
+    runs = [("start and quit", common + ["-ExecCmds=Quit"])]
+    for test in args.tests:
+        runs.append((f"tests {test}", common + [f"-ExecCmds=Automation RunTests {test};Quit", "-TestExit=Automation Test Queue Empty"]))
+    results = []
+    for label, command in runs:
+        started = time.time()
+        try:
+            r = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=args.timeout)
+            code, output = r.returncode, r.stdout + r.stderr
+        except subprocess.TimeoutExpired as e:
+            code, output = None, (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        log = work / f"check-{label.replace(' ', '-').replace('.', '-')}.log"
+        log.write_text(output, encoding="utf-8")
+        passed = [line for line in output.splitlines() if "Test Completed. Result={Success}" in line or "Result={Passed}" in line]
+        failed = [line for line in output.splitlines() if "Result={Fail" in line]
+        results.append({"run": label, "exit_code": code, "wall_s": round(time.time() - started, 1), "tests_passed": len(passed),
+                        "tests_failed": len(failed), "log": str(log)})
+        print(f"{label}: exit code {code}, {len(passed)} tests passed, {len(failed)} failed ({log})")
+    (work / "check.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+    return 0 if all(r["exit_code"] == 0 and r["tests_failed"] == 0 for r in results) else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--work", default=str(REPO / "bench-results" / "full-build"))
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("plan")
+    p.add_argument("--actions", default=str(REPO / "bench-results" / "corpus" / "actions.json"), help="UBT's actions (corpus.py export)")
+    p.add_argument("--sema-dump", default=str(REPO / "build" / "default" / "tests" / "sema" / "Release" / "sema_dump.exe"))
+    p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe")
+    b = sub.add_parser("build")
+    b.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
+    b.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
+    b.add_argument("--fallback", action="store_true", help="clang-cl compiles a file where our module is incomplete")
+    c = sub.add_parser("check")
+    c.add_argument("--engine", required=True, help="the engine checkout that was built")
+    c.add_argument("--project", required=True, help="the .uproject the editor opens (BlankCpp)")
+    c.add_argument("--tests", nargs="*", default=["System.Core"])
+    c.add_argument("--timeout", type=int, default=1800)
+    args = parser.parse_args()
+    return {"plan": cmd_plan, "build": cmd_build, "check": cmd_check}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

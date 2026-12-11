@@ -2211,13 +2211,17 @@ OverloadResult choose(Set* set) {
     // (Whether every candidate is far: the built-in operator, which takes operands that are not
     // classes exactly or by a promotion, beats each then.)
     out.all_far = true;
+    out.each_user = true;
     for (const Candidate& c : set->list) {
         if (c.state != kViable && c.state != kMaybe) continue;
         if (c.conv_count == 0 || (c.state == kMaybe && c.is_template)) out.all_far = false;
+        bool user = false;
         for (u32 i = 0; i < c.conv_count; ++i) {
             Rank rank = c.conv[i].rank;
             if (rank == Rank::Exact || rank == Rank::Promotion || (rank == Rank::Unknown && !c.conv[i].user_at_best)) out.all_far = false;
+            if (rank == Rank::User) user = true;
         }
+        if (!user || (c.state == kMaybe && c.is_template)) out.each_user = false;
     }
     if (viable == 0 && maybe == 0) {
         out.kind = Overload::None;

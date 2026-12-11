@@ -4707,6 +4707,13 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     // built-in operator beats them all ("e == kNoMatching" of an unscoped enum, beside
     // operator==(const bool_t&, bool) and its kin, each through a constructor).
     if (!any_class && possible == 1 && r.kind != Overload::None && r.kind != Overload::Chosen && r.all_far) return builtin;
+    // (Nor where the built-in operator takes each operand exactly, two of one enumeration
+    // compared, and each candidate needs a constructor for one of them: "Type != EValueType::Struct"
+    // beside operator!=(const FType&, const EValueType&) and its mirror.)
+    if (!any_class && possible == 1 && compares && count == 2 && r.kind != Overload::None && r.kind != Overload::Chosen && r.each_user &&
+        (canonical(s, operands[0].type) & ~kQualMask) == (canonical(s, operands[1].type) & ~kQualMask)) {
+        return builtin;
+    }
     switch (r.kind) {
         case Overload::None:
             // No operator function, and no built-in operator takes the operands either.
@@ -7086,6 +7093,42 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     return e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
 }
 
+// Whether the expression at `node` names a variable a lambda's capture list declares.
+static bool names_init_capture(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name && n.ref != 0 && is_init_capture(s, n.ref)) return true;
+    if (n.kind == NodeKind::Lambda) return false;
+    for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+        if (names_init_capture(s, c, depth + 1)) return true;
+    }
+    return false;
+}
+
+// The Lambda nodes whose bodies token `tok` is in, outermost first: how many. (Looked for
+// through every node: a lambda in a variable's initializer is not a child of the statement.)
+static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
+    const Parser* p = s->p;
+    u32 count = 0;
+    for (u32 x = 1; x < p->nodes.count; ++x) {
+        const Node& n = p->nodes.data[x];
+        if (n.kind != NodeKind::Lambda || n.tok >= tok || n.last == 0 || p->nodes.data[n.last].kind != NodeKind::Compound) continue;
+        u32 open = p->nodes.data[n.last].tok;
+        u32 close = tok_is(s, open, Tok::LBrace) ? skip_group(s, open, p->toks.count) : 0;
+        if (close == 0 || tok <= open || tok >= close) continue;
+        if (count == kMaxLambdaDepth) return 0;
+        // (In order of where they start: the outer one first.)
+        u32 at = count++;
+        while (at > 0 && p->nodes.data[out[at - 1]].tok > n.tok) {
+            out[at] = out[at - 1];
+            --at;
+        }
+        out[at] = x;
+    }
+    return count;
+}
+
 QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     const Parser* p = s->p;
     *invalid = false;
@@ -7252,6 +7295,11 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         }
         if (elements != 0) t.variant = hash_u64(elements ^ 0x9E3779B97F4A7C15ull) | 1;
     }
+    if (t.lambda_count == 0 && names_init_capture(s, *kept, 0)) {
+        // Inside a lambda, of a variable its capture list declares, "decltype(Callback(T{}, 0))"
+        // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.
+        t.lambda_count = lambdas_around(s, tok, t.lambdas);
+    }
     ++s->unevaluated;
     const Node n = p->nodes.data[*kept];
     QualType out = 0;
@@ -7262,7 +7310,16 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         if (resolve_name(&t, n, &decl, &inst)) {
             DeclKind kind = p->decls.data[decl].kind;
             if (kind == DeclKind::VarTemplate) out = declared_type_of_name(&t, n);
-            if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field) {
+            if (kind == DeclKind::Var && t.lambda_count != 0 && is_init_capture(s, decl)) {
+                // A variable a lambda's capture list declares: the type its initializer gives it,
+                // "[&x = init]" a reference ("decltype(x)" is not of the closure's member, which
+                // a lambda that is not mutable sees const).
+                Expr e = init_capture(&t, decl, 0);
+                if (e.type != 0 && !is_unresolved(s, e.type)) {
+                    bool by_reference = tok_is(s, p->decls.data[decl].tok - 1, Tok::Amp);
+                    out = by_reference ? type_reference(s, canonical(s, e.type), false) : canonical(s, e.type) & ~kQualMask;
+                }
+            } else if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field) {
                 QualType declared = expr_decl_type(s, decl, inst);
                 if (declared != 0 && !is_unresolved(s, declared)) {
                     out = declared;

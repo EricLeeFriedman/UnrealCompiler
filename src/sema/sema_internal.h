@@ -656,6 +656,8 @@ struct OverloadResult {
     bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
+    bool each_user; // not Chosen, by resolve_operator: every candidate, viable or maybe, takes some operand
+                    //   only by a user-defined conversion
     bool surely_ambiguous;  // kWhyAmbiguous between functions that are not templates, nothing maybe,
                             // every argument by a standard conversion: no rule left out decides it
     u8 user_operands;  // Chosen: bit i if argument i (operand i, for an operator) goes through a

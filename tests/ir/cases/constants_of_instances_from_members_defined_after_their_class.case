@@ -1,0 +1,28 @@
+// A static constexpr member of a class template initialized by a call of a constexpr member
+// function (or member template) the class declares and defines after it: the definition is
+// read where the instance's member is, so "if constexpr" on it is decided.
+enum class EF : unsigned { None = 0, Single = 1, Result = 2, Ctx = 4 };
+constexpr bool has_any(EF a, EF b) { return ((unsigned)a & (unsigned)b) != 0; }
+template <class T> struct Arg { static constexpr EF Flags = EF::Single; };
+template <> struct Arg<int&> { static constexpr EF Flags = (EF)((unsigned)EF::Single | (unsigned)EF::Result); };
+template <EF F, int I> constexpr int first_impl() { return -1; }
+template <EF F, int I, class A, class... As> constexpr int first_impl() {
+  if constexpr (has_any(Arg<A>::Flags, F)) return I; else return first_impl<F, I + 1, As...>();
+}
+template <class... Args> struct Info {
+ private:
+  template <EF F> constexpr static int FirstIndexOfType();
+ public:
+  static constexpr bool single = (has_any(Arg<Args>::Flags, EF::Single) && ...);
+  constexpr static int ResultIndex = FirstIndexOfType<EF::Result>();
+  constexpr static int CtxIndex = FirstIndexOfType<EF::Ctx>();
+};
+template <class... Args>
+template <EF F>
+constexpr int Info<Args...>::FirstIndexOfType() {
+  if constexpr (sizeof...(Args) > 0) return first_impl<F, 0, Args...>(); else return -1;
+}
+template <class I> int use() {
+  if constexpr (I::ResultIndex >= 0) return 10 + I::ResultIndex; else return I::CtxIndex;
+}
+int run() { return use<Info<float, int&>>() * 100 + use<Info<float>>() + (Info<>::single ? 1000 : 0); }

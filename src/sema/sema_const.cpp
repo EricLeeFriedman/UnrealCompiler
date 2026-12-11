@@ -2876,7 +2876,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             viable = ct.kind == TypeKind::Param || ct.kind == TypeKind::Enum || (ct.kind == TypeKind::Builtin && builtin_is_integer(ct.builtin));
         }
         if (!viable) continue;
-        if (p->decls.data[fn].init == 0) continue;  // declared here, defined elsewhere or not at all: not followed
+        if (p->decls.data[fn].init == 0) {
+            // Declared here and defined after, "template <class... A> template <EFlags F>
+            // constexpr int32 TInfo<A...>::First() {...}" for a static member's initializer an
+            // instance reads later: that definition. (Defined nowhere: not followed.)
+            u32 defined = definition_of(s, fn, candidate_inst);
+            if (defined == 0 || defined == fn || p->decls.data[defined].init == 0) continue;
+            fn = defined;
+        }
         // (A match by "..." is worse than any other, [over.ics.rank]/2.)
         bool by_ellipsis = ft.c != argc;
         if (chosen != 0 && by_ellipsis && !chosen_by_ellipsis) continue;

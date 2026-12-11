@@ -1888,7 +1888,16 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type,
     put(&m, '?');
     put_number(&m, static_cast<i64>(scope) + 1);
     put(&m, '?');
-    bool ok = mangle_function(&m, fn);
+    // (In a function template's instance the program specializes itself, "template <> const
+    // Desc& Get<int>() { static Desc D; ... }": the function named as that instance, as
+    // sema_mangle names it.)
+    u32 named = fn;
+    if (p->decls.data[fn].kind == DeclKind::Function && (p->decls.data[fn].flags & kDeclSpecialization) && inst != 0) {
+        u32 tmpl = s->insts.data[inst].tmpl;
+        const Decl& td = p->decls.data[tmpl];
+        if (tmpl != 0 && td.kind == DeclKind::FunctionTemplate && td.name == p->decls.data[fn].name && td.target != 0) named = td.target;
+    }
+    bool ok = mangle_function(&m, named);
     if (ok && type == 0) type = decl_type(s, var, inst);
     ok = ok && type != 0 && !is_unresolved(s, type);
     if (ok) {

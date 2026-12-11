@@ -348,6 +348,23 @@ static bool qualifier_is_spec(Sema* s, u32 member, u32 spec) {
     return a == end && b == spec_end;
 }
 
+// Whether function template explicit specialization `spec` is the template's instance `inst`:
+// the instance its arguments make has the same ones (kept, by the specialization). True if
+// which instance it is is not known.
+static bool specializes(Sema* s, u32 spec, u32 inst) {
+    u32 made = 0;
+    if (const u32* known = s->function_spec_insts.find(spec)) {
+        made = *known;
+    } else {
+        if (specialized_template(s, spec, &made) == 0) made = 0;
+        s->function_spec_insts.put(spec, made);
+    }
+    if (made == 0 || made == inst) return true;
+    const Inst& a = s->insts.data[made];
+    const Inst& b = s->insts.data[inst];
+    return a.tmpl == b.tmpl && a.parent == b.parent && same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count);
+}
+
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
 // class template, a member template or a function template that is declared first and defined
 // later. It is the one of that name in the same scope whose type in `inst` is `fn`'s. `fn`
@@ -370,6 +387,9 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
                 u32 x = s->special_list.data[at - 1].decl;
                 QualType other = decl_type(s, x, inst);
                 if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+                // (Of the same type, "template <> int Get<int>()" and "template <> int
+                // Get<float>()": the one whose arguments are the instance's.)
+                if (!specializes(s, x, inst)) continue;
                 if (p->decls.data[x].init != 0 && p->nodes.data[p->decls.data[x].init].kind == NodeKind::Body) return x;
                 declared = x;
             }
@@ -6209,6 +6229,16 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign:
         case NodeKind::Subscript: {
+            if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp && p->nodes.data[n.first].kind == NodeKind::Name &&
+                operator_name_at(s, p->nodes.data[n.first].tok) == kNameOperatorCall) {
+                // "&T::operator()" of a lambda's closure, whose class has no members to look
+                // in: valid if it is one (not generic), as unary_expr types it.
+                Expr e = type_expr(t, node, 0);
+                if (e.type != 0 && !is_unresolved(s, e.type) && canonical_type(s, e.type).kind == TypeKind::MemberPointer &&
+                    canonical_type(s, canonical_type(s, e.type).b).kind == TypeKind::Closure) {
+                    return 1;
+                }
+            }
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 int one = expr_valid(t, child, depth + 1);

@@ -1,0 +1,35 @@
+// A function template whose parameter's type is decided by the sizeof of an expression that
+// calls through its template parameter, "enable_if<(sizeof(return_ptr<C>()->operator()()) > 0)>
+// ::type* = 0" in Eigen's has_nullary_operator: the expression typed in the instance being
+// deduced, so that the overload is taken away when the call is not valid.
+template <bool C, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { typedef T type; };
+struct meta_yes { char a[1]; };
+struct meta_no { char a[2]; };
+template <typename T> const T* return_ptr();
+template <typename T> struct has_nullary_operator {
+  template <typename C> static meta_yes testFunctor(C const*, typename enable_if<(sizeof(return_ptr<C>()->operator()()) > 0)>::type* = 0);
+  static meta_no testFunctor(...);
+  enum { value = sizeof(testFunctor(static_cast<T*>(0))) == sizeof(meta_yes) };
+};
+template <typename T, typename IndexType = long long> struct has_unary_operator {
+  template <typename C> static meta_yes testFunctor(C const*, typename enable_if<(sizeof(return_ptr<C>()->operator()(IndexType(0))) > 0)>::type* = 0);
+  static meta_no testFunctor(...);
+  enum { value = sizeof(testFunctor(static_cast<T*>(0))) == sizeof(meta_yes) };
+};
+template <typename T> struct has_member {
+  template <typename C> static meta_yes t(C const*, typename enable_if<(sizeof(return_ptr<C>()->m) > 0)>::type* = 0);
+  static meta_no t(...);
+  enum { value = sizeof(t(static_cast<T*>(0))) == sizeof(meta_yes) };
+};
+template <typename S> struct cop {
+  const S operator()() const { return m; }
+  S m;
+};
+struct uop { int operator()(long long) const { return 1; } };
+template <int V> int b() { return V; }
+int run() {
+  return b<has_nullary_operator<cop<int>>::value>() + 2 * b<has_unary_operator<cop<int>>::value>() +
+         4 * b<has_nullary_operator<uop>::value>() + 8 * b<has_unary_operator<uop>::value>() + 16 * b<has_member<cop<int>>::value>() +
+         32 * b<has_member<uop>::value>();
+}

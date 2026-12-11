@@ -6907,7 +6907,19 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     // (In the function's own declaration the typer cannot begin: it reads the function's type.)
     const DeclSyntax* sx = syntax_or_null(s, fn);
     u32 tok = p->nodes.data[node].tok;
-    if (sx == nullptr || (tok >= sx->spec_first && tok < sx->decl_end)) return false;
+    if (sx == nullptr) return false;
+    if (tok >= sx->spec_first && tok < sx->decl_end) {
+        // (Its parameters' types, in an instance of a template being deduced, "enable_if<
+        // (sizeof(return_ptr<C>()->operator()()) > 0)>::type*" in Eigen's has_nullary_operator:
+        // as an initializer outside any function is.)
+        if (env.inst == 0) return false;
+        t->s = s;
+        t->env = env;
+        t->function = env.of;
+        t->body_inst = env.inst;
+        t->judging = true;
+        return true;
+    }
     if (env.inst != 0) {
         typer_begin_inst(s, t, fn, env.inst);
     } else {

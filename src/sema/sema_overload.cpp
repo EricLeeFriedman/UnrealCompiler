@@ -348,7 +348,12 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 }
                 QualType type = deduced == 1 ? decl_type(s, fn, made) : 0;
                 const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-                if (ft.kind != TypeKind::Function || ft.c != 1) {
+                // (Its parameters after the first given by default: "FPCGAttributeIdentifier(const
+                // T& InName, FPCGMetadataDomainID InMetadataDomainID = Default)".)
+                u32 declared = 0;
+                bool pack = false;
+                u32 needed = ft.kind == TypeKind::Function ? required_params(s, fn, &declared, &pack) : 0;
+                if (ft.kind != TypeKind::Function || ft.c == 0 || (ft.c != 1 && (pack || declared != ft.c || needed > 1))) {
                     unknown = true;
                     continue;
                 }
@@ -1347,6 +1352,15 @@ bool type_names_deducible(Sema* s, QualType t, u32 depth) {
             const Inst& in = s->insts.data[c.d];
             for (u32 i = 0; i < in.arg_count; ++i) {
                 if (arg_names_deducible(s, s->targs.data[in.first_arg + i], depth + 1)) return true;
+            }
+            return false;
+        }
+        case TypeKind::Function: {
+            // "void(const typename M::Key&, int)": deducible if the result or any parameter is.
+            if (is_unresolved(s, c.a) && type_names_deducible(s, c.a, depth + 1)) return true;
+            for (u32 i = 0; i < c.c; ++i) {
+                QualType param = s->type_lists.data[c.b + i];
+                if (is_unresolved(s, param) && type_names_deducible(s, param, depth + 1)) return true;
             }
             return false;
         }
@@ -2601,7 +2615,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 ++list_constructors;
                 QualType element_type = element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) ? canonical(s, element.type) : kAnyElements;
                 any_element = any_element == 0 || any_element == element_type ? element_type : kAnyElements;
-                if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed == 1) {
+                if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed <= 1) {
                     ++list_alone;
                     list_constructor = x;
                     list_element = element.type;

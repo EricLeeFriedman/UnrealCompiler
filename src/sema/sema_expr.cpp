@@ -3063,6 +3063,24 @@ u32 operator_name_at(Sema* s, u32 tok) {
 // arguments written after the member's name, 0 if there are none.
 // The type the name `ident` is where the typer's function is: a member of a class it is in
 // (as in this instance), or a type of a namespace around it. 0 if it is none of those.
+// The type a template's type parameter of the function being typed is in this instance, by
+// a name the parser does not look up ("a.TA::f()", after the "."); 0 if no such parameter.
+static QualType template_param_named(Typer* t, u32 ident) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    // (The parameters are children of the template, around the function and its classes.)
+    for (u32 x = t->env.of, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].parent, ++steps) {
+        for (u32 c = p->decls.data[x].first_child; c != 0; c = p->decls.data[c].next) {
+            const Decl& child = p->decls.data[c];
+            if (child.name != ident || (child.kind != DeclKind::TemplateTypeParam && child.kind != DeclKind::TemplateValueParam && child.kind != DeclKind::TemplateTemplateParam)) continue;
+            TArg arg = {};
+            if (child.kind != DeclKind::TemplateTypeParam || !find_binding(s, t->env.inst, c, &arg) || arg.kind != ArgKind::Type) return 0;
+            return arg.type;
+        }
+    }
+    return 0;
+}
+
 QualType context_type_named(Typer* t, u32 ident) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -3226,6 +3244,8 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             // (Or a type the context names, "p->ArrayType::f()" with ArrayType a member of the
             // class the function is in.)
             if (qualifier == 0) qualifier = context_type_named(t, tok_at(s, start).ident);
+            // (Or a template's type parameter, "a.TGeometryA::BoundingBox()": what it is here.)
+            if (qualifier == 0) qualifier = template_param_named(t, tok_at(s, start).ident);
         }
         if (qualifier == 0 && !read_qualifier(s, start, n.tok - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) return false;
         if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
@@ -3825,6 +3845,35 @@ static bool without_this(Typer* t) {
     return is_static_member(t->s, f);
 }
 
+// "FVector::operator=(InVec)", or "operator=(InVec)" in a member function: the copy assignment
+// the class is given, of an lvalue of it (or of a class derived from it); the object assigned to
+// is "*this". "View::operator=(View(...))": of anything else of the class, its move assignment if
+// it is given one. False where that is not what is called; *out is the call's value, or unknown.
+static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, const Type& qc, u32 depth, Expr* out) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    bool declares = false;
+    bool can_move = false;
+    bool templates = false;
+    QualType self = canonical(s, type_record(s, qc.a, qc.d)) & ~kQualMask;
+    if (callee.next == 0 || p->nodes.data[callee.next].next != 0 || !assignment_members(s, self, &declares, &can_move, &templates) || declares || templates) return false;
+    *out = unknown();
+    Expr from = type_expr(t, callee.next, depth + 1);
+    if (from.type == 0) return true;
+    const Type fc = canonical_type(s, from.type);
+    bool same = (canonical(s, from.type) & ~kQualMask) == self;
+    bool derived = same;
+    Why base_why = Why::None;
+    if (!derived && fc.kind == TypeKind::Record && !is_base_of(s, Entity{qc.a, qc.d}, Entity{fc.a, fc.d}, &derived, &base_why, 0)) derived = false;
+    // (An xvalue of a class derived from it binds to the move assignment's reference
+    // too: "FPeer::operator=(MoveTemp(Rhs))" of a derived Rhs.)
+    bool moves = from.category != kLvalue;
+    if ((from.category == kPrvalue && !same) || !derived) return true;
+    s->callees.put(node_key(t, node), (u64{moves && can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
+    *out = lvalue(self);
+    return true;
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -3941,29 +3990,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 const Type qc = canonical_type(s, qualifier);
                 Found has = lookup_in_class(s, qc.a, qc.d, named, &found, &inst, &why, 0);
                 if (has == Found::Yes) own_operator = true;
-                bool declares = false;
-                bool can_move = false;
-                bool templates = false;
-                QualType self = canonical(s, qualifier) & ~kQualMask;
-                if (has == Found::No && !t->in_template && named == kNameOperatorTok + static_cast<u32>(Tok::Equal) && callee.next != 0 && p->nodes.data[callee.next].next == 0 &&
-                    assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates) {
-                    // "FVector::operator=(InVec)": the copy assignment the class is given, of an
-                    // lvalue of it (or of a class derived from it); the object assigned to is "*this".
-                    // "View::operator=(View(...))": of anything else of the class, its move
-                    // assignment if it is given one.
-                    Expr from = type_expr(t, callee.next, depth + 1);
-                    if (from.type == 0) return unknown();
-                    const Type fc = from.type != 0 ? canonical_type(s, from.type) : Type{};
-                    bool same = (canonical(s, from.type) & ~kQualMask) == self;
-                    bool derived = same;
-                    Why base_why = Why::None;
-                    if (!derived && fc.kind == TypeKind::Record && !is_base_of(s, Entity{qc.a, qc.d}, Entity{fc.a, fc.d}, &derived, &base_why, 0)) derived = false;
-                    // (An xvalue of a class derived from it binds to the move assignment's reference
-                    // too: "FPeer::operator=(MoveTemp(Rhs))" of a derived Rhs.)
-                    bool moves = from.category != kLvalue;
-                    if ((from.category == kPrvalue && !same) || !derived) return unknown();
-                    s->callees.put(node_key(t, node), (u64{moves && can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
-                    return lvalue(self);
+                Expr assigned = {};
+                if (has == Found::No && !t->in_template && named == kNameOperatorTok + static_cast<u32>(Tok::Equal) &&
+                    implicit_assignment_call(t, node, callee, qc, depth, &assigned)) {
+                    return assigned;
                 }
             }
         }
@@ -3976,6 +4006,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 Found in_class = lookup_in_class(s, own.a, own.d, operator_name, &found, &inst, &why, 0);
                 if (in_class == Found::Unknown) return unknown();
                 own_operator = in_class == Found::Yes;
+                Expr assigned = {};
+                if (in_class == Found::No && !t->in_template && operator_name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && own.kind == TypeKind::Record &&
+                    implicit_assignment_call(t, node, callee, own, depth, &assigned)) {
+                    return assigned;
+                }
             }
         }
         if (!own_operator && t->partial_member && target->ref != 0 && plain && operator_name == 0 && t->this_known && t->this_type != 0) {
@@ -7077,8 +7112,10 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             QualType type = decl_type(s, named, 0);
             return type != 0 && !is_unresolved(s, type) ? type : 0;
         }
-        if (n.kind == NodeKind::Call && env.of != 0) {
-            // A call, "struct G : decltype(f<int>(0)) {}": typed where it is written.
+        bool member_address = n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Amp) && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name;
+        if ((n.kind == NodeKind::Call || member_address) && env.of != 0) {
+            // A call, "struct G : decltype(f<int>(0)) {}": typed where it is written. (Or an
+            // address of a name, "using PT = decltype(&FB::GetFName);".)
             Typer t = {};
             t.s = s;
             t.env = env;

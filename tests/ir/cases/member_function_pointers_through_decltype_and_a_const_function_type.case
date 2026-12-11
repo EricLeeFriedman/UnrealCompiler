@@ -1,0 +1,26 @@
+template <class T> constexpr bool is_const_v = false;
+template <class T> constexpr bool is_const_v<const T> = true;
+template <class T> constexpr bool is_ref_v = false;
+template <class T> constexpr bool is_ref_v<T&> = true;
+// (As MSVC's <type_traits> has it: a function type or a reference can't be const.)
+template <class T> constexpr bool is_function_v = !is_const_v<const T> && !is_ref_v<T>;
+struct FB { int N; int GetFName() const { return N; } int Mut() { return N + 1; } };
+using PT = decltype(&FB::GetFName);
+using PM = decltype(&FB::Mut);
+using PD = decltype(&FB::N);
+template <class C, class M> constexpr bool IsFn(M C::*) { return is_function_v<M>; }
+template <class P> struct MF { P p; int kind() const { return 1; } };
+template <class P> struct MD { P p; int kind() const { return 2; } };
+template <class P> constexpr auto Projection(P p) {
+  if constexpr (IsFn(P{})) return MF<P>{p};
+  else return MD<P>{p};
+}
+int run() {
+  FB b{4};
+  PT pt = &FB::GetFName;
+  PM pm = &FB::Mut;
+  PD pd = &FB::N;
+  int traits = (is_function_v<int()> ? 1000 : 0) + (is_function_v<int() const> ? 100 : 0) + (is_function_v<int> ? 10 : 0) + (is_function_v<int&> ? 1 : 0);
+  int kinds = Projection(pt).kind() * 10 + Projection(pd).kind();
+  return traits * 10000 + kinds * 100 + (b.*pt)() + (b.*pm)() + b.*pd;  // 1100 0000 + 1200 + 13
+}

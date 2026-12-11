@@ -1,0 +1,10 @@
+template <class A, class B> struct Pair { A a; B b; int get(int i) const { return a + b + i; } };
+template <class... T> Pair<T...> Make(T... v) { return Pair<T...>{v...}; }
+template <int... I> struct Ex {
+    static int F() {
+        auto L = Make((I + 1)...);
+        int X[] = {L.get(I)...};
+        return X[0] + X[1] * 10;
+    }
+};
+int run() { return Ex<0, 1>::F(); }

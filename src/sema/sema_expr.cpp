@@ -1254,6 +1254,17 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr || depth > 48) return unknown();
+    if (t->pack_at != 0 && (t->lambda_count == 0 || s->p->decls.data[decl].tok < s->p->nodes.data[t->lambdas[t->lambda_count - 1]].tok)) {
+        // (Named inside "pattern...", one declared before it, "auto L = MakeTuple(f<I>()...);
+        // ... g(L.Get<I>())...": its initializer is read with the whole packs, not with the
+        // element being typed.)
+        Typer outside = *t;
+        outside.pack_at = 0;
+        PacksAside kept = packs_aside_begin(s);
+        Expr value = auto_variable(&outside, decl, depth + 1);
+        packs_aside_end(s, kept);
+        return value;
+    }
     // Only "auto" and "const auto".
     u32 quals = 0;
     bool is_auto = false;

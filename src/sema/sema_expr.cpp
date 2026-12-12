@@ -5172,10 +5172,14 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             bool is_static = (d.kind == DeclKind::Function || from_template) && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
             bool member = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class;
             if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function || from_template)) {
-                // Not for a member of an anonymous struct: the class the pointer is into is then
-                // not simply where the member is written. (In a template's instance, the class
-                // is that instance's: "&STableRow::GetBorder" in STableRow<T>.)
-                if (p->decls.data[d.parent].name == 0 || is_explicit_specialization(s, d.parent)) return unknown();
+                // (In a template's instance, the class is that instance's: "&STableRow::GetBorder"
+                // in STableRow<T>. Of a data member of an unnamed union or struct, "&FParticleOrder::Z"
+                // of "union { float Z; uint32 C; };", the named class around it.)
+                u32 parent = d.parent;
+                for (u32 hops = 0; d.kind == DeclKind::Field && parent != 0 && p->decls.data[parent].kind == DeclKind::Class && p->decls.data[parent].name == 0 && hops < 8; ++hops) {
+                    parent = p->decls.data[parent].parent;
+                }
+                if (parent == 0 || p->decls.data[parent].kind != DeclKind::Class || p->decls.data[parent].name == 0 || is_explicit_specialization(s, parent)) return unknown();
                 Expr member_type = from_template ? type_expr(t, n.first, depth + 1) : decl_expr(t, decl, inst, depth);
                 if (from_template && member_type.type == 0) {
                     // (Of several member function templates, the one the call it is given to
@@ -5195,19 +5199,19 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 // (The class written in a class template's own body, "&STableRow::GetBorder", is
                 // the instance being typed: the one "this" points to.)
                 u32 class_inst = inst;
-                u32 class_key = tag_key(s, d.parent);
-                if (class_inst == 0 && (p->decls.data[d.parent].flags & kDeclTemplated)) {
-                    if (t->cls_inst == 0 || t->cls != d.parent) return unknown();
+                u32 class_key = tag_key(s, parent);
+                if (class_inst == 0 && (p->decls.data[parent].flags & kDeclTemplated)) {
+                    if (t->cls_inst == 0 || t->cls != parent) return unknown();
                     class_inst = t->cls_inst;
                 }
                 // (That instance's class is named as "this" names it: by the template's first
                 // declaration, which a declaration before the definition may be.)
-                if (class_inst != 0 && class_inst == t->cls_inst && t->cls == d.parent) class_key = tag_key(s, t->cls);
+                if (class_inst != 0 && class_inst == t->cls_inst && t->cls == parent) class_key = tag_key(s, t->cls);
                 // (So is a class template's instance named from outside it: "&STableRow<T>::IsSelected",
                 // where the template is declared before its definition.)
                 u32 class_tmpl = class_inst != 0 ? s->insts.data[class_inst].tmpl : 0;
-                if (class_tmpl != 0 && p->decls.data[class_tmpl].kind == DeclKind::ClassTemplate && p->decls.data[class_tmpl].name == p->decls.data[d.parent].name &&
-                    p->decls.data[class_tmpl].scope == p->decls.data[d.parent].scope) {
+                if (class_tmpl != 0 && p->decls.data[class_tmpl].kind == DeclKind::ClassTemplate && p->decls.data[class_tmpl].name == p->decls.data[parent].name &&
+                    p->decls.data[class_tmpl].scope == p->decls.data[parent].scope) {
                     u32 first = p->decls.data[template_key(s, class_tmpl)].target;
                     if (first != 0) class_key = first;
                 }

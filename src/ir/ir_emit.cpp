@@ -4354,12 +4354,30 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         }
         // The member's place in its own class, and that class's in the one the pointer names.
         Why why = Why::None;
-        QualType owner = type_record(s, tag_key(s, p->scopes.data[p->decls.data[field].scope].owner), class_instance(s, field_inst));
+        u32 owner_decl = p->scopes.data[p->decls.data[field].scope].owner;
+        u32 owner_inst = class_instance(s, field_inst);
+        QualType owner = type_record(s, tag_key(s, owner_decl), owner_inst);
         const RecordLayout* layout = sema_type_layout(s, owner, &why);
         if (layout == nullptr) return fail(e, "a pointer to a data member of a class not laid out");
         i64 field_offset = -1;
         for (u32 i = 0; i < layout->field_count; ++i) {
             if (s->field_decls.data[layout->first_field + i] == field) field_offset = static_cast<i64>(s->field_offsets.data[layout->first_field + i] / 8);
+        }
+        // (A member of an unnamed union or struct, "&FParticleOrder::Z": that class's place in
+        // the one around it, out to a class with a name.)
+        for (u32 hops = 0; field_offset >= 0 && owner_decl != 0 && p->decls.data[owner_decl].kind == DeclKind::Class && p->decls.data[owner_decl].name == 0; ++hops) {
+            u32 outer_decl = p->scopes.data[p->decls.data[owner_decl].scope].owner;
+            if (hops == 8 || outer_decl == 0) return fail(e, "a pointer to a data member whose place is not known");
+            QualType outer = type_record(s, tag_key(s, outer_decl), owner_inst);
+            const RecordLayout* outer_layout = sema_type_layout(s, outer, &why);
+            if (outer_layout == nullptr) return fail(e, "a pointer to a data member of a class not laid out");
+            i64 at = -1;
+            for (u32 i = 0; i < outer_layout->field_count; ++i) {
+                if (s->field_decls.data[outer_layout->first_field + i] == owner_decl) at = static_cast<i64>(s->field_offsets.data[outer_layout->first_field + i] / 8);
+            }
+            field_offset = at < 0 ? -1 : field_offset + at;
+            owner_decl = outer_decl;
+            owner = outer;
         }
         u64 base_offset = 0;
         bool down = false;

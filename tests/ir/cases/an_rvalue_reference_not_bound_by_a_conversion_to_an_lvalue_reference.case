@@ -1,0 +1,26 @@
+// "TSet<UObject*> S(Items)" for a TArray<TObjectPtr<UObject>>: TArray's "operator TArray<T*>&()"
+// gives an lvalue, which an rvalue reference does not bind to ([over.match.ref]/1.1), so
+// "TSet(TArray<T*>&&)" is no candidate and "TSet(TArrayView<const T*>)" is chosen.
+template<class T> struct Ptr { T* p; };
+struct O { int v; };
+template<class E> struct Arr {
+    E* d; int n;
+    Arr() : d(nullptr), n(0) {}
+    operator Arr<O*>&() { return *reinterpret_cast<Arr<O*>*>(this); }
+};
+template<class E> struct View { const E* d; int n; template<class R> View(R& r) : d(nullptr), n(r.n) {} };
+template<class E> struct Set {
+    int n;
+    Set(const Set& o) : n(o.n) {}
+    explicit Set(View<E> v) : n(v.n + 1) {}
+    explicit Set(Arr<E>&& a) : n(a.n + 2) {}
+};
+O** take(Arr<O*>&& a) { return a.d; }
+O** take(const Arr<O*>& a) { return nullptr; }
+int run() {
+    Arr<Ptr<O>> items;
+    items.n = 5;
+    Set<O*> s(items);
+    Arr<O*>& raw = items;
+    return s.n + raw.n * 10 + (take(items) == nullptr) * 100;
+}

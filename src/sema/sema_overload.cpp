@@ -468,6 +468,13 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
                 TypeKind pattern_kind = pattern != 0 ? canonical_type(s, pattern).kind : TypeKind::Unresolved;
                 if (!const_ref && pattern_kind != TypeKind::LValueRef && pattern_kind != TypeKind::Unresolved) continue;
             }
+            if (wanted.kind == TypeKind::RValueRef && d.target != 0) {
+                // (An rvalue reference: a function written to return an lvalue reference is no
+                // candidate, [over.match.ref]/1.1. TArray<TObjectPtr<T>>'s "operator
+                // TArray<T*>&()" for TSet's "TSet(TArray<T*>&&)".)
+                QualType pattern = conversion_target(s, d.target, env);
+                if (pattern != 0 && canonical_type(s, pattern).kind == TypeKind::LValueRef) continue;
+            }
             u32 made = 0;
             int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
             if (fits < 0) *unknown = true;
@@ -835,6 +842,22 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         if (!qualified_enough) return conv_of(Rank::None);
         bound.perfect = distance == 0;
         return bound;
+    }
+    if (tt.kind == TypeKind::Record && ft.kind == TypeKind::Record && user_ok && depth <= 4) {
+        // A class to an rvalue reference to another: by a constructor of that class, or by a
+        // conversion function that gives an rvalue; not by one that gives an lvalue reference
+        // ([over.match.ref]/1.1), TArray<TObjectPtr<T>>'s "operator TArray<T*>&()" for
+        // TSet's "TSet(TArray<T*>&&)".
+        Rank by_constructor = constructor_conversion(s, arg, tt, depth);
+        bool any = by_constructor == Rank::User;
+        bool unknown = by_constructor == Rank::Unknown;
+        conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr);
+        Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
+        made.user_at_best = unknown;
+        made.is_ref = true;
+        made.rref = true;
+        made.ref_quals = static_cast<u8>(tq);
+        return made;
     }
     Conv c = convert_value(s, arg, target, user_ok, contextual, depth);
     c.is_ref = true;

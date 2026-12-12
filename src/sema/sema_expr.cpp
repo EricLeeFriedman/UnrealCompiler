@@ -2099,6 +2099,21 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             inner->auto_params[inner->auto_count] = written[k];
             inner->auto_types[inner->auto_count++] = arg.type;
         }
+        // (A value left to its default that names one before it, "[]<uint32 Size, uint32 HashSize
+        // = Size>()" called "operator()<16>()": that one's value.)
+        for (u32 k = s->explicit_own_count; k < written_count && inner->own_value_count < 4; ++k) {
+            const Decl& d = p->decls.data[written[k]];
+            u32 init = d.kind == DeclKind::TemplateValueParam ? d.init : 0;
+            if (init == 0 || p->nodes.data[init].kind != NodeKind::Name) break;
+            u32 named = p->nodes.data[init].ref;
+            u32 at = inner->own_value_count;
+            for (u32 j = 0; j < inner->own_value_count; ++j) {
+                if (inner->own_values[j] == named) at = j;
+            }
+            if (at == inner->own_value_count) break;
+            inner->own_values[inner->own_value_count] = written[k];
+            inner->own_value_args[inner->own_value_count++] = inner->own_value_args[at];
+        }
         s->explicit_own_count = 0;
     }
     inner->variant = inner->variant != 0 ? hash_u64(inner->variant ^ variant) : variant;
@@ -10270,6 +10285,16 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                         for (u32 k = 0; k < own_count; ++k) {
                             if (own[k] == written_params[i]) own_slots[k] = explicit_types[i];
                         }
+                    }
+                    // (And from the parameters before it deduced as "auto" is, "const T* View"
+                    // before "TArrayView<TStringView<T>> Search" given braces.)
+                    u32 j = 0;
+                    for (u32 before = n.ref; before != 0 && before != param && j < count; before = p->decls.data[before].next, ++j) {
+                        if (args[j].type == 0 || before == pack) continue;
+                        QualType before_type = expr_decl_type(s, before, there.body_inst != 0 ? there.env.inst : 0);
+                        if (before_type == 0 || !is_unresolved(s, before_type)) continue;
+                        // (Where it deduces nothing, the slots are left as they are.)
+                        if (!deduce_own_params(s, own, own_count, before_type, &args[j], 0, own_slots)) continue;
                     }
                 }
                 if (own_count == 0 || declared == 0) return 0;

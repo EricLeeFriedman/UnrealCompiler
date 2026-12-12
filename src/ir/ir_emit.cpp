@@ -2376,6 +2376,13 @@ bool has_body(Sema* s, u32 fn) {
 bool function_is_imported(Sema* s, u32 decl);
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     if (function_is_imported(s, definition)) return false;
+    // (A template's definition read in an instance is each object file's that uses it, however
+    // its class's scope was read: "Impl<Seq<int, I...>, T...>::f" put by the parser in another
+    // specialization's scope.)
+    if (inst != 0 && (s->p->decls.data[definition].flags & kDeclTemplated) && sema_explicit_instance(s, definition, inst) == 0) {
+        *comdat = true;
+        return true;
+    }
     const char* linkage = linkage_of(s, definition, inst, true, comdat);
     if (linkage[0] != 'd' && linkage[0] != 'w') return true;
     if (inst != 0 && linkage[0] == 'w') return true;  // (an exported class's base's member: see emit_exported_bases)

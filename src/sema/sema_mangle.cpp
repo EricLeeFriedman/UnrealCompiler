@@ -2452,7 +2452,9 @@ static u32 specialization_member(Sema* s, u32 decl, u32 inst) {
     const Scope& scope = p->scopes.data[d.scope];
     if (scope.kind != ScopeKind::Class || scope.owner == 0 || !(p->decls.data[scope.owner].flags & (kDeclTemplated | kDeclSpecialization))) return 0;
     u32 def = s->insts.data[inst].pattern;
-    if (def == 0 || def == scope.owner || p->decls.data[def].kind != DeclKind::Class || !is_explicit_specialization(s, def)) return 0;
+    // (Its class as the instance has it: an explicit specialization, or a partial one the parser
+    // did not file the definition under.)
+    if (def == 0 || def == scope.owner || p->decls.data[def].kind != DeclKind::Class || !(p->decls.data[def].flags & kDeclSpecialization)) return 0;
     if (d.kind == DeclKind::Var) {
         // (A static data member: the specialization's of its name.)
         for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
@@ -2461,11 +2463,13 @@ static u32 specialization_member(Sema* s, u32 decl, u32 inst) {
         return 0;
     }
     QualType type = decl_type(s, decl, inst);
+    if (type == 0 || is_unresolved(s, type)) type = decl_type(s, decl, 0);  // (its count of parameters, as written)
     u32 count = type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function ? canonical_type(s, type).c : 0xFFFFFFFFu;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& cd = p->decls.data[child];
         if (cd.kind != DeclKind::Function || cd.name != d.name || (cd.flags & (kDeclTemplated | kDeclFriend))) continue;
-        QualType ct = decl_type(s, child, 0);
+        QualType ct = decl_type(s, child, inst);
+        if (ct == 0 || is_unresolved(s, ct)) ct = decl_type(s, child, 0);
         if (ct != 0 && !is_unresolved(s, ct) && canonical_type(s, ct).kind == TypeKind::Function && canonical_type(s, ct).c == count) return child;
     }
     return 0;

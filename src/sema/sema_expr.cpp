@@ -296,16 +296,13 @@ u32 member_specialization_inst(Sema* s, u32 function);
 static bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
     u32 tok = s->p->decls.data[member].tok;
     if (tok < 3 || !tok_is(s, tok - 1, Tok::ColonColon) || !tok_is(s, tok - 2, Tok::Greater)) return false;
-    u32 depth = 0;
-    for (u32 t = tok - 2, steps = 0; t > 0 && steps < 512; --t, ++steps) {
-        Tok kind = tok_at(s, t).kind;
-        if (kind == Tok::Greater) ++depth;
-        if (kind == Tok::GreaterGreater) depth += 2;
-        if (kind == Tok::Less && --depth == 0) {
-            *first = t + 1;
-            *end = tok - 2;
-            return true;
-        }
+    // (The list whose end the parser recorded just before "::": counting ">" would miss one that
+    // was split off a ">>", "enable_if_t<IsNonEnum<T>>>::".)
+    for (u32 t = tok - 3, steps = 0; t > 0 && steps < 512; --t, ++steps) {
+        if (!tok_is(s, t, Tok::Less) || skip_template_args(s, t) != tok - 1) continue;
+        *first = t + 1;
+        *end = template_args_end(s, t);
+        return *end > t;
     }
     return false;
 }
@@ -350,15 +347,31 @@ static bool qualifier_is_spec(Sema* s, u32 member, u32 spec) {
         DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
         return kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam;
     };
+    // (A ">>" is two ">": one list's end can be written with the other's, "enable_if_t<X<T>>>".)
     u32 a = first;
     u32 b = less + 1;
-    for (; a < end && b < spec_end; ++a, ++b) {
+    u32 a_half = 0;
+    u32 b_half = 0;
+    for (; a < end && b < spec_end;) {
         const PpToken& x = tok_at(s, a);
         const PpToken& y = tok_at(s, b);
-        if (is_param(a) && is_param(b)) continue;
-        if (x.kind != y.kind || (x.kind == Tok::Identifier && x.ident != y.ident)) return false;
+        Tok xk = x.kind == Tok::GreaterGreater ? Tok::Greater : x.kind;
+        Tok yk = y.kind == Tok::GreaterGreater ? Tok::Greater : y.kind;
+        if (!(is_param(a) && is_param(b)) && (xk != yk || (xk == Tok::Identifier && x.ident != y.ident))) return false;
+        if (x.kind == Tok::GreaterGreater && a_half == 0) {
+            a_half = 1;
+        } else {
+            a_half = 0;
+            ++a;
+        }
+        if (y.kind == Tok::GreaterGreater && b_half == 0) {
+            b_half = 1;
+        } else {
+            b_half = 0;
+            ++b;
+        }
     }
-    return a == end && b == spec_end;
+    return a >= end && b >= spec_end;
 }
 
 // Whether function template explicit specialization `spec` is the template's instance `inst`:
@@ -486,6 +499,22 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
             u32 other = is_template ? xd.target : x;
             if (xd.kind != pd.kind || other == 0 || member_specialization_inst(s, other) != 0 || qualifier_is_primary(s, other) || !qualifier_is_spec(s, other, owner)) continue;
             if (defines(s, fn, other, inst, &type)) return other;
+        }
+        // (Or in another specialization's scope, where the parser put it after reading that one
+        // last: "Impl<Seq<int, I...>, T...>::f" after "template <> struct Impl<Seq<int>>".)
+        const u32* ti_slot = s->template_index.find(template_key(s, p->decls.data[owner].target));
+        const TemplateInfo* ti = ti_slot != nullptr ? &s->templates.data[*ti_slot] : nullptr;
+        for (u32 spec = ti != nullptr ? ti->first_spec : 0, specs = 0; spec != 0 && specs < 256; spec = s->link.data[spec], ++specs) {
+            u32 spec_scope = p->decls.data[spec].own_scope;
+            if (spec == owner || spec_scope == 0 || spec_scope == pd.scope || spec_scope == primary_scope) continue;
+            const u32* in_spec = s->outside_defs.find((u64{spec_scope} << 32) | pd.name);
+            for (u32 at = in_spec != nullptr ? *in_spec : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+                u32 x = s->outside_list.data[at - 1].decl;
+                const Decl& xd = p->decls.data[x];
+                u32 other = is_template ? xd.target : x;
+                if (xd.kind != pd.kind || other == 0 || qualifier_is_primary(s, other) || !qualifier_is_spec(s, other, owner)) continue;
+                if (defines(s, fn, other, inst, &type)) return other;
+            }
         }
     }
     return fn;

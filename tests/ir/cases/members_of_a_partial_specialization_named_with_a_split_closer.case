@@ -1,0 +1,15 @@
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> constexpr bool IsNonEnum = true;
+struct Storage {
+    template <typename T, typename = void> class Handle;
+    template <typename T> class Handle<T, enable_if_t<IsNonEnum<T>>> {
+    public:
+        __declspec(dllexport) bool IsValid() const;
+        int key;
+    };
+};
+template <typename T> bool Storage::Handle<T, enable_if_t<IsNonEnum<T>>>::IsValid() const { return key != 0; }
+template __declspec(dllexport) bool Storage::Handle<float>::IsValid() const;
+int run() { Storage::Handle<float> h; h.key = 3; return h.IsValid() ? 1 : 0; }

@@ -92,5 +92,43 @@ L0:
 
 $"??$Plane@M@Poly@@YAMMM@Z" = comdat any
 
+define weak_odr dso_local i32 @"??$Dir@_W@Names@@YAHPEB_W@Z"(ptr %a0) comdat {
+L0:
+  %v53 = alloca ptr, align 8
+  store ptr %a0, ptr %v53, align 8
+  %t0 = load ptr, ptr %v53, align 8
+  %t1 = icmp ne ptr %t0, null
+  br i1 %t1, label %L1, label %L2
+L1:
+  %t2 = trunc i64 2 to i32
+  br label %L3
+L2:
+  br label %L3
+L3:
+  %t3 = phi i32 [ %t2, %L1 ], [ 0, %L2 ]
+  ret i32 %t3
+}
+
+$"??$Dir@_W@Names@@YAHPEB_W@Z" = comdat any
+
+define weak_odr dso_local dllexport i32 @"??$Dir@D@Names@@YAHPEBD@Z"(ptr %a0) comdat {
+L0:
+  %v53 = alloca ptr, align 8
+  store ptr %a0, ptr %v53, align 8
+  %t0 = load ptr, ptr %v53, align 8
+  %t1 = icmp ne ptr %t0, null
+  br i1 %t1, label %L1, label %L2
+L1:
+  %t2 = trunc i64 1 to i32
+  br label %L3
+L2:
+  br label %L3
+L3:
+  %t3 = phi i32 [ %t2, %L1 ], [ 0, %L2 ]
+  ret i32 %t3
+}
+
+$"??$Dir@D@Names@@YAHPEBD@Z" = comdat any
+
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

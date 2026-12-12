@@ -311,6 +311,10 @@ struct Expr {
     u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
                         // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])
 };
+// An expression of the declared type `type` (an object or a parameter), as a call's argument
+// would be (sema_expr.cpp).
+Expr declared_expr(Sema* s, QualType type, bool is_object);
+
 UC_ASSERT_PLAIN_DATA(Expr);
 
 // An expression of a declared type: a reference names what it refers to. `is_object` for a

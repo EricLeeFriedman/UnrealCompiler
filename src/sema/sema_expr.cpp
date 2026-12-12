@@ -9634,6 +9634,8 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
 
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
 
+Expr declared_expr(Sema* s, QualType type, bool is_object) { return of_declared(s, type, is_object); }
+
 u32 definition_of(Sema* s, u32 fn, u32 inst) {
     u32 found = function_definition(s, fn, inst);
     const Parser* p = s->p;

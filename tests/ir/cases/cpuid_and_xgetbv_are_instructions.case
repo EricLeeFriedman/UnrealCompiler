@@ -1,0 +1,12 @@
+extern "C" void __cpuid(int info[4], int leaf);
+extern "C" void __cpuidex(int info[4], int leaf, int sub);
+extern "C" unsigned long long _xgetbv(unsigned int xcr);
+int run() {
+    int info[4] = {0, 0, 0, 0};
+    __cpuid(info, 0);
+    int highest = info[0];
+    __cpuidex(info, 1, 0);
+    bool osxsave = (info[2] & (1 << 27)) != 0;
+    unsigned long long xcr0 = osxsave ? _xgetbv(0) : 3;
+    return (highest > 0 ? 1 : 0) + ((xcr0 & 3) == 3 ? 10 : 0);
+}

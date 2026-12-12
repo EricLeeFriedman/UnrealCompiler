@@ -123,5 +123,55 @@ L3:
 
 $"??$Grow@$00@Collection@@QEAAPEAURecord@0@XZ" = comdat any
 
+define weak_odr dso_local dllexport i32 @"??$Decoded@_W@Base64Size@@SAIPEB_WI@Z"(ptr %a0, i32 %a1) comdat {
+L0:
+  %v68 = alloca ptr, align 8
+  %v69 = alloca i32, align 4
+  store ptr %a0, ptr %v68, align 8
+  store i32 %a1, ptr %v69, align 4
+  %t0 = load i32, ptr %v69, align 4
+  %t1 = mul i32 %t0, 3
+  %t2 = udiv i32 %t1, 4
+  %t3 = load ptr, ptr %v68, align 8
+  %t4 = icmp ne ptr %t3, null
+  br i1 %t4, label %L1, label %L2
+L1:
+  %t5 = trunc i64 2 to i32
+  br label %L3
+L2:
+  br label %L3
+L3:
+  %t6 = phi i32 [ %t5, %L1 ], [ 0, %L2 ]
+  %t7 = add i32 %t2, %t6
+  ret i32 %t7
+}
+
+$"??$Decoded@_W@Base64Size@@SAIPEB_WI@Z" = comdat any
+
+define weak_odr dso_local dllexport i32 @"??$Decoded@D@Base64Size@@SAIPEBDI@Z"(ptr %a0, i32 %a1) comdat {
+L0:
+  %v68 = alloca ptr, align 8
+  %v69 = alloca i32, align 4
+  store ptr %a0, ptr %v68, align 8
+  store i32 %a1, ptr %v69, align 4
+  %t0 = load i32, ptr %v69, align 4
+  %t1 = mul i32 %t0, 3
+  %t2 = udiv i32 %t1, 4
+  %t3 = load ptr, ptr %v68, align 8
+  %t4 = icmp ne ptr %t3, null
+  br i1 %t4, label %L1, label %L2
+L1:
+  %t5 = trunc i64 1 to i32
+  br label %L3
+L2:
+  br label %L3
+L3:
+  %t6 = phi i32 [ %t5, %L1 ], [ 0, %L2 ]
+  %t7 = add i32 %t2, %t6
+  ret i32 %t7
+}
+
+$"??$Decoded@D@Base64Size@@SAIPEBDI@Z" = comdat any
+
 @.str.0 = private unnamed_addr constant [3 x i16] [i16 97, i16 98, i16 0], align 2
 

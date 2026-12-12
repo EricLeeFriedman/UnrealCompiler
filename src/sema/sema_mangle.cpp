@@ -1573,6 +1573,21 @@ bool sema_exported_base(Sema* s, u32 inst) {
     return false;
 }
 
+// Whether function `a` of `a_inst` and `b` of `b_inst` are one function: one name for both (an
+// instance a call made and one an explicit instantiation made, or a template declared and then
+// defined).
+static bool same_function(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst) {
+    if (s->p->decls.data[a].name != s->p->decls.data[b].name) return false;
+    Temp temp = temp_begin(&s->scratch);
+    u64 first = s->scratch.pos;
+    bool same = sema_mangle(s, a, a_inst, &s->scratch);
+    u64 second = s->scratch.pos;
+    same = same && sema_mangle(s, b, b_inst, &s->scratch) && s->scratch.pos - second == second - first &&
+           std::memcmp(s->scratch.base + first, s->scratch.base + second, second - first) == 0;
+    temp_end(temp);
+    return same;
+}
+
 // Whether the tokens from `at` up to `name` are a qualifier, "A<int>::B::" or "::A::".
 static bool qualifier_reaches(const Sema* s, u32 at, u32 name) {
     if (at < name && tok_is(s, at, Tok::ColonColon)) ++at;
@@ -1634,6 +1649,12 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
                 }
             }
             if (name != 0) break;
+            // (Or a function template of the namespace with no arguments written, named alone:
+            // "template TStringBuilder<64> GetVersePackageDirForAssets(FStringView Name);".)
+            if (tok_is(s, open - 1, Tok::Identifier) && kw_at(s, open - 1) == Kw::none && open - 1 > tmpl + 1 && !tok_is(s, open - 2, Tok::ColonColon)) {
+                name = open - 1;
+                break;
+            }
             open = skip_group(s, open, end) - 1;
         }
         if (name == 0 || open >= end) return;
@@ -1645,7 +1666,6 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
         u32 inst = 0;
         bool of_namespace = false;
         if (!tok_is(s, name - 1, Tok::ColonColon)) {
-            if (less == 0) return;
             of_namespace = true;
         } else {
             u32 first = 0;
@@ -1657,7 +1677,6 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
             bool is_namespace = false;
             if (!read_qualifier(s, first, name - 1, Env{0, p->global_decl}, &type, &is_namespace, &why)) return;
             if (is_namespace) {
-                if (less == 0) return;
                 of_namespace = true;
             } else {
                 if (type == 0 || is_unresolved(s, type)) return;
@@ -1667,7 +1686,6 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
                 def = tag_definition(s, c.a);
                 if (def == 0) def = c.a;
                 if (c.d != 0 && (!class_pattern(s, c.a, c.d, &def, &inst, &why) || inst == 0)) return;
-                if (less == 0 && inst == 0) return;  // (a class that is no template's: nothing to make)
             }
         }
         u32 after = skip_group(s, open, end);
@@ -1697,6 +1715,26 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
             temp_end(temp);
             return;
         }
+        // (With no arguments written, "template uint32 FBase64::GetDecodedDataSize(const WIDECHAR*
+        // Source, uint32 Length);": the parameters' types deduce them, as a call's would.)
+        Expr params[32] = {};
+        bool params_read = less == 0 && written <= 32;
+        for (u32 t = open + 1, k = 0; params_read && k < written; ++k) {
+            u32 stop = t;
+            while (stop < close && !tok_is(s, stop, Tok::Comma)) {
+                stop = tok_is(s, stop, Tok::LParen) || tok_is(s, stop, Tok::LSquare) ? skip_group(s, stop, close)
+                       : tok_is(s, stop, Tok::Less) && skip_template_args(s, stop) != 0 ? skip_template_args(s, stop)
+                                                                                         : stop + 1;
+            }
+            QualType type = read_type_id(s, t, stop, Env{0, p->global_decl});
+            if ((type == 0 || is_unresolved(s, type)) && stop > t + 1 && tok_is(s, stop - 1, Tok::Identifier)) {
+                // (Without the parameter's name: "const WIDECHAR* Source".)
+                type = read_type_id(s, t, stop - 1, Env{0, p->global_decl});
+            }
+            params_read = type != 0 && !is_unresolved(s, type);
+            if (params_read) params[k] = declared_expr(s, type, false);
+            t = stop + 1;
+        }
         const u32* named = of_namespace ? templates.find(ident) : nullptr;
         u32 at = named != nullptr ? *named : 0;
         for (u32 child = of_namespace ? (at != 0 ? chain.data[at - 1].decl : 0) : p->decls.data[def].first_child; child != 0;
@@ -1711,7 +1749,14 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
                 if (deduce_call(s, template_key(s, child), inst, args.data, args.count, nullptr, kDeduceAddress, &made_inst) != 1 || made_inst == 0) continue;
                 fn = d.target;
                 fn_inst = made_inst;
-            } else if (d.kind != DeclKind::Function || d.name != ident || (d.flags & (kDeclTemplated | kDeclFriend))) {
+            } else if (d.kind == DeclKind::FunctionTemplate) {
+                if (!params_read || d.name != ident || d.target == 0) continue;
+                u32 made_inst = 0;
+                if (deduce_call(s, template_key(s, child), inst, nullptr, 0, params, written, &made_inst) != 1 || made_inst == 0) continue;
+                fn = d.target;
+                fn_inst = made_inst;
+            } else if (inst == 0 || d.kind != DeclKind::Function || d.name != ident || (d.flags & (kDeclTemplated | kDeclFriend))) {
+                // (A member of a class that is no template's is no instance: nothing to make.)
                 continue;
             }
             QualType ft = decl_type(s, fn, fn_inst);
@@ -1771,7 +1816,11 @@ u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst) {
         // (Exported where an "extern template" declaration of the same says so.)
         for (u32 i = 0; i < s->explicit_instances.count; ++i) {
             ExplicitInstance* made = &s->explicit_instances.data[i];
-            for (u32 k = 0; k < declared.count && !made->exported; ++k) made->exported = declared.data[k].decl == made->decl && declared.data[k].inst == made->inst;
+            for (u32 k = 0; k < declared.count && !made->exported; ++k) {
+                const ExplicitInstance other = declared.data[k];
+                made->exported = (other.decl == made->decl && other.inst == made->inst) ||
+                                 (other.decl != 0 && made->decl != 0 && other.inst != made->inst && same_function(s, other.decl, other.inst, made->decl, made->inst));
+            }
         }
         temp_end(temp);
     }

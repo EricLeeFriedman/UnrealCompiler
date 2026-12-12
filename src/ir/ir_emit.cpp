@@ -7619,6 +7619,50 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  call void @llvm.prefetch.p0(ptr %.*s, i32 %u, i32 %u, i32 1)\n", S(where.text), static_cast<u32>((hint.bits >> 2) & 1), static_cast<u32>(hint.bits & 3));
         return v;
     }
+    if ((str_eq(name, str_lit("__cpuid")) && argc == 2) || (str_eq(name, str_lit("__cpuidex")) && argc == 3)) {
+        // The processor's identification: the cpuid instruction for the leaf (and subleaf), its
+        // four results stored in the int[4] given, as clang does it.
+        Val info = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        Str leaf = to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 32, false, 0, false}, false);
+        if (e->why != nullptr) return Val{};
+        Str sub = str_lit("0");
+        if (argc == 3) {
+            sub = to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 32, false, 0, false}, false);
+            if (e->why != nullptr) return Val{};
+        }
+        if (info.scalar.kind != kPointer) return fail(e, "a cpuid whose results go to no array");
+        ensure_block(e);
+        Str all = temp_name(e);
+        putf(e->out, "  %.*s = call { i32, i32, i32, i32 } asm sideeffect \"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx},~{dirflag},~{fpsr},~{flags}\"(i32 %.*s, i32 %.*s)\n",
+             S(all), S(leaf), S(sub));
+        for (u32 k = 0; k < 4; ++k) {
+            Str one = temp_name(e);
+            putf(e->out, "  %.*s = extractvalue { i32, i32, i32, i32 } %.*s, %u\n", S(one), S(all), k);
+            Str at = offset_address(e, info.text, k * 4);
+            putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(one), S(at));
+        }
+        return v;
+    }
+    if (str_eq(name, str_lit("_xgetbv")) && argc == 1) {
+        // An extended control register: the xgetbv instruction, its two halves joined.
+        Str which = to_scalar(e, rvalue(e, args[0]), Scalar{kInt, 32, false, 0, false}, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Str both = temp_name(e);
+        putf(e->out, "  %.*s = call { i32, i32 } asm sideeffect \"xgetbv\", \"={ax},={dx},{cx},~{dirflag},~{fpsr},~{flags}\"(i32 %.*s)\n", S(both), S(which));
+        Str low = temp_name(e);
+        Str high = temp_name(e);
+        putf(e->out, "  %.*s = extractvalue { i32, i32 } %.*s, 0\n  %.*s = extractvalue { i32, i32 } %.*s, 1\n", S(low), S(both), S(high), S(both));
+        Str low64 = temp_name(e);
+        Str high64 = temp_name(e);
+        Str shifted = temp_name(e);
+        putf(e->out, "  %.*s = zext i32 %.*s to i64\n  %.*s = zext i32 %.*s to i64\n  %.*s = shl i64 %.*s, 32\n", S(low64), S(low), S(high64), S(high), S(shifted),
+             S(high64));
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = or i64 %.*s, %.*s\n", S(v.text), S(shifted), S(low64));
+        return v;
+    }
     if ((str_eq(name, str_lit("_mm_getcsr")) && argc == 0) || (str_eq(name, str_lit("_mm_setcsr")) && argc == 1)) {
         // The SSE control and status register, through memory as the instructions have it.
         bool get = argc == 0;
@@ -8708,7 +8752,7 @@ Val call_expr(Emit* e, u32 node) {
         if (cd.kind == DeclKind::Function && cd.name != 0 && cd.name < kNameSpecial && home_scope(p, callee).kind != ScopeKind::Class) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
-                                                   "_mm_mfence", "_mm_pause", "_mm_getcsr", "_mm_setcsr", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
+                                                   "_mm_mfence", "_mm_pause", "_mm_getcsr", "_mm_setcsr", "__cpuid", "__cpuidex", "_xgetbv", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
                                                    "_exception_info", "_exception_code"};
             bool is_declared = false;

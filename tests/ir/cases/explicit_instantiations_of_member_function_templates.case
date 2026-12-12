@@ -25,3 +25,9 @@ public:
 };
 template <bool Cached> Collection::Record* Collection::Grow() { r.k += Cached ? 2 : 1; return &r; }
 template __declspec(dllexport) Collection::Record* Collection::Grow<true>();
+struct Base64Size {
+    template <typename C> static unsigned Decoded(const C* src, unsigned len);
+};
+template <typename C> unsigned Base64Size::Decoded(const C* src, unsigned len) { return len * 3 / 4 + (src != nullptr ? static_cast<unsigned>(sizeof(C)) : 0u); }
+template __declspec(dllexport) unsigned Base64Size::Decoded(const wchar_t* src, unsigned len);
+template __declspec(dllexport) unsigned Base64Size::Decoded(const char* src, unsigned len);

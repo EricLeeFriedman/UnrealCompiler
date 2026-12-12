@@ -9,3 +9,10 @@ namespace Algo {
 namespace Poly { template <typename R> R Plane(R a, R b) { return a * b; } }
 template float Poly::Plane<float>(float a, float b);
 int run() { double v[3] = {1.0, 2.0, 3.0}; return static_cast<int>(Algo::Global<double>(v, 3)) + Algo::Global<int, double>(v) * 10 + static_cast<int>(Poly::Plane<float>(2.f, 3.f)) * 100; }
+namespace Names {
+    template <typename C> int Dir(const C* name);
+    template <typename C> int Dir(const C* name) { return name != nullptr ? static_cast<int>(sizeof(C)) : 0; }
+    template int Dir(const wchar_t* name);
+    extern template __declspec(dllexport) int Dir(const char* name);
+    template int Dir(const char* name);
+}

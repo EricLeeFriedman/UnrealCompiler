@@ -5582,7 +5582,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         if (r.kind == Overload::Chosen && (r.worst == 1 || declares) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                             note = (u64{r.inst} << 32) | r.decl;
                         } else if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated) && r.decl != 0 &&
-                                   canonical_type(s, operands[1].type).kind == TypeKind::Record && (canonical(s, operands[1].type) & ~kQualMask) != self) {
+                                   (canonical_type(s, operands[1].type).kind == TypeKind::Record || canonical_type(s, operands[1].type).kind == TypeKind::Closure) &&
+                                   (canonical(s, operands[1].type) & ~kQualMask) != self) {
                             // (Or one the class declares, given an object of another class that is
                             // not derived from it, where the class declares no constructor: the
                             // copy and the move it is given take only objects of itself, so are no
@@ -5595,7 +5596,9 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             u32 def = 0;
                             u32 env = 0;
                             Why why = Why::None;
-                            bool related = !is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &derived, &base_why, 0) || derived;
+                            // (A lambda's closure is derived from no class: "Visibility = [] { ... }" by
+                            // operator=(TFunction<bool()>).)
+                            bool related = rc.kind == TypeKind::Record && (!is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &derived, &base_why, 0) || derived);
                             bool constructs = !class_pattern(s, sc.a, sc.d, &def, &env, &why) || declares_constructor(s, def);
                             if (constructs && class_pattern(s, sc.a, sc.d, &def, &env, &why)) {
                                 // (Or one whose constructors certainly make nothing of it: "Reverb =

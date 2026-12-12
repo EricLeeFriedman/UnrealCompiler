@@ -1837,6 +1837,51 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }
 
+// Whether the constraint at `node` has, among the parts it is a conjunction of, an atomic one
+// of its own: not a concept's name ("C<T>" is the concept's own constraint, which another
+// template's may share). Such a part is in no other template's constraints, so they cannot
+// subsume this one's ([temp.constr.order]).
+static bool constraint_has_own_atom(const Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren) return constraint_has_own_atom(s, n.first, depth + 1);
+    if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::AmpAmp) {
+        return constraint_has_own_atom(s, n.first, depth + 1) || constraint_has_own_atom(s, n.last, depth + 1);
+    }
+    if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::PipePipe) return false;
+    if (n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Concept) return false;
+    return n.kind != NodeKind::Name;
+}
+
+bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
+    const Parser* p = s->p;
+    u32 a_fn = p->decls.data[a].target;
+    u32 b_fn = p->decls.data[b].target;
+    if (a == b || a_fn == 0 || b_fn == 0 || function_template_again(s, a, b)) return false;
+    if (!deducible_from(s, a, b, argc) || !deducible_from(s, b, a, argc) || reference_qualifier_order(s, a, b, argc) != 0) return false;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    for (u32 i = 0; i < da.count; ++i) {
+        if (is_constrained_param(s, da.params[i])) return false;
+    }
+    for (u32 i = 0; i < db.count; ++i) {
+        if (is_constrained_param(s, db.params[i])) return false;
+    }
+    if (trailing_requires(s, a_fn) != 0 || trailing_requires(s, b_fn) != 0) return false;
+    // Neither constrained, or each by a requires-clause with a part of its own, which the
+    // other's does not imply.
+    u32 a_clause = leading_requires(s, a_fn);
+    u32 b_clause = leading_requires(s, b_fn);
+    if ((a_clause == 0) != (b_clause == 0)) return false;
+    if (a_clause == 0) return true;
+    const u32* a_node = p->requires_clauses.find(a_clause);
+    const u32* b_node = p->requires_clauses.find(b_clause);
+    return a_node != nullptr && b_node != nullptr && constraint_has_own_atom(s, *a_node, 0) && constraint_has_own_atom(s, *b_node, 0);
+}
+
 int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;

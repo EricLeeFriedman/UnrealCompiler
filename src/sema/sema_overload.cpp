@@ -2341,7 +2341,40 @@ OverloadResult choose(Set* set) {
             return out;
         }
     }
-    if (maybe == 0 && viable > 1) {
+    if (maybe == 0 && viable >= 2 && viable <= 8) {
+        // Two templates of a namespace, alike for these arguments, better than every other
+        // candidate and certainly as specialized as each other: "CoerceToPointer<T>(Other)" of
+        // two "(const U&)" ones (ObjectPtr.h).
+        u32 pair[2] = {};
+        u32 found = 0;
+        bool two = true;
+        for (u32 i = 0; i < set->list.count && two; ++i) {
+            if (set->list.data[i].state != kViable) continue;
+            bool beaten = false;
+            for (u32 k = 0; k < set->list.count && !beaten; ++k) {
+                if (k != i && set->list.data[k].state == kViable) beaten = compare_candidates(s, set->list.data[k], set->list.data[i]) < 0;
+            }
+            if (beaten) continue;
+            if (found == 2) two = false;
+            if (two) pair[found++] = i;
+        }
+        two = two && found == 2;
+        for (u32 i = 0; i < set->list.count && two; ++i) {
+            if (i == pair[0] || i == pair[1] || set->list.data[i].state != kViable) continue;
+            two = compare_candidates(s, set->list.data[pair[0]], set->list.data[i]) < 0 && compare_candidates(s, set->list.data[pair[1]], set->list.data[i]) < 0;
+        }
+        const Candidate& a = set->list.data[pair[0]];
+        const Candidate& b = set->list.data[pair[1]];
+        bool tied = two && a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && !a.reversed && !b.reversed && !a.has_object && !b.has_object &&
+                    !a.tmpl_of_instance && !b.tmpl_of_instance && !a.inherited && !b.inherited && a.implicit == kImplicitNone && b.implicit == kImplicitNone &&
+                    a.conv_count == b.conv_count && function_ends_in_pack(s, a.tmpl) == function_ends_in_pack(s, b.tmpl);
+        for (u32 i = 0; i < a.conv_count && tied; ++i) {
+            Rank rank = a.conv[i].rank;
+            tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
+        }
+        if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count)) out.surely_ambiguous = true;
+    }
+    if (maybe == 0 && viable > 1 && !out.surely_ambiguous) {
         out.surely_ambiguous = true;
         for (const Candidate& c : set->list) {
             if (c.state != kViable) continue;

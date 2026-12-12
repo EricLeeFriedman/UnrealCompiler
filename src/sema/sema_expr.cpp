@@ -6865,6 +6865,8 @@ bool no_such_member(Sema* s, const Type& oc, u32 tok) {
     if (name.kind != Tok::Identifier || name.reserved != 0) return false;
     // (A lambda's closure has no member a name names: its only one is its operator().)
     if (oc.kind == TypeKind::Closure) return true;
+    // (Nor has a number, an enum or a pointer any: "std::declval<bool>().Value".)
+    if (oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::Pointer || oc.kind == TypeKind::MemberPointer) return true;
     if (oc.kind != TypeKind::Record) return false;
     u32 found = 0;
     u32 inst = 0;
@@ -7688,6 +7690,16 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
     Sema* s = t->s;
     u32 decl = 0;
     u32 inst = 0;
+    if (n.kind == NodeKind::Member) {
+        // (A member access, "decltype(std::declval<T>().Value)": the data member's declared type.)
+        u32 quals = 0;
+        u8 category = 0;
+        if (!member_decl(t, n, &decl, &inst, &quals, &category, 0)) return 0;
+        DeclKind member_kind = s->p->decls.data[decl].kind;
+        if (member_kind != DeclKind::Field && member_kind != DeclKind::Var) return 0;
+        QualType declared = expr_decl_type(s, decl, inst);
+        return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
+    }
     if (n.kind != NodeKind::Name || !resolve_name(t, n, &decl, &inst)) return 0;
     // (A member a using-declaration names, "using FVector2d::X;" then "decltype(X)".)
     through_using(s, &decl, &inst);
@@ -7840,6 +7852,20 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         }
         bool member_address = n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Amp) && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name;
         bool other = n.kind == NodeKind::Construct || n.kind == NodeKind::Binary || n.kind == NodeKind::Comma || n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast;
+        if (n.kind == NodeKind::Member && env.of != 0) {
+            // A member of an object, "decltype(std::declval<FV>().Value)": the member's declared type.
+            Typer t = {};
+            t.s = s;
+            t.env = env;
+            t.function = env.of;
+            t.judging = true;
+            ++s->unevaluated;
+            Expr e = type_expr(&t, *kept, 0);
+            QualType declared = e.type != 0 && !t.invalid ? declared_type_of_name(&t, n) : 0;
+            --s->unevaluated;
+            if (t.invalid) *invalid = true;
+            return declared;
+        }
         if ((n.kind == NodeKind::Call || member_address || other) && env.of != 0) {
             // A call, "struct G : decltype(f<int>(0)) {}": typed where it is written. (Or an
             // address of a name, "using PT = decltype(&FB::GetFName);"; or a cast or an operator,

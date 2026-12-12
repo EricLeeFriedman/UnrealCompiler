@@ -314,6 +314,9 @@ struct Emit {
     bool special_body;     // set for one object of a class with virtual bases: it is the special member
                            //   being generated itself, made member by member and not by a call of it
     bool part_call;        // set for one call of a constructor: of a base's part (its last argument 0)
+    bool delegate;         // set for one object made: by the constructor that hands it to another,
+                           //   which is told the object is whole as this one was ("%is_most_derived")
+    bool delegate_call;    // set for one call of a constructor: as `delegate`, for that call
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
     u32 epilogue;          // a destructor: the label where that begins
@@ -6158,6 +6161,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->direct = false;
     bool part_call = e->part_call;
     e->part_call = false;
+    bool delegate_call = e->delegate_call;
+    e->delegate_call = false;
     // (A constructor is called for an object at `constructed`, not for an expression.)
     Expr typed = constructed.len != 0 || e->call_type != 0 ? Expr{} : body_expr(&e->typer, node);
     if (constructed.len == 0 && e->call_type == 0 && typed.type == 0) return fail(e, "a call with no type");
@@ -6667,7 +6672,13 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if (args[i].scalar.kind == kNone || args[i].scalar.kind == kVoid) return fail(e, "an argument of this type");
         putf(e->out, "%s%s %.*s", reg_type(args[i].scalar), args[i].scalar.kind == kBool ? " zeroext" : "", S(args[i].text));
     }
-    if (constructed.len != 0 && constructor_takes_flag(s, callee, callee_inst)) putf(e->out, ", i32 %d", part_call ? 0 : 1);
+    if (constructed.len != 0 && constructor_takes_flag(s, callee, callee_inst)) {
+        if (delegate_call) {
+            put(e->out, str_lit(", i32 %is_most_derived"));
+        } else {
+            putf(e->out, ", i32 %d", part_call ? 0 : 1);
+        }
+    }
     put(e->out, str_lit(")\n"));
     if (result.how == kPassCoerced) {
         // The integer is the object's bytes.
@@ -9720,6 +9731,8 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     // (A base's part: its constructor is told so, and does not make the virtual bases.)
     bool part = e->part;
     e->part = false;
+    bool delegate = e->delegate;
+    e->delegate = false;
     if (e->why != nullptr) return;
     if (plain_layout(s, type) == nullptr) {
         fail(e, "an object of a class that is not plain");
@@ -9915,6 +9928,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 u32 at = 0;
                 for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) items[at++] = arg;
                 e->part_call = part;
+                e->delegate_call = delegate;
                 list_constructed(e, r, items, count, to);
                 return;
             }
@@ -9946,6 +9960,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             }
         }
         e->part_call = part;
+        e->delegate_call = delegate;
         list_constructed(e, r, args, argc, to);
         return;
     }
@@ -10084,6 +10099,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         }
     }
     e->part_call = part;
+    e->delegate_call = delegate;
     emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, to);
 }
 
@@ -10941,6 +10957,9 @@ Val expr(Emit* e, u32 node) {
                 if (cc.kind != TypeKind::Record || !tok_is(s, tn.extra, Tok::Comma) || name.kind != Tok::Identifier || !tok_is(s, tn.extra + 2, Tok::RParen) ||
                     lookup_in_class(s, cc.a, cc.d, name.ident, &member, &member_inst, &why, 0) != Found::Yes ||
                     s->p->decls.data[member].kind != DeclKind::Field) {
+                    // (A member of a member, "offsetof(S, Position.High)": the constant it is.)
+                    Value known = {};
+                    if (eval_node(s, node, e->typer.env, &known, &why)) return constant(e, type_builtin(s, Builtin::ULongLong), known.bits);
                     return fail(e, "an offsetof of this form");
                 }
                 QualType member_type = decl_type(s, member, member_inst);
@@ -14555,7 +14574,9 @@ void member_initializers(Emit* e, u32 fn) {
         bool by_name = name.kind == Tok::Identifier && name.ident == p->decls.data[own].name && whole_name &&
                        (mi.ref == 0 || p->decls.data[mi.ref].kind != DeclKind::Field);
         if (!by_class && !by_name) continue;
-        if (layout->vbase_count != 0) return fail(e, "a constructor that hands the object to another, of a class with virtual bases"), void();
+        // (Of a class with virtual bases: the other is told whether the object is whole as
+        // this one was, and makes them or not.)
+        e->delegate = layout->vbase_count != 0;
         construct_into(e, e->this_class & ~kQualMask, list_of(child), true, self);
         return;
     }

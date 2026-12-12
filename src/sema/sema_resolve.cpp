@@ -1229,6 +1229,11 @@ bool is_grouping(Reader* r) {
     if (t.kind == Tok::LSquare && n + 1 < r->end && tok_is(s, n + 1, Tok::LSquare)) return true;
     u32 close = skip_group(s, r->pos, r->end);
     if (r->name_tok > r->pos && r->name_tok < close) return true;
+    if (t.kind == Tok::Identifier && close == n + 2 && close < r->end && tok_is(s, close, Tok::LSquare)) {
+        // "V(Transform)[3]": the name a declaration declares, in parentheses of its own, then
+        // an array's bound (no function type is followed by one).
+        return true;
+    }
     if (t.kind == Tok::Identifier || t.kind == Tok::ColonColon) {
         Reader probe = *r;
         probe.pos = n;

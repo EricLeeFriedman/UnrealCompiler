@@ -1,0 +1,13 @@
+// "-> decltype(g(t), void())": well-formed where g(t) is, and void (nlohmann::json's to_json_fn,
+// through which "Json["VMHash"] = Hash;" converts a number). Also "decltype(expr)" as the return
+// type of a function that is no template.
+void g(int& x) { x += 1; }
+template <class T> auto f(T& t) -> decltype(g(t), void()) { g(t); }
+template <class T> auto h(T& t) -> decltype(g(t), 1) { g(t); return 2; }
+template <class T> auto k(T& t) -> decltype(void(), g(t)) { g(t); g(t); }
+template <class T> char pick(...) { return 'n'; }
+template <class T> auto pick(int) -> decltype(f(*(T*)nullptr), 'y') { return 'y'; }
+struct NoG {};
+decltype(g(*(int*)nullptr), void()) f1(int& x) { x *= 3; }
+decltype(1 + 2L) f2() { return 40; }
+int run() { int a = 1; f(a); k(a); int b = h(a); f1(a); return a * 1000 + b * 100 + (int)f2() + (pick<int>(0) == 'y' ? 1 : 0) + (pick<NoG>(0) == 'n' ? 2 : 0); }

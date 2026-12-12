@@ -6781,6 +6781,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     bool scalar = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::Enum ||
                                   (tc.kind == TypeKind::Builtin && tc.builtin > Builtin::Void);
                     if (scalar) return 1;
+                    // ("void()": nothing, well-formed, "decltype(to_json(j, v), void())".)
+                    if (tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Void && operand == 0) return 1;
                 }
             }
             if (operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList) {
@@ -7342,7 +7344,10 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
 // operand names the template's parameters and what is declared around it but no function's
 // parameters. 0 if that is not known; *invalid if the operand certainly has no type.
 static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) {
-    if (env.inst == 0 || env.of == 0) return 0;
+    if (env.of == 0) return 0;
+    // (Outside any instance, only in a declaration that is no template's: "decltype(g(1),
+    // void()) f();".)
+    if (env.inst == 0 && ((s->p->decls.data[env.of].flags & kDeclTemplated) || decl_is_dependent(s, env.of))) return 0;
     Typer t = {};
     t.s = s;
     t.env = env;
@@ -7461,9 +7466,11 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             return 0;
         }
         bool member_address = n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Amp) && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name;
-        if ((n.kind == NodeKind::Call || member_address) && env.of != 0) {
+        bool other = n.kind == NodeKind::Construct || n.kind == NodeKind::Binary || n.kind == NodeKind::Comma || n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast;
+        if ((n.kind == NodeKind::Call || member_address || other) && env.of != 0) {
             // A call, "struct G : decltype(f<int>(0)) {}": typed where it is written. (Or an
-            // address of a name, "using PT = decltype(&FB::GetFName);".)
+            // address of a name, "using PT = decltype(&FB::GetFName);"; or a cast or an operator,
+            // "decltype(g(1), void())".)
             Typer t = {};
             t.s = s;
             t.env = env;

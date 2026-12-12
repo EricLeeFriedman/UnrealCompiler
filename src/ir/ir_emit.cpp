@@ -9194,7 +9194,19 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     if (layout == nullptr || (layout->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic | kLayoutUnion)) || layout->vbase_count != 0) return false;
     if (p->nodes.data[item].kind == NodeKind::Pack) return true;
     Expr written = body_expr(&e->typer, item);
-    return written.type != 0 && canonical_type(s, written.type).kind != TypeKind::Record;
+    if (written.type == 0) return false;
+    if (canonical_type(s, written.type).kind != TypeKind::Record) return true;
+    // (An object of another class: the object is the member's own where it converts to it, as
+    // an object of the class, of one derived from it, or by a conversion function; else the
+    // member's first member takes it, "B b{ t }" for "struct B : A {}" whose A holds a T.)
+    QualType from = canonical(s, written.type) & ~kQualMask;
+    QualType to = canonical(s, type) & ~kQualMask;
+    if (from == to) return false;
+    u64 offset = 0;
+    bool down = false;
+    if (class_offset(s, from, to, &offset, &down)) return false;
+    u32 converter_inst = 0;
+    return class_conversion_to(s, from, to, &converter_inst, false) == 0;
 }
 
 // The members of an object of a plain class from the items of a list from `first_item` on.

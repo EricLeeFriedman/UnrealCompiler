@@ -148,14 +148,12 @@ define linkonce_odr dso_local void @"??$make@H$02@@YA?AU?$Arr@H$02@@AEAY02$$CBH@
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
-  %m2 = alloca [12 x i8], align 4
   %v24 = alloca ptr, align 8
   store ptr %a0, ptr %v24, align 8
   %t0 = load ptr, ptr %v24, align 8
   call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m1, align 1
-  call void @"lambda.4"(ptr %m0, ptr sret([12 x i8]) align 4 %m2, ptr %t0, i8 %t1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m2, i64 12, i1 false)
+  call void @"lambda.4"(ptr %m0, ptr sret([12 x i8]) align 4 %ret, ptr %t0, i8 %t1)
   ret void
 }
 

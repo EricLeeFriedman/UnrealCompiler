@@ -1,0 +1,12 @@
+// "return lam(x);" of a lambda that returns an object: the lambda makes it where the caller
+// said, with no copy between (TValueOrError returned through Invoke, whose copy constructor
+// copies an FExpressionNode, which has none).
+struct Var { Var(int x) : v(x) {} Var(const Var& o) : v(o.v + 100) {} Var(Var&& o) : v(o.v + 10) {} ~Var() {} int v; };
+struct R { Var var; };
+R Make(int x) { return R{Var(x)}; }
+auto lam = [](int x) { return Make(x); };
+R A(int x) { return lam(x); }
+R B(int x) { auto l = [](int y) { return Make(y); }; return l(x); }
+template <class F, class... T> auto Invoke(F&& f, T&&... t) -> decltype(((F&&)f)((T&&)t...)) { return ((F&&)f)((T&&)t...); }
+R C(int x) { auto l = [](int y) -> R { return Make(y); }; return Invoke(l, x); }
+int run() { R c = C(3); R d = [](int y) { return Make(y); }(4); return A(1).var.v + B(2).var.v * 1000 + c.var.v * 1000000 + d.var.v * 100; }

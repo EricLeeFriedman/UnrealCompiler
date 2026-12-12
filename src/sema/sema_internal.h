@@ -324,6 +324,8 @@ struct Expr {
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
                         // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
+    QualType list_inner;  // its only initializer is a list of one initializer that is not a list,
+                          // "{{i}}": that one's type, a reference for one that is not a prvalue; 0 if not
     u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
     u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
                         // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])

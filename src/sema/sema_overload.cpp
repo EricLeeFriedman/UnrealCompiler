@@ -1314,6 +1314,21 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
+        if (!to_list && arg.list_count == 1 && arg.list_inner != 0) {
+            // (One initializer that is a list of one, "{{i}}": not, where no constructor of the
+            // class takes that inner list, "Format(Fmt, {{i}})" not of a TMap, whose
+            // std::initializer_list of pairs is not made of one number.)
+            const Type inner_ref = type_of(s, arg.list_inner);
+            bool by_ref = inner_ref.kind == TypeKind::LValueRef || inner_ref.kind == TypeKind::RValueRef;
+            Expr inner = {};
+            inner.category = kPrvalue;
+            inner.is_list = true;
+            inner.list_count = 1;
+            inner.type = by_ref ? canonical(s, inner_ref.a) & ~kQualMask : arg.list_inner & ~kQualMask;
+            inner.list_uniform = canonical_type(s, inner.type).builtin != Builtin::Void;
+            inner.list_category = !by_ref ? kPrvalue : inner_ref.kind == TypeKind::LValueRef ? kLvalue : kXvalue;
+            if (constructors_for(s, target, &inner, 1, true, true, true).kind == Overload::None) return conv_of(Rank::None);
+        }
         Conv c = conv_of(to_list ? Rank::Conversion : Rank::User);
         c.is_ref = is_ref;
         c.rref = tc.kind == TypeKind::RValueRef;

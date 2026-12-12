@@ -2716,6 +2716,9 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 // (Or a member of an unnamed union written alone in a block: of that local
                 // object.)
                 bool local = local_anonymous_class(p, decl) != 0;
+                // (Unevaluated, a member may be named with no object, "decltype(S::Arr[0])",
+                // [expr.prim.id]/3: an lvalue of its type.)
+                if (t->cls == 0 && !local && s->unevaluated != 0) return field_expr(s, decl, inst, 0);
                 if (t->cls == 0 && !local) return unknown();
                 Expr e = field_expr(s, decl, inst, t->is_const && !local ? u32{kQualConst} : 0u);
                 // clang does not promote a bit-field by its width inside a template: the width

@@ -1052,6 +1052,51 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
     return result;
 }
 
+// Whether the copy constructor a class does not declare can copy each base and field from a
+// const lvalue of it: No if one cannot be ("Off(const Off&) = delete" in a member makes the
+// class's own copy deleted), Unknown where one is not told.
+static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, decl, inst, &def, &env, &why)) return Answer::Unknown;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
+    Answer result = Answer::Yes;
+    for (u32 i = 0; i <= base_count; ++i) {
+        // The bases, then the fields.
+        u32 c = i < base_count ? 0 : p->decls.data[def].first_child;
+        for (bool first = true; first || c != 0; first = false) {
+            QualType type = 0;
+            if (i < base_count) {
+                type = type_record(s, bases[i].decl, bases[i].inst);
+            } else {
+                while (c != 0 && p->decls.data[c].kind != DeclKind::Field) c = p->decls.data[c].next;
+                if (c == 0) break;
+                type = decl_type(s, c, env);
+                c = p->decls.data[c].next;
+            }
+            if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
+            Type t = canonical_type(s, type);
+            while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);
+            if (t.kind != TypeKind::Record) continue;
+            QualType whole = type_record(s, t.a, t.d);
+            QualType operands[2] = {whole, type_reference(s, whole | kQualConst, false)};
+            Value v = {};
+            Why inner = Why::None;
+            if (!trait_value(s, Trait::IsConstructible, operands, 2, &v, &inner)) {
+                result = Answer::Unknown;
+            } else if (v.bits == 0) {
+                return Answer::No;
+            }
+            if (i < base_count) break;
+        }
+    }
+    return result;
+}
+
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
@@ -1367,6 +1412,14 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, true);
                     // (Two constructors that take it alike, surely: none is chosen.)
                     if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
+                    // (The copy the class does not declare, from an lvalue of itself, where a base
+                    // or field has a deleted copy: deleted too if that one cannot copy, terse's
+                    // ArchiveOffset in dna::Index.)
+                    if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef &&
+                        plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && class_facts(s, c0.a, c0.d, &facts, why, 0) && (facts & kClassDeletedCopy) &&
+                        implicit_copy_members(s, c0.a, c0.d) == Answer::No) {
+                        usable = Answer::No;
+                    }
                     // (A copy or move the class does not declare is taken as usable: a member's
                     // deleted copy may be one a requires-clause rules out, TOptional's.)
                     if (usable == Answer::Yes && class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedDtor))) {

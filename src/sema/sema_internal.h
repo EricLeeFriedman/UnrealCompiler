@@ -627,6 +627,9 @@ bool body_is_init_capture(Sema* s, u32 decl);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// The unnamed struct or union written alone in a block whose member `field` is, directly or
+// through unnamed ones inside it: the local object it is a member of. 0 if it is not one.
+u32 local_anonymous_class(const Parser* p, u32 field);
 // Whether the assignment at `node`, of an object of a class that declares no operator=, moves
 // what is assigned (it is not an lvalue, and the class is given an operator= that moves).
 bool body_assignment_moves(Typer* t, u32 node);

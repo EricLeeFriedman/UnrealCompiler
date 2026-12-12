@@ -2672,8 +2672,11 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
             case DeclKind::Field: {
                 // An implicit "this->": only in a member function of the field's class or of a
                 // class derived from it.
-                if (t->cls == 0) return unknown();
-                Expr e = field_expr(s, decl, inst, t->is_const ? u32{kQualConst} : 0u);
+                // (Or a member of an unnamed union written alone in a block: of that local
+                // object.)
+                bool local = local_anonymous_class(p, decl) != 0;
+                if (t->cls == 0 && !local) return unknown();
+                Expr e = field_expr(s, decl, inst, t->is_const && !local ? u32{kQualConst} : 0u);
                 // clang does not promote a bit-field by its width inside a template: the width
                 // is only settled for it when the template is instantiated.
                 if (t->in_template) e.bit_width = 0;
@@ -10511,6 +10514,18 @@ bool body_implicit_assignment(Typer* t, u32 node, QualType* cls) {
     if (chosen == nullptr || ((*chosen >> 32) != 0xFFFFFFFBu && (*chosen >> 32) != 0xFFFFFFFAu)) return false;
     *cls = QualType{static_cast<u32>(*chosen) << 3};
     return true;
+}
+
+u32 local_anonymous_class(const Parser* p, u32 field) {
+    u32 c = p->decls.data[field].parent;
+    for (u32 steps = 0; c != 0 && steps < 16; ++steps) {
+        const Decl& d = p->decls.data[c];
+        if (d.kind != DeclKind::Class) return 0;
+        if (d.reserved & kClassAnonymousLocal) return c;
+        if (!(d.reserved & kClassAnonymousMember)) return 0;
+        c = d.parent;
+    }
+    return 0;
 }
 
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {

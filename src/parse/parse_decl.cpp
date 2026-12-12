@@ -1909,11 +1909,12 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         // Only a type: "struct S { ... };", "friend class X;".
         give(p, &ds.orphans);
         if (!ds.has_type && p->pos == ds.first_tok) return fail(p, "expected a declaration");
-        if (ctx == DeclCtx::Class && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0) {
-            // "union { int a; float b; };" in a class is a member object of that type.
+        if ((ctx == DeclCtx::Class || ctx == DeclCtx::Block) && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0) {
+            // "union { int a; float b; };" in a class is a member object of that type. (In a
+            // block, a local object of it, "union { const void* as_void; T as_T; };".)
             Decl* tag = &p->decls.data[ds.tag_decl];
             if (tag->kind == DeclKind::Class && tag->name == 0 && !(tag->flags & kDeclTypedefName)) {
-                tag->reserved = kClassAnonymousMember;
+                tag->reserved = ctx == DeclCtx::Class ? kClassAnonymousMember : kClassAnonymousLocal;
                 // (Its members are the class's own, found by name before any outside it.)
                 if (tag->own_scope != 0) scope_link(p, p->scope, tag->own_scope);
             }

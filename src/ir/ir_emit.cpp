@@ -4554,6 +4554,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         return fail(e, "an expression that should be a constant and has no value here");
     }
     if (d.kind == DeclKind::TemplateValueParam) return constant_expr(e, node, typed.type);
+    if (u32 local = d.kind == DeclKind::Field ? local_anonymous_class(p, decl) : 0; local != 0) {
+        // A member of an unnamed union alone in a block: of that local object.
+        char* text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        int len = std::snprintf(text, 16, "%%v%u", local);
+        return field_of(e, Str{text, static_cast<u64>(len)}, type_record(s, tag_key(s, local), e->typer.body_inst), decl, typed.type, typed.bit_width);
+    }
     if (d.kind == DeclKind::Field) {
         // A member named alone in a member function: this->m.
         Str self = this_pointer(e);
@@ -14391,6 +14397,19 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
+            if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousLocal)) {
+                // "union { const void* as_void; T as_T; };" alone in a block: a local object of
+                // it, its members named alone. (Its slot is named by the union's declaration.)
+                Why why = Why::None;
+                u64 size = 0;
+                u32 align = 0;
+                if (!sema_size_align(s, type_record(s, tag_key(s, decl), e->typer.body_inst), &size, &align, &why)) {
+                    fail(e, "an unnamed union in a block whose size is not known");
+                    return;
+                }
+                putf(e->out, "  %%v%u = alloca [%llu x i8], align %u\n", decl, static_cast<unsigned long long>(size), align);
+                continue;
+            }
             if ((d.kind != DeclKind::Var && d.kind != DeclKind::Decomposition && d.kind != DeclKind::Binding) || d.parent != n.last) continue;
             if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) continue;  // not in the frame
             e->at_tok = d.tok;  // (where a failure here is said to be)

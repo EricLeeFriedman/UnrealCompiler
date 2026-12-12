@@ -2107,6 +2107,11 @@ bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth) {
         }
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
             return names_beyond_written(d, c.a, written, depth + 1);
+        case TypeKind::DependentArray: {
+            // ("float[N]" for "f<1>(...)": its element, and the parameter that is its bound.)
+            int slot = c.b != 0 ? slot_of(d, c.b) : -1;
+            return slot < 0 || static_cast<u32>(slot) >= written || names_beyond_written(d, c.a, written, depth + 1);
+        }
         case TypeKind::Function: {
             // ("f<T>(lambda)" for "TFunction<void(T&)>&&": its result and each parameter.)
             if (names_beyond_written(d, c.a, written, depth + 1)) return true;

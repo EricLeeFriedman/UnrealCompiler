@@ -4574,6 +4574,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         judge_chosen(t, picked);
     }
     if (r.kind == Overload::None) t->invalid = true;
+    if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) {
+        // (Where it is judged whether the call is well-formed, a call no candidate is certainly
+        // the best for is not: "decltype(CoerceToPointer<T>(std::declval<U>()))".)
+        t->invalid = true;
+        return unknown();
+    }
     if (r.kind == Overload::Chosen && qualified_member && p->decls.data[r.decl].kind == DeclKind::Function && p->decls.data[r.decl].name != kNameConstructor &&
         !is_static_member(s, r.decl)) {
         // "T::query(p)" of a member function that is not static, from where there is no

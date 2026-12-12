@@ -155,6 +155,9 @@ int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u3
 // have constraints (which subsumes which is not worked out).
 u32 param_constraint_word(const Sema* s, u32 param);
 int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc);
+// Whether two function templates are certainly as specialized as each other for a call with
+// `argc` arguments: each deducible from the other, and neither more constrained.
+bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // Whether function templates `a` and `b` look like two declarations of one template: in one
 // scope, with as many template parameters and function parameters, each one's parameter types
 // deducible from the other's, and no constraint on either. Two that a call finds both viable
@@ -672,6 +675,8 @@ struct OverloadResult {
                     //   only by a user-defined conversion
     bool surely_ambiguous;  // kWhyAmbiguous between functions that are not templates, nothing maybe,
                             // every argument by a standard conversion: no rule left out decides it
+                            // (or between two templates of a namespace certainly as specialized as
+                            // each other, function_templates_surely_tied)
     u8 user_operands;  // Chosen: bit i if argument i (operand i, for an operator) goes through a
                        // constructor or a conversion function, or into an ellipsis
     Expr value;

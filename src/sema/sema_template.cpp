@@ -1192,6 +1192,13 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         // "T&&" with T the template's own: an lvalue argument makes T a reference to it.
         bool forwarding = pt.kind == TypeKind::RValueRef && inner.kind == TypeKind::Param && qt_quals(pattern) == 0 && slot_of(d, inner.a) >= 0 && !d->class_params;
         if (forwarding && arg.category == kLvalue) from = type_reference(s, from, false);
+        // (A class template's "T&&" in a guide made from a constructor, given an lvalue: T is
+        // deduced as the argument's type, and an rvalue reference to it does not bind to an
+        // lvalue, "TOptional(*Found)" by "TOptional(OptionalType&&)".)
+        if (d->class_params && pt.kind == TypeKind::RValueRef && inner.kind == TypeKind::Param && slot_of(d, inner.a) >= 0 && arg.category == kLvalue &&
+            type_of(s, from).kind != TypeKind::Function) {
+            return false;
+        }
         // A reference to a more qualified type binds too.
         if (!forwarding) from |= qt_quals(pattern);
         // (To an array of more qualified elements, "const T (&)[N]", likewise: an array's

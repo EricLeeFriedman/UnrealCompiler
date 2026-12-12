@@ -3269,7 +3269,7 @@ QualType context_type_named(Typer* t, u32 ident) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (t->env.of == 0) return 0;
-    for (u32 sc = p->decls.data[t->env.of].scope, steps = 0; sc > 1 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+    for (u32 sc = p->decls.data[t->env.of].scope, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
         const Scope& scope = p->scopes.data[sc];
         if (scope.kind == ScopeKind::Class && scope.owner != 0) {
             u32 cls = scope.owner;

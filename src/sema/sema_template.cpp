@@ -1536,7 +1536,13 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
                 }
                 continue;
             }
-            if (!is_unresolved(s, param)) continue;  // (whether the argument converts is the constructor's to say, once chosen)
+            if (!is_unresolved(s, param)) {
+                // (A guide whose parameter the argument certainly does not convert to does not
+                // take it: "TAutoConsoleVariable(uint32 Flags, const TCHAR* Name, const T&, ...)"
+                // given a name first, beside "(const TCHAR* Name, const T&, ...)".)
+                if (expr_converts(s, args[i], param) == 0) fits = false;
+                continue;
+            }
             fits = deduce_from_argument(&deduction, param, args[i]);
         }
         if (pack && fits) {

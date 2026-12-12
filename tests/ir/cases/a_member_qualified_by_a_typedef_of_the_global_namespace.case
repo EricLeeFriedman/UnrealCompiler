@@ -1,0 +1,18 @@
+// "this->FConfigFileMap::operator=(Other);" (ConfigCacheIni.cpp), where FConfigFileMap is a typedef
+// of the global namespace for the private base TMap<FString, FConfigSection>: the qualifier after
+// "->", which the parser does not look up, found in the namespaces around the function, the global
+// one too.
+template<class K, class V> struct Map { K k; V v; Map& operator=(const Map& o) { k = o.k + 1; v = o.v; return *this; } Map& operator=(Map&& o) { k = o.k + 2; v = o.v; return *this; } };
+typedef Map<int, int> FileMap;
+class File : private FileMap {
+public:
+    int w;
+    File& operator=(const File& o) { this->FileMap::operator=(o); w = o.w; return *this; }
+    File& operator=(File&& o) { FileMap::operator=(static_cast<FileMap&&>(o)); w = o.w; return *this; }
+    int key() const { return k; }
+};
+
+struct B { int k; B& operator=(const B& o) { k = o.k + 1; return *this; } int get() const { return k; } };
+typedef B BB;
+struct D : B { D& operator=(const D& o) { this->BB::operator=(o); return *this; } int g2() { return this->BB::get(); } };
+int run() { File a{}, b{}; a = b; File c{}; c = static_cast<File&&>(b); D x{}, y{}; x = y; return a.key() * 10 + c.key() + x.g2() * 100; }

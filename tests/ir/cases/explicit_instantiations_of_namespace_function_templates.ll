@@ -1,6 +1,8 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+@"?NamedHit@@3UHit@@B" = dso_local constant [4 x i8] c"\04\00\00\00", align 4
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v46 = alloca [3 x double], align 8
@@ -129,6 +131,45 @@ L3:
 }
 
 $"??$Dir@D@Names@@YAHPEBD@Z" = comdat any
+
+define weak_odr dso_local i32 @"??$Convert@UHit@@@@YAHHPEAUHit@@AEAU?$List@UHit@@@@@Z"(i32 %a0, ptr %a1, ptr %a2) comdat {
+L0:
+  %v81 = alloca i32, align 4
+  %v82 = alloca ptr, align 8
+  %v83 = alloca ptr, align 8
+  store i32 %a0, ptr %v81, align 4
+  store ptr %a1, ptr %v82, align 8
+  store ptr %a2, ptr %v83, align 8
+  %t0 = load i32, ptr %v81, align 4
+  %t1 = load ptr, ptr %v83, align 8
+  %t2 = getelementptr inbounds i8, ptr %t1, i64 8
+  store i32 %t0, ptr %t2, align 4
+  %t3 = load i32, ptr %v81, align 4
+  %t4 = load ptr, ptr %v82, align 8
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = add nsw i32 %t3, %t5
+  ret i32 %t6
+}
+
+$"??$Convert@UHit@@@@YAHHPEAUHit@@AEAU?$List@UHit@@@@@Z" = comdat any
+
+define weak_odr dso_local i32 @"??$Convert@UHit@@@@YAHHPEAUHit@@AEAU0@@Z"(i32 %a0, ptr %a1, ptr %a2) comdat {
+L0:
+  %v87 = alloca i32, align 4
+  %v88 = alloca ptr, align 8
+  %v89 = alloca ptr, align 8
+  store i32 %a0, ptr %v87, align 4
+  store ptr %a1, ptr %v88, align 8
+  store ptr %a2, ptr %v89, align 8
+  %t0 = load ptr, ptr %v88, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = load ptr, ptr %v89, align 8
+  store i32 %t1, ptr %t2, align 4
+  %t3 = load i32, ptr %v87, align 4
+  ret i32 %t3
+}
+
+$"??$Convert@UHit@@@@YAHHPEAUHit@@AEAU0@@Z" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

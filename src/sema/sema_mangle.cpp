@@ -1708,6 +1708,9 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
         u32 matched = 0;
         u32 matched_inst = 0;
         u32 count = 0;
+        u32 typed = 0;  // (of those, the ones whose parameters' types are the ones written)
+        u32 typed_inst = 0;
+        u32 typed_count = 0;
         Temp temp = temp_begin(&s->scratch);
         Array<TArg> args = {};
         args.init(&s->scratch, 8);
@@ -1717,8 +1720,12 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
         }
         // (With no arguments written, "template uint32 FBase64::GetDecodedDataSize(const WIDECHAR*
         // Source, uint32 Length);": the parameters' types deduce them, as a call's would.)
+        // (And, written or not, the parameters' types: what tells overloads of one count apart,
+        // "ConvertTraceResults<FHitSweep>(..., TArray<FHitResult>& OutHits, ...)" and "(...,
+        // FHitResult& OutHit, ...)".)
         Expr params[32] = {};
-        bool params_read = less == 0 && written <= 32;
+        QualType param_types[32] = {};
+        bool params_read = written <= 32;
         for (u32 t = open + 1, k = 0; params_read && k < written; ++k) {
             u32 stop = t;
             while (stop < close && !tok_is(s, stop, Tok::Comma)) {
@@ -1732,7 +1739,10 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
                 type = read_type_id(s, t, stop - 1, Env{0, p->global_decl});
             }
             params_read = type != 0 && !is_unresolved(s, type);
-            if (params_read) params[k] = declared_expr(s, type, false);
+            if (params_read) {
+                params[k] = declared_expr(s, type, false);
+                param_types[k] = type;
+            }
             t = stop + 1;
         }
         const u32* named = of_namespace ? templates.find(ident) : nullptr;
@@ -1761,21 +1771,28 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
             }
             QualType ft = decl_type(s, fn, fn_inst);
             if (ft == 0 || is_unresolved(s, ft) || canonical_type(s, ft).kind != TypeKind::Function || canonical_type(s, ft).c != written) continue;
-            if (matched != 0 && of_namespace) {
-                // (A template declared before it is defined is listed twice: one function.)
-                u64 mark = s->scratch.pos;
-                bool same = sema_mangle(s, matched, matched_inst, &s->scratch);
-                u64 middle = s->scratch.pos;
-                same = same && sema_mangle(s, fn, fn_inst, &s->scratch) && s->scratch.pos - middle == middle - mark &&
-                       std::memcmp(s->scratch.base + mark, s->scratch.base + middle, middle - mark) == 0;
-                arena_reset_to(&s->scratch, mark);
-                if (same) continue;
+            // (A template declared before it is defined is listed twice: one function.)
+            if (matched != 0 && of_namespace && same_function(s, matched, matched_inst, fn, fn_inst)) continue;
+            bool same_types = params_read;
+            for (u32 k = 0; k < written && same_types; ++k) {
+                QualType param = s->type_lists.data[canonical_type(s, ft).b + k];
+                same_types = canonical(s, param) == canonical(s, param_types[k]);
+            }
+            if (same_types && (typed == 0 || !same_function(s, typed, typed_inst, fn, fn_inst))) {
+                typed = fn;
+                typed_inst = fn_inst;
+                ++typed_count;
             }
             matched = fn;
             matched_inst = fn_inst;
             ++count;
         }
         temp_end(temp);
+        if (count != 1 && typed_count == 1) {
+            matched = typed;
+            matched_inst = typed_inst;
+            count = 1;
+        }
         if (count != 1) return;
         made.decl = matched;
         made.inst = matched_inst;

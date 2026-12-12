@@ -8604,6 +8604,7 @@ Val call_expr(Emit* e, u32 node) {
                         args[argc++] = arg;
                     }
                     e->closure = &call;
+                    e->into = into;
                     return emit_call(e, node, 0, 0, 0, false, args, argc, false);
                 }
             }
@@ -8626,6 +8627,8 @@ Val call_expr(Emit* e, u32 node) {
                     args[argc++] = arg;
                 }
                 e->closure = &call;
+                // (The object the call makes, where one is asked for, as a call by name makes it.)
+                e->into = into;
                 return emit_call(e, node, 0, 0, 0, false, args, argc, false);
             }
         }
@@ -16189,7 +16192,8 @@ void emit_variable(Module* m, u32 var) {
         emit_global_made(m, var, type, inst);
         return;
     }
-    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && !says_extern(s, var) &&
+    // (One declared extern with an initializer is defined there: "extern const FName X(TEXT("Name"));".)
+    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && (!says_extern(s, var) || d.init != 0) &&
                          (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member);
     if (made_at_start) {
         emit_global_made(m, var, type, inst);

@@ -11,3 +11,10 @@ int run() {
     }
     return k * 10 + ended;
 }
+struct Ref {
+    ValueOrError<Node, int> (*Callable)(void*, int);
+    void* Storage;
+    ValueOrError<Node, int> operator()(int x) const { return Callable(Storage, x); }
+};
+ValueOrError<Node, int> MakeOne(void*, int x) { return ValueOrError<Node, int>(Node(x + 1)); }
+int through_pointer() { Ref r{&MakeOne, nullptr}; auto v = r(4); return v.v.k; }

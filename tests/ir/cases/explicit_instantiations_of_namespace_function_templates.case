@@ -16,3 +16,13 @@ namespace Names {
     extern template __declspec(dllexport) int Dir(const char* name);
     template int Dir(const char* name);
 }
+struct Hit { int d; };
+template <class T> struct List { T items[2]; int n; };
+template <class H> int Convert(int count, H* hits, List<Hit>& out);
+template <class H> int Convert(int count, H* hits, Hit& out);
+template <class H> int Convert(int count, H* hits, List<Hit>& out) { out.n = count; return count + hits->d; }
+template <class H> int Convert(int count, H* hits, Hit& out) { out.d = hits->d; return count; }
+template int Convert<Hit>(int count, Hit* hits, List<Hit>& out);
+template int Convert<Hit>(int count, Hit* hits, Hit& out);
+extern const Hit NamedHit;
+extern const Hit NamedHit{4};

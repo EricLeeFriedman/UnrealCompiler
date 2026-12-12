@@ -1301,6 +1301,8 @@ namespace {
 // ---- names ----------------------------------------------------------------------------------
 
 Expr type_expr(Typer* t, u32 node, u32 depth);
+static void forget_type(Typer* t, u32 node);
+static void keep_type(Typer* t, u32 node, Expr e);
 
 // The tokens of a declaration's declarator before its name: "&", "*", "&&" or nothing.
 // Returns false if it is anything else.
@@ -4590,12 +4592,21 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             u32 found_insts[4] = {};
             u32 found_count = 0;
             if (!template_id_functions(t, p->nodes.data[named], tmpl, tmpl_inst, found_fns, found_insts, &found_count, &none) || found_count < 2) return by_count;
+            // (Of member function templates, "&C::F<P...>" given to "BindUObject(this, ...)": a
+            // pointer to a member, unless the member is static.)
+            u32 parent = p->decls.data[tmpl].parent;
+            bool member = parent != 0 && p->decls.data[parent].kind == DeclKind::Class;
+            if (member && (!address || p->decls.data[parent].name == 0 || ((p->decls.data[parent].flags & kDeclTemplated) && tmpl_inst == 0))) return by_count;
             for (u32 i = 0; i < found_count; ++i) {
                 QualType fn_type = expr_decl_type(s, found_fns[i], found_insts[i]);
                 if (fn_type == 0 || is_unresolved(s, fn_type)) return by_count;
                 set_fns[i] = found_fns[i];
                 set_insts[i] = found_insts[i];
-                set_pointers[i] = type_pointer(s, canonical(s, fn_type) & ~kQualMask);
+                fn_type = canonical(s, fn_type) & ~kQualMask;
+                const DeclSyntax* sx = member ? syntax_or_null(s, found_fns[i]) : nullptr;
+                if (member && sx == nullptr) return by_count;
+                bool plain = !member || (sx->extra & kSyntaxStatic) != 0;
+                set_pointers[i] = plain ? type_pointer(s, fn_type) : type_member_pointer(s, fn_type, type_record(s, tag_key(s, parent), tmpl_inst));
             }
             set_count = found_count;
         } else {
@@ -4686,6 +4697,18 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (fits != 1) return by_count;
         args[set_at] = prvalue(set_pointers[picked_at]);
         note_callee(s, node_key(t, set_name), picked, set_insts[picked_at]);
+        // (The argument "&C::F<P...>" of member function templates was typed before one was
+        // chosen, and had no type: it has that one's now.)
+        if (p->decls.data[picked].kind == DeclKind::Function && (p->decls.data[picked].flags & kDeclTemplated) && written_args[set_at].use == 0) {
+            for (u32 x = written_args[set_at].node; x != 0 && x != set_name; x = p->nodes.data[x].first) {
+                if (p->nodes.data[x].kind != NodeKind::Paren && p->nodes.data[x].kind != NodeKind::Unary) break;
+                forget_type(t, x);
+            }
+            // (The name itself is the function chosen, for whoever generates the pointer.)
+            QualType fn_type = expr_decl_type(s, picked, set_insts[picked_at]);
+            if (fn_type != 0) keep_type(t, set_name, lvalue(fn_type));
+            type_expr(t, written_args[set_at].node, 0);
+        }
         judge_chosen(t, picked);
     }
     if (templates_at != ~0u) {
@@ -5138,6 +5161,12 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 // is that instance's: "&STableRow::GetBorder" in STableRow<T>.)
                 if (p->decls.data[d.parent].name == 0 || is_explicit_specialization(s, d.parent)) return unknown();
                 Expr member_type = from_template ? type_expr(t, n.first, depth + 1) : decl_expr(t, decl, inst, depth);
+                if (from_template && member_type.type == 0) {
+                    // (Of several member function templates, the one the call it is given to
+                    // chose, "BindUObject(this, &C::F<P...>)".)
+                    const u64* chosen = s->callees.find(node_key(t, n.first));
+                    if (chosen != nullptr && (*chosen >> 32) < 0xFFFFFFF0u) member_type = lvalue(expr_decl_type(s, static_cast<u32>(*chosen), static_cast<u32>(*chosen >> 32)));
+                }
                 if (from_template && (member_type.type == 0 || canonical_type(s, member_type.type).kind != TypeKind::Function)) return unknown();
                 if (d.kind == DeclKind::Field) {
                     QualType declared = expr_decl_type(s, decl, inst);
@@ -6350,6 +6379,28 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return only;
         }
         default: return unknown();
+    }
+}
+
+// Keeps `e` as what `node` is typed as, where type_expr keeps it.
+static void keep_type(Typer* t, u32 node, Expr e) {
+    Sema* s = t->s;
+    if (t->body_inst != 0 || t->variant != 0) {
+        s->inst_exprs.put(node_key(t, node), u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{e.bit_width} << 40));
+    } else if (node < s->expr_types.count) {
+        s->expr_types.data[node] = e.type != 0 ? e.type : 1;
+        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0));
+        s->expr_bits.data[node] = e.bit_width;
+    }
+}
+
+// Forgets what `node` was typed as, to be typed again when something it depends on is known.
+static void forget_type(Typer* t, u32 node) {
+    Sema* s = t->s;
+    if (t->body_inst != 0 || t->variant != 0) {
+        s->inst_exprs.remove(node_key(t, node));
+    } else if (node < s->expr_types.count) {
+        s->expr_types.data[node] = 0;
     }
 }
 

@@ -1,0 +1,30 @@
+// "OutFunc.BindUObject(static_cast<C*>(Interface), &C::FuncName<ParamTypes...>)" (Niagara's
+// DEFINE_NDI_FUNC_BINDER): two member function templates named FuncName, each with the
+// arguments written, one taking a context and one taking two other parameters. The parameter of
+// the member function template called, a pointer to a member its first argument deduces the
+// class of, picks the one: called through the pointer, it adds the class's and the arguments'
+// numbers to what it is given.
+template <bool C, typename Class, typename F> struct MemFn;
+template <typename Class, typename R, typename... P> struct MemFn<false, Class, R(P...)> { typedef R (Class::*Type)(P...); };
+template <typename Class, typename R, typename... P> struct MemFn<true, Class, R(P...)> { typedef R (Class::*Type)(P...) const; };
+struct Ctx { int v; };
+struct Del {
+  int which;
+  template <typename U, typename... V> void BindU(U* o, typename MemFn<false, U, void(Ctx&, V...)>::Type f, V&&...) { Ctx c = {5}; (o->*f)(c); which = c.v; }
+  template <typename U, typename... V> void BindU(const U* o, typename MemFn<true, U, void(Ctx&, V...)>::Type f, V&&...) { which = 2; }
+};
+struct Mode1 { static const int k = 10; };
+struct Mode2 { static const int k = 20; };
+struct Obj {
+  int base;
+  template <typename A, typename B> void Count(Ctx& c) { c.v += base + A::k + B::k; }
+  template <typename A, typename B> int Count(int x, Obj* o) { return x; }
+};
+struct Binder {
+  template <typename... P> static void Bind(Obj* o, Del& d) { d.BindU(static_cast<Obj*>(o), &Obj::Count<P...>); }
+};
+int run() {
+  Obj o = {100}; Del d = {0};
+  Binder::Bind<Mode1, Mode2>(&o, d);
+  return d.which;
+}

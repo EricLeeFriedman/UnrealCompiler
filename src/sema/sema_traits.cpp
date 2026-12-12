@@ -1396,6 +1396,12 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                         result = answer(class_conversion_to(s, class_type, types[0], &converter_inst, true) != 0);
                     } else if (trait == Trait::IsConstructible && converts(s, types[1], types[0], why) == Answer::Yes) {
                         result = Answer::Yes;
+                    } else if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 1 && scalar.type != 0 && !is_unresolved(s, scalar.type) &&
+                               canonical_type(s, types[0]).kind == TypeKind::Pointer && canonical_type(s, scalar.type).kind == TypeKind::Pointer) {
+                        // (Its one conversion function makes a pointer that does not become this
+                        // one: "std::is_constructible_v<const UObject*, TNonNullPtr<FProperty>>".)
+                        Why scalar_why = Why::None;
+                        if (converts(s, canonical(s, scalar.type) & ~kQualMask, types[0], &scalar_why) == Answer::No) result = Answer::No;
                     }
                     break;
                 }

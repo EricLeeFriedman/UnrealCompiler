@@ -1,0 +1,39 @@
+// A local alias of a lambda's own template parameter, "[...]<typename T>(T Dummy) -> bool { using
+// AttributeType = std::conditional_t<..., T>; return Process(AttributeType{}); }" (PCG's blur
+// element): read with the types of the call.
+template <class A, class B> struct is_same { static constexpr bool value = false; };
+template <class A> struct is_same<A, A> { static constexpr bool value = true; };
+template <bool C, class A, class B> struct cond { using type = A; };
+template <class A, class B> struct cond<false, A, B> { using type = B; };
+template <typename Func, typename... Args>
+decltype(auto) CallbackWithRightType(unsigned short TypeId, Func Callback, Args&&... InArgs) {
+  using ReturnType = decltype(Callback(double{}));
+  switch (TypeId) {
+    case 0: return Callback(int{});
+    case 1: return Callback(double{});
+    default: {
+      if constexpr (is_same<ReturnType, void>::value) { return; }
+      else { return ReturnType{}; }
+    }
+  }
+}
+struct State { int N; };
+template <typename F> bool Slice(F f) { State s = {3}; return f(s, 2u); }
+int run() {
+  double R = 1.5;
+  bool done = Slice([R](State& IterState, const unsigned Idx) {
+    auto Process = [&IterState, R]<typename AttributeType>(AttributeType) -> bool {
+      IterState.N += sizeof(AttributeType) + (int)R;
+      return true;
+    };
+    auto Dispatch = [&IterState, Process]<typename T>(T Dummy) -> bool {
+      if constexpr (is_same<T, char>::value) { return true; }
+      else {
+        using AttributeType = typename cond<is_same<T, int>::value, double, T>::type;
+        return Process(AttributeType{});
+      }
+    };
+    return CallbackWithRightType((unsigned short)Idx, Dispatch);
+  });
+  return done ? 7 : 1;
+}

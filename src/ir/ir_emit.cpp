@@ -12999,8 +12999,14 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             u32 converter_inst = 0;
             // So too a number, a pointer or an array, "const FString& UserName = FPlatformProcess::UserName();".
             bool from_class = from != 0 && canonical_type(s, from).kind == TypeKind::Record;
+            // (Or by one that returns an object, "const FName& Name = FLazyName(...)" through
+            // FLazyName's "operator FName() const".)
+            u32 converter = from_class && from != referred && !(class_offset(s, from, referred, &offset, &down) && !down) ?
+                                class_conversion_to(s, from, referred, &converter_inst, false) : 0;
+            QualType converts_to = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+            bool by_value = converts_to != 0 && !is_unresolved(s, converts_to) && !is_reference(s, converts_to);
             if (from != 0 && from != referred && canonical_type(s, referred).kind == TypeKind::Record &&
-                (!from_class || (!(class_offset(s, from, referred, &offset, &down) && !down) && class_conversion_to(s, from, referred, &converter_inst, false) == 0))) {
+                (!from_class || (!(class_offset(s, from, referred, &offset, &down) && !down) && (converter == 0 || by_value)))) {
                 u64 size = 0;
                 u32 align = 0;
                 Why why = Why::None;

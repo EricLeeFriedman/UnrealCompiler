@@ -20,8 +20,12 @@ editor that comes out starts and runs tests.
          (default "System.Core"), each with a time limit. check.json.
 
     python tools/bench/full_build.py plan  [--work bench-results/full-build]
-    python tools/bench/full_build.py build [--jobs N]
+    python tools/bench/full_build.py build [--jobs N] [--fallback] [--incremental]
     python tools/bench/full_build.py check [--tests System.Core]
+
+--incremental, for rounds after a frontend change: the frontend still runs on every file, but the
+LLVM step and the links run only where their inputs differ, byte for byte, from their last
+successful run (incremental.py; docs/full-build.md).
 
 A failed compile of ours leaves its object missing, so the links that need it are skipped:
 build.json has the first error lines, build.log all of them. --fallback compiles a file with clang-cl
@@ -49,9 +53,14 @@ sys.path.insert(0, str(REPO / "tools" / "sema"))
 sys.path.insert(0, str(REPO / "tools" / "pp"))
 import clang_args  # noqa: E402
 import corpus  # noqa: E402
+import incremental  # noqa: E402
 
 # How LLVM makes the object from our module: the build's /Ox /Gy /Gw (frontend_vs_compilers.py).
-BACKEND_FLAGS = ["--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O2", "-ffunction-sections", "-fdata-sections"]
+# -mno-incremental-linker-compatible leaves the COFF header's time stamp 0, so the same module
+# always makes the same bytes (with it, 40 of 40 editor objects made twice were identical; without
+# it, the stamp was their only difference). --incremental relies on that.
+BACKEND_FLAGS = ["--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O2", "-ffunction-sections", "-fdata-sections",
+                 "-mno-incremental-linker-compatible"]
 
 
 def is_our_compile(a: Dict[str, Any]) -> bool:
@@ -157,13 +166,16 @@ def frontend_pass(actions: List[Dict[str, Any]], fronts: set) -> List[Dict[str, 
 def cmd_build(args) -> int:
     work = Path(args.work)
     plan_path = work / "plan.json"
-    if args.fallback:
+    if args.fallback or args.incremental:
         # Our frontend first, on its own, so that an incomplete module's compile can go back to
-        # clang-cl before anything is linked.
+        # clang-cl before anything is linked, and so that --incremental can compare its modules.
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
         summary = json.loads((work / "plan-summary.json").read_text(encoding="utf-8"))
         fronts = {o["frontend"] for o in summary["ours"]}
         by_id = {a["Id"]: i for i, a in enumerate(plan["Actions"])}
+        # A module left from the last round must not stand in for one this round failed to write.
+        for o in summary["ours"]:
+            incremental.remove(str(work / "ll" / f"{o['name']}.ll"))
         front_plan = dict(plan)
         front_plan["Actions"] = frontend_pass(plan["Actions"], fronts)
         (work / "plan-frontend.json").write_text(json.dumps(front_plan), encoding="utf-8")
@@ -177,29 +189,48 @@ def cmd_build(args) -> int:
                         if a["id"] in fronts and (a.get("state") != "ok" or a.get("exit_code", 0) != 0)}
         originals = json.loads((work / "originals.json").read_text(encoding="utf-8"))
         swapped = 0
+        backends = {}
         for o in summary["ours"]:
             ll = work / "ll" / f"{o['name']}.ll"
-            if o["frontend"] in front_failed or incomplete(ll):
+            if not args.fallback:
+                backends[o["backend"]] = {"object": o["object"], "ll": str(ll)}
+            elif o["frontend"] in front_failed or incomplete(ll):
                 original = dict(originals[str(o["backend"])])
                 original["PrerequisiteActions"] = [p for p in original.get("PrerequisiteActions", []) if p != o["frontend"]]
                 plan["Actions"][by_id[o["backend"]]] = original
                 swapped += 1
+            else:
+                backends[o["backend"]] = {"object": o["object"], "ll": str(ll)}
         plan["Actions"] = [a for a in plan["Actions"] if a["Id"] not in fronts]
         for a in plan["Actions"]:
             a["PrerequisiteActions"] = [p for p in a.get("PrerequisiteActions", []) if p not in fronts]
-        plan_path = work / "plan-fallback.json"
+        prepared = None
+        if args.incremental:
+            prepared = incremental.prepare(plan["Actions"], backends, work, str(Path(__file__).resolve()))
+            plan["Actions"] = prepared.actions
+            print(f"incremental: LLVM step skipped for {len(prepared.backend_skipped)} of {len(backends)} modules "
+                  f"(byte-identical to the last round's); {prepared.links} links check their inputs before running")
+        plan_path = work / ("plan-incremental.json" if args.incremental else "plan-fallback.json")
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
-        print(f"frontend pass {front_wall} s; {swapped} of {len(summary['ours'])} compiles go back to clang-cl "
-              f"(our module is incomplete, or the frontend failed: {len(front_failed)})")
+        if args.fallback:
+            print(f"frontend pass {front_wall} s; {swapped} of {len(summary['ours'])} compiles go back to clang-cl "
+                  f"(our module is incomplete, or the frontend failed: {len(front_failed)})")
     report = work / "build-report.json"
     started = time.time()
     r = subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), "--report", str(report), str(plan_path)],
                        capture_output=True, text=True, errors="replace")
     (work / "build.log").write_text(r.stdout + r.stderr, encoding="utf-8")
     failed = [line for line in (r.stdout + r.stderr).splitlines() if "error" in line.lower()]
-    result = {"exit_code": r.returncode, "wall_s": round(time.time() - started, 1), "first_errors": failed[:50], "fallback": args.fallback}
+    result = {"exit_code": r.returncode, "wall_s": round(time.time() - started, 1), "first_errors": failed[:50], "fallback": args.fallback,
+              "incremental": args.incremental}
+    if args.fallback or args.incremental:
+        result.update({"frontend_pass_wall_s": front_wall, "frontend_failed": len(front_failed)})
     if args.fallback:
-        result.update({"frontend_pass_wall_s": front_wall, "back_to_clang_cl": swapped, "frontend_failed": len(front_failed)})
+        result["back_to_clang_cl"] = swapped
+    if args.incremental:
+        built = json.loads(report.read_text(encoding="utf-8")) if report.exists() else None
+        result["skipped"] = incremental.finish(prepared, built, work)
+        print("incremental: " + ", ".join(f"{k} {v}" for k, v in result["skipped"].items()))
     (work / "build.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(f"ucc-build exit code {r.returncode} in {result['wall_s']} s; {len(failed)} error lines (build.log)")
     return 0 if r.returncode == 0 else 1
@@ -245,12 +276,18 @@ def main() -> int:
     b.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     b.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     b.add_argument("--fallback", action="store_true", help="clang-cl compiles a file where our module is incomplete")
+    b.add_argument("--incremental", action="store_true",
+                   help="skip the LLVM steps and links whose inputs are byte-identical to the last round's (incremental.py)")
+    s_ = sub.add_parser("link-step", help="(run by ucc-build in a link's place under --incremental)")
+    s_.add_argument("name")
     c = sub.add_parser("check")
     c.add_argument("--engine", required=True, help="the engine checkout that was built")
     c.add_argument("--project", required=True, help="the .uproject the editor opens (BlankCpp)")
     c.add_argument("--tests", nargs="*", default=["System.Core"])
     c.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
+    if args.command == "link-step":
+        return incremental.link_step(Path(args.work), args.name)
     return {"plan": cmd_plan, "build": cmd_build, "check": cmd_check}[args.command](args)
 
 

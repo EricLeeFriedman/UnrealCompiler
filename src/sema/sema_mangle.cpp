@@ -1825,7 +1825,13 @@ static void read_explicit_instance(Sema* s, u32 tmpl, u32 written_in, const Hash
                 u32 made_inst = 0;
                 // (Each template itself, as a call has them: overloads of one name are not one
                 // template, "template <class M> G(...)" beside "template <class M, class T> G(...)".)
-                if (deduce_call(s, child, inst, args.data, args.count, nullptr, kDeduceAddress, &made_inst) != 1 || made_inst == 0) continue;
+                // (The arguments not written are deduced from the parameters' types, as a call's
+                // would be: "template void C::Init<FBVH>(const FSolverParticlesRange& ...)".)
+                bool deduced = params_read && deduce_call(s, child, inst, args.data, args.count, params, written, &made_inst) == 1 && made_inst != 0;
+                if (!deduced) {
+                    made_inst = 0;
+                    if (deduce_call(s, child, inst, args.data, args.count, nullptr, kDeduceAddress, &made_inst) != 1 || made_inst == 0) continue;
+                }
                 fn = d.target;
                 fn_inst = made_inst;
             } else if (d.kind == DeclKind::FunctionTemplate) {

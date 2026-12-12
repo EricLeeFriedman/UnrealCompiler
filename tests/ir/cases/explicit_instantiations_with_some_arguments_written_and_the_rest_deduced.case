@@ -1,0 +1,14 @@
+struct Particles { int n; };
+struct Range { int n; };
+struct BVH { int k; };
+struct Base {
+    template <typename P, typename S> __declspec(dllexport) void Init(const P& p, const S& s, int c);
+    template <typename P> __declspec(dllexport) void Init(const P& p, float dt);
+    int total;
+};
+template <typename P, typename S> void Base::Init(const P& p, const S& s, int c) { total = p.n + s.k + c; }
+template <typename P> void Base::Init(const P& p, float dt) { total = p.n + (int)dt; }
+template void Base::Init<Particles, BVH>(const Particles& p, const BVH& s, int c);
+template void Base::Init<Range>(const Range& p, const BVH& s, int c);
+template void Base::Init(const Range& p, float dt);
+int run() { Base b{}; b.Init(Range{2}, BVH{3}, 4); return b.total; }

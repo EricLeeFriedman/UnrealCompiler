@@ -1928,7 +1928,8 @@ u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
 namespace {
 
 // The template parameters of the lambda's own, "[]<typename S, typename P>()", in the order
-// written, up to `cap`: how many. 0 if it has none that it names, or one that is not a type.
+// written, up to `cap`: how many. 0 if it has none that it names, or one that is a pack or a
+// template.
 // (Found by one named in it: they are declared one after another.)
 u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     const Parser* p = s->p;
@@ -1965,7 +1966,7 @@ u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     while (first > 1 && own(first - 1)) --first;
     u32 count = 0;
     for (u32 x = first; x < p->decls.count && own(x); ++x) {
-        if (p->decls.data[x].kind != DeclKind::TemplateTypeParam || (p->decls.data[x].flags & kDeclPack) || count == cap) return 0;
+        if (p->decls.data[x].kind == DeclKind::TemplateTemplateParam || (p->decls.data[x].flags & kDeclPack) || count == cap) return 0;
         out[count++] = x;
     }
     return count;
@@ -1973,10 +1974,14 @@ u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap) {
 
 // The arguments written for a call of a lambda with template parameters of its own
 // (Sema::explicit_own), mixed into the hash a call's types make.
-u64 explicit_variant(Sema* s, const QualType* types, u32 count, u64 variant) {
+u64 explicit_variant(Sema* s, const TArg* args, u32 count, u64 variant) {
     if (count == 0) return variant;
     if (variant == 0) variant = 0x9E3779B97F4A7C15ull;
-    for (u32 i = 0; i < count; ++i) variant = hash_u64(variant ^ canonical(s, types[i]) ^ 0x5851F42D4C957F2Dull);
+    for (u32 i = 0; i < count; ++i) {
+        u64 type = args[i].type != 0 ? canonical(s, args[i].type) : 0;
+        variant = hash_u64(variant ^ type ^ 0x5851F42D4C957F2Dull);
+        if (args[i].kind == ArgKind::Value) variant = hash_u64(variant ^ args[i].value ^ 0x2545F4914F6CDD1Dull);
+    }
     variant = hash_u64(variant ^ (u64{count} << 40));
     return variant != 0 ? variant : 1;
 }
@@ -2073,9 +2078,26 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
     if (s->explicit_own_count != 0) {
         u32 written[8] = {};
         u32 written_count = lambda_template_params(s, lambda, written, 8);
-        for (u32 k = 0; k < written_count && k < s->explicit_own_count && inner->auto_count < 8; ++k) {
+        for (u32 k = 0; k < written_count && k < s->explicit_own_count; ++k) {
+            const TArg& arg = s->explicit_own[k];
+            if (arg.kind == ArgKind::Value) {
+                // (A value, "f.operator()<EBlend::Push>()".)
+                if (p->decls.data[written[k]].kind != DeclKind::TemplateValueParam || inner->own_value_count == 4) continue;
+                TArg typed = arg;
+                if (typed.type == 0) {
+                    // (A number as written, "operator()<4>()": of the parameter's type.)
+                    const DeclSyntax* sx = syntax_or_null(s, written[k]);
+                    QualType declared = sx != nullptr && sx->spec_end > sx->spec_first ? read_type_id(s, sx->spec_first, sx->spec_end, Env{inner->env.inst, written[k]}) : 0;
+                    if (declared == 0 || is_unresolved(s, declared)) continue;
+                    typed.type = canonical(s, declared) & ~kQualMask;
+                }
+                inner->own_values[inner->own_value_count] = written[k];
+                inner->own_value_args[inner->own_value_count++] = typed;
+                continue;
+            }
+            if (p->decls.data[written[k]].kind != DeclKind::TemplateTypeParam || inner->auto_count == 8) continue;
             inner->auto_params[inner->auto_count] = written[k];
-            inner->auto_types[inner->auto_count++] = s->explicit_own[k];
+            inner->auto_types[inner->auto_count++] = arg.type;
         }
         s->explicit_own_count = 0;
     }
@@ -2171,7 +2193,7 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
     if (u32 bind = closure_bind(t, lambda); bind != 0 && t->pack_at == 0) key = closure_key(lambda, t->body_inst, bind);
     u64 variant = 0;
     // (Template arguments written for this call, "f.operator()<T>()": bound with its types.)
-    QualType explicit_types[4] = {};
+    TArg explicit_types[4] = {};
     u32 explicit_count = bound != nullptr ? s->explicit_own_count : 0;
     for (u32 i = 0; i < explicit_count; ++i) explicit_types[i] = s->explicit_own[i];
     s->explicit_own_count = 0;
@@ -3571,9 +3593,9 @@ Expr member_expr(Typer* t, const Node& n, u32 depth) {
     }
 }
 
-// The template arguments written after "operator()" in "f.operator()<T, U>(args)", each a type,
-// up to 4: false if they are not all types that are known.
-bool lambda_explicit_args(Typer* t, const Node& member, QualType* out, u32* count) {
+// The template arguments written after "operator()" in "f.operator()<T, U>(args)", each a type
+// or a value, up to 4: false if they are not all known.
+bool lambda_explicit_args(Typer* t, const Node& member, TArg* out, u32* count) {
     Sema* s = t->s;
     *count = 0;
     u32 less = member.tok + 3;
@@ -3585,8 +3607,8 @@ bool lambda_explicit_args(Typer* t, const Node& member, QualType* out, u32* coun
     bool ok = read_body_template_args(t, less, &args, &why) && args.count <= 4;
     for (u32 i = 0; ok && i < args.count; ++i) {
         const TArg& a = args.data[i];
-        ok = a.kind == ArgKind::Type && a.type != 0 && !is_unresolved(s, a.type);
-        if (ok) out[(*count)++] = a.type;
+        ok = (a.kind == ArgKind::Type || a.kind == ArgKind::Value) && (a.kind == ArgKind::Value || a.type != 0) && (a.type == 0 || !is_unresolved(s, a.type));
+        if (ok) out[(*count)++] = a;
     }
     temp_end(temp);
     return ok;
@@ -4583,7 +4605,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             // it, with the template arguments written for its own template parameters.
             Expr closure = type_expr(t, target->first, depth + 1);
             if (closure.type != 0 && canonical_type(s, closure.type).kind == TypeKind::Closure) {
-                QualType written_types[4] = {};
+                TArg written_types[4] = {};
                 u32 written_count = 0;
                 if (!lambda_explicit_args(t, *target, written_types, &written_count)) return unknown();
                 for (u32 i = 0; i < written_count; ++i) s->explicit_own[i] = written_types[i];
@@ -10119,7 +10141,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     if (c.kind != TypeKind::Closure || argc > kMaxCallArgs) return 0;
     const Node n = p->nodes.data[c.a];
     // (Template arguments written for the call, "f.operator()<T>()": kept for its result.)
-    QualType explicit_types[4] = {};
+    TArg explicit_types[4] = {};
     u32 explicit_count = s->explicit_own_count;
     for (u32 i = 0; i < explicit_count; ++i) explicit_types[i] = s->explicit_own[i];
     s->explicit_own_count = 0;
@@ -10208,16 +10230,22 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 if (own_count == 0) {
                     own_count = lambda_own_params(s, c.a, own, 8);
                     // (Those written for the call, "L.template operator()<int>({}, p)", first.)
-                    for (u32 i = 0; i < explicit_count && i < own_count; ++i) {
-                        own_slots[i] = TArg{};
-                        own_slots[i].kind = ArgKind::Type;
-                        own_slots[i].type = explicit_types[i];
+                    // (By the place each is written in, which may be one the parameters'
+                    // types do not name: "[]<int N, typename T>(T v)".)
+                    u32 written_params[8] = {};
+                    u32 written_count = lambda_template_params(s, c.a, written_params, 8);
+                    for (u32 i = 0; i < explicit_count && i < written_count; ++i) {
+                        for (u32 k = 0; k < own_count; ++k) {
+                            if (own[k] == written_params[i]) own_slots[k] = explicit_types[i];
+                        }
                     }
                 }
                 if (own_count == 0 || declared == 0) return 0;
                 // (An argument with no type, "{}", deduces nothing: its parameter is read with
                 // what the others and the written arguments say.)
-                if (args[count].type != 0 && !deduce_own_params(s, own, own_count, declared, &args[count], 0, own_slots)) return 0;
+                // (Nor does one of a type the written arguments tell, "operator()<long>(5)" of
+                // "(T v)": the argument converts to it.)
+                if (args[count].type != 0 && !deduce_own_params(s, own, own_count, declared, &args[count], 0, own_slots) && explicit_count == 0) return 0;
             }
         }
         params[count] = type;
@@ -10243,7 +10271,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     return type_function(s, result, params, count, 0);
 }
 
-bool body_closure_member_call(Typer* t, u32 call, u32* object_node, QualType* explicit_types, u32* explicit_count) {
+bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explicit_types, u32* explicit_count) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[call];
@@ -10561,7 +10589,7 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
 QualType body_lambda_local_type(Typer* t, u32 decl) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if ((t->auto_count == 0 && t->auto_pack == 0) || t->lambda_count == 0) return 0;
+    if ((t->auto_count == 0 && t->auto_pack == 0 && t->own_value_count == 0) || t->lambda_count == 0) return 0;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Var || !(d.flags & kDeclLocal) || d.tok < p->nodes.data[t->lambdas[t->lambda_count - 1]].tok) return 0;
     const DeclSyntax* sx = syntax_or_null(s, decl);
@@ -10581,6 +10609,8 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
         if (rd.kind == DeclKind::Typedef && (rd.flags & kDeclLocal) && rd.tok > lambda_tok) names = true;
         if (ref == t->auto_pack) names = true;
         for (u32 i = 0; i < t->auto_count && !names; ++i) names = t->auto_params[i] == ref;
+        // (Or values given for its own template parameters, "Model<F> M;".)
+        for (u32 i = 0; i < t->own_value_count && !names; ++i) names = t->own_values[i] == ref;
     }
     if (!names) return 0;
     u32 pushed = bind_auto_subs(t);

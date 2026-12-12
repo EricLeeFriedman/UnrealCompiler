@@ -446,7 +446,7 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc);
 // Whether call `call` is "f.operator()(args)" or "f.operator()<T>(args)" of a lambda's closure:
 // then *object_node is f, and the template arguments written (types, up to 4) are set.
-bool body_closure_member_call(Typer* t, u32 call, u32* object_node, QualType* explicit_types, u32* explicit_count);
+bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explicit_args, u32* explicit_count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.

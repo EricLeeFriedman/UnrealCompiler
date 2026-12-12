@@ -167,7 +167,7 @@ struct LambdaInfo {
                          // closure is ended where it was made, and is not copied yet
     bool invoker;        // "lambda.N.invoke", the function it converts to, is defined
     u32 explicit_at;     // the template arguments written for the call it is generated for,
-    u32 explicit_count;  //   "f.operator()<T>()": where they are in Sema::type_lists, and how many
+    u32 explicit_count;  //   "f.operator()<T>()": where they are in Sema::targs, and how many
 };
 UC_ASSERT_PLAIN_DATA(LambdaInfo);
 inline constexpr u32 kNoThis = ~0u;
@@ -3044,9 +3044,9 @@ void leave(Emit* e) {
 Val expr(Emit* e, u32 node);
 Val rvalue(Emit* e, u32 node);
 Val lambda_expr(Emit* e, u32 node);
-Val closure_call(Emit* e, u32 node, u32 object_node = 0, const QualType* explicit_types = nullptr, u32 explicit_count = 0);
+Val closure_call(Emit* e, u32 node, u32 object_node = 0, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 Val closure_pointer(Emit* e, u32 node, QualType target);
-i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const QualType* explicit_types = nullptr, u32 explicit_count = 0);
+i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
 void object_into(Emit* e, u32 node, Str to, QualType type);
@@ -8953,7 +8953,7 @@ Val call_expr(Emit* e, u32 node) {
         {
             // "f.operator()<T>(args)" of a lambda's closure.
             u32 object_node = 0;
-            QualType written[4] = {};
+            TArg written[4] = {};
             u32 written_count = 0;
             if (body_closure_member_call(&e->typer, node, &object_node, written, &written_count)) {
                 e->into = into;
@@ -15768,7 +15768,7 @@ Val lambda_expr(Emit* e, u32 node) {
 // The function of the lambda with "auto" parameters at `index` for arguments `given`, of a
 // closure of type `closure`: generated the first time it is wanted for those types. -1 (failed)
 // if it is not known.
-i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const QualType* explicit_types, u32 explicit_count) {
+i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const TArg* explicit_types, u32 explicit_count) {
     Sema* s = e->s;
     const Type c = canonical_type(s, closure);
     for (u32 i = 0; i < explicit_count; ++i) s->explicit_own[i] = explicit_types[i];
@@ -15783,16 +15783,20 @@ i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, 
         const LambdaInfo& other = e->m->lambdas.data[i];
         if (other.node != c.a || other.inst != c.d || other.bind != c.b || other.generic || canonical(s, other.fn_type) != canonical(s, function)) continue;
         bool same = other.explicit_count == explicit_count;
-        for (u32 k = 0; k < explicit_count && same; ++k) same = canonical(s, s->type_lists.data[other.explicit_at + k]) == canonical(s, explicit_types[k]);
+        for (u32 k = 0; k < explicit_count && same; ++k) {
+            const TArg& a = s->targs.data[other.explicit_at + k];
+            const TArg& b = explicit_types[k];
+            same = a.kind == b.kind && a.value == b.value && (a.type == 0 ? b.type == 0 : b.type != 0 && canonical(s, a.type) == canonical(s, b.type));
+        }
         if (same) return static_cast<i32>(i);
     }
     LambdaInfo made = e->m->lambdas.data[index];
     made.generic = false;
     made.remote = true;
     made.fn_type = function;
-    made.explicit_at = s->type_lists.count;
+    made.explicit_at = s->targs.count;
     made.explicit_count = explicit_count;
-    for (u32 k = 0; k < explicit_count; ++k) s->type_lists.push(explicit_types[k]);
+    for (u32 k = 0; k < explicit_count; ++k) s->targs.push(explicit_types[k]);
     made.number = e->m->lambdas.count;
     made.emitted = true;
     i32 found = static_cast<i32>(e->m->lambdas.push(made));
@@ -15865,7 +15869,7 @@ static bool default_reads_alike(const Parser* p, u32 node) {
     }
     return false;
 }
-Val closure_call(Emit* e, u32 node, u32 object_node, const QualType* explicit_types, u32 explicit_count) {
+Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types, u32 explicit_count) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
@@ -15994,7 +15998,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     e->initializers = outer->initializers;
     const Type ft = canonical_type(s, info.fn_type);
     // (One generated where it is called: typed where it is written, for that call's types.)
-    for (u32 k = 0; k < info.explicit_count; ++k) s->explicit_own[k] = s->type_lists.data[info.explicit_at + k];
+    for (u32 k = 0; k < info.explicit_count; ++k) s->explicit_own[k] = s->targs.data[info.explicit_at + k];
     s->explicit_own_count = info.remote ? info.explicit_count : 0;
     bool placed = !info.remote || body_closure_begin(s, &e->typer, type_closure(s, info.node, info.inst, info.bind), info.fn_type);
     s->explicit_own_count = 0;

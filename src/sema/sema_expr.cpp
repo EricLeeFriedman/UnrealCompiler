@@ -2322,23 +2322,54 @@ bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32*
     u32 fixed = 0;
     u32 before = 0;
     bool seen = false;
+    bool others = false;
     for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& other = p->decls.data[c];
         if (other.kind != DeclKind::Param || other.scope != pd.scope) continue;
         if (c == param) {
             seen = true;
         } else if (other.flags & kDeclPack) {
-            return false;  // (two packs: which parameters are whose is not worked out)
+            others = true;
         } else {
             ++fixed;
             if (!seen) ++before;
         }
     }
     if (!seen || ft.c < fixed) return false;
-    *first = before;
-    *count = ft.c - fixed;
-    *types = ft.b;
-    return true;
+    if (!others) {
+        *first = before;
+        *count = ft.c - fixed;
+        *types = ft.b;
+        return true;
+    }
+    // Two packs or more, "TRead<MetaDataTypes>... InMetaData, TRead<CompositeTypes>... Components":
+    // each as long as the template packs its declared type names, in this instance.
+    Env env = {};
+    env.inst = inst;
+    env.of = fn;
+    u32 at = 0;
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& other = p->decls.data[c];
+        if (other.kind != DeclKind::Param || other.scope != pd.scope) continue;
+        u32 length = 1;
+        if (other.flags & kDeclPack) {
+            const DeclSyntax* sx = syntax_or_null(s, c);
+            if (sx == nullptr || sx->spec_first >= sx->decl_end) return false;
+            u32 packs[8] = {};
+            u32 found = 0;
+            length = 0;
+            if (!find_packs(s, sx->spec_first, sx->decl_end, env, packs, 8, &found, &length)) return false;
+        }
+        if (c == param) {
+            if (at + length > ft.c) return false;
+            *first = at;
+            *count = length;
+            *types = ft.b;
+            return true;
+        }
+        at += length;
+    }
+    return false;
 }
 
 // The first token of the expression at `node`: the least of its nodes' tokens.

@@ -16495,7 +16495,14 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 u32 first = 0;
                 u32 elements = 0;
                 u32 types = 0;
-                if (e->pack_param != 0 || !param_pack_range(s, child, inst, &first, &elements, &types) || first != count || count + elements > kMaxCallArgs) {
+                if (!param_pack_range(s, child, inst, &first, &elements, &types) || first != count || count + elements > kMaxCallArgs) {
+                    fail(e, "a function whose parameters are not all declared");
+                    break;
+                }
+                // (An empty one beside another, "TRead<MetaDataTypes>... InMetaData, TRead<CompositeTypes>...
+                // VariadicComponents" with no metadata: no parameters, and nothing to expand.)
+                if (elements == 0 && e->pack_param != 0) continue;
+                if (e->pack_param != 0 && e->pack_count != 0) {
                     fail(e, "a function whose parameters are not all declared");
                     break;
                 }

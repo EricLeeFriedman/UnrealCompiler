@@ -3368,6 +3368,15 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             if (v.type == 0) out->reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
             return true;
         }
+        if (kw_at(s, first) == Kw::decltype_) {
+            // "decltype(x)::ElementType", read as an expression where the parser could not
+            // tell that the name is a type: the type, when it names one.
+            QualType named = read_type_id(s, first, end, env);
+            if (named != 0 && !is_unresolved(s, named)) {
+                *out = type_arg(named);
+                return true;
+            }
+        }
         // A variable or parameter of a class that converts to a number, "get<Idx>(t)" of an
         // std::integral_constant: what it converts to.
         Why converted_why = Why::None;

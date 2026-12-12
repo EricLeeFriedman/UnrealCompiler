@@ -144,6 +144,9 @@ enum : u8 {
                        // `type` the pointer's type
     kArgObject = 4,    // ... an object of a class, or an array (a string literal): `value` is where it is in
                        // Sema::const_cells (a Value's `object`), and `type` its type
+    kArgOverloads = 5, // TArg::reserved of a Dependent: the name of functions of several types, "I::Free",
+                       // told apart only by the parameter it is given to; `type` is where one of them is in
+                       // Sema::targs, as a kArgFunction Value
 };
 struct TArg {
     ArgKind kind;

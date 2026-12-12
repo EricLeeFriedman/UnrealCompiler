@@ -795,7 +795,7 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, Why* why) 
 // operator= with no "&" takes: answered only for a class that declares none.) Answered only where that is
 // certain: by the operator= the class declares, or by the one it is given, which is deleted
 // where it declares a move constructor or a member or base cannot be assigned in the same way.
-Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth) {
+Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base) {
     const Parser* p = s->p;
     const Type c = type_of(s, cls);
     u32 def = 0;
@@ -862,7 +862,9 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         u32 owner = p->scopes.data[d.scope].owner;
         if (owner == 0 || tag_key(s, owner) != tag_key(s, def)) return Answer::Unknown;
         u8 access = d.reserved & kDeclAccessMask;
-        if (access == kDeclPrivate || access == kDeclProtected) return Answer::Unknown;
+        // (A base's protected one is the derived class's to call, as its own operator= does:
+        // TDelegate's defaulted move beside TDelegateRegistration's protected one.)
+        if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) return Answer::Unknown;
         const DeclSyntax* fx = syntax_or_null(s, r.decl);
         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::No;
         if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return Answer::Yes;
@@ -890,7 +892,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].is_virtual) return Answer::Unknown;
-        Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, 0, rvalue, false, depth + 1);
+        Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, 0, rvalue, false, depth + 1, true);
         if (base == Answer::No) return no;
         if (base == Answer::Unknown) result = Answer::Unknown;
     }
@@ -919,7 +921,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
             if (quals & kQualConst) return Answer::Unknown;  // (only a const operator= of its own)
             QualType inner = whole;
             while (type_of(s, inner).kind == TypeKind::Array) inner = canonical(s, type_of(s, inner).a);
-            Answer a = class_assignable(s, inner & ~kQualMask, 0, rvalue, false, depth + 1);
+            Answer a = class_assignable(s, inner & ~kQualMask, 0, rvalue, false, depth + 1, false);
             if (a == Answer::No) return no;
             if (a == Answer::Unknown) result = Answer::Unknown;
             continue;
@@ -1474,7 +1476,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // derived from it: by the operator= it is given.
                     QualType from = 0;
                     bool rvalue = false;
-                    if (assigned_from(s, t0 & ~kQualMask, types[1], &from, &rvalue)) result = class_assignable(s, canonical(s, t0) & ~kQualMask, from, rvalue, true, 0);
+                    if (assigned_from(s, t0 & ~kQualMask, types[1], &from, &rvalue)) result = class_assignable(s, canonical(s, t0) & ~kQualMask, from, rvalue, true, 0, false);
                 }
                 break;
             }
@@ -1490,7 +1492,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     QualType derived = 0;
                     bool rvalue = false;
                     if (trait == Trait::IsAssignable && assigned_from(s, target & ~kQualMask, types[1], &derived, &rvalue)) {
-                        result = class_assignable(s, target & ~kQualMask, derived, rvalue, false, 0);
+                        result = class_assignable(s, target & ~kQualMask, derived, rvalue, false, 0, false);
                     }
                     break;
                 }
@@ -1518,7 +1520,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 }
                 // An assignment of its own, or one it is given that is not the plain one: by
                 // the one chosen, or the members and bases it assigns.
-                if (result == Answer::Unknown && trait == Trait::IsAssignable) result = class_assignable(s, target & ~kQualMask, 0, from.kind != TypeKind::LValueRef, false, 0);
+                if (result == Answer::Unknown && trait == Trait::IsAssignable) result = class_assignable(s, target & ~kQualMask, 0, from.kind != TypeKind::LValueRef, false, 0, false);
                 break;
             }
             if (qt_quals(target) & kQualConst) {

@@ -5420,6 +5420,78 @@ bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
+bool overloads_arg(Sema* s, u32 node, Env env, TArg* out) {
+    const Parser* p = s->p;
+    for (u32 steps = 0; node != 0 && steps < 4; ++steps) {
+        const Node& at = p->nodes.data[node];
+        bool around = (at.kind == NodeKind::Paren || (at.kind == NodeKind::Unary && static_cast<Tok>(at.op) == Tok::Amp)) && at.first != 0;
+        if (!around) break;
+        node = at.first;
+    }
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Name) return false;
+    const Node n = p->nodes.data[node];
+    if (tok_is(s, n.tok + 1, Tok::Less)) return false;
+    Eval e = {s, env, Why::None, nullptr, 0};
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!resolve_name(&e, n, &decl, &inst) || decl == 0) return false;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
+    if (p->scopes.data[d.scope].kind == ScopeKind::Class && !is_static_member(s, decl)) return false;
+    // (Of one name: those beside it are told apart by their types.)
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 others = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && others == 0; x = p->decls.data[x].prev_named) {
+        if (x != decl && p->decls.data[x].scope == d.scope) others = x;
+    }
+    if (others == 0) return false;
+    TArg one = {};
+    one.kind = ArgKind::Value;
+    one.reserved = kArgFunction;
+    one.value = (u64{inst} << 32) | decl;
+    *out = {};
+    out->kind = ArgKind::Dependent;
+    out->reserved = kArgOverloads;
+    out->value = static_cast<u64>(Why::Dependent);
+    out->type = s->targs.count;
+    s->targs.push(one);
+    return true;
+}
+
+bool overload_of_type(Sema* s, TArg set, QualType target, TArg* out) {
+    const Parser* p = s->p;
+    if (set.kind != ArgKind::Dependent || set.reserved != kArgOverloads || set.type == 0 || set.type >= s->targs.count) return false;
+    if (target == 0 || is_unresolved(s, target) || canonical_type(s, target).kind != TypeKind::Function) return false;
+    const TArg one = s->targs.data[set.type];
+    u32 decl = static_cast<u32>(one.value);
+    u32 inst = static_cast<u32>(one.value >> 32);
+    const Decl& d = p->decls.data[decl];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 matching = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != d.scope) continue;
+        if (++steps > 16 || p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+        if (p->scopes.data[d.scope].kind == ScopeKind::Class && !is_static_member(s, x)) return false;
+        QualType type = decl_type(s, x, inst);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        if ((canonical(s, type) & ~kQualMask) != (canonical(s, target) & ~kQualMask)) continue;
+        if (matching == 0 || p->decls.data[x].init != 0) matching = x;  // (of one declared again, the one with the body)
+    }
+    if (matching == 0) {
+        // (None of that type: the arguments do not fit, which is an answer.)
+        *out = {};
+        out->kind = ArgKind::Dependent;
+        out->value = static_cast<u64>(Why::Substitution);
+        return false;
+    }
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgFunction;
+    out->type = type_pointer(s, canonical(s, target) & ~kQualMask);
+    out->value = (u64{inst} << 32) | matching;
+    return true;
+}
+
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) { return function_address_to(s, node, env, 0, out, depth); }
 
 bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth) {
@@ -5489,9 +5561,36 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
     if (d.kind == DeclKind::Function && !(d.flags & kDeclSpecialization) && (p->scopes.data[d.scope].kind != ScopeKind::Class || is_static_member(s, decl))) {
         // "&T::Create" of a static member function, found through a parameter's class
         // ("Helper<F*, &T::Create>"): its address, where it is the only one of that name.
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        if (target != 0 && canonical_type(s, target).kind == TypeKind::Function) {
+            // (Given to a pointer to a function of `target`'s type: the one of that type, of
+            // those of that name. "Check<void (*)(A&), &T::Free>" of overloaded Frees.)
+            u32 matching = 0;
+            for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+                if (p->decls.data[x].scope != d.scope) continue;
+                if (++steps > 16 || p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+                if (p->scopes.data[d.scope].kind == ScopeKind::Class && !is_static_member(s, x)) return false;
+                QualType type = decl_type(s, x, inst);
+                if (type == 0 || is_unresolved(s, type)) return false;
+                if ((canonical(s, type) & ~kQualMask) != (canonical(s, target) & ~kQualMask)) continue;
+                if (matching == 0 || p->decls.data[x].init != 0) matching = x;  // (of one declared again, the one with the body)
+            }
+            if (matching == 0) {
+                // (None of that type: the arguments do not fit, which is an answer.)
+                *out = {};
+                out->kind = ArgKind::Dependent;
+                out->value = static_cast<u64>(Why::Substitution);
+                return false;
+            }
+            *out = {};
+            out->kind = ArgKind::Value;
+            out->reserved = kArgFunction;
+            out->type = type_pointer(s, canonical(s, decl_type(s, matching, inst)) & ~kQualMask);
+            out->value = (u64{inst} << 32) | matching;
+            return true;
+        }
         QualType type = decl_type(s, decl, inst);
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
-        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
         for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
             if (x == decl || other.scope != d.scope) continue;

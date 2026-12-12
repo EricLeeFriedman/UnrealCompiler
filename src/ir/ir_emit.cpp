@@ -3070,7 +3070,14 @@ Val member_expr(Emit* e, u32 node) {
     u32 inst = 0;
     if (!body_member(&e->typer, node, &decl, &inst)) return fail(e, "a member that is not decided");
     const Decl& d = p->decls.data[decl];
-    if (d.kind == DeclKind::Enumerator) return constant_expr(e, node, typed.type);
+    if (d.kind == DeclKind::Enumerator) {
+        // ("this->NumElementsPerChunk" of a base that depends on the template's parameters:
+        // the enumerator of the instance the member was found in.)
+        Value value = {};
+        Why why = Why::None;
+        if (eval_node(s, node, e->typer.env, &value, &why) || decl_value(s, decl, inst, &value, &why)) return constant(e, typed.type, value.bits);
+        return fail(e, "an expression that should be a constant and has no value here");
+    }
     if (d.kind == DeclKind::Var || (d.kind == DeclKind::Function && is_static_member(s, decl))) return declared_expr(e, node, decl);  // a static member: "a.m" is the class's m
     if (d.kind != DeclKind::Field) return fail(e, "a member that is not a field");
     bool arrow = n.op == static_cast<u16>(Tok::Arrow);

@@ -1,0 +1,10 @@
+struct V4 { double x, y, z, w; V4(double a, double b, double c, double d) : x(a), y(b), z(c), w(d) {} };
+struct U4 { unsigned x, y, z, w; U4(unsigned a, unsigned b, unsigned c, unsigned d) : x(a), y(b), z(c), w(d) {} };
+int f(const float (&v)[4]) { return 1 + (int)v[0]; }
+int f(const unsigned (&v)[4]) { return 2 + (int)v[1]; }
+int f(const V4&) { return 3; }
+int f(const U4&) { return 4; }
+int f(float) { return 5; }
+int g(unsigned v) { return f({ v, v, v, v }); }
+int h(float v) { return f({ v, v, v, v }); }
+int run() { return g(10) * 100 + h(2.0f); }

@@ -1135,6 +1135,19 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 c.rref = tc.kind == TypeKind::RValueRef;
                 return c;
             }
+            const Type from_elem = canonical_type(s, arg.type);
+            const Type to_elem = canonical_type(s, at.a);
+            if (at.b != 0 && from_elem.kind == TypeKind::Builtin && to_elem.kind == TypeKind::Builtin && from_elem.builtin != Builtin::Void && to_elem.builtin != Builtin::Void) {
+                // (Numbers all of another type: the conversion of each, [over.ics.list]/6, "{v, v,
+                // v, v}" of uint32 given to "const float (&)[4]" beside "const uint32 (&)[4]".)
+                Expr element = expr_of_declared(s, arg.type, false);
+                Conv c = convert(s, element, canonical(s, at.a) & ~kQualMask, false, false, 0);
+                if (c.rank != Rank::Unknown && c.rank != Rank::None) {
+                    c.is_ref = is_ref;
+                    c.rref = tc.kind == TypeKind::RValueRef;
+                }
+                return c;
+            }
         }
         if (type_of(s, target).kind != TypeKind::Record) return conv_of(arg.list_count > 1 && type_of(s, target).kind != TypeKind::Array ? Rank::None : Rank::Unknown);
         // A std::initializer_list is made from the list with no constructor: better than a

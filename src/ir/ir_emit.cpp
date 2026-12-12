@@ -4559,6 +4559,14 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value known = {};
             Why known_why = Why::None;
             if (eval_node(s, node, e->typer.env, &known, &known_why)) return constant(e, typed.type, known.bits);
+            // (Or as the specialization's own initializer gives it, where the name is read with
+            // arguments only the typer has, "std::is_trivially_copyable_v<T>" in a generic
+            // lambda's call for one T.)
+            u32 own = p->decls.data[pattern].init;
+            if (own != 0 && p->nodes.data[own].kind != NodeKind::InitList && eval_node(s, own, Env{var_inst, pattern}, &known, &known_why)) {
+                u64 bits = known.is_unsigned || known.width == 64 ? known.bits : static_cast<u64>(value_signed(known));
+                return constant(e, typed.type, var_scalar.kind == kBool ? u64{bits != 0} : bits);
+            }
         }
         bool object = canonical_type(s, var_type).kind == TypeKind::Record;
         if (object) {

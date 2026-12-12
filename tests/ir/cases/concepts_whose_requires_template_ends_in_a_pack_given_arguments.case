@@ -1,0 +1,22 @@
+// "struct CPostReplicatedReceiveFuncable { template <typename InFastArrayType, typename...> auto
+// Requires(InFastArrayType* FastArray, const FPostReplicatedReceiveParameters& Parameters) ->
+// decltype(FastArray->PostReplicatedReceive(Parameters)); };" asked about by "TModels_V<
+// CPostReplicatedReceiveFuncable, FastArrayType, const FPostReplicatedReceiveParameters>"
+// (FastArraySerializer.h): the arguments after the others go to the last parameter, a pack.
+// Also "-> decltype(f->x)" of a data member: its declared type.
+namespace P {
+template <typename Concept, typename... Ts> static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+template <typename Concept, typename... Ts> static char (&ModelsResolve(...))[1];
+}
+template <typename Concept, typename... Args> constexpr bool TModels_V = sizeof(P::ModelsResolve<Concept, Args...>(0)) == 2;
+struct Base { struct Params { int a; }; struct CFunc { template <class T, class...> auto Requires(T* f, const Params& p) -> decltype(f->Receive(p)); }; int x; };
+struct S1 : Base { void Change(int) {} };
+struct S2 : Base { void Receive(const Params&) {} };
+template <bool B> int Probe1() { return B ? 1 : 0; }
+struct CF2 { template <class T, class...> auto Requires(T* f) -> decltype(f->x); };
+struct HasX { int x; };
+struct NoX { int y; };
+int run() {
+  return Probe1<TModels_V<Base::CFunc, S1, const Base::Params>>() * 1000 + Probe1<TModels_V<Base::CFunc, S2, const Base::Params>>() * 100 +
+         Probe1<TModels_V<CF2, HasX, char, int>>() * 10 + Probe1<TModels_V<CF2, NoX>>();
+}

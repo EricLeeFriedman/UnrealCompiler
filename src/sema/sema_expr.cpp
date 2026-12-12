@@ -7187,6 +7187,14 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 DeclKind kind = p->decls.data[named].kind;
                 QualType declared = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field ? expr_decl_type(s, named, named_inst) : 0;
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+            } else if (n.kind == NodeKind::Member) {
+                // ("-> decltype(f->x)": the data member's declared type.)
+                u32 quals = 0;
+                u8 category = kLvalue;
+                if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0) && p->decls.data[named].kind == DeclKind::Field) {
+                    QualType declared = expr_decl_type(s, named, named_inst);
+                    if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+                }
             }
         }
     }
@@ -7994,12 +8002,16 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
     // As many arguments as the template has parameters, none of them a pack.
     u32 params[32];  // plain-data-ok: template_params fills `n`
     u32 n = template_params(s, tmpl, params, 32);
-    // (A last parameter that is a pack, "template <typename T, typename...>", is given none.)
+    // (A last parameter that is a pack, "template <typename T, typename...>", is given the
+    // arguments after the others, or none: "TModels_V<CPostReplicatedReceiveFuncable, T, const
+    // FPostReplicatedReceiveParameters>" gives it one.)
     TArg with_pack[33] = {};
-    if (n == count + 1 && n <= 32 && p->decls.data[params[n - 1]].kind == DeclKind::TemplateTypeParam && (p->decls.data[params[n - 1]].flags & kDeclPack)) {
-        for (u32 i = 0; i < count; ++i) with_pack[i] = args[i];
-        with_pack[count].kind = ArgKind::Pack;
-        with_pack[count].value = u64{s->targs.count} << 32;
+    if (n >= 1 && count + 1 >= n && n <= 32 && p->decls.data[params[n - 1]].kind == DeclKind::TemplateTypeParam && (p->decls.data[params[n - 1]].flags & kDeclPack)) {
+        for (u32 i = 0; i + 1 < n; ++i) with_pack[i] = args[i];
+        u32 extra = count + 1 - n;
+        with_pack[n - 1].kind = ArgKind::Pack;
+        with_pack[n - 1].value = (u64{s->targs.count} << 32) | extra;
+        for (u32 i = n - 1; i < count; ++i) s->targs.push(args[i]);
         args = with_pack;
         count = n;
         --n;  // (the pack is checked no further)

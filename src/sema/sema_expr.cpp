@@ -6155,7 +6155,18 @@ u32 member_specialization_inst(Sema* s, u32 function) {
     if (c.kind != TypeKind::Record || c.d == 0) return 0;
     u32 def = 0;
     u32 env = 0;
-    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || def != scope.owner) return 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return 0;
+    if (def != scope.owner) {
+        // (Or a member of an explicit specialization the qualifier names through an alias
+        // template, "TStaticGetTypeLayoutHelper<TIndexedPtr<FShaderType>>::Do()", which the
+        // parser could not tell from the template's own: written in its scope, the
+        // specialization's member all the same.)
+        const Decl& dd = p->decls.data[def];
+        const Decl& od = p->decls.data[scope.owner];
+        bool same_template = (dd.flags & kDeclSpecialization) && is_explicit_specialization(s, def) && (od.flags & kDeclTemplated) && dd.target != 0 &&
+                             p->decls.data[dd.target].target == scope.owner;
+        if (!same_template) return 0;
+    }
     return env;
 }
 

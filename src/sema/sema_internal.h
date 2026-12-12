@@ -389,6 +389,10 @@ bool sema_exported_base(Sema* s, u32 inst);
 // `decl` (its declaration in the class or its definition) of class template instance `inst`:
 // 0 if not, 1 if so, 2 if so and exported.
 u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst);
+// A function written outside an explicit specialization of a class template but read as a
+// member of the template (its qualifier names the specialization through an alias template):
+// the specialization's own declaration of it, in `inst`. 0 for any other.
+u32 sema_specialization_member(Sema* s, u32 decl, u32 inst);
 // The definition outside its class template of static data member `var`, written for every
 // instance ("template <class T> X C<T>::v;"), or 0.
 u32 sema_template_member_definition(Sema* s, u32 var);

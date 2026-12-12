@@ -2428,8 +2428,35 @@ u32 member_declaration(Sema* s, u32 fn, u32 inst) {
     return declared != 0 ? declared : fn;
 }
 
+// For a function defined outside an explicit specialization of a class template whose name the
+// parser read as the template's ("TStaticGetTypeLayoutHelper<TIndexedPtr<FShaderType>>::Do()",
+// through an alias template): the specialization's own member it defines, of its name and as
+// many parameters. 0 if there is none.
+static u32 specialization_member(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || inst == 0 || (d.flags & kDeclSpecialization)) return 0;
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || !(p->decls.data[scope.owner].flags & kDeclTemplated)) return 0;
+    u32 def = s->insts.data[inst].pattern;
+    if (def == 0 || def == scope.owner || p->decls.data[def].kind != DeclKind::Class || !is_explicit_specialization(s, def)) return 0;
+    QualType type = decl_type(s, decl, inst);
+    u32 count = type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function ? canonical_type(s, type).c : 0xFFFFFFFFu;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& cd = p->decls.data[child];
+        if (cd.kind != DeclKind::Function || cd.name != d.name || (cd.flags & (kDeclTemplated | kDeclFriend))) continue;
+        QualType ct = decl_type(s, child, 0);
+        if (ct != 0 && !is_unresolved(s, ct) && canonical_type(s, ct).kind == TypeKind::Function && canonical_type(s, ct).c == count) return child;
+    }
+    return 0;
+}
+
+u32 sema_specialization_member(Sema* s, u32 decl, u32 inst) { return specialization_member(s, decl, inst); }
+
 bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     const Parser* p = s->p;
+    // (Named as the explicit specialization's member it defines.)
+    if (u32 own = specialization_member(s, decl, inst); own != 0) return sema_mangle(s, own, inst, out) || sema_mangle(s, own, 0, out);
     if (p->decls.data[decl].kind == DeclKind::Function && (p->decls.data[decl].flags & kDeclSpecialization) && inst != 0) {
         // A function template's instance the program specializes itself: named as the
         // instance, by the template's own function.

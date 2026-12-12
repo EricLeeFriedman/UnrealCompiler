@@ -1,0 +1,13 @@
+struct Value {
+    int k;
+    Value(int a) : k(a) {}
+    int Get() const { return k; }
+private:
+    Value(const Value&);
+};
+struct ConstObject {
+    const Value& value_;
+    operator const Value&() const { return value_; }
+};
+int Read(const Value& v) { return v.Get(); }
+int run() { Value v(7); ConstObject o{v}; return Read(o); }

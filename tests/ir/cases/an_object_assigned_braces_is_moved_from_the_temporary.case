@@ -1,0 +1,13 @@
+int copies = 0;
+struct Own { int* p; Own() : p(nullptr) {} Own(Own&& o) : p(o.p) { o.p = nullptr; } Own& operator=(Own&& o) { p = o.p; o.p = nullptr; return *this; } Own(const Own&) = delete; Own& operator=(const Own&) = delete; ~Own() {} };
+template <class T> struct Arr {
+    T* d; int n;
+    Arr() : d(nullptr), n(0) {}
+    Arr(Arr&& o) : d(o.d), n(o.n) { o.d = nullptr; o.n = 0; }
+    Arr& operator=(Arr&& o) { d = o.d; n = o.n; o.d = nullptr; o.n = 0; return *this; }
+    Arr(const Arr& o) : d(nullptr), n(o.n) { ++copies; }
+    Arr& operator=(const Arr& o) { n = o.n; ++copies; return *this; }
+    ~Arr() {}
+};
+struct Profile { Arr<Own> Nodes; bool b = false; };
+int run() { Profile p; p.Nodes.n = 3; p.b = true; p = {}; return p.Nodes.n * 10 + (p.b ? 1 : 0) + copies * 100; }

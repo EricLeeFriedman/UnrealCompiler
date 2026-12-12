@@ -5465,7 +5465,10 @@ Val assign_expr(Emit* e, u32 node) {
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
                 if (part_at != 0) target.text = offset_address(e, target.text, part_at);
+                // (A temporary: each member is moved from it where its class moves.)
+                e->moving = true;
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
+                e->moving = false;
                 return target;
             }
             // (From something else its class can be made from, "Type = Name": a temporary of
@@ -6095,6 +6098,21 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
             Str place = object.is_lvalue ? virtual_base_part(e, object.text, from, target) : Str{};
             if (place.len == 0 && e->why == nullptr) fail(e, "a reference bound to a base whose place is not known");
             return place;
+        }
+    }
+    if (canonical_type(s, from).kind == TypeKind::Record && written.category != kPrvalue) {
+        // A conversion function that returns a reference to a `to`, "operator ValueType&()" of
+        // rapidjson's GenericObject: the reference binds to what it returns, nothing copied.
+        u32 converter_inst = 0;
+        u32 converter = class_conversion_to(s, from, to, &converter_inst, false);
+        QualType returned = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+        if (returned != 0 && canonical_type(s, returned).kind == TypeKind::LValueRef &&
+            (canonical(s, canonical_type(s, returned).a) & ~kQualMask) == target) {
+            Val object = expr(e, arg);
+            if (e->why != nullptr) return Str{};
+            Val referred = call_given(e, arg, converter, converter_inst, returned, &object, 1, Str{});
+            if (e->why != nullptr) return Str{};
+            return referred.text;
         }
     }
     const RecordLayout* layout = plain_layout(s, target);
@@ -14090,6 +14108,11 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
                           ((s->p->decls.data[decl].flags & kDeclSpecialization) != 0 || specialized_member_inst(s, decl) == inst);
     if ((inst != 0 && !specialization) || plain[0] == 'i') return plain;
     bool exported = sema_declspec(s, decl, str_lit("dllexport"));
+    // (Or an explicit specialization's member, where its declaration in the specialization says so.)
+    if (!exported && specialization) {
+        u32 own = sema_specialization_member(s, decl, inst);
+        exported = own != 0 && sema_declspec(s, own, str_lit("dllexport"));
+    }
     if (!is_function && s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class && sema_declspec(s, decl, str_lit("selectany"))) {
         *comdat = true;
         return exported ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
@@ -15657,6 +15680,9 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     bool has_this = false;
     if (is_member) {
         u32 declared = member_declaration(s, fn, inst);
+        // (A definition of an explicit specialization's member read as the template's: the
+        // specialization's declaration says whether it is static.)
+        if (u32 own = sema_specialization_member(s, fn, inst); own != 0) declared = own;
         has_this = !(has_specifier(s, declared, Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
                      d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray);
         if (has_this && e->typer.cls != 0) {

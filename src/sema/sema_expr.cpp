@@ -5674,6 +5674,14 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             return e;
         }
     }
+    if (ca.kind == TypeKind::Closure && cb.kind == TypeKind::Closure && (ta & ~kQualMask) != (tb & ~kQualMask)) {
+        // Two lambdas that capture nothing, of one function type: a pointer to that function,
+        // each converted, "c ? [](UObject* o) { ... } : [](UObject* o) { ... }".
+        QualType fa = closure_function_type(s, ta);
+        QualType fb = closure_function_type(s, tb);
+        if (fa != 0 && fb != 0 && canonical(s, fa) == canonical(s, fb)) return prvalue(type_pointer(s, canonical(s, fa) & ~kQualMask));
+        return unknown();
+    }
     if (ca.kind == TypeKind::Record || cb.kind == TypeKind::Record) {
         // The same class, and not two glvalues of one kind: a value of it, with the
         // qualifiers of the more qualified of the two.

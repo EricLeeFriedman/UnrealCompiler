@@ -6124,6 +6124,9 @@ Val conditional_made(Emit* e, u32 node, Str into) {
             values[i] = v.text;
         } else if (made.len != 0) {
             object_into(e, operands[i], made, typed.type & ~kQualMask);
+        } else if (sc.kind == kPointer && canonical_type(s, body_expr(&e->typer, operands[i]).type).kind == TypeKind::Closure) {
+            // (A lambda, of two that capture nothing: the pointer to its function.)
+            values[i] = closure_pointer(e, operands[i], typed.type & ~kQualMask).text;
         } else {
             Val v = rvalue(e, operands[i]);
             if (e->why == nullptr && sc.kind != kVoid && canonical_type(s, typed.type).kind == TypeKind::MemberPointer) {

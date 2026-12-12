@@ -515,6 +515,32 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
 }
 
 // `arg` to a type that is not a reference, its top-level qualifiers aside.
+}  // namespace
+
+// The function type a lambda's closure type converts to a pointer to: its function's, for a
+// lambda that captures nothing and whose result and parameters are known (no pack). 0 if not.
+QualType closure_function_type(Sema* s, QualType closure) {
+    const Parser* p = s->p;
+    if (closure == 0 || is_unresolved(s, closure)) return 0;
+    const Type f = canonical_type(s, closure);
+    if (f.kind != TypeKind::Closure) return 0;
+    const Node& n = p->nodes.data[f.a];
+    if (!tok_is(s, n.tok + 1, Tok::RSquare)) return 0;
+    const QualType* result = s->closure_results.find(closure_key(f.a, f.d, f.b));
+    QualType params[kMaxCallArgs] = {};
+    u32 count = 0;
+    bool known = result != nullptr && *result != 0 && !is_unresolved(s, *result) && n.op <= kMaxCallArgs;
+    for (u32 param = n.ref; known && param != 0 && count < n.op; param = p->decls.data[param].next) {
+        if (p->decls.data[param].flags & kDeclPack) known = false;
+        QualType type = known ? expr_decl_type(s, param, f.d) : 0;
+        known = known && type != 0 && !is_unresolved(s, type);
+        if (known) params[count++] = canonical(s, type) & ~kQualMask;
+    }
+    return known ? type_function(s, *result, params, count, 0) : 0;
+}
+
+namespace {
+
 Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
     QualType from = canonical(s, arg.type) & ~kQualMask;
     to = canonical(s, to) & ~kQualMask;
@@ -550,21 +576,8 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             // To a pointer to a function: one that captures nothing and is not generic, whose
             // function has that type exactly, converts (through its conversion function); one
             // that captures something does not.
-            const Parser* p = s->p;
-            const Node& n = p->nodes.data[f.a];
-            if (!tok_is(s, n.tok + 1, Tok::RSquare)) return conv_of(Rank::None);
-            const QualType* result = s->closure_results.find(closure_key(f.a, f.d, f.b));
-            QualType params[kMaxCallArgs] = {};
-            u32 count = 0;
-            bool known = result != nullptr && *result != 0 && !is_unresolved(s, *result) && n.op <= kMaxCallArgs;
-            for (u32 param = n.ref; known && param != 0 && count < n.op; param = p->decls.data[param].next) {
-                if (p->decls.data[param].flags & kDeclPack) known = false;
-                QualType type = known ? expr_decl_type(s, param, f.d) : 0;
-                known = known && type != 0 && !is_unresolved(s, type);
-                if (known) params[count++] = canonical(s, type) & ~kQualMask;
-            }
-            if (known) {
-                QualType fn = type_function(s, *result, params, count, 0);
+            QualType fn = closure_function_type(s, from);
+            if (fn != 0) {
                 if (canonical(s, fn) == canonical(s, t.a)) {
                     Conv c = conv_of(Rank::User);
                     return c;

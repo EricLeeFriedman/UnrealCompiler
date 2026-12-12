@@ -61,6 +61,8 @@ u32 tag_definition(Sema* s, u32 decl);
 bool decl_is_dependent(const Sema* s, u32 decl);
 // The type written as a type-id in tokens [first, end): decl-specifiers and an abstract declarator.
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
+// The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
+QualType closure_function_type(Sema* s, QualType closure);
 // Whether the tokens [first, end) are exactly the name of a class template, with no arguments
 // ("TStringView" in "TStringView(Range)", whose arguments are deduced): its key, and the instance
 // it is a member of.

@@ -1253,6 +1253,13 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                     if (held_kind == TypeKind::LValueRef || held_kind == TypeKind::RValueRef) held = canonical_type(s, held).a;
                     if (held != 0 && !is_unresolved(s, held) && (canonical(s, held) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) continue;
                 }
+                // (A string literal for an array of characters, "const char T[][64] = {"a", "b"}".)
+                u32 literal = clause;
+                while (p->nodes.data[literal].kind == NodeKind::Paren && p->nodes.data[literal].first != 0) literal = p->nodes.data[literal].first;
+                if (p->nodes.data[literal].kind == NodeKind::String && kind == TypeKind::Array) {
+                    const Type row = canonical_type(s, element.a);
+                    if (row.kind == TypeKind::Builtin && builtin_is_integer(row.builtin) && builtin_size(row.builtin) <= 4 && row.builtin != Builtin::Bool) continue;
+                }
                 if (k != NodeKind::InitList && k != NodeKind::Construct) return type;
             }
         }

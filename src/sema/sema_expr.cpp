@@ -9849,10 +9849,11 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
         arena_reset_to(arena, start);
         return Str{};
     }
-    // The parameters' types as declared (typedefs kept), from the declarations.
+    // The parameters' types as declared (typedefs kept), from the declarations: the first of
+    // its children (a lambda's in its body may follow them).
     u32 params[64] = {};
     u32 param_count = 0;
-    for (u32 c = p->decls.data[t->function].first_child; c != 0 && param_count < 64; c = p->decls.data[c].next) {
+    for (u32 c = p->decls.data[t->function].first_child; c != 0 && param_count < 64 && param_count < ft.c; c = p->decls.data[c].next) {
         if (p->decls.data[c].kind == DeclKind::Param) params[param_count++] = c;
     }
     auto put_text = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };

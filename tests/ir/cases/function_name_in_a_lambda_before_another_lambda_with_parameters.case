@@ -1,0 +1,16 @@
+// "__FUNCTION__" in a lambda names the function around it with its parameters' types; a lambda
+// later in its body, passed to a call in a condition, has parameters of its own, which are not
+// the function's (ensureAlwaysMsgf(..., __FUNCTION__) in
+// SObjectMixerEditorList::AddUniquePropertyColumnInfo).
+template <class P> int find(int x, P pred) { return pred(x) ? x : 0; }
+struct S {
+  int f(int* p, const bool b);
+};
+int S::f(int* p, const bool b) {
+  int n = [&]() { return int(sizeof(__FUNCTION__)) + (p ? 1 : 0); }();
+  if (b) {
+    if (!find(n, [&n](const int& x) { return x == n; })) return 7;
+  }
+  return n * 100;
+}
+int run() { S s; int v = 0; return s.f(&v, true); }

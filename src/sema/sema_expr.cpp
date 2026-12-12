@@ -9560,7 +9560,11 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
             Expr el = type_expr(t, c, depth + 1);
             if (el.type == 0 || is_unresolved(s, el.type)) return false;
             QualType ty = canonical(s, el.type) & ~kQualMask;
-            if (canonical_type(s, ty).kind == TypeKind::Array || canonical_type(s, ty).kind == TypeKind::Function) return false;
+            // (E is deduced as from a parameter "E": an array or a function decays to a pointer,
+            // "{ TEXT("/Game/"), TEXT("/Engine/") }" a list of const TCHAR*, [temp.deduct.call]/2.)
+            const Type tc = canonical_type(s, ty);
+            if (tc.kind == TypeKind::Array) ty = canonical(s, type_pointer(s, tc.a));
+            if (tc.kind == TypeKind::Function) ty = canonical(s, type_pointer(s, ty));
             if (element != 0 && ty != element) return false;
             element = ty;
         }

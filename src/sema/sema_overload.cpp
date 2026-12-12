@@ -3192,6 +3192,8 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     return constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
 }
 
+OverloadResult constructors_by_standard(Sema* s, QualType cls, const Expr& arg) { return constructors_in(s, cls, &arg, 1, true, false, false, true); }
+
 bool converts_itself(Sema* s, QualType cls, const Expr& arg) {
     if (cls == 0 || is_unresolved(s, cls) || arg.type == 0 || arg.is_list || is_unresolved(s, arg.type)) return false;
     const Type to = canonical_type(s, cls);

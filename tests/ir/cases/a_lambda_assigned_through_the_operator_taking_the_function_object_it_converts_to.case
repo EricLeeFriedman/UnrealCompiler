@@ -17,6 +17,14 @@ struct FOne {
   FOne(int w) : which(w) {}
   FOne& operator=(Fn<bool()> F) { which = F.k; return *this; }
 };
+template<class T> struct Attr { int set; template<class O> Attr(const O&) : set(1) {} };
+struct FTwo {
+  int which;
+  FTwo(const Attr<bool>&) : which(7) {}
+  FTwo(const Attr<EV>&) : which(8) {}
+  FTwo& operator=(Fn<EV()> F) { which = 1; return *this; }
+  FTwo& operator=(Fn<bool()> F) { which = 2 + F.k; return *this; }
+};
 int run() {
   FChoice C{0, 0};
   C = [] { return true; };
@@ -27,5 +35,7 @@ int run() {
   r += C.size * 1000;
   FOne O(3);
   O = [&flag] { return flag; };
-  return r + O.which * 100000;
+  FTwo T(Attr<bool>(0));
+  T = [&flag] { if (flag) { return false; } return true; };
+  return r + O.which * 100000 + T.which * 1000000;
 }

@@ -704,6 +704,10 @@ struct OverloadResult {
 };
 UC_ASSERT_PLAIN_DATA(OverloadResult);
 
+// The constructors of class `cls` that make it of `arg` in copy-initialization, its argument by
+// standard conversions only (as in the second step of a conversion, [over.best.ics]/4).
+OverloadResult constructors_by_standard(Sema* s, QualType cls, const Expr& arg);
+
 // The constructors a class has without declaring them. kImplicitAggregate is no constructor at
 // all: "T(a, b)" of an aggregate makes its members from the arguments in order, as "T{a, b}"
 // would (C++20), where no constructor takes them.

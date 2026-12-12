@@ -5603,7 +5603,10 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             if (constructs && class_pattern(s, sc.a, sc.d, &def, &env, &why)) {
                                 // (Or one whose constructors certainly make nothing of it: "Reverb =
                                 // Settings.ReverbEffect", a TObjectPtr, by operator=(UReverbEffect*).)
-                                OverloadResult made = resolve_constructor(s, self, &operands[1], 1, true, false);
+                                // (A closure, a temporary of the class made of it, could become no other
+                                // class first: only what takes it by standard conversions makes one.)
+                                OverloadResult made = rc.kind == TypeKind::Closure ? constructors_by_standard(s, self, operands[1])
+                                                                                   : resolve_constructor(s, self, &operands[1], 1, true, false);
                                 constructs = !(made.kind == Overload::None || (made.kind == Overload::Unknown && made.why == kWhyNoCandidate));
                             }
                             if (!related && !constructs) note = (u64{r.inst} << 32) | r.decl;

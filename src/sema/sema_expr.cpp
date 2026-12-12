@@ -7630,6 +7630,28 @@ static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
     return count;
 }
 
+// "decltype(C::X)" of a data member X named with its class: X's declared type, looked for in
+// the class the qualifier names (in the instance `env` is in, "decltype(T::X)" there).
+static QualType qualified_field_type(Sema* s, const Node& n, Env env) {
+    const Parser* p = s->p;
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (n.kind != NodeKind::Name || n.extra == 0 || n.extra >= n.tok || !tok_is(s, n.tok - 1, Tok::ColonColon) || tok_at(s, n.tok).kind != Tok::Identifier ||
+        !read_qualifier(s, n.extra, n.tok - 1, env, &qualifier, &is_namespace, &why) || qualifier == 0 || is_unresolved(s, qualifier)) {
+        return 0;
+    }
+    const Type qt = canonical_type(s, qualifier);
+    u32 member = 0;
+    u32 member_inst = 0;
+    if (qt.kind != TypeKind::Record || lookup_in_class(s, qt.a, qt.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) != Found::Yes ||
+        p->decls.data[member].kind != DeclKind::Field) {
+        return 0;
+    }
+    QualType type = decl_type(s, member, member_inst);
+    return type != 0 && !is_unresolved(s, type) ? type : 0;
+}
+
 QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
     const Parser* p = s->p;
     *invalid = false;
@@ -7677,21 +7699,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             if (type != 0 && !is_unresolved(s, type)) return type;
             // (Of a class template's instance, "decltype(FVector::X)" of TVector<double>: looked
             // for in the class the qualifier names.)
-            QualType qualifier = 0;
-            bool is_namespace = false;
-            Why why = Why::None;
-            if (n.extra < n.tok && tok_is(s, n.tok - 1, Tok::ColonColon) && tok_at(s, n.tok).kind == Tok::Identifier &&
-                read_qualifier(s, n.extra, n.tok - 1, env, &qualifier, &is_namespace, &why) && qualifier != 0 && !is_unresolved(s, qualifier)) {
-                const Type qt = canonical_type(s, qualifier);
-                u32 member = 0;
-                u32 member_inst = 0;
-                if (qt.kind == TypeKind::Record && lookup_in_class(s, qt.a, qt.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) == Found::Yes &&
-                    p->decls.data[member].kind == DeclKind::Field) {
-                    type = decl_type(s, member, member_inst);
-                    return type != 0 && !is_unresolved(s, type) ? type : 0;
-                }
-            }
-            return 0;
+            return qualified_field_type(s, n, env);
         }
         bool member_address = n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Amp) && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name;
         bool other = n.kind == NodeKind::Construct || n.kind == NodeKind::Binary || n.kind == NodeKind::Comma || n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast;
@@ -7750,6 +7758,15 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         if (env.inst != 0 && n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam && (n.extra == 0 || n.extra == n.tok) &&
             find_binding(s, env.inst, n.ref, &arg) && arg.kind == ArgKind::Value && arg.type != 0 && !is_unresolved(s, arg.type)) {
             return canonical(s, arg.type) & ~kQualMask;
+        }
+    }
+    if (fn == 0 && env.inst != 0) {
+        // A data member named with a class of the instance, "using FloatType = decltype(T::X);":
+        // its declared type.
+        const Node& n = p->nodes.data[*kept];
+        if (n.kind == NodeKind::Name && n.extra != 0 && n.extra != n.tok && (n.ref == 0 || p->decls.data[n.ref].kind == DeclKind::Field)) {
+            QualType type = qualified_field_type(s, n, env);
+            if (type != 0) return type;
         }
     }
     if (fn == 0 || in_head) {

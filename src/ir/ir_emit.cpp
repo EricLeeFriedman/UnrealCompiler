@@ -4554,6 +4554,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             const Type pointer = canonical_type(s, given.type);
             return function_address(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), canonical(s, pointer.a) & ~kQualMask);
         }
+        if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgFunction &&
+            canonical_type(s, given.type).kind == TypeKind::MemberPointer) {
+            // (A member function, "template <T (R::*M)() const>" given "&R::Get": the pointer to it.)
+            QualType wanted = typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::MemberPointer ? typed.type : given.type;
+            return member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), wanted);
+        }
         if (find_binding(s, e->typer.env.inst, decl, &given) && given.kind == ArgKind::Value && given.reserved == kArgMember) {
             // A pointer to a data member: the member's offset.
             char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));

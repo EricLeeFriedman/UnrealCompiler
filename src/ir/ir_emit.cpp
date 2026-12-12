@@ -9522,13 +9522,8 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             first_item = list_items_into(e, first_item, at, base_type, true);
             continue;
         }
-        Expr written = p->nodes.data[first_item].kind == NodeKind::InitList ? Expr{} : body_expr(&e->typer, first_item);
-        bool is_list = p->nodes.data[first_item].kind == NodeKind::InitList;
-        bool of_class = written.type != 0 && canonical_type(s, written.type).kind == TypeKind::Record;
-        if (!is_list && !of_class) {
-            fail(e, "a list of initializers that leaves out the braces around a base");
-            return 0;
-        }
+        // (Else the base is made from the one item, by its constructor: "TCollection(&List)"
+        // of "struct TCollection : TCollectionBase {}" whose base takes a pointer.)
         object_into(e, first_item, at, base_type);
         first_item = p->nodes.data[first_item].next;
     }

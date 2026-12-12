@@ -1636,9 +1636,12 @@ static bool qualifier_reaches(const Sema* s, u32 at, u32 name) {
 // s->explicit_instances (a definition) or `declared` (one declared "extern", with dllexport).
 // `templates`: the function templates of namespaces by name, each name's first in `chain` + 1,
 // the rest by Entity::inst.
-static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& classes, const HashMap<u32, u32>& templates, const Array<Entity>& chain,
-                                   Array<ExplicitInstance>* declared) {
+static void read_explicit_instance(Sema* s, u32 tmpl, u32 written_in, const HashMap<u32, u32>& classes, const HashMap<u32, u32>& templates,
+                                   const Array<Entity>& chain, Array<ExplicitInstance>* declared) {
     const Parser* p = s->p;
+    // (Names in it are looked up where it is written: "template CHAOS_API void
+    // CalculateVolumeAndCenterOfMass(const TParticles<FRealDouble, 3>& ...);" inside namespace Chaos.)
+    u32 where = written_in != 0 && p->scopes.data[written_in].owner != 0 ? p->scopes.data[written_in].owner : p->global_decl;
     bool is_extern = tmpl > 0 && kw_at(s, tmpl - 1) == Kw::extern_;
     u32 end = tmpl + 1;
     while (end < p->toks.count && !tok_is(s, end, Tok::Semi) && !tok_is(s, end, Tok::LBrace) && end < tmpl + 512) ++end;
@@ -1677,6 +1680,11 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
                 }
             }
             if (name != 0) break;
+            // (Or an operator function, "operator<<(", named by the operator after "operator".)
+            if (open >= tmpl + 3 && kw_at(s, open - 2) == Kw::operator_ && sema_operator_name_at(s, open - 2) != 0) {
+                name = open - 2;
+                break;
+            }
             // (Or a function template of the namespace with no arguments written, named alone:
             // "template TStringBuilder<64> GetVersePackageDirForAssets(FStringView Name);".)
             if (tok_is(s, open - 1, Tok::Identifier) && kw_at(s, open - 1) == Kw::none && open - 1 > tmpl + 1 && !tok_is(s, open - 2, Tok::ColonColon)) {
@@ -1703,7 +1711,7 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
             if (first == 0) return;
             QualType type = 0;
             bool is_namespace = false;
-            if (!read_qualifier(s, first, name - 1, Env{0, p->global_decl}, &type, &is_namespace, &why)) return;
+            if (!read_qualifier(s, first, name - 1, Env{0, where}, &type, &is_namespace, &why)) return;
             if (is_namespace) {
                 of_namespace = true;
             } else {
@@ -1732,7 +1740,7 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
                 }
             }
         }
-        u32 ident = tok_at(s, name).ident;
+        u32 ident = kw_at(s, name) == Kw::operator_ ? sema_operator_name_at(s, name) : tok_at(s, name).ident;
         u32 matched = 0;
         u32 matched_inst = 0;
         u32 count = 0;
@@ -1742,7 +1750,7 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
         Temp temp = temp_begin(&s->scratch);
         Array<TArg> args = {};
         args.init(&s->scratch, 8);
-        if (less != 0 && !read_template_args(s, less, Env{0, p->global_decl}, &args, &why)) {
+        if (less != 0 && !read_template_args(s, less, Env{0, where}, &args, &why)) {
             temp_end(temp);
             return;
         }
@@ -1761,10 +1769,10 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
                        : tok_is(s, stop, Tok::Less) && skip_template_args(s, stop) != 0 ? skip_template_args(s, stop)
                                                                                          : stop + 1;
             }
-            QualType type = read_type_id(s, t, stop, Env{0, p->global_decl});
+            QualType type = read_type_id(s, t, stop, Env{0, where});
             if ((type == 0 || is_unresolved(s, type)) && stop > t + 1 && tok_is(s, stop - 1, Tok::Identifier)) {
                 // (Without the parameter's name: "const WIDECHAR* Source".)
-                type = read_type_id(s, t, stop - 1, Env{0, p->global_decl});
+                type = read_type_id(s, t, stop - 1, Env{0, where});
             }
             params_read = type != 0 && !is_unresolved(s, type);
             if (params_read) {
@@ -1859,7 +1867,10 @@ u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst) {
             chain.push(Entity{x, *head});
             *head = static_cast<u32>(chain.count);
         }
-        for (u32 i = 0; i < p->explicit_instantiations.count; ++i) read_explicit_instance(s, p->explicit_instantiations.data[i], classes, templates, chain, &declared);
+        for (u32 i = 0; i < p->explicit_instantiations.count; ++i) {
+            u32 written_in = i < p->explicit_instantiation_scopes.count ? p->explicit_instantiation_scopes.data[i] : 0;
+            read_explicit_instance(s, p->explicit_instantiations.data[i], written_in, classes, templates, chain, &declared);
+        }
         // (Exported where an "extern template" declaration of the same says so.)
         for (u32 i = 0; i < s->explicit_instances.count; ++i) {
             ExplicitInstance* made = &s->explicit_instances.data[i];

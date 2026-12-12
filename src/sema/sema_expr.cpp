@@ -277,7 +277,10 @@ void outside_definitions(Sema* s) {
         if (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate && xd.kind != DeclKind::Var) continue;
         // (Of a class, and functions of a namespace defined outside it, "bool Util::Eval(int a) {...}".)
         ScopeKind where = xd.scope != 0 ? p->scopes.data[xd.scope].kind : ScopeKind::Block;
-        if ((where != ScopeKind::Class && (where != ScopeKind::Namespace || xd.kind != DeclKind::Function)) || xd.parent == p->scopes.data[xd.scope].owner) continue;
+        if ((where != ScopeKind::Class && (where != ScopeKind::Namespace || (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate))) ||
+            xd.parent == p->scopes.data[xd.scope].owner) {
+            continue;
+        }
         if (xd.kind == DeclKind::Function && xd.parent != 0 && p->decls.data[xd.parent].kind == DeclKind::FunctionTemplate) continue;
         if (xd.flags & (kDeclHidden | kDeclFriend | kDeclLocal)) continue;
         u32* head = s->outside_defs.find_or_add((u64{xd.scope} << 32) | xd.name, 0);
@@ -433,13 +436,16 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         u32 other = is_template ? xd.target : x;
         if (defines(s, fn, other, inst, &type)) return other;
     }
-    if (p->scopes.data[pd.scope].kind == ScopeKind::Namespace && !is_template && pd.kind == DeclKind::Function) {
-        // A function of a namespace defined outside it with its qualified name.
+    if (p->scopes.data[pd.scope].kind == ScopeKind::Namespace && (pd.kind == DeclKind::Function || pd.kind == DeclKind::FunctionTemplate)) {
+        // A function (or a function template's) of a namespace defined outside it with its
+        // qualified name, "template <...> FText PoseWatchUtil::FindUniqueNameInParent(...) {...}".
         outside_definitions(s);
         const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
         for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
             u32 x = s->outside_list.data[at - 1].decl;
-            if (x != fn && p->decls.data[x].kind == DeclKind::Function && defines(s, fn, x, inst, &type)) return x;
+            if (x == placed || p->decls.data[x].kind != pd.kind) continue;
+            u32 other = is_template ? p->decls.data[x].target : x;
+            if (other != 0 && other != fn && defines(s, fn, other, inst, &type)) return other;
         }
     }
     if (p->scopes.data[pd.scope].kind != ScopeKind::Class) return fn;
@@ -9646,6 +9652,8 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
 
 Expr declared_expr(Sema* s, QualType type, bool is_object) { return of_declared(s, type, is_object); }
+
+u32 sema_operator_name_at(Sema* s, u32 tok) { return operator_name_at(s, tok); }
 
 bool sema_member_specialization_exported(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;

@@ -417,6 +417,7 @@ struct Parser {
     Array<u32> linker_pragmas;      // #pragma comment(lib | linker, ...) and detect_mismatch: first token in pp->out, count
     Array<u32> explicit_instantiations;  // the "template" token of each explicit instantiation, "template class
                                          //   X<int>;" or "extern template void X<int>::f();", outside templates
+    Array<u32> explicit_instantiation_scopes;  // the scope each of those is written in
 
     u32 pos;            // the current token
     u32 scope;          // the current scope

@@ -1311,7 +1311,10 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     bump(p);  // template
     if (!at(p, Tok::Less)) {
         // An explicit instantiation.
-        if (p->tentative == 0 && p->template_depth == 0) p->explicit_instantiations.push(template_tok);
+        if (p->tentative == 0 && p->template_depth == 0) {
+            p->explicit_instantiations.push(template_tok);
+            p->explicit_instantiation_scopes.push(p->scope);
+        }
         ++p->explicit_instantiation;
         bool ok = parse_declaration(p, ctx);
         --p->explicit_instantiation;

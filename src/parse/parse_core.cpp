@@ -235,6 +235,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->packs.init(&p->arena);
     p->linker_pragmas.init(&p->arena);
     p->explicit_instantiations.init(&p->arena);
+    p->explicit_instantiation_scopes.init(&p->arena);
     take_tokens(p, 0);
     p->pp_count = pp->out.count;
     p->decls.init(&p->decl_arena);

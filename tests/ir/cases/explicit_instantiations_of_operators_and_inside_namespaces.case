@@ -1,0 +1,23 @@
+namespace Chaos {
+    template <class T, int d> struct TParticles { T v[d]; };
+    template <class T> void CalculateVolume(const TParticles<T, 3>& p, T& out);
+    template <class T> void CalculateVolume(const TParticles<T, 3>& p, T& out) { out = p.v[0] + p.v[1] + p.v[2]; }
+    template __declspec(dllexport) void CalculateVolume(const TParticles<double, 3>& p, double& out);
+}
+struct Archive { int n; };
+template <class T, int N> struct PerPlatform { T v; };
+template <class T, int N> Archive& operator<<(Archive& a, PerPlatform<T, N>& p) { a.n += static_cast<int>(p.v) + N; return a; }
+template __declspec(dllexport) Archive& operator<<(Archive& a, PerPlatform<float, 4>& p);
+namespace Util { template <typename P, typename I> int Unique(P* p, const I* i); }
+struct Watch { int k; };
+template <typename P, typename I> int Util::Unique(P* p, const I* i) { return p->k + i->k; }
+int run() {
+    Chaos::TParticles<double, 3> p{{1.0, 2.0, 3.0}};
+    double v = 0;
+    Chaos::CalculateVolume(p, v);
+    Archive a{0};
+    PerPlatform<float, 4> f{2.0f};
+    a << f;
+    Watch w1{1}, w2{2};
+    return static_cast<int>(v) + a.n * 10 + Util::Unique(&w1, &w2) * 100;
+}

@@ -1695,7 +1695,10 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         u32 oq = qt_quals(canonical(s, object->type));
         u32 fq = ((ft.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ft.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
         bool lvalue = object->category == kLvalue;
-        if ((oq | fq) != fq || ((ft.flags & kTypeRefLValue) && !lvalue) || ((ft.flags & kTypeRefRValue) && lvalue)) {
+        // (One declared "const&" takes an rvalue too, as a const lvalue reference binds one:
+        // "Pin() const&" of the const TWeakPtr a function returns.)
+        bool const_ref = fq == kQualConst;
+        if ((oq | fq) != fq || ((ft.flags & kTypeRefLValue) && !lvalue && !const_ref) || ((ft.flags & kTypeRefRValue) && lvalue)) {
             return;
         }
         Conv oc = conv_of(Rank::Exact);

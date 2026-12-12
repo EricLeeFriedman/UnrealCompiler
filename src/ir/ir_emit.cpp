@@ -685,6 +685,8 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
         QualType member = decl_type(s, child, layout->inst);
         bool is_bit_field = false;
         u32 bit_width = field_bit_width(s, child, layout->inst, &is_bit_field);
+        // ("bool : 0;", which only starts another unit for the bit-fields after it: no member.)
+        if (is_bit_field && bit_width == 0 && d.name == 0) continue;
         if (is_bit_field) {
             // A bit-field: of a whole number or a bool, of a width that is known.
             Scalar bits = member != 0 && !is_unresolved(s, member) ? scalar_of(s, member) : Scalar{};
@@ -1309,6 +1311,7 @@ void store_member(Emit* e, Val value, Str address, const RecordLayout* layout, u
     to.is_lvalue = true;
     bool is_bit_field = false;
     u32 width = field_bit_width(e->s, field, layout->inst, &is_bit_field);
+    if (is_bit_field && width == 0 && e->s->p->decls.data[field].name == 0) return;  // ("bool : 0;": no member)
     if (is_bit_field) {
         if (width == 0 || (bits % 8) + width > 64) {
             fail(e, "a bit-field of this type");
@@ -2929,6 +2932,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                 store(e, load(e, source), a);
                 continue;
             }
+            if (width == 0 && p->decls.data[field].name == 0) continue;  // ("bool : 0;": no member)
             // A bit-field: its bits alone, since the bytes around them are other members'.
             u64 bits = s->field_offsets.data[layout.first_field + i];
             if (width == 0 || (bits % 8) + width > 64) {

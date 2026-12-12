@@ -294,7 +294,11 @@ void outside_definitions(Sema* s) {
     for (u32 x = 1; x < p->decls.count; ++x) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate && xd.kind != DeclKind::Var) continue;
-        if (xd.scope == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class || xd.parent == p->scopes.data[xd.scope].owner) continue;
+        if (xd.scope == 0 || xd.parent == p->scopes.data[xd.scope].owner) continue;
+        // (Of a namespace, only function templates defined by a qualified name,
+        // "template <class T> auto N::f(T)": the parser keeps the rest among the namespace's names.)
+        ScopeKind scope_kind = p->scopes.data[xd.scope].kind;
+        if (scope_kind != ScopeKind::Class && (scope_kind != ScopeKind::Namespace || xd.kind != DeclKind::FunctionTemplate)) continue;
         if (xd.kind == DeclKind::Function && xd.parent != 0 && p->decls.data[xd.parent].kind == DeclKind::FunctionTemplate) continue;
         if (xd.flags & (kDeclHidden | kDeclFriend | kDeclLocal)) continue;
         u32* head = s->outside_defs.find_or_add((u64{xd.scope} << 32) | xd.name, 0);
@@ -455,7 +459,16 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         u32 other = is_template ? xd.target : x;
         if (defines(s, fn, other, inst, &type)) return other;
     }
-    if (p->scopes.data[pd.scope].kind != ScopeKind::Class) return fn;
+    if (p->scopes.data[pd.scope].kind != ScopeKind::Class) {
+        if (!is_template || p->scopes.data[pd.scope].kind != ScopeKind::Namespace) return fn;
+        // A function template of a namespace defined outside it by a qualified name.
+        outside_definitions(s);
+        const u32* defined = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
+        for (u32 at = defined != nullptr ? *defined : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            if (defines(s, fn, p->decls.data[s->outside_list.data[at - 1].decl].target, inst, &type)) return p->decls.data[s->outside_list.data[at - 1].decl].target;
+        }
+        return fn;
+    }
     u32 scope_owner = p->scopes.data[pd.scope].owner;
     bool class_templated = scope_owner != 0 && (p->decls.data[scope_owner].flags & kDeclTemplated) && !(p->decls.data[scope_owner].flags & kDeclSpecialization);
     bool owner_partial = scope_owner != 0 && p->decls.data[scope_owner].kind == DeclKind::Class && (p->decls.data[scope_owner].flags & kDeclSpecialization) &&

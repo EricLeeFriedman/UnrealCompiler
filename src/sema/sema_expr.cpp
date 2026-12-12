@@ -5723,6 +5723,13 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                         return unknown();
                     }
                 }
+                if (!common_invalid && common.type != 0 && (canonical(s, common.type) & ~kQualMask) == (canonical(s, pointer.type) & ~kQualMask)) {
+                    // The class converts to a pointer to the other's base (or to void), which does
+                    // not become the other's pointer: only the other can become the class, by a
+                    // constructor, "c ? GeneratedClass : this" of a TObjectPtr<UClass>.
+                    OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                    if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
+                }
             }
         } else if ((ta & ~kQualMask) != (tb & ~kQualMask)) {
             // Two classes, neither a base of the other: a value of the one that is made from

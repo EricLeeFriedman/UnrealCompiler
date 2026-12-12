@@ -700,7 +700,10 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
                 if (written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Array) own |= kQualConst;
                 // Its declared type is the pointer already: the brackets after its name say.
                 const Decl& pd = p->decls.data[declared];
-                if (pd.name != 0 && pd.tok + 1 < p->toks.count && tok_is(s, pd.tok + 1, Tok::LSquare)) own |= kQualConst;
+                // (Or after the parentheses around it, "V(Transform)[3]".)
+                u32 after_name = pd.tok + 1;
+                if (pd.name != 0 && pd.tok > 0 && tok_is(s, pd.tok - 1, Tok::LParen) && after_name < p->toks.count && tok_is(s, after_name, Tok::RParen)) ++after_name;
+                if (pd.name != 0 && after_name < p->toks.count && tok_is(s, after_name, Tok::LSquare)) own |= kQualConst;
                 // "T& __restrict x": a reference's type keeps no qualifier, so the word is
                 // looked for where the parameter is declared.
                 const DeclSyntax* psx = syntax_or_null(s, declared);

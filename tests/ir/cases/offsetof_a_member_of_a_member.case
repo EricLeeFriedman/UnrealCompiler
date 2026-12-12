@@ -1,0 +1,14 @@
+// offsetof of a member of a member, "offsetof(FSimpleElementVertex, Position.High)", as a
+// constant and as a value.
+typedef unsigned long long size_t;
+struct V4 { float x, y, z, w; };
+struct Split { V4 High; V4 Low; };
+struct Vertex { int Tag; Split Position; V4 Uv; struct { short a; long long b; } Inner; };
+static_assert(__builtin_offsetof(Vertex, Position.Low) == 4 + 16, "");
+int run() {
+    size_t a = __builtin_offsetof(Vertex, Position.High);
+    size_t b = __builtin_offsetof(Vertex, Position.Low.z);
+    size_t c = __builtin_offsetof(Vertex, Uv);
+    size_t d = __builtin_offsetof(Vertex, Inner.b);
+    return (int)(a + b * 10 + c * 100 + d * 1000);
+}

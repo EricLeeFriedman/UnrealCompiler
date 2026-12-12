@@ -3638,12 +3638,15 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     *bits = 0;
-    if (d.kind != DeclKind::Var || d.init == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
+    if (d.kind != DeclKind::Var || p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
     if (!has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_)) return false;
+    // (Declared "inline" with no value, "static inline int32 Count;": zero.)
+    if (d.init == 0 && !has_specifier(s, decl, Kw::inline_)) return false;
     QualType type = decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     Scalar sc = scalar_of(s, type);
     if (sc.kind != kInt && sc.kind != kPointer && sc.kind != kBool && sc.kind != kFloat) return false;
+    if (d.init == 0) return true;
     u32 init = d.init;
     // ("{}" is zero; "{x}" is x.)
     const Node& in = p->nodes.data[init];

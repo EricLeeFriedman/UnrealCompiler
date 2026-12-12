@@ -1,0 +1,5 @@
+// "static inline int32 Count;" in a class: an inline variable, zero, defined in each object file
+// that uses it and kept once by its comdat (Core's FSetTestDestructableData::Count).
+struct D { D() { ++Count; } ~D() { --Count; } static inline int Count; static inline long long Big; static inline bool Seen; };
+template <class T> struct TD { static inline T Total; };
+int run() { { D a; D b; D::Big += 7; } D c; D::Seen = true; TD<int>::Total += 40; return D::Count + (int)D::Big * 10 + (D::Seen ? 100 : 0) + TD<int>::Total; }

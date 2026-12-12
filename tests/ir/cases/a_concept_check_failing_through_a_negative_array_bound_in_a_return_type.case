@@ -1,0 +1,12 @@
+namespace P {
+template <typename Concept, typename... Ts> static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+template <typename Concept, typename... Ts> static char (&ModelsResolve(...))[1];
+}
+template <typename Concept, typename... Args> constexpr bool TModels_V = sizeof(P::ModelsResolve<Concept, Args...>(0)) == 2;
+template <typename Concept, typename... Args> auto Refines() -> int(&)[!!TModels_V<Concept, Args...> * 2 - 1];
+struct CEqW { template <typename T, typename U> auto Requires(bool& Result, const T& A, const U& B) -> decltype(Result = A == B, Result = B == A, Result = A != B, Result = B != A); };
+struct CEq { template <typename T> auto Requires() -> decltype(Refines<CEqW, T, T>()); };
+struct Tag { explicit Tag() = default; };
+struct Txt { void* d; explicit Txt(Tag) : d(nullptr) {} Txt() : d(this) {} bool operator==(Tag) const { return d == nullptr; } };
+struct Num { int v; bool operator==(const Num& o) const { return v == o.v; } };
+int run() { return TModels_V<CEqW, Txt, Txt> * 1 + TModels_V<CEq, Txt> * 2 + TModels_V<CEq, Num> * 4 + TModels_V<CEq, int> * 8; }

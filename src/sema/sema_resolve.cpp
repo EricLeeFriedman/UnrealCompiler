@@ -1560,6 +1560,11 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 }
                 continue;
             }
+            if (!v.is_unsigned && value_signed(v) < 0) {
+                // A negative bound: no type, "int(&)[!!B * 2 - 1]" failing to substitute.
+                base = type_unresolved(s, Why::Substitution, one.open);
+                continue;
+            }
             base = type_array(s, base, v.bits, false);
         } else {
             QualType ret = one.trailing != 0 ? one.trailing : base;

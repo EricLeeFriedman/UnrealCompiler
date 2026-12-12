@@ -7946,6 +7946,39 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         return convert(e, made, type, false);
     }
+    if ((str_eq(name, str_lit("__shiftleft128")) || str_eq(name, str_lit("__shiftright128"))) && argc == 3) {
+        // A 128-bit value's two halves shifted: "__shiftleft128(low, high, n)" is the high half
+        // of it shifted left, "__shiftright128" the low half shifted right (n taken mod 64), as
+        // LLVM's funnel shifts have them.
+        bool left = name.data[7] == 'l';
+        Scalar wide = {kInt, 64, false, 0, false};
+        Str low = to_scalar(e, rvalue(e, args[0]), wide, false);
+        Str high = to_scalar(e, rvalue(e, args[1]), wide, false);
+        Str count = to_scalar(e, rvalue(e, args[2]), wide, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        use_intrinsic(e, left ? "i64 @llvm.fshl.i64(i64, i64, i64)" : "i64 @llvm.fshr.i64(i64, i64, i64)");
+        Val made = {};
+        made.scalar = wide;
+        made.text = temp_name(e);
+        putf(e->out, "  %.*s = call i64 @llvm.%s.i64(i64 %.*s, i64 %.*s, i64 %.*s)\n", S(made.text), left ? "fshl" : "fshr", S(high), S(low), S(count));
+        return convert(e, made, type, false);
+    }
+    if ((str_eq(name, str_lit("__readgsqword")) || str_eq(name, str_lit("__readgsdword")) || str_eq(name, str_lit("__readgsbyte"))) && argc == 1) {
+        // What is at an offset in the segment GS points to (the thread's own block).
+        Scalar wide = {kInt, 64, false, 0, false};
+        Str offset = to_scalar(e, rvalue(e, args[0]), wide, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        u8 bits = name.data[8] == 'q' ? 64 : name.data[8] == 'd' ? 32 : 8;
+        Str at = temp_name(e);
+        putf(e->out, "  %.*s = inttoptr i64 %.*s to ptr addrspace(256)\n", S(at), S(offset));
+        Val made = {};
+        made.scalar = Scalar{kInt, bits, false, 0, false};
+        made.text = temp_name(e);
+        putf(e->out, "  %.*s = load volatile i%u, ptr addrspace(256) %.*s, align 1\n", S(made.text), bits, S(at));
+        return convert(e, made, type, false);
+    }
     if (v.scalar.kind == kVector || (argc != 0 && scalar_of(s, body_expr(&e->typer, args[0]).type).kind == kVector)) {
         bool vector_handled = false;
         Val made = vector_builtin(e, name, type, args, argc, n.first, &vector_handled);
@@ -8801,7 +8834,8 @@ Val call_expr(Emit* e, u32 node) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
                                                    "_mm_mfence", "_mm_pause", "_mm_getcsr", "_mm_setcsr", "__cpuid", "__cpuidex", "_xgetbv", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
-                                                   "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
+                                                   "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh", "__shiftleft128", "__shiftright128",
+                                                   "__readgsqword", "__readgsdword", "__readgsbyte",
                                                    "_exception_info", "_exception_code"};
             bool is_declared = false;
             for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));

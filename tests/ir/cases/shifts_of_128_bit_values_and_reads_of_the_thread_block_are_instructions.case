@@ -1,0 +1,9 @@
+extern "C" unsigned __int64 __shiftleft128(unsigned __int64 lo, unsigned __int64 hi, unsigned char n);
+extern "C" unsigned __int64 __shiftright128(unsigned __int64 lo, unsigned __int64 hi, unsigned char n);
+extern "C" unsigned __int64 __readgsqword(unsigned long offset);
+int run() {
+    unsigned __int64 a = __shiftleft128(0x8000000000000001ull, 1, 4);
+    unsigned __int64 b = __shiftright128(0x10, 0x3, 4);
+    void* teb = (void*)__readgsqword(0x30);
+    return (int)(a + (b >> 60) + (teb != nullptr ? 100 : 0));
+}

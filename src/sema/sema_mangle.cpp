@@ -2083,6 +2083,9 @@ bool variable_is_extern(Sema* s, u32 var) {
         const Decl& d = p->decls.data[x];
         const DeclSyntax* sx = x <= var && d.kind == DeclKind::Var ? syntax_or_null(s, x) : nullptr;
         if (sx == nullptr) continue;
+        // ("extern "C" const PROPERTYKEY X = {...};", a linkage written for it alone, and not a
+        // block's "extern "C" { ... }", is extern too.)
+        if (sx->spec_first >= 2 && tok_at(s, sx->spec_first - 1).kind == Tok::StringLiteral && kw_at(s, sx->spec_first - 2) == Kw::extern_) return true;
         for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
             Tok kind = tok_at(s, tok).kind;
             if (kind == Tok::Less) break;

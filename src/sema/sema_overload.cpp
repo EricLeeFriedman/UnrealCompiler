@@ -1601,13 +1601,24 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         const Type wt = written_type != 0 ? type_of(s, type_of(s, written_type).canonical) : Type{};
         // (Not with template arguments written, "f<T>(x)": a parameter they settle takes
         // whatever converts to it.)
+        // (Its parameters in the class's instance too, for whether a list deduces anything: the
+        // class's own types are known there, "const SizeType InIndex" beside "TArray<ElementType,
+        // OtherAllocator>&& Items" in TArray<T>::Insert.)
+        Type in_inst = wt;
+        bool any_list = false;
+        for (u32 i = 0; i < argc; ++i) any_list = any_list || args[i].is_list;
+        if (any_list && inst != 0 && wt.kind == TypeKind::Function) {
+            QualType there = decl_type(s, fn, inst);
+            const Type tt = there != 0 ? type_of(s, type_of(s, there).canonical) : Type{};
+            if (tt.kind == TypeKind::Function && tt.c == wt.c) in_inst = tt;
+        }
         for (u32 i = 0; wt.kind == TypeKind::Function && i < argc && i < wt.c && set->written_count == 0; ++i) {
             // (A member template of a class template's instance: its written parameters name the
             // class's parameters too, which are not deduced but given, "const TSharedPtr<U, M>&"
             // in a constructor template of TInst<U, M>, given a TSharedRef<U> to convert.)
             QualType written_param = s->type_lists.data[wt.b + i];
             if (!(inst != 0 && is_unresolved(s, written_param)) && template_param_rejects(s, written_param, args[i])) return;
-            if (args[i].is_list && list_not_deduced(s, decl, wt, i)) return;
+            if (args[i].is_list && list_not_deduced(s, decl, in_inst, i)) return;
             if (!args[i].is_list && null_not_deduced(s, s->type_lists.data[wt.b + i], args[i])) return;
         }
         // With its arguments deduced from the call, a template is a function like any other.

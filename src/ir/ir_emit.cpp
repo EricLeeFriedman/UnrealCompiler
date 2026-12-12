@@ -308,6 +308,8 @@ struct Emit {
     bool is_constructor;   // the function is a constructor: it returns "this"
     bool is_destructor;    // the function is a destructor: a return goes on to destroy the members
     bool moving;           // an object is being moved member by member: a member's own function that moves is the one called
+    bool variable_members; // a local variable is being made from a list: a temporary its reference member is bound to
+                           //   lives as long as it, [class.temporary]/6
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
@@ -6431,7 +6433,10 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (made_layout != nullptr) {
                     converted = temp_slot(e, made_layout->size, made_layout->align);
                     if (e->why != nullptr) return Val{};
+                    bool was = e->variable_members;
+                    e->variable_members = false;
                     construct_into(e, made_type, arg, false, converted);
+                    e->variable_members = was;
                     push_temp(e, converted, made_type);
                 }
             } else if (is_reference(s, param) && given_here == nullptr && !to_function) {
@@ -9497,6 +9502,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (e->why != nullptr) return;
+    u32 init_list = 0;
     if (init != 0) {
         const Node& in = p->nodes.data[init];
         if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) {
@@ -9504,8 +9510,37 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 fail(e, "a reference with more than one initializer");
                 return;
             }
+            if (in.kind == NodeKind::InitList) init_list = init;
             init = in.first;
         }
+    }
+    if (init == 0 && init_list != 0) {
+        // "{}" for a const or rvalue reference: a temporary of the type referred to, made from
+        // nothing, which lives as long as the object made from the list ("{Key, {},
+        // EStatus::Error}" of FBuildKeyResolvedParams, whose Definition is an rvalue reference).
+        const Type rt = canonical_type(s, field_type);
+        QualType referred = canonical(s, rt.a);
+        u32 quals = qt_quals(referred);
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        bool takes_temporary = rt.kind == TypeKind::RValueRef || ((quals & kQualConst) && !(quals & kQualVolatile));
+        if (!takes_temporary || !sema_size_align(s, referred, &size, &align, &why) || size > 0xFFFFFFFFull) {
+            fail(e, "a reference with no initializer");
+            return;
+        }
+        Str held_at = temp_slot(e, static_cast<u32>(size), align);
+        if (e->why != nullptr) return;
+        construct_into(e, referred & ~kQualMask, init_list, true, held_at);
+        if (e->why != nullptr) return;
+        if (e->variable_members) {
+            push_clean(e, held_at, referred & ~kQualMask);
+        } else {
+            push_temp(e, held_at, referred & ~kQualMask);
+        }
+        ensure_block(e);
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
+        return;
     }
     if (init == 0) {
         fail(e, "a reference with no initializer");
@@ -12349,7 +12384,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
         int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
         bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
+        bool was = e->variable_members;
+        e->variable_members = true;
         construct_into(e, type & ~kQualMask, d.init, direct, Str{slot_text, static_cast<u64>(slot_len)});
+        e->variable_members = was;
         flush_temps(e);
         push_clean(e, Str{slot_text, static_cast<u64>(slot_len)}, type & ~kQualMask);
         return;

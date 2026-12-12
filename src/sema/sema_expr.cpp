@@ -7332,6 +7332,8 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
     u32 decl = 0;
     u32 inst = 0;
     if (n.kind != NodeKind::Name || !resolve_name(t, n, &decl, &inst)) return 0;
+    // (A member a using-declaration names, "using FVector2d::X;" then "decltype(X)".)
+    through_using(s, &decl, &inst);
     DeclKind kind = s->p->decls.data[decl].kind;
     if (kind == DeclKind::VarTemplate) {
         u32 pattern = 0;
@@ -7611,6 +7613,8 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         u32 decl = 0;
         u32 inst = 0;
         if (resolve_name(&t, n, &decl, &inst)) {
+            // (A member a using-declaration names, "using FVector2d::X;" then "decltype(X)".)
+            through_using(s, &decl, &inst);
             DeclKind kind = p->decls.data[decl].kind;
             if (kind == DeclKind::VarTemplate) out = declared_type_of_name(&t, n);
             if (kind == DeclKind::Var && t.lambda_count != 0 && is_init_capture(s, decl)) {

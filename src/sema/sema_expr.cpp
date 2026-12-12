@@ -9431,24 +9431,26 @@ QualType std_ordering(Sema* s, Str name) {
     return cls != 0 ? type_record(s, tag_key(s, cls), 0) : 0;
 }
 
-// What "auto operator<=>(...) const = default;" returns, for a class of no class template
-// whose bases and members are none but numbers, enums and pointers: std::strong_ordering, or
-// std::partial_ordering if a member is a floating number. 0 for any other.
-static QualType defaulted_ordering(Sema* s, u32 fn) {
+// What "auto operator<=>(...) const = default;" returns, for a class (of no class template, or
+// in `inst`, the instance of one it is written in) whose bases and members are none but
+// numbers, enums and pointers: std::strong_ordering, or std::partial_ordering if a member is a
+// floating number. 0 for any other.
+static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
     const DeclSyntax* fx = syntax_or_null(s, fn);
     if (d.name != kNameOperatorTok + static_cast<u32>(Tok::Spaceship) || fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (fx->extra & kSyntaxDeleted)) return 0;
     u32 cls = d.parent;
     while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
-    if (cls == 0 || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, cls)) return 0;
+    if (cls == 0 || (p->decls.data[cls].flags & kDeclLocal)) return 0;
+    if (inst == 0 && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) return 0;
     Why why = Why::None;
-    const RecordLayout* layout = layout_of(s, cls, 0, &why);
+    const RecordLayout* layout = layout_of(s, cls, inst, &why);
     if (layout == nullptr || layout->base_count != 0 || (layout->flags & kLayoutUnion)) return 0;
     bool partial = false;
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
-        QualType type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, 0) : 0;
+        QualType type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, inst) : 0;
         if (type == 0 || is_unresolved(s, type)) return 0;
         const Type c = canonical_type(s, type);
         if (c.kind == TypeKind::Builtin && is_floating(c.builtin)) {
@@ -9461,9 +9463,7 @@ static QualType defaulted_ordering(Sema* s, u32 fn) {
 }
 
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written) {
-    if (inst == 0) {
-        if (QualType ordering = defaulted_ordering(s, fn); ordering != 0) return ordering;
-    }
+    if (QualType ordering = defaulted_ordering(s, fn, inst); ordering != 0) return ordering;
     // Kept, beside what lambdas return: worked out once, and 0 while it is being worked out
     // (a function that calls itself before its first return).
     u64 key = hash_u64((u64{inst} << 32) | fn) ^ 0xD1B54A32D192ED03ull;

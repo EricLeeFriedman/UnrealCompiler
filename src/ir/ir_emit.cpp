@@ -2363,10 +2363,12 @@ u32 defaulted_special(Sema* s, u32 fn) {
     // (A defaulted operator!= is "!(a == b)": the members compared as the defaulted == compares them.)
     bool inequality = d.name == kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual);
     bool assignment = d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && s->p->scopes.data[d.scope].kind == ScopeKind::Class;
-    if (!equality && !inequality && !assignment) return 0;
+    // (4: an operator<=>, the members compared in order until two differ.)
+    bool ordering = d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship);
+    if (!equality && !inequality && !assignment && !ordering) return 0;
     const DeclSyntax* fx = syntax_or_null(s, fn);
     if (fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (fx->extra & kSyntaxDeleted)) return 0;
-    return equality ? 1 : inequality ? 3 : 2;
+    return equality ? 1 : inequality ? 3 : ordering ? 4 : 2;
 }
 
 // Whether `fn` has a body to generate: one written, or one "= default" outside its class gives
@@ -16024,6 +16026,90 @@ static void compare_members(Emit* e, const RecordLayout& layout, Str self, Str o
     }
 }
 
+// The body of a defaulted operator<=> of a class whose members are numbers, enums and pointers
+// (as semantic analysis gives it std::strong_ordering or std::partial_ordering, one signed byte):
+// the members compared in order, the first two that differ deciding: -1 less, 1 greater, and
+// for floating numbers neither -128, unordered as Microsoft's library has it; 0 if all are equal.
+static void order_members(Emit* e, const RecordLayout& layout, Str self, Str other) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Passing pass = result_passing(s, e->result, e->this_class != 0);
+    u64 size = 0;
+    u32 align = 0;
+    Why size_why = Why::None;
+    if (layout.base_count != 0 || canonical_type(s, e->result).kind != TypeKind::Record || !sema_size_align(s, e->result, &size, &align, &size_why) || size != 1 ||
+        (pass.how != kPassAddress && pass.how != kPassCoerced)) {
+        fail(e, "a defaulted operator<=> of a class of this kind");
+        return;
+    }
+    u32 outcome[3] = {e->labels++, e->labels++, e->labels++};  // less, greater, unordered
+    const int values[3] = {-1, 1, -128};
+    for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
+        u32 field = s->field_decls.data[layout.first_field + i];
+        bool bit_field = false;
+        if (p->decls.data[field].kind != DeclKind::Field) {
+            fail(e, "a defaulted operator<=> of a class with an unnamed member");
+            return;
+        }
+        field_bit_width(s, field, layout.inst, &bit_field);
+        u64 bits = s->field_offsets.data[layout.first_field + i];
+        QualType field_type = decl_type(s, field, layout.inst);
+        Scalar sc = field_type != 0 && !is_unresolved(s, field_type) ? scalar_of(s, field_type) : Scalar{};
+        if (bit_field || bits % 8 != 0 || (sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer && sc.kind != kFloat)) {
+            fail(e, "a defaulted operator<=> of a member of this kind");
+            return;
+        }
+        ensure_block(e);
+        u32 field_align = 0;
+        u64 field_size = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, field_type, &field_size, &field_align, &why)) field_align = 1;
+        Str left = offset_address(e, self, bits / 8);
+        Str right = offset_address(e, other, bits / 8);
+        Str a = temp_name(e);
+        Str b = temp_name(e);
+        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(a), reg_type(sc), S(left), field_align);
+        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(b), reg_type(sc), S(right), field_align);
+        const char* less = sc.kind == kFloat ? "fcmp olt" : sc.kind == kInt && sc.is_signed ? "icmp slt" : "icmp ult";
+        const char* greater = sc.kind == kFloat ? "fcmp ogt" : sc.kind == kInt && sc.is_signed ? "icmp sgt" : "icmp ugt";
+        Str is_less = temp_name(e);
+        putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(is_less), less, reg_type(sc), S(a), S(b));
+        u32 not_less = e->labels++;
+        branch_if(e, is_less, outcome[0], not_less);
+        begin_block(e, not_less);
+        Str is_greater = temp_name(e);
+        putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(is_greater), greater, reg_type(sc), S(a), S(b));
+        u32 next = e->labels++;
+        if (sc.kind == kFloat) {
+            // (Neither less nor greater nor equal: unordered.)
+            u32 not_greater = e->labels++;
+            branch_if(e, is_greater, outcome[1], not_greater);
+            begin_block(e, not_greater);
+            Str is_equal = temp_name(e);
+            putf(e->out, "  %.*s = fcmp oeq %s %.*s, %.*s\n", S(is_equal), reg_type(sc), S(a), S(b));
+            branch_if(e, is_equal, next, outcome[2]);
+        } else {
+            branch_if(e, is_greater, outcome[1], next);
+        }
+        begin_block(e, next);
+    }
+    if (e->why != nullptr) return;
+    auto give = [&](int value) {
+        if (pass.how == kPassAddress) {
+            putf(e->out, "  store i8 %d, ptr %%ret, align 1\n  ret void\n", value);
+        } else {
+            putf(e->out, "  ret %s %d\n", reg_type(pass.scalar), value);
+        }
+        e->terminated = true;
+    };
+    ensure_block(e);
+    give(0);
+    for (u32 k = 0; k < 3; ++k) {
+        begin_block(e, outcome[k]);
+        give(values[k]);
+    }
+}
+
 // The body "= default" gives a defaulted operator== or assignment (defaulted_special), whose
 // parameters are in `params`: the object compared with or assigned from is the last.
 static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
@@ -16082,6 +16168,10 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
             return;
         }
         e->terminated = true;
+        return;
+    }
+    if (special == 4) {
+        order_members(e, layout, self, other);
         return;
     }
     if (scalar_of(s, e->result).kind != kBool) {

@@ -58,10 +58,12 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 Str unnamed_type_name(Sema* s, u32 cls) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[cls];
-    if (d.name != 0 || d.kind != DeclKind::Class || (d.flags & (kDeclLocal | kDeclTemplated | kDeclTypedefName))) return Str{};
+    if (d.name != 0 || d.kind != DeclKind::Class || (d.flags & (kDeclTemplated | kDeclTypedefName))) return Str{};
     // (A class's member only: one in a namespace has no linkage, nor what is declared with it,
-    // which are this file's alone, internal, as is not followed here.)
-    if (p->scopes.data[d.scope].kind != ScopeKind::Class) return Str{};
+    // which are this file's alone, internal, as is not followed here. One in a function,
+    // "struct { ... } DetermineContent;", is named by its variable too: put_local_home says where.)
+    bool local = (d.flags & kDeclLocal) != 0 && p->scopes.data[d.scope].kind != ScopeKind::Class;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class && !local) return Str{};
     QualType own = canonical(s, type_record(s, cls, 0)) & ~kQualMask;
     for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
         const Decl& xd = p->decls.data[x];
@@ -81,6 +83,7 @@ Str unnamed_type_name(Sema* s, u32 cls) {
         text[14 + var.len] = '>';
         return Str{text, length};
     }
+    if (local) return Str{};
     // An anonymous union or struct, "union { struct { ... } Video; };": "<unnamed-type-$S" and
     // which of the class's anonymous ones it is, from 1. (Clang counts them in the order it
     // names them, through the file: the same where they are the first named, and such a
@@ -142,6 +145,12 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
             Str unnamed = unnamed_type_name(s, scope.owner);
             if (unnamed.len == 0) return false;
             put_name(m, unnamed);
+            if ((owner.flags & kDeclLocal) && p->scopes.data[owner.scope].kind != ScopeKind::Class) {
+                // (Declared in a function: the function's name ends the scopes.)
+                if (!put_local_home(m, tag_key(s, scope.owner), inst)) return false;
+                put(m, '@');
+                return true;
+            }
             sc = owner.scope;
             continue;
         }
@@ -827,7 +836,9 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         if (p->scopes.data[sc].kind != ScopeKind::Block) return false;  // (in a class in the function, or a lambda)
         sc = p->scopes.data[sc].parent;
     }
-    if (sc > 1 && p->scopes.data[sc].reserved == kScopeOfLambda) {
+    // (A lambda with no parameters has its body in its captures' scope, unmarked.)
+    bool captures = sc > 1 && p->scopes.data[sc].owner == 0 && p->lambda_scopes.find(sc) != nullptr;
+    if (sc > 1 && (p->scopes.data[sc].reserved == kScopeOfLambda || captures)) {
         // In a lambda's body: its call operator is the function. (The class and the lambda are
         // this file's own.)
         const u32* lambda = p->lambda_scopes.find(sc);
@@ -857,6 +868,21 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         shared = k == Kw::inline_ || k == Kw::constexpr_ || k == Kw::forceinline;
     }
     u32 number = 0;
+    // (A class with no name in a function other object files define too, inline or in a
+    // template: clang's numbering of those is not followed. A member function defined outside
+    // its class is not one.)
+    if (d.name == 0) {
+        bool inline_member = p->scopes.data[fd.scope].kind == ScopeKind::Class && fd.parent == p->scopes.data[fd.scope].owner;
+        bool written_inline = false;
+        for (u32 tok = fx != nullptr ? fx->spec_first : 0; fx != nullptr && tok < fx->spec_end && !written_inline; ++tok) {
+            Tok kind = tok_at(s, tok).kind;
+            if (kind == Tok::Less || kind == Tok::LParen) break;
+            Kw k = kw_at(s, tok);
+            written_inline = k == Kw::inline_ || k == Kw::constexpr_ || k == Kw::forceinline;
+        }
+        if (inst != 0 || (fd.flags & kDeclTemplated) || inline_member || written_inline) return false;
+        shared = false;
+    }
     if (shared) {
         u32 opened = 0;
         if (!scope_of_local(p, fd.init, cls, 0, &opened, &number, 0) || number == 0) return false;
@@ -1006,6 +1032,13 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 const char* key = sema_class_keyword(s, c.a);
                 put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');
                 put_name(m, named);
+                if ((d.flags & kDeclLocal) && p->scopes.data[d.scope].kind != ScopeKind::Class) {
+                    // (In a function: "?", which of its classes with no name it is, "?", and
+                    // the function's whole name, as a named one's.)
+                    if (!put_local_home(m, c.a, c.d)) return false;
+                    put(m, '@');
+                    return true;
+                }
                 return put_scope(m, c.a, 0);
             }
             if (own_name == 0 || own_name >= kNameSpecial) return false;

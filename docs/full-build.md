@@ -53,5 +53,38 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
   whose module is incomplete, or whose frontend failed, is compiled by clang-cl instead, so the
   rest can still be linked and run. The frontend pass also runs the actions that make headers
   the files include (ISPC headers, `.tlh` files). `plan-summary.json` and the log say how many files are ours.
+- **build --incremental.** For rounds after a frontend change (below).
 - **check.** The editor starts with no window and quits, then runs the automation tests named
   by `--tests` (by default `System.Core`).
+
+## Rounds after a frontend change (`build --incremental`)
+
+A frontend fix changes some modules, not all, and a link whose inputs did not change makes the
+same DLL. `--incremental` (`tools/bench/incremental.py`) skips that work, deciding only by
+content, never by time stamps:
+
+- Our frontend runs on every file every round, so a failure or an incomplete module is always
+  seen. Last round's modules are deleted first.
+- The LLVM step of a compile is skipped only when its module is byte for byte the one the last
+  successful step read, with the same command and the same `clang.exe`, and its object is still
+  the one that step made.
+- A link (lld-link, and UBA's import-library step) is skipped only when every file it reads has the
+  content it had at its last successful run: its response file and each file named there, bare
+  `.lib` names found on `/LIBPATH`. Its outputs are moved aside before the round and put back only
+  after that check, so a link that never runs, because something it needs failed, leaves no DLL
+  from an earlier round.
+- Every other action that runs has its outputs deleted first, so a failed compile cannot leave last
+  round's object for a link to use.
+
+This is sound because the steps are deterministic. Measured on 199 editor files: running the frontend
+twice gave byte-identical modules, and so did running it with the engine at a different path (UBT
+passes relative paths, so `__FILE__` holds no machine path). Running LLVM twice gave objects that
+differed only in the COFF header's time stamp. `-mno-incremental-linker-compatible`, now in
+`BACKEND_FLAGS`, sets that to 0 (40 of 40 objects identical). The links already use `/Brepro`. A
+COFF object's header time stamp is also left out of the hash, for clang-cl's PCH objects; any other
+difference only costs a rerun. Run `plan` again after updating, since the LLVM command changed.
+The first incremental round therefore runs everything.
+
+`build.json` says what was skipped (`skipped`: LLVM steps and links skipped, run, failed and not
+started). Before measuring compile times, run a round without `--incremental`.
+

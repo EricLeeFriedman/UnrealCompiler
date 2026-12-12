@@ -9191,7 +9191,7 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     const Parser* p = s->p;
     if (p->nodes.data[item].kind == NodeKind::InitList || p->nodes.data[item].kind == NodeKind::Designator) return false;
     const RecordLayout* layout = plain_layout(s, type);
-    if (layout == nullptr || (layout->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic | kLayoutUnion)) || layout->vbase_count != 0) return false;
+    if (layout == nullptr || (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic | kLayoutUnion)) || layout->vbase_count != 0) return false;
     if (p->nodes.data[item].kind == NodeKind::Pack) return true;
     Expr written = body_expr(&e->typer, item);
     if (written.type == 0) return false;
@@ -9841,7 +9841,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                      p->nodes.data[n.first].kind == NodeKind::Pack && body_pack_use(&e->typer, n.first, &use) && use.count == 0;
     }
     OverloadResult r = body_constructor(&e->typer, type, init, direct);
-    if (r.kind == Overload::Unknown && init != 0 && !(plain_layout(s, type)->flags & kLayoutUserCtorDtor)) {
+    if (r.kind == Overload::Unknown && init != 0 && !(plain_layout(s, type)->flags & kLayoutUserCtor)) {
         // A list with lists inside it, which semantic analysis does not decide: for a class
         // with no constructor of its own it can only fill the members.
         const Node& n = p->nodes.data[init];

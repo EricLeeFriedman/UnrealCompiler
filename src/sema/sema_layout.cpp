@@ -38,6 +38,7 @@ struct Facts {
     bool polymorphic;
     bool new_slot;       // a virtual function that overrides nothing
     bool user_ctor_dtor;
+    bool user_ctor;
 };
 
 bool fail(Why* out, Why why) {
@@ -724,11 +725,13 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
             fields.push(f);
         } else if (member.kind == DeclKind::Function && !(member.flags & kDeclFriend)) {
             if (member.name == kNameConstructor || member.name == kNameDestructor) facts->user_ctor_dtor = true;
+            if (member.name == kNameConstructor) facts->user_ctor = true;
             u8 m = method_facts(s, c, inst, &unknown_override);
             if (m & kFactVirtual) facts->polymorphic = true;
             if ((m & kFactVirtual) && !(m & kFactOverrides)) facts->new_slot = true;
         } else if (member.kind == DeclKind::FunctionTemplate && (member.name == kNameConstructor || member.name == kNameDestructor)) {
             facts->user_ctor_dtor = true;
+            if (member.name == kNameConstructor) facts->user_ctor = true;
         }
     }
     if (ok && unknown_override) {
@@ -1033,6 +1036,7 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     if (facts->polymorphic) flags |= kLayoutPolymorphic;
     if (b.is_union) flags |= kLayoutUnion;
     if (facts->user_ctor_dtor) flags |= kLayoutUserCtorDtor;
+    if (facts->user_ctor) flags |= kLayoutUserCtor;
     for (u32 i = 0; i < fields.count; ++i) {
         if (fields.data[i].is_record) flags |= kLayoutRecordField;
     }

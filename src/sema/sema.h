@@ -227,6 +227,7 @@ enum : u16 {
     kLayoutUnion = 1 << 6,
     kLayoutUserCtorDtor = 1 << 7,        // a user-declared constructor or destructor
     kLayoutRecordField = 1 << 8,         // a field's type is a class (not an array of one)
+    kLayoutUserCtor = 1 << 9,            // a user-declared constructor (so not an aggregate)
 };
 
 struct RecordLayout {

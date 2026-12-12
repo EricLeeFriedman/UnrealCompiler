@@ -1,0 +1,9 @@
+// "PixelShader->FGlobalShader::template SetParameters<T>(...)": the qualifier before
+// "template" names the base whose member template is called, past the derived class's member
+// of that name (ShadowRendering.cpp), through a pointer and through a smart pointer's ->.
+struct B { template <class T> void Set(int& b, const T& v) { b += int(sizeof(T)) * 10 + int(v); } };
+struct D : B { void Set(int& b) { b += 1000; } };
+template <class S> struct Ref { S* p; S* operator->() const { return p; } };
+void f(Ref<D> ps, int& b) { ps->B::template Set<short>(b, 3); }
+void g(D* ps, int& b) { ps->B::template Set<long long>(b, 1); ps->Set(b); }
+int run() { D d; int b = 0; f(Ref<D>{&d}, b); g(&d, b); D& r = d; r.B::template Set<char>(b, 2); return b; }

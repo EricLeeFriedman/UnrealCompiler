@@ -1424,6 +1424,11 @@ bool template_param_rejects(Sema* s, QualType param, const Expr& arg) {
         if (at.kind == TypeKind::Builtin && at.builtin == Builtin::NullPtr) return false;
         return at.kind != TypeKind::Record;  // a class may convert to a pointer where T is not deduced
     }
+    if (pt.kind == TypeKind::MemberPointer) {
+        // "ReturnType (ObjectType::*)(Args...)" takes only a pointer to a member, where it
+        // deduces from it: a function's pointer, a class or a null pointer deduces nothing.
+        return type_names_deducible(s, param, 0) && at.kind != TypeKind::MemberPointer;
+    }
     if (pt.kind != TypeKind::Record) return false;
     // "TFoo<TIdentity<T>::Type>": nothing is deduced from the argument, which may then be
     // anything that converts to the class once T is known.

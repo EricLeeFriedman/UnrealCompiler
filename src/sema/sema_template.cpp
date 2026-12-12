@@ -2583,6 +2583,16 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             // (Nor an array's element and bound from what is not an array: "T (&)[N]" given an object.)
             if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind != TypeKind::Array) return 0;
+            // (Nor from an array of elements of another type than the one written, "const
+            // char8_t (&)[N]" given a "const char[5]".)
+            if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind == TypeKind::Array) {
+                QualType element = canonical(s, type_of(s, wanted).a);
+                QualType given_element = canonical(s, canonical_type(s, args[i].type).a);
+                if (element != 0 && given_element != 0 && !is_unresolved(s, element) && !is_unresolved(s, given_element) &&
+                    (element & ~kQualMask) != (given_element & ~kQualMask)) {
+                    return 0;
+                }
+            }
             // (Nor from an object of a class that neither is a specialization of that
             // template nor has one among its bases: "TTuple<Others...>&&" given a
             // TPairInitializer.)

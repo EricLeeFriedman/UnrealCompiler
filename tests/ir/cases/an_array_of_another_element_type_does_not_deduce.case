@@ -1,0 +1,17 @@
+// An array parameter of a written element type, "const C (&Fmt)[N]" with C char8_t, given an array
+// of another element type: deduction fails, which takes a constructor, and so a conversion, away
+// (UE's TCheckedFormatString overloads for UTF-8 and ANSI format strings).
+template <typename T> struct TIdentity { using Type = T; };
+template <typename T> using TIdentity_T = typename TIdentity<T>::Type;
+template <typename C, typename... A> struct Checked {
+  const C* F;
+  template <int N> consteval Checked(const C (&f)[N]) : F(f) {}
+};
+template <typename C, typename... A> using TChecked = Checked<C, TIdentity_T<A>...>;
+struct S {
+  template <typename... A> static int Printf(TChecked<char8_t, A...> f, A... a) { return 1; }
+  template <typename... A> static int Printf(TChecked<char, A...> f, A... a) { return 2; }
+};
+template <int N> int f(const char8_t (&)[N]) { return 1; }
+int f(...) { return 2; }
+int run() { unsigned long long x = 3; return S::Printf("%llu", x) + S::Printf(u8"%d", 1) * 10 + f("abc") * 100 + f(u8"abc") * 1000; }

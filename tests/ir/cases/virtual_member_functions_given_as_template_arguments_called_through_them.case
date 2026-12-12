@@ -1,0 +1,22 @@
+struct Base {
+  virtual ~Base() {}
+  virtual int Kind() const = 0;
+  virtual bool Flag() const { return false; }
+};
+struct Res : Base {
+  int Kind() const override { return 7; }
+  bool Flag() const override { return true; }
+  int Plain() const { return 40; }
+};
+template <typename T, T (Res::*Get)() const>
+static int read(const Res& r) { return static_cast<int>((r.*Get)()); }
+template <int (Base::*Get)() const>
+struct Reader { static int of(const Base& b) { return (b.*Get)(); } };
+int run() {
+  Res r;
+  int a = read<int, &Res::Kind>(r);
+  int b = read<bool, &Res::Flag>(r);
+  int c = read<int, &Res::Plain>(r);
+  int d = Reader<&Base::Kind>::of(r);
+  return a * 1000 + b * 100 + c + d;
+}

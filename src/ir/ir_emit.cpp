@@ -2726,6 +2726,23 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     e->part = false;
     e->special_body = false;
     if (e->why != nullptr) return;
+    const Type array = canonical_type(s, type);
+    if (array.kind == TypeKind::Array && depth <= kMaxObjectNesting) {
+        // An array: each element, first to last ("[Shaders]" of an array of TShaderRefs, a
+        // lambda's copy of it).
+        QualType element = canonical(s, array.a) & ~kQualMask;
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why size_why = Why::None;
+        if (array.b == 0 || array.b > 64 || (array.flags & kTypeIncomplete) || !sema_size_align(s, element, &element_size, &element_align, &size_why) || element_size == 0) {
+            fail(e, "a copy of an array of objects of this length");
+            return;
+        }
+        for (u32 i = 0; i < array.b && e->why == nullptr; ++i) {
+            copy_object(e, offset_address(e, to, u64{i} * element_size), offset_address(e, from, u64{i} * element_size), element, assign, depth + 1);
+        }
+        return;
+    }
     const RecordLayout* found = plain_layout(s, type);
     if (found == nullptr || depth > kMaxObjectNesting) {
         fail(e, "a copy of an object of a class that is not plain");
@@ -15431,7 +15448,12 @@ i32 lambda_info(Emit* e, u32 lambda) {
                 }
             } else if (cc.kind == TypeKind::Record || cc.kind == TypeKind::Array) {
                 bool plain = bytes_type(s, c->type, 0) && !needs_destruction(s, c->type, 0);
-                ok = (cc.kind == TypeKind::Array ? plain : plain_layout(s, c->type) != nullptr) && sema_size_align(s, c->type, &bytes, &align, &why);
+                // (An array of objects that are not plain bytes: each copied and ended, of a
+                // class that is plain.)
+                QualType innermost = c->type;
+                for (u32 k = 0; k < 8 && canonical_type(s, innermost).kind == TypeKind::Array; ++k) innermost = canonical_type(s, innermost).a;
+                ok = (cc.kind == TypeKind::Array ? plain || plain_layout(s, innermost) != nullptr : plain_layout(s, c->type) != nullptr) &&
+                     sema_size_align(s, c->type, &bytes, &align, &why);
                 size = static_cast<u32>(bytes);
                 // (An object that is not plain bytes is copied by its constructor and ended
                 // with the closure. An array of such is not made yet.)

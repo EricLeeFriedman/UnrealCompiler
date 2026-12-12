@@ -1090,6 +1090,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             if (c.to_bool) return conv_of(Rank::Unknown);
             return c;
         }
+        if (arg.list_count == 1 && is_ref && target_kind == TypeKind::Pointer && arg.type != 0 && !is_unresolved(s, arg.type) &&
+            canonical_type(s, arg.type).kind == TypeKind::Pointer) {
+            // One pointer of another type, for a reference to a pointer it converts to: a
+            // temporary pointer made from it, [dcl.init.list]/3.10, "{ Derived }" given to
+            // "const FBase* const&".
+            Expr element = expr_of_declared(s, arg.type, false);
+            Conv c = convert(s, element, target & ~kQualMask, false, false, 0);
+            if (c.to_bool) return conv_of(Rank::None);
+            return c;
+        }
         if (arg.list_count == 1 && !is_ref && arg.type != 0 && !is_unresolved(s, arg.type) && target_kind == TypeKind::Enum) {
             // (An enum from one initializer: only from that enum, "ReadOnly({T::StaticStruct()})"
             // beside "ReadOnly(EOptional)". An object of a class might convert itself to it.)

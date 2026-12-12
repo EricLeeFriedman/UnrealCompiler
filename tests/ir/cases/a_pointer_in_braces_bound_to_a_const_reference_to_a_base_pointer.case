@@ -1,0 +1,23 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+struct FB { int x; };
+struct FD : FB { int y; };
+template<class K, class V> struct PI { K Key; V Value; PI(K k, V v) : Key(k), Value(v) {} };
+struct M { const FB* got; M(std::initializer_list<PI<const int&, const FB* const&>> l) : got(l.begin()->Value) {} };
+void take(const FB* const& v) { (void)v; }
+int f2(PI<const int&, const FB* const&> o) { return o.Value->x; }
+int run() {
+  FD d{}; d.x = 7; FD* p = &d;
+  take({ p });
+  M m({ { 1, { p } } });
+  PI<const int&, const FB* const&> one{ 2, { p } };
+  return m.got->x + one.Value->x + f2({ 3, { p } }) * 10;
+}

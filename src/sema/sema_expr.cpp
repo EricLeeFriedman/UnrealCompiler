@@ -4338,9 +4338,13 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             u32 member = 0;
             u32 member_inst = 0;
             QualType pointers[8] = {};
-            if (nn.extra != 0 && nn.extra != nn.tok && !tok_is(s, nn.tok + 1, Tok::Less) && resolve_name(t, nn, &member, &member_inst) &&
-                p->decls.data[member].kind == DeclKind::Function && member_overloads(s, member, member_inst, fns, pointers, &count)) {
-                return true;
+            if (!tok_is(s, nn.tok + 1, Tok::Less) && resolve_name(t, nn, &member, &member_inst) && p->decls.data[member].kind == DeclKind::Function &&
+                member_overloads(s, member, member_inst, fns, pointers, &count)) {
+                // (Unqualified, "&f" in a member function of C: of static ones alone.)
+                bool qualified = nn.extra != 0 && nn.extra != nn.tok;
+                bool statics = true;
+                for (u32 k = 0; k < count && statics; ++k) statics = canonical_type(s, pointers[k]).kind == TypeKind::Pointer;
+                if (qualified || statics) return true;
             }
         }
         // (Or "f<A>" of several function templates, or "f" of function templates.)
@@ -4747,10 +4751,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             const Node& nn = p->nodes.data[named];
             u32 member = 0;
             bool qualified = nn.extra != 0 && nn.extra != nn.tok;
-            if ((address && !qualified) || !resolve_name(t, nn, &member, &set_inst) || !member_overloads(s, member, set_inst, set_fns, set_pointers, &set_count)) {
+            // (And "&F" unqualified, in a member function of the class, of static ones alone:
+            // "CreateStatic(&ExtendContextMenu)".)
+            if (!resolve_name(t, nn, &member, &set_inst) || !member_overloads(s, member, set_inst, set_fns, set_pointers, &set_count)) {
                 return by_count;
             }
-            if (!address) {
+            if (!address || !qualified) {
                 u32 kept = 0;
                 for (u32 i = 0; i < set_count; ++i) {
                     if (type_of(s, set_pointers[i]).kind != TypeKind::Pointer) continue;

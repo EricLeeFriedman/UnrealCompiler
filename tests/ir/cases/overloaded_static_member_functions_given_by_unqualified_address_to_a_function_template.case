@@ -1,0 +1,26 @@
+template <typename T> struct Identity { using Type = T; };
+struct Menu { int v; };
+struct Section { int w; };
+template <typename Sig> struct Delegate;
+template <typename R, typename... P> struct Delegate<R(P...)> {
+  R (*fn)(P...);
+  template <typename... Vars>
+  static Delegate CreateStatic(typename Identity<R (*)(P..., Vars...)>::Type f, Vars...) { Delegate d; d.fn = f; return d; }
+};
+struct Ext {
+  static void Extend(Menu* m);
+  static void Extend(Section& s, int k);
+  static int Run();
+};
+void Ext::Extend(Menu* m) { m->v += 5; }
+void Ext::Extend(Section& s, int k) { s.w += k; }
+int Ext::Run() {
+  Delegate<void(Menu*)> d = Delegate<void(Menu*)>::CreateStatic(&Extend);
+  auto e = Delegate<void(Section&, int)>::CreateStatic(&Extend);
+  Menu m = {1};
+  Section s = {2};
+  d.fn(&m);
+  e.fn(s, 30);
+  return m.v * 100 + s.w;
+}
+int run() { return Ext::Run(); }

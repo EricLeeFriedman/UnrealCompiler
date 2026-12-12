@@ -3218,6 +3218,47 @@ QualType context_type_named(Typer* t, u32 ident) {
     return 0;
 }
 
+// The conversion function "operator T" written at `op_tok` names, of class `cls` or of a base:
+// the one to the type written.
+static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* inst) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 end = op_tok + 1;
+    u32 limit = p->toks.count;
+    while (end < limit && !tok_is(s, end, Tok::LParen)) {
+        u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
+        end = after != 0 ? after : end + 1;
+        if (end > op_tok + 64) return false;
+    }
+    QualType target = end < limit ? read_type_id(s, op_tok + 1, end, t->env) : 0;
+    if (target == 0 || is_unresolved(s, target)) return false;
+    Entity stack[32] = {};
+    u32 count = 0;
+    stack[count++] = cls;
+    for (u32 next = 0; next < count; ++next) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) return false;
+        u32 scope = p->decls.data[def].own_scope;
+        const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+        for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+            QualType converts_to = conversion_target(s, x, env);
+            if (converts_to == 0 || is_unresolved(s, converts_to) || canonical(s, converts_to) != canonical(s, target)) continue;
+            *decl = x;
+            *inst = env;
+            return true;
+        }
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+        for (u32 i = 0; i < base_count && count < 32; ++i) stack[count++] = Entity{bases[i].decl, bases[i].inst};
+    }
+    return false;
+}
+
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less = nullptr) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, n.tok);
@@ -3227,43 +3268,9 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     if (ident == 0 && kw_at(s, n.tok) == Kw::operator_) {
         // "a.operator bool()": the conversion function to the type written, of the object's
         // class or of a base.
-        const Parser* p = s->p;
-        u32 end = n.tok + 1;
-        u32 limit = p->toks.count;
-        while (end < limit && !tok_is(s, end, Tok::LParen)) {
-            u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
-            end = after != 0 ? after : end + 1;
-            if (end > n.tok + 64) return false;
-        }
-        QualType target = end < limit ? read_type_id(s, n.tok + 1, end, t->env) : 0;
-        if (target == 0 || is_unresolved(s, target)) return false;
         Entity cls = {};
         if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
-        Entity stack[32] = {};
-        u32 count = 0;
-        stack[count++] = cls;
-        for (u32 next = 0; next < count; ++next) {
-            u32 def = 0;
-            u32 env = 0;
-            Why why = Why::None;
-            if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) return false;
-            u32 scope = p->decls.data[def].own_scope;
-            const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
-            for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
-                const Decl& d = p->decls.data[x];
-                if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
-                QualType converts_to = conversion_target(s, x, env);
-                if (converts_to == 0 || is_unresolved(s, converts_to) || canonical(s, converts_to) != canonical(s, target)) continue;
-                *decl = x;
-                *inst = env;
-                return true;
-            }
-            const BaseSpec* bases = nullptr;
-            u32 base_count = 0;
-            if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
-            for (u32 i = 0; i < base_count && count < 32; ++i) stack[count++] = Entity{bases[i].decl, bases[i].inst};
-        }
-        return false;
+        return conversion_named(t, n.tok, cls, decl, inst);
     }
     if (ident != 0 && written_less != nullptr) {
         // "a.operator()<T>()": the arguments after the operator's own tokens.
@@ -4177,6 +4184,20 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     return assigned;
                 }
             }
+        }
+        if (plain && argc == 0 && t->cls != 0 && kw_at(s, target->tok) == Kw::operator_ && operator_name_at(s, target->tok) == 0) {
+            // "operator bool()" in a member function: the conversion function of this object's
+            // class to the type written, called on *this.
+            if (!t->this_known) return unknown();
+            const Type own = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
+            u32 fn = 0;
+            u32 fn_inst = 0;
+            if (own.kind != TypeKind::Record || !conversion_named(t, target->tok, Entity{own.a, own.d}, &fn, &fn_inst)) return unknown();
+            QualType converts_to = conversion_target(s, fn, fn_inst);
+            if (converts_to == 0 || is_unresolved(s, converts_to)) return unknown();
+            judge_chosen(t, fn);
+            note_callee(s, node_key(t, node), fn, fn_inst);
+            return of_declared(s, converts_to, false);
         }
         if (target->ref == 0 && plain) {
             operator_name = operator_name_at(s, target->tok);

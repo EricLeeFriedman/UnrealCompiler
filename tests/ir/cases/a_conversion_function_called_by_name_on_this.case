@@ -1,0 +1,14 @@
+// "operator bool()" and "operator int()" called by name inside a member function: the
+// conversion function of this object's class (or a base's) to the type written (Chaos's
+// TConstParticleIterator, "operator bool() && (operator*()).LightWeightDisabled()").
+struct H { bool Dis; bool LightWeightDisabled() const { return Dis; } };
+struct B { int n; operator int() const { return n * 2; } };
+template <class T> struct It : B {
+  H h; T* p;
+  operator bool() const { return p != nullptr; }
+  explicit operator long() const { return 9; }
+  const H& operator*() const { return h; }
+  bool Cur() const { return operator bool() && (operator*()).LightWeightDisabled(); }
+  int Sum() const { return operator int() + (int)operator long(); }
+};
+int run() { int x = 0; It<int> i; i.n = 5; i.h.Dis = true; i.p = &x; It<int> j; j.n = 1; j.h.Dis = true; j.p = nullptr; return (i.Cur() ? 1 : 0) + (j.Cur() ? 10 : 0) + i.Sum() * 100; }

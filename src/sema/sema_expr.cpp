@@ -9961,7 +9961,14 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     for (u32 i = 0; i < explicit_count; ++i) explicit_types[i] = s->explicit_own[i];
     s->explicit_own_count = 0;
     u32 pack = lambda_pack_param(s, c.a);
-    if (pack == 0 ? n.op != argc : argc + 1 < n.op) return 0;
+    // (Parameters with defaults may be left out, "[](auto& Old, FExpressionInput& New, uint32
+    // OperationType = SUBSTRATE_MOVE_CONNECTION)" called with two.)
+    u32 required = 0;
+    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+        if (p->decls.data[param].init != 0) break;
+        ++required;
+    }
+    if (pack == 0 ? argc > n.op || argc < required : argc + 1 < n.op) return 0;
     Typer there = {};
     // A lambda written directly in the one being typed: typed here, with that one's
     // parameters as this call of it has them ("[&](auto&&... V) { return [&](auto&&... W)
@@ -10052,7 +10059,8 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         }
         params[count] = type;
     }
-    if (count != argc) return 0;
+    // (Every parameter, those left to their defaults too: the function's type is the lambda's.)
+    if (count != argc && !(pack == 0 && count == n.op && argc >= required && argc < count)) return 0;
     if (own_count != 0) {
         u32 i = 0;
         for (u32 param = n.ref; param != 0 && i < count; param = p->decls.data[param].next, ++i) {

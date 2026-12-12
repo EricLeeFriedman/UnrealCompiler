@@ -15673,6 +15673,29 @@ i32 namespace_lambda(Emit* e, const Type& c) {
 }
 
 // "f(args)" where f is a lambda's closure: the lambda's function, given the closure's address.
+
+// Whether an argument's default, at `node`, reads the same wherever it is: a literal (signed),
+// an enumerator, or a variable of a namespace.
+static bool default_reads_alike(const Parser* p, u32 node) {
+    for (u32 hops = 0; node != 0 && hops < 8; ++hops) {
+        const Node& n = p->nodes.data[node];
+        switch (n.kind) {
+            case NodeKind::Number: case NodeKind::Char: case NodeKind::Bool: case NodeKind::Nullptr: return true;
+            case NodeKind::Paren: node = n.first; continue;
+            case NodeKind::Unary:
+                if (n.op != static_cast<u32>(Tok::Minus) && n.op != static_cast<u32>(Tok::Plus) && n.op != static_cast<u32>(Tok::Tilde)) return false;
+                node = n.first;
+                continue;
+            case NodeKind::Name: {
+                if (n.ref == 0) return false;
+                const Decl& d = p->decls.data[n.ref];
+                return d.kind == DeclKind::Enumerator || (d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Namespace);
+            }
+            default: return false;
+        }
+    }
+    return false;
+}
 Val closure_call(Emit* e, u32 node, u32 object_node, const QualType* explicit_types, u32 explicit_count) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -15764,7 +15787,10 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const QualType* explicit_ty
     for (u32 param = p->nodes.data[c.a].ref, i = 0; param != 0 && i < p->nodes.data[c.a].op; param = p->decls.data[param].next, ++i) {
         if (i < passed || (p->decls.data[param].flags & kDeclPack)) continue;
         if (p->decls.data[param].init == 0 || argc == kMaxCallArgs) break;
-        if (info->remote) return fail(e, "a call that leaves arguments of a lambda written elsewhere to their defaults");
+        // (Generated apart from where it is written: only a default that names nothing of the
+        // function around it, "uint32 OperationType = SUBSTRATE_MOVE_CONNECTION", a number,
+        // reads the same here.)
+        if (info->remote && !default_reads_alike(p, p->decls.data[param].init)) return fail(e, "a call that leaves arguments of a lambda written elsewhere to their defaults");
         args[argc++] = p->decls.data[param].init;
     }
     e->closure = &call;

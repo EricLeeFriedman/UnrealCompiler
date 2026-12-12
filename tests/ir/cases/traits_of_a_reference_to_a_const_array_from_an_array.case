@@ -1,0 +1,16 @@
+// "TTuple<const int&, ..., const int(&)[3]>(Int, ..., Array)" (TuplesTest.cpp): the constructor
+// requires std::is_constructible_v<const int(&)[3], int(&)[3]>, which is true, an array's
+// qualifiers being its elements'.
+template<class T, class A> constexpr bool constructible = __is_constructible(T, A);
+template<class T> struct Ref {
+    T r;
+    template<class A> requires constructible<T, A&&> explicit Ref(A&& a) : r(a) {}
+};
+int run() {
+    int Array[3] = {1, 2, 3};
+    Ref<const int(&)[3]> R(Array);
+    int bits = (__is_constructible(const int(&)[3], int(&)[3]) ? 1 : 0) + (__is_constructible(const int(&)[3], int(&&)[3]) ? 2 : 0) +
+               (__is_convertible_to(int(&)[3], const int(&)[3]) ? 4 : 0) + (__is_constructible(int(&)[3], const int(&)[3]) ? 8 : 0) +
+               (__is_constructible(int(&)[3], int(&)[4]) ? 16 : 0);
+    return bits * 100 + R.r[2];
+}

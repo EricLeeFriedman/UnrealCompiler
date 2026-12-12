@@ -1447,9 +1447,12 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         }
         if (guided != 0) return guided;
     }
-    // (The template's definition, if this declaration of it is not the one.)
+    // (The template's definition, if this declaration of it is not the one. Its parameters are
+    // the ones its constructors are written with: not a friend declaration's ahead of it, inside
+    // a class template, "template <class T2> friend class FConsoleVariable;".)
     const TemplateInfo* ti = info_or_null(s, tmpl);
     u32 defined = ti != nullptr ? ti->definition : 0;
+    u32 guide_params = defined != 0 && p->decls.data[defined].kind == DeclKind::ClassTemplate ? defined : tmpl;
     if (defined != 0 && p->decls.data[defined].kind == DeclKind::ClassTemplate) defined = p->decls.data[defined].target;
     u32 scope = p->decls.data[defined != 0 ? defined : cls].own_scope;
     if (scope == 0) return 0;
@@ -1505,7 +1508,7 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         if (pack && needed > fixed) needed = fixed;
         if (argc < needed || (!pack && argc > ft.c)) continue;
         Deduction deduction = {};
-        deduction_begin(s, &deduction, tmpl);
+        deduction_begin(s, &deduction, guide_params);
         if (deduction.count == 0 || deduction.count >= kMaxParams) return 0;
         deduction.class_params = true;
         bool fits = true;
@@ -1602,7 +1605,7 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         Why base_why = Why::None;
         if (!class_bases(s, aggregate, 0, &bases, &base_count, &base_why) || base_count != 0) return 0;
         Deduction deduction = {};
-        deduction_begin(s, &deduction, tmpl);
+        deduction_begin(s, &deduction, guide_params);
         if (deduction.count == 0 || deduction.count >= kMaxParams) return 0;
         deduction.class_params = true;
         u32 i = 0;
@@ -1630,7 +1633,7 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         // No constructor declared: the one the class is given, which takes nothing, is a guide
         // whose parameters all take their defaults ("TLess()", "Box{}").
         Deduction deduction = {};
-        deduction_begin(s, &deduction, tmpl);
+        deduction_begin(s, &deduction, guide_params);
         if (deduction.count == 0 || deduction.count >= kMaxParams || deduce_defaults(s, &deduction, tmpl, parent) != 1) return 0;
         for (u32 i = 0; i < deduction.count; ++i) {
             if (deduction.slots[i].kind == ArgKind::None) return 0;

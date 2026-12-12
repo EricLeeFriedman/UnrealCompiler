@@ -608,9 +608,21 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
     if (tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef) {
         QualType target = canonical(s, tt.a);
         const Type rt = type_of(s, target);
-        bool const_ref = tt.kind == TypeKind::LValueRef && (qt_quals(target) & kQualConst) && !(qt_quals(target) & kQualVolatile);
-        bool quals_ok = (qt_quals(source) & ~qt_quals(target)) == 0;
+        u32 source_quals = qt_quals(source);
+        u32 target_quals = qt_quals(target);
         bool same = (source & ~kQualMask) == (target & ~kQualMask);
+        if (!same && st.kind == TypeKind::Array && rt.kind == TypeKind::Array && st.b == rt.b && ((st.flags ^ rt.flags) & kTypeIncomplete) == 0) {
+            // (An array's qualifiers are its elements': "const int (&)[3]" from an int[3].)
+            QualType source_element = canonical(s, st.a);
+            QualType target_element = canonical(s, rt.a);
+            if ((source_element & ~kQualMask) == (target_element & ~kQualMask)) {
+                same = true;
+                source_quals |= qt_quals(source_element);
+                target_quals |= qt_quals(target_element);
+            }
+        }
+        bool const_ref = tt.kind == TypeKind::LValueRef && (target_quals & kQualConst) && !(target_quals & kQualVolatile);
+        bool quals_ok = (source_quals & ~target_quals) == 0;
         bool derived = false;
         if (!same && st.kind == TypeKind::Record && rt.kind == TypeKind::Record) {
             if (!is_base_of(s, Entity{rt.a, rt.d}, Entity{st.a, st.d}, &derived, why, 0)) return Answer::Unknown;

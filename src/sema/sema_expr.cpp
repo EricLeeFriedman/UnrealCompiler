@@ -8001,12 +8001,17 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
     const Parser* p = s->p;
     u32 named = node;
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
-    if (named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp)) named = p->nodes.data[named].first;
+    bool address = named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp);
+    if (address) named = p->nodes.data[named].first;
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
     if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return false;
     *count = 0;
     u32 plain[8] = {};
     u32 plain_count = 0;
+    QualType member_pointers[8] = {};
+    u32 member = 0;
+    u32 member_inst = 0;
+    const Node& nn = p->nodes.data[named];
     if (function_overloads(s, p->nodes.data[named].ref, plain, &plain_count)) {
         for (u32 i = 0; i < plain_count && i < 4; ++i) {
             fns[i] = plain[i];
@@ -8014,6 +8019,18 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
         }
         if (plain_count > 4) return false;
         *count = plain_count;
+    } else if (address && nn.extra != 0 && nn.extra != nn.tok && !tok_is(s, nn.tok + 1, Tok::Less) && resolve_name(t, nn, &member, &member_inst) &&
+               member_overloads(s, member, member_inst, plain, member_pointers, &plain_count)) {
+        // (Or "&C::f" of several members of C, "FFieldClass(..., &FField::Construct)".)
+        if (plain_count > 4) return false;
+        for (u32 i = 0; i < plain_count; ++i) {
+            fns[i] = plain[i];
+            insts[i] = member_inst;
+            pointers[i] = member_pointers[i];
+        }
+        *count = plain_count;
+        *named_out = named;
+        return true;
     } else {
         u32 tmpl = 0;
         u32 tmpl_inst = 0;

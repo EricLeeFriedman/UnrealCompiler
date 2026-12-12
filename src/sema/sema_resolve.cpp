@@ -1697,6 +1697,23 @@ bool read_template_name(Sema* s, u32 first, u32 end, Env env, u32* tmpl, u32* pa
 // decl_type's work. With `as_written`, for a declaration inside a template that has no
 // arguments: its type is read all the same, and comes out whole if it does not depend on the
 // template's parameters; nothing is remembered in the declaration's DeclInfo.
+// Whether template parameter `param` is a lambda's own, "[]<typename T>(T)": its list opens
+// right after the "]".
+static bool lambda_own_param(Sema* s, u32 param) {
+    i32 depth = 0;
+    for (u32 tok = s->p->decls.data[param].tok, steps = 0; tok > 1 && steps < 256; --tok, ++steps) {
+        Tok kind = tok_at(s, tok - 1).kind;
+        if (kind == Tok::Greater) ++depth;
+        if (kind == Tok::GreaterGreater) depth += 2;
+        if (kind == Tok::Less) {
+            if (depth == 0) return tok >= 2 && tok_is(s, tok - 2, Tok::RSquare);
+            --depth;
+        }
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return false;
+    }
+    return false;
+}
+
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (decl == 0 || decl >= s->p->decls.count) return 0;
     DeclInfo* info = info_of(s, decl, inst);
@@ -1707,7 +1724,11 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     // remembered as its type, and what is remembered is not used.)
     bool bound = false;
     if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) && (d.flags & kDeclLocal)) {
-        for (u32 i = 0; i < s->pack_subs.count && !bound; ++i) bound = p->decls.data[s->pack_subs.data[i].param].kind == DeclKind::Param;
+        // (Or its own template parameters, "[]<typename T>(T) { using AT = T; }".)
+        for (u32 i = 0; i < s->pack_subs.count && !bound; ++i) {
+            DeclKind kind = p->decls.data[s->pack_subs.data[i].param].kind;
+            bound = kind == DeclKind::Param || ((kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam) && lambda_own_param(s, s->pack_subs.data[i].param));
+        }
     }
     if (!as_written && !bound) {
         if (info->state & kInfoTypeDone) return info->type;
@@ -1718,7 +1739,8 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     u32 align = 0;
     const DeclSyntax* syntax = syntax_or_null(s, decl);
     Env env = {inst, decl};
-    bool dependent = !as_written && inst == 0 && decl_is_dependent(s, decl);
+    // (One that names the lambda's own template parameters is not dependent while they are bound.)
+    bool dependent = !as_written && !bound && inst == 0 && decl_is_dependent(s, decl);
     switch (d.kind) {
         case DeclKind::Class:
             if ((d.flags & kDeclHidden) && d.target != 0) {

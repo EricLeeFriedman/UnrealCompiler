@@ -747,9 +747,9 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
     return true;
 }
 
-// Whether a lambda's call operator is one whose name is followed (one not mutable), and where
-// "-> T" is written in it: `arrow` (0 for none, or for "-> auto").
-static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow) {
+// Whether a lambda's call operator is one whose name is followed, where "-> T" is written in it:
+// `arrow` (0 for none, or for "-> auto"), and whether it is mutable.
+static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow, bool* is_mutable) {
     u32 limit = s->p->toks.count;
     u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, limit);
     if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
@@ -759,7 +759,7 @@ static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow) {
             if (*arrow != 0 && kw_at(s, *arrow + 1) == Kw::auto_ && *arrow + 2 == tok) *arrow = 0;
             return true;
         }
-        if (kw_of(t) == Kw::mutable_) return false;
+        if (kw_of(t) == Kw::mutable_) *is_mutable = true;
         if (t.kind == Tok::Arrow && *arrow == 0) *arrow = tok;
         if (t.kind == Tok::LParen || t.kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
     }
@@ -767,13 +767,14 @@ static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow) {
 }
 
 // The whole name of the call operator of the lambda at `lambda` (not generic), in `inst`:
-// "??R<lambda_0>@?0??f@@YAHXZ@" and its type, as clang writes it for one that is not mutable:
-// "QEBA?A?<auto>@@" (or "QEBA@" for a result written), its parameters, and "Z" ("XZ" for none).
+// "??R<lambda_0>@?0??f@@YAHXZ@" and its type, as clang writes it: "QEBA?A?<auto>@@" (or "QEBA@"
+// for a result written; "QEAA" for a mutable one), its parameters, and "Z" ("XZ" for none).
 bool put_lambda_call(Mangler* m, u32 lambda, u32 inst) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u32 arrow = 0;
-    if (!lambda_call_shape(s, lambda, &arrow)) return false;
+    bool is_mutable = false;
+    if (!lambda_call_shape(s, lambda, &arrow, &is_mutable)) return false;
     put(m, str_lit("??R"));
     // (The function's name is numbered apart from what is around it.)
     Mangler outer = *m;
@@ -786,7 +787,8 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst) {
     std::memmove(text, text + 1, m->out->pos - at - 1);
     --m->out->pos;
     // (What it returns, when written, is "@" as clang has it.)
-    put(m, arrow == 0 ? str_lit("QEBA?A?<auto>@@") : str_lit("QEBA@"));
+    put(m, is_mutable ? str_lit("QEAA") : str_lit("QEBA"));
+    put(m, arrow == 0 ? str_lit("?A?<auto>@@") : str_lit("@"));
     const Node& ln = p->nodes.data[lambda];
     u32 param = ln.ref;
     for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {

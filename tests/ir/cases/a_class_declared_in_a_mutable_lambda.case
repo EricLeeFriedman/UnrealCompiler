@@ -1,0 +1,20 @@
+// A class declared in a mutable lamb's body, "[Function = MoveTemp(Function)]() mutable {
+// ENQUEUE_RENDER_COMMAND(...)(...); }" (ISceneRenderBuilder::AddRenderCommand): named through the
+// lambda's call operator, which is not const ("QEAA").
+template <typename T> T&& Move(T& t) { return static_cast<T&&>(t); }
+template <typename F> struct Fn { F f; void operator()() { f(); } };
+struct Dispatcher {
+  template <typename Tag, typename L> static void Enqueue(L&& l) { Tag::Name(); l(); }
+};
+int g;
+struct B {
+  void AddCommand(int (*p)()) { g += p ? 1 : 0; }
+  template <typename L> void AddCommandL(L&& l) { l(); }
+  void AddRender(int x) {
+    AddCommandL([x]() mutable {
+      struct FTag_12 { static const char* Name() { return "t"; } };
+      Dispatcher::Enqueue<FTag_12>([x]() { g += x; });
+    });
+  }
+};
+int run() { B b; b.AddRender(3); return g; }

@@ -102,5 +102,26 @@ L0:
 
 $"??$Scaled@H@?$Sphere@N@@QEBANH@Z" = comdat any
 
+define weak_odr dso_local dllexport ptr @"??$Grow@$00@Collection@@QEAAPEAURecord@0@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  br i1 true, label %L1, label %L2
+L1:
+  br label %L3
+L2:
+  br label %L3
+L3:
+  %t0 = phi i32 [ 2, %L1 ], [ 1, %L2 ]
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = add nsw i32 %t2, %t0
+  store i32 %t3, ptr %t1, align 4
+  %t4 = load ptr, ptr %this.addr, align 8
+  ret ptr %t4
+}
+
+$"??$Grow@$00@Collection@@QEAAPEAURecord@0@XZ" = comdat any
+
 @.str.0 = private unnamed_addr constant [3 x i16] [i16 97, i16 98, i16 0], align 2
 

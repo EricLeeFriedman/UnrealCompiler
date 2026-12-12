@@ -1545,7 +1545,10 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 }
                 continue;
             }
-            base = type_array(s, base, v.bits, false);
+            // (A negative bound makes no type: "int(&)[N * 2 - 1]" is how a header says "N is
+            // false" for SFINAE.)
+            bool negative = !v.is_unsigned && (v.width == 32 ? static_cast<i32>(static_cast<u32>(v.bits)) < 0 : static_cast<i64>(v.bits) < 0);
+            base = negative ? type_unresolved(s, Why::Substitution, one.open) : type_array(s, base, v.bits, false);
         } else {
             QualType ret = one.trailing != 0 ? one.trailing : base;
             base = read_function(r, one.open, one.close - 1, ret, one.flags);

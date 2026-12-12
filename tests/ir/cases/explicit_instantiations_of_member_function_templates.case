@@ -16,3 +16,12 @@ template <typename T> struct Sphere {
 };
 template double Sphere<double>::Scaled<int>(int by) const;
 int run() { Hazards h; h.records = 0; h.Grow<true>(); h.Grow<false>(); Sphere<double> sp; sp.r = 2.0; return h.records + Base64::Decode<wchar_t>(L"ab", 4) * 10 + static_cast<int>(sp.Scaled<int>(3)) * 100; }
+class Collection;
+class Collection {
+public:
+    struct Record { int k; };
+    template <bool Cached> Record* Grow();
+    Record r;
+};
+template <bool Cached> Collection::Record* Collection::Grow() { r.k += Cached ? 2 : 1; return &r; }
+template __declspec(dllexport) Collection::Record* Collection::Grow<true>();

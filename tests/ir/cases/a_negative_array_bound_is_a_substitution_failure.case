@@ -1,0 +1,21 @@
+template <typename Concept, typename... Ts>
+static char (&ModelsResolve(decltype(&Concept::template Requires<Ts...>)*))[2];
+template <typename Concept, typename... Ts>
+static char (&ModelsResolve(...))[1];
+template <typename Concept, typename... Args>
+constexpr bool Models = sizeof(ModelsResolve<Concept, Args...>(0)) == 2;
+template <typename Concept, typename... Args>
+auto Refines() -> int(&)[!!Models<Concept, Args...> * 2 - 1];
+struct ComparableWith {
+    template <typename T, typename U>
+    auto Requires(bool& Result, const T& A, const U& B) -> decltype(Result = A == B, Result = A != B);
+};
+struct Comparable {
+    template <typename T>
+    auto Requires() -> decltype(Refines<ComparableWith, T, T>());
+};
+template <typename K> struct MapBase { K k; friend bool operator==(const MapBase&, const MapBase&) = delete; friend bool operator!=(const MapBase&, const MapBase&) = delete; };
+template <typename K> struct Map : MapBase<K> {};
+struct Val { int v; friend bool operator==(const Val& a, const Val& b) { return a.v == b.v; } friend bool operator!=(const Val& a, const Val& b) { return a.v != b.v; } };
+template <typename C> int Check(C& c) { if constexpr (Models<Comparable, C>) { return c == c ? 1 : 2; } else { return 3; } }
+int run() { Map<int> m; Val v{1}; return Check(m) * 10 + Check(v) + (Models<Comparable, int> ? 100 : 0); }

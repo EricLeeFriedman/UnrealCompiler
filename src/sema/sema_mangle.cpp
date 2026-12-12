@@ -1646,7 +1646,9 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
         if (!read_qualifier(s, first, name - 1, Env{0, p->global_decl}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return;
         const Type c = canonical_type(s, type);
         if (c.kind != TypeKind::Record) return;
-        u32 def = c.a;
+        // (The class's definition, not a declaration of it before that.)
+        u32 def = tag_definition(s, c.a);
+        if (def == 0) def = c.a;
         u32 inst = 0;
         if (c.d != 0 && (!class_pattern(s, c.a, c.d, &def, &inst, &why) || inst == 0)) return;
         if (less == 0 && inst == 0) return;  // (a class that is no template's: nothing to make)

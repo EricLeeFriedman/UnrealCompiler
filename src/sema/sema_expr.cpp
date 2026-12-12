@@ -6781,6 +6781,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     bool scalar = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::Enum ||
                                   (tc.kind == TypeKind::Builtin && tc.builtin > Builtin::Void);
                     if (scalar) return 1;
+                    // ("void()": nothing, well-formed, "decltype(to_json(j, v), void())".)
+                    if (tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Void && operand == 0) return 1;
                 }
             }
             if (operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList) {
@@ -7342,7 +7344,10 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
 // operand names the template's parameters and what is declared around it but no function's
 // parameters. 0 if that is not known; *invalid if the operand certainly has no type.
 static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) {
-    if (env.inst == 0 || env.of == 0) return 0;
+    if (env.of == 0) return 0;
+    // (Outside any instance, only in a declaration that is no template's: "decltype(g(1),
+    // void()) f();".)
+    if (env.inst == 0 && ((s->p->decls.data[env.of].flags & kDeclTemplated) || decl_is_dependent(s, env.of))) return 0;
     Typer t = {};
     t.s = s;
     t.env = env;
@@ -7461,9 +7466,11 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             return 0;
         }
         bool member_address = n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Amp) && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name;
-        if ((n.kind == NodeKind::Call || member_address) && env.of != 0) {
+        bool other = n.kind == NodeKind::Construct || n.kind == NodeKind::Binary || n.kind == NodeKind::Comma || n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast;
+        if ((n.kind == NodeKind::Call || member_address || other) && env.of != 0) {
             // A call, "struct G : decltype(f<int>(0)) {}": typed where it is written. (Or an
-            // address of a name, "using PT = decltype(&FB::GetFName);".)
+            // address of a name, "using PT = decltype(&FB::GetFName);"; or a cast or an operator,
+            // "decltype(g(1), void())".)
             Typer t = {};
             t.s = s;
             t.env = env;
@@ -9230,6 +9237,23 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
         differ = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, 2, true);
         out->differ_negated = true;
     }
+    if (differ.kind == Overload::None) {
+        // No operator compares them: the built-in one, each made a bool by its one conversion
+        // function ("operator bool() const", of an iterator that is false at the end).
+        out->differ_negated = false;
+        out->it_bool_fn = class_scalar_function(s, out->iterator, false, &out->it_bool_inst);
+        out->end_bool_fn = class_scalar_function(s, out->sentinel, false, &out->end_bool_inst);
+        QualType bool_type = type_builtin(s, Builtin::Bool);
+        const u32 fns[2] = {out->it_bool_fn, out->end_bool_fn};
+        const u32 fn_insts[2] = {out->it_bool_inst, out->end_bool_inst};
+        for (u32 i = 0; i < 2; ++i) {
+            QualType to = fns[i] != 0 ? conversion_target(s, fns[i], fn_insts[i]) : 0;
+            if (to == 0 || is_unresolved(s, to) || (canonical(s, to) & ~kQualMask) != bool_type) return false;
+        }
+        differ.kind = Overload::Chosen;
+        differ.decl = 0;
+        differ.inst = 0;
+    }
     OverloadResult next = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::PlusPlus), operands, 1, false);
     OverloadResult star = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Star), operands, 1, false);
     if (differ.kind != Overload::Chosen || next.kind != Overload::Chosen || star.kind != Overload::Chosen || star.value.type == 0) return false;
@@ -9241,7 +9265,9 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     out->star_fn = star.decl;
     out->star_inst = star.inst;
     out->element = star.value;
-    want_body(s, differ.decl, differ.inst);
+    if (differ.decl != 0) want_body(s, differ.decl, differ.inst);
+    if (out->it_bool_fn != 0) want_body(s, out->it_bool_fn, out->it_bool_inst);
+    if (out->end_bool_fn != 0) want_body(s, out->end_bool_fn, out->end_bool_inst);
     want_body(s, next.decl, next.inst);
     want_body(s, star.decl, star.inst);
     return true;

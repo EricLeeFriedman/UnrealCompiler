@@ -16158,6 +16158,10 @@ static const char* variable_linkage(Sema* s, u32 var, bool* comdat) {
         *comdat = false;
         return sema_declspec(s, own, str_lit("dllexport")) ? "dso_local dllexport " : "dso_local ";
     }
+    if ((owner_flags & kDeclSpecialization) && !(owner_flags & kDeclTemplated) && is_explicit_specialization(s, home.owner)) {
+        *comdat = false;
+        return exported ? "dso_local dllexport " : "dso_local ";
+    }
     if ((owner_flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, home.owner)) {
         *comdat = true;
         return exported ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
@@ -16675,7 +16679,12 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     bool outside_class = inst != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner;
     bool for_instance = outside_class && specialized_member_inst(s, var) != 0;
     u32 explicitly = outside_class && !for_instance ? sema_explicit_instance(s, var, inst) : 0;
-    bool is_inline = inst != 0 || has_specifier(s, var, Kw::inline_);
+    // (A static member of an explicit specialization is the program's one definition, as any other.)
+    u32 owner_decl = p->scopes.data[d.scope].owner;
+    bool of_explicit = for_instance && (sema_specialization_member(s, var, inst) != 0 ||
+                                        ((p->decls.data[owner_decl].flags & kDeclSpecialization) && !(p->decls.data[owner_decl].flags & kDeclTemplated) &&
+                                         is_explicit_specialization(s, owner_decl)));
+    bool is_inline = (inst != 0 && !of_explicit) || has_specifier(s, var, Kw::inline_);
     bool kept_comdat = false;
     const char* kept = for_instance ? variable_linkage(s, var, &kept_comdat) : "";
     const char* inline_linkage = for_instance ? kept : explicitly == 2 ? "weak_odr dso_local dllexport " : explicitly == 1 ? "weak_odr dso_local " : "linkonce_odr dso_local ";

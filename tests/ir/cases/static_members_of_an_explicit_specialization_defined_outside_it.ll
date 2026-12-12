@@ -3,9 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?TypePtr@?$Info@UTrigger@Metasound@@@Metasound@@0PEAUTrigger@2@EA" = dso_local global ptr null, align 8
 
-$"?TypeName@?$Info@UTrigger@Metasound@@@Metasound@@2PEB_WEB" = comdat any
-
-@"?TypeName@?$Info@UTrigger@Metasound@@@Metasound@@2PEB_WEB" = dso_local dllexport global <{ ptr }> <{ ptr @.str.0 }>, comdat, align 8
+@"?TypeName@?$Info@UTrigger@Metasound@@@Metasound@@2PEB_WEB" = dso_local dllexport global <{ ptr }> <{ ptr @.str.0 }>, align 8
 
 define dso_local dllexport i32 @"?GetTypeId@?$Info@UTrigger@Metasound@@@Metasound@@SAHXZ"() {
 L0:

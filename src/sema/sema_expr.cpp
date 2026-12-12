@@ -6171,7 +6171,12 @@ u32 member_specialization_inst(Sema* s, u32 function) {
         const Decl& od = p->decls.data[scope.owner];
         bool same_template = (dd.flags & kDeclSpecialization) && is_explicit_specialization(s, def) && (od.flags & kDeclTemplated) && dd.target != 0 &&
                              p->decls.data[dd.target].target == scope.owner;
-        if (!same_template) return 0;
+        // (Or of another explicit specialization of the same template than the one the parser
+        // put it in, "const TCHAR* TDataReferenceTypeInfo<float>::TypeName = ..." among a
+        // macro's several: the qualifier says whose it is.)
+        bool same_specialization = (dd.flags & kDeclSpecialization) && (od.flags & kDeclSpecialization) && is_explicit_specialization(s, def) &&
+                                   is_explicit_specialization(s, scope.owner) && dd.target != 0 && dd.target == od.target;
+        if (!same_template && !same_specialization) return 0;
     }
     return env;
 }

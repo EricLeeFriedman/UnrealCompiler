@@ -2450,7 +2450,7 @@ static u32 specialization_member(Sema* s, u32 decl, u32 inst) {
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || inst == 0 || (d.flags & kDeclSpecialization)) return 0;
     const Scope& scope = p->scopes.data[d.scope];
-    if (scope.kind != ScopeKind::Class || scope.owner == 0 || !(p->decls.data[scope.owner].flags & kDeclTemplated)) return 0;
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || !(p->decls.data[scope.owner].flags & (kDeclTemplated | kDeclSpecialization))) return 0;
     u32 def = s->insts.data[inst].pattern;
     if (def == 0 || def == scope.owner || p->decls.data[def].kind != DeclKind::Class || !is_explicit_specialization(s, def)) return 0;
     if (d.kind == DeclKind::Var) {

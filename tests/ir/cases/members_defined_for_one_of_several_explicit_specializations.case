@@ -1,0 +1,10 @@
+namespace Metasound { template <class T> struct Info; template <class T> struct Var { T v; }; }
+#define DECLARE_INFO(T) template<> struct ::Metasound::Info<T> { static __declspec(dllexport) const wchar_t* TypeName; static __declspec(dllexport) int GetTypeId(); private: static T* TypePtr; };
+#define DEFINE_INFO(T, N) T* ::Metasound::Info<T>::TypePtr = nullptr; const wchar_t* ::Metasound::Info<T>::TypeName = N; int ::Metasound::Info<T>::GetTypeId() { return TypePtr != nullptr ? 1 : static_cast<int>(sizeof(T)); }
+DECLARE_INFO(float)
+DECLARE_INFO(::Metasound::Var<float>)
+DECLARE_INFO(int)
+DEFINE_INFO(float, L"Float")
+DEFINE_INFO(::Metasound::Var<float>, L"VarFloat")
+DEFINE_INFO(int, L"Int")
+int run() { return ::Metasound::Info<float>::GetTypeId() + ::Metasound::Info<int>::GetTypeId() * 10 + (::Metasound::Info<::Metasound::Var<float>>::TypeName[0] == L'V' ? 100 : 0); }

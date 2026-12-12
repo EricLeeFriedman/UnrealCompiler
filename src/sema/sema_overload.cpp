@@ -2321,6 +2321,15 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
             if (order != 0) return order;
             return a.reversed ? 1 : -1;
         }
+        // Members of two classes, one as written and one swapped ("a == b" by A's
+        // "template <class O> operator==(const O&)" and by B's): with the object as a first
+        // parameter of its class, neither's parameters are deduced from the other's (the class
+        // is not the other's invented type), so neither is the more specialized: the one as
+        // written, [over.match.best]/2.
+        if (a.reversed != b.reversed && a.has_object && b.has_object && a.conv_count == 2 && b.conv_count == 2 &&
+            s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) {
+            return a.reversed ? 1 : -1;
+        }
         if (a.reversed || b.reversed) return 0;
         if (a.has_object != b.has_object) return 0;
         // (Members of a class template's instance: only two templates of the one class.)

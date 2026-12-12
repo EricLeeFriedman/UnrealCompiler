@@ -1,0 +1,15 @@
+struct V2 { double X, Y; };
+struct V3 { double X, Y, Z; int Count; };
+template <typename T, int Axis>
+decltype(auto) Projection(const T& v) {
+  if constexpr (Axis == 0) return v.X;
+  else if constexpr (Axis == 3) return v.Count;
+  else return v.Y;
+}
+template <typename T, int Axis>
+int Select(const T& v) {
+  using CompareType = decltype(Projection<T, Axis>(T{}));
+  CompareType value = Projection<T, Axis>(v);
+  return static_cast<int>(value * 2) + static_cast<int>(sizeof(CompareType));
+}
+int run() { V3 a = {1.5, 2.5, 3.5, 7}; V2 b = {4.0, 5.0}; return Select<V3, 0>(a) + Select<V3, 3>(a) * 100 + Select<V2, 1>(b) * 10000; }

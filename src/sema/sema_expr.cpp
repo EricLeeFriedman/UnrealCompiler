@@ -9936,7 +9936,10 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
             QualType declared = expr_decl_type(s, named, inst);
             return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
         }
-        if (returned == NodeKind::Member) return 0;
+        if (returned == NodeKind::Member) {
+            // (A data member, "return InValue.X;": its declared type.)
+            return declared_type_of_name(&t, p->nodes.data[value]);
+        }
         if (e.category == kLvalue) return type_reference(s, type, false);
         if (e.category != kPrvalue) return type_reference(s, type, true);
         return c.kind == TypeKind::Record ? type : type & ~kQualMask;

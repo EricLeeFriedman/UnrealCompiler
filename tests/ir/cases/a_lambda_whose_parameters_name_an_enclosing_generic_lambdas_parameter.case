@@ -1,0 +1,36 @@
+// A lambda written in a generic lambda, whose parameters name the generic one's "auto" parameter through an
+// alias, called in a function template that types the call to choose what to do with its result.
+template <typename A, typename B> constexpr bool same = false;
+template <typename A> constexpr bool same<A, A> = true;
+template <typename T> T&& fwd(T& t) { return static_cast<T&&>(t); }
+template <typename T> struct Tr { static bool Eq(const T& a, const T& b) { return a == b; } };
+template <typename T, typename Func>
+bool apply(Func&& In) {
+  auto RC = [Callback = fwd<Func>(In)](int start, int range) {
+    using R = decltype(Callback(T{}, 0));
+    for (int j = 0; j < range; ++j) {
+      if constexpr (same<R, bool>) { if (!Callback(T(start + j), j)) break; }
+      else { Callback(T(start + j), j); }
+    }
+  };
+  RC(1, 3);
+  return true;
+}
+struct S {
+  int k = 2;
+  int go() {
+    int sum = 0;
+    auto g = [this, &sum](auto dummy) -> bool {
+      using AT = decltype(dummy);
+      int count = 1;
+      bool ok = apply<AT>([this, &sum, count](const AT& v, int i) {
+        if (Tr<AT>::Eq(v, AT(2))) { sum += 100; }
+        sum += (int)v + i * k + count;
+      });
+      return ok;
+    };
+    g(1); g(2.0);
+    return sum;
+  }
+};
+int run() { S s{}; return s.go(); }

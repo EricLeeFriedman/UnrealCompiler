@@ -5762,7 +5762,10 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             break;
         }
     }
+    // (In a lambda with "auto" parameters, the type may name them, as in node_type.)
+    u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
     QualType type = read_type_id(s, tn.tok, end, t->env);
+    if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
     if ((type == 0 || is_unresolved(s, type)) && !array) {
         // "new TLambdaHandler(Id, MoveTemp(Lambda))": a class template named without arguments,
         // which the initializer's arguments deduce.
@@ -9591,6 +9594,17 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
             break;
         }
         QualType type = expr_decl_type(s, param, there.body_inst != 0 ? there.env.inst : 0);
+        if ((type == 0 || is_unresolved(s, type)) && (there.auto_count != 0 || there.auto_pack != 0)) {
+            // (Of a type that names the "auto" parameters of a lambda it is written in, "using
+            // AT = decltype(Dummy); [&](const AT& V) {...}": read with the types they had there.)
+            u32 pushed = bind_auto_subs(&there);
+            QualType bound = decl_type_fresh(s, param, there.body_inst != 0 ? there.env.inst : 0);
+            s->pack_subs.truncate(s->pack_subs.count - pushed);
+            if (bound != 0 && !is_unresolved(s, bound)) {
+                type = bound;
+                generic = true;  // (given to closure_result, which reads none of them so)
+            }
+        }
         if (type == 0 || is_unresolved(s, type)) {
             generic = true;
             QualType declared = type;

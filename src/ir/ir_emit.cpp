@@ -10217,7 +10217,8 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     if (r.list_element != 0) {
         // ("T({a, b})": the list's elements, as "T{a, b}" gives them. Not "T{{a, b}}", whose
         // one element is made from {a, b}.)
-        if (argc == 1 && p->nodes.data[args[0]].kind == NodeKind::InitList && (init == 0 || p->nodes.data[init].kind != NodeKind::InitList)) {
+        // (Or "T{{a, b}}" whose inner list makes no element: then it is the list, r.list_inner.)
+        if (argc == 1 && p->nodes.data[args[0]].kind == NodeKind::InitList && (init == 0 || p->nodes.data[init].kind != NodeKind::InitList || r.list_inner)) {
             u32 list = args[0];
             argc = 0;
             for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {

@@ -8383,9 +8383,41 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 QualType element = canonical(s, r.list_element) & ~kQualMask;
                 for (u32 i = 0; i < argc; ++i) {
                     if (!args[i].is_list) continue;
-                    if (canonical_type(s, element).kind != TypeKind::Record) return unknown_result;
-                    OverloadResult how = constructor_for(t, element, list_nodes[i], false, depth + 1);
-                    if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
+                    if (canonical_type(s, element).kind != TypeKind::Record) {
+                        // (An element that is no class, "{{0, 1, 4}}" of a vector of numbers: made
+                        // from braces holding no more than one of it, or the list is its own.)
+                        u32 first_item = p->nodes.data[list_nodes[i]].first;
+                        if (first_item == 0) continue;
+                        if (p->nodes.data[first_item].next == 0) {
+                            NodeKind kind = p->nodes.data[first_item].kind;
+                            if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
+                            Expr one = type_expr(t, first_item, depth + 1);
+                            if (one.type == 0 || expr_converts(s, one, element) != 1) return unknown_result;
+                            continue;
+                        }
+                    } else {
+                        OverloadResult how = constructor_for(t, element, list_nodes[i], false, depth + 1);
+                        if (how.kind == Overload::Chosen || how.kind == Overload::None) continue;
+                    }
+                    // ("T{{{a, b}, {c}}}" of vectors of vectors: the one inner list makes no E,
+                    // so the constructor is given that list itself, and each of its elements
+                    // makes an E, [over.match.list].)
+                    if (argc != 1) return unknown_result;
+                    u32 items = 0;
+                    for (u32 item = p->nodes.data[list_nodes[0]].first; item != 0; item = p->nodes.data[item].next, ++items) {
+                        NodeKind kind = p->nodes.data[item].kind;
+                        if (kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
+                        if (kind == NodeKind::InitList) {
+                            if (canonical_type(s, element).kind != TypeKind::Record) return unknown_result;
+                            OverloadResult one = constructor_for(t, element, item, false, depth + 1);
+                            if (one.kind != Overload::Chosen && one.kind != Overload::None) return unknown_result;
+                            continue;
+                        }
+                        Expr one = type_expr(t, item, depth + 1);
+                        if (one.type == 0 || expr_converts(s, one, element) != 1) return unknown_result;
+                    }
+                    if (items == 0) return unknown_result;
+                    r.list_inner = true;
                 }
                 return r;
             }
@@ -8438,6 +8470,8 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                         }
                         if (argc != 1) continue;
                         r.list_element = element.type;
+                        // ("T{{a, b}}" so: the inner list is the constructor's list.)
+                        r.list_inner = braces;
                         return r;
                     }
                 }

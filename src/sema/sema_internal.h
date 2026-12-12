@@ -771,6 +771,9 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffi
 bool names_deducible(Sema* s, QualType t, u32 depth);
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
+// Whether an object of class `cls` can be made into `to` by one of its conversion functions,
+// its bases' included: 1 if so, 0 if not, -1 if that is not known.
+int converts_by_function(Sema* s, QualType cls, QualType to);
 // Whether class `record` is an aggregate with no bases, virtuals or user constructors, whose
 // members are all fields.
 bool plain_aggregate(Sema* s, QualType record);

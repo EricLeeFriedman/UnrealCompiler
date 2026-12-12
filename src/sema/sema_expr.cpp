@@ -5731,6 +5731,15 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                     if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
                 }
             }
+            if (co.kind == TypeKind::Pointer && converts == -1) {
+                // (Of several conversion functions, "operator bool()" and "operator FValue*()",
+                // none to the other's pointer: only the other can become the class, "c ? Ref :
+                // FPoison::Get()" of a pointer to a class derived from FValue.)
+                if (converts_by_function(s, cls, decayed(s, other)) == 0) {
+                    OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                    if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
+                }
+            }
         } else if ((ta & ~kQualMask) != (tb & ~kQualMask)) {
             // Two classes, neither a base of the other: a value of the one that is made from
             // the other, if only one of them is.

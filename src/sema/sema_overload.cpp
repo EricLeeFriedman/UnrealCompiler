@@ -2653,6 +2653,15 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
 
 bool names_deducible(Sema* s, QualType t, u32 depth) { return type_names_deducible(s, t, depth); }
 
+int converts_by_function(Sema* s, QualType cls, QualType to) {
+    const Type c = cls != 0 && !is_unresolved(s, cls) ? canonical_type(s, cls) : Type{};
+    if (c.kind != TypeKind::Record || to == 0 || is_unresolved(s, to)) return -1;
+    bool any = false;
+    bool unknown = false;
+    conversion_functions(s, Entity{c.a, c.d}, to, false, 0, &any, &unknown, nullptr, nullptr, nullptr);
+    return any ? 1 : unknown ? -1 : 0;
+}
+
 int expr_converts(Sema* s, const Expr& value, QualType to) {
     Conv c = convert_argument(s, value, to);
     return c.rank == Rank::None ? 0 : c.rank == Rank::Unknown ? -1 : 1;

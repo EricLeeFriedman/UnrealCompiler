@@ -9237,6 +9237,23 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
         differ = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, 2, true);
         out->differ_negated = true;
     }
+    if (differ.kind == Overload::None) {
+        // No operator compares them: the built-in one, each made a bool by its one conversion
+        // function ("operator bool() const", of an iterator that is false at the end).
+        out->differ_negated = false;
+        out->it_bool_fn = class_scalar_function(s, out->iterator, false, &out->it_bool_inst);
+        out->end_bool_fn = class_scalar_function(s, out->sentinel, false, &out->end_bool_inst);
+        QualType bool_type = type_builtin(s, Builtin::Bool);
+        const u32 fns[2] = {out->it_bool_fn, out->end_bool_fn};
+        const u32 fn_insts[2] = {out->it_bool_inst, out->end_bool_inst};
+        for (u32 i = 0; i < 2; ++i) {
+            QualType to = fns[i] != 0 ? conversion_target(s, fns[i], fn_insts[i]) : 0;
+            if (to == 0 || is_unresolved(s, to) || (canonical(s, to) & ~kQualMask) != bool_type) return false;
+        }
+        differ.kind = Overload::Chosen;
+        differ.decl = 0;
+        differ.inst = 0;
+    }
     OverloadResult next = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::PlusPlus), operands, 1, false);
     OverloadResult star = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Star), operands, 1, false);
     if (differ.kind != Overload::Chosen || next.kind != Overload::Chosen || star.kind != Overload::Chosen || star.value.type == 0) return false;
@@ -9248,7 +9265,9 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     out->star_fn = star.decl;
     out->star_inst = star.inst;
     out->element = star.value;
-    want_body(s, differ.decl, differ.inst);
+    if (differ.decl != 0) want_body(s, differ.decl, differ.inst);
+    if (out->it_bool_fn != 0) want_body(s, out->it_bool_fn, out->it_bool_inst);
+    if (out->end_bool_fn != 0) want_body(s, out->end_bool_fn, out->end_bool_inst);
     want_body(s, next.decl, next.inst);
     want_body(s, star.decl, star.inst);
     return true;

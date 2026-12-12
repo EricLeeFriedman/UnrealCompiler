@@ -13020,7 +13020,19 @@ void range_for_statement(Emit* e, u32 node) {
     u32 done = e->labels++;
     begin_block(e, top);
     Str more = {};
-    if (rf.differ_fn == 0) {
+    if (rf.differ_fn == 0 && rf.it_bool_fn != 0) {
+        // Each a bool by its conversion function, the two compared.
+        QualType bool_type = type_builtin(s, Builtin::Bool);
+        Val a = call_given(e, node, rf.it_bool_fn, rf.it_bool_inst, bool_type, &it, 1, Str{});
+        if (e->why != nullptr) return;
+        Str a_bit = to_scalar(e, a.is_lvalue ? load(e, a) : a, Scalar{kBool, 8, false}, false);
+        Val b = call_given(e, node, rf.end_bool_fn, rf.end_bool_inst, bool_type, &end, 1, Str{});
+        if (e->why != nullptr) return;
+        Str b_bit = to_scalar(e, b.is_lvalue ? load(e, b) : b, Scalar{kBool, 8, false}, false);
+        more = temp_name(e);
+        putf(e->out, "  %.*s = xor i1 %.*s, %.*s\n", S(more), S(a_bit), S(b_bit));
+        flush_temps(e);
+    } else if (rf.differ_fn == 0) {
         Val a = load(e, it);
         Val b = load(e, end);
         more = temp_name(e);

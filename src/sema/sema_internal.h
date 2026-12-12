@@ -559,6 +559,10 @@ struct RangeFor {
     u32 end_inst;
     u32 differ_fn;  // "it != end"
     u32 differ_inst;
+    u32 it_bool_fn;   // or, with no operator for it, each made a bool by its conversion
+    u32 it_bool_inst; //   function and the two compared: "operator bool" of Chaos's
+    u32 end_bool_fn;  //   particle iterators
+    u32 end_bool_inst;
     u32 next_fn;    // "++it"
     u32 next_inst;
     u32 star_fn;    // "*it"

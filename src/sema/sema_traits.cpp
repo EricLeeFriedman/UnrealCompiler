@@ -1533,6 +1533,15 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, true);
                     // (Two constructors that take it alike, surely: none is chosen.)
                     if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
+                    // (An object of another class whose conversion function makes one, an explicit one
+                    // too: "T x(v)" gives the copy or move constructor what it makes,
+                    // [over.match.copy]/1.2. std::is_constructible_v<FName, FPCGAttributePropertySelector>.)
+                    u32 converter_inst = 0;
+                    if (usable == Answer::No && chosen.kind == Overload::None && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d) &&
+                        class_conversion_to(s, canonical(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1]), t0 & ~kQualMask,
+                                            &converter_inst, true) != 0) {
+                        usable = Answer::Yes;
+                    }
                     // (The copy the class does not declare, from an lvalue of itself, where a base
                     // or field has a deleted copy: deleted too if that one cannot copy, terse's
                     // ArchiveOffset in dna::Index.)

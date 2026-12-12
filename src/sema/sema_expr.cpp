@@ -7389,7 +7389,24 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             !(p->decls.data[named].flags & kDeclTemplated)) {
             // A data member named with its class, "decltype(FMask::Bitmask)": its declared type.
             QualType type = decl_type(s, named, 0);
-            return type != 0 && !is_unresolved(s, type) ? type : 0;
+            if (type != 0 && !is_unresolved(s, type)) return type;
+            // (Of a class template's instance, "decltype(FVector::X)" of TVector<double>: looked
+            // for in the class the qualifier names.)
+            QualType qualifier = 0;
+            bool is_namespace = false;
+            Why why = Why::None;
+            if (n.extra < n.tok && tok_is(s, n.tok - 1, Tok::ColonColon) && tok_at(s, n.tok).kind == Tok::Identifier &&
+                read_qualifier(s, n.extra, n.tok - 1, env, &qualifier, &is_namespace, &why) && qualifier != 0 && !is_unresolved(s, qualifier)) {
+                const Type qt = canonical_type(s, qualifier);
+                u32 member = 0;
+                u32 member_inst = 0;
+                if (qt.kind == TypeKind::Record && lookup_in_class(s, qt.a, qt.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) == Found::Yes &&
+                    p->decls.data[member].kind == DeclKind::Field) {
+                    type = decl_type(s, member, member_inst);
+                    return type != 0 && !is_unresolved(s, type) ? type : 0;
+                }
+            }
+            return 0;
         }
         bool member_address = n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Amp) && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name;
         if ((n.kind == NodeKind::Call || member_address) && env.of != 0) {

@@ -1,0 +1,12 @@
+// A function template's template template parameter with a default, "template <template<typename>
+// class ObjectRowT = SObjectTableRow>" (UMG's ITypedUMGListView::GetObjectRowFromItem), named by
+// nothing written or deduced: its default.
+template <typename T> struct Ptr { T* p; bool IsValid() const { return p != nullptr; } };
+template <typename T> struct Row { T v; };
+template <typename ItemType> struct View {
+  Row<ItemType> r;
+  template <template<typename> class RowT = Row>
+  Ptr<RowT<ItemType>> GetRow(const ItemType&) const { return Ptr<RowT<ItemType>>{const_cast<Row<ItemType>*>(&r)}; }
+  int Use(const ItemType& i) const { Ptr<Row<ItemType>> a = GetRow(i); auto b = GetRow(i); return a.IsValid() + b.IsValid(); }
+};
+int run() { View<int> v = {}; return v.Use(3); }

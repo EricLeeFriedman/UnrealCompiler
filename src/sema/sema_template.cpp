@@ -2032,6 +2032,16 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             value.type = canonical(s, value_type);
             value.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
             d->slots[i] = value;
+        } else if (pd.kind == DeclKind::TemplateTemplateParam) {
+            // "template <typename> class RowT = SObjectTableRow": the template named.
+            if (sx == nullptr || sx->spec_first == 0) return 0;
+            u32 named = 0;
+            u32 named_parent = 0;
+            if (!read_template_name(s, sx->spec_first, sx->spec_end, env, &named, &named_parent)) return -1;
+            TArg given = {};
+            given.kind = ArgKind::Template;
+            given.value = (u64{named_parent} << 32) | named;
+            d->slots[i] = given;
         } else {
             return -1;
         }

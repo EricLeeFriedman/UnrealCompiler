@@ -9594,6 +9594,41 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
         fail(e, "a reference with no initializer");
         return;
     }
+    {
+        // A const or rvalue reference to a class, given a value of the class or one it is made
+        // from ("{ InItemData.Entry ? ... : nullptr, SortValue }" for UAF's FItemData, whose
+        // Asset is a "const TWeakObjectPtr<...>&"): a temporary, which lives as long as the
+        // object made from the list.
+        const Type rt = canonical_type(s, field_type);
+        QualType referred = canonical(s, rt.a);
+        u32 quals = qt_quals(referred);
+        bool takes_temporary = rt.kind == TypeKind::RValueRef || ((quals & kQualConst) && !(quals & kQualVolatile));
+        Expr written = takes_temporary && canonical_type(s, referred).kind == TypeKind::Record ? body_expr(&e->typer, init) : Expr{};
+        QualType target = canonical(s, referred) & ~kQualMask;
+        QualType from = written.type != 0 ? canonical(s, written.type) & ~kQualMask : 0;
+        u64 offset = 0;
+        bool down = false;
+        bool binds = from == target || (canonical_type(s, from).kind == TypeKind::Record && class_offset(s, from, target, &offset, &down) && !down);
+        if (written.type != 0 && (written.category == kPrvalue || !binds)) {
+            const RecordLayout* layout = plain_layout(s, target);
+            if (layout == nullptr) {
+                fail(e, "an object of a class that is not plain");
+                return;
+            }
+            Str held_at = temp_slot(e, layout->size, layout->align);
+            if (e->why != nullptr) return;
+            construct_into(e, target, init, false, held_at);
+            if (e->why != nullptr) return;
+            if (e->variable_members) {
+                push_clean(e, held_at, target);
+            } else {
+                push_temp(e, held_at, target);
+            }
+            ensure_block(e);
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
+            return;
+        }
+    }
     Val object = expr(e, init);
     if (e->why != nullptr) return;
     if (!object.is_lvalue) {

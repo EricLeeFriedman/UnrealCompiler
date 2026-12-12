@@ -1,0 +1,21 @@
+// "{ Ptr, SortValue }" for a struct whose first member is "const W& Asset" (UAF's outliner
+// FItemData): a temporary W made from the pointer, or the W a call returns, which lives as long
+// as the object made from the list: to the end of the call, or of the block for a variable.
+int live = 0;
+struct W { int* p; W(int* q) : p(q) { ++live; } W(const W& o) : p(o.p) { ++live; } ~W() { --live; } };
+struct ItemData { const W& Asset; const int SortValue; };
+struct Item { int* owner; int sort; Item(const ItemData& d) : owner(d.Asset.p), sort(d.SortValue + live * 100) {} };
+W make(int* q) { return W(q); }
+int run() {
+    int x = 5;
+    Item a({ &x, 3 });
+    Item b({ make(&x), 4 });
+    int during = 0;
+    {
+        ItemData d{ &x, 7 };
+        during = live;
+        Item c(d);
+        during += c.sort * 10;
+    }
+    return *a.owner + a.sort * 10 + b.sort * 1000 + during * 100000 + live * 100000000;
+}

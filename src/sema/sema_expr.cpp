@@ -7643,6 +7643,20 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             }
         }
         if (trailing) return trailing_decltype(s, tok, fn, env, *kept, invalid);
+        const Node& n = p->nodes.data[*kept];
+        const Scope& around = p->scopes.data[p->decls.data[fn].scope];
+        if (env.inst == 0 && env.of == fn && n.kind == NodeKind::Name && (n.extra == 0 || n.extra == n.tok) && around.kind == ScopeKind::Class &&
+            around.owner != 0 && tok_at(s, n.tok).kind == Tok::Identifier) {
+            // A data member of the function's class, "const decltype(Input)& GetInput() const"
+            // (UAF's latent property getters): its declared type.
+            u32 member = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            if (lookup_in_class(s, around.owner, 0, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) == Found::Yes && p->decls.data[member].kind == DeclKind::Field) {
+                QualType type = decl_type(s, member, member_inst);
+                return type != 0 && !is_unresolved(s, type) ? type : 0;
+            }
+        }
         // In a function template's parameters, for its arguments being substituted,
         // "R(decltype(&C::template Requires<Ts...>)*)" (TModels_V): as before the declaration,
         // naming the template's parameters and what is declared around it.

@@ -2229,6 +2229,10 @@ QualType closure_result(Typer* t, u32 lambda, u32 depth, const QualType* bound =
             restore_explicit();
             bind_auto_params(&probe, lambda, bound, variant, bound_count);
             pushed = bind_auto_subs(&probe);
+        } else if (bound == nullptr) {
+            // (Inside a call of another lambda with template parameters, that call's: "-> T" of
+            // "[]<typename T>(T) { ... [](const FString&) -> T { ... } }".)
+            pushed = bind_auto_subs(t);
         }
         QualType written = read_type_id(s, arrow + 1, type_end, t->env);
         s->pack_subs.truncate(s->pack_subs.count - pushed);

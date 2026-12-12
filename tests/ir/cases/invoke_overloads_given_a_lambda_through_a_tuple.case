@@ -1,0 +1,31 @@
+template <typename T> struct TMemberPtrOuter {};
+template <typename O, typename M> struct TMemberPtrOuter<M O::*> { using Type = O; };
+template <typename T> using TMemberPtrOuter_T = typename TMemberPtrOuter<T>::Type;
+namespace P {
+template <typename O, typename T> constexpr auto Deref(T&& t, const volatile O*) -> decltype((T&&)t) { return (T&&)t; }
+template <typename O, typename T> constexpr auto Deref(T&& t, ...) -> decltype(*(T&&)t) { return *(T&&)t; }
+}
+template <typename F, typename... A> constexpr auto Invoke(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template <typename R, typename O, typename T> constexpr auto Invoke(R O::*pdm, T&& t) -> decltype(P::Deref<O>((T&&)t, &t).*pdm) { return P::Deref<O>((T&&)t, &t).*pdm; }
+template <typename PM, typename T, typename... A, typename O = TMemberPtrOuter_T<PM>>
+constexpr auto Invoke(PM pm, T&& t, A&&... a) -> decltype((P::Deref<O>((T&&)t, &t).*pm)((A&&)a...)) { return (P::Deref<O>((T&&)t, &t).*pm)((A&&)a...); }
+template <unsigned... I> struct Seq {};
+template <class S, class... T> struct TB;
+template <unsigned... I, class... T> struct TB<Seq<I...>, T...> {
+    int vals[sizeof...(T) + 1];
+    template <unsigned N> const int& Get() const { return vals[N]; }
+    template <unsigned N> int& Get() { return vals[N]; }
+    template <unsigned N> volatile int& Get() volatile { return vals[N]; }
+    template <unsigned N> const volatile int& Get() const volatile { return vals[N]; }
+    template <class F, class... A> decltype(auto) ApplyAfter(F&& f, A&&... a) & { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<TB&>(*this).template Get<I>()...); }
+    template <class F, class... A> decltype(auto) ApplyAfter(F&& f, A&&... a) volatile & { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<volatile TB&>(*this).template Get<I>()...); }
+    template <class F, class... A> decltype(auto) ApplyAfter(F&& f, A&&... a) const volatile & { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<const volatile TB&>(*this).template Get<I>()...); }
+    template <class F, class... A> decltype(auto) ApplyAfter(F&& f, A&&... a) const & { return ::Invoke(f, static_cast<A&&>(a)..., static_cast<const TB&>(*this).template Get<I>()...); }
+};
+
+template <typename R, typename O, typename T> int f(R O::*pdm, T&& t) { return 1; }
+template <typename F, typename T> int f(F&& g, T&& t) { return 2; }
+struct S { int x; };
+int a1() { auto m = [](const int& d) { return d; }; int k = 0; return f(m, k); }
+int b1() { S s{}; int k = 0; return f(s, k); }
+int run() { TB<Seq<0>, int> t{{3, 0}}; auto m = [](const int& d) { return d; }; return t.ApplyAfter(m) * 10 + a1() * 100 + b1(); }

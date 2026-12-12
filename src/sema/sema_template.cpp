@@ -2364,6 +2364,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (A parameter the written arguments settle: "f<T>(x)" for "const TBox<T>&" takes
         // whatever converts to that.)
         if (written_count != 0 && !names_beyond_written(&d, param, written_count, 0)) continue;
+        {
+            // (A pointer or a pointer to a member that names parameters still to deduce, given an
+            // object of a class: deduction fails, [temp.deduct.call]/4. No conversion is
+            // considered, "Invoke(ReturnType ObjType::*pdm, ...)" given a lambda.)
+            const Type pt = canonical_type(s, param);
+            const Type want = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef ? canonical_type(s, pt.a) : pt;
+            const Type gt = canonical_type(s, args[i].type);
+            const Type given = gt.kind == TypeKind::LValueRef || gt.kind == TypeKind::RValueRef ? canonical_type(s, gt.a) : gt;
+            if ((want.kind == TypeKind::MemberPointer || want.kind == TypeKind::Pointer) && (given.kind == TypeKind::Record || given.kind == TypeKind::Closure) &&
+                names_undeduced(&d, param, 0)) {
+                return 0;
+            }
+        }
         // (Every parameter it names deduced already, from the arguments before it, as types:
         // "operator*(T, const TVector<T, 3>&)" given a float and a TVector<double, 3>. The
         // argument does not match what they make, by a rule that is followed: no call.)
@@ -2563,10 +2576,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (A result the body says, "decltype(auto)", which is not worked out, where the
         // parameters are: the instance takes the call, and is chosen or not by them.)
         const Type mt = type_of(s, type_of(s, made).canonical);
-        // (Not for a member function: which of its overloads by "this" takes the object is not
-        // judged without their results.)
-        bool params_known = mt.kind == TypeKind::Function && mt.a != 0 && is_unresolved(s, mt.a) && unresolved_why(s, mt.a) != Why::Substitution &&
-                            p->scopes.data[p->decls.data[fn].scope].kind != ScopeKind::Class;
+        // (A member function too: which of its overloads by "this" takes the object is told by
+        // the qualifiers its type keeps, "decltype(auto) ApplyAfter(...) volatile&" beside
+        // the "&" one.)
+        bool params_known = mt.kind == TypeKind::Function && mt.a != 0 && is_unresolved(s, mt.a) && unresolved_why(s, mt.a) != Why::Substitution;
         // (Nor where its type as written is not a function's, "-> decltype(...)": it would not
         // be ordered against the others.)
         QualType as_written = params_known ? decl_type_written(s, fn) : 0;

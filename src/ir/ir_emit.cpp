@@ -4438,7 +4438,18 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         if (object.text.len != 0 || e->why != nullptr) return object;
         return fail(e, "a template's object parameter whose value is not known");
     }
-    if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::TemplateValueParam) return constant_expr(e, node, typed.type);
+    if (d.kind == DeclKind::Enumerator) {
+        // (In a generic lambda's body, "MT<decltype(D)>::C": the environment names no lambda's
+        // parameters, so the enumerator is taken from the instance the name was typed in.)
+        Value value = {};
+        Why why = Why::None;
+        if (eval_node(s, node, e->typer.env, &value, &why)) return constant(e, typed.type, value.bits);
+        u32 named = 0;
+        u32 named_inst = 0;
+        if (body_name(&e->typer, node, &named, &named_inst) && named == decl && decl_value(s, decl, named_inst, &value, &why)) return constant(e, typed.type, value.bits);
+        return fail(e, "an expression that should be a constant and has no value here");
+    }
+    if (d.kind == DeclKind::TemplateValueParam) return constant_expr(e, node, typed.type);
     if (d.kind == DeclKind::Field) {
         // A member named alone in a member function: this->m.
         Str self = this_pointer(e);

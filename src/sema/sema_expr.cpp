@@ -1544,10 +1544,11 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
 }  // namespace
 
 // "T{a, b}" with a class template T: the arguments a constructor that takes a
-// std::initializer_list deduces from the list, its elements all of one type. 0 if none does.
+// std::initializer_list deduces from the list, its elements all of one type (or each known,
+// "{TEXT(\"bytes\"), TEXT(\"KiB\")}"). 0 if none does.
 static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, u32 tok, u32 depth) {
     Expr list = list_argument(t, list_node, depth);
-    if (!list.list_uniform || list.type == 0) return 0;
+    if ((!list.list_uniform && list.list_elems == 0) || list.type == 0) return 0;
     // (One element of the class's own specialization, or of a class derived from one, is a
     // copy of it, which the elements as arguments say.)
     if (list.list_count == 1 && copied_specialization(t->s, key, list.type) != 0) return 0;

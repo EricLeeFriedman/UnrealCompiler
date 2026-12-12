@@ -1266,6 +1266,21 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     return false;
 }
 
+// "std::initializer_list<E>" given a list of initializers that are not all of one type, as
+// "{TEXT(\"bytes\"), TEXT(\"KiB\")}" (arrays of different bounds): E from each, as an argument
+// by value, [temp.deduct.call]/1, each agreeing. False if any is not known or they disagree.
+static bool deduce_from_list_elements(Deduction* d, QualType element_param, const Expr& list) {
+    Sema* s = d->s;
+    if (list.list_elems == 0 || list.list_count < 2) return false;
+    for (u32 k = 0; k < list.list_count; ++k) {
+        QualType held = s->type_lists.data[list.list_elems - 1 + k];
+        if (held == 0) return false;
+        Expr element = expr_of_declared(s, held, false);
+        if (element.type == 0 || !deduce_from_argument(d, element_param, element)) return false;
+    }
+    return true;
+}
+
 // The "requires" token of a clause after the declarator of function `fn`, or 0.
 u32 trailing_requires(const Sema* s, u32 fn) {
     const DeclSyntax* sx = syntax_or_null(s, fn);
@@ -1568,14 +1583,18 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
                 if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
                 const Type lt = type_of(s, held);
                 fits = false;
-                if (args[i].list_uniform && lt.kind == TypeKind::Record && lt.d != 0) {
+                if ((args[i].list_uniform || args[i].list_elems != 0) && lt.kind == TypeKind::Record && lt.d != 0) {
                     const Inst& li = s->insts.data[lt.d];
                     const Decl& ld = p->decls.data[li.tmpl];
                     Str lname = li.tmpl != 0 && ld.name != 0 && ld.name < kNameSpecial ? ident_text(s, ld.name) : Str{};
                     if (str_eq(lname, str_lit("initializer_list")) && li.arg_count == 1 && s->targs.data[li.first_arg].kind == ArgKind::Type) {
-                        Expr element = expr_of_declared(s, args[i].type, false);
-                        element.category = kLvalue;
-                        fits = deduce_from_argument(&deduction, s->targs.data[li.first_arg].type, element);
+                        if (args[i].list_uniform) {
+                            Expr element = expr_of_declared(s, args[i].type, false);
+                            element.category = kLvalue;
+                            fits = deduce_from_argument(&deduction, s->targs.data[li.first_arg].type, element);
+                        } else {
+                            fits = deduce_from_list_elements(&deduction, s->targs.data[li.first_arg].type, args[i]);
+                        }
                     }
                 }
                 continue;

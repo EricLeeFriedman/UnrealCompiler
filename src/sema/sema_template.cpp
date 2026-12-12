@@ -1368,14 +1368,12 @@ bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, 
     return true;
 }
 
-QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
-    const Parser* p = s->p;
-    u32 cls = p->decls.data[tmpl].target;
-    if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
-    // An argument that is already the template's specialization: a copy of it.
-    if (argc == 1 && args[0].type != 0) {
-        const Type only = canonical_type(s, args[0].type);
-        if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl != 0 && template_key(s, s->insts.data[only.d].tmpl) == template_key(s, tmpl)) return canonical(s, args[0].type) & ~kQualMask;
+// The specialization of class template `tmpl` that `type` is, or that it is derived from (only
+// one): the class its copy makes, [over.match.class.deduct]. 0 if none.
+QualType copied_specialization(Sema* s, u32 tmpl, QualType type) {
+    {
+        const Type only = canonical_type(s, type);
+        if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl != 0 && template_key(s, s->insts.data[only.d].tmpl) == template_key(s, tmpl)) return canonical(s, type) & ~kQualMask;
         // (Or of a class derived from one specialization of it, "TRange(GetViewRange())" of an
         // FAnimatedRange: the copy's guide takes it as that base, [over.match.class.deduct].)
         if (only.kind == TypeKind::Record) {
@@ -1407,6 +1405,17 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
             }
             if (found != 0 && !several) return found;
         }
+    }
+    return 0;
+}
+
+QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
+    const Parser* p = s->p;
+    u32 cls = p->decls.data[tmpl].target;
+    if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
+    // An argument that is already the template's specialization: a copy of it.
+    if (argc == 1 && args[0].type != 0) {
+        if (QualType copied = copied_specialization(s, tmpl, args[0].type); copied != 0) return copied;
     }
     // The deduction guides written for it, in its scope ("TStringView(R&&) -> TStringView<...>"):
     // each a function template whose result is the class it makes. (Two that take the

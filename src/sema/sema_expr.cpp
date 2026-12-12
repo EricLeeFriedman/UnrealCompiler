@@ -1518,10 +1518,9 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
 static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, u32 tok, u32 depth) {
     Expr list = list_argument(t, list_node, depth);
     if (!list.list_uniform || list.type == 0) return 0;
-    // (One element of the class's own specialization is a copy of it, which the elements
-    // as arguments say.)
-    const Type element = canonical_type(t->s, list.type);
-    if (list.list_count == 1 && element.kind == TypeKind::Record) return 0;
+    // (One element of the class's own specialization, or of a class derived from one, is a
+    // copy of it, which the elements as arguments say.)
+    if (list.list_count == 1 && copied_specialization(t->s, key, list.type) != 0) return 0;
     return deduce_class_arguments(t->s, key, owner, &list, 1, tok);
 }
 

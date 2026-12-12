@@ -521,6 +521,7 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
 // (also for a class with constructor templates only, or with deduction guides of its own,
 // which are not followed). `tok` is where the name is written.
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok);
+QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
 // The template parameters `params` of a lambda's own ("[]<typename C>(Base<C>& Line)"),
 // deduced from a parameter of type `pattern` given `arg` (or, with arg null, given a parameter
 // of type `given`), as a function template's are: into `slots`, which keep what other

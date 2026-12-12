@@ -1,0 +1,19 @@
+// A requires-expression in the body of a template lambda and of a generic lambda, called with
+// several types: each call's is judged with its own types (PCG's "if constexpr (requires {
+// TBaseStructure<T>::Get(); })" in a lambda given to CallbackWithRightType).
+template <typename T, bool B = (sizeof(T) == 8)> struct TBB { static int Get() { return 5; } };
+template <typename T> struct TBB<T, false> {};
+template <typename T> struct TB : TBB<T> {};
+template <class T> struct remove_cvref { using type = T; };
+template <class T> struct remove_cvref<const T&> { using type = T; };
+template <typename F> int call(F f) { return f(1.5) * 10 + f(2); }
+template <typename F> double call_mixed(F f) { return f(1.5) * 10 + f(2); }
+int run() {
+    int a = call([]<typename T>(const T& v) { if constexpr (requires { TB<T>::Get(); }) { return TB<T>::Get(); } else { return (int)v; } });
+    int b = call([](const auto& v) {
+        using T = typename remove_cvref<decltype(v)>::type;
+        if constexpr (requires { TB<T>::Get(); }) { return TB<T>::Get(); } else { return (int)v; }
+    });
+    double c = call_mixed([]<typename T>(const T&) { if constexpr (sizeof(T) == 8) { return 1; } else { return 2.5; } });
+    return a + b * 100 + static_cast<int>(c * 10000);
+}

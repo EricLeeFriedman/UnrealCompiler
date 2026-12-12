@@ -7586,6 +7586,12 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
     // (What it finds is kept apart from what the function's own body types for the same nodes:
     // this typer has no class, no "this", for a requires-expression written in a body.)
     t.variant = 0x5245515549524553ull;
+    // (Inside a generic lambda's body, read for one call's types: kept apart for each,
+    // "requires { TBaseStructure<T>::Get(); }" of "[]<typename T>(const T&)".)
+    for (u32 i = 0; i < s->pack_subs.count; ++i) {
+        const PackSub& sub = s->pack_subs.data[i];
+        t.variant = hash_u64(t.variant ^ (u64{sub.param} << 32) ^ sub.arg.value ^ (sub.arg.type != 0 ? canonical(s, sub.arg.type) : 0));
+    }
     ++s->unevaluated;
     int holds = expr_valid(&t, node, 0);
     if (holds == 1) {

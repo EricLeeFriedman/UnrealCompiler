@@ -496,6 +496,13 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                     break;
                 }
             }
+            if ((declared == 0 || is_unresolved(s, declared)) && e->frame == nullptr && kind == DeclKind::Var) {
+                // ("auto t = GetParam(); float o[t.outputCount()];": a local of the function the
+                // expression is in, whose type was deduced, as the function's body types it.)
+                bool invalid = false;
+                QualType typed = unevaluated_type(s, node, e->env, &invalid);
+                if (typed != 0) return typed;
+            }
             return declared;
         }
         case NodeKind::Member: {

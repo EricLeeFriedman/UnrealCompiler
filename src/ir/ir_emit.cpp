@@ -3230,7 +3230,10 @@ bool float_text(Sema* s, Arena* scratch, u32 tok, u32 bits, bool negative, Str* 
         char c = text.data[i];
         if (c == '\'') continue;
         if (hex && (c == 'p' || c == 'P')) exponent = true;
-        bool suffix = c == 'l' || c == 'L' || ((c == 'f' || c == 'F') && (!hex || exponent));
+        // (A suffix of the program's own, "270.0_fdeg", "1.5ms", ends the number too.)
+        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        bool number_letter = hex ? ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == 'p' || c == 'P' || c == 'x' || c == 'X') : (c == 'e' || c == 'E');
+        bool suffix = c == 'l' || c == 'L' || ((c == 'f' || c == 'F') && (!hex || exponent)) || c == '_' || (letter && !number_letter);
         if (suffix) break;
         digits[count++] = c;
     }
@@ -3245,6 +3248,37 @@ bool float_text(Sema* s, Arena* scratch, u32 tok, u32 bits, bool negative, Str* 
     int n = std::snprintf(out, 24, "0x%016llX", static_cast<unsigned long long>(pattern));
     *text_out = Str{out, static_cast<u64>(n)};
     return true;
+}
+
+// "270.0_fdeg": a call of the literal operator, with the number as a long double, or as an
+// unsigned long long.
+Val number_with_suffix(Emit* e, u32 node, u32 fn, u32 inst, QualType type) {
+    Sema* s = e->s;
+    Str text = pp_spelling(s->p->pp, e->scratch, tok_at(s, s->p->nodes.data[node].tok));
+    bool floating = false;
+    u64 at = number_user_suffix(text, &floating);
+    if (at == 0) return fail(e, "a number with a suffix of this form");
+    Val operand = {};
+    if (floating) {
+        operand.type = type_builtin(s, Builtin::LongDouble);
+        operand.scalar = scalar_of(s, operand.type);
+        if (!float_text(s, e->scratch, s->p->nodes.data[node].tok, operand.scalar.bits, false, &operand.text)) return fail(e, "a floating literal of this form");
+    } else {
+        bool hex = text.len > 2 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
+        bool binary = text.len > 2 && text.data[0] == '0' && (text.data[1] == 'b' || text.data[1] == 'B');
+        u64 base = hex ? 16 : binary ? 2 : (text.data[0] == '0' ? 8 : 10);
+        u64 value = 0;
+        for (u64 i = hex || binary ? 2 : 0; i < at; ++i) {
+            char c = text.data[i];
+            if (c == '\'') continue;
+            u64 digit = c >= '0' && c <= '9' ? static_cast<u64>(c - '0') : c >= 'a' && c <= 'f' ? static_cast<u64>(c - 'a' + 10) : static_cast<u64>(c - 'A' + 10);
+            value = value * base + digit;
+        }
+        operand = constant(e, type_builtin(s, Builtin::ULongLong), value);
+    }
+    Str into = e->into;
+    e->into = Str{};
+    return call_given(e, node, fn, inst, type, &operand, 1, into);
 }
 
 Val float_literal(Emit* e, u32 tok, QualType type) {
@@ -10767,6 +10801,9 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Number: {
             Expr typed = body_expr(&e->typer, node);
             if (typed.type == 0) return fail(e, "a literal with no type");
+            u32 fn = 0;
+            u32 inst = 0;
+            if (body_number_literal_operator(&e->typer, node, &fn, &inst)) return number_with_suffix(e, node, fn, inst, typed.type);
             if (scalar_of(s, typed.type).kind == kFloat) return float_literal(e, n.tok, typed.type);
             return constant_expr(e, node, typed.type);
         }

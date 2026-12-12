@@ -1013,6 +1013,25 @@ Expr function_name_type(Typer* t, const Node& n) {
 }
 
 
+// "270.0_fdeg", "5_KiB": the literal operator for a number with a suffix of the program's own,
+// called with the number as an unsigned long long or a long double. (Not the forms that take
+// the characters, "operator\"\"_x(const char*)" and the template of them.)
+OverloadResult number_literal_operator(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    if (t->function == 0) return OverloadResult{};
+    Temp temp = temp_begin(&s->scratch);
+    Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, n.tok));
+    bool floating = false;
+    u64 at = number_user_suffix(text, &floating);
+    OverloadResult r = {};
+    if (at != 0) {
+        Expr arg = prvalue(type_builtin(s, floating ? Builtin::LongDouble : Builtin::ULongLong));
+        r = resolve_literal_operator(s, t->function, n.tok, Str{text.data + at, text.len - at}, &arg, 1);
+    }
+    temp_end(temp);
+    return r;
+}
+
 // "abc"_x: what the literal operator _x returns for the string's first character and its length.
 OverloadResult literal_operator(Typer* t, const Node& n, QualType* array_type) {
     Sema* s = t->s;
@@ -1028,7 +1047,7 @@ OverloadResult literal_operator(Typer* t, const Node& n, QualType* array_type) {
     Str spelling = pp_spelling(s->p->pp, &s->scratch, tok_at(s, suffixed));
     u64 at = spelling.len;
     while (at != 0 && spelling.data[at - 1] != '"') --at;
-    OverloadResult r = resolve_literal_operator(s, t->function, Str{spelling.data + at, spelling.len - at}, args, 2);
+    OverloadResult r = resolve_literal_operator(s, t->function, suffixed, Str{spelling.data + at, spelling.len - at}, args, 2);
     temp_end(temp);
     return r;
 }
@@ -1051,6 +1070,59 @@ u32 sema_template_member_definition(Sema* s, u32 var) {
         if (p->decls.data[x].kind == DeclKind::Var && !(p->decls.data[x].flags & kDeclSpecialization)) return x;
     }
     return 0;
+}
+
+// Where the suffix of a number begins, past its digits, point and exponent, if it is one of
+// the program's own ("_fdeg", "ms"): 0 for none, or a suffix the language gives ("u", "f", "i64").
+u64 number_user_suffix(Str text, bool* floating) {
+    bool hex = text.len > 2 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
+    bool binary = text.len > 2 && text.data[0] == '0' && (text.data[1] == 'b' || text.data[1] == 'B');
+    u64 i = hex || binary ? 2 : 0;
+    *floating = false;
+    for (; i < text.len; ++i) {
+        char c = text.data[i];
+        bool digit = c >= '0' && c <= '9';
+        bool hex_digit = hex && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'));
+        if (c == '\'' || digit || hex_digit) continue;
+        if (c == '.') {
+            *floating = true;
+            continue;
+        }
+        bool exponent = hex ? (c == 'p' || c == 'P') : (c == 'e' || c == 'E');
+        if (exponent && i + 1 < text.len) {
+            char d = text.data[i + 1];
+            bool sign = (d == '+' || d == '-') && i + 2 < text.len && text.data[i + 2] >= '0' && text.data[i + 2] <= '9';
+            if ((d >= '0' && d <= '9') || sign) {
+                *floating = true;
+                i += sign ? 1 : 0;
+                continue;
+            }
+        }
+        break;
+    }
+    if (i >= text.len || i == 0) return 0;
+    Str suffix = Str{text.data + i, text.len - i};
+    if (suffix.data[0] == '_') return i;
+    // The language's own: "f" and "l" on a floating number, and on an integer "u", "l", "ll",
+    // "z" in any mix and Microsoft's "i8" to "i64".
+    if (*floating) return suffix.len == 1 && (suffix.data[0] == 'f' || suffix.data[0] == 'F' || suffix.data[0] == 'l' || suffix.data[0] == 'L') ? 0 : i;
+    for (u64 k = 0; k < suffix.len; ++k) {
+        char c = suffix.data[k];
+        if (c == 'u' || c == 'U' || c == 'l' || c == 'L' || c == 'z' || c == 'Z') continue;
+        if ((c == 'i' || c == 'I') && k + 1 < suffix.len && suffix.data[k + 1] >= '0' && suffix.data[k + 1] <= '9') return 0;
+        return i;
+    }
+    return 0;
+}
+
+bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst) {
+    const Node n = t->s->p->nodes.data[node];
+    if (n.kind != NodeKind::Number) return false;
+    OverloadResult r = number_literal_operator(t, n);
+    if (r.kind != Overload::Chosen || r.decl == 0) return false;
+    *fn = r.decl;
+    *inst = r.inst;
+    return true;
 }
 
 bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array) {
@@ -4155,12 +4227,18 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     }
     if (target->kind == NodeKind::Name) {
         // Template arguments written, "f<int>(x)": a function template, with those arguments first.
-        if (tok_is(s, target->tok + 1, Tok::Less) && skip_template_args(s, target->tok + 1) != 0) {
+        // ("operator-= <T>(rhs)": after the operator's own tokens.)
+        u32 after = target->tok + 1;
+        if (operator_name_at(s, target->tok) != 0) {
+            after = target->tok + 2;
+            if (tok_is(s, target->tok + 1, Tok::LParen) || tok_is(s, target->tok + 1, Tok::LSquare)) after = target->tok + 3;
+        }
+        if (tok_is(s, after, Tok::Less) && skip_template_args(s, after) != 0) {
             // (A qualified name the parser found nothing for is looked up in what qualifies
             // it, which may be known only here: "Super::Super::template f<A>(x)".)
             // (One with no qualifier may be a function the class has from a base that is a
             // template's instance, which is looked for below.)
-            written_less = target->tok + 1;
+            written_less = after;
         }
         // "operator==(a, b)" and the like, which the parser looks nothing up for: in a member
         // function, the class's own operator of that name, if it has one.
@@ -5963,7 +6041,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Number: return number_type(s, n.tok);
+        case NodeKind::Number: {
+            Expr e = number_type(s, n.tok);
+            if (e.type != 0) return e;
+            OverloadResult r = number_literal_operator(t, n);
+            return r.kind == Overload::Chosen ? r.value : unknown();
+        }
         case NodeKind::Char: return char_type(s, n.tok);
         case NodeKind::String: {
             Expr e = string_type(s, n);

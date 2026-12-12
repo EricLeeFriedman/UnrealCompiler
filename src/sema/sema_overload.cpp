@@ -2520,8 +2520,12 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
         u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};
         key = hash_u64(key ^ operand ^ (u64{i} << 60));
     }
+    // (Not one with a list in braces, "v -= {1, 2}", or a set of templates "&f", which the key
+    // does not tell from an operand of the type it has.)
+    bool remembered = true;
+    for (u32 i = 0; i < count; ++i) remembered = remembered && !operands[i].is_list && operands[i].address_set == 0;
     const u32 words = (sizeof(OverloadResult) + 7) / 8;
-    if (const u32* known = s->operator_results.find(key)) {
+    if (const u32* known = remembered ? s->operator_results.find(key) : nullptr) {
         std::memcpy(static_cast<void*>(&out), s->operator_result_words.data + *known, sizeof(OverloadResult));
         return out;
     }
@@ -2549,7 +2553,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     // Nor one for which a candidate was left out because its own concept was being asked about
     // (Unreal's two adapters between FArchive and structured archives each ask whether the
     // other applies): outside that question the candidate is there.
-    if ((s->unevaluated == 0 || out.kind != Overload::Unknown) && s->models_cut == cut_before) {
+    if (remembered && (s->unevaluated == 0 || out.kind != Overload::Unknown) && s->models_cut == cut_before) {
         u32 at = s->operator_result_words.count;
         for (u32 i = 0; i < words; ++i) s->operator_result_words.push(0);
         std::memcpy(static_cast<void*>(s->operator_result_words.data + at), &out, sizeof(OverloadResult));
@@ -2618,7 +2622,7 @@ int expr_converts(Sema* s, const Expr& value, QualType to) {
     return c.rank == Rank::None ? 0 : c.rank == Rank::Unknown ? -1 : 1;
 }
 
-OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const Expr* args, u32 argc) {
+OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     out.why = kWhyArgument;
@@ -2627,6 +2631,8 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const
     Set set = {};
     set.s = s;
     set.suffix = suffix;
+    // (A using-directive in a block the literal is in, "using namespace tdm::ang_literals;".)
+    set.directives_at = at;
     set.list.init(&s->scratch, 16);
     add_nonmember_candidates(&set, function, kNameLiteralOperator, args, argc, false);
     out = choose(&set);

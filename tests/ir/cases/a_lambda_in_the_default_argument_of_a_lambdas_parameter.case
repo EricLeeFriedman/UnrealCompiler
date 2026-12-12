@@ -1,0 +1,14 @@
+// "auto SetColorFromMap = [&](..., TFunctionRef<bool(const FLinearColor&)> Filter = [](const
+// FLinearColor&) { return true; }) -> bool {...};": the lambda of the default argument is
+// written in the function, before the outer lambda's body, and is named there (UfbxMaterial.cpp).
+template <class F> struct Ref;
+template <class R, class A> struct Ref<R(A)> {
+  void* p; R (*call)(void*, A);
+  template <class T> Ref(T&& t) : p(&t), call([](void* o, A a) -> R { return (*static_cast<T*>(o))(a); }) {}
+  R operator()(A a) const { return call(p, a); }
+};
+int f(int a) {
+  auto SetColor = [a](int x, Ref<bool(int)> Filter = [](int v) { return v > 2; }) -> int { return Filter(x) ? x + a : a; };
+  return SetColor(1) + SetColor(5) * 10;
+}
+int run() { return f(7); }

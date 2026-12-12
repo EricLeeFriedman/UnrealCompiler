@@ -335,7 +335,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (inner & (kClassPrivateDtor | kClassProtectedDtor)) facts |= kClassDeletedDtor;
                 if (inner & kClassNotStandardLayout) facts |= kClassNotStandardLayout;
                 // A member with no usable default constructor takes the class's away.
-                if ((inner & kClassUserCtor) && !(inner & kClassDefaultCtor)) facts |= kClassDeletedDefault | kClassNonTrivialDefault;
+                // (Not one given an initializer where it is declared, "W A{TEXTVIEW(...)};": that makes it.)
+                if ((inner & kClassUserCtor) && !(inner & kClassDefaultCtor)) facts |= member.init == 0 ? kClassDeletedDefault | kClassNonTrivialDefault : kClassNonTrivialDefault;
             }
         } else if (member.kind == DeclKind::Function && !(member.flags & kDeclFriend)) {
             const DeclSyntax* fx = syntax_or_null(s, c);

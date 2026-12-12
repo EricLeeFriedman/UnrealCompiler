@@ -10650,7 +10650,9 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
     const Parser* p = s->p;
     if ((t->auto_count == 0 && t->auto_pack == 0 && t->own_value_count == 0) || t->lambda_count == 0) return 0;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Var || !(d.flags & kDeclLocal) || d.tok < p->nodes.data[t->lambdas[t->lambda_count - 1]].tok) return 0;
+    // (Declared in any of the lambdas it is in: "AT Offset = Dummy;" in the one with "auto Dummy",
+    // captured by one inside it, "[Offset](const AT& X) { ... }".)
+    if (d.kind != DeclKind::Var || !(d.flags & kDeclLocal) || d.tok < p->nodes.data[t->lambdas[0]].tok) return 0;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr || sx->spec_first == 0) return 0;
     // Only one whose declaration names the parameters: by name, in a "decltype(...)" (whose

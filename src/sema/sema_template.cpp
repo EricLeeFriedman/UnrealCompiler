@@ -1614,10 +1614,20 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
     for (u32 i = 0; i < argc; ++i) {
         if (args[i].type == 0 || is_unresolved(s, args[i].type)) return false;
     }
-    // (An argument that is a specialization of it is copied.)
+    // (An argument that is a specialization of it is copied, and one derived from a class may be
+    // one derived from a specialization of it: neither is judged. A specialization of another
+    // template with no bases, "TStringView(TPascalCase<C>{})", is.)
     if (argc == 1) {
         const Type only = canonical_type(s, args[0].type);
-        if (only.kind == TypeKind::Record && only.d != 0) return false;
+        if (only.kind == TypeKind::Record && only.d != 0 && s->insts.data[only.d].tmpl == tmpl) return false;
+        if (only.kind == TypeKind::Record && only.d != 0) {
+            u32 def = 0;
+            u32 env = 0;
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            Why why = Why::None;
+            if (!class_pattern(s, only.a, only.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why) || base_count != 0) return false;
+        }
     }
     // Every parameter of the class template must be deduced: none has a default or is a pack.
     Deduction probe = {};

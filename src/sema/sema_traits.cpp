@@ -234,6 +234,25 @@ bool member_class(Sema* s, QualType type, Entity* out) {
     return true;
 }
 
+// Whether class `base` (a definition) declares the class whose key is `key` its friend, "friend
+// class FArchive;" in FArchiveState, whose destructor is private: what the base keeps private,
+// the friend may use.
+static bool befriends(Sema* s, u32 base, u32 key) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, base);
+    if (sx == nullptr || sx->spec_end == 0 || !tok_is(s, sx->spec_end, Tok::LBrace)) return false;
+    for (u32 t = sx->spec_end + 1; t + 2 < sx->decl_end; ++t) {
+        if (kw_at(s, t) != Kw::friend_) continue;
+        Kw k = kw_at(s, t + 1);
+        if (k != Kw::class_ && k != Kw::struct_) continue;
+        u32 name = t + 2;
+        while (name + 2 < sx->decl_end && tok_is(s, name + 1, Tok::ColonColon)) name += 2;
+        u32 named = name < p->tok_ref.count ? p->tok_ref.data[name] : 0;
+        if (named != 0 && p->decls.data[named].kind == DeclKind::Class && tag_key(s, named) == key) return true;
+    }
+    return false;
+}
+
 u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[def];
@@ -263,8 +282,14 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         u32 base = 0;
         if (!class_facts(s, bases[i].decl, bases[i].inst, &base, &why, depth + 1)) return kClassUnknown;
         facts |= base & kClassInherited;
-        // A base's private destructor deletes the class's own.
-        if (base & kClassPrivateDtor) facts |= kClassDeletedDtor;
+        // A base's private destructor deletes the class's own, unless the base befriends it.
+        if (base & kClassPrivateDtor) {
+            u32 base_def = 0;
+            u32 base_env = 0;
+            Why base_why = Why::None;
+            bool befriended = class_pattern(s, bases[i].decl, bases[i].inst, &base_def, &base_env, &base_why) && befriends(s, base_def, tag_key(s, def));
+            if (!befriended) facts |= kClassDeletedDtor;
+        }
         if (base & (kClassPolymorphic)) facts |= kClassPolymorphic | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |
                                                   kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign;
         if (base & kClassVirtualDtor) facts |= kClassVirtualDtor | kClassNonTrivialDtor;

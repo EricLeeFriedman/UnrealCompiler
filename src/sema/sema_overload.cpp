@@ -1764,6 +1764,15 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     set->list.push(c);
 }
 
+// Whether the class a friend `decl` is declared in is written around token `tok`.
+static bool friend_class_encloses(Sema* s, u32 decl, u32 tok) {
+    const Parser* p = s->p;
+    u32 cls = p->decls.data[decl].parent;
+    while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
+    const DeclSyntax* sx = cls != 0 ? syntax_or_null(s, cls) : nullptr;
+    return sx != nullptr && sx->spec_end != 0 && sx->spec_end < tok && tok < sx->decl_end;
+}
+
 // The declarations of `name` in one scope, each function once: a function declared again has
 // the same type, and its default arguments may be on either declaration, so the one with the
 // fewest required parameters is kept.
@@ -1788,10 +1797,14 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         // The function a template declares is the template's, not a candidate of its own.
         if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) continue;
         if (set->suffix.len != 0 && (d.kind == DeclKind::UsingDecl || !has_literal_suffix(s, x, set->suffix))) continue;
-        if (set->phase == 1 && d.tok >= set->before) continue;
-        if (set->phase == 2 && d.tok < set->before) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
         bool is_friend = (d.flags & kDeclFriend) != 0 || (fn != 0 && (p->decls.data[fn].flags & kDeclFriend) != 0);
+        // (A friend declared further down the class whose member function the call is in: the
+        // class is complete there, "GetTypeHash(*this)" before "friend uint32 GetTypeHash(const
+        // FMassArchetypeSharedFragmentValues&)", so it counts as declared before.)
+        bool declared_before = d.tok < set->before || (is_friend && set->before != 0 && friend_class_encloses(s, x, set->before));
+        if (set->phase == 1 && !declared_before) continue;
+        if (set->phase == 2 && declared_before) continue;
         if (is_friend && !friends_too) {
             // A function declared only as a friend is found through its class alone: by
             // argument-dependent lookup, if the class is one of the arguments' classes.

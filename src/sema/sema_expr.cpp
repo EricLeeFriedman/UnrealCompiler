@@ -9805,12 +9805,20 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
     if (object.type == 0) return -1;
     Type c = canonical_type(s, object.type);
     QualType function = 0;
+    u32 required = ~0u;  // of a lambda: how many arguments it needs, its parameters' defaults left
     if (c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function) {
         function = canonical(s, c.a);
     } else if (c.kind == TypeKind::Function) {
         function = canonical(s, object.type);
     } else if (c.kind == TypeKind::Closure) {
-        if (lambda_pack_param(s, c.a) == 0 ? s->p->nodes.data[c.a].op != argc : argc + 1 < s->p->nodes.data[c.a].op) return 0;
+        // ("[&](const FVector2D& Pos, bool bIsLocal = true)" is invocable with a FVector2D alone.)
+        const Node& lambda = s->p->nodes.data[c.a];
+        required = 0;
+        u32 k = 0;
+        for (u32 param = lambda.ref; param != 0 && k < lambda.op; param = s->p->decls.data[param].next, ++k) {
+            if (s->p->decls.data[param].init == 0) required = k + 1;
+        }
+        if (lambda_pack_param(s, c.a) == 0 ? argc < required || argc > lambda.op : argc + 1 < required) return 0;
         Typer t = {};
         t.s = s;
         function = body_closure_function(&t, object.type, given, argc);
@@ -9834,8 +9842,8 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
     }
     const Type ft = canonical_type(s, function);
     if (ft.kind != TypeKind::Function) return -1;
-    if (argc < ft.c || (argc > ft.c && !(ft.flags & kTypeVariadic))) return 0;
-    for (u32 i = 0; i < ft.c; ++i) {
+    if (argc < (required < ft.c ? required : ft.c) || (argc > ft.c && !(ft.flags & kTypeVariadic))) return 0;
+    for (u32 i = 0; i < ft.c && i < argc; ++i) {
         int converts = expr_converts(s, given[i], s->type_lists.data[ft.b + i]);
         if (converts != 1) return converts;
     }

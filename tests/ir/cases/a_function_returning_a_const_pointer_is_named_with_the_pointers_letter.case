@@ -1,0 +1,5 @@
+struct Info { static int Slot; static const void* const GetTypeId(); const int* const First() const; };
+int Info::Slot = 4;
+const void* const Info::GetTypeId() { return &Slot; }
+const int* const Info::First() const { return &Slot; }
+int run() { Info i; return *static_cast<const int*>(Info::GetTypeId()) + *i.First() * 10; }

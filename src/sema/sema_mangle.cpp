@@ -675,8 +675,10 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
         const Type rc = type_of(s, result);
         // A class or an enum returned by value is written with its qualifiers before it.
         // So is any other type returned with qualifiers: "const int f()" is "?BH".
+        // (A const pointer says so in its own letter, "void const* const f()" is "QEBX".)
+        bool own_letter = rc.kind == TypeKind::Pointer;
         if (rc.kind == TypeKind::Record || rc.kind == TypeKind::Enum || rc.kind == TypeKind::Vector ||
-            (qt_quals(result) & (kQualConst | kQualVolatile)) != 0) {
+            (!own_letter && (qt_quals(result) & (kQualConst | kQualVolatile)) != 0)) {
             put(m, '?');
             put(m, qualifier_code(qt_quals(result)));
         }

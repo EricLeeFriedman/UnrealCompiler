@@ -6177,7 +6177,11 @@ u32 member_specialization_inst(Sema* s, u32 function) {
     const DeclSyntax* sx = syntax_or_null(s, function);
     if (scope.kind != ScopeKind::Class || scope.owner == 0 || sx == nullptr || (d.flags & kDeclTemplated)) return 0;
     u32 first = sx->decl_first;
-    while (first < d.tok && (tok_is(s, first, Tok::Star) || tok_is(s, first, Tok::Amp) || tok_is(s, first, Tok::AmpAmp))) ++first;
+    // (And a pointer's own qualifiers: "const void* const C<T>::GetTypeId()".)
+    while (first < d.tok && (tok_is(s, first, Tok::Star) || tok_is(s, first, Tok::Amp) || tok_is(s, first, Tok::AmpAmp) || kw_at(s, first) == Kw::const_ ||
+                             kw_at(s, first) == Kw::volatile_)) {
+        ++first;
+    }
     u32 end = d.tok;
     if (end > first && tok_is(s, end - 1, Tok::Tilde)) --end;  // a destructor's name
     if (end < first + 2 || !tok_is(s, end - 1, Tok::ColonColon)) return 0;

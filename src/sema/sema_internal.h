@@ -399,6 +399,12 @@ bool sema_exported_base(Sema* s, u32 inst);
 // Whether an explicit instantiation definition in the translation unit makes the member function
 // `decl` (its declaration in the class or its definition) of class template instance `inst`:
 // 0 if not, 1 if so, 2 if so and exported.
+// Whether class instance `inst` is one an "extern template" declaration with dllimport says
+// another DLL has: its members are called there.
+bool sema_instance_imported(Sema* s, u32 inst);
+// The first declaration of function `fn` in its scope: the one with its type declared earliest,
+// which says whether it is static.
+u32 sema_first_declaration(Sema* s, u32 fn);
 u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst);
 // A function written outside an explicit specialization of a class template but read as a
 // member of the template (its qualifier names the specialization through an alias template):

@@ -454,6 +454,8 @@ struct Sema {
                                         //   with it. Filled the first time one is asked about.
     Array<ExplicitInstance> explicit_instances;  // what the explicit instantiation definitions make
     bool explicit_instances_built;               //   (sema_explicit_instance), filled when first asked about
+    Array<u32> imported_instances;               // classes' instances an "extern template" declaration says
+                                                 //   another DLL has, "template class __declspec(dllimport) X<char>"
     HashMap<u64, u32> body_inst_index;  // instance << 32 | function to its place in body_insts + 1
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the

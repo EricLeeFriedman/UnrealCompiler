@@ -1586,6 +1586,8 @@ bool mangle_function(Mangler* m, u32 fn) {
 
 }  // namespace
 
+u32 sema_first_declaration(Sema* s, u32 fn) { return first_declaration(s, fn); }
+
 // Whether `tok` .. `end` hold "__declspec(<word>)".
 static bool declspec_in(Sema* s, u32 tok, u32 end, Str word) {
     for (; tok + 1 < end; ++tok) {
@@ -1667,12 +1669,20 @@ static void read_explicit_instance(Sema* s, u32 tmpl, u32 written_in, const Hash
     u32 end = tmpl + 1;
     while (end < p->toks.count && !tok_is(s, end, Tok::Semi) && !tok_is(s, end, Tok::LBrace) && end < tmpl + 512) ++end;
     bool exported = declspec_in(s, tmpl, end, str_lit("dllexport"));
-    // (One that says dllimport, as the MSVC library's headers write "template class
-    // _CRTIMP2_PURE_IMPORT basic_istream<char>;", makes nothing here: the DLL has it.)
-    if (declspec_in(s, tmpl, end, str_lit("dllimport"))) return;
+    Kw kw = kw_at(s, tmpl + 1);
+    // (One that says dllimport, as the MSVC library's headers write "extern template class
+    // _CRTIMP2_PURE_IMPORT basic_istream<char>;", makes nothing here: the DLL has it, and the
+    // members of a class's are called there.)
+    if (declspec_in(s, tmpl, end, str_lit("dllimport"))) {
+        if (kw != Kw::class_ && kw != Kw::struct_ && kw != Kw::union_) return;
+        const u32* cls = nullptr;
+        for (u32 t = tmpl + 1; t < end && cls == nullptr; ++t) cls = classes.find(t);
+        u32 imported = cls != nullptr ? specialization_inst(s, *cls) : 0;
+        if (imported != 0) s->imported_instances.push(imported);
+        return;
+    }
     ExplicitInstance made = {};
     made.exported = exported;
-    Kw kw = kw_at(s, tmpl + 1);
     if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_) {
         // "template class X<int>;": the class the parser declared for it.
         const u32* cls = nullptr;
@@ -1864,6 +1874,15 @@ static void read_explicit_instance(Sema* s, u32 tmpl, u32 written_in, const Hash
         return;
     }
     s->explicit_instances.push(made);
+}
+
+bool sema_instance_imported(Sema* s, u32 inst) {
+    if (inst == 0) return false;
+    sema_explicit_instance(s, 0, 1);
+    for (u32 i = 0; i < s->imported_instances.count; ++i) {
+        if (s->imported_instances.data[i] == inst) return true;
+    }
+    return false;
 }
 
 u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst) {

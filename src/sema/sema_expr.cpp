@@ -453,6 +453,17 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
             if (p->decls.data[x].kind != DeclKind::Function || member_specialization_inst(s, x) != inst) continue;
             if (defines(s, fn, x, inst, &type)) return x;
         }
+        // (Or declares it so, to define it elsewhere, "template<> CONTROLRIG_API void
+        // FComposedSampleTrack<FTransform3f>::AddSample(...);": that declaration, which has no
+        // body here. The template's is not this instance's.)
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            u32 x = s->outside_list.data[at - 1].decl;
+            const Decl& xd = p->decls.data[x];
+            if (xd.kind != DeclKind::Function || (xd.init != 0 && p->nodes.data[xd.init].kind == NodeKind::Body) || member_specialization_inst(s, x) != inst) continue;
+            if (type == 0) type = decl_type(s, fn, inst);
+            QualType other = decl_type(s, x, inst);
+            if (type != 0 && other != 0 && !is_unresolved(s, type) && !is_unresolved(s, other) && canonical(s, type) == canonical(s, other)) return x;
+        }
     }
     if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return fn;
     // A later declaration in the same namespace.

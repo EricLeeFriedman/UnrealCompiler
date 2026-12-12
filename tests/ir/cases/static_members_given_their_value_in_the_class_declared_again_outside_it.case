@@ -1,0 +1,9 @@
+struct Idx { int a, b, c; constexpr Idx(int x, int y, int z) : a(x), b(y), c(z) {} };
+struct Mesh {
+    constexpr static Idx InvalidTriangle{-1, -1, -1};
+    static constexpr int Count = 3;
+    const Idx* Get() const { return &InvalidTriangle; }
+};
+constexpr Idx Mesh::InvalidTriangle;
+constexpr int Mesh::Count;
+int run() { Mesh m; return m.Get()->a + Mesh::Count; }

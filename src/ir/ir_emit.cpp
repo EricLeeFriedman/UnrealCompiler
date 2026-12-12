@@ -2373,9 +2373,9 @@ bool has_body(Sema* s, u32 fn) {
     return (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body) || defaulted_outside(s, fn) || defaulted_special(s, fn) != 0;
 }
 
-bool function_is_imported(Sema* s, u32 decl);
+bool function_is_imported(Sema* s, u32 decl, u32 inst);
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
-    if (function_is_imported(s, definition)) return false;
+    if (function_is_imported(s, definition, inst)) return false;
     // (A template's definition read in an instance is each object file's that uses it, however
     // its class's scope was read: "Impl<Seq<int, I...>, T...>::f" put by the parser in another
     // specialization's scope.)
@@ -3787,9 +3787,15 @@ bool is_imported(Sema* s, u32 decl) { return sema_declspec(s, decl, str_lit("dll
 // an imported class, or of an imported class template's instance, is. A function template's
 // instance (a member template's too) or an explicit specialization is only where it says so
 // itself, and a friend defined in an imported class is this module's own.
-bool function_is_imported(Sema* s, u32 decl) {
-    u32 flags = s->p->decls.data[decl].flags;
+bool function_is_imported(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    u32 flags = p->decls.data[decl].flags;
     if (flags & kDeclFriend) return false;
+    // (A member of a class template's instance an "extern template" declaration imports, "extern
+    // template class _CRTIMP2_PURE_IMPORT basic_ostream<char>;": not a member template's.)
+    u32 parent = p->decls.data[decl].parent;
+    bool member = p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && (parent == 0 || p->decls.data[parent].kind != DeclKind::FunctionTemplate);
+    if (inst != 0 && member && sema_instance_imported(s, inst)) return true;
     if (flags & (kDeclTemplated | kDeclSpecialization)) return sema_declspec_own(s, decl, str_lit("dllimport"));
     return is_imported(s, decl);
 }
@@ -14059,6 +14065,9 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         return "dso_local ";
     }
     if (has_specifier(s, decl, Kw::static_)) return "internal ";
+    // (A function declared static first is, defined without saying so: "static bool
+    // IsTerminated(...);" in a namespace, then "bool N::IsTerminated(...) {...}".)
+    if (is_function && has_specifier(s, sema_first_declaration(s, decl), Kw::static_)) return "internal ";
     // (An operator== declared "= default" in its class, a friend: inline, as one defined there is.)
     if (is_function && (d.flags & kDeclFriend) && defaulted_special(s, decl) != 0) {
         *comdat = true;
@@ -16166,6 +16175,17 @@ static const char* variable_linkage(Sema* s, u32 var, bool* comdat) {
     for (u32 child = p->decls.data[home.owner].first_child; child != 0 && !exported; child = p->decls.data[child].next) {
         exported = p->decls.data[child].kind == DeclKind::Var && p->decls.data[child].name == d.name && sema_declspec(s, child, str_lit("dllexport"));
     }
+    // (A constexpr or inline one is inline, its definition outside the class an old redundant
+    // one: each object file's, kept once, "constexpr FIndex3i FDynamicMesh3::InvalidTriangle;".)
+    bool inline_member = has_specifier(s, var, Kw::constexpr_) || has_specifier(s, var, Kw::inline_);
+    for (u32 child = p->decls.data[home.owner].first_child; child != 0 && !inline_member; child = p->decls.data[child].next) {
+        inline_member = p->decls.data[child].kind == DeclKind::Var && p->decls.data[child].name == d.name &&
+                        (has_specifier(s, child, Kw::constexpr_) || has_specifier(s, child, Kw::inline_));
+    }
+    if (inline_member) {
+        *comdat = true;
+        return exported ? "weak_odr dso_local dllexport " : "linkonce_odr dso_local ";
+    }
     u32 owner_flags = p->decls.data[home.owner].flags;
     // (A static data member of an explicit specialization, defined outside it, is the program's
     // one definition, "const TCHAR* TDataReferenceTypeInfo<FTrigger>::TypeName = ...", exported
@@ -16201,6 +16221,15 @@ void emit_variable(Module* m, u32 var) {
         if (inst != 0 && d.init == 0) return;
     }
     if (inst == 0 && ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden)) || decl_is_dependent(s, var))) return;
+    if (home.kind == ScopeKind::Class && home.owner != 0 && d.parent != home.owner && d.init == 0) {
+        // (A static member given its value in the class, constexpr or inline, declared again
+        // outside it, "constexpr FIndex3i FDynamicMesh3::InvalidTriangle;": the one in the class
+        // defines it, where it is used.)
+        for (u32 child = p->decls.data[home.owner].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& cd = p->decls.data[child];
+            if (cd.kind == DeclKind::Var && cd.name == d.name && cd.init != 0 && (has_specifier(s, child, Kw::constexpr_) || has_specifier(s, child, Kw::inline_))) return;
+        }
+    }
     QualType type = decl_type(s, var, inst);
     if (type == 0 || is_unresolved(s, type)) return;
     if (canonical_type(s, type).kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete)) {
@@ -16960,7 +16989,7 @@ void declare_function(Module* m, const Used& used) {
     Emit emit = {};
     emit.s = s;
     emit.out = m->out;
-    put(m->out, function_is_imported(s, used.decl) ? str_lit("declare dllimport ") : str_lit("declare dso_local "));
+    put(m->out, function_is_imported(s, used.decl, used.inst) ? str_lit("declare dllimport ") : str_lit("declare dso_local "));
     if (d.name == kNameConstructor) {
         put(m->out, str_lit("ptr"));
     } else if (result.how == kPassScalar) {

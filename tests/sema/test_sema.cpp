@@ -353,8 +353,11 @@ TEST(ir_calls_what_another_dll_exports_through_its_import) {
                       "template <class T> struct Info;\n"
                       "template <> struct Info<int> { static __declspec(dllimport) int Id(); };\n"
                       "struct B { template <class T> __declspec(dllimport) static int Parse(T); };\n"
+                      "template <class C> struct Os { int flush() { return Osfx(); } int Osfx() { return 2; } };\n"
+                      "extern template struct __declspec(dllimport) Os<char>;\n"
                       "int use(A& a) { return a.Inl() + a.Tm(1.0) + Fr(a) + A::Count; }\n"
-                      "int use2(TT<int>& t) { return t.f() + Info<int>::Id() + B::Parse(1); }\n"));
+                      "int use2(TT<int>& t) { return t.f() + Info<int>::Id() + B::Parse(1); }\n"
+                      "int use3(Os<char>& o, Os<wchar_t>& w) { return o.flush() + w.flush(); }\n"));
     arena_reset(&f.out_arena);
     IrStats stats = {};
     IrOptions options = {};
@@ -372,6 +375,31 @@ TEST(ir_calls_what_another_dll_exports_through_its_import) {
     CHECK(std::strstr(text, "?Hid@?$TT@H@@") == nullptr);
     CHECK(std::strstr(text, "declare dllimport i32 @\"?Id@?$Info@H@@SAHXZ\"()") != nullptr);
     CHECK(std::strstr(text, "declare dllimport i32 @\"??$Parse@H@B@@SAHH@Z\"(i32)") != nullptr);
+    // So are the members of a class template's instance an "extern template" declaration with
+    // dllimport names ("extern template class _CRTIMP2_PURE_IMPORT basic_ostream<char>;"), and
+    // only that instance's.
+    CHECK(std::strstr(text, "declare dllimport i32 @\"?flush@?$Os@D@@QEAAHXZ\"(ptr)") != nullptr);
+    CHECK(std::strstr(text, "?Osfx@?$Os@D@@") == nullptr);
+    CHECK(std::strstr(text, "define linkonce_odr dso_local i32 @\"?flush@?$Os@_W@@QEAAHXZ\"") != nullptr);
+    fixture_end(&f);
+}
+
+TEST(ir_declares_a_member_specialized_for_an_instance_elsewhere) {
+    // "template <> void Track<double>::Add(float);" declares that instance's Add, which another
+    // object file defines: not the template's, made here from the class.
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "struct Base { virtual ~Base() {} virtual void Add(float v) = 0; };\n"
+                      "template <class T> struct Track : Base { T last; void Add(float v) override { last = (T)v; } };\n"
+                      "template <> __declspec(dllexport) void Track<double>::Add(float v);\n"
+                      "Base* make() { return new Track<double>(); }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "declare dso_local void @\"?Add@?$Track@N@@UEAAXM@Z\"(ptr, float)") != nullptr);
+    CHECK(std::strstr(text, "@\"?Add@?$Track@N@@UEAAXM@Z\"(ptr %this") == nullptr);
     fixture_end(&f);
 }
 

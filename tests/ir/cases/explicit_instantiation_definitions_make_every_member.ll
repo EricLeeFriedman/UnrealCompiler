@@ -196,3 +196,44 @@ L0:
 
 $"?Resize@Any@?$Heap@$0CA@@@QEAAXHH_KI@Z" = comdat any
 
+define weak_odr dso_local dllexport ptr @"??0?$Handle@MX@Storage@@QEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  store i32 0, ptr %t1, align 4
+  %t2 = load ptr, ptr %this.addr, align 8
+  ret ptr %t2
+}
+
+$"??0?$Handle@MX@Storage@@QEAA@XZ" = comdat any
+
+define weak_odr dso_local dllexport ptr @"??0?$Handle@MX@Storage@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v92 = alloca i32, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v92, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load i32, ptr %v92, align 4
+  store i32 %t2, ptr %t1, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  ret ptr %t3
+}
+
+$"??0?$Handle@MX@Storage@@QEAA@H@Z" = comdat any
+
+define weak_odr dso_local dllexport zeroext i1 @"?IsValid@?$Handle@MX@Storage@@QEBA_NXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = icmp ne i32 %t1, 0
+  ret i1 %t2
+}
+
+$"?IsValid@?$Handle@MX@Storage@@QEBA_NXZ" = comdat any
+

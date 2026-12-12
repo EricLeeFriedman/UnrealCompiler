@@ -1793,7 +1793,9 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
                 if (deduce_call(s, template_key(s, child), inst, nullptr, 0, params, written, &made_inst) != 1 || made_inst == 0) continue;
                 fn = d.target;
                 fn_inst = made_inst;
-            } else if (inst == 0 || d.kind != DeclKind::Function || d.name != ident || (d.flags & (kDeclTemplated | kDeclFriend))) {
+            } else if (inst == 0 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclFriend)) ||
+                       // (A constructor is named by its class: "template X<int>::X();".)
+                       (d.name != ident && !(d.name == kNameConstructor && !of_namespace && p->decls.data[def].name == ident))) {
                 // (A member of a class that is no template's is no instance: nothing to make.)
                 continue;
             }
@@ -2428,18 +2430,25 @@ u32 member_declaration(Sema* s, u32 fn, u32 inst) {
     return declared != 0 ? declared : fn;
 }
 
-// For a function defined outside an explicit specialization of a class template whose name the
+// For a function or static data member defined outside an explicit specialization of a class template whose name the
 // parser read as the template's ("TStaticGetTypeLayoutHelper<TIndexedPtr<FShaderType>>::Do()",
 // through an alias template): the specialization's own member it defines, of its name and as
 // many parameters. 0 if there is none.
 static u32 specialization_member(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Function || inst == 0 || (d.flags & kDeclSpecialization)) return 0;
+    if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || inst == 0 || (d.flags & kDeclSpecialization)) return 0;
     const Scope& scope = p->scopes.data[d.scope];
     if (scope.kind != ScopeKind::Class || scope.owner == 0 || !(p->decls.data[scope.owner].flags & kDeclTemplated)) return 0;
     u32 def = s->insts.data[inst].pattern;
     if (def == 0 || def == scope.owner || p->decls.data[def].kind != DeclKind::Class || !is_explicit_specialization(s, def)) return 0;
+    if (d.kind == DeclKind::Var) {
+        // (A static data member: the specialization's of its name.)
+        for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+            if (p->decls.data[child].kind == DeclKind::Var && p->decls.data[child].name == d.name) return child;
+        }
+        return 0;
+    }
     QualType type = decl_type(s, decl, inst);
     u32 count = type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function ? canonical_type(s, type).c : 0xFFFFFFFFu;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {

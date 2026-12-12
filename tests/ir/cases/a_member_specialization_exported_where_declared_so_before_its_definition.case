@@ -1,0 +1,6 @@
+template <class T> struct Weak { T* p; };
+template <class T> struct Commands { static Weak<T>& GetInstance(); };
+struct Viewport {};
+template<> __declspec(dllexport) Weak<Viewport>& Commands<Viewport>::GetInstance();
+template<> Weak<Viewport>& Commands<Viewport>::GetInstance() { static Weak<Viewport> Inst; return Inst; }
+int run() { return Commands<Viewport>::GetInstance().p == nullptr ? 1 : 0; }

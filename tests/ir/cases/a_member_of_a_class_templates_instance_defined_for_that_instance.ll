@@ -27,50 +27,50 @@ L3:
 
 define dso_local ptr @"?GetStaticType@?$Shader@UPolicyB@@@@SAAEAUMeta@@XZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"static.38.3.guard" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.38.4.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.38.3.guard")
-  %t4 = load atomic i32, ptr @"static.38.3.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.38.4.guard")
+  %t4 = load atomic i32, ptr @"static.38.4.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v38 = getelementptr inbounds i8, ptr @"static.38.3", i64 0
+  %v38 = getelementptr inbounds i8, ptr @"static.38.4", i64 0
   call void @llvm.memset.p0.i64(ptr align 8 %v38, i8 0, i64 16, i1 false)
   store ptr @.str.1, ptr %v38, align 8
   %t6 = getelementptr inbounds i8, ptr %v38, i64 8
   store i32 2, ptr %t6, align 4
-  call void @_Init_thread_footer(ptr @"static.38.3.guard")
+  call void @_Init_thread_footer(ptr @"static.38.4.guard")
   br label %L3
 L3:
-  ret ptr @"static.38.3"
+  ret ptr @"static.38.4"
 }
 
 define dso_local ptr @"?GetStaticType@?$Shader@UPolicyC@@@@SAAEAUMeta@@XZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"static.40.4.guard" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.40.3.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.40.4.guard")
-  %t4 = load atomic i32, ptr @"static.40.4.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.40.3.guard")
+  %t4 = load atomic i32, ptr @"static.40.3.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v40 = getelementptr inbounds i8, ptr @"static.40.4", i64 0
+  %v40 = getelementptr inbounds i8, ptr @"static.40.3", i64 0
   call void @llvm.memset.p0.i64(ptr align 8 %v40, i8 0, i64 16, i1 false)
   store ptr @.str.2, ptr %v40, align 8
   %t6 = getelementptr inbounds i8, ptr %v40, i64 8
   store i32 3, ptr %t6, align 4
-  call void @_Init_thread_footer(ptr @"static.40.4.guard")
+  call void @_Init_thread_footer(ptr @"static.40.3.guard")
   br label %L3
 L3:
-  ret ptr @"static.40.4"
+  ret ptr @"static.40.3"
 }
 
 define dso_local i32 @"?Twice@?$Shader@UPolicyC@@@@SAHH@Z"(i32 %a0) {
@@ -181,13 +181,13 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.35.2.guard" = internal global i32 0, align 4
 
-@"static.38.3" = internal global [16 x i8] zeroinitializer, align 8
+@"static.38.4" = internal global [16 x i8] zeroinitializer, align 8
 
-@"static.38.3.guard" = internal global i32 0, align 4
+@"static.38.4.guard" = internal global i32 0, align 4
 
-@"static.40.4" = internal global [16 x i8] zeroinitializer, align 8
+@"static.40.3" = internal global [16 x i8] zeroinitializer, align 8
 
-@"static.40.4.guard" = internal global i32 0, align 4
+@"static.40.3.guard" = internal global i32 0, align 4
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

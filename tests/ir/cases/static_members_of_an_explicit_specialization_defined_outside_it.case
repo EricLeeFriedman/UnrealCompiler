@@ -1,0 +1,6 @@
+namespace Metasound { template <class T> struct Info { static const wchar_t* TypeName; }; struct Trigger {}; }
+template<> struct ::Metasound::Info<Metasound::Trigger> { static __declspec(dllexport) const wchar_t* TypeName; static __declspec(dllexport) int GetTypeId(); private: static Metasound::Trigger* TypePtr; };
+Metasound::Trigger* ::Metasound::Info<Metasound::Trigger>::TypePtr = nullptr;
+const wchar_t* ::Metasound::Info<Metasound::Trigger>::TypeName = L"Trigger";
+int ::Metasound::Info<Metasound::Trigger>::GetTypeId() { return TypePtr != nullptr ? 1 : 0; }
+int run() { return ::Metasound::Info<Metasound::Trigger>::GetTypeId() + (::Metasound::Info<Metasound::Trigger>::TypeName[0] == L'T' ? 10 : 0); }

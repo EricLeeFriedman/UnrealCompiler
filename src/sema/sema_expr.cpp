@@ -9647,6 +9647,20 @@ bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); 
 
 Expr declared_expr(Sema* s, QualType type, bool is_object) { return of_declared(s, type, is_object); }
 
+bool sema_member_specialization_exported(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (inst == 0 || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
+    outside_definitions(s);
+    const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+    for (u32 at = head != nullptr ? *head : 0, steps = 0; at != 0 && steps < 256; at = s->outside_list.data[at - 1].inst, ++steps) {
+        u32 x = s->outside_list.data[at - 1].decl;
+        if (x == decl || p->decls.data[x].kind != d.kind || member_specialization_inst(s, x) != inst) continue;
+        if (sema_declspec_own(s, x, str_lit("dllexport"))) return true;
+    }
+    return false;
+}
+
 u32 definition_of(Sema* s, u32 fn, u32 inst) {
     u32 found = function_definition(s, fn, inst);
     const Parser* p = s->p;

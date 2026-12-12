@@ -14111,7 +14111,7 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     // (Or an explicit specialization's member, where its declaration in the specialization says so.)
     if (!exported && specialization) {
         u32 own = sema_specialization_member(s, decl, inst);
-        exported = own != 0 && sema_declspec(s, own, str_lit("dllexport"));
+        exported = (own != 0 && sema_declspec(s, own, str_lit("dllexport"))) || sema_member_specialization_exported(s, decl, inst);
     }
     if (!is_function && s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class && sema_declspec(s, decl, str_lit("selectany"))) {
         *comdat = true;
@@ -16151,6 +16151,13 @@ static const char* variable_linkage(Sema* s, u32 var, bool* comdat) {
         exported = p->decls.data[child].kind == DeclKind::Var && p->decls.data[child].name == d.name && sema_declspec(s, child, str_lit("dllexport"));
     }
     u32 owner_flags = p->decls.data[home.owner].flags;
+    // (A static data member of an explicit specialization, defined outside it, is the program's
+    // one definition, "const TCHAR* TDataReferenceTypeInfo<FTrigger>::TypeName = ...", exported
+    // as the specialization declares it.)
+    if (u32 own = sema_specialization_member(s, var, specialized_member_inst(s, var)); own != 0) {
+        *comdat = false;
+        return sema_declspec(s, own, str_lit("dllexport")) ? "dso_local dllexport " : "dso_local ";
+    }
     if ((owner_flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, home.owner)) {
         *comdat = true;
         return exported ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";

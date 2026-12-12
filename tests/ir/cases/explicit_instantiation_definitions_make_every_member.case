@@ -33,3 +33,19 @@ int run() {
     h.Resize(1, 2, 3);
     return b.Twice() * 100 + h.size;
 }
+struct Storage {
+    template <typename T, typename = void> class Handle;
+    template <typename T> class Handle<T, decltype(void(sizeof(T)))> {
+    public:
+        __declspec(dllexport) Handle();
+        __declspec(dllexport) Handle(int k);
+        __declspec(dllexport) bool IsValid() const;
+        int key;
+    };
+};
+template <typename T> Storage::Handle<T, decltype(void(sizeof(T)))>::Handle() : key(0) {}
+template <typename T> Storage::Handle<T, decltype(void(sizeof(T)))>::Handle(int k) : key(k) {}
+template <typename T> bool Storage::Handle<T, decltype(void(sizeof(T)))>::IsValid() const { return key != 0; }
+template __declspec(dllexport) Storage::Handle<float>::Handle();
+template __declspec(dllexport) Storage::Handle<float>::Handle(int k);
+template __declspec(dllexport) bool Storage::Handle<float>::IsValid() const;

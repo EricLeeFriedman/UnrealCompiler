@@ -393,6 +393,10 @@ u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst);
 // member of the template (its qualifier names the specialization through an alias template):
 // the specialization's own declaration of it, in `inst`. 0 for any other.
 u32 sema_specialization_member(Sema* s, u32 decl, u32 inst);
+// Whether another declaration of member `decl` of class template instance `inst`, for that
+// instance alone ("template<> UNREALED_API TWeakPtr<T>& TCommands<T>::GetInstance();" before
+// its definition), says __declspec(dllexport).
+bool sema_member_specialization_exported(Sema* s, u32 decl, u32 inst);
 // The definition outside its class template of static data member `var`, written for every
 // instance ("template <class T> X C<T>::v;"), or 0.
 u32 sema_template_member_definition(Sema* s, u32 var);

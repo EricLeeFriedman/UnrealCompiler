@@ -33,24 +33,24 @@ L0:
 
 define dso_local ptr @"?Static@?$SLayout@$00@@SAAEAUDesc@@XZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"static.28.15.guard" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.28.6.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.28.15.guard")
-  %t4 = load atomic i32, ptr @"static.28.15.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.28.6.guard")
+  %t4 = load atomic i32, ptr @"static.28.6.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v28 = getelementptr inbounds i8, ptr @"static.28.15", i64 0
+  %v28 = getelementptr inbounds i8, ptr @"static.28.6", i64 0
   call void @llvm.memset.p0.i64(ptr align 4 %v28, i8 0, i64 4, i1 false)
   store i32 2, ptr %v28, align 4
-  call void @_Init_thread_footer(ptr @"static.28.15.guard")
+  call void @_Init_thread_footer(ptr @"static.28.6.guard")
   br label %L3
 L3:
-  ret ptr @"static.28.15"
+  ret ptr @"static.28.6"
 }
 
 define dso_local ptr @"?Get@?$SLayout@$00@@UEBAAEBUDesc@@XZ"(ptr %this) {
@@ -80,9 +80,9 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.25.2.guard" = internal global i32 0, align 4
 
-@"static.28.15" = internal global [4 x i8] zeroinitializer, align 4
+@"static.28.6" = internal global [4 x i8] zeroinitializer, align 4
 
-@"static.28.15.guard" = internal global i32 0, align 4
+@"static.28.6.guard" = internal global i32 0, align 4
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

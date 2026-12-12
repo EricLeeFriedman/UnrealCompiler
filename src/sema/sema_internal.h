@@ -536,6 +536,7 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth);
 bool declares_comma_operator(Sema* s);
 // Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
 // has none), 0, or -1 if it is not evaluated.
+bool has_trailing_requires(const Sema* s, u32 fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:

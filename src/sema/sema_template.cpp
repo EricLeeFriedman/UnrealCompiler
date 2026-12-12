@@ -1735,6 +1735,7 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
 }
 
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
+bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
 
 namespace {
 

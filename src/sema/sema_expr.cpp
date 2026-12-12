@@ -3069,6 +3069,15 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, bool
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         if (d.kind != DeclKind::Function) return 0;  // a template, a using-declaration
+        // (A member of a class template constrained by a requires-clause of its own: not a
+        // function of an instance where the clause fails. Two may have the same type, "void
+        // Set(const FVector&, const FVector&) requires(Mask == A)" and "... requires(Mask == B)",
+        // and are not one function declared twice.)
+        if (has_trailing_requires(s, x)) {
+            int holds = trailing_clause_holds(s, x, inst);
+            if (holds == 0) continue;
+            if (holds < 0) return 0;
+        }
         QualType type = expr_decl_type(s, x, inst);
         if (type == 0 || is_unresolved(s, type)) return 0;
         type = canonical(s, type);

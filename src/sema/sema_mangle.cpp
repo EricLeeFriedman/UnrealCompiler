@@ -1591,7 +1591,10 @@ static bool qualifier_reaches(const Sema* s, u32 at, u32 name) {
 
 // One explicit instantiation, at its "template" token: what it makes, added to
 // s->explicit_instances (a definition) or `declared` (one declared "extern", with dllexport).
-static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& classes, Array<ExplicitInstance>* declared) {
+// `templates`: the function templates of namespaces by name, each name's first in `chain` + 1,
+// the rest by Entity::inst.
+static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& classes, const HashMap<u32, u32>& templates, const Array<Entity>& chain,
+                                   Array<ExplicitInstance>* declared) {
     const Parser* p = s->p;
     bool is_extern = tmpl > 0 && kw_at(s, tmpl - 1) == Kw::extern_;
     u32 end = tmpl + 1;
@@ -1625,8 +1628,7 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
                 break;
             }
             for (u32 t = tmpl + 1; t + 1 < open && name == 0; ++t) {
-                if (tok_is(s, t, Tok::Identifier) && tok_is(s, t + 1, Tok::Less) && skip_template_args(s, t + 1) == open && t > tmpl + 1 &&
-                    tok_is(s, t - 1, Tok::ColonColon)) {
+                if (tok_is(s, t, Tok::Identifier) && tok_is(s, t + 1, Tok::Less) && skip_template_args(s, t + 1) == open && t > tmpl + 1) {
                     name = t;
                     less = t + 1;
                 }
@@ -1635,23 +1637,39 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
             open = skip_group(s, open, end) - 1;
         }
         if (name == 0 || open >= end) return;
-        u32 first = 0;
-        for (u32 t = tmpl + 1; t + 1 < name && first == 0; ++t) {
-            if ((tok_is(s, t, Tok::Identifier) || tok_is(s, t, Tok::ColonColon)) && qualifier_reaches(s, t, name)) first = t;
-        }
-        if (first == 0) return;
-        QualType type = 0;
-        bool is_namespace = false;
+        // A member of a class, "C<int>::f" or "C::g<true>"; or, without a class, a function template
+        // of a namespace, "template void GlobalMatrices<FTransform>(...);" inside it or
+        // "N::Triangulate<double>" outside, found among those of its name by its arguments.
         Why why = Why::None;
-        if (!read_qualifier(s, first, name - 1, Env{0, p->global_decl}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return;
-        const Type c = canonical_type(s, type);
-        if (c.kind != TypeKind::Record) return;
-        // (The class's definition, not a declaration of it before that.)
-        u32 def = tag_definition(s, c.a);
-        if (def == 0) def = c.a;
+        u32 def = 0;
         u32 inst = 0;
-        if (c.d != 0 && (!class_pattern(s, c.a, c.d, &def, &inst, &why) || inst == 0)) return;
-        if (less == 0 && inst == 0) return;  // (a class that is no template's: nothing to make)
+        bool of_namespace = false;
+        if (!tok_is(s, name - 1, Tok::ColonColon)) {
+            if (less == 0) return;
+            of_namespace = true;
+        } else {
+            u32 first = 0;
+            for (u32 t = tmpl + 1; t + 1 < name && first == 0; ++t) {
+                if ((tok_is(s, t, Tok::Identifier) || tok_is(s, t, Tok::ColonColon)) && qualifier_reaches(s, t, name)) first = t;
+            }
+            if (first == 0) return;
+            QualType type = 0;
+            bool is_namespace = false;
+            if (!read_qualifier(s, first, name - 1, Env{0, p->global_decl}, &type, &is_namespace, &why)) return;
+            if (is_namespace) {
+                if (less == 0) return;
+                of_namespace = true;
+            } else {
+                if (type == 0 || is_unresolved(s, type)) return;
+                const Type c = canonical_type(s, type);
+                if (c.kind != TypeKind::Record) return;
+                // (The class's definition, not a declaration of it before that.)
+                def = tag_definition(s, c.a);
+                if (def == 0) def = c.a;
+                if (c.d != 0 && (!class_pattern(s, c.a, c.d, &def, &inst, &why) || inst == 0)) return;
+                if (less == 0 && inst == 0) return;  // (a class that is no template's: nothing to make)
+            }
+        }
         u32 after = skip_group(s, open, end);
         if (after > end || after < open + 2 || !tok_is(s, after - 1, Tok::RParen)) return;
         u32 close = after - 1;
@@ -1679,7 +1697,10 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
             temp_end(temp);
             return;
         }
-        for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const u32* named = of_namespace ? templates.find(ident) : nullptr;
+        u32 at = named != nullptr ? *named : 0;
+        for (u32 child = of_namespace ? (at != 0 ? chain.data[at - 1].decl : 0) : p->decls.data[def].first_child; child != 0;
+             child = of_namespace ? (at = chain.data[at - 1].inst, at != 0 ? chain.data[at - 1].decl : 0) : p->decls.data[child].next) {
             const Decl& d = p->decls.data[child];
             u32 fn = child;
             u32 fn_inst = inst;
@@ -1695,6 +1716,16 @@ static void read_explicit_instance(Sema* s, u32 tmpl, const HashMap<u32, u32>& c
             }
             QualType ft = decl_type(s, fn, fn_inst);
             if (ft == 0 || is_unresolved(s, ft) || canonical_type(s, ft).kind != TypeKind::Function || canonical_type(s, ft).c != written) continue;
+            if (matched != 0 && of_namespace) {
+                // (A template declared before it is defined is listed twice: one function.)
+                u64 mark = s->scratch.pos;
+                bool same = sema_mangle(s, matched, matched_inst, &s->scratch);
+                u64 middle = s->scratch.pos;
+                same = same && sema_mangle(s, fn, fn_inst, &s->scratch) && s->scratch.pos - middle == middle - mark &&
+                       std::memcmp(s->scratch.base + mark, s->scratch.base + middle, middle - mark) == 0;
+                arena_reset_to(&s->scratch, mark);
+                if (same) continue;
+            }
             matched = fn;
             matched_inst = fn_inst;
             ++count;
@@ -1725,7 +1756,18 @@ u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst) {
         }
         Array<ExplicitInstance> declared = {};
         declared.init(&s->scratch, 16);
-        for (u32 i = 0; i < p->explicit_instantiations.count; ++i) read_explicit_instance(s, p->explicit_instantiations.data[i], classes, &declared);
+        HashMap<u32, u32> templates = {};
+        templates.init(&s->scratch, 1 << 10);
+        Array<Entity> chain = {};
+        chain.init(&s->scratch, 1 << 10);
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.kind != DeclKind::FunctionTemplate || xd.name == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Namespace) continue;
+            u32* head = templates.find_or_add(xd.name, 0);
+            chain.push(Entity{x, *head});
+            *head = static_cast<u32>(chain.count);
+        }
+        for (u32 i = 0; i < p->explicit_instantiations.count; ++i) read_explicit_instance(s, p->explicit_instantiations.data[i], classes, templates, chain, &declared);
         // (Exported where an "extern template" declaration of the same says so.)
         for (u32 i = 0; i < s->explicit_instances.count; ++i) {
             ExplicitInstance* made = &s->explicit_instances.data[i];
@@ -1739,13 +1781,13 @@ u32 sema_explicit_instance(Sema* s, u32 decl, u32 inst) {
         if (made.inst != inst) {
             // (A member function template's instance a call made is another instance of the same
             // arguments: the same function where its name is.)
-            if (made.decl == 0 || s->insts.data[made.inst].tmpl == 0 || s->insts.data[made.inst].tmpl != s->insts.data[inst].tmpl) continue;
-            if (made.decl != decl && definition_of(s, made.decl, inst) != decl) continue;
+            // (Or of a declaration of the template before its definition: the same by name.)
+            if (made.decl == 0 || s->insts.data[made.inst].tmpl == 0 || p->decls.data[made.decl].name != p->decls.data[decl].name) continue;
             Temp temp = temp_begin(&s->scratch);
             u64 a = s->scratch.pos;
             bool same = sema_mangle(s, made.decl, made.inst, &s->scratch);
             u64 b = s->scratch.pos;
-            same = same && sema_mangle(s, made.decl, inst, &s->scratch) && s->scratch.pos - b == b - a &&
+            same = same && sema_mangle(s, decl, inst, &s->scratch) && s->scratch.pos - b == b - a &&
                    std::memcmp(s->scratch.base + a, s->scratch.base + b, b - a) == 0;
             temp_end(temp);
             if (!same) continue;

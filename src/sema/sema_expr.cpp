@@ -8226,6 +8226,14 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 const Decl* vd = var != 0 ? &p->decls.data[var] : nullptr;
                 if (vd != nullptr && (vd->kind == DeclKind::Var || vd->kind == DeclKind::Param) && (vd->flags & kDeclLocal)) {
                     QualType declared = expr_decl_type(s, var, t->body_inst != 0 ? t->env.inst : 0);
+                    // (Its type deduced, "TUniquePtr PaintScope = MakeUnique<D>(...)": the one
+                    // the name has.)
+                    if (declared != 0 && is_unresolved(s, declared)) {
+                        // (Or "auto x = ...", no reference: the type the name has.)
+                        Tok op = Tok::None;
+                        bool plain_auto = unresolved_why(s, declared) == Why::Auto && simple_declarator(s, var, &op) && op == Tok::None;
+                        declared = plain_auto ? value.type : deduced_class_variable(t, var, depth + 1);
+                    }
                     bool plain = declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Record &&
                                  !(qt_quals(canonical(s, declared)) & kQualVolatile);
                     const DeclSyntax* vx = syntax_or_null(s, var);

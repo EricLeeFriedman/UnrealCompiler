@@ -1,0 +1,23 @@
+// Calling an object of a class with no operator() and no conversion to a pointer to a function is
+// a substitution failure: TInvokeResult_T<TArray<T>&> in a default template argument takes
+// CreateStructuredBuffer's callback overload away for an array (Renderer).
+template <class T> T&& declval();
+template <class T> struct remove_ref { using type = T; };
+template <class T> struct remove_ref<T&> { using type = T; };
+template <typename T> T&& Forward(typename remove_ref<T>::type& v) { return static_cast<T&&>(v); }
+template <typename F, typename... A>
+auto Invoke(F&& f, A&&... a) -> decltype(Forward<F>(f)(Forward<A>(a)...)) { return Forward<F>(f)(Forward<A>(a)...); }
+template <typename, typename F, typename... A> struct Impl {};
+template <typename F, typename... A> struct Impl<decltype((void)Invoke(declval<F>(), declval<A>()...)), F, A...> { using Type = decltype(Invoke(declval<F>(), declval<A>()...)); };
+template <typename F, typename... A> struct InvokeResult : Impl<void, F, A...> {};
+template <typename F, typename... A> using InvokeResult_T = typename InvokeResult<F, A...>::Type;
+template <typename E> struct Arr { E e; };
+template <typename C, typename Type = InvokeResult_T<C>> int Make(int, C&& c) { return 1; }
+template <typename E> int Make(int, const Arr<E>& a) { return 2; }
+template <class T, class = InvokeResult_T<T>> char t1(int);
+template <class> int t1(...);
+template <class T, class = decltype((void)Invoke(declval<T>()))> char t2(int);
+template <class> int t2(...);
+template <class T, class = decltype(declval<T>()())> char t3(int);
+template <class> int t3(...);
+int run() { Arr<int> a = {}; return Make(0, a) + Make(0, []() { return 3; }) * 10 + static_cast<int>(sizeof(t1<Arr<int>&>(0)) + sizeof(t3<Arr<int>&>(0)) * 10) * 100; }

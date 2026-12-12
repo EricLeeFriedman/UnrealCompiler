@@ -297,9 +297,7 @@ define dso_local i32 @"?objects@@YAHUPoint@@@Z"(i64 %a0) {
 L0:
   %m0 = alloca [32 x i8], align 8
   %m1 = alloca [8 x i8], align 8
-  %m2 = alloca [8 x i8], align 4
-  %m3 = alloca [16 x i8], align 8
-  %m4 = alloca [24 x i8], align 8
+  %m2 = alloca [16 x i8], align 8
   %v40 = alloca [8 x i8], align 4
   %v42 = alloca [24 x i8], align 8
   %v43 = alloca [32 x i8], align 8
@@ -324,14 +322,12 @@ L0:
   store ptr %v40, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v45, ptr align 8 %m1, i64 8, i1 false)
   %t6 = call i64 @"lambda.8"(ptr %v45, i32 5)
-  store i64 %t6, ptr %m2, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v47, ptr align 4 %m2, i64 8, i1 false)
-  store ptr %v42, ptr %m3, align 8
-  %t7 = getelementptr inbounds i8, ptr %m3, i64 8
+  store i64 %t6, ptr %v47, align 4
+  store ptr %v42, ptr %m2, align 8
+  %t7 = getelementptr inbounds i8, ptr %m2, i64 8
   store ptr %v40, ptr %t7, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v48, ptr align 8 %m3, i64 16, i1 false)
-  call void @"lambda.9"(ptr %v48, ptr sret([24 x i8]) align 8 %m4)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v49, ptr align 8 %m4, i64 24, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v48, ptr align 8 %m2, i64 16, i1 false)
+  call void @"lambda.9"(ptr %v48, ptr sret([24 x i8]) align 8 %v49)
   %t8 = call i32 @"lambda.7"(ptr %v43, i32 3)
   %t9 = load i32, ptr %v47, align 4
   %t10 = mul nsw i32 %t9, 10

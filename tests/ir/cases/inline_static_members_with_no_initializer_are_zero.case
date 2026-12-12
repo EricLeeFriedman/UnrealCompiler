@@ -1,0 +1,2 @@
+struct Counted { int v; Counted() : v(0) { ++Count; } ~Counted() { --Count; } static inline int Count; static inline const char* Name; };
+int run() { int inside = 0; { Counted a; Counted b; inside = Counted::Count; } return inside * 10 + Counted::Count + (Counted::Name == nullptr ? 100 : 0); }

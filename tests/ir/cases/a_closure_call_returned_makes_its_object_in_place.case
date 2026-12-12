@@ -1,0 +1,13 @@
+int ended = 0;
+struct Node { int k; Node(int a) : k(a) {} Node(Node&& o) : k(o.k) { o.k = 0; } Node(const Node&) = delete; ~Node() { ++ended; } };
+template <class T, class E> struct ValueOrError { T v; ValueOrError(T&& a) : v(static_cast<T&&>(a)) {} };
+template <class F, class... A> auto Invoke(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+int run() {
+    int k = 0;
+    {
+        auto l = [](int x) { return ValueOrError<Node, int>(Node(x)); };
+        auto r = Invoke(l, 3);
+        k = r.v.k;
+    }
+    return k * 10 + ended;
+}

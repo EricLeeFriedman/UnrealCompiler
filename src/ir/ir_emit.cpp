@@ -3631,12 +3631,14 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     *bits = 0;
-    if (d.kind != DeclKind::Var || d.init == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
+    if (d.kind != DeclKind::Var || p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
     if (!has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_)) return false;
     QualType type = decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     Scalar sc = scalar_of(s, type);
     if (sc.kind != kInt && sc.kind != kPointer && sc.kind != kBool && sc.kind != kFloat) return false;
+    // ("static inline int32 Count;": zero.)
+    if (d.init == 0) return has_specifier(s, decl, Kw::inline_);
     u32 init = d.init;
     // ("{}" is zero; "{x}" is x.)
     const Node& in = p->nodes.data[init];
@@ -8507,13 +8509,20 @@ Val call_expr(Emit* e, u32 node) {
     u32 callee_inst = 0;
     if (!body_callee(&e->typer, node, &callee, &callee_inst)) {
         Expr called = body_expr(&e->typer, n.first);
-        if (called.type != 0 && canonical_type(s, called.type).kind == TypeKind::Closure) return closure_call(e, node);
+        // (The object the call makes, where one is asked for: the closure's function makes it there.)
+        if (called.type != 0 && canonical_type(s, called.type).kind == TypeKind::Closure) {
+            e->into = into;
+            return closure_call(e, node);
+        }
         {
             // "f.operator()<T>(args)" of a lambda's closure.
             u32 object_node = 0;
             QualType written[4] = {};
             u32 written_count = 0;
-            if (body_closure_member_call(&e->typer, node, &object_node, written, &written_count)) return closure_call(e, node, object_node, written, written_count);
+            if (body_closure_member_call(&e->typer, node, &object_node, written, &written_count)) {
+                e->into = into;
+                return closure_call(e, node, object_node, written, written_count);
+            }
         }
         {
             // A call through a pointer to function, "p(args)" or "(*p)(args)": of the function
@@ -15091,6 +15100,9 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const QualType* explicit_ty
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
+    // (Where the object the call makes is to be made: emit_call's, after the closure is read.)
+    Str into = e->into;
+    e->into = Str{};
     // (The closure first: a lambda called where it is written is made, and generated, here.)
     Val object = expr(e, object_node != 0 ? object_node : n.first);
     if (e->why != nullptr) return Val{};
@@ -15169,6 +15181,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const QualType* explicit_ty
         args[argc++] = p->decls.data[param].init;
     }
     e->closure = &call;
+    e->into = into;
     return emit_call(e, node, 0, 0, 0, false, args, argc, false);
 }
 

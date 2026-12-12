@@ -1818,7 +1818,8 @@ static void read_explicit_instance(Sema* s, u32 tmpl, u32 written_in, const Hash
             bool same_types = params_read;
             for (u32 k = 0; k < written && same_types; ++k) {
                 QualType param = s->type_lists.data[canonical_type(s, ft).b + k];
-                same_types = canonical(s, param) == canonical(s, param_types[k]);
+                // (A parameter's own "const" is not its type's: "const int32 PointIndex".)
+                same_types = (canonical(s, param) & ~kQualMask) == (canonical(s, param_types[k]) & ~kQualMask);
             }
             if (same_types && (typed == 0 || !same_function(s, typed, typed_inst, fn, fn_inst))) {
                 typed = fn;

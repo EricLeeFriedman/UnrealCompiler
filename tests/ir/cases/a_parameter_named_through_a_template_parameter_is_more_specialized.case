@@ -1,0 +1,7 @@
+struct PointItem { using FValueType = double; };
+struct Inst {
+    double sum;
+    template <typename TypeItem> void Add(typename TypeItem::FValueType v) { sum += v; }
+    template <typename TypeItem, typename TypeValue> void Add(TypeValue v) { Add<TypeItem>((typename TypeItem::FValueType)(v)); }
+};
+int run() { Inst i{0}; i.Add<PointItem>(2.0); i.Add<PointItem>(3); return (int)i.sum; }

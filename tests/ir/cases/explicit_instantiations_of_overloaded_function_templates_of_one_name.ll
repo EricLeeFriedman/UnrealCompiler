@@ -80,5 +80,49 @@ L0:
 
 $"??$G@U?$TTr@N@@U1@@Algo@@YAXAEBU?$Arr@U?$TTr@N@@@@AEBU?$Arr@H@@AEAU1@@Z" = comdat any
 
+define weak_odr dso_local dllexport zeroext i1 @"??$Q@M@Mesh@@QEBA_NPEBMHM@Z"(ptr %this, ptr %a0, i32 %a1, float %a2) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v91 = alloca ptr, align 8
+  %v92 = alloca i32, align 4
+  %v93 = alloca float, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store ptr %a0, ptr %v91, align 8
+  store i32 %a1, ptr %v92, align 4
+  store float %a2, ptr %v93, align 4
+  %t0 = load ptr, ptr %v91, align 8
+  %t1 = load i32, ptr %v92, align 4
+  %t2 = sext i32 %t1 to i64
+  %t3 = mul i64 %t2, 4
+  %t4 = getelementptr inbounds i8, ptr %t0, i64 %t3
+  %t5 = load float, ptr %t4, align 4
+  %t6 = load float, ptr %v93, align 4
+  %t7 = fcmp olt float %t5, %t6
+  ret i1 %t7
+}
+
+$"??$Q@M@Mesh@@QEBA_NPEBMHM@Z" = comdat any
+
+define weak_odr dso_local dllexport zeroext i1 @"??$Q@M@Mesh@@QEBA_NP6AHH@ZHM@Z"(ptr %this, ptr %a0, i32 %a1, float %a2) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v98 = alloca ptr, align 8
+  %v99 = alloca i32, align 4
+  %v100 = alloca float, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store ptr %a0, ptr %v98, align 8
+  store i32 %a1, ptr %v99, align 4
+  store float %a2, ptr %v100, align 4
+  %t0 = load ptr, ptr %v98, align 8
+  %t1 = load i32, ptr %v99, align 4
+  %t2 = call i32 %t0(i32 %t1)
+  %t3 = load float, ptr %v100, align 4
+  %t4 = sitofp i32 %t2 to float
+  %t5 = fcmp olt float %t4, %t3
+  ret i1 %t5
+}
+
+$"??$Q@M@Mesh@@QEBA_NP6AHH@ZHM@Z" = comdat any
+
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

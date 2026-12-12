@@ -1,0 +1,25 @@
+template <class T, class I = int> struct AView { T* p; };
+template <class T> using View = AView<const T>;
+struct V3 { float X, Y, Z; };
+template <class T> struct W { static constexpr bool Value = false; };
+template <> struct W<float> { static constexpr bool Value = true; };
+template <> struct W<int> { static constexpr bool Value = true; };
+template <bool B> concept Id = B;
+namespace Chaos {
+class Facade {
+public:
+    template <typename T> requires (!!(W<T>::Value)) && Id<true>
+    T GetValue(int k) const { return (T)k; }
+    template <typename T, typename S> requires (!!(W<T>::Value)) && Id<true>
+    T GetValue(const S key, const T& def = T(0), int* out = nullptr) const { return def; }
+    float Low(int k, const View<V3>& a) const;
+protected:
+    template <typename T, typename E> __declspec(dllexport) T GetValue(int k, const View<E>& a) const;
+};
+template <typename T, typename E> T Facade::GetValue(int k, const View<E>& a) const { return (T)a.p[k]; }
+template __declspec(dllexport) int Facade::GetValue<int, int>(int k, const View<int>& a) const;
+template <> __declspec(dllexport) float Facade::GetValue<float, V3>(int k, const View<V3>& a) const { return a.p[k].X; }
+template <> __declspec(dllexport) int Facade::GetValue<int, V3>(int k, const View<V3>& a) const { return (int)a.p[k].Y; }
+float Facade::Low(int k, const View<V3>& a) const { return GetValue<float>(k, a) + (float)GetValue<int, V3>(k, a); }
+}
+int run() { V3 v[1] = {{1.f, 2.f, 3.f}}; Chaos::Facade f; return (int)f.Low(0, View<V3>{v}); }

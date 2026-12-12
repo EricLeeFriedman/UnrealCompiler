@@ -9806,18 +9806,26 @@ u32 specialized_template(Sema* s, u32 spec, u32* inst) {
     u32 found = 0;
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     u32 steps = 0;
-    for (u32 x = latest != nullptr ? *latest : 0; read && x != 0 && found == 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
-        const Decl& xd = p->decls.data[x];
-        if (xd.scope != d.scope || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
-        u32 made = 0;
-        if (deduce_call(s, template_key(s, x), 0, written.data, written.count, args, ft.c, &made) != 1 || made == 0) continue;
-        // (The instance's function has the specialization's type: "template <> void f(int)" and
-        // "template <> void f(long)" are two.)
-        u32 fn = p->decls.data[template_key(s, x)].target;
-        QualType made_type = fn != 0 ? decl_type(s, fn, made) : 0;
-        if (made_type != 0 && !is_unresolved(s, made_type) && canonical(s, made_type) == canonical(s, type)) {
-            found = fn;
-            *inst = made;
+    // (By each template's first declaration, then, where none of those is it, by each one itself:
+    // overloads of one name share a first declaration, "template <class T> T GetValue(int)"
+    // beside "template <class T, class E> T GetValue(int, const TConstArrayView<E>&)".)
+    for (u32 pass = 0; pass < 2 && found == 0; ++pass) {
+        steps = 0;
+        for (u32 x = latest != nullptr ? *latest : 0; read && x != 0 && found == 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.scope != d.scope || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
+            u32 tmpl = pass == 0 ? template_key(s, x) : x;
+            if (pass == 1 && tmpl == template_key(s, x)) continue;  // (tried already)
+            u32 made = 0;
+            if (deduce_call(s, tmpl, 0, written.data, written.count, args, ft.c, &made) != 1 || made == 0) continue;
+            // (The instance's function has the specialization's type: "template <> void f(int)"
+            // and "template <> void f(long)" are two.)
+            u32 fn = p->decls.data[tmpl].target;
+            QualType made_type = fn != 0 ? decl_type(s, fn, made) : 0;
+            if (made_type != 0 && !is_unresolved(s, made_type) && canonical(s, made_type) == canonical(s, type)) {
+                found = fn;
+                *inst = made;
+            }
         }
     }
     temp_end(temp);

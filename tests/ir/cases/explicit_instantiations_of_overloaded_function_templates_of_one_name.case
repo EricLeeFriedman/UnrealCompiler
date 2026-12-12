@@ -20,3 +20,11 @@ int run() {
     Algo::G<FT, FT3>(Arr<FT3>{}, Arr<int>{}, d);
     return d.p == 0 ? 1 : 0;
 }
+struct Mesh {
+    template <class T> __declspec(dllexport) bool Q(const T* p, const int i, const T t) const;
+    template <class T> __declspec(dllexport) bool Q(int (*f)(int), const int i, const T t) const;
+};
+template <class T> bool Mesh::Q(const T* p, const int i, const T t) const { return p[i] < t; }
+template <class T> bool Mesh::Q(int (*f)(int), const int i, const T t) const { return f(i) < t; }
+template bool Mesh::Q<float>(const float* p, const int i, const float t) const;
+template bool Mesh::Q<float>(int (*f)(int), const int i, const float t) const;

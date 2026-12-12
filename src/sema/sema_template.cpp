@@ -1704,6 +1704,7 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
     Deduction d = {};
     deduction_begin(s, &d, general);
     if (d.count == 0 || d.count >= kMaxParams) return false;
+    bool non_deduced = false;
     for (u32 i = 0; i < argc; ++i) {
         if (i >= gt.c || i >= st.c || (swap && st.c != 2)) return false;
         QualType pattern = canonical(s, s->type_lists.data[gt.b + i]);
@@ -1722,7 +1723,20 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
             if (pattern != from) return false;
             continue;
         }
+        // (A name inside a parameter, "typename TypeItem::FValueType", deduces nothing: what it
+        // names must be deduced elsewhere, below.)
+        if (type_of(s, pattern).kind == TypeKind::Unresolved) {
+            non_deduced = true;
+            continue;
+        }
         if (!deduce_type(&d, pattern, from, 0)) return false;
+    }
+    // (A parameter of the template named in a parameter where nothing deduces it is used and
+    // has no value: the other is not at least as specialized. "template <class I> void
+    // Add(typename I::FValueType)" is more specialized than "template <class I, class V> void
+    // Add(V)".)
+    for (u32 i = 0; non_deduced && i < d.count; ++i) {
+        if (d.slots[i].kind == ArgKind::None) return false;
     }
     return true;
 }

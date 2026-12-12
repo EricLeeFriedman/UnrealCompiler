@@ -71,6 +71,7 @@ enum class Trait : u32 {
     IsTrivial, IsPod, IsStandardLayout, HasTrivialConstructor, HasTrivialCopy, HasTrivialAssign, IsTriviallyConstructible,
     IsConstructible, IsNothrowConstructible, IsConvertibleTo, IsDestructible, IsNothrowDestructible, HasVirtualDestructor,
     IsTriviallyAssignable, IsAssignable, IsNothrowAssignable, IsCompleteType, IsLiteral, IsAggregate, HasUniqueObjectRepresentations,
+    IsTriviallyEqualityComparable,
 };
 
 struct TraitName {
@@ -139,6 +140,7 @@ const TraitName kTraits[] = {
     {"__is_literal_type", Trait::IsLiteral},
     {"__is_aggregate", Trait::IsAggregate},
     {"__has_unique_object_representations", Trait::HasUniqueObjectRepresentations},
+    {"__is_trivially_equality_comparable", Trait::IsTriviallyEqualityComparable},
 };
 
 Trait trait_of(Sema* s, u32 ident) {
@@ -980,6 +982,21 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         bool hidden = made == Answer::Unknown && r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone;
         result = made == Answer::No ? Answer::No : hidden ? Answer::Unknown : Answer::Yes;
     }
+    if (result == Answer::Unknown && trait == Trait::IsNothrowConstructible && !(facts & (kClassUnknown | kClassDeletedDtor | kClassThrowingDtor))) {
+        // Without throwing: the implicit one where it is trivial; one the class declares where
+        // it is declared noexcept ("constexpr allocator() noexcept {}").
+        if (!(facts & (kClassUserCtor | kClassDefaultCtor | kClassDeletedDefault | kClassReferenceOrConst | kClassNonTrivialDefault | kClassNonTrivialDtor))) {
+            result = Answer::Yes;
+        } else if (facts & kClassDefaultCtor) {
+            OverloadResult r = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true);
+            Answer made = chosen_constructor(s, r, outside);
+            if (made == Answer::No) result = Answer::No;
+            if (made == Answer::Yes && r.kind == Overload::Chosen && r.decl != 0) {
+                int no_throw = noexcept_in(s, r.decl, r.inst);
+                if (no_throw >= 0) result = answer(no_throw == 1);
+            }
+        }
+    }
     if (result == Answer::Unknown && trait == Trait::IsConstructible && !(facts & (kClassUnknown | kClassDeletedDtor))) {
         // One chosen for no arguments that the class declares: a template's, "template <class...
         // A> T(A&&...)"; no where that one is deleted ("T() = delete;") or not public.
@@ -1234,6 +1251,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     // pointer: "T x(v)" is not a cast, it converts as "T x = v" does.
                     // std::is_constructible_v<EZ, EForceInit>.)
                     result = Answer::No;
+                } else if (implicit == Answer::No && c0.kind == TypeKind::Pointer && (plain.kind == TypeKind::Enum || plain.kind == TypeKind::Builtin)) {
+                    // (A pointer from an enum or a number, "std::is_constructible_v<UWidget*,
+                    // EForceInit>": no conversion makes one, explicit or not.)
+                    result = Answer::No;
                 } else if (implicit == Answer::No && c0.kind == TypeKind::Pointer && plain.kind == TypeKind::Pointer) {
                     // (A pointer from a pointer: "T x(p)" converts p as "T x = p" does, so not
                     // TNotNull<const B*> from a const A*.)
@@ -1269,6 +1290,25 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     if (all == Answer::No || (all == Answer::Yes && trait == Trait::IsConstructible)) {
                         result = all;
                         break;
+                    }
+                    if (all == Answer::Yes && trait == Trait::IsNothrowConstructible) {
+                        // Without throwing where every member is a number, a pointer or an enum and
+                        // every value given is not of a class: nothing is called.
+                        bool quiet = true;
+                        for (u32 i = 0; i < layout->field_count && quiet; ++i) {
+                            u32 field = s->field_decls.data[layout->first_field + i];
+                            QualType member = decl_type(s, field, layout->inst);
+                            quiet = member != 0 && !is_unresolved(s, member) && is_scalar_type(canonical_type(s, member)) && s->p->decls.data[field].init == 0;
+                        }
+                        for (u32 i = 1; i < count && quiet; ++i) {
+                            const Type given = canonical_type(s, types[i]);
+                            const Type given_plain = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical_type(s, given.a) : given;
+                            quiet = given_plain.kind != TypeKind::Record;
+                        }
+                        if (quiet) {
+                            result = Answer::Yes;
+                            break;
+                        }
                     }
                 }
             }
@@ -1436,6 +1476,30 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
             if (plain.kind == TypeKind::Record) break;
             result = converts(s, types[1], target & ~kQualMask, why);
+            break;
+        }
+        case Trait::IsTriviallyEqualityComparable: {
+            // Whether "a == b" compares the bytes, as clang's builtin answers it (MSVC's
+            // std::equal asks, for memcmp): integers and pointers yes; floating point (-0.0,
+            // NaN) and enums (which may have an operator== of their own) no; a class that declares
+            // no operator== no.
+            if (count != 1) break;
+            const Type c = canonical_type(s, types[0]);
+            if (c.kind == TypeKind::Builtin) {
+                result = answer(c.builtin != Builtin::Void && !is_floating(c.builtin));
+            } else if (c.kind == TypeKind::Pointer) {
+                result = Answer::Yes;
+            } else if (c.kind == TypeKind::Enum || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Function) {
+                result = Answer::No;
+            } else if (c.kind == TypeKind::Record) {
+                u32 def = 0;
+                u32 env = 0;
+                Why own = Why::None;
+                if (class_pattern(s, c.a, c.d, &def, &env, &own) && s->p->decls.data[def].own_scope != 0 &&
+                    s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) == nullptr) {
+                    result = Answer::No;
+                }
+            }
             break;
         }
         case Trait::IsCompleteType:

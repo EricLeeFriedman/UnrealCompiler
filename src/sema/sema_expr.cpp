@@ -996,6 +996,11 @@ Expr function_name_type(Typer* t, const Node& n) {
         const Decl& d = p->decls.data[parent];
         if (d.kind != DeclKind::Namespace && d.kind != DeclKind::Class) return unknown();
         if (d.kind == DeclKind::Namespace && d.parent == 0 && d.name == 0) break;  // the global namespace
+        if (d.kind == DeclKind::Namespace && d.name == kNameAnonNamespace) {
+            // (An anonymous one, as clang-cl spells it.)
+            if (qualified) length += str_lit("(anonymous namespace)").len + 2;
+            continue;
+        }
         if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization))) return unknown();
         if (qualified) length += ident_text(s, d.name).len + 2;
     }
@@ -1244,6 +1249,33 @@ bool simple_declarator(Sema* s, u32 decl, Tok* op) {
     return false;
 }
 
+// "auto** x" and "auto* const x": a declarator of pointers alone, each '*' with the qualifiers
+// written after it (in `quals`, the first '*' first). False for any other.
+static bool pointer_declarator(Sema* s, u32 decl, u32* quals, u32* count) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    u32 name = s->p->decls.data[decl].tok;
+    if (sx->decl_first >= name || sx->decl_end != name + 1) return false;
+    *count = 0;
+    for (u32 tok = sx->decl_first; tok < name; ++tok) {
+        if (tok_is(s, tok, Tok::Star)) {
+            if (*count == 8) return false;
+            quals[(*count)++] = 0;
+            continue;
+        }
+        Kw k = kw_at(s, tok);
+        if (*count == 0) return false;
+        if (k == Kw::const_) {
+            quals[*count - 1] |= kQualConst;
+        } else if (k == Kw::volatile_) {
+            quals[*count - 1] |= kQualVolatile;
+        } else if (k != Kw::restrict_ && k != Kw::unaligned) {
+            return false;
+        }
+    }
+    return *count != 0;
+}
+
 // The range-based for statement that declares variable `decl`, or 0.
 u32 range_statement_of(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -1470,10 +1502,36 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         }
     }
     Tok op = Tok::None;
-    if (!is_auto || !simple_declarator(s, decl, &op)) return unknown();
+    u32 star_quals[8] = {};
+    u32 stars = 0;
+    if (!is_auto) return unknown();
+    if (!simple_declarator(s, decl, &op)) {
+        if (!pointer_declarator(s, decl, star_quals, &stars)) return unknown();
+        op = Tok::Star;
+    }
     Expr e = auto_source(t, decl, depth);
     if (e.type == 0) return unknown();
     const Type c = canonical_type(s, e.type);
+    if (stars != 0) {
+        // Pointers as many as written: what the innermost points to, qualified as "const auto"
+        // says, and each pointer with the qualifiers written after its '*' (and, below the
+        // variable's own, those the value's pointers have).
+        QualType level = c.kind == TypeKind::Array ? type_pointer(s, c.a) : canonical(s, e.type) & ~kQualMask;
+        u32 level_quals[8] = {};
+        for (u32 i = 0; i < stars; ++i) {
+            const Type lc = type_of(s, level);
+            if (lc.kind != TypeKind::Pointer) return unknown();
+            level = canonical(s, lc.a);
+            level_quals[i] = qt_quals(level);  // (of what pointer i points to)
+        }
+        QualType made = add_quals(s, level, quals);
+        for (u32 k = 0; k < stars; ++k) {
+            // ('*' k is pointer stars - 1 - k from the variable, which points to `made`.)
+            u32 at = stars - 1 - k;
+            made = type_pointer(s, made) | star_quals[k] | (at != 0 ? level_quals[at - 1] : 0u);
+        }
+        return lvalue(made);
+    }
     switch (op) {
         case Tok::None: {
             // By value: arrays and functions decay, top-level qualifiers go. (A structured
@@ -3416,8 +3474,9 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
                 at = expanded_count;
             }
             for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < argc && !packs; arg = p->nodes.data[arg].next) {
-                args[at] = type_expr(t, arg, depth + 1);
-                if (args[at].type == 0) return unknown();
+                // ("{}" has no type: left for a parameter whose type it does not tell.)
+                args[at] = p->nodes.data[arg].kind == NodeKind::InitList ? Expr{} : type_expr(t, arg, depth + 1);
+                if (args[at].type == 0 && p->nodes.data[arg].kind != NodeKind::InitList) return unknown();
                 ++at;
             }
             QualType function = at == argc && depth < 48 ? body_closure_function(t, object.type, args, argc) : 0;
@@ -5704,6 +5763,15 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         }
     }
     QualType type = read_type_id(s, tn.tok, end, t->env);
+    if ((type == 0 || is_unresolved(s, type)) && !array) {
+        // "new TLambdaHandler(Id, MoveTemp(Lambda))": a class template named without arguments,
+        // which the initializer's arguments deduce.
+        for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
+            const Node& init = s->p->nodes.data[child];
+            if (init.kind == NodeKind::ParenInit) type = deduced_class(t, type_node, init.first, depth);
+            if (init.kind == NodeKind::InitList) type = deduced_class(t, type_node, child, depth);
+        }
+    }
     if (type == 0 || is_unresolved(s, type)) return unknown();
     if (array) {
         // Further bounds, "new T[n][3]", make the element an array: not followed.
@@ -9250,7 +9318,11 @@ QualType body_auto_type(Typer* t, u32 decl) {
     Expr e = auto_variable(t, decl, 0);
     if (e.type == 0 || is_unresolved(s, e.type)) return 0;
     Tok op = Tok::None;
-    if (!simple_declarator(s, decl, &op)) return 0;
+    if (!simple_declarator(s, decl, &op)) {
+        u32 star_quals[8] = {};
+        u32 stars = 0;
+        return pointer_declarator(s, decl, star_quals, &stars) ? e.type : 0;
+    }
     if (op == Tok::Amp) return type_reference(s, e.type, false);
     if (op == Tok::AmpAmp) {
         // "auto&& x = init;" refers to an lvalue as "auto&" does, and to anything else as an rvalue.
@@ -9526,8 +9598,19 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
             if (type == 0) {
                 // Of a type that names template parameters of the lambda's own, "Base<C>&":
                 // those are deduced from the argument, and it is read with them below.
-                if (own_count == 0) own_count = lambda_own_params(s, c.a, own, 8);
-                if (own_count == 0 || declared == 0 || !deduce_own_params(s, own, own_count, declared, &args[count], 0, own_slots)) return 0;
+                if (own_count == 0) {
+                    own_count = lambda_own_params(s, c.a, own, 8);
+                    // (Those written for the call, "L.template operator()<int>({}, p)", first.)
+                    for (u32 i = 0; i < explicit_count && i < own_count; ++i) {
+                        own_slots[i] = TArg{};
+                        own_slots[i].kind = ArgKind::Type;
+                        own_slots[i].type = explicit_types[i];
+                    }
+                }
+                if (own_count == 0 || declared == 0) return 0;
+                // (An argument with no type, "{}", deduces nothing: its parameter is read with
+                // what the others and the written arguments say.)
+                if (args[count].type != 0 && !deduce_own_params(s, own, own_count, declared, &args[count], 0, own_slots)) return 0;
             }
         }
         params[count] = type;
@@ -9846,12 +9929,12 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     for (u32 parent = owner; qualified && parent != 0 && count < 32; parent = p->decls.data[parent].parent) {
         const Decl& d = p->decls.data[parent];
         if (d.kind == DeclKind::Namespace && d.parent == 0 && d.name == 0) break;
-        chain[count++] = d.name;
+        chain[count++] = d.kind == DeclKind::Namespace && d.name == kNameAnonNamespace ? 0 : d.name;
     }
     u64 start = arena->pos;
     if (qualified && prefix.len != 0) std::memcpy(arena_push(arena, prefix.len, 1), prefix.data, prefix.len);
     for (u32 i = count; i-- > 0;) {
-        Str part = ident_text(s, chain[i]);
+        Str part = chain[i] != 0 ? ident_text(s, chain[i]) : str_lit("(anonymous namespace)");
         std::memcpy(arena_push(arena, part.len + 2, 1), part.data, part.len);
         std::memcpy(reinterpret_cast<char*>(arena->base) + arena->pos - 2, "::", 2);
     }

@@ -2354,11 +2354,13 @@ u32 defaulted_special(Sema* s, u32 fn) {
     const Decl& d = s->p->decls.data[fn];
     if (d.kind != DeclKind::Function || (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body)) return 0;
     bool equality = d.name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual);
+    // (A defaulted operator!= is "!(a == b)": the members compared as the defaulted == compares them.)
+    bool inequality = d.name == kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual);
     bool assignment = d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && s->p->scopes.data[d.scope].kind == ScopeKind::Class;
-    if (!equality && !assignment) return 0;
+    if (!equality && !inequality && !assignment) return 0;
     const DeclSyntax* fx = syntax_or_null(s, fn);
     if (fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (fx->extra & kSyntaxDeleted)) return 0;
-    return equality ? 1 : 2;
+    return equality ? 1 : inequality ? 3 : 2;
 }
 
 // Whether `fn` has a body to generate: one written, or one "= default" outside its class gives
@@ -15762,7 +15764,7 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         }
         self = this_pointer(e);
     } else {
-        QualType first_type = count == 2 && special == 1 ? declared_type(e, params[0]) : 0;
+        QualType first_type = count == 2 && special != 2 ? declared_type(e, params[0]) : 0;
         if (first_type == 0 || !is_reference(s, first_type)) {
             fail(e, "a defaulted operator with parameters of this kind");
             return;
@@ -15804,10 +15806,10 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
     compare_members(e, layout, self, other, unequal);
     if (e->why != nullptr) return;
     ensure_block(e);
-    put(e->out, str_lit("  ret i1 true\n"));
+    putf(e->out, "  ret i1 %s\n", special == 3 ? "false" : "true");
     e->terminated = true;
     begin_block(e, unequal);
-    put(e->out, str_lit("  ret i1 false\n"));
+    putf(e->out, "  ret i1 %s\n", special == 3 ? "true" : "false");
     e->terminated = true;
 }
 

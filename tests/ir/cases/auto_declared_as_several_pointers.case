@@ -1,0 +1,12 @@
+int g = 5;
+int* gp = &g;
+int** G() { return &gp; }
+int* const* H() { return &gp; }
+int run() {
+    auto** q = G();
+    auto* const r = G();
+    const auto* const* u = H();
+    auto* __restrict w = &g;
+    **q += 1;
+    return **q * 100 + **r * 10 + **u + *w;
+}

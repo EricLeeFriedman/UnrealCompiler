@@ -287,7 +287,6 @@ $"??$make@US1@@H@@YA?AU?$Box@US1@@@@H@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$reg@V<lambda_5_2>@?0??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_2>@?0??run@@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) comdat {
 L0:
-  %m0 = alloca [4 x i8], align 4
   %this.addr = alloca ptr, align 8
   %v53 = alloca i32, align 4
   %v54 = alloca [1 x i8], align 1
@@ -297,8 +296,7 @@ L0:
   store i8 %a1, ptr %v54, align 1
   %t0 = load i32, ptr %v53, align 4
   %t1 = call i32 @"lambda.3"(ptr %v54, i32 %t0)
-  store i32 %t1, ptr %m0, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v57, ptr align 4 %m0, i64 4, i1 false)
+  store i32 %t1, ptr %v57, align 4
   %t2 = load i32, ptr %v57, align 4
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load i32, ptr %t3, align 4
@@ -332,7 +330,6 @@ $"??$make@US2@@H@@YA?AU?$Box@US2@@@@H@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$reg@V<lambda_5_3>@?0??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_3>@?0??run@@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) comdat {
 L0:
-  %m0 = alloca [4 x i8], align 4
   %this.addr = alloca ptr, align 8
   %v53 = alloca i32, align 4
   %v54 = alloca [1 x i8], align 1
@@ -342,8 +339,7 @@ L0:
   store i8 %a1, ptr %v54, align 1
   %t0 = load i32, ptr %v53, align 4
   %t1 = call i32 @"lambda.5"(ptr %v54, i32 %t0)
-  store i32 %t1, ptr %m0, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v57, ptr align 4 %m0, i64 4, i1 false)
+  store i32 %t1, ptr %v57, align 4
   %t2 = load i32, ptr %v57, align 4
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load i32, ptr %t3, align 4

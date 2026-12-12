@@ -8629,13 +8629,19 @@ Val call_expr(Emit* e, u32 node) {
     u32 callee_inst = 0;
     if (!body_callee(&e->typer, node, &callee, &callee_inst)) {
         Expr called = body_expr(&e->typer, n.first);
-        if (called.type != 0 && canonical_type(s, called.type).kind == TypeKind::Closure) return closure_call(e, node);
+        if (called.type != 0 && canonical_type(s, called.type).kind == TypeKind::Closure) {
+            e->into = into;
+            return closure_call(e, node);
+        }
         {
             // "f.operator()<T>(args)" of a lambda's closure.
             u32 object_node = 0;
             QualType written[4] = {};
             u32 written_count = 0;
-            if (body_closure_member_call(&e->typer, node, &object_node, written, &written_count)) return closure_call(e, node, object_node, written, written_count);
+            if (body_closure_member_call(&e->typer, node, &object_node, written, &written_count)) {
+                e->into = into;
+                return closure_call(e, node, object_node, written, written_count);
+            }
         }
         {
             // A call through a pointer to function, "p(args)" or "(*p)(args)": of the function
@@ -10443,7 +10449,12 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         e->into = to;
         Val made = expr(e, node);
         e->into = Str{};
-        if (e->why == nullptr && !str_eq(made.text, to)) copy_bytes(e, to, made.text, layout);
+        if (e->why == nullptr && !str_eq(made.text, to)) {
+            // (Made elsewhere, a temporary that ends here: moved from, never copied.)
+            e->moving = true;
+            copy_bytes(e, to, made.text, layout);
+            e->moving = false;
+        }
         return;
     }
     Val from = expr(e, node);
@@ -15330,6 +15341,10 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const QualType* explicit_ty
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
+    // (An object it returns is made where the caller said, not where the closure's expression
+    // would make one.)
+    Str into = e->into;
+    e->into = Str{};
     // (The closure first: a lambda called where it is written is made, and generated, here.)
     Val object = expr(e, object_node != 0 ? object_node : n.first);
     if (e->why != nullptr) return Val{};
@@ -15417,6 +15432,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const QualType* explicit_ty
         args[argc++] = p->decls.data[param].init;
     }
     e->closure = &call;
+    e->into = into;
     return emit_call(e, node, 0, 0, 0, false, args, argc, false);
 }
 

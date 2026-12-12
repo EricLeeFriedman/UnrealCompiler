@@ -2939,7 +2939,15 @@ void templates_begin(Sema* s) {
                 ti->first_decl = decl;
                 bool defines = d.kind == DeclKind::AliasTemplate;
                 if (d.target != 0 && d.kind == DeclKind::ClassTemplate) defines = (p->decls.data[d.target].flags & kDeclDefinition) != 0;
-                if (d.target != 0 && d.kind == DeclKind::VarTemplate) defines = p->decls.data[d.target].init != 0;
+                if (d.target != 0 && d.kind == DeclKind::VarTemplate) {
+                    const Decl& var = p->decls.data[d.target];
+                    defines = var.init != 0;
+                    // (Or with no initializer, outside a class and not extern: "template <uint32 I>
+                    // inline constexpr TGetElementByIndex<I> GetElementByIndex;".)
+                    const DeclSyntax* sx = !defines && p->scopes.data[var.scope].kind != ScopeKind::Class ? syntax_or_null(s, d.target) : nullptr;
+                    defines = defines || sx != nullptr;
+                    for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && defines; ++tok) defines = kw_at(s, tok) != Kw::extern_;
+                }
                 if (defines && ti->definition == 0) ti->definition = decl;
                 break;
             }

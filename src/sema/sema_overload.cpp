@@ -389,6 +389,11 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
             u32 count = 0;
             bool pack = false;
             u32 needed = required_params(s, x, &count, &pack);
+            if (ft.kind == TypeKind::Function && pack && ft.c >= count && needed + (ft.c - count) > 1) {
+                // (A parameter pack of the class's, expanded here, "TMultiComponentData(T... InData)":
+                // its elements each needed too, more than one argument in all.)
+                continue;
+            }
             if (ft.kind != TypeKind::Function || pack || count != ft.c) {
                 unknown = true;
                 continue;

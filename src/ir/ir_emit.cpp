@@ -4301,7 +4301,8 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !body_name(&e->typer, named, &decl, &inst)) {
         return fail(e, "a pointer to a member function that is not named");
     }
-    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) {
+    // (Or found as a function that is not a template beside it, "&C::f<A>" beside "C::f()".)
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate || tok_is(s, p->nodes.data[named].tok + 1, Tok::Less)) {
         // "&C::f<A>": the specialization semantic analysis chose for it.
         if (!body_callee(&e->typer, named, &decl, &inst)) return fail(e, "a pointer to a member function template's specialization not chosen");
     }
@@ -4968,7 +4969,9 @@ Val name_expr(Emit* e, u32 node) {
     u32 decl = 0;
     u32 inst = 0;
     if (!body_name(&e->typer, node, &decl, &inst)) decl = n.ref;
-    if (decl != 0 && e->s->p->decls.data[decl].kind == DeclKind::FunctionTemplate) {
+    // (Or found as a function that is not a template beside it, "G<short>" beside "G()".)
+    DeclKind named_kind = decl != 0 ? e->s->p->decls.data[decl].kind : DeclKind::None;
+    if (named_kind == DeclKind::FunctionTemplate || (named_kind == DeclKind::Function && tok_is(e->s, n.tok + 1, Tok::Less) && skip_template_args(e->s, n.tok + 1) != 0)) {
         // "f<A>" as a value: the function semantic analysis chose for it, by its address.
         u32 fn = 0;
         u32 fn_inst = 0;

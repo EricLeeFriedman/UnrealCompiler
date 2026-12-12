@@ -2911,9 +2911,11 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         return of_declared(t->s, type, true);
     }
-    if (t->s->p->decls.data[decl].kind == DeclKind::FunctionTemplate && tok_is(t->s, n.tok + 1, Tok::Less) && skip_template_args(t->s, n.tok + 1) != 0) {
+    DeclKind named_kind = t->s->p->decls.data[decl].kind;
+    if ((named_kind == DeclKind::FunctionTemplate || named_kind == DeclKind::Function) && tok_is(t->s, n.tok + 1, Tok::Less) && skip_template_args(t->s, n.tok + 1) != 0) {
         // "f<A>" as a value: the function of the template's instance for those arguments, where
-        // one template of that name takes them.
+        // one template of that name takes them. (The name may be found as a function that is
+        // not a template beside them, "&C::GetSolverTime<P>" beside "float GetSolverTime()".)
         Sema* s = t->s;
         u32 fns[4] = {};
         u32 insts[4] = {};
@@ -4986,9 +4988,19 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         }
         if (operand.kind == NodeKind::Name && operand.extra != 0 && operand.extra != operand.tok && resolve_name(t, operand, &decl, &inst)) {
             const Decl& d = p->decls.data[decl];
-            // (Of a member function template, "&C::f<A>": its specialization the name chooses.)
-            bool from_template = d.kind == DeclKind::FunctionTemplate && d.target != 0;
-            const DeclSyntax* sx = syntax_or_null(s, from_template ? d.target : decl);
+            // (Of a member function template, "&C::f<A>": its specialization the name chooses.
+            // The name may be found as a function that is not a template beside it,
+            // "&C::GetSolverTime<P>" beside "float GetSolverTime()": the template's.)
+            u32 pattern = d.kind == DeclKind::FunctionTemplate ? d.target : 0;
+            if (d.kind == DeclKind::Function && tok_is(s, operand.tok + 1, Tok::Less) && skip_template_args(s, operand.tok + 1) != 0) {
+                const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+                for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && pattern == 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+                    if (p->decls.data[x].scope == d.scope && p->decls.data[x].kind == DeclKind::FunctionTemplate) pattern = p->decls.data[x].target;
+                }
+                if (pattern == 0) return unknown();
+            }
+            bool from_template = pattern != 0;
+            const DeclSyntax* sx = syntax_or_null(s, from_template ? pattern : decl);
             bool is_static = (d.kind == DeclKind::Function || from_template) && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
             bool member = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class;
             if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function || from_template)) {

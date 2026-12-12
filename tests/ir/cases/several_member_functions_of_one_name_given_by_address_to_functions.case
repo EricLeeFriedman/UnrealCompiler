@@ -1,0 +1,6 @@
+struct W { int k; int Tip(int x) const { return x + k; } int Tip() const { return k * 2; } };
+static int take(const W* w, int (W::*m)() const) { return (w->*m)(); }
+template <class S> static int take2(S* w, int (S::*m)() const) { return (w->*m)(); }
+template <class S> struct Id { using T = int (S::*)() const; };
+template <class S> static int take3(S* w, typename Id<S>::T m) { return (w->*m)(); }
+int run() { W w = {21}; return take(&w, &W::Tip) * 10000 + take2(&w, &W::Tip) * 100 + take3(&w, &W::Tip); }

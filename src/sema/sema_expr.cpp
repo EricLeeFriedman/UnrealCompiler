@@ -4280,6 +4280,17 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         u32 count = 0;
         if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return false;
         if (function_overloads(s, p->nodes.data[named].ref, fns, &count)) return true;
+        {
+            // (Or "&C::f" of several member functions of C, "TAttribute(this, &S::GetTooltip)".)
+            const Node& nn = p->nodes.data[named];
+            u32 member = 0;
+            u32 member_inst = 0;
+            QualType pointers[8] = {};
+            if (nn.extra != 0 && nn.extra != nn.tok && !tok_is(s, nn.tok + 1, Tok::Less) && resolve_name(t, nn, &member, &member_inst) &&
+                p->decls.data[member].kind == DeclKind::Function && member_overloads(s, member, member_inst, fns, pointers, &count)) {
+                return true;
+            }
+        }
         // (Or "f<A>" of several function templates, or "f" of function templates.)
         u32 tmpl = 0;
         u32 tmpl_inst = 0;

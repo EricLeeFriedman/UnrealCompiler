@@ -8007,16 +8007,33 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         u64 variant = 0;
         for (u32 i = 0; i < s->pack_subs.count && t.auto_count < 8; ++i) {
             const PackSub& sub = s->pack_subs.data[i];
-            if (sub.arg.kind != ArgKind::Type || sub.arg.type == 0 || p->decls.data[sub.param].kind != DeclKind::Param) continue;
+            if (p->decls.data[sub.param].kind != DeclKind::Param) continue;
+            if (sub.arg.kind != ArgKind::Type && sub.arg.kind != ArgKind::Pack) continue;
+            if (sub.arg.kind == ArgKind::Type && sub.arg.type == 0) continue;
             // (A parameter of a lambda written in the function.)
             u32 owner = p->decls.data[sub.param].parent;
             for (u32 steps = 0; owner != 0 && owner != fn && steps < 64; ++steps) owner = p->decls.data[owner].parent;
             if (owner != fn) continue;
+            if (sub.arg.kind == ArgKind::Pack) {
+                // (Its pack, "const TArrayView<T>&... Views": each element's type, for what
+                // expands it, "decltype(Callback(Views[0]..., 0))".)
+                if (t.auto_pack != 0) continue;
+                u32 first = s->type_lists.count;
+                for (u32 k = 0; k < pack_count(sub.arg); ++k) {
+                    const TArg& element = s->targs.data[pack_first(sub.arg) + k];
+                    s->type_lists.push(element.kind == ArgKind::Type ? element.type : 0);
+                    variant = hash_u64(variant ^ (element.kind == ArgKind::Type ? canonical(s, element.type) : 0) ^ (u64{sub.param} << 32) ^ k);
+                }
+                t.auto_pack = sub.param;
+                t.auto_pack_types = first;
+                t.auto_pack_count = pack_count(sub.arg);
+                continue;
+            }
             t.auto_params[t.auto_count] = sub.param;
             t.auto_types[t.auto_count++] = sub.arg.type;
             variant = hash_u64(variant ^ canonical(s, sub.arg.type) ^ (u64{sub.param} << 32));
         }
-        if (t.auto_count != 0) t.variant = hash_u64(variant ^ 0xD6E8FEB86659FD93ull) | 1;
+        if (t.auto_count != 0 || t.auto_pack != 0) t.variant = hash_u64(variant ^ 0xD6E8FEB86659FD93ull) | 1;
         for (u32 i = 0; i < t.auto_count; ++i) t.auto_variants[i] = t.variant;
     }
     if (t.variant == 0) {

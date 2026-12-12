@@ -6181,6 +6181,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     (site_scope.kind == ScopeKind::Namespace || static_member) && t->body_inst == 0) {
                     function = t->function;
                 }
+                // (Or a static data member of a class template's instance, typed in that instance,
+                // "inline static const FExternImpl Instance = { .GetInfo = +[](...) {...} };":
+                // its closure is that instance's.)
+                bool instance_member = site_scope.kind == ScopeKind::Class && site_scope.owner != 0 && (p->decls.data[site_scope.owner].flags & kDeclTemplated);
+                if (function == 0 && inside == 0 && site_sx != nullptr && !(site.flags & kDeclLocal) && instance_member && t->body_inst != 0) {
+                    function = t->function;
+                }
                 if (function == 0 && inside != 0) {
                     // (A lambda in the body of one in such an initializer: named, as that one is,
                     // with the variable, counted through its whole initializer.)

@@ -4212,11 +4212,17 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
     if (name.len == 0) return false;
     u32 index = note_used(m, name, pattern, var_inst, false);
     if (m->used.data[index].defined) return true;
-    // (Inside a pack's expansion the generator's substitutions would be lost: not made there.)
-    if (s->pack_subs.count != 0) return false;
+    // (Inside a pack's expansion, "(Bases<I>::Name, ...)": the instance names every argument,
+    // and the expansion's substitutions are set aside while it is made, then put back.)
+    u32 subs = s->pack_subs.count;
+    PackSub* kept = subs != 0 ? static_cast<PackSub*>(arena_push(m->scratch, u64{subs} * sizeof(PackSub), alignof(PackSub))) : nullptr;
+    if (subs != 0) std::memcpy(kept, s->pack_subs.data, u64{subs} * sizeof(PackSub));
+    s->pack_subs.truncate(0);
     u64 at = arena_pos(m->out);
     u32 failed = m->failed_globals.count;
     emit_global_made(m, pattern, type, var_inst);
+    s->pack_subs.truncate(0);
+    for (u32 i = 0; i < subs; ++i) s->pack_subs.push(kept[i]);
     if (m->failed_globals.count != failed) {
         arena_reset_to(m->out, at);
         return false;

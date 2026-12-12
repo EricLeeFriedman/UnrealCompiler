@@ -4600,11 +4600,23 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             set_count = found_count;
         } else {
             // (Or "&C::f" of several member functions of C, "CreateSP(this, &FEd::Reimport)".)
+            // (Or "F" alone of several members, some static, "OnValueChanged_Static(
+            // OnBoundTextChanged)": without "&" only a static one is named.)
             const Node& nn = p->nodes.data[named];
             u32 member = 0;
-            if (!address || nn.extra == 0 || nn.extra == nn.tok || !resolve_name(t, nn, &member, &set_inst) ||
-                !member_overloads(s, member, set_inst, set_fns, set_pointers, &set_count)) {
+            bool qualified = nn.extra != 0 && nn.extra != nn.tok;
+            if ((address && !qualified) || !resolve_name(t, nn, &member, &set_inst) || !member_overloads(s, member, set_inst, set_fns, set_pointers, &set_count)) {
                 return by_count;
+            }
+            if (!address) {
+                u32 kept = 0;
+                for (u32 i = 0; i < set_count; ++i) {
+                    if (type_of(s, set_pointers[i]).kind != TypeKind::Pointer) continue;
+                    set_fns[kept] = set_fns[i];
+                    set_pointers[kept++] = set_pointers[i];
+                }
+                set_count = kept;
+                if (set_count == 0) return by_count;
             }
             for (u32 i = 0; i < set_count; ++i) set_insts[i] = set_inst;
         }

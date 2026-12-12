@@ -1,0 +1,26 @@
+// ".OnValueChanged_Static(OnBoundTextChanged)" (SlateEditableTextLayout.h): a name of several
+// members, one static ("static void OnBoundTextChanged(SWidget&, FLayout&)") and one not
+// ("void OnBoundTextChanged()"), given without "&" to a member function template whose parameter
+// is a pointer to a function: only the static one is named, and the parameter picks it.
+template<class T> struct Identity { using Type = T; };
+struct Widget { int w; };
+struct Layout;
+struct Entry {
+    void (*fn)(Widget&, Layout&);
+    template<class... Vars> Entry& OnChanged(typename Identity<void (*)(Widget&, Layout&, Vars...)>::Type f, Vars...) { fn = f; return *this; }
+    template<class... Vars> Entry& OnChanged(typename Identity<void (*)(Widget&, int, Vars...)>::Type, Vars...) { return *this; }
+};
+struct Layout {
+    int changed;
+    static void OnBoundTextChanged(Widget& w, Layout& l) { l.OnBoundTextChanged(); l.changed += w.w; }
+    void OnBoundTextChanged() { changed += 100; }
+    static Entry Register(Entry& e) { e.OnChanged(OnBoundTextChanged); return e; }
+};
+int run() {
+    Entry e{};
+    Layout::Register(e);
+    Widget w{3};
+    Layout l{0};
+    e.fn(w, l);
+    return l.changed;
+}

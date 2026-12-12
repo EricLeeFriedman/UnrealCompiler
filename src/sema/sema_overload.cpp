@@ -2688,6 +2688,75 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffi
     return out;
 }
 
+// Whether constructor template `tmpl` takes a "std::initializer_list<...>" alone (any other
+// parameter has a default), its element type one the list deduces.
+static bool template_takes_list(Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
+    u32 fn = p->decls.data[tmpl].target;
+    if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return false;
+    u32 count = 0;
+    bool pack = false;
+    if (required_params(s, fn, &count, &pack) > 1 || count == 0) return false;
+    QualType written = decl_type_written(s, fn);
+    const Type wt = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+    if (wt.kind != TypeKind::Function || wt.c == 0) return false;
+    QualType param = s->type_lists.data[wt.b];
+    if (!is_unresolved(s, param)) return false;
+    Type pt = type_of(s, type_of(s, param).canonical);
+    if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pt = type_of(s, type_of(s, pt.a).canonical);
+    if (pt.kind != TypeKind::Record || pt.d == 0) return false;
+    u32 of = s->insts.data[pt.d].tmpl;
+    Str name = of != 0 && p->decls.data[of].name != 0 && p->decls.data[of].name < kNameSpecial ? ident_text(s, p->decls.data[of].name) : Str{};
+    return name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
+}
+
+// The braces `args` given whole, as one list, to the class's constructors: Chosen only where
+// the one chosen takes a std::initializer_list, its element type then `list_element`.
+static OverloadResult list_template_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init) {
+    OverloadResult out = {};
+    out.kind = Overload::Unknown;
+    if (argc > 8 || s->list_whole) return out;
+    Expr list = {};
+    list.type = canonical(s, args[0].type) & ~kQualMask;
+    list.category = kPrvalue;
+    list.is_list = true;
+    list.list_count = static_cast<u8>(argc);
+    list.list_category = args[0].category;
+    bool uniform = true;
+    for (u32 i = 0; i < argc; ++i) {
+        if (args[i].is_list || args[i].is_null || args[i].address_set != 0 || args[i].bit_width != 0) return out;
+        uniform = uniform && (canonical(s, args[i].type) & ~kQualMask) == list.type;
+    }
+    list.list_uniform = uniform && canonical_type(s, list.type).builtin != Builtin::Void;
+    if (argc >= 2) {
+        list.list_elems = s->type_lists.count + 1;
+        for (u32 i = 0; i < argc; ++i) {
+            QualType held = canonical(s, args[i].type);
+            s->type_lists.push(args[i].category != kPrvalue ? type_reference(s, held, args[i].category == kXvalue) : held);
+        }
+    }
+    // (Not inside itself: the class's copy constructor, given the list, would make its argument
+    // from the same braces.)
+    s->list_whole = true;
+    OverloadResult whole = constructors_in(s, cls, &list, 1, copy_init, false, false, false);
+    s->list_whole = false;
+    if (whole.kind != Overload::Chosen || whole.decl == 0) return out;
+    QualType type = decl_type(s, whole.decl, whole.inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return out;
+    Type first = canonical_type(s, s->type_lists.data[ft.b]);
+    if (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) first = canonical_type(s, first.a);
+    if (first.kind != TypeKind::Record || first.d == 0) return out;
+    const Inst& li = s->insts.data[first.d];
+    u32 of = li.tmpl;
+    Str name = of != 0 && s->p->decls.data[of].name != 0 && s->p->decls.data[of].name < kNameSpecial ? ident_text(s, s->p->decls.data[of].name) : Str{};
+    if (!(name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) || li.arg_count != 1) return out;
+    const TArg element = s->targs.data[li.first_arg];
+    if (element.kind != ArgKind::Type || element.type == 0 || is_unresolved(s, element.type)) return out;
+    whole.list_element = element.type;
+    return whole;
+}
+
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
     return constructors_for(s, cls, args, argc, copy_init, braces, false);
 }
@@ -2728,6 +2797,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     QualType any_element = 0;     // the element type every constructor from a list takes, or kAnyElements if they differ
     const QualType kAnyElements = ~QualType{0};
     bool default_ctor = false;  // one that takes no arguments, or a template that may
+    bool template_lists = false;  // a constructor template from "std::initializer_list<E>", E deduced
     const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
     u32 steps = 0;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
@@ -2737,6 +2807,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         any_declared = true;
         if (d.kind != DeclKind::Function) {
             default_ctor = true;
+            template_lists = template_lists || (d.kind == DeclKind::FunctionTemplate && template_takes_list(s, x));
             continue;
         }
         QualType type = decl_type(s, x, env);
@@ -2873,6 +2944,14 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 }
                 if (!none) return out;
             }
+        }
+        if (template_lists && list_constructors == 0 && argc != 0) {
+            // A constructor template from "std::initializer_list<E>", E deduced from the list's
+            // initializers ("TMultiChannelValue(std::initializer_list<OtherType>)", given
+            // "Out = { In }"): braces mean it before any other where it can take the list
+            // whole, [over.match.list]. Otherwise the others, as for parentheses.
+            OverloadResult whole = list_template_constructor(s, cls, args, argc, copy_init);
+            if (whole.kind == Overload::Chosen) return whole;
         }
         if (!any_declared && !inherits && !same_class_argument) {
             // An aggregate, or "T{}" of a class with no constructor of its own: its members are

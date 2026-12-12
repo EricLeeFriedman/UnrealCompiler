@@ -1,0 +1,14 @@
+// A braced argument of one object, "FLinkerInstancingContext C({Tag})": the copy constructor's
+// parameter is copy-list-initialized from it, which no explicit constructor does, so only the
+// explicit constructor from a TSet<FName> takes it; nor is a bool made of an object of a class
+// with no conversion function.
+struct N { int v; };
+template <class T> struct Set { T first; Set(T t) : first(t) {} };
+struct Ctx {
+  int k;
+  Ctx(const Ctx& o) : k(o.k + 100) {}
+  explicit Ctx(Set<N> tags) : k(tags.first.v) {}
+  explicit Ctx(bool b) : k(b ? 7 : 8) {}
+};
+const N Tag = {5};
+int run() { Ctx c({Tag}); Ctx d({true}); return c.k + d.k * 10; }

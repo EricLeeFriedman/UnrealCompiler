@@ -1041,6 +1041,13 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             Expr element = expr_of_declared(s, arg.type, false);
             if (target_kind == TypeKind::Builtin) {
                 if ((canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) return conv_of(Rank::Exact);
+                // (An object of a class with no conversion function to a number or a pointer
+                // makes none, "bool" given {FName}.)
+                if (canonical_type(s, arg.type).kind == TypeKind::Record) {
+                    u32 fn = 0;
+                    u32 fn_inst = 0;
+                    if (scalar_conversion(s, canonical(s, arg.type) & ~kQualMask, false, &fn, &fn_inst) == 0) return conv_of(Rank::None);
+                }
                 return conv_of(Rank::Unknown);
             }
             Conv c = convert(s, element, target, false, false, 0);
@@ -1232,12 +1239,15 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         if (!to_list && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (One initializer, whose type is known: not, where no constructor of the class takes
             // it in braces, "TMap" of FStringFormatArg given {uint32} beside a TArray of them.
-            // Whether it is an lvalue is not known, so it must fit as neither.)
+            // Whether it is an lvalue is not known, so it must fit as neither. An argument is
+            // copy-list-initialized: an explicit constructor makes no conversion of it,
+            // "FLinkerInstancingContext({Tag})" by its copy constructor beside its explicit
+            // one from a TSet<FName>.)
             Expr element = expr_of_declared(s, arg.type, false);
             element.category = kLvalue;
-            if (constructors_for(s, target, &element, 1, false, true, true).kind == Overload::None) {
+            if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None) {
                 element.category = kPrvalue;
-                if (constructors_for(s, target, &element, 1, false, true, true).kind == Overload::None) return conv_of(Rank::None);
+                if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
         Conv c = conv_of(to_list ? Rank::Conversion : Rank::User);

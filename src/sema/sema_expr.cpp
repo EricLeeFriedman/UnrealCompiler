@@ -6934,6 +6934,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // implicitly, "static_cast<Base*>(derived)": well-formed.
             bool is_static = n.kind == NodeKind::CStyleCast || kw_at(s, n.tok) == Kw::static_cast_;
             QualType target = node_type(t, n.first);
+            // (To void, "decltype(AppendChar(Char), (void)0)": any value, discarded.)
+            if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Builtin && canonical_type(s, target).builtin == Builtin::Void) return 1;
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record && expr_converts(s, from, target) == 1) return 1;
             // To a class: as "T t(e)" would make it, by a constructor chosen for the value
             // ("static_cast<TStringView>(declval<FString&>())", UE::CConvertibleTo's test).

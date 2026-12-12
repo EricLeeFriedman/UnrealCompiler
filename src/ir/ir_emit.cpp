@@ -7936,6 +7936,47 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         v.text = Str{text, static_cast<u64>(len)};
         return v;
     }
+    if (str_eq(name, str_lit("__builtin_wmemchr")) && argc == 3) {
+        // The first of `count` 16-bit characters from `where` that is `c`, or null: a loop, as
+        // clang writes it (the C library's wmemchr is not a function to call on Windows).
+        Val where = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        Str c = to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 16, false}, false);
+        if (e->why != nullptr) return Val{};
+        Str count = to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 64, false}, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        u32 from = e->block;
+        u32 head = e->labels++;
+        u32 test = e->labels++;
+        u32 next = e->labels++;
+        u32 done = e->labels++;
+        branch(e, head);
+        begin_block(e, head);
+        Str at = temp_name(e);
+        Str left = temp_name(e);
+        Str next_at = temp_name(e);
+        Str next_left = temp_name(e);
+        putf(e->out, "  %.*s = phi ptr [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(at), S(where.text), from, S(next_at), next);
+        putf(e->out, "  %.*s = phi i64 [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(left), S(count), from, S(next_left), next);
+        Str none = temp_name(e);
+        putf(e->out, "  %.*s = icmp eq i64 %.*s, 0\n", S(none), S(left));
+        branch_if(e, none, done, test);
+        begin_block(e, test);
+        Str ch = temp_name(e);
+        Str same = temp_name(e);
+        putf(e->out, "  %.*s = load i16, ptr %.*s, align 2\n", S(ch), S(at));
+        putf(e->out, "  %.*s = icmp eq i16 %.*s, %.*s\n", S(same), S(ch), S(c));
+        branch_if(e, same, done, next);
+        begin_block(e, next);
+        putf(e->out, "  %.*s = getelementptr inbounds i16, ptr %.*s, i64 1\n", S(next_at), S(at));
+        putf(e->out, "  %.*s = sub i64 %.*s, 1\n", S(next_left), S(left));
+        branch(e, head);
+        begin_block(e, done);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = phi ptr [ null, %%L%u ], [ %.*s, %%L%u ]\n", S(v.text), head, S(at), test);
+        return v;
+    }
     if (str_eq(name, str_lit("__builtin_char_memchr")) && argc == 3) {
         // memchr, the C library's.
         Val where = rvalue(e, args[0]);

@@ -1,0 +1,6 @@
+struct Arr { int* data; int n; Arr() : data(nullptr), n(0) {} ~Arr() { delete[] data; } void Add(int v) { int* d = new int[n + 1]; for (int i = 0; i < n; ++i) d[i] = data[i]; d[n++] = v; delete[] data; data = d; } };
+struct Registry {
+    static void Register(int v) { Classes.Add(v); }
+    __declspec(dllexport) inline static Arr Classes;
+};
+int run() { Registry::Register(5); return Registry::Classes.data[0]; }

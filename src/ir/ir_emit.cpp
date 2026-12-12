@@ -9077,6 +9077,14 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             body_pack_end(&e->typer, use, before);
         }
     }
+    // (The elements no initializer is written for are made as by "{}": objects by their
+    // constructors, "Name Names[2] = {};".)
+    if (!elided && index < c.b && canonical_type(s, c.a).kind == TypeKind::Record && !default_does_nothing(e, c.a & ~kQualMask, 0)) {
+        for (; index < c.b && e->why == nullptr; ++index) {
+            construct_into(e, c.a & ~kQualMask, 0, true, offset_address(e, to, index * element_size));
+            flush_temps(e);
+        }
+    }
     return item;
 }
 
@@ -16235,6 +16243,17 @@ void emit_variable(Module* m, u32 var) {
     }
     QualType type = decl_type(s, var, inst);
     if (type == 0 || is_unresolved(s, type)) return;
+    if (home.kind == ScopeKind::Class && home.owner != 0 && d.parent != home.owner && canonical_type(s, type).kind == TypeKind::Array &&
+        ((canonical_type(s, type).flags & kTypeIncomplete) || canonical_type(s, type).b == 0)) {
+        // (A static member array defined outside its class with no bound, "uint8
+        // FShiftBucketParameters::ShiftTagBuckets[] = {};": the bound its class declares.)
+        for (u32 child = p->decls.data[home.owner].first_child; child != 0; child = p->decls.data[child].next) {
+            if (p->decls.data[child].kind != DeclKind::Var || p->decls.data[child].name != d.name) continue;
+            QualType declared = decl_type(s, child, inst);
+            if (declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Array && !(canonical_type(s, declared).flags & kTypeIncomplete)) type = declared;
+            break;
+        }
+    }
     if (canonical_type(s, type).kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete)) {
         emit_array_variable(m, var, type, inst);
         return;
@@ -16740,6 +16759,11 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         // (Each object file's, and exported with the DLL where its class declares it so.)
         bool comdat_unused = false;
         if (std::strstr(variable_linkage(s, var, &comdat_unused), "dllexport") != nullptr) inline_linkage = "linkonce_odr dso_local dllexport ";
+    }
+    // (An inline static member exported with its DLL, "UE_API inline static TSet<...> X;": kept
+    // by the program and exported, as clang-cl has it.)
+    if (!outside_class && !for_instance && explicitly == 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && sema_declspec(s, var, str_lit("dllexport"))) {
+        inline_linkage = "weak_odr dso_local dllexport ";
     }
     // (So is a static member declared constexpr in its class: inline.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, var, Kw::constexpr_)) is_inline = true;
@@ -19008,7 +19032,19 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
         // A variable of a namespace, or a static member's definition outside its class.
-        if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) emit_variable(m, decl);
+        if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) {
+            emit_variable(m, decl);
+            continue;
+        }
+        // (And an inline static member its DLL exports, which each module defines whether it uses
+        // it or not, "UE_API inline static FOnAddAudioMeter OnAddAudioMeter;".)
+        u32 owner = p->scopes.data[d.scope].owner;
+        if (m->pch_object || owner == 0 || (d.flags & (kDeclTemplated | kDeclHidden)) || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) ||
+            decl_is_dependent(s, owner) || !has_specifier(s, decl, Kw::inline_) || !sema_declspec(s, decl, str_lit("dllexport"))) {
+            continue;
+        }
+        QualType exported_type = decl_type(s, decl, 0);
+        if (exported_type != 0 && !is_unresolved(s, exported_type)) emit_global_made(m, decl, exported_type, 0);
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         const Decl& d = p->decls.data[decl];

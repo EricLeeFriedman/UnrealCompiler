@@ -90,6 +90,10 @@ u32 param_depth(Sema* s, u32 param) {
         for (u32 c = owner != 0 && inner == 0 ? p->decls.data[owner].first_child : 0; c != 0 && inner == 0; c = p->decls.data[c].next) {
             if (p->decls.data[c].kind == DeclKind::Param && p->scopes.data[p->decls.data[c].scope].kind == ScopeKind::Function) inner = p->decls.data[c].scope;
         }
+        // (A function with no parameters has the scope all the same, opened after its heads'.)
+        for (u32 sc = heads + 1, steps = 0; owner != 0 && inner == 0 && sc < p->scopes.count && steps < 64; ++sc, ++steps) {
+            if (p->scopes.data[sc].owner == owner && p->scopes.data[sc].kind == ScopeKind::Function) inner = sc;
+        }
         // (Past the scope that redirects a member defined outside its class to the class's: to
         // where it is written.)
         u32 around = inner != 0 ? p->scopes.data[inner].parent : 0;

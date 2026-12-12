@@ -19,8 +19,17 @@ Builder<T..., char> Impl<Seq<int, I...>, T...>::AddTag(int k) { return Builder<T
 template <class... T, int... I>
 template <class U>
 int Impl<Seq<int, I...>, T...>::Add(U u) { return n + (int)u + (int)sizeof...(T); }
+int run2();
 int run() {
     Impl<Seq<int, 0>, float> a{4};
     Impl<Seq<int>> b{0.0, 9};
-    return a.Add(3) + b.Add(2) + a.AddTag(1).n + b.AddTag(2).n;
+    return a.Add(3) + b.Add(2) + a.AddTag(1).n + b.AddTag(2).n + run2();
 }
+template <class... T> struct Mutual { int n; };
+template <class... T> struct Impl2;
+template <> struct Impl2<Seq<int>> { double pad; int n; Mutual<> AddMutual(); };
+template <class... T, int... I> struct Impl2<Seq<int, I...>, T...> { int n; Mutual<T...> AddMutual(); };
+inline Mutual<> Impl2<Seq<int>>::AddMutual() { return Mutual<>{n}; }
+template <class... T, int... I>
+Mutual<T...> Impl2<Seq<int, I...>, T...>::AddMutual() { Mutual<T...> b{}; b.n = n + 1; return b; }
+int run2() { Impl2<Seq<int, 0>, float> a{4}; return a.AddMutual().n; }

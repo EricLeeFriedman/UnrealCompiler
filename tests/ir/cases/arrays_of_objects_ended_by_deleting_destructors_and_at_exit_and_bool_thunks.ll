@@ -37,17 +37,23 @@ L2:
   %t6 = getelementptr inbounds i8, ptr %v35, i64 4
   call void @llvm.memset.p0.i64(ptr align 4 %t6, i8 0, i64 4, i1 false)
   store i32 200, ptr %t6, align 4
-  %t7 = call i32 @atexit(ptr @"static.end.0")
+  %t7 = getelementptr inbounds i8, ptr %v35, i64 8
+  %t8 = getelementptr inbounds i8, ptr %v35, i64 12
+  %t9 = getelementptr inbounds i8, ptr %v35, i64 16
+  %t10 = getelementptr inbounds i8, ptr %v35, i64 20
+  %t11 = getelementptr inbounds i8, ptr %v35, i64 24
+  %t12 = getelementptr inbounds i8, ptr %v35, i64 28
+  %t13 = call i32 @atexit(ptr @"static.end.0")
   call void @_Init_thread_footer(ptr @"static.35.0.guard")
   br label %L3
 L3:
-  %t8 = sext i32 0 to i64
-  %t9 = mul i64 %t8, 4
-  %t10 = getelementptr inbounds i8, ptr @"static.35.0", i64 %t9
-  %t11 = load i32, ptr %t10, align 4
-  %t12 = load i32, ptr %v33, align 4
-  %t13 = add nsw i32 %t11, %t12
-  ret i32 %t13
+  %t14 = sext i32 0 to i64
+  %t15 = mul i64 %t14, 4
+  %t16 = getelementptr inbounds i8, ptr @"static.35.0", i64 %t15
+  %t17 = load i32, ptr %t16, align 4
+  %t18 = load i32, ptr %v33, align 4
+  %t19 = add nsw i32 %t17, %t18
+  ret i32 %t19
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {

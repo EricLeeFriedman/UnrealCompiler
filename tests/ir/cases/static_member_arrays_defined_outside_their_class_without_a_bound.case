@@ -1,0 +1,8 @@
+struct Name { int i; Name() : i(3) {} };
+struct Params {
+    static unsigned char Buckets[4];
+    static Name Names[2];
+};
+unsigned char Params::Buckets[] = {};
+Name Params::Names[] = {};
+int run() { ++Params::Buckets[2]; return Params::Buckets[2] + Params::Names[1].i; }

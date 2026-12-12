@@ -3559,9 +3559,11 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
             t->invalid = true;
             return unknown();
         }
-        if (t->judging && result != nullptr && *result != 0 && lambda_pack_param(s, c.a) == 0) {
+        if (t->judging && result != nullptr && *result != 0 && lambda_pack_param(s, c.a) == 0 && c.b == 0) {
             // (Judged: an argument that certainly does not convert to its parameter, "is
-            // [](A&){} invocable with a B&", makes no call.)
+            // [](A&){} invocable with a B&", makes no call. Not of a lambda written in one with
+            // template parameters, "[](const ProxyType* Proxy)" in "[]<typename ProxyType>(...)":
+            // its parameters' types are those of the closure's own binding, not the written ones.)
             u32 arg = p->nodes.data[callee].next;
             for (u32 param = p->nodes.data[c.a].ref, i = 0; param != 0 && i < argc && i < p->nodes.data[c.a].op; param = p->decls.data[param].next, ++i) {
                 Expr given = {};

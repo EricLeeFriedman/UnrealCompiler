@@ -9905,6 +9905,13 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
     const Parser* p = s->p;
     u32 definition = function_definition(s, fn, inst);
     u32 body = definition != 0 ? p->decls.data[definition].init : 0;
+    if (body == 0) {
+        // A deleted one, "auto operator+(FUdpMessagingTime Other) const = delete;": no call of it
+        // is made, so what it returns is never asked; taken as void, for overload resolution to
+        // judge it by its parameters.
+        const DeclSyntax* sx = syntax_or_null(s, fn);
+        if (sx != nullptr && (sx->extra & kSyntaxDeleted)) return type_builtin(s, Builtin::Void);
+    }
     if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return 0;
     u32 block = 0;
     for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {

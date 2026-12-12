@@ -2929,7 +2929,7 @@ bool plain_aggregate(Sema* s, QualType record) {
     Why why = Why::None;
     const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
     if (layout == nullptr || layout->vbase_count != 0 || layout->base_count != 0) return false;
-    if (layout->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic | kLayoutVbptr)) return false;
+    if (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic | kLayoutVbptr)) return false;
     for (u32 i = 0; i < layout->field_count; ++i) {
         if (s->p->decls.data[s->field_decls.data[layout->first_field + i]].kind != DeclKind::Field) return false;
     }
@@ -2949,7 +2949,8 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
     const Type c = canonical_type(s, record);
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
-    if (layout == nullptr || !plain_aggregate(s, record)) return fail(e, Why::Call);
+    // (A destructor of its own keeps it out of a constant.)
+    if (layout == nullptr || (layout->flags & kLayoutUserCtorDtor) || !plain_aggregate(s, record)) return fail(e, Why::Call);
     bool is_union = (layout->flags & kLayoutUnion) != 0;
     u32 offset = 0;
     for (u32 i = 0; i < layout->field_count; ++i) {
@@ -5203,11 +5204,26 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             return false;
         }
     }
+    const Decl d = p->decls.data[decl];
+    if (d.init == 0 && d.kind == DeclKind::Var) {
+        // A static data member declared in its class and defined with its value outside,
+        // "static const SIZE_T N;" then "const SIZE_T C::N = 12;": the definition's value.
+        // (A member defined outside its class is not among the class's names.)
+        const Scope& scope = p->scopes.data[d.scope];
+        if (d.scope != 0 && scope.kind == ScopeKind::Class && d.parent == scope.owner && !(d.flags & kDeclTemplated)) {
+            outside_definitions(s);
+            const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+            for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+                u32 x = s->outside_list.data[at - 1].decl;
+                const Decl& o = p->decls.data[x];
+                if (o.kind == DeclKind::Var && o.init != 0 && !(o.flags & kDeclTemplated)) return variable_value(s, x, inst, out, why);
+            }
+        }
+    }
     Why reason = Why::None;
     bool ok = false;
     Value result = {};
     QualType result_type = 0;
-    const Decl d = p->decls.data[decl];
     // (A constexpr object of a class with no initializer, "static constexpr tracked_t tracked;":
     // made by its default constructor, which must be constexpr.)
     bool made_by_default = false;

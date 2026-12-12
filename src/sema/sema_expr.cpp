@@ -266,6 +266,8 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     return true;
 }
 
+}  // namespace
+
 // A member defined outside its class is not among the class's names: they are gathered
 // once, by class and name.
 void outside_definitions(Sema* s) {
@@ -283,6 +285,8 @@ void outside_definitions(Sema* s) {
         *head = static_cast<u32>(s->outside_list.count);
     }
 }
+
+namespace {
 
 u32 member_specialization_inst(Sema* s, u32 function);
 
@@ -3288,10 +3292,12 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         ident = name.ident;
     }
     Entity cls = {};
-    if (n.tok > 0 && tok_is(s, n.tok - 1, Tok::ColonColon)) {
+    // (After "template", "p->B::template f<T>()": the qualifier ends before it.)
+    u32 after = n.tok >= 2 && kw_at(s, n.tok - 1) == Kw::template_ && tok_is(s, n.tok - 2, Tok::ColonColon) ? n.tok - 1 : n.tok;
+    if (after > 0 && tok_is(s, after - 1, Tok::ColonColon)) {
         // "this->_Base::fetch_add(x)": the member as the class the qualifier names has it (a
         // base of the object's class). Only a qualifier of names, "A::B::".
-        u32 start = n.tok - 1;
+        u32 start = after - 1;
         for (u32 steps = 0; steps < 16 && start >= 2 && tok_is(s, start, Tok::ColonColon); ++steps) {
             if (tok_at(s, start - 1).kind == Tok::Identifier) {
                 start -= 2;
@@ -3310,12 +3316,12 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             start = at - 2;
         }
         ++start;
-        if (start >= n.tok - 1 || !(tok_is(s, start - 1, Tok::Arrow) || tok_is(s, start - 1, Tok::Period))) return false;
+        if (start >= after - 1 || !(tok_is(s, start - 1, Tok::Arrow) || tok_is(s, start - 1, Tok::Period))) return false;
         if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
         QualType qualifier = 0;
         bool is_namespace = false;
         Why qualifier_why = Why::None;
-        if (start + 1 == n.tok - 1) {
+        if (start + 1 == after - 1) {
             // One name, which the parser does not look up after "->": a type the object's class
             // has ("_Base", a typedef of its base).
             u32 named = 0;
@@ -3350,7 +3356,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             // (Or a template's type parameter, "a.TGeometryA::BoundingBox()": what it is here.)
             if (qualifier == 0) qualifier = template_param_named(t, tok_at(s, start).ident);
         }
-        if (qualifier == 0 && !read_qualifier(s, start, n.tok - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) return false;
+        if (qualifier == 0 && !read_qualifier(s, start, after - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) return false;
         if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
         const Type qc = canonical_type(s, qualifier);
         if (qc.kind != TypeKind::Record) return false;

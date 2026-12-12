@@ -1,0 +1,25 @@
+// A class whose only special member of its own is a destructor is still an aggregate
+// ([dcl.init.aggr]/1 names only constructors), so "{ { L, L, L } }" fills its array member,
+// each pointer converted to void* (FChannel::ReadNew, returning an FChannel::Iter).
+int Count;
+struct C {
+  struct Iter { ~Iter(); void* Inner[3]; };
+  static Iter Read(C* L);
+  int v;
+};
+C::Iter::~Iter() { ++Count; }
+C::Iter C::Read(C* L) { if (!L) return {}; return { { L, L, L } }; }
+struct P { ~P() { ++Count; } int a; long b[2]; };
+int run() {
+  C c{5};
+  int r = 0;
+  {
+    C::Iter i = C::Read(&c);
+    r += static_cast<C*>(i.Inner[2])->v;
+    C::Iter j = C::Read(nullptr);
+    r += j.Inner[0] == nullptr ? 10 : 0;
+    P p = {1, {2, 3}};
+    r += p.a + int(p.b[0] + p.b[1]) * 100;
+  }
+  return r + Count * 1000;
+}

@@ -400,6 +400,8 @@ bool sema_exported_base(Sema* s, u32 inst);
 // The definition outside its class template of static data member `var`, written for every
 // instance ("template <class T> X C<T>::v;"), or 0.
 u32 sema_template_member_definition(Sema* s, u32 var);
+// Gathers the members defined outside their classes into Sema::outside_defs, by class and name.
+void outside_definitions(Sema* s);
 // Whether the member `field` is a bit-field, and how many bits wide (0 if that is not known).
 u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field);
 void body_begin(Sema* s, Typer* t, u32 function, u32 inst);

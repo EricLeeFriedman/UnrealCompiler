@@ -1299,6 +1299,7 @@ struct Candidate {
     bool reversed;     // an operator== tried with its operands swapped
     u8 implicit;       // a constructor the class does not declare: kImplicit, and `decl` is 0
     bool has_object;   // the first conversion is the object's a member is called on, not an argument's
+    bool static_object;  // and the member is static: that conversion is neither better nor worse than any
     Conv conv[kMaxArgs + 1];
     u32 conv_count;
 };
@@ -1705,6 +1706,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         c.conv[c.conv_count++] = conv_of(Rank::Exact);  // a static member: the object does not matter
         c.conv[0].perfect = true;
         c.has_object = true;
+        c.static_object = true;
     }
     bool maybe = (c.is_template && !deduced) || (c.has_object && c.conv[0].rank == Rank::Unknown);
     // (A template whose arguments are not deduced: a parameter whose type names none of them,
@@ -2185,6 +2187,9 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     bool b_better = false;
     u32 n = min_of(a.conv_count, b.conv_count);
     for (u32 i = 0; i < n; ++i) {
+        // (The object of a call of a static member is compared with nothing, [over.match.best]/2:
+        // a static member of a base beside a member of the class itself ties there.)
+        if (i == 0 && a.has_object && b.has_object && (a.static_object || b.static_object)) continue;
         // A reversed candidate's conversions are in the other order.
         const Conv& ca = a.conv[a.reversed && n == 2 ? 1 - i : i];
         const Conv& cb = b.conv[b.reversed && n == 2 ? 1 - i : i];

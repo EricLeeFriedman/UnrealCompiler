@@ -1,0 +1,11 @@
+// "S(a, b).Solve()" where S's constructor takes "const VT&" and VT is "using VT = V<T>;": the
+// implicit guide sees through the member alias to V<T>, from which T is deduced
+// (UnrealMath.cpp's SegmentDistToSegment_Solver(A1, B1, A2, B2).Solve(...)).
+template <class T> struct V { T x; };
+template <class T> struct S {
+  using VT = V<T>;
+  S(const VT& a, const VT& b) : s(a.x + b.x) {}
+  T s;
+  T Solve() const { return s; }
+};
+int run() { V<int> a{1}, b{2}; V<long long> c{30}, d{40}; return S(a, b).Solve() + (int)S(c, d).Solve(); }

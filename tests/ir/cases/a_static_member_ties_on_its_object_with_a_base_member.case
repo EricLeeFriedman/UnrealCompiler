@@ -1,0 +1,23 @@
+// In a class derived from F, "Access(c, 1, t)" finds F's member Access(const C&, uint8, E) and
+// F's static member template Access(const C&, uint8, L&): the object's conversion to F (a
+// derived-to-base one) is compared with nothing for the static member, [over.match.best], so
+// the two tie on the arguments and the function that is no template is chosen
+// (FVertexFactory::AccessStreamComponent called from a vertex factory's lambda).
+enum class E : unsigned char { A, B };
+struct C { int v; };
+struct List { int n; int AddUnique(int v) { n += v; return n; } };
+struct F {
+  int Access(const C& c, unsigned char i, E t) { return t == E::A ? 100 + i : 7; }
+  template <class L> static int Access(const C& c, unsigned char i, L& out) { return out.AddUnique(c.v) + i; }
+  static int Pick(long) { return 1; }
+  List Streams;
+};
+struct G : F {
+  int Pick(int) { return 2; }
+  int Init() {
+    auto add = [this](E t, bool b) { C c{3}; return Access(c, 1, t) + (b ? Access(c, 2, Streams) : 0); };
+    E b = E::B;
+    return add(E::A, true) + Access(C{4}, 5, Streams) * 10 + Access(C{1}, 0, b) * 1000 + Pick(0) * 10000;
+  }
+};
+int run() { G g{}; return g.Init(); }

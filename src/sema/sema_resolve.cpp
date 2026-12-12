@@ -523,6 +523,12 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                         !(s->p->decls.data[ut.a].flags & kDeclPack)) {
                         return named_type(s, type_typedef(s, decl, under, 0), tok);
                     }
+                    // (Or a specialization of another template with the parameters for its
+                    // arguments, "using VectorType = UE::Math::TVector<T>;", which the guide
+                    // deduces them from.)
+                    if (ut.kind == TypeKind::Record && ut.d != 0 && s->insts.data[ut.d].tmpl != 0) {
+                        return named_type(s, type_typedef(s, decl, under, 0), tok);
+                    }
                 }
                 if (outside) return named_late(s, tok);
                 // (One declared in a lambda with "auto" parameters that names them, "using FType =

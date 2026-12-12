@@ -1,0 +1,25 @@
+// "STableRow::FArguments()" in a row class derived from SMultiColumnTableRow<T>, which derives
+// from STableRow<T> and is declared ahead of its definition: the name injected into the
+// grandparent is that specialization, found through the base's definition (not its
+// declaration ahead, which has no bases written).
+template<class T> class Row;
+class ITableRow { public: int z; };
+template<class T> class Row : public ITableRow {
+public:
+    struct FArguments { int s; FArguments() : s(4) {} FArguments& Show(bool b) { s += b ? 10 : 0; return *this; } };
+    int got;
+    void Construct(const FArguments& a, int owner) { got = a.s + owner; }
+};
+template<class T> class MultiRow;
+template<class T> class MultiRow : public Row<T> {
+public:
+    void Construct(const typename Row<T>::FArguments& a, int owner) { Row<T>::Construct(a, owner * 2); }
+};
+template<class T> struct SP { T* p; };
+struct Elem {};
+class Mine final : public MultiRow<SP<Elem>> {
+public:
+    int size() { Row* p = nullptr; return (p == nullptr ? 100 : 0) + static_cast<int>(sizeof(Row::FArguments)); }
+    void Build(int owner) { MultiRow<SP<Elem>>::Construct(Row::FArguments().Show(true), owner); }
+};
+int run() { Mine m; m.Build(3); return m.got + m.size(); }

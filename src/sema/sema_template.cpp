@@ -1593,6 +1593,39 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
         if (result != 0 && canonical(s, result) != canonical(s, made)) return 0;
         result = made;
     }
+    if (result == 0 && argc != 0 && steps == 0) {
+        // No constructor declared: an aggregate's guide takes its fields in order, "TRangeTuple{
+        // TTuple<...>(...) }", [over.match.class.deduct]/1.5 (of a class with no bases here).
+        u32 aggregate = defined != 0 ? defined : cls;
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        Why base_why = Why::None;
+        if (!class_bases(s, aggregate, 0, &bases, &base_count, &base_why) || base_count != 0) return 0;
+        Deduction deduction = {};
+        deduction_begin(s, &deduction, tmpl);
+        if (deduction.count == 0 || deduction.count >= kMaxParams) return 0;
+        deduction.class_params = true;
+        u32 i = 0;
+        bool fits = true;
+        for (u32 c = p->decls.data[aggregate].first_child; c != 0 && i < argc && fits; c = p->decls.data[c].next) {
+            const Decl& fd = p->decls.data[c];
+            if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember) return 0;
+            if (fd.kind != DeclKind::Field) continue;
+            if ((fd.flags & kDeclPack) || args[i].type == 0 || args[i].is_list) return 0;
+            QualType param = decl_type_written(s, c);
+            if (param == 0) return 0;
+            if (is_unresolved(s, param)) fits = deduce_from_argument(&deduction, param, args[i]);
+            ++i;
+        }
+        if (i != argc || !fits) return 0;
+        if (deduce_defaults(s, &deduction, tmpl, parent) != 1) return 0;
+        for (u32 k = 0; k < deduction.count; ++k) {
+            if (deduction.slots[k].kind == ArgKind::None) return 0;
+        }
+        result = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
+        if (result == 0 || is_unresolved(s, result)) return 0;
+        return result;
+    }
     if (result == 0 && argc == 0 && steps == 0) {
         // No constructor declared: the one the class is given, which takes nothing, is a guide
         // whose parameters all take their defaults ("TLess()", "Box{}").
@@ -2083,6 +2116,18 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             continue;
         }
         const DeclSyntax* sx = syntax_or_null(s, param);
+        bool own_default = pd.kind == DeclKind::TemplateValueParam ? pd.init != 0 : sx != nullptr && sx->spec_first != 0;
+        if (!own_default && p->decls.data[tmpl].kind == DeclKind::ClassTemplate) {
+            // (Its default written on another declaration of the template, "template <typename
+            // Allocator = FDefaultBitArrayAllocator> class TBitArray;" after one with none.)
+            const TemplateInfo* ti = info_or_null(s, tmpl);
+            TArg given = {};
+            Why why = Why::None;
+            if (ti == nullptr || !default_arg(s, ti, parent, i, d->slots, i, &given, &why)) return why == Why::Substitution ? 0 : -1;
+            if (arg_is_dependent(s, given)) return -1;
+            d->slots[i] = given;
+            continue;
+        }
         u32 temp = temp_inst(s, tmpl, parent, d->slots, i);
         Env env = {temp, param};
         if (pd.kind == DeclKind::TemplateTypeParam) {

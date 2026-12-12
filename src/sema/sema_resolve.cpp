@@ -598,7 +598,11 @@ static QualType specialization_among_bases(Sema* s, u32 cls, u32 inst, u32 tmpl,
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;
-    if (depth > 16 || (info_of(s, cls, inst)->state & kInfoBasesBusy) || !class_bases(s, cls, inst, &bases, &count, &why)) return 0;
+    // (Read where the class is defined: "cls" may be a declaration of it ahead of that.)
+    u32 def = 0;
+    u32 env = 0;
+    if (depth > 16 || !class_pattern(s, cls, inst, &def, &env, &why)) return 0;
+    if ((info_of(s, def, env)->state & kInfoBasesBusy) || !class_bases(s, def, env, &bases, &count, &why)) return 0;
     QualType found = 0;
     for (u32 i = 0; i < count; ++i) {
         const BaseSpec base = bases[i];

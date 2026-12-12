@@ -1326,14 +1326,21 @@ bool simple_declarator(Sema* s, u32 decl, Tok* op) {
 }
 
 // "auto** x" and "auto* const x": a declarator of pointers alone, each '*' with the qualifiers
-// written after it (in `quals`, the first '*' first). False for any other.
-static bool pointer_declarator(Sema* s, u32 decl, u32* quals, u32* count) {
+// written after it (in `quals`, the first '*' first). False for any other. (Or a reference to
+// such a pointer, "auto*& x": `ref` is its '&' or '&&', else Tok::None.)
+static bool pointer_declarator(Sema* s, u32 decl, u32* quals, u32* count, Tok* ref) {
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
     u32 name = s->p->decls.data[decl].tok;
     if (sx->decl_first >= name || sx->decl_end != name + 1) return false;
     *count = 0;
+    *ref = Tok::None;
     for (u32 tok = sx->decl_first; tok < name; ++tok) {
+        if (*ref != Tok::None) return false;
+        if (*count != 0 && (tok_is(s, tok, Tok::Amp) || tok_is(s, tok, Tok::AmpAmp))) {
+            *ref = tok_at(s, tok).kind;
+            continue;
+        }
         if (tok_is(s, tok, Tok::Star)) {
             if (*count == 8) return false;
             quals[(*count)++] = 0;
@@ -1540,6 +1547,10 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     } else if (d.init != 0) {
         args[0] = type_expr(t, d.init, depth + 1);
         if (args[argc++].type == 0) return 0;
+    } else if (range_statement_of(s, decl) != 0) {
+        // "for (TObjectPtr Texture : Textures)": deduced from an element of the range.
+        args[0] = auto_source(t, decl, depth + 1);
+        if (args[argc++].type == 0) return 0;
     }
     return deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok);
 }
@@ -1582,7 +1593,8 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     u32 stars = 0;
     if (!is_auto) return unknown();
     if (!simple_declarator(s, decl, &op)) {
-        if (!pointer_declarator(s, decl, star_quals, &stars)) return unknown();
+        Tok ref = Tok::None;
+        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return unknown();
         op = Tok::Star;
     }
     Expr e = auto_source(t, decl, depth);
@@ -9550,7 +9562,9 @@ QualType body_auto_type(Typer* t, u32 decl) {
     if (!simple_declarator(s, decl, &op)) {
         u32 star_quals[8] = {};
         u32 stars = 0;
-        return pointer_declarator(s, decl, star_quals, &stars) ? e.type : 0;
+        Tok ref = Tok::None;
+        if (!pointer_declarator(s, decl, star_quals, &stars, &ref)) return 0;
+        return ref == Tok::None ? e.type : type_reference(s, e.type, ref == Tok::AmpAmp);
     }
     if (op == Tok::Amp) return type_reference(s, e.type, false);
     if (op == Tok::AmpAmp) {

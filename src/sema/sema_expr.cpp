@@ -1163,6 +1163,12 @@ static bool find_outer_packs(Sema* s, u32 pattern, u32 first, u32 end, Env env, 
     return *found != 0;
 }
 
+namespace {
+void typer_begin(Sema* s, Typer* t, u32 function);
+void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst);
+Expr type_expr(Typer* t, u32 node, u32 depth);
+}  // namespace
+
 static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type) {
     const Parser* p = s->p;
     u32 init = p->decls.data[decl].init;
@@ -1209,6 +1215,22 @@ static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualTy
                     TypeKind held_kind = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::Builtin;
                     if (held_kind == TypeKind::LValueRef || held_kind == TypeKind::RValueRef) held = canonical_type(s, held).a;
                     if (held != 0 && !is_unresolved(s, held) && (canonical(s, held) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) continue;
+                }
+                if (k == NodeKind::Call && s->unevaluated < 8) {
+                    // (And a call that returns one, "Descs[] = {MakeStaticSampler(...), ...}".)
+                    Typer t = {};
+                    if (inst != 0) {
+                        typer_begin_inst(s, &t, decl, inst);
+                    } else {
+                        typer_begin(s, &t, decl);
+                    }
+                    ++s->unevaluated;
+                    Expr made = type_expr(&t, clause, 0);
+                    --s->unevaluated;
+                    if (made.type != 0 && !is_unresolved(s, made.type) && made.category == kPrvalue &&
+                        (canonical(s, made.type) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) {
+                        continue;
+                    }
                 }
                 if (k != NodeKind::InitList && k != NodeKind::Construct) return type;
             }

@@ -127,6 +127,10 @@ u32 scope_lent_by(const Sema* s, u32 class_decl);
 // The same, for whichever specialization comes first, an explicit one too ("template <> struct
 // Impl<Seq<int>>"): what the parser files there may be a partial specialization's.
 u32 scope_lent_by_any(const Sema* s, u32 class_decl);
+// For member `decl` of a specialization that lends its scope to its template, read in `inst`,
+// an instance of another specialization of that template: the other's member of that name, and
+// its instance. 0 if there is none.
+u32 lent_scope_member(Sema* s, u32 decl, u32 inst, u32* member_inst);
 // The instance of an explicit specialization's class, or 0.
 u32 specialization_inst(Sema* s, u32 class_decl);
 // An instance for reading a function template's body with the template arguments a call

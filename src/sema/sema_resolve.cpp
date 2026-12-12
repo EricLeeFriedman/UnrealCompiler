@@ -524,7 +524,15 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                         return named_type(s, type_typedef(s, decl, under, 0), tok);
                     }
                 }
-                if (outside) return named_late(s, tok);
+                if (outside) {
+                    // (A member of the specialization whose scope the parser lent to the template,
+                    // named in a member of another specialization defined outside it: that one's
+                    // of the name, "ResScalar" in "gemv<I, S, RowMajor>::run(..., ResScalar alpha)".)
+                    u32 own_inst = 0;
+                    u32 own = lent_scope_member(s, decl, inst, &own_inst);
+                    if (own != 0 && own != decl) return resolve_decl(s, own, own_inst, tok, with_args);
+                    return named_late(s, tok);
+                }
                 // (One declared in a lambda with "auto" parameters that names them, "using FType =
                 // typename decltype(Policy)::FType;", is read again while they are bound to a
                 // call's types: see read_decl_type.)

@@ -1,0 +1,18 @@
+enum { ColMajor = 0, RowMajor = 1 };
+template <class A, class B> struct Traits { typedef A ReturnType; };
+template <typename Index, typename S, int Order, bool Conj, int Version = 0> struct gemv;
+template <typename Index, typename S, bool Conj, int Version>
+struct gemv<Index, S, ColMajor, Conj, Version> {
+    typedef typename Traits<S, S>::ReturnType Res;
+    static void run(Index n, const S* a, Res* out, S alpha);
+};
+template <typename Index, typename S, bool Conj, int Version>
+__declspec(noinline) void gemv<Index, S, ColMajor, Conj, Version>::run(Index n, const S* a, Res* out, S alpha) { for (Index i = 0; i < n; ++i) out[i] += alpha * a[i]; }
+template <typename Index, typename S, bool Conj, int Version>
+struct gemv<Index, S, RowMajor, Conj, Version> {
+    typedef typename Traits<S, S>::ReturnType Res;
+    static void run(Index n, const S* a, Res* out, Res alpha);
+};
+template <typename Index, typename S, bool Conj, int Version>
+__declspec(noinline) void gemv<Index, S, RowMajor, Conj, Version>::run(Index n, const S* a, Res* out, Res alpha) { Res t = 0; for (Index i = 0; i < n; ++i) t += alpha * a[i]; out[0] += t; }
+int run() { float a[3] = {1, 2, 3}; float o[3] = {}; gemv<long long, float, ColMajor, false>::run(3, a, o, 2.f); gemv<long long, float, RowMajor, false>::run(3, a, o, 1.f); return (int)o[0]; }

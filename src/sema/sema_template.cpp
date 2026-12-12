@@ -2877,6 +2877,27 @@ u32 scope_lent_by_any(const Sema* s, u32 class_decl) {
     return primary != 0 && primary != class_decl && p->decls.data[primary].own_scope == d.own_scope ? primary : 0;
 }
 
+u32 lent_scope_member(Sema* s, u32 decl, u32 inst, u32* member_inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || d.name == 0) return 0;
+    u32 primary = scope_lent_by_any(s, scope.owner);
+    if (primary == 0) return 0;
+    for (u32 i = inst, depth = 0; i != 0 && depth < 8; i = s->insts.data[i].parent, ++depth) {
+        const Inst& in = s->insts.data[i];
+        if (in.pattern == 0 || in.pattern == scope.owner || in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) continue;
+        if (p->decls.data[in.pattern].kind != DeclKind::Class || !(p->decls.data[in.pattern].flags & kDeclSpecialization)) continue;
+        if (tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, primary)) continue;
+        u32 own = p->decls.data[in.pattern].own_scope;
+        const u32* found = own != 0 ? p->names.find((u64{own} << 32) | d.name) : nullptr;
+        if (found == nullptr || *found == 0 || p->decls.data[*found].scope != own) return 0;
+        *member_inst = i;
+        return *found;
+    }
+    return 0;
+}
+
 u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count) { return temp_inst(s, tmpl, parent, args, count); }
 
 bool arg_is_dependent(const Sema* s, const TArg& a) { return args_why(s, &a, 1) != Why::None; }

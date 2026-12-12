@@ -1,0 +1,5 @@
+struct Desc { int filter; int addr; unsigned reg; float maxlod; };
+inline Desc Make(int f, int a, unsigned r) { Desc d; d.filter = f; d.addr = a; d.reg = r; d.maxlod = 3.4e38f; return d; }
+static Desc Descs[] = { Make(1, 2, 0), Make(3, 4, 1) };
+struct RS { const Desc* p; unsigned n; };
+int run() { RS r; r.p = Descs; r.n = sizeof(Descs) / sizeof(Descs[0]); return (int)r.n + r.p[1].filter; }

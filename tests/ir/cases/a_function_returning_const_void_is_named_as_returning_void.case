@@ -1,0 +1,6 @@
+const void A(int a) { }
+const int B(int a) { return a; }
+const bool C(int a) { return a; }
+volatile void D() {}
+enum E { e0 }; const E F() { return e0; }
+int run() { A(1); D(); return B(2) + (C(3) ? 1 : 0) + (int)F(); }

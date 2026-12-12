@@ -18716,6 +18716,14 @@ static void want_explicit_members(Module* m, u32 def, u32 inst, u32 depth) {
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& cd = p->decls.data[child];
         if (cd.kind == DeclKind::Function && !(cd.flags & (kDeclFriend | kDeclTemplated))) want_explicit(m, child, inst);
+        if (cd.kind == DeclKind::Function && (cd.flags & kDeclFriend) && !(cd.flags & kDeclTemplated) && has_body(s, child)) {
+            // A friend defined in the class, which the instantiation defines too: inline, kept
+            // where it is used ("template struct TBeaconAccessShim<FTag, &A::Member>;" defines
+            // "UnitTestGetBeaconMember(FTag)", declared only in FTag).
+            bool added = false;
+            m->is_wanted.find_or_add((u64{inst} << 32) | child, 1, &added);
+            if (added) m->wanted.push(Entity{child, inst});
+        }
         if (cd.kind == DeclKind::Var) {
             // A static data member the template defines outside the class.
             u32 outside = generic_static_definition(s, child);

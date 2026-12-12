@@ -1,0 +1,13 @@
+namespace Im {
+template <class T> struct Vec3;
+template <class V> class Box;
+template <class T> struct Vec3 { T x, y, z; };
+template <class V> class Box { public: V min, max; Box(); void makeEmpty(); };
+template <class V> inline Box<V>::Box() { makeEmpty(); }
+template <class V> inline void Box<V>::makeEmpty() { min = V(); max = V(); }
+template <class T> class Box<Vec3<T>> { public: Vec3<T> min, max; Box(); void makeEmpty(); int count() const; };
+template <class T> inline Box<Vec3<T>>::Box() { makeEmpty(); }
+template <class T> inline void Box<Vec3<T>>::makeEmpty() { min.x = 1; max.x = 3; }
+template <class T> inline int Box<Vec3<T>>::count() const { return (int)(max.x - min.x); }
+}
+int run() { Im::Box<Im::Vec3<double>> b; Im::Box<int> c; return b.count() + c.min; }

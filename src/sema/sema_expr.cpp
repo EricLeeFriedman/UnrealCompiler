@@ -530,6 +530,12 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     if (owner != 0 && p->decls.data[owner].kind == DeclKind::Class && (p->decls.data[owner].flags & kDeclSpecialization) && p->decls.data[owner].target != 0 &&
         !is_explicit_specialization(s, owner)) {
         u32 primary = p->decls.data[p->decls.data[owner].target].target;
+        // (Its definition, where the template is declared first, "template <class V> class
+        // Box;" in a header of forward declarations: the scope is the definition's.)
+        if (primary != 0 && p->decls.data[primary].own_scope == 0) {
+            u32 defined = tag_definition(s, tag_key(s, primary));
+            if (defined != 0) primary = defined;
+        }
         u32 primary_scope = primary != 0 ? p->decls.data[primary].own_scope : 0;
         const u32* in_primary = primary_scope != 0 && primary_scope != pd.scope ? s->outside_defs.find((u64{primary_scope} << 32) | pd.name) : nullptr;
         for (u32 at = in_primary != nullptr ? *in_primary : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
@@ -6186,7 +6192,11 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
                 is_explicit_specialization(s, in.pattern)) {
                 continue;
             }
-            if (p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, primary_cls)) continue;
+            // (The same template, where it is declared first and defined later as well.)
+            if (p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate ||
+                (tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, primary_cls) && template_key(s, in.tmpl) != template_of_class(s, primary_cls))) {
+                continue;
+            }
             partial_inst = i;
             t->cls = in.pattern;
             t->partial_member = true;

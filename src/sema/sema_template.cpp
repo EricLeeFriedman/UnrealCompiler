@@ -2124,6 +2124,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             d.slots[i] = pack;
             break;
         }
+        if (written[i].kind == ArgKind::Dependent && written[i].reserved == kArgOverloads && p->decls.data[d.params[i]].kind == DeclKind::TemplateValueParam) {
+            // Functions of several types by one name, for a parameter of a pointer to a function:
+            // the one of that type ("Default<I::Deserialize, I::Free>" of overloaded Frees).
+            QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
+            const Type pt = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+            if (pt.kind != TypeKind::Pointer) return -1;
+            TArg chosen = written[i];
+            if (!overload_of_type(s, written[i], canonical(s, pt.a) & ~kQualMask, &chosen)) {
+                return chosen.kind == ArgKind::Dependent && chosen.reserved != kArgOverloads && static_cast<Why>(chosen.value) == Why::Substitution ? 0 : -1;
+            }
+            d.slots[i] = chosen;
+            continue;
+        }
         if (written[i].kind != ArgKind::Type && written[i].kind != ArgKind::Value && written[i].kind != ArgKind::Template) return -1;
         // A value for a type parameter or a type for a value parameter: not this template
         // ("get<0>(t)" and the "template <class T, class... Ts> get(tuple<Ts...>&)" beside it).
@@ -3329,6 +3342,12 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
         if (!expansion) {
             TArg one = {};
             if (!read_one_arg(s, first, stop, env, &one, why)) return false;
+            if (one.kind == ArgKind::Dependent) {
+                // (Functions of several types by one name: kept, for the parameter given them.)
+                const u32* named = s->p->targ_nodes.find(first);
+                TArg set = {};
+                if (named != nullptr && *named != 0 && overloads_arg(s, *named, env, &set)) one = set;
+            }
             if (one.kind == ArgKind::Dependent && out->count > first_out && out->data[out->count - 1].kind == ArgKind::Type) {
                 // ("template <typename T, T> struct Helper;" given "Helper<void (C::*)(int), &C::f>":
                 // the member function of the type before it, of those of that name.)
@@ -3336,7 +3355,9 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
                 const Type bt = before != 0 && !is_unresolved(s, before) ? canonical_type(s, before) : Type{};
                 const u32* node = s->p->targ_nodes.find(first);
                 TArg chosen = {};
-                if (bt.kind == TypeKind::MemberPointer && canonical_type(s, bt.a).kind == TypeKind::Function && node != nullptr && *node != 0) {
+                // (Or "Helper<void (*)(int), &C::f>" of a static member function, or a function of a
+                // namespace: the one of the pointer's function type.)
+                if ((bt.kind == TypeKind::MemberPointer || bt.kind == TypeKind::Pointer) && canonical_type(s, bt.a).kind == TypeKind::Function && node != nullptr && *node != 0) {
                     bool found = function_address_to(s, *node, env, canonical(s, bt.a) & ~kQualMask, &chosen, 0);
                     // (Or none of them is of that type: the arguments do not fit.)
                     if ((found && chosen.kind == ArgKind::Value) || (!found && chosen.kind == ArgKind::Dependent && chosen.value == static_cast<u64>(Why::Substitution))) one = chosen;

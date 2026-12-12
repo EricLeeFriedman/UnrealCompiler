@@ -1,0 +1,30 @@
+// Move-assignable through a defaulted move assignment whose base's is protected and defaulted
+// too, as TDelegate's beside TDelegateRegistration's.
+struct Alloc { int* p; };
+template <typename M> struct Access { };
+template <typename M> class Base : public Access<M>, private Alloc {
+public:
+  explicit Base() = default;
+  ~Base() { }
+  Base(Base&& o) { p = o.p; }
+  Base& operator=(Base&& o) { p = o.p; return *this; }
+};
+struct Policy { using Extras = Base<int>; };
+template <typename F, typename P> class Reg : public P::Extras {
+protected:
+  Reg() = default;
+  Reg(Reg&&) = default;
+  Reg(const Reg&) = default;
+  Reg& operator=(Reg&&) = default;
+  Reg& operator=(const Reg&) = default;
+  ~Reg() = default;
+};
+template <typename F, typename P = Policy> class Del : public Reg<F, P> {
+public:
+  Del() = default;
+  Del(const Del& o) {}
+  Del& operator=(const Del& o) { return *this; }
+  Del(Del&&) = default;
+  Del& operator=(Del&& Other) = default;
+};
+int run() { return __is_assignable(Del<int(int)>&, Del<int(int)>&&) * 10 + __is_constructible(Del<int(int)>, Del<int(int)>&&); }

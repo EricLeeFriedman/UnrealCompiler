@@ -272,6 +272,13 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);
 // function_address_arg, for an address given to a pointer to a function of type `target`: a
 // template's arguments not written are deduced from it.
 bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth);
+// A template argument that names functions of several types, a static member function's or a
+// namespace's, "I::Free" of overloaded Frees: *out a Dependent with kArgOverloads. False if not.
+bool overloads_arg(Sema* s, u32 node, Env env, TArg* out);
+// Of the functions a kArgOverloads argument names, the one of function type `target`, as a Value
+// with kArgFunction. False if there is none of that type (*out a Dependent then) or if that is not
+// told (*out unchanged).
+bool overload_of_type(Sema* s, TArg set, QualType target, TArg* out);
 // The value as a number of the given integer type's width and sign.
 Value value_convert(const Sema* s, Value v, QualType to);
 // The value of an enumerator or constant variable in an instance.

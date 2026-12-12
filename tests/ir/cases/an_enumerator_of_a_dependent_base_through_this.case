@@ -1,0 +1,14 @@
+// An enumerator of a base that depends on the template's parameters, named through this->,
+// "this->NumElementsPerChunk" (Iris's TNetChunkedArray).
+template <typename T, unsigned Bytes> class Chunked {
+protected:
+  int NumElements;
+  enum { NumPerChunk = Bytes / sizeof(T) };
+};
+template <typename T, unsigned N> class NetChunked : public Chunked<T, sizeof(T) * N> {
+public:
+  using Super = Chunked<T, sizeof(T) * N>;
+  NetChunked(int n) { this->NumElements = n; chunks = (this->NumElements + this->NumPerChunk - 1) / this->NumPerChunk; }
+  int chunks;
+};
+int run() { NetChunked<double, 4> a(9); return a.chunks; }

@@ -1993,7 +1993,8 @@ QualType own_param_type(Sema* s, u32 param, Env env, const u32* own, const TArg*
     Tok op = Tok::None;
     // (One with no name and no declarator, "(TIntegerSequence<uint32, I...>)", is its type alone.)
     bool bare = sx != nullptr && s->p->decls.data[param].name == 0 && sx->decl_end == sx->decl_first;
-    if (sx == nullptr || (!bare && !simple_declarator(s, param, &op))) return 0;
+    if (sx == nullptr) return 0;
+    bool simple = bare || simple_declarator(s, param, &op);
     u32 pushed = 0;
     for (u32 i = 0; i < count; ++i) {
         if (slots[i].kind == ArgKind::None) continue;
@@ -2003,7 +2004,8 @@ QualType own_param_type(Sema* s, u32 param, Env env, const u32* own, const TArg*
         s->pack_subs.push(sub);
         ++pushed;
     }
-    QualType type = read_type_id(s, sx->spec_first, sx->spec_end, env);
+    // (Any other declarator, "PropType (FMeta::*Member)": the whole declaration, read with them.)
+    QualType type = simple ? read_type_id(s, sx->spec_first, sx->spec_end, env) : decl_type_fresh(s, param, env.inst);
     s->pack_subs.truncate(s->pack_subs.count - pushed);
     if (type == 0 || is_unresolved(s, type)) return 0;
     if (op == Tok::Star) return type_pointer(s, type);

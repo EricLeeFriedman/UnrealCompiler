@@ -1409,6 +1409,29 @@ QualType copied_specialization(Sema* s, u32 tmpl, QualType type) {
     return 0;
 }
 
+// Of two constructors' guides both taking the arguments, whether the first is the more
+// specialized over its first `argc` parameters, [temp.func.order]: a parameter that is a
+// class's parameter itself ("LockType&", "const T&") takes what any other form takes, so the
+// other form ("LockType*") is the more specialized there. 1 if `a` is, -1 if `b` is, else 0.
+static int guide_order(Sema* s, Type a, Type b, u32 argc) {
+    bool a_better = false;
+    bool b_better = false;
+    for (u32 i = 0; i < argc && i < a.c && i < b.c; ++i) {
+        bool bare[2] = {false, false};
+        QualType params[2] = {s->type_lists.data[a.b + i], s->type_lists.data[b.b + i]};
+        for (u32 k = 0; k < 2; ++k) {
+            QualType t = canonical(s, params[k]);
+            const Type rt = type_of(s, t);
+            if (rt.kind == TypeKind::LValueRef || rt.kind == TypeKind::RValueRef) t = canonical(s, rt.a);
+            bare[k] = type_of(s, t).kind == TypeKind::Param;
+        }
+        if (bare[0] && !bare[1]) b_better = true;
+        if (bare[1] && !bare[0]) a_better = true;
+    }
+    if (a_better == b_better) return 0;
+    return a_better ? 1 : -1;
+}
+
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
@@ -1478,6 +1501,7 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
     if (scope == 0) return 0;
     const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
     QualType result = 0;
+    Type result_type = {};
     u32 steps = 0;
     for (u32 x = constructors != nullptr ? *constructors : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
@@ -1619,8 +1643,15 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
             made = apply_template(s, tmpl, parent, deduction.slots, deduction.count, tok);
         }
         if (made == 0 || is_unresolved(s, made)) return 0;
-        if (result != 0 && canonical(s, result) != canonical(s, made)) return 0;
+        if (result != 0 && canonical(s, result) != canonical(s, made)) {
+            // ("TScopeLock(LockType*)" beside "TScopeLock(LockType&)", given a pointer: the
+            // first, the more specialized.)
+            int order = guide_order(s, ft, result_type, argc);
+            if (order == 0) return 0;
+            if (order < 0) continue;
+        }
         result = made;
+        result_type = ft;
     }
     if (result == 0 && argc != 0 && steps == 0) {
         // No constructor declared: an aggregate's guide takes its fields in order, "TRangeTuple{

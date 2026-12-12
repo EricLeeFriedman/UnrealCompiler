@@ -693,8 +693,10 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
                 declared = p->decls.data[declared].next;
             }
             u32 own = 0;
+            QualType declared_type = 0;  // (the parameter's type as its declaration writes it)
             if (declared != 0) {
                 QualType written = decl_type(s, declared, m->inst);
+                declared_type = written != 0 && !is_unresolved(s, written) ? written : 0;
                 if (written != 0 && !is_unresolved(s, written)) own = qt_quals(canonical(s, written)) & (kQualConst | kQualVolatile | kQualRestrict);
                 // "T a[]" is "T* const a" in a name.
                 if (written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Array) own |= kQualConst;
@@ -715,8 +717,12 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
             // keeps ("T* const p" is "Q"); an array is a pointer to its element and a function
             // a pointer to it.
             // (A pointer's or a reference's __restrict stays: it is written after the "E".)
-            QualType listed = canonical(s, s->type_lists.data[ft.b + i]);
+            QualType written_param = s->type_lists.data[ft.b + i];
+            QualType listed = canonical(s, written_param);
             QualType param = (listed & ~kQualMask) | (qt_quals(listed) & kQualRestrict);
+            // (A function type as written, a pointer to one's, keeps its parameters' own
+            // qualifiers, and its name says them: "void (*)(void* const)" is "P6AXQEAX@Z".)
+            if (fn == 0) own |= qt_quals(listed) & (kQualConst | kQualVolatile);
             const Type pc = type_of(s, param);
             if (pc.kind == TypeKind::Array) {
                 param = canonical(s, type_pointer(s, pc.a));
@@ -735,7 +741,11 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
             }
             if (seen) continue;
             u64 before = m->out->pos;
-            if (!put_type(m, type_of(s, param).kind == TypeKind::Pointer ? key : param | (own & kQualRestrict), false)) return false;
+            // (A pointer to a function is given as written, for its parameters' qualifiers.)
+            bool to_function = type_of(s, param).kind == TypeKind::Pointer && type_of(s, canonical(s, type_of(s, param).a)).kind == TypeKind::Function;
+            QualType given = to_function ? (declared_type != 0 ? declared_type : written_param) | own
+                                         : type_of(s, param).kind == TypeKind::Pointer ? key : param | (own & kQualRestrict);
+            if (!put_type(m, given, false)) return false;
             if (m->out->pos - before > 1 && m->type_count < 10) m->types[m->type_count++] = key;
         }
         put(m, (ft.flags & kTypeVariadic) ? 'Z' : '@');
@@ -903,7 +913,25 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             if (pc.kind == TypeKind::Function) {
                 if (pc.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) return false;
                 put(m, '6');
-                return put_function(m, pc, false);
+                // (The function type as written, through typedefs: its parameters' own
+                // qualifiers, which the canonical type drops, are in the name.)
+                QualType written = type;
+                for (u32 steps = 0; steps < 16 && written != 0; ++steps) {
+                    const Type wt = type_of(s, written);
+                    if (wt.kind == TypeKind::Typedef || wt.kind == TypeKind::Written) {
+                        written = wt.kind == TypeKind::Typedef ? wt.b : wt.a;  // (what it names)
+                        continue;
+                    }
+                    written = wt.kind == c.kind ? wt.a : 0;
+                    break;
+                }
+                for (u32 steps = 0; steps < 16 && written != 0; ++steps) {
+                    const Type wt = type_of(s, written);
+                    if (wt.kind != TypeKind::Typedef && wt.kind != TypeKind::Written) break;
+                    written = wt.kind == TypeKind::Typedef ? wt.b : wt.a;
+                }
+                const Type wf = written != 0 ? type_of(s, written) : Type{};
+                return put_function(m, wf.kind == TypeKind::Function && wf.c == pc.c ? wf : pc, false);
             }
             put(m, 'E');  // a 64-bit pointer
             if (qt_quals(q) & kQualRestrict) put(m, 'I');  // __restrict

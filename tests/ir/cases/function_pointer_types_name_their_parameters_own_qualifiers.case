@@ -1,0 +1,10 @@
+struct U { int k; };
+typedef int (*Fn)(U* c, void* const r);
+using Fn2 = int (*)(const int* const a, int b);
+int Native(U* c, void* const r) { return c->k + (r != nullptr ? 1 : 0); }
+int Twice(const int* const a, int b) { return *a * b; }
+int Reg(const char* n, Fn p) { U u{n != nullptr ? 3 : 0}; return p(&u, &u); }
+int Reg2(Fn2 p, Fn q) { int v = 4; U u{5}; return p(&v, 2) + q(&u, nullptr); }
+int Inline(int (*p)(char* const, const int)) { char c = 'a'; return p(&c, 1); }
+int Chars(char* const c, const int k) { return *c + k; }
+int run() { return Reg("x", &Native) + Reg2(&Twice, &Native) * 10 + Inline(&Chars) * 100; }

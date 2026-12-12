@@ -11013,6 +11013,16 @@ Val cast_expr(Emit* e, u32 node) {
         v.scalar = scalar_of(s, typed.type);
         return v;
     }
+    if (body_expr(&e->typer, n.last).type == 0) {
+        // "static_cast<bool (C::*)(FName, int16)>(&C::f)" of several functions f: the one of the
+        // type cast to.
+        const TypeKind to = canonical_type(s, typed.type).kind;
+        if (to == TypeKind::MemberPointer || to == TypeKind::Pointer) {
+            Val picked = rvalue_for(e, n.last, typed.type);
+            if (e->why != nullptr) return Val{};
+            return convert(e, picked, typed.type, true);
+        }
+    }
     Val operand = expr(e, n.last);
     if (e->why != nullptr) return Val{};
     if (operand.is_lvalue && operand.scalar.kind == kNone && canonical_type(s, operand.type).kind == TypeKind::Record) {

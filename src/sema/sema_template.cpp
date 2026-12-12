@@ -1148,6 +1148,28 @@ QualType builtin_template(Sema* s, u32 tmpl, const TArg* args, u32 count, u32 to
 
 namespace {
 
+// The base of class `cls` (first found, nearest first) that is a specialization of the class
+// whose declaration is `decl`: its type, or 0 if it has none.
+static QualType base_of_template(Sema* s, Entity cls, u32 decl) {
+    Entity stack[64] = {};
+    u32 count = 0;
+    stack[count++] = cls;
+    for (u32 next = 0; next < count; ++next) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) continue;
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_bases(s, def, env, &bases, &base_count, &why)) return 0;
+        for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl == decl) return type_record(s, bases[i].decl, bases[i].inst);
+            if (count < 64) stack[count++] = Entity{bases[i].decl, bases[i].inst};
+        }
+    }
+    return 0;
+}
+
 // One parameter type of the function against one argument of the call. What the language
 // allows beyond an exact match is tried in turn: a reference or a pointer to a more qualified
 // type than the argument's, and a specialization "TFoo<T>" for an argument derived from one.
@@ -2345,6 +2367,21 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             temp_end(temp);
             return 0;
         }
+        // (An argument of a class derived from a specialization of the pattern's template,
+        // "TComponentPtr<const Cs>... Keys" given TRead<T>s: as that base, as one parameter's
+        // argument would be.)
+        const Type pattern_class = type_of(s, pattern);
+        for (u32 k = 0; k < rest - skip && !as_written && typed && pattern_class.kind == TypeKind::Record && pattern_class.d != 0; ++k) {
+            QualType from = list[k].type;
+            bool as_ref = type_of(s, from).kind == TypeKind::LValueRef;
+            QualType object = as_ref ? canonical(s, type_of(s, from).a) : from;
+            const Type given = type_of(s, object);
+            if (given.kind != TypeKind::Record || given.a == pattern_class.a) continue;
+            QualType base = base_of_template(s, Entity{given.a, given.d}, pattern_class.a);
+            if (base == 0) continue;
+            base |= qt_quals(object);
+            list[k] = type_arg(as_ref ? type_reference(s, base, false) : base);
+        }
         bool matched = as_written || (typed && deduce_expansion(&d, type_arg(pattern), list, rest - skip));
         temp_end(temp);
         if (!matched) return -1;
@@ -2546,6 +2583,16 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             // (Nor an array's element and bound from what is not an array: "T (&)[N]" given an object.)
             if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind != TypeKind::Array) return 0;
+            // (Nor from an array of elements of another type than the one written, "const
+            // char8_t (&)[N]" given a "const char[5]".)
+            if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind == TypeKind::Array) {
+                QualType element = canonical(s, type_of(s, wanted).a);
+                QualType given_element = canonical(s, canonical_type(s, args[i].type).a);
+                if (element != 0 && given_element != 0 && !is_unresolved(s, element) && !is_unresolved(s, given_element) &&
+                    (element & ~kQualMask) != (given_element & ~kQualMask)) {
+                    return 0;
+                }
+            }
             // (Nor from an object of a class that neither is a specialization of that
             // template nor has one among its bases: "TTuple<Others...>&&" given a
             // TPairInitializer.)

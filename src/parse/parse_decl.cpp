@@ -1633,6 +1633,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         // every level of template arguments inside one another.)
         NameInfo n = {};
         bool kept = p->tentative != 0;
+        // (After a specifier, "const P& c", a name is the type: nothing else can come there.)
+        bool after_specifier = p->pos > ds->first_tok;
         Mark name_mark = look_begin(p);
         bool named = parse_name(p, &n, name_mode);
         u32 end = p->pos;
@@ -1677,7 +1679,9 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     is_type = true;
                     // A dependent name that is called is a constructor-like declarator only
                     // in a class; elsewhere what follows decides nothing more.
-                } else if (is_ident(after)) {
+                } else if (is_ident(after) || (after_specifier && (after.kind == Tok::Amp || after.kind == Tok::AmpAmp || after.kind == Tok::Star))) {
+                    // (A name from a base that is a template's specialization: "const P& c"
+                    // with P a member of the base's own base.)
                     is_type = true;
                     guessed = true;
                 }

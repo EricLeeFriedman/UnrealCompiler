@@ -3513,7 +3513,14 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
         u32 found = 0;
         u32 inst = 0;
         Why why = Why::None;
-        if (lookup_in_class(s, c.a, c.d, kNameOperatorCall, &found, &inst, &why, 0) != Found::Yes) return quick;
+        Found has = lookup_in_class(s, c.a, c.d, kNameOperatorCall, &found, &inst, &why, 0);
+        if (has == Found::No) {
+            // (No operator(), nor a conversion to a pointer to a function: it cannot be called,
+            // "decltype(std::declval<TArray<int>&>()())" fails, as TInvokeResult_T has it.)
+            Expr converted = {};
+            if (class_scalar_conversion(s, object, true, &converted) == 0) t->invalid = true;
+        }
+        if (has != Found::Yes) return quick;
         OverloadResult r = resolve_call(s, t->function, found, kNameOperatorCall, inst, &object, args, at, false, nullptr, 0);
         if (r.kind == Overload::Chosen && any_list && !lists_make_parameters(t, r, args, list_nodes, at, depth)) return quick;
         if (call != 0) {
@@ -3849,7 +3856,13 @@ static bool member_overloads(Sema* s, u32 decl, u32 inst, u32* fns, QualType* po
     u32 scope = p->decls.data[decl].scope;
     const Scope& sc = p->scopes.data[scope];
     if (sc.kind != ScopeKind::Class || sc.owner == 0) return false;
-    QualType cls = canonical(s, type_record(s, tag_key(s, sc.owner), inst)) & ~kQualMask;
+    // (Of a class template's instance, the class its template names, as "this" is: not a friend
+    // declaration of the template before it, "template <typename> friend class SObjectTableRow;".)
+    u32 tmpl = inst != 0 ? s->insts.data[inst].tmpl : 0;
+    u32 named = tmpl != 0 ? p->decls.data[tmpl].target : 0;
+    bool same = named != 0 && p->decls.data[named].name == p->decls.data[sc.owner].name && p->decls.data[named].scope == p->decls.data[sc.owner].scope;
+    u32 record = same ? named : tag_key(s, sc.owner);
+    QualType cls = canonical(s, type_record(s, record, inst)) & ~kQualMask;
     const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
     u32 steps = 0;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {

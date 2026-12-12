@@ -12479,7 +12479,27 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         if (in->first == 0) {
             zero = true;
         } else if (in->first != in->last) {
-            fail(e, "a variable with more than one initializer");
+            QualType referred = is_reference(s, type) ? canonical(s, canonical_type(s, type).a) : 0;
+            u32 referred_quals = qt_quals(referred);
+            bool takes_temporary = referred != 0 && (canonical_type(s, type).kind == TypeKind::RValueRef || ((referred_quals & kQualConst) && !(referred_quals & kQualVolatile)));
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (!takes_temporary || canonical_type(s, referred).kind != TypeKind::Record || !sema_size_align(s, referred, &size, &align, &why)) {
+                fail(e, "a variable with more than one initializer");
+                return;
+            }
+            // "const T& r = {a, b, c};": a temporary of the class made from the list, which lives
+            // as long as the reference.
+            char ref_slot[16] = {};
+            int ref_len = std::snprintf(ref_slot, sizeof(ref_slot), "%%v%u", decl);
+            Str held_at = temp_slot(e, static_cast<u32>(size), align);
+            construct_into(e, referred & ~kQualMask, init, false, held_at);
+            if (e->why != nullptr) return;
+            ensure_block(e);
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), ref_len, ref_slot);
+            flush_temps(e);
+            push_clean(e, held_at, referred & ~kQualMask);
             return;
         } else {
             init = in->first;

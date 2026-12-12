@@ -1824,11 +1824,15 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 if (d.init != 0) result = array_from_initializer(s, decl, inst, result);
                 if (d.init != 0 && !as_written && result != 0 && is_unresolved(s, result) &&
                     (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
-                    p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & (kDeclLocal | kDeclTemplated))) {
+                    !(d.flags & (kDeclLocal | kDeclTemplated)) &&
+                    (p->scopes.data[d.scope].kind == ScopeKind::Namespace ||
+                     (p->scopes.data[d.scope].kind == ScopeKind::Class && inst == 0 && p->scopes.data[d.scope].owner != 0 &&
+                      !(p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated) && !decl_is_dependent(s, p->scopes.data[d.scope].owner)))) {
                     // A variable of a namespace declared "auto x = init;": what its initializer
                     // makes it, const if it is declared const or constexpr. (Declared with a class
                     // template's name, "TStaticArray X = MakeStaticArray(...)": the class its
-                    // arguments are deduced to.)
+                    // arguments are deduced to.) So too a static member of a class that is no
+                    // template's, "constexpr static auto ShouldChooseDefault = [](...) {...};".
                     Typer t = {};
                     body_begin_variable(s, &t, decl);
                     QualType deduced = unresolved_why(s, result) == Why::Auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);

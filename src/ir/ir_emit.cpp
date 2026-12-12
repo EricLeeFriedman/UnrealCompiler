@@ -308,6 +308,8 @@ struct Emit {
     bool is_constructor;   // the function is a constructor: it returns "this"
     bool is_destructor;    // the function is a destructor: a return goes on to destroy the members
     bool moving;           // an object is being moved member by member: a member's own function that moves is the one called
+    bool variable_members; // a local variable is being made from a list: a temporary its reference member is bound to
+                           //   lives as long as it, [class.temporary]/6
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
@@ -2382,6 +2384,7 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     return inst != 0 && ((s->p->decls.data[definition].flags & kDeclSpecialization) != 0 || specialized_member_inst(s, definition) == inst);
 }
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
+void emit_variable(Module* m, u32 var);
 Val load(Emit* e, Val lvalue);
 void store(Emit* e, Val v, Str address);
 
@@ -4775,11 +4778,24 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         for (u32 steps = 0; steps < 8 && canonical_type(s, innermost).kind == TypeKind::Array; ++steps) innermost = canonical(s, canonical_type(s, innermost).a);
         bool const_object = (qt_quals(canonical(s, declared)) & kQualConst) != 0 ||
                             ((qt_quals(innermost) & kQualConst) && innermost != canonical(s, declared) && has_specifier(s, decl, Kw::constexpr_));
-        if (const_object && canonical_type(s, declared).kind == TypeKind::Closure && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+        bool in_class = p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner;
+        if (const_object && canonical_type(s, declared).kind == TypeKind::Closure && (p->scopes.data[d.scope].kind == ScopeKind::Namespace || in_class)) {
             // "constexpr auto F = [] { ... };": the closure is the variable, which has no bytes
-            // to compute (emit_variable).
+            // to compute (emit_variable). (A static member's in its class is defined here, with
+            // the definitions made when the program starts.)
             Str global = mangled(e, decl, 0);
             if (global.len == 0) return fail(e, "a variable with no mangled name yet");
+            if (in_class) {
+                u64 at = arena_pos(e->m->out);
+                emit_variable(e->m, decl);
+                u64 len = arena_pos(e->m->out) - at;
+                if (len != 0) {
+                    char* text = static_cast<char*>(arena_push(e->m->scratch, len, 1));
+                    std::memcpy(text, e->m->out->base + at, len);
+                    arena_reset_to(e->m->out, at);
+                    e->m->static_definitions.push(Str{text, len});
+                }
+            }
             char* global_text = static_cast<char*>(arena_push(e->scratch, global.len + 3, 1));
             global_text[0] = '@';
             global_text[1] = '"';
@@ -6431,7 +6447,10 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (made_layout != nullptr) {
                     converted = temp_slot(e, made_layout->size, made_layout->align);
                     if (e->why != nullptr) return Val{};
+                    bool was = e->variable_members;
+                    e->variable_members = false;
                     construct_into(e, made_type, arg, false, converted);
+                    e->variable_members = was;
                     push_temp(e, converted, made_type);
                 }
             } else if (is_reference(s, param) && given_here == nullptr && !to_function) {
@@ -9497,6 +9516,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (e->why != nullptr) return;
+    u32 init_list = 0;
     if (init != 0) {
         const Node& in = p->nodes.data[init];
         if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) {
@@ -9504,8 +9524,37 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 fail(e, "a reference with more than one initializer");
                 return;
             }
+            if (in.kind == NodeKind::InitList) init_list = init;
             init = in.first;
         }
+    }
+    if (init == 0 && init_list != 0) {
+        // "{}" for a const or rvalue reference: a temporary of the type referred to, made from
+        // nothing, which lives as long as the object made from the list ("{Key, {},
+        // EStatus::Error}" of FBuildKeyResolvedParams, whose Definition is an rvalue reference).
+        const Type rt = canonical_type(s, field_type);
+        QualType referred = canonical(s, rt.a);
+        u32 quals = qt_quals(referred);
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        bool takes_temporary = rt.kind == TypeKind::RValueRef || ((quals & kQualConst) && !(quals & kQualVolatile));
+        if (!takes_temporary || !sema_size_align(s, referred, &size, &align, &why) || size > 0xFFFFFFFFull) {
+            fail(e, "a reference with no initializer");
+            return;
+        }
+        Str held_at = temp_slot(e, static_cast<u32>(size), align);
+        if (e->why != nullptr) return;
+        construct_into(e, referred & ~kQualMask, init_list, true, held_at);
+        if (e->why != nullptr) return;
+        if (e->variable_members) {
+            push_clean(e, held_at, referred & ~kQualMask);
+        } else {
+            push_temp(e, held_at, referred & ~kQualMask);
+        }
+        ensure_block(e);
+        putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
+        return;
     }
     if (init == 0) {
         fail(e, "a reference with no initializer");
@@ -12349,7 +12398,10 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
         int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
         bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
+        bool was = e->variable_members;
+        e->variable_members = true;
         construct_into(e, type & ~kQualMask, d.init, direct, Str{slot_text, static_cast<u64>(slot_len)});
+        e->variable_members = was;
         flush_temps(e);
         push_clean(e, Str{slot_text, static_cast<u64>(slot_len)}, type & ~kQualMask);
         return;
@@ -15360,7 +15412,9 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     if (site == nullptr || (*site >> 32) != 0) return -1;
     u32 var = static_cast<u32>(*site & 0xFFFFFFFFu);
     const Decl& vd = p->decls.data[var];
-    if (vd.kind != DeclKind::Var || vd.init != c.a || p->scopes.data[vd.scope].kind != ScopeKind::Namespace) return -1;
+    // (Or a static member's in its class, "constexpr static auto F = [](...) {...};".)
+    bool in_class = p->scopes.data[vd.scope].kind == ScopeKind::Class && vd.parent == p->scopes.data[vd.scope].owner;
+    if (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class)) return -1;
     if (!tok_is(s, p->nodes.data[c.a].tok + 1, Tok::RSquare)) return -1;
     for (u32 i = 0; i < e->m->lambdas.count; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == 0) return static_cast<i32>(i);
@@ -16501,18 +16555,21 @@ void emit_variable(Module* m, u32 var) {
         emit_global_made(m, var, type);
         return;
     }
+    bool in_class = p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner;
     if (canonical_type(s, type).kind == TypeKind::Closure && d.init != 0 && d.init == canonical_type(s, type).a &&
-        p->scopes.data[d.scope].kind == ScopeKind::Namespace && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare)) {
+        (p->scopes.data[d.scope].kind == ScopeKind::Namespace || in_class) && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare)) {
         // "auto F = [](...) { ... };": the closure of a lambda that captures nothing, which has
-        // no bytes to set.
+        // no bytes to set. (Or a static member's, "constexpr static auto F = [](...) {...};" in
+        // its class, defined where it is used.)
         u64 at = arena_pos(m->scratch);
         if (!sema_mangle(s, var, 0, m->scratch)) return;
         Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
         u32 index = note_used(m, name, var, 0, false);
         if (m->used.data[index].defined) return;
         m->used.data[index].defined = true;
-        bool comdat = false;
-        const char* linkage = linkage_of(s, var, 0, false, &comdat);
+        bool comdat = in_class;
+        // (A static member defined in its class is inline: each object file's, kept once.)
+        const char* linkage = in_class ? "linkonce_odr dso_local " : linkage_of(s, var, 0, false, &comdat);
         bool is_const = (qt_quals(canonical(s, type)) & kQualConst) != 0;
         putf(m->out, "@\"%.*s\" = %s%s [1 x i8] zeroinitializer%s, align 1\n\n", S(name), linkage, is_const ? "constant" : "global", comdat ? ", comdat" : "");
         if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));

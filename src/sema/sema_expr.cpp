@@ -6021,10 +6021,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // closure is an argument of is then this file's alone, which the generator says.)
                 const Decl& site = p->decls.data[t->function];
                 const DeclSyntax* site_sx = site.kind == DeclKind::Var ? syntax_or_null(s, t->function) : nullptr;
-                // (Or a static data member's definition outside its class, "Cmd Reg::C(...)",
-                // of a class that is not a template's.)
+                // (Or a static data member's definition, outside its class, "Cmd Reg::C(...)", or
+                // in it, "constexpr static auto ShouldChooseDefault = [](...) {...};", of a class
+                // that is not a template's.)
                 const Scope& site_scope = p->scopes.data[site.scope];
-                bool static_member = site_scope.kind == ScopeKind::Class && site_scope.owner != 0 && site.parent != site_scope.owner &&
+                bool static_member = site_scope.kind == ScopeKind::Class && site_scope.owner != 0 &&
                                      !(p->decls.data[site_scope.owner].flags & kDeclTemplated) && !decl_is_dependent(s, site_scope.owner);
                 if (function == 0 && inside == 0 && site_sx != nullptr && !(site.flags & (kDeclLocal | kDeclTemplated)) &&
                     (site_scope.kind == ScopeKind::Namespace || static_member) && t->body_inst == 0) {
@@ -7332,6 +7333,8 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
     u32 decl = 0;
     u32 inst = 0;
     if (n.kind != NodeKind::Name || !resolve_name(t, n, &decl, &inst)) return 0;
+    // (A member a using-declaration names, "using FVector2d::X;" then "decltype(X)".)
+    through_using(s, &decl, &inst);
     DeclKind kind = s->p->decls.data[decl].kind;
     if (kind == DeclKind::VarTemplate) {
         u32 pattern = 0;
@@ -7611,6 +7614,8 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         u32 decl = 0;
         u32 inst = 0;
         if (resolve_name(&t, n, &decl, &inst)) {
+            // (A member a using-declaration names, "using FVector2d::X;" then "decltype(X)".)
+            through_using(s, &decl, &inst);
             DeclKind kind = p->decls.data[decl].kind;
             if (kind == DeclKind::VarTemplate) out = declared_type_of_name(&t, n);
             if (kind == DeclKind::Var && t.lambda_count != 0 && is_init_capture(s, decl)) {

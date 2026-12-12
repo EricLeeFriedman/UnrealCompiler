@@ -1479,6 +1479,56 @@ bool literal_arithmetic(const Parser* p, u32 node, u32 depth) {
     }
 }
 
+// Whether the expression at `node` computes the same value wherever and however often it is
+// computed, as far as is told from its form: literals, arithmetic, casts, calls of functions
+// given such arguments ("1.0f / FMath::Loge(10.f)", "FMath::Square(5000.0f)"), and the names of
+// const variables and enumerators. (A function called might do more: none such is written to
+// initialize a constant of a namespace.)
+static bool computed_alike(Sema* s, u32 node, u32 depth, bool callee) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number:
+        case NodeKind::Char:
+        case NodeKind::Bool:
+        case NodeKind::Type: return true;
+        case NodeKind::Name: {
+            u32 decl = n.ref;
+            // (A function the parser did not find, a static member of a base, "FMath::Loge":
+            // called, it is a function all the same.)
+            if (decl == 0) return callee;
+            DeclKind kind = p->decls.data[decl].kind;
+            if (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate || kind == DeclKind::Enumerator) return true;
+            if (kind != DeclKind::Var) return false;
+            QualType type = decl_type(s, decl, 0);
+            return type != 0 && !is_unresolved(s, type) && (qt_quals(canonical(s, type)) & kQualConst) != 0;
+        }
+        case NodeKind::Unary: {
+            Tok op = static_cast<Tok>(n.op);
+            if (op != Tok::Minus && op != Tok::Plus && op != Tok::Exclaim && op != Tok::Tilde) return false;
+            return computed_alike(s, n.first, depth + 1, false);
+        }
+        case NodeKind::Binary: {
+            Tok op = static_cast<Tok>(n.op);
+            bool pure = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Less || op == Tok::Greater ||
+                        op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::AmpAmp || op == Tok::PipePipe;
+            return pure && computed_alike(s, n.first, depth + 1, false) && computed_alike(s, n.last, depth + 1, false);
+        }
+        case NodeKind::Paren:
+        case NodeKind::Conditional:
+        case NodeKind::Call:
+        case NodeKind::CStyleCast:
+        case NodeKind::NamedCast: {
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+                if (!computed_alike(s, c, depth + 1, n.kind == NodeKind::Call && c == n.first)) return false;
+            }
+            return n.first != 0;
+        }
+        default: return false;
+    }
+}
+
 // The value of a number or a pointer that is zero-initialized: for a pointer to a data member,
 // -1, its null (0 is a first member's offset).
 Str zero_text(Sema* s, QualType type, Scalar sc) {
@@ -4922,6 +4972,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // "static const float DPI = 96.0f;", which the evaluator does not follow for being
             // a floating number.)
             bool plain_constant = number && sc.kind == kFloat && d.init != 0 && plain_init && literal_arithmetic(p, number_init, 0);
+            // (Or of a namespace, whose initializer is computed alike wherever it is: "const float
+            // Log10Scale = 1.0f / FMath::Loge(10.f);". It has no name of its own in the module
+            // either, and is computed where it is read.)
+            if (number && sc.kind == kFloat && d.init != 0 && plain_init && !plain_constant && p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
+                computed_alike(s, number_init, 0, false)) {
+                plain_constant = true;
+            }
             // (A const pointer that is not constexpr, whose initializer is plainly an address: a
             // string literal, "const TCHAR* const X = TEXT("...")", or "&Y". Such a variable has
             // no name of its own in the module: its initializer is computed where it is read.)

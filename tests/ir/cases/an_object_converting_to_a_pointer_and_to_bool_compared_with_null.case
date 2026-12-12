@@ -1,0 +1,24 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+  constexpr const E* end() const noexcept { return b + n; }
+};
+}
+struct Resource { int id; };
+struct Node : Resource { int v; };
+class Ref { Node* n; public: Ref() : n(nullptr) {} Ref(Node* x) : n(x) {} operator Node*() const { return n; } operator bool() const { return !!n; } };
+struct State { Ref Current{}; };
+static int ids(std::initializer_list<Resource*> list) { int n = 0; for (Resource* r : list) n = n * 10 + (r ? r->id : 0); return n; }
+int run() {
+  Node a = {{7}, 1};
+  State s;
+  State t;
+  t.Current = &a;
+  int cmp = (s.Current == nullptr ? 10 : 20) + (t.Current == nullptr ? 1 : 2) + (t.Current != nullptr ? 100 : 200) + (t.Current == &a ? 1000 : 2000);
+  return cmp * 1000 + ids({ t.Current, s.Current });
+}

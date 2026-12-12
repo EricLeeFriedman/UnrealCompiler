@@ -16,7 +16,7 @@
 
 namespace uc {
 
-static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* fn, u32* inst);
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, bool pointers_only, u32* fn, u32* inst);
 
 static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only);
 
@@ -1087,7 +1087,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (canonical_type(s, arg.type).kind == TypeKind::Record) {
                     u32 fn = 0;
                     u32 fn_inst = 0;
-                    if (scalar_conversion(s, canonical(s, arg.type) & ~kQualMask, false, &fn, &fn_inst) == 0) return conv_of(Rank::None);
+                    if (scalar_conversion(s, canonical(s, arg.type) & ~kQualMask, false, false, &fn, &fn_inst) == 0) return conv_of(Rank::None);
                 }
                 return conv_of(Rank::Unknown);
             }
@@ -1115,7 +1115,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // "TArray({MakeTuple(a, b)})" beside TArray(EConstEval).)
             u32 fn = 0;
             u32 fn_inst = 0;
-            int converts = scalar_conversion(s, from, false, &fn, &fn_inst);
+            int converts = scalar_conversion(s, from, false, false, &fn, &fn_inst);
             if (converts == 0) return conv_of(Rank::None);
             // (Nor where its one conversion is to something that is not an enumeration: a
             // number or a pointer does not become one implicitly, "TArray<UEdGraph*>({BoundGraph})"
@@ -3259,7 +3259,7 @@ bool converts_itself(Sema* s, QualType cls, const Expr& arg) {
 // what a condition wants and so the better of any two; elsewhere what is wanted is not
 // known here, and nothing is chosen. A function that is not const is none of a const
 // object's; one of a derived class hides a base's to the same type.
-static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* fn, u32* inst) {
+static int scalar_conversion(Sema* s, QualType object, bool explicit_too, bool pointers_only, u32* fn, u32* inst) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, object);
     if (c.kind != TypeKind::Record) return -1;
@@ -3322,6 +3322,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* f
             Expr value = expr_of_declared(s, target, false);
             if (value.type == 0) return -1;
             if (canonical_type(s, value.type).kind == TypeKind::Record) continue;  // to another class: no built-in operator takes it
+            if (pointers_only && canonical_type(s, value.type).kind != TypeKind::Pointer) continue;
             QualType plain = canonical(s, value.type) & ~kQualMask;
             if (plain == bool_type && to_bool == 0) {
                 to_bool = x;
@@ -3376,7 +3377,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u32* f
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out) {
     u32 fn = 0;
     u32 inst = 0;
-    int found = scalar_conversion(s, object.type, explicit_too, &fn, &inst);
+    int found = scalar_conversion(s, object.type, explicit_too, false, &fn, &inst);
     if (found != 1) return found;
     Expr value = expr_of_declared(s, conversion_target(s, fn, inst), false);
     if (value.type == 0) return -1;
@@ -3388,7 +3389,12 @@ int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr
 // member in; 0 if there is none, or which is not decided.
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst) {
     u32 fn = 0;
-    return scalar_conversion(s, cls, explicit_too, &fn, inst) == 1 ? fn : 0;
+    return scalar_conversion(s, cls, explicit_too, false, &fn, inst) == 1 ? fn : 0;
+}
+
+u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
+    u32 fn = 0;
+    return scalar_conversion(s, cls, false, true, &fn, inst) == 1 ? fn : 0;
 }
 
 // The type a conversion function converts to: what is written after "operator".

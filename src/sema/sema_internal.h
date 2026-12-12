@@ -816,6 +816,9 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
 // they have none, -1 if there are several or it cannot be told.
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out);
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
+// The one conversion function of class `cls` to a pointer that is not explicit, with the instance
+// it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
+u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
 // The conversion function of class `from` (its own, or else a base's; an explicit one only with
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.

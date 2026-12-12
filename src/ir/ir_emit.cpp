@@ -3154,6 +3154,25 @@ Val through_conversion(Emit* e, Val object, bool explicit_too);
 Val through_conversion_to(Emit* e, Val object, QualType to);
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
 
+// An operand of a comparison at `node`, beside the one at `other`: where it is an object of a
+// class and the other is a pointer or nullptr, the class's conversion to a pointer, the one
+// the built-in comparison of pointers takes ("Ref == nullptr" beside Ref's operator bool).
+Val pointer_operand(Emit* e, u32 node, u32 other) {
+    Sema* s = e->s;
+    Val v = expr(e, node);
+    if (e->why != nullptr) return Val{};
+    if (v.is_lvalue && v.scalar.kind == kNone && canonical_type(s, v.type).kind == TypeKind::Record) {
+        Expr beside = body_expr(&e->typer, other);
+        const Type bt = beside.type != 0 && !is_unresolved(s, beside.type) ? canonical_type(s, beside.type) : Type{};
+        bool pointer = bt.kind == TypeKind::Pointer || (bt.kind == TypeKind::Builtin && bt.builtin == Builtin::NullPtr);
+        u32 inst = 0;
+        u32 fn = pointer && class_scalar_function(s, v.type, false, &inst) == 0 ? class_pointer_function(s, v.type, &inst) : 0;
+        if (fn != 0) return member_result(e, v, fn, inst, conversion_target(s, fn, inst));
+        return through_conversion(e, v, false);
+    }
+    return v.is_lvalue ? load(e, v) : v;
+}
+
 Val rvalue(Emit* e, u32 node) {
     Val v = expr(e, node);
     // An object where a number or a pointer is wanted: what its conversion function gives.
@@ -4291,6 +4310,27 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
                 next = bl != nullptr ? layout_type(s, bl) : 0;
             }
             holder = next;
+        }
+        if (converter == 0 && target_c.kind == TypeKind::Pointer) {
+            // (None to exactly that type, of a class with several conversions: its one to a
+            // pointer, where what that points to is the target's or a base of it at its start,
+            // "{ Params->IndirectArgs }" for a std::initializer_list<FRDGResource*> beside the
+            // class's operator bool.)
+            u32 pointer_inst = 0;
+            u32 to_pointer = class_scalar_function(s, typed.type, false, &pointer_inst) == 0 ? class_pointer_function(s, typed.type, &pointer_inst) : 0;
+            QualType pointer_type = to_pointer != 0 ? conversion_target(s, to_pointer, pointer_inst) : 0;
+            const Type pc = pointer_type != 0 && !is_unresolved(s, pointer_type) ? canonical_type(s, pointer_type) : Type{};
+            u64 offset = 0;
+            bool down = false;
+            QualType from_pointee = pc.kind == TypeKind::Pointer ? canonical(s, pc.a) & ~kQualMask : 0;
+            QualType to_pointee = canonical(s, target_c.a) & ~kQualMask;
+            bool same = from_pointee != 0 && (from_pointee == to_pointee || canonical_type(s, to_pointee).builtin == Builtin::Void ||
+                                              (class_offset(s, from_pointee, to_pointee, &offset, &down) && !down && offset == 0));
+            if (same) {
+                converter = to_pointer;
+                converter_inst = pointer_inst;
+                holder = canonical(s, typed.type) & ~kQualMask;
+            }
         }
         QualType made = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
         if (made != 0 && !is_reference(s, made)) {
@@ -5464,8 +5504,9 @@ Val binary_expr(Emit* e, u32 node) {
         member.is_lvalue = true;
         return member;
     }
-    Val a = rvalue(e, n.first);
-    Val b = rvalue(e, n.last);
+    bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
+    Val a = compares ? pointer_operand(e, n.first, n.last) : rvalue(e, n.first);
+    Val b = compares ? pointer_operand(e, n.last, n.first) : rvalue(e, n.last);
     if (e->why != nullptr) return Val{};
     if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && a.type != 0 && b.type != 0) {
         // A pointer to a data member compared with null: with -1.

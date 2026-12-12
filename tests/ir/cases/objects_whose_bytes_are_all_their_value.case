@@ -1,0 +1,23 @@
+// "else if constexpr (std::has_unique_object_representations_v<TDefinition>)"
+// (MaterialIREmitter.h): __has_unique_object_representations of numbers, enums, pointers, arrays
+// and trivially copyable classes with no padding, bases and bit-fields counted; not of floating
+// point, references, empty or polymorphic classes, or classes with padding or unused bits.
+struct A { int x; int y; };
+struct B { int x; char c; };
+struct C { float f; };
+struct D : A { long long z; };
+struct E {};
+struct F { unsigned a : 16; unsigned b : 16; };
+struct G { unsigned a : 3; };
+struct H { virtual void f() {} int x; };
+struct I : E { int x; };
+enum class En : short { K };
+struct J { En e; short s; };
+struct K { int a[3]; char b[4]; };
+struct L { char c; int i; };
+struct M { A a; D d; };
+template <class T> constexpr int u = __has_unique_object_representations(T) ? 1 : 0;
+int run() {
+  return u<int> + u<A> * 2 + u<B> * 4 + u<C> * 8 + u<D> * 16 + u<E> * 32 + u<F> * 64 + u<G> * 128 + u<H> * 256 + u<I> * 512 +
+         u<J> * 1024 + u<K> * 2048 + u<L> * 4096 + u<M> * 8192 + u<int*> * 16384 + u<double> * 32768 + u<bool> * 65536 + u<int[4]> * 131072 + u<int&> * 262144;
+}

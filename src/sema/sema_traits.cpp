@@ -494,6 +494,81 @@ Type element_type(Sema* s, QualType t, u32* quals) {
     return ty;
 }
 
+Answer class_trait(Sema* s, Trait trait, QualType type, Why* why);
+
+// How many bits of an object of `type` its value is made of, if every one of its bytes is
+// part of its value and two objects of one value are the same bytes (__has_unique_object_representations):
+// -1 if not, -2 if not known.
+static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 32) return -2;
+    const Type c = canonical_type(s, type);
+    switch (c.kind) {
+        case TypeKind::Builtin:
+            switch (c.builtin) {
+                case Builtin::Bool: case Builtin::Char: case Builtin::SChar: case Builtin::UChar: case Builtin::Char8: return 8;
+                case Builtin::WChar: case Builtin::Char16: case Builtin::Short: case Builtin::UShort: return 16;
+                case Builtin::Char32: case Builtin::Int: case Builtin::UInt: case Builtin::Long: case Builtin::ULong: return 32;
+                case Builtin::LongLong: case Builtin::ULongLong: return 64;
+                case Builtin::Int128: case Builtin::UInt128: return 128;
+                case Builtin::Float16: case Builtin::Float: case Builtin::Double: case Builtin::LongDouble: case Builtin::Float128: case Builtin::BFloat16:
+                    return -1;  // (+0 and -0 are equal, and NaNs of other bits)
+                default: return -1;
+            }
+        case TypeKind::Enum: {
+            u64 size = 0;
+            u32 align = 0;
+            if (!sema_size_align(s, type, &size, &align, why)) return -2;
+            return static_cast<i64>(size * 8);
+        }
+        case TypeKind::Pointer: return 64;
+        case TypeKind::Array: {
+            if ((c.flags & kTypeIncomplete) || c.b == 0) return -1;
+            i64 one = unique_bits(s, c.a, why, depth + 1);
+            return one < 0 ? one : one * static_cast<i64>(c.b);
+        }
+        case TypeKind::Record: break;
+        case TypeKind::MemberPointer: return -2;
+        default: return -1;
+    }
+    Answer copyable = class_trait(s, Trait::IsTriviallyCopyable, type, why);
+    if (copyable == Answer::No) return -1;
+    if (copyable != Answer::Yes) return -2;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, why);
+    if (layout == nullptr) return -2;
+    if (layout->flags & kLayoutUnion) return -2;
+    if (layout->vbase_count != 0) return -1;
+    const Parser* p = s->p;
+    i64 total = 0;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        i64 bits = unique_bits(s, type_record(s, base.decl, base.inst), why, depth + 1);
+        if (bits < 0) return bits;
+        total += bits;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        const Decl& fd = p->decls.data[field];
+        if (fd.kind != DeclKind::Field) {
+            i64 bits = unique_bits(s, type_record(s, tag_key(s, field), layout->inst), why, depth + 1);
+            if (bits < 0) return bits;
+            total += bits;
+            continue;
+        }
+        bool is_bit_field = false;
+        u32 width = field_bit_width(s, field, layout->inst, &is_bit_field);
+        if (is_bit_field) {
+            if (width == 0) return -2;
+            total += width;
+            continue;
+        }
+        i64 bits = unique_bits(s, decl_type(s, field, layout->inst), why, depth + 1);
+        if (bits < 0) return bits;
+        total += bits;
+    }
+    // (An empty class is one byte that is no part of its value.)
+    return total == static_cast<i64>(layout->size) * 8 ? total : (total == 0 && layout->field_count == 0 ? 0 : -1);
+}
+
 // A trait of a class's special members: `needs_complete` ones are of the element type.
 Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     u32 quals = 0;
@@ -1594,9 +1669,16 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             }
             break;
         }
+        case Trait::HasUniqueObjectRepresentations: {
+            if (count != 1) break;
+            i64 bits = unique_bits(s, types[0], why, 0);
+            // (Not of an empty class: its one byte is no part of its value.)
+            if (bits > 0) result = Answer::Yes;
+            if (bits == -1 || bits == 0) result = Answer::No;
+            break;
+        }
         case Trait::IsCompleteType:
         case Trait::IsAggregate:
-        case Trait::HasUniqueObjectRepresentations:
         case Trait::IsLiteral: break;
         default:
             if (count == 1) result = class_trait(s, trait, types[0], why);

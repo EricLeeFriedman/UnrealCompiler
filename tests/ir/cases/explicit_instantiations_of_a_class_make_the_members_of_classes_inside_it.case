@@ -1,0 +1,16 @@
+template <class H> class List {
+public:
+    struct Batch {
+        Batch() = default;
+        __declspec(dllexport) Batch(List& l, bool n);
+        __declspec(dllexport) ~Batch();
+        List* list;
+    };
+    __declspec(dllexport) int Count() const;
+    int n;
+};
+template <class H> List<H>::Batch::Batch(List& l, bool n) : list(&l) { if (n) ++l.n; }
+template <class H> List<H>::Batch::~Batch() { if (list) --list->n; }
+template <class H> int List<H>::Count() const { return n; }
+template class List<int>;
+int run() { List<int> l{}; { List<int>::Batch b(l, true); } return l.Count(); }

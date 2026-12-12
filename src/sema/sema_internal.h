@@ -124,6 +124,9 @@ bool is_explicit_specialization(const Sema* s, u32 class_decl);
 // first of those's scope to "A<T>::" qualifiers, so members defined outside any of them are
 // placed there. For that partial specialization: the template's own class. Else 0.
 u32 scope_lent_by(const Sema* s, u32 class_decl);
+// The same, for whichever specialization comes first, an explicit one too ("template <> struct
+// Impl<Seq<int>>"): what the parser files there may be a partial specialization's.
+u32 scope_lent_by_any(const Sema* s, u32 class_decl);
 // The instance of an explicit specialization's class, or 0.
 u32 specialization_inst(Sema* s, u32 class_decl);
 // An instance for reading a function template's body with the template arguments a call
@@ -369,6 +372,10 @@ struct Typer {
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
 };
 UC_ASSERT_PLAIN_DATA(Typer);
+// In a member of a partial specialization defined outside it (Typer::partial_member), a field
+// the parser found in another class whose scope it shares: the partial specialization's of that
+// name, and its instance. 0 if it is the field's own.
+u32 partial_member_field(Typer* t, u32 field, u32* field_inst);
 
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.
 // Whether the variable `var`, or a declaration of it before this one, is declared extern:

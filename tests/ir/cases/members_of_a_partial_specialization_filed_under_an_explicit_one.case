@@ -1,0 +1,26 @@
+template <class T, T... I> struct Seq {};
+template <class... T> struct Builder { int n; };
+template <class... T> struct Impl;
+template <> struct Impl<Seq<int>> {
+    double pad;
+    int n;
+    Builder<char> AddTag(int k);
+    template <class U> int Add(U u);
+};
+inline Builder<char> Impl<Seq<int>>::AddTag(int k) { return Builder<char>{n + k}; }
+template <class U> int Impl<Seq<int>>::Add(U u) { return n - (int)u; }
+template <class... T, int... I> struct Impl<Seq<int, I...>, T...> {
+    int n;
+    Builder<T..., char> AddTag(int k);
+    template <class U> int Add(U u);
+};
+template <class... T, int... I>
+Builder<T..., char> Impl<Seq<int, I...>, T...>::AddTag(int k) { return Builder<T..., char>{n + k}; }
+template <class... T, int... I>
+template <class U>
+int Impl<Seq<int, I...>, T...>::Add(U u) { return n + (int)u + (int)sizeof...(T); }
+int run() {
+    Impl<Seq<int, 0>, float> a{4};
+    Impl<Seq<int>> b{0.0, 9};
+    return a.Add(3) + b.Add(2) + a.AddTag(1).n + b.AddTag(2).n;
+}

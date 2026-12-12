@@ -64,7 +64,7 @@ L4:
 
 $"??$Global@N@Algo@@YANPEBNH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$Global@HN@Algo@@YAHPEBN@Z"(ptr %a0) comdat {
+define weak_odr dso_local i32 @"??$Global@HN@Algo@@YAHPEBN@Z"(ptr %a0) comdat {
 L0:
   %v31 = alloca ptr, align 8
   store ptr %a0, ptr %v31, align 8

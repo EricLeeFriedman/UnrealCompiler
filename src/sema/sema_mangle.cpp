@@ -1794,13 +1794,15 @@ static void read_explicit_instance(Sema* s, u32 tmpl, u32 written_in, const Hash
                 // The instance the written arguments make of each member template of that name.
                 if (d.kind != DeclKind::FunctionTemplate || d.name != ident || d.target == 0) continue;
                 u32 made_inst = 0;
-                if (deduce_call(s, template_key(s, child), inst, args.data, args.count, nullptr, kDeduceAddress, &made_inst) != 1 || made_inst == 0) continue;
+                // (Each template itself, as a call has them: overloads of one name are not one
+                // template, "template <class M> G(...)" beside "template <class M, class T> G(...)".)
+                if (deduce_call(s, child, inst, args.data, args.count, nullptr, kDeduceAddress, &made_inst) != 1 || made_inst == 0) continue;
                 fn = d.target;
                 fn_inst = made_inst;
             } else if (d.kind == DeclKind::FunctionTemplate) {
                 if (!params_read || d.name != ident || d.target == 0) continue;
                 u32 made_inst = 0;
-                if (deduce_call(s, template_key(s, child), inst, nullptr, 0, params, written, &made_inst) != 1 || made_inst == 0) continue;
+                if (deduce_call(s, child, inst, nullptr, 0, params, written, &made_inst) != 1 || made_inst == 0) continue;
                 fn = d.target;
                 fn_inst = made_inst;
             } else if (inst == 0 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclFriend)) ||
@@ -2417,7 +2419,9 @@ static u32 partial_member_declaration(Sema* s, u32 fn, u32 inst) {
     // (A class template only ever declared, and defined by its specializations, lends the
     // first of those's scope to "A<T>::" qualifiers: the members defined outside any of them
     // are placed there.)
-    if ((p->decls.data[scope.owner].flags & kDeclSpecialization) && scope_lent_by(s, scope.owner) == 0) return fn;
+    // (An explicit specialization's too, when it is the first: "template <> struct
+    // Impl<Seq<int>>" before "template <int... I> struct Impl<Seq<int, I...>>".)
+    if ((p->decls.data[scope.owner].flags & kDeclSpecialization) && scope_lent_by_any(s, scope.owner) == 0) return fn;
     // (The partial specialization is what the instance it is a member of was made from.)
     for (u32 i = inst, depth = 0; i != 0 && depth < 4; i = s->insts.data[i].parent, ++depth) {
         u32 pattern = s->insts.data[i].pattern;

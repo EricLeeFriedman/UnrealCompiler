@@ -331,6 +331,21 @@ static bool qualifier_is_primary(Sema* s, u32 member) {
     return true;
 }
 
+// Whether the qualifier of a member defined outside its class names a template parameter,
+// "C<T, void>::f".
+static bool qualifier_has_params(Sema* s, u32 member) {
+    const Parser* p = s->p;
+    u32 first = 0;
+    u32 end = 0;
+    if (!qualifier_args(s, member, &first, &end)) return false;
+    for (u32 t = first; t < end; ++t) {
+        u32 ref = tok_at(s, t).kind == Tok::Identifier ? p->tok_ref.data[t] : 0;
+        DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
+        if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+    }
+    return false;
+}
+
 // Whether the qualifier of a member defined outside its class, "C<T, Kind::A>::f", writes the
 // arguments partial specialization `spec` is written with, "C<T, Kind::A>": token for token,
 // a template parameter for each of its template parameters.
@@ -466,6 +481,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     bool class_templated = scope_owner != 0 && (p->decls.data[scope_owner].flags & kDeclTemplated) && !(p->decls.data[scope_owner].flags & kDeclSpecialization);
     bool owner_partial = scope_owner != 0 && p->decls.data[scope_owner].kind == DeclKind::Class && (p->decls.data[scope_owner].flags & kDeclSpecialization) &&
                          !is_explicit_specialization(s, scope_owner);
+    bool owner_lends = scope_owner != 0 && !owner_partial && scope_lent_by_any(s, scope_owner) != 0;
     outside_definitions(s);
     const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
@@ -483,6 +499,9 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // declared, holds what is written for its fellow specializations too: its own are
         // those written with its arguments.)
         if (owner_partial && other != 0 && !qualifier_is_primary(s, other) && !qualifier_is_spec(s, other, scope_owner)) continue;
+        // (So does an explicit specialization's that the template lends: one whose qualifier
+        // names template parameters is a partial specialization's.)
+        if (owner_lends && other != 0 && qualifier_has_params(s, other)) continue;
         if (defines(s, fn, other, inst, &type)) return other;
     }
     // A member of a partial specialization defined outside it, "C<T, void>::f": among the
@@ -2454,6 +2473,18 @@ u32 bind_auto_subs(Typer* t) {
     return pushed;
 }
 
+u32 partial_member_field(Typer* t, u32 field, u32* field_inst) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[field];
+    if (!t->partial_member || t->cls == 0 || d.parent == t->cls || d.name == 0 || !t->this_known || t->this_type == 0) return 0;
+    const Type own = canonical_type(s, t->this_type);
+    Why why = Why::None;
+    u32 member = 0;
+    if (own.kind != TypeKind::Record || lookup_in_class(s, own.a, own.d, d.name, &member, field_inst, &why, 0) != Found::Yes) return 0;
+    return member != field && p->decls.data[member].kind == DeclKind::Field ? member : 0;
+}
+
 namespace {
 
 Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
@@ -2536,6 +2567,10 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 // An implicit "this->": only in a member function of the field's class or of a
                 // class derived from it.
                 if (t->cls == 0) return unknown();
+                if (u32 own_inst = 0, own = partial_member_field(t, decl, &own_inst); own != 0) {
+                    decl = own;
+                    inst = own_inst;
+                }
                 Expr e = field_expr(s, decl, inst, t->is_const ? u32{kQualConst} : 0u);
                 // clang does not promote a bit-field by its width inside a template: the width
                 // is only settled for it when the template is instantiated.
@@ -6098,7 +6133,9 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
     // among the class template's own: its class is the partial specialization the instance
     // was made from.)
     u32 partial_inst = 0;
-    u32 lender = scope_lent_by(s, t->cls);
+    // (So is one the parser filed under an explicit specialization that lends its scope: the
+    // instance says whether it was made from a partial specialization.)
+    u32 lender = scope_lent_by_any(s, t->cls);
     u32 primary_cls = lender != 0 ? lender : t->cls;
     if ((!(p->decls.data[t->cls].flags & kDeclSpecialization) || lender != 0) && p->decls.data[function].parent != t->cls) {
         for (u32 i = inst, depth = 0; i != 0 && depth < 4 && partial_inst == 0; i = s->insts.data[i].parent, ++depth) {

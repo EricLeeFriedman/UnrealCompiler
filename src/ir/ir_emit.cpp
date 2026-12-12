@@ -4454,7 +4454,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     if (d.kind == DeclKind::Field) {
         // A member named alone in a member function: this->m.
         Str self = this_pointer(e);
-        return field_of(e, self, e->this_class, decl, typed.type, typed.bit_width);
+        u32 own_inst = 0;
+        u32 own = partial_member_field(&e->typer, decl, &own_inst);
+        return field_of(e, self, e->this_class, own != 0 ? own : decl, typed.type, typed.bit_width);
     }
     if (d.kind == DeclKind::UsingDecl) {
         // "using Base::m;" in the class: the base's member.
@@ -14104,7 +14106,14 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
         u32 made = sema_explicit_instance(s, decl, inst);
         if (made != 0) {
             *comdat = true;
-            return made == 2 || sema_declspec(s, decl, str_lit("dllexport")) ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
+            // (Its declaration in the class read in the instance: a member of a class inside a
+            // class template, "Batch(List& l)", has no type as written to match it by.)
+            bool exported = made == 2 || sema_declspec(s, decl, str_lit("dllexport"));
+            if (!exported) {
+                u32 declared = member_declaration(s, decl, inst);
+                exported = declared != decl && sema_declspec(s, declared, str_lit("dllexport"));
+            }
+            return exported ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
         }
     }
     // (A function template's explicit specialization is a function of its own, exported as one
@@ -18697,6 +18706,30 @@ static void want_explicit(Module* m, u32 decl, u32 inst) {
     if (added) m->wanted.push(Entity{definition, inst});
 }
 
+// Every member an explicit instantiation definition of a class makes: its member functions and
+// static data members, and those of the classes inside it ("template class TTypedElementList<H>;"
+// makes TTypedElementList<H>::FLegacySyncScopedBatch's constructor too).
+static void want_explicit_members(Module* m, u32 def, u32 inst, u32 depth) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (depth > 8) return;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& cd = p->decls.data[child];
+        if (cd.kind == DeclKind::Function && !(cd.flags & (kDeclFriend | kDeclTemplated))) want_explicit(m, child, inst);
+        if (cd.kind == DeclKind::Var) {
+            // A static data member the template defines outside the class.
+            u32 outside = generic_static_definition(s, child);
+            QualType type = outside != 0 ? decl_type(s, child, inst) : 0;
+            if (type != 0 && !is_unresolved(s, type)) emit_global_made(m, outside, type, inst);
+        }
+        if (cd.kind == DeclKind::Class && (cd.flags & kDeclDefinition) && cd.name != 0 && !(cd.flags & (kDeclTemplated | kDeclHidden))) {
+            Why why = Why::None;
+            const RecordLayout* inner = layout_of(s, child, inst, &why);
+            if (inner != nullptr) want_explicit_members(m, inner->decl, inner->inst, depth + 1);
+        }
+    }
+}
+
 // The special members every exported class defined in the translation unit exports.
 static void emit_exported_specials(Module* m, IrStats* stats) {
     Sema* s = m->s;
@@ -19041,17 +19074,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) continue;
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, p->decls.data[in.tmpl].target, made.inst, &why);
-        if (layout == nullptr) continue;
-        for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
-            const Decl& cd = p->decls.data[child];
-            if (cd.kind == DeclKind::Function && !(cd.flags & (kDeclFriend | kDeclTemplated))) want_explicit(m, child, made.inst);
-            if (cd.kind == DeclKind::Var) {
-                // A static data member the template defines outside the class.
-                u32 outside = generic_static_definition(s, child);
-                QualType type = outside != 0 ? decl_type(s, child, made.inst) : 0;
-                if (type != 0 && !is_unresolved(s, type)) emit_global_made(m, outside, type, made.inst);
-            }
-        }
+        if (layout != nullptr) want_explicit_members(m, layout->decl, made.inst, 0);
     }
     // The functions asked for, and the tables of the classes objects were made of; a table
     // asks for its functions, and a function may make objects of more classes.

@@ -1,0 +1,22 @@
+template <class T> struct Arr { T* p; };
+template <class T> struct TTr { T x; };
+using FT = TTr<double>;
+using FT3 = TTr<float>;
+namespace Algo {
+    void G(const Arr<FT>& a, const Arr<int>& b, const Arr<int>& c, Arr<FT>& d);
+    template <typename M> void G(const Arr<FT>& a, const Arr<int>& b, const Arr<FT>& u, Arr<M>& d);
+    template <typename M, typename T> void G(const Arr<T>& a, const Arr<int>& b, Arr<M>& d);
+}
+namespace Algo {
+    void G(const Arr<FT>& a, const Arr<int>& b, const Arr<int>& c, Arr<FT>& d) {}
+    template <typename M> void G(const Arr<FT>& a, const Arr<int>& b, const Arr<FT>& u, Arr<M>& d) {}
+    template <typename M, typename T> void G(const Arr<T>& a, const Arr<int>& b, Arr<M>& d) { d.p = 0; }
+    template __declspec(dllexport) void G<FT>(const Arr<FT>&, const Arr<int>&, const Arr<FT>&, Arr<FT>&);
+    template __declspec(dllexport) void G<FT, FT>(const Arr<FT>&, const Arr<int>&, Arr<FT>&);
+    template __declspec(dllexport) void G<FT, FT3>(const Arr<FT3>&, const Arr<int>&, Arr<FT>&);
+}
+int run() {
+    Arr<FT> d{};
+    Algo::G<FT, FT3>(Arr<FT3>{}, Arr<int>{}, d);
+    return d.p == 0 ? 1 : 0;
+}

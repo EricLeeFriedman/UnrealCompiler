@@ -80,10 +80,37 @@ u32 param_depth(Sema* s, u32 param) {
     }
     // A member template defined outside a class the program specializes itself,
     // "template <class U> void A<int>::f(U)": that class is a level too, which no head names.
-    for (u32 sc = home; !through_home && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent) {
-        u32 cls = p->scopes.data[sc].owner;
-        if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || has_own_params(s, cls)) break;
-        ++depth;
+    // (Not where the definition writes a head for each class: a partial specialization's member
+    // template the parser filed under an explicit specialization's scope,
+    // "template <int... I> template <class U> int Impl<Seq<int, I...>>::Add(U)".)
+    if (!through_home) {
+        u32 missing = 0xFFFFFFFFu;
+        // (The heads are around the scope of the function's parameters.)
+        u32 inner = owner != 0 ? p->decls.data[owner].own_scope : 0;
+        for (u32 c = owner != 0 && inner == 0 ? p->decls.data[owner].first_child : 0; c != 0 && inner == 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind == DeclKind::Param && p->scopes.data[p->decls.data[c].scope].kind == ScopeKind::Function) inner = p->decls.data[c].scope;
+        }
+        // (Past the scope that redirects a member defined outside its class to the class's: to
+        // where it is written.)
+        u32 around = inner != 0 ? p->scopes.data[inner].parent : 0;
+        for (u32 steps = 0; around > 1 && p->scopes.data[around].kind == ScopeKind::Redirect && steps < 8; ++steps) {
+            around = p->scopes.data[around].lexical != 0 ? p->scopes.data[around].lexical : p->scopes.data[around].parent;
+        }
+        if (around > 1 && p->scopes.data[around].kind == ScopeKind::TemplateParams) {
+            // (Its heads, and its classes and itself if it is a template, are levels.)
+            u32 written = 0;
+            for (u32 sc = around; sc > 1 && p->scopes.data[sc].kind == ScopeKind::TemplateParams; sc = p->scopes.data[sc].parent) ++written;
+            u32 wrapper = p->decls.data[owner].parent;
+            DeclKind wrapper_kind = wrapper != 0 ? p->decls.data[wrapper].kind : DeclKind::None;
+            u32 levels = wrapper_kind == DeclKind::FunctionTemplate || wrapper_kind == DeclKind::ClassTemplate || wrapper_kind == DeclKind::VarTemplate ? 1u : 0u;
+            for (u32 sc = home; sc > 1; sc = p->scopes.data[sc].parent) levels += p->scopes.data[sc].kind == ScopeKind::Class;
+            missing = levels > written ? levels - written : 0;
+        }
+        for (u32 sc = home; missing > 0 && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent, --missing) {
+            u32 cls = p->scopes.data[sc].owner;
+            if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || has_own_params(s, cls)) break;
+            ++depth;
+        }
     }
     s->param_pos.data[param] = (pos & 0xFFFF) | ((depth + 1) << 16);
     return depth;
@@ -2823,9 +2850,14 @@ bool is_explicit_specialization(const Sema* s, u32 class_decl) {
 }
 
 u32 scope_lent_by(const Sema* s, u32 class_decl) {
+    if (is_explicit_specialization(s, class_decl)) return 0;
+    return scope_lent_by_any(s, class_decl);
+}
+
+u32 scope_lent_by_any(const Sema* s, u32 class_decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[class_decl];
-    if (d.kind != DeclKind::Class || !(d.flags & kDeclSpecialization) || d.own_scope == 0 || is_explicit_specialization(s, class_decl)) return 0;
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclSpecialization) || d.own_scope == 0) return 0;
     u32 tmpl = d.target;
     u32 primary = tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate ? p->decls.data[tmpl].target : 0;
     return primary != 0 && primary != class_decl && p->decls.data[primary].own_scope == d.own_scope ? primary : 0;

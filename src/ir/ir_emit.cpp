@@ -385,6 +385,8 @@ struct Emit {
 // The TypeDescriptor of a type, defined: its name (with the exception tables, below).
 Str type_descriptor(Emit* e, QualType type);
 
+static u32 generic_static_definition(Sema* s, u32 member);  // (below: a static member's definition for every instance)
+
 namespace {
 
 // ---- text ------------------------------------------------------------------------------------
@@ -4639,7 +4641,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // (Or one defined outside the class for every instance with no initializer: each
                 // object file that uses an instance's makes it, as the declaration in the class
                 // says, and the program keeps one.)
-                u32 outside = placed && d.init == 0 && !is_reference(s, declared) ? sema_template_member_definition(s, decl) : 0;
+                u32 outside = placed && d.init == 0 && !is_reference(s, declared) ? generic_static_definition(s, decl) : 0;
                 if (outside != 0 && p->decls.data[outside].init == 0) {
                     if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
                     defined_here = false;
@@ -7617,6 +7619,28 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  call void @llvm.prefetch.p0(ptr %.*s, i32 %u, i32 %u, i32 1)\n", S(where.text), static_cast<u32>((hint.bits >> 2) & 1), static_cast<u32>(hint.bits & 3));
         return v;
     }
+    if ((str_eq(name, str_lit("_mm_getcsr")) && argc == 0) || (str_eq(name, str_lit("_mm_setcsr")) && argc == 1)) {
+        // The SSE control and status register, through memory as the instructions have it.
+        bool get = argc == 0;
+        Str bits = {};
+        if (!get) {
+            Val value = rvalue(e, args[0]);
+            if (e->why != nullptr) return Val{};
+            bits = to_scalar(e, value, Scalar{kInt, 32, false, 0, false}, false);
+            if (e->why != nullptr) return Val{};
+        }
+        Str at = temp_slot(e, 4, 4);
+        use_intrinsic(e, get ? "void @llvm.x86.sse.stmxcsr(ptr)" : "void @llvm.x86.sse.ldmxcsr(ptr)");
+        ensure_block(e);
+        if (get) {
+            putf(e->out, "  call void @llvm.x86.sse.stmxcsr(ptr %.*s)\n", S(at));
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(v.text), S(at));
+        } else {
+            putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n  call void @llvm.x86.sse.ldmxcsr(ptr %.*s)\n", S(bits), S(at), S(at));
+        }
+        return v;
+    }
     if ((str_eq(name, str_lit("__va_start")) || str_eq(name, str_lit("__builtin_va_start"))) && argc >= 1) {
         // "va_start(ap, last)": ap (given by its address to __va_start, by itself to the
         // other) points past the parameters written, at those the call gave beyond them.
@@ -8684,7 +8708,7 @@ Val call_expr(Emit* e, u32 node) {
         if (cd.kind == DeclKind::Function && cd.name != 0 && cd.name < kNameSpecial && home_scope(p, callee).kind != ScopeKind::Class) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
-                                                   "_mm_mfence", "_mm_pause", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
+                                                   "_mm_mfence", "_mm_pause", "_mm_getcsr", "_mm_setcsr", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
                                                    "_exception_info", "_exception_code"};
             bool is_declared = false;
@@ -13972,7 +13996,9 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
             at = canonical_type(s, at).a;
             quals = qt_quals(canonical(s, at));
         }
-        if ((quals & kQualConst) && !variable_is_extern(s, decl)) return "internal ";
+        // (So is a constexpr one of a namespace, "constexpr FLazyName HLSLSourceID = ...;": const.)
+        bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+        if (((quals & kQualConst) || namespace_constexpr) && !variable_is_extern(s, decl)) return "internal ";
     }
     if (is_function && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;
@@ -16057,6 +16083,9 @@ void emit_variable(Module* m, u32 var) {
     if (home.kind == ScopeKind::Class && home.owner != 0 && d.parent != home.owner && !(d.flags & (kDeclTemplated | kDeclLocal | kDeclHidden)) &&
         ((p->decls.data[home.owner].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, home.owner))) {
         inst = specialized_member_inst(s, var);
+        // ("template <> CORE_API const FVector2d FVector2d::ZeroVector;", in a header, declares it
+        // only: the one with its initializer defines it.)
+        if (inst != 0 && d.init == 0) return;
     }
     if (inst == 0 && ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden)) || decl_is_dependent(s, var))) return;
     QualType type = decl_type(s, var, inst);

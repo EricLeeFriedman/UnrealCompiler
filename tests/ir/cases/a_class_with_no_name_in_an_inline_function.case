@@ -1,0 +1,15 @@
+// "struct { bool SameSide(...) {...} } Local;" in a member function defined in its class
+// (StaticMesh.cpp's IsPointInTriangle): in a function other object files define too, the
+// number after the class's name is its scope's, as a named class's is, so every file names it
+// alike: "?S@<unnamed-type-Local>@?1??A@H@@QEAAHH@Z@QEAAHH@Z".
+struct H {
+  int A(int p) { struct { int S(int x) { return x + 1; } } Local; return Local.S(p); }
+  int B(int p) {
+    struct { int S(int x) { return x + 2; } } L1;
+    struct { int T(int x) { return x + 3; } } L2;
+    { struct { int U(int x) { return x * 5; } } L3; p += L3.U(1); }
+    return L1.S(p) + L2.T(p) * 100;
+  }
+};
+inline int C(int p) { struct { int S(int x) { return x + 1; } } Local; return Local.S(p); }
+int run() { H h; return h.A(1) + h.B(2) * 10 + C(3) * 100000; }

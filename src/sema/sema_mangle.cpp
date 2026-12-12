@@ -250,6 +250,18 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
     for (u32 at = node; at != 0; at = p->nodes.data[at].next) {
         if (p->nodes.data[at].kind == NodeKind::Lambda) ++*count;
         if (at == lambda) return true;
+        if (p->nodes.data[at].kind == NodeKind::Lambda) {
+            // (Its parameters' default arguments, "[](F x, TFunctionRef<...> Filter = [](...) {...})",
+            // are written where the lambda is, not in its body.)
+            const Node& ln = p->nodes.data[at];
+            u32 param = ln.ref;
+            for (u32 i = 0; i < ln.op && param != 0; ++i, param = p->decls.data[param].next) {
+                if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].init != 0 &&
+                    lambda_ordinal(p, p->decls.data[param].init, lambda, count, depth + 1, own)) {
+                    return true;
+                }
+            }
+        }
         if (own && p->nodes.data[at].kind == NodeKind::Lambda) {
             if (depth == 0) break;
             continue;
@@ -259,7 +271,7 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
             const Node& n = p->nodes.data[at];
             for (u32 decl = n.ref; decl < n.extra; ++decl) {
                 const Decl& d = p->decls.data[decl];
-                if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0 && lambda_ordinal(p, d.init, lambda, count, depth + 1, own)) return true;
+                if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.parent == n.last && d.init != 0 && lambda_ordinal(p, d.init, lambda, count, depth + 1, own)) return true;
             }
         }
         if (p->nodes.data[at].first != 0 && lambda_ordinal(p, p->nodes.data[at].first, lambda, count, depth + 1, own)) return true;
@@ -279,12 +291,23 @@ bool lambda_around(const Parser* p, u32 node, u32 lambda, u32 outer, u32* around
         }
         const Node& n = p->nodes.data[at];
         if (n.kind == NodeKind::Lambda) {
+            // (A lambda in its parameters' default arguments is around it, not in it.)
+            u32 param = n.ref;
+            for (u32 i = 0; i < n.op && param != 0; ++i, param = p->decls.data[param].next) {
+                if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].init != 0 &&
+                    lambda_around(p, p->decls.data[param].init, lambda, outer, around, depth + 1)) {
+                    return true;
+                }
+            }
             if (n.last != 0 && lambda_around(p, n.last, lambda, at, around, depth + 1)) return true;
         } else {
             if (n.kind == NodeKind::DeclStmt) {
                 for (u32 decl = n.ref; decl < n.extra; ++decl) {
                     const Decl& d = p->decls.data[decl];
-                    if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0 && lambda_around(p, d.init, lambda, outer, around, depth + 1)) return true;
+                    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.parent == n.last && d.init != 0 &&
+                        lambda_around(p, d.init, lambda, outer, around, depth + 1)) {
+                        return true;
+                    }
                 }
             }
             if (n.first != 0 && lambda_around(p, n.first, lambda, outer, around, depth + 1)) return true;
@@ -868,9 +891,10 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         shared = k == Kw::inline_ || k == Kw::constexpr_ || k == Kw::forceinline;
     }
     u32 number = 0;
-    // (A class with no name in a function other object files define too, inline or in a
-    // template: clang's numbering of those is not followed. A member function defined outside
-    // its class is not one.)
+    // (A class with no name in a function no other object file defines, a member function
+    // defined outside its class too: which of the function's classes with no name it is, as
+    // clang numbers them. In one that is inline or a template's, the number of its scope, as a
+    // named one's.)
     if (d.name == 0) {
         bool inline_member = p->scopes.data[fd.scope].kind == ScopeKind::Class && fd.parent == p->scopes.data[fd.scope].owner;
         bool written_inline = false;
@@ -880,8 +904,7 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
             Kw k = kw_at(s, tok);
             written_inline = k == Kw::inline_ || k == Kw::constexpr_ || k == Kw::forceinline;
         }
-        if (inst != 0 || (fd.flags & kDeclTemplated) || inline_member || written_inline) return false;
-        shared = false;
+        shared = inst != 0 || (fd.flags & kDeclTemplated) || inline_member || written_inline;
     }
     if (shared) {
         u32 opened = 0;

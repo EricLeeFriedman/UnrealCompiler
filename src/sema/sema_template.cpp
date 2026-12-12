@@ -1040,11 +1040,30 @@ bool spec_written_noexcept(Sema* s, u32 spec) {
     return false;
 }
 
+// Whether specialization match `m` is to be chosen over `best`, both matching the arguments.
+bool better_spec(Sema* s, const Match& m, const Match& best) {
+    const Parser* p = s->p;
+    bool better = at_least_as_specialized(s, m, best);
+    bool worse = at_least_as_specialized(s, best, m);
+    if (better && !worse) return true;
+    if (!better || !worse) return false;
+    // The same specialization declared again: the one with a definition.
+    bool defined = (p->decls.data[m.spec].flags & kDeclDefinition) != 0 || p->decls.data[m.spec].init != 0;
+    bool best_defined = (p->decls.data[best.spec].flags & kDeclDefinition) != 0 || p->decls.data[best.spec].init != 0;
+    if (defined && !best_defined) return true;
+    // (Or two that differ only in "noexcept" on a function type in their arguments,
+    // "G<R(A...)>" and "G<R(A...) noexcept>", which the types here do not tell apart:
+    // the one without, as an argument is a function type that is not noexcept.)
+    return defined == best_defined && spec_written_noexcept(s, best.spec) && !spec_written_noexcept(s, m.spec);
+}
+
 // Among the specializations of `ti` (classes or variables, by `kind`), the one the arguments
 // select: 0 with Found::Yes if it is the template's own definition.
 Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, Why* why) {
     const Parser* p = s->p;
-    Match matches[32];  // plain-data-ok: filled below up to `n`
+    // The best match so far: each match is weighed against it as it is found, so there is no
+    // limit on how many match (gtest's Types<T1, ..., T50> has 49 that match Types<A>).
+    Match best = {};
     u32 n = 0;
     Why unknown = Why::None;
     *chosen = {};
@@ -1066,7 +1085,7 @@ Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args,
             Why w = Why::None;
             switch (match_spec(s, ti->key, parent, args, count, spec, &m, &w)) {
                 case Found::Yes:
-                    if (n < 32) matches[n++] = m;
+                    if (n++ == 0 || better_spec(s, m, best)) best = m;
                     break;
                 case Found::Unknown:
                     if (unknown == Why::None) unknown = w == Why::None ? Why::Template : w;
@@ -1079,25 +1098,7 @@ Found choose_spec(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args,
             return Found::Unknown;
         }
     }
-    if (n == 0) return Found::Yes;
-    u32 best = 0;
-    for (u32 i = 1; i < n; ++i) {
-        bool better = at_least_as_specialized(s, matches[i], matches[best]);
-        bool worse = at_least_as_specialized(s, matches[best], matches[i]);
-        if (better && !worse) {
-            best = i;
-        } else if (better && worse) {
-            // The same specialization declared again: the one with a definition.
-            bool defined = (p->decls.data[matches[i].spec].flags & kDeclDefinition) != 0 || p->decls.data[matches[i].spec].init != 0;
-            bool best_defined = (p->decls.data[matches[best].spec].flags & kDeclDefinition) != 0 || p->decls.data[matches[best].spec].init != 0;
-            if (defined && !best_defined) best = i;
-            // (Or two that differ only in "noexcept" on a function type in their arguments,
-            // "G<R(A...)>" and "G<R(A...) noexcept>", which the types here do not tell apart:
-            // the one without, as an argument is a function type that is not noexcept.)
-            if (defined == best_defined && spec_written_noexcept(s, matches[best].spec) && !spec_written_noexcept(s, matches[i].spec)) best = i;
-        }
-    }
-    *chosen = matches[best];
+    if (n != 0) *chosen = best;
     return Found::Yes;
 }
 

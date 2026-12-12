@@ -4274,8 +4274,13 @@ Val rvalue_for(Emit* e, u32 node, QualType target) {
         QualType holder = canonical(s, typed.type) & ~kQualMask;
         u32 converter_inst = 0;
         u32 converter = 0;
+        // (Or to a pointer to the same type less qualified, "operator FValue*()" given for
+        // "const FValue*": the qualifiers are added to what it returns.)
+        const Type target_c = canonical_type(s, target);
+        QualType plainer = target_c.kind == TypeKind::Pointer && qt_quals(canonical(s, target_c.a)) != 0 ? type_pointer(s, canonical(s, target_c.a) & ~kQualMask) : 0;
         for (u32 depth = 0; depth < 8 && holder != 0; ++depth) {
             converter = class_conversion_to(s, holder, target, &converter_inst, false);
+            if (converter == 0 && plainer != 0) converter = class_conversion_to(s, holder, plainer, &converter_inst, false);
             if (converter != 0) break;
             const RecordLayout* hl = plain_layout(s, holder);
             QualType next = 0;

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import full_build  # noqa: E402
+import incremental  # noqa: E402
 
 
 def action(id_, type_, command, args, produced, prereqs=()):
@@ -67,6 +69,144 @@ class PlanTests(unittest.TestCase):
         out = full_build.frontend_pass(actions, {5})
         self.assertEqual([a["Id"] for a in out], [2, 3, 5])
         self.assertEqual([a["PrerequisiteActions"] for a in out], [[], [2], [3]])
+
+
+# A fake LLVM step: the object is a COFF header with a time stamp that changes every run, then the
+# module's text. A fake linker: the output is its inputs' bytes after their headers.
+FAKE_CLANG = """import sys, time
+src, out = sys.argv[sys.argv.index('-x') + 2], sys.argv[sys.argv.index('-o') + 1]
+data = open(src, 'rb').read()
+if b'FAIL' in data:
+    sys.exit(1)
+stamp = int(time.time() * 1000000) & 0xffffffff
+open(out, 'wb').write((0x8664).to_bytes(2, 'little') + b'\\1\\0' + stamp.to_bytes(4, 'little') + bytes(12) + data)
+"""
+FAKE_LINK = """import sys
+out = [a[5:] for a in sys.argv[1:] if a.startswith('/OUT:')][0]
+with open(out, 'wb') as f:
+    for a in sys.argv[1:]:
+        if a.endswith('.obj'):
+            f.write(open(a, 'rb').read()[20:])
+"""
+
+
+class IncrementalTests(unittest.TestCase):
+    """prepare, a stand-in for ucc-build, then finish, round after round."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.work = self.root / "work"
+        self.work.mkdir()
+        (self.root / "clang.py").write_text(FAKE_CLANG)
+        (self.root / "link.py").write_text(FAKE_LINK)
+        self.runs = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def plan(self):
+        r = self.root
+        actions, backends = [], {}
+        for i, n in enumerate(["a", "b", "c"]):
+            ll, obj = str(r / f"{n}.ll"), str(r / f"{n}.obj")
+            actions.append({"Id": 10 + i, "Type": "Compile", "CommandPath": sys.executable, "WorkingDirectory": str(r),
+                            "CommandArguments": f"{r / 'clang.py'} -c -x ir {ll} -o {obj}", "ProducedItems": [obj], "PrerequisiteActions": []})
+            backends[10 + i] = {"object": obj, "ll": ll}
+        actions.append({"Id": 20, "Type": "Link", "CommandPath": sys.executable, "WorkingDirectory": str(r),
+                        "CommandArguments": f"{r / 'link.py'} {r / 'a.obj'} {r / 'b.obj'} /OUT:{r / 'ab.dll'}",
+                        "ProducedItems": [str(r / "ab.dll")], "PrerequisiteActions": [10, 11]})
+        actions.append({"Id": 21, "Type": "Link", "CommandPath": sys.executable, "WorkingDirectory": str(r),
+                        "CommandArguments": f"{r / 'link.py'} {r / 'c.obj'} /OUT:{r / 'c.dll'}",
+                        "ProducedItems": [str(r / "c.dll")], "PrerequisiteActions": [12]})
+        return actions, backends
+
+    def round(self, modules):
+        for n, text in modules.items():
+            (self.root / f"{n}.ll").write_text(text)
+        actions, backends = self.plan()
+        prepared = incremental.prepare(actions, backends, self.work, str(Path(full_build.__file__)))
+        report, failed, ran = [], set(), []
+        for a in prepared.actions:  # (in dependency order already)
+            if any(p in failed for p in a["PrerequisiteActions"]):
+                failed.add(a["Id"])
+                report.append({"id": a["Id"], "state": "skipped"})
+                continue
+            code = incremental.run_command(a["CommandPath"], a["CommandArguments"], a["WorkingDirectory"])
+            ran.append(a["Id"])
+            if code != 0:
+                failed.add(a["Id"])
+            report.append({"id": a["Id"], "state": "ok" if code == 0 else "failed", "exit_code": code})
+        summary = incremental.finish(prepared, {"action_list": report}, self.work)
+        return summary, ran
+
+    def test_unchanged_round_skips_and_keeps_outputs(self):
+        first, _ = self.round({"a": "A", "b": "B", "c": "C"})
+        self.assertEqual((first["backend_run"], first["links_run"]), (3, 2))
+        dll = (self.root / "ab.dll").read_bytes()
+        second, ran = self.round({})
+        self.assertEqual((second["backend_skipped"], second["backend_run"]), (3, 0))
+        self.assertEqual((second["links_skipped"], second["links_run"]), (2, 0))
+        self.assertEqual((self.root / "ab.dll").read_bytes(), dll)
+        self.assertEqual(sorted(ran), [20, 21])  # (only the link steps, which found nothing changed)
+
+    def test_changed_module_reruns_its_step_and_link_only(self):
+        self.round({"a": "A", "b": "B", "c": "C"})
+        summary, _ = self.round({"b": "B2"})
+        self.assertEqual((summary["backend_skipped"], summary["backend_run"]), (2, 1))
+        self.assertEqual((summary["links_skipped"], summary["links_run"]), (1, 1))
+        self.assertEqual((self.root / "ab.dll").read_bytes(), b"AB2")
+
+    def test_failed_compile_leaves_no_stale_object_or_dll(self):
+        self.round({"a": "A", "b": "B", "c": "C"})
+        summary, _ = self.round({"c": "FAIL"})
+        self.assertFalse((self.root / "c.obj").exists())
+        self.assertFalse((self.root / "c.dll").exists())
+        self.assertEqual(summary["links_not_started"], 1)
+        # and the next round, with the module fixed, builds both again
+        summary, _ = self.round({"c": "C"})
+        self.assertEqual((summary["backend_run"], summary["links_run"], summary["links_skipped"]), (1, 1, 1))
+        self.assertEqual((self.root / "c.dll").read_bytes(), b"C")
+
+    def test_changed_output_on_disk_is_not_trusted(self):
+        self.round({"a": "A", "b": "B", "c": "C"})
+        (self.root / "a.obj").write_bytes(b"tampered")
+        (self.root / "c.dll").write_bytes(b"tampered")
+        summary, _ = self.round({})
+        self.assertEqual(summary["backend_run"], 1)
+        # a.obj is made again with only a new time stamp, so ab.dll's inputs are unchanged; c.dll
+        # did not match what its link made, so it is linked again.
+        self.assertEqual((summary["links_run"], summary["links_skipped"]), (1, 1))
+        self.assertEqual((self.root / "c.dll").read_bytes(), b"C")
+
+    def test_coff_time_stamp_ignored_rest_compared(self):
+        a, b, c = (self.root / n for n in ("x.obj", "y.obj", "z.obj"))
+        header = (0x8664).to_bytes(2, "little") + b"\1\0"
+        a.write_bytes(header + b"\1\2\3\4" + b"body")
+        b.write_bytes(header + b"\x09\x09\x09\x09" + b"body")
+        c.write_bytes(header + b"\1\2\3\4" + b"bodY")
+        self.assertEqual(incremental.content_hash(str(a)), incremental.content_hash(str(b)))
+        self.assertNotEqual(incremental.content_hash(str(a)), incremental.content_hash(str(c)))
+        big = self.root / "big.obj"
+        big.write_bytes(b"\0\0\xff\xff\2\0" + (0x8664).to_bytes(2, "little") + b"\5\5\5\5" + b"body")
+        big2 = self.root / "big2.obj"
+        big2.write_bytes(b"\0\0\xff\xff\2\0" + (0x8664).to_bytes(2, "little") + b"\6\6\6\6" + b"body")
+        self.assertEqual(incremental.content_hash(str(big)), incremental.content_hash(str(big2)))
+        dll = self.root / "x.dll"
+        dll.write_bytes(header + b"\x09\x09\x09\x09" + b"body")
+        self.assertNotEqual(incremental.content_hash(str(a)), incremental.content_hash(str(dll)))
+
+    def test_link_inputs_from_response_file_and_libpath(self):
+        r = self.root
+        (r / "lib").mkdir()
+        for p in ("m.obj", "lib/dep.lib", "m.def", "M.dll.rsp"):
+            (r / p).write_text("x")
+        (r / "M.dll.rsp").write_text('"m.obj" dep.lib kernel32.lib /DEF:m.def /LIBPATH:lib /OUT:M.dll /IMPLIB:M.lib\n')
+        (r / "M.dll").write_text("old")
+        (r / "M.lib").write_text("old")
+        found = incremental.link_inputs({"CommandArguments": "@M.dll.rsp /NOLOGO", "WorkingDirectory": str(r)})
+        self.assertEqual([os.path.relpath(p, r) for p in found],
+                         ["M.dll.rsp", os.path.join("lib", "dep.lib"), "m.def", "m.obj"])
 
 
 if __name__ == "__main__":

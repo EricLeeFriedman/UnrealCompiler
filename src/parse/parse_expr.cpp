@@ -1295,6 +1295,10 @@ bool parse_lambda(Parser* p) {
             if (d.proto_scope != 0) {
                 // The parameters' scope sits inside the captures' scope already.
                 p->scope = d.proto_scope;
+            } else if (p->scope != 0 && made != 0) {
+                // ("[] { ... }", with no parameters: the captures' scope is the lambda's, which
+                // is not marked kScopeOfLambda, as it holds what the captures declare.)
+                p->lambda_scopes.put(p->scope, made);
             }
             ok = parse_compound_statement(p);
             node_add(p, made, p->node);

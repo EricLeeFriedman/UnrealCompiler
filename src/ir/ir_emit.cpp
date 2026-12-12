@@ -322,10 +322,10 @@ struct Emit {
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
     u32 epilogue;          // a destructor: the label where that begins
-    u32 scope_ids[64];     // the statements being generated that end what is declared in them, outermost
-    u32 scope_clean[64];   //   first: a number each, counted up through the function, and how many
+    u32 scope_ids[256];    // the statements being generated that end what is declared in them, outermost
+    u32 scope_clean[256];  //   first: a number each, counted up through the function, and how many
                            //   objects were alive where each began
-    u32 scope_nodes[64];   //   and the statement itself
+    u32 scope_nodes[256];  //   and the statement itself
     u32 scope_depth;
     u32 scope_next;
     u32 goto_names[16];    // the labels of the function met so far, where they are or in a goto: the
@@ -12878,7 +12878,7 @@ void statement(Emit* e, u32 node) {
     bool scoped = kind == NodeKind::Compound || kind == NodeKind::If || kind == NodeKind::Switch || kind == NodeKind::While || kind == NodeKind::Do ||
                   kind == NodeKind::For || kind == NodeKind::RangeFor;
     if (scoped) {
-        if (e->scope_depth == 64) {
+        if (e->scope_depth == 256) {
             fail(e, "statements nested this deep");
             return;
         }

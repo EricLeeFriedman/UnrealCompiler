@@ -1,0 +1,7 @@
+template <class T> T&& mv(T& t) { return static_cast<T&&>(t); }
+struct H { const char* n; H(const char* x) : n(x) {} virtual ~H() = default; virtual int Ex(int) = 0; };
+template <class L> struct LH : H { LH(const char* d, L&& l) : H(d), lam(mv(l)) {} int Ex(int m) override { return lam(m); } L lam; };
+template <class L> H* reg(const char* id, L&& l) { return new LH(id, mv(l)); }
+int run1() { int k = 3; H* h = reg("x", [k](int m) { return m + k; }); int r = h->Ex(4); delete h; return r; }
+template <class A, class B> struct P { P(A a, B b) : x(a), y(b) {} A x; B y; };
+int run() { auto* p = new P(2, 5.5); auto* q = new P{3, 'a'}; int r = run1() * 1000 + p->x * 100 + (int)p->y + q->x + q->y; delete p; delete q; return r; }

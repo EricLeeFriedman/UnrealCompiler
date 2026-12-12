@@ -234,6 +234,23 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
                 if (a == 0 || b == 0) break;
                 QualType ta = decl_type(s, a, inst);
                 QualType tb = decl_type(s, b, inst);
+                if (ta != 0 && tb != 0 && is_unresolved(s, ta) && is_unresolved(s, tb) && (p->decls.data[a].flags & kDeclPack) && (p->decls.data[b].flags & kDeclPack) &&
+                    fn_tmpl != 0 && other_tmpl != 0) {
+                    // (A pack of parameters, "Args&&... args", has no one type: told alike as
+                    // written, its template parameters by their places.)
+                    const DeclSyntax* sa = syntax_or_null(s, a);
+                    const DeclSyntax* sb = syntax_or_null(s, b);
+                    u32 name_a = p->decls.data[a].name != 0 ? p->decls.data[a].tok : ~0u;
+                    u32 name_b = p->decls.data[b].name != 0 ? p->decls.data[b].tok : ~0u;
+                    if (sa == nullptr || sb == nullptr || sa->spec_end == 0 || sb->spec_end == 0 ||
+                        !same_written(s, fn_tmpl, sa->spec_first, sa->spec_end, ~0u, other_tmpl, sb->spec_first, sb->spec_end, ~0u) ||
+                        !same_written(s, fn_tmpl, sa->decl_first, sa->decl_end, name_a, other_tmpl, sb->decl_first, sb->decl_end, name_b)) {
+                        return false;
+                    }
+                    a = p->decls.data[a].next;
+                    b = p->decls.data[b].next;
+                    continue;
+                }
                 if (ta == 0 || tb == 0 || is_unresolved(s, ta) || is_unresolved(s, tb) || canonical(s, ta) != canonical(s, tb)) return false;
                 a = p->decls.data[a].next;
                 b = p->decls.data[b].next;

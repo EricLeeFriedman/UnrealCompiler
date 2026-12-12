@@ -112,6 +112,17 @@ u32 param_depth(Sema* s, u32 param) {
             ++depth;
         }
     }
+    if (!through_home && depth == 0) {
+        // A member template defined for one instance of its class template, "template <>
+        // template <class V> void Scheme<CATMARK>::crease(V)": its "template <>" is the class's
+        // level, which has no parameters and no scope of its own.
+        u32 head = p->decls.data[param].tok;
+        for (u32 steps = 0; head > 0 && steps < 4096 && !(kw_at(s, head) == Kw::template_ && tok_is(s, head + 1, Tok::Less)); ++steps) --head;
+        while (head >= 3 && kw_at(s, head - 3) == Kw::template_ && tok_is(s, head - 2, Tok::Less) && tok_is(s, head - 1, Tok::Greater)) {
+            ++depth;
+            head -= 3;
+        }
+    }
     s->param_pos.data[param] = (pos & 0xFFFF) | ((depth + 1) << 16);
     return depth;
 }

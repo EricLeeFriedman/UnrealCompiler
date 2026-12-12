@@ -3792,9 +3792,12 @@ bool function_is_imported(Sema* s, u32 decl, u32 inst) {
     u32 flags = p->decls.data[decl].flags;
     if (flags & kDeclFriend) return false;
     // (A member of a class template's instance an "extern template" declaration imports, "extern
-    // template class _CRTIMP2_PURE_IMPORT basic_ostream<char>;": not a member template's.)
+    // template class _CRTIMP2_PURE_IMPORT basic_ostream<char>;": not a member template's, nor a
+    // member of a class inside it, "basic_ostream<char>::sentry", which the DLL does not export.)
     u32 parent = p->decls.data[decl].parent;
-    bool member = p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && (parent == 0 || p->decls.data[parent].kind != DeclKind::FunctionTemplate);
+    const Scope& home = p->scopes.data[p->decls.data[decl].scope];
+    bool member = home.kind == ScopeKind::Class && inst != 0 && home.owner == s->insts.data[inst].pattern &&
+                  (parent == 0 || p->decls.data[parent].kind != DeclKind::FunctionTemplate);
     if (inst != 0 && member && sema_instance_imported(s, inst)) return true;
     if (flags & (kDeclTemplated | kDeclSpecialization)) return sema_declspec_own(s, decl, str_lit("dllimport"));
     return is_imported(s, decl);
@@ -16952,7 +16955,11 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     }
     bool comdat = false;
     const char* linkage = own_copy ? "internal " : variable_linkage(s, var, &comdat);
-    putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), align);
+    // (One the program keeps once, "__declspec(selectany)", in a comdat of its own: a weak
+    // definition outside one is named after the module's first, which two modules may share.
+    // Each module's function sets it to the same value.)
+    if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+    putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "", align);
     index = note_used(m, name, var, inst, false);
     m->used.data[index].defined = true;
 }
@@ -18711,10 +18718,21 @@ static void emit_template_static(Module* m, u32 index) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Used used = m->used.data[index];
-    if (used.is_function || used.defined || used.inst == 0 || used.decl == 0 || m->pch_object) return;
+    if (used.is_function || used.defined || used.decl == 0 || m->pch_object) return;
     const Decl& d = p->decls.data[used.decl];
     const Scope& home = p->scopes.data[d.scope];
     if (d.kind != DeclKind::Var || home.kind != ScopeKind::Class || d.parent != home.owner) return;
+    if (has_specifier(s, used.decl, Kw::inline_) && !sema_declspec(s, used.decl, str_lit("dllimport"))) {
+        // A static member declared inline in its class, of a class made when the program starts,
+        // "inline static TArray<FFileSystemCacheStore*> ActiveStores;": each object file's that
+        // uses it, made by a function its comdat keeps once. (A number's is written below.)
+        u64 bits = 0;
+        QualType type = decl_type(s, used.decl, used.inst);
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record || inline_member_value(s, used.decl, used.inst, &bits)) return;
+        emit_global_made(m, used.decl, type, used.inst);
+        return;
+    }
+    if (used.inst == 0) return;
     // (Not where another DLL defines it: "CORE_API" says dllimport outside Core.)
     u32 outside = generic_static_definition(s, used.decl);
     if (outside == 0 || sema_declspec(s, used.decl, str_lit("dllimport"))) return;

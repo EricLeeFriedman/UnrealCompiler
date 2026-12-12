@@ -1,0 +1,9 @@
+enum SchemeType { BILIN, CATMARK };
+template <SchemeType S> struct Scheme {
+    template <typename V, typename M> void crease(V const& v, M& m, int const ends[2]) const;
+    template <typename V, typename M> void smooth(V const& v, M& m) const;
+    template <typename V, typename M> void compute(V const& v, M& m) const { int e[2] = {1, 2}; crease(v, m, e); smooth(v, m); }
+};
+template <> template <typename V, typename M> inline void Scheme<CATMARK>::crease(V const& v, M& m, int const ends[2]) const { m = v + ends[0] + ends[1]; }
+template <> template <typename V, typename M> inline void Scheme<CATMARK>::smooth(V const& v, M& m) const { m += v; }
+int run() { Scheme<CATMARK> s; int m = 0; s.compute(4, m); return m; }

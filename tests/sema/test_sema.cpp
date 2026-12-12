@@ -353,11 +353,12 @@ TEST(ir_calls_what_another_dll_exports_through_its_import) {
                       "template <class T> struct Info;\n"
                       "template <> struct Info<int> { static __declspec(dllimport) int Id(); };\n"
                       "struct B { template <class T> __declspec(dllimport) static int Parse(T); };\n"
-                      "template <class C> struct Os { int flush() { return Osfx(); } int Osfx() { return 2; } };\n"
+                      "template <class C> struct Os { struct Sentry { int ok; explicit Sentry(Os&) : ok(1) {} };\n"
+                      "  int flush() { return Osfx(); } int Osfx() { return 2; } };\n"
                       "extern template struct __declspec(dllimport) Os<char>;\n"
                       "int use(A& a) { return a.Inl() + a.Tm(1.0) + Fr(a) + A::Count; }\n"
                       "int use2(TT<int>& t) { return t.f() + Info<int>::Id() + B::Parse(1); }\n"
-                      "int use3(Os<char>& o, Os<wchar_t>& w) { return o.flush() + w.flush(); }\n"));
+                      "int use3(Os<char>& o, Os<wchar_t>& w) { Os<char>::Sentry s(o); return o.flush() + w.flush() + s.ok; }\n"));
     arena_reset(&f.out_arena);
     IrStats stats = {};
     IrOptions options = {};
@@ -381,6 +382,8 @@ TEST(ir_calls_what_another_dll_exports_through_its_import) {
     CHECK(std::strstr(text, "declare dllimport i32 @\"?flush@?$Os@D@@QEAAHXZ\"(ptr)") != nullptr);
     CHECK(std::strstr(text, "?Osfx@?$Os@D@@") == nullptr);
     CHECK(std::strstr(text, "define linkonce_odr dso_local i32 @\"?flush@?$Os@_W@@QEAAHXZ\"") != nullptr);
+    // (Not a class inside it: basic_ostream<char>::sentry is each module's own.)
+    CHECK(std::strstr(text, "define linkonce_odr dso_local ptr @\"??0Sentry@?$Os@D@@QEAA@AEAU1@@Z\"") != nullptr);
     fixture_end(&f);
 }
 

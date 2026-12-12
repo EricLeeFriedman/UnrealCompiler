@@ -1,0 +1,5 @@
+namespace WI { template <class T> struct Function { const char* mod; const char* name; Function(const char* m, const char* n) : mod(m), name(n) {} }; }
+extern "C" long NtSuspend(void* h);
+namespace WI { extern Function<decltype(NtSuspend)> NtSuspend; }
+WI::Function<decltype(NtSuspend)> WI::NtSuspend("ntdll.dll", "NtSuspend");
+int run() { return WI::NtSuspend.name[0] == 'N' ? 1 : 0; }

@@ -1,0 +1,14 @@
+struct Arr { int* data; int n; Arr() : data(nullptr), n(0) {} ~Arr() { delete[] data; } void Add(int v) { int* d = new int[n + 1]; for (int i = 0; i < n; ++i) d[i] = data[i]; d[n++] = v; delete[] data; data = d; } };
+struct Store {
+    inline static Arr Active;
+    static void Register(int v) { Active.Add(v); }
+};
+template <class T> struct BaseData { static inline Arr Implementers; };
+template <class T> struct Base { static void Add(int v) { BaseData<T>::Implementers.Add(v); } };
+struct Cfg { int bits = 8; float scale = 1.f; };
+struct Ser { using ConfigType = Cfg; inline static const ConfigType DefaultConfig; };
+const Cfg* use() { return &Ser::DefaultConfig; }
+int run() {
+    Store::Register(3); Store::Register(4); Base<int>::Add(5);
+    return Store::Active.n + Store::Active.data[1] + BaseData<int>::Implementers.data[0] + use()->bits;
+}

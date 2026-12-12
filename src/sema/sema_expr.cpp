@@ -290,6 +290,7 @@ void outside_definitions(Sema* s) {
 }
 
 u32 member_specialization_inst(Sema* s, u32 function);
+static u32 member_template_specialization_inst(Sema* s, u32 function);
 
 // The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f":
 // the token after its '<' and its '>'. False if the qualifier has none.
@@ -508,7 +509,12 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         if (in_class_template && (member_specialization_inst(s, x) != 0 || !qualifier_is_primary(s, x))) continue;
         // (So is a member template's written for a partial specialization: "template <class C>
         // auto B<O, void>::Then(C&&)" is not B<O, L>'s "Then".)
-        if (is_template && !in_class_template && class_templated && !qualifier_is_primary(s, xd.kind == DeclKind::FunctionTemplate ? xd.target : x)) continue;
+        // (But one written for the instance of the class this one is a member of, "template <>
+        // template <class V, class M> void Scheme<CATMARK>::crease(...)", is this one's.)
+        if (is_template && !in_class_template && class_templated && !qualifier_is_primary(s, xd.kind == DeclKind::FunctionTemplate ? xd.target : x) &&
+            (inst == 0 || other == 0 || s->insts.data[inst].parent == 0 || member_template_specialization_inst(s, other) != s->insts.data[inst].parent)) {
+            continue;
+        }
         // (A partial specialization whose scope "A<T>::" names, the template being only
         // declared, holds what is written for its fellow specializations too: its own are
         // those written with its arguments.)
@@ -6243,12 +6249,26 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
 // For a member function of a class template that is specialized on its own, outside the class,
 // "template <> bool TVec<float>::Normalize() { ... }": the instance of the class it is a member
 // of, which its qualified name says. 0 for any other function.
-u32 member_specialization_inst(Sema* s, u32 function) {
+static u32 specialization_inst_of(Sema* s, u32 function, u32 placed, bool templated_too);
+
+u32 member_specialization_inst(Sema* s, u32 function) { return specialization_inst_of(s, function, function, false); }
+
+// For a member template's function defined outside its class for one instance of the class
+// template, "template <> template <class V> void Scheme<CATMARK>::crease(V)": that instance. 0 if
+// it is written for no one instance.
+static u32 member_template_specialization_inst(Sema* s, u32 function) {
+    u32 tmpl = s->p->decls.data[function].parent;
+    if (tmpl == 0 || s->p->decls.data[tmpl].kind != DeclKind::FunctionTemplate) return 0;
+    return specialization_inst_of(s, function, tmpl, true);
+}
+
+// The instance member `function` (placed where declaration `placed` is) is written for.
+static u32 specialization_inst_of(Sema* s, u32 function, u32 placed, bool templated_too) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[function];
-    const Scope& scope = p->scopes.data[d.scope];
+    const Scope& scope = p->scopes.data[p->decls.data[placed].scope];
     const DeclSyntax* sx = syntax_or_null(s, function);
-    if (scope.kind != ScopeKind::Class || scope.owner == 0 || sx == nullptr || (d.flags & kDeclTemplated)) return 0;
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || sx == nullptr || ((d.flags & kDeclTemplated) && !templated_too)) return 0;
     u32 first = sx->decl_first;
     // (And a pointer's own qualifiers: "const void* const C<T>::GetTypeId()".)
     while (first < d.tok && (tok_is(s, first, Tok::Star) || tok_is(s, first, Tok::Amp) || tok_is(s, first, Tok::AmpAmp) || kw_at(s, first) == Kw::const_ ||
@@ -7230,6 +7250,20 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             if (e.type == 0 || is_unresolved(s, e.type)) return 0;
             return e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
         }
+        if (n.kind == NodeKind::Name && named != 0 && p->decls.data[named].kind == DeclKind::Function && !(p->decls.data[named].flags & kDeclTemplated)) {
+            // A function, the only one of its name there: its type, "Function<decltype(NtSuspendProcess)>".
+            QualType type = decl_type(s, named, 0);
+            if (type == 0 || is_unresolved(s, type)) return 0;
+            const Decl& fd = p->decls.data[named];
+            const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
+            for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+                const Decl& xd = p->decls.data[x];
+                if (x == named || xd.scope != fd.scope || (xd.kind != DeclKind::Function && xd.kind != DeclKind::FunctionTemplate)) continue;
+                QualType other = xd.kind == DeclKind::Function ? decl_type(s, x, 0) : 0;
+                if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) return 0;
+            }
+            return type;
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
         const Decl& d = p->decls.data[named];
@@ -7344,6 +7378,11 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         if (resolve_name(&t, n, &decl, &inst)) {
             DeclKind kind = p->decls.data[decl].kind;
             if (kind == DeclKind::VarTemplate) out = declared_type_of_name(&t, n);
+            if (kind == DeclKind::Function) {
+                // (A function, the one of its name: its type, "Function<decltype(NtSuspendProcess)>".)
+                Expr e = type_expr(&t, *kept, 0);
+                if (e.type != 0 && !is_unresolved(s, e.type) && canonical_type(s, e.type).kind == TypeKind::Function) out = e.type;
+            }
             if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field) {
                 QualType declared = expr_decl_type(s, decl, inst);
                 if (declared != 0 && !is_unresolved(s, declared)) {
@@ -9853,7 +9892,15 @@ u32 specialized_template(Sema* s, u32 spec, u32* inst) {
             u32 tmpl = pass == 0 ? template_key(s, x) : x;
             if (pass == 1 && tmpl == template_key(s, x)) continue;  // (tried already)
             u32 made = 0;
-            if (deduce_call(s, tmpl, 0, written.data, written.count, args, ft.c, &made) != 1 || made == 0) continue;
+            if (deduce_call(s, tmpl, 0, written.data, written.count, args, ft.c, &made) != 1 || made == 0) {
+                // (Or from the whole of its type, its result too: "template <> TValueOrError<float,
+                // E> C::GetGraphParameter(const FInstancedPropertyBag&, FName)" names no
+                // arguments, and only its result says T.)
+                Expr whole = {};
+                whole.type = canonical(s, type) & ~kQualMask;
+                made = 0;
+                if (deduce_call(s, tmpl, 0, written.data, written.count, &whole, kDeduceAddress, &made) != 1 || made == 0) continue;
+            }
             // (The instance's function has the specialization's type: "template <> void f(int)"
             // and "template <> void f(long)" are two.)
             u32 fn = p->decls.data[tmpl].target;

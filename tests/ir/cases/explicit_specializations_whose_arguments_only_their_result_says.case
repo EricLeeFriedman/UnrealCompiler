@@ -1,0 +1,10 @@
+template <class T, class E> struct VoE { T v; E e; };
+enum class Res { Ok, NotFound };
+struct Ext {
+    template <typename T> static VoE<T, Res> Get(const int& bag, int name) { return VoE<T, Res>{T(), Res::NotFound}; }
+};
+template <> __declspec(dllexport) VoE<float, Res> Ext::Get(const int& bag, int name);
+template <> __declspec(dllexport) VoE<double, Res> Ext::Get(const int& bag, int name);
+template <> VoE<float, Res> Ext::Get(const int& bag, int name) { return VoE<float, Res>{1.5f, Res::Ok}; }
+template <> VoE<double, Res> Ext::Get(const int& bag, int name) { return VoE<double, Res>{2.5, Res::Ok}; }
+int run() { int b = 0; return (int)(Ext::Get<float>(b, 1).v + Ext::Get<double>(b, 2).v); }

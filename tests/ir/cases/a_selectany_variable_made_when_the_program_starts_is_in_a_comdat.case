@@ -1,0 +1,4 @@
+struct V4 { float x, y, z, w; };
+inline V4 Make(float a) { return V4{a, a, a, a}; }
+extern const __declspec(selectany) V4 g_Coeffs = Make(2.f);
+int run() { return (int)g_Coeffs.y; }

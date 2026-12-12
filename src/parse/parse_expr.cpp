@@ -320,7 +320,18 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     bool is_value = found_kind == DeclKind::Function || found_kind == DeclKind::FunctionTemplate || found_kind == DeclKind::Var ||
                                     found_kind == DeclKind::Field || found_kind == DeclKind::Param || found_kind == DeclKind::Enumerator;
                     if (!is_value) break;
-                    u32 outer = p->scopes.data[p->decls.data[decl].scope].parent;
+                    // (Past the scope it was found from: a member of a base is found from the
+                    // derived class, whose namespace comes next, "Inputs::MonoIn" in a class
+                    // of namespace Engine with a base that has a member Inputs.)
+                    u32 holder = p->decls.data[decl].scope;
+                    for (u32 sc = p->scope; sc != 0; sc = p->scopes.data[sc].parent) {
+                        if (sc == holder) break;
+                        if (p->scopes.data[sc].kind == ScopeKind::Class && lookup_member(p, sc, name) == decl) {
+                            holder = sc;
+                            break;
+                        }
+                    }
+                    u32 outer = p->scopes.data[holder].parent;
                     if (outer == 0) {
                         decl = 0;
                         break;

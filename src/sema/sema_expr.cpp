@@ -5581,6 +5581,12 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             Why why = Why::None;
                             bool related = !is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &derived, &base_why, 0) || derived;
                             bool constructs = !class_pattern(s, sc.a, sc.d, &def, &env, &why) || declares_constructor(s, def);
+                            if (constructs && class_pattern(s, sc.a, sc.d, &def, &env, &why)) {
+                                // (Or one whose constructors certainly make nothing of it: "Reverb =
+                                // Settings.ReverbEffect", a TObjectPtr, by operator=(UReverbEffect*).)
+                                OverloadResult made = resolve_constructor(s, self, &operands[1], 1, true, false);
+                                constructs = !(made.kind == Overload::None || (made.kind == Overload::Unknown && made.why == kWhyNoCandidate));
+                            }
                             if (!related && !constructs) note = (u64{r.inst} << 32) | r.decl;
                         }
                     }

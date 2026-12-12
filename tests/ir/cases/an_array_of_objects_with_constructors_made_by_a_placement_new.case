@@ -1,0 +1,16 @@
+// "new (MemStack) FVector3f[n]" (Polygon.cpp) and "new (Allocator) T[n]": an operator new[] of
+// the program's gives the memory, and each object is then made by its default constructor, in
+// order from the first. ("new (Buffer) T[n]" makes them in the memory given.)
+struct Stack { char buf[256]; int used; };
+void* operator new[](unsigned long long n, Stack& s) { void* p = s.buf + s.used; s.used += (int)n; return p; }
+inline void* operator new[](unsigned long long, void* p) noexcept { return p; }
+struct V { float x, y, z; V() : x(1), y(2), z(3) {} };
+struct F { int a = 7; int b; };
+int run() {
+    Stack s = {};
+    V* v = new (s) V[3];
+    F* f = new (s) F[2];
+    alignas(8) char raw[64];
+    F* g = new (raw) F[2];
+    return (int)(v[2].z + v[0].x) + f[1].a + g[1].a + s.used;
+}

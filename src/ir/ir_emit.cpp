@@ -297,6 +297,7 @@ struct Emit {
     u32 indirect[kMaxCallArgs];  // the parameters whose slot holds the address of the object, not the object
     u32 indirect_count;
     u32 at_tok;            // the token of the expression or statement last come to (Module::fail_tok)
+    u32 place_of;          // the name whose object is wanted, not its value ("&M" of "const int M = 5;"), or 0
     u32 slot_sizes[4096];  // the temporary slots made so far: "%m<index>", written at the function's start
     u32 slot_aligns[4096]; //   when the body is done
     u32 slot_count;
@@ -4848,6 +4849,30 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             v.scalar = Scalar{};
             return v;
         }
+        if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept && node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+            // "&M" of "const int M = 5;", which has no name others can use: an object of this
+            // module's own with its value (Recast's "io->write(&CSET_MAGIC, ...)").
+            Value value = {};
+            Why why = Why::None;
+            Scalar sc = scalar_of(s, declared);
+            u64 size = 0;
+            u32 align = 0;
+            if ((sc.kind == kInt || sc.kind == kBool) && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0 &&
+                sema_size_align(s, declared, &size, &align, &why) && size != 0 && size <= 8) {
+                u8* bytes = static_cast<u8*>(arena_push(e->scratch, size, 1));
+                for (u64 i = 0; i < size; ++i) bytes[i] = static_cast<u8>(value.bits >> (8 * i));
+                u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(bytes), size});
+                e->m->string_units.push(static_cast<u8>(0x80 | align));
+                char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
+                int len = std::snprintf(name, 24, "@.str.%u", index);
+                Val object = {};
+                object.text = Str{name, static_cast<u64>(len)};
+                object.type = typed.type;
+                object.scalar = sc;
+                object.is_lvalue = true;
+                return object;
+            }
+        }
         if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept) {
             Value value = {};
             Why why = Why::None;
@@ -5691,7 +5716,12 @@ Val unary_expr(Emit* e, u32 node) {
                     return member;
                 }
             }
+            u32 place_of = n.first;
+            while (s->p->nodes.data[place_of].kind == NodeKind::Paren && s->p->nodes.data[place_of].first != 0) place_of = s->p->nodes.data[place_of].first;
+            u32 outer_place = e->place_of;
+            e->place_of = s->p->nodes.data[place_of].kind == NodeKind::Name ? place_of : 0;
             Val object = expr(e, n.first);
+            e->place_of = outer_place;
             if (e->why != nullptr) return Val{};
             {
                 // "&f": a function's name is its address already.
@@ -5699,7 +5729,9 @@ Val unary_expr(Emit* e, u32 node) {
                 while (e->s->p->nodes.data[named].kind == NodeKind::Paren && e->s->p->nodes.data[named].first != 0) named = e->s->p->nodes.data[named].first;
                 u32 decl = 0;
                 u32 inst = 0;
-                if (!object.is_lvalue && object.scalar.kind == kPointer && e->s->p->nodes.data[named].kind == NodeKind::Name && body_name(&e->typer, named, &decl, &inst) &&
+                // (Or a static member function reached through an object, "&this->F".)
+                bool found = e->s->p->nodes.data[named].kind == NodeKind::Name ? body_name(&e->typer, named, &decl, &inst) : e->s->p->nodes.data[named].kind == NodeKind::Member && body_member(&e->typer, named, &decl, &inst);
+                if (!object.is_lvalue && object.scalar.kind == kPointer && found &&
                     (e->s->p->decls.data[decl].kind == DeclKind::Function || e->s->p->decls.data[decl].kind == DeclKind::FunctionTemplate)) {
                     v.text = object.text;
                     return v;
@@ -8184,6 +8216,35 @@ bool own_allocation(Sema* s, QualType type, u32 name) {
 // "new T", "new T(args)", "new T{args}", "new T[n]" and "new (p) T(args)". The memory is the
 // global operator new's, or for the last the pointer given (the form that allocates nothing,
 // "operator new(size_t, void*)"); then the object is made there.
+// The objects of a new array, "new T[n]", each made by "init" (0: its default constructor), in
+// order from the first.
+void construct_each(Emit* e, QualType made, u32 init, Str first, Str elements, u64 size) {
+    Str index = temp_slot(e, 8, 8);
+    if (e->why != nullptr) return;
+    putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
+    u32 head = e->labels++;
+    u32 body = e->labels++;
+    u32 done = e->labels++;
+    branch(e, head);
+    begin_block(e, head);
+    Str at = temp_name(e);
+    Str more = temp_name(e);
+    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
+    putf(e->out, "  %.*s = icmp ult i64 %.*s, %.*s\n", S(more), S(at), S(elements));
+    branch_if(e, more, body, done);
+    begin_block(e, body);
+    Str element = temp_name(e);
+    putf(e->out, "  %.*s = getelementptr inbounds [%llu x i8], ptr %.*s, i64 %.*s\n", S(element), static_cast<unsigned long long>(size), S(first), S(at));
+    construct_into(e, made & ~kQualMask, init, true, element);
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    Str next = temp_name(e);
+    putf(e->out, "  %.*s = add i64 %.*s, 1\n", S(next), S(at));
+    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
+    branch(e, head);
+    begin_block(e, done);
+}
+
 Val new_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -8257,13 +8318,23 @@ Val new_expr(Emit* e, u32 node) {
             // operator new[] of the program's, given the bytes and what is written.
             u32 allocator = 0;
             u32 allocator_inst = 0;
+            // (Objects of a class whose default constructor does something are each made by it,
+            // "new (MemStack) FVector3f[n]"; one with a destructor would keep a count in front.)
+            bool made_each = !has_init && is_class && !needs_destruction(s, made, 0) && !default_does_nothing(e, made, 0);
             bool plain = !has_init && (!is_class || (default_does_nothing(e, made, 0) && !needs_destruction(s, made, 0)));
-            if (!plain) return fail(e, "new with these placement arguments");
+            if (!plain && !made_each) return fail(e, "new with these placement arguments");
             if (given_memory) {
                 // "new (Buffer) T[n]": the memory given, with nothing in front of the elements.
                 Val given = rvalue(e, where);
                 if (e->why != nullptr) return Val{};
                 v.text = given.text;
+                if (made_each) {
+                    Val count = rvalue(e, bound);
+                    Str elements = to_scalar(e, count, Scalar{kInt, 64, false}, false);
+                    if (e->why != nullptr) return Val{};
+                    ensure_block(e);
+                    construct_each(e, made, 0, v.text, elements, size);
+                }
                 return v;
             }
             if (!body_callee(&e->typer, node, &allocator, &allocator_inst)) return fail(e, "new with these placement arguments");
@@ -8284,6 +8355,7 @@ Val new_expr(Emit* e, u32 node) {
             if (e->why != nullptr) return Val{};
             if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
             v.text = memory.text;
+            if (made_each) construct_each(e, made, 0, v.text, elements, size);
             return v;
         }
         u32 allocator = 0;
@@ -8386,33 +8458,8 @@ Val new_expr(Emit* e, u32 node) {
                 putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(v.text), S(bytes));
             }
             e->m->uses_new_array = true;
-            if (made_each) {
-                // In order, from the first.
-                Str index = temp_slot(e, 8, 8);
-                if (e->why != nullptr) return Val{};
-                putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(index));
-                u32 head = e->labels++;
-                u32 body = e->labels++;
-                u32 done = e->labels++;
-                branch(e, head);
-                begin_block(e, head);
-                Str at = temp_name(e);
-                Str more = temp_name(e);
-                putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(index));
-                putf(e->out, "  %.*s = icmp ult i64 %.*s, %.*s\n", S(more), S(at), S(elements));
-                branch_if(e, more, body, done);
-                begin_block(e, body);
-                Str element = temp_name(e);
-                putf(e->out, "  %.*s = getelementptr inbounds [%llu x i8], ptr %.*s, i64 %.*s\n", S(element), static_cast<unsigned long long>(size), S(v.text), S(at));
-                construct_into(e, made & ~kQualMask, has_init ? init : 0, true, element);
-                if (e->why != nullptr) return Val{};
-                ensure_block(e);
-                Str next = temp_name(e);
-                putf(e->out, "  %.*s = add i64 %.*s, 1\n", S(next), S(at));
-                putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(index));
-                branch(e, head);
-                begin_block(e, done);
-            }
+            if (made_each) construct_each(e, made, has_init ? init : 0, v.text, elements, size);
+            if (e->why != nullptr) return Val{};
             if (has_init && !made_each) {
                 // "new T[n]()": zeros.
                 if (p->nodes.data[init].first != 0 && (is_class || p->nodes.data[init].kind != NodeKind::InitList)) return fail(e, "new of an array with initializers");

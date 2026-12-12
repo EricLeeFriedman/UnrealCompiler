@@ -1,0 +1,20 @@
+// "io->write(&CSET_MAGIC, sizeof(CSET_MAGIC))" of "static const int CSET_MAGIC = ...;" (Recast):
+// a constant with no name others can use, whose address is taken, is an object of this
+// module's own with its value. And "&this->F" of a static member function (RigVM) is F's
+// address.
+static const int Magic = ('c' << 24) | ('s' << 16) | ('e' << 8) | 't';
+namespace N { const short Version = 2; }
+int bytes(const void* p, unsigned long long n) {
+    const unsigned char* b = static_cast<const unsigned char*>(p);
+    int sum = 0;
+    for (unsigned long long i = 0; i < n; ++i) sum = sum * 3 + b[i];
+    return sum;
+}
+struct S {
+    static int Add(int x) { return x + 1; }
+    int g() { int (*f)(int) = &this->Add; return f(4); }
+};
+int run() {
+    S s = {};
+    return bytes(&Magic, sizeof(Magic)) + bytes(&(N::Version), sizeof(N::Version)) + s.g();
+}

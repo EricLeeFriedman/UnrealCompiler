@@ -6021,10 +6021,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // closure is an argument of is then this file's alone, which the generator says.)
                 const Decl& site = p->decls.data[t->function];
                 const DeclSyntax* site_sx = site.kind == DeclKind::Var ? syntax_or_null(s, t->function) : nullptr;
-                // (Or a static data member's definition outside its class, "Cmd Reg::C(...)",
-                // of a class that is not a template's.)
+                // (Or a static data member's definition, outside its class, "Cmd Reg::C(...)", or
+                // in it, "constexpr static auto ShouldChooseDefault = [](...) {...};", of a class
+                // that is not a template's.)
                 const Scope& site_scope = p->scopes.data[site.scope];
-                bool static_member = site_scope.kind == ScopeKind::Class && site_scope.owner != 0 && site.parent != site_scope.owner &&
+                bool static_member = site_scope.kind == ScopeKind::Class && site_scope.owner != 0 &&
                                      !(p->decls.data[site_scope.owner].flags & kDeclTemplated) && !decl_is_dependent(s, site_scope.owner);
                 if (function == 0 && inside == 0 && site_sx != nullptr && !(site.flags & (kDeclLocal | kDeclTemplated)) &&
                     (site_scope.kind == ScopeKind::Namespace || static_member) && t->body_inst == 0) {

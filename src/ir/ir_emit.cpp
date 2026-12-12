@@ -2384,6 +2384,7 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     return inst != 0 && ((s->p->decls.data[definition].flags & kDeclSpecialization) != 0 || specialized_member_inst(s, definition) == inst);
 }
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
+void emit_variable(Module* m, u32 var);
 Val load(Emit* e, Val lvalue);
 void store(Emit* e, Val v, Str address);
 
@@ -4777,11 +4778,24 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         for (u32 steps = 0; steps < 8 && canonical_type(s, innermost).kind == TypeKind::Array; ++steps) innermost = canonical(s, canonical_type(s, innermost).a);
         bool const_object = (qt_quals(canonical(s, declared)) & kQualConst) != 0 ||
                             ((qt_quals(innermost) & kQualConst) && innermost != canonical(s, declared) && has_specifier(s, decl, Kw::constexpr_));
-        if (const_object && canonical_type(s, declared).kind == TypeKind::Closure && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+        bool in_class = p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner;
+        if (const_object && canonical_type(s, declared).kind == TypeKind::Closure && (p->scopes.data[d.scope].kind == ScopeKind::Namespace || in_class)) {
             // "constexpr auto F = [] { ... };": the closure is the variable, which has no bytes
-            // to compute (emit_variable).
+            // to compute (emit_variable). (A static member's in its class is defined here, with
+            // the definitions made when the program starts.)
             Str global = mangled(e, decl, 0);
             if (global.len == 0) return fail(e, "a variable with no mangled name yet");
+            if (in_class) {
+                u64 at = arena_pos(e->m->out);
+                emit_variable(e->m, decl);
+                u64 len = arena_pos(e->m->out) - at;
+                if (len != 0) {
+                    char* text = static_cast<char*>(arena_push(e->m->scratch, len, 1));
+                    std::memcpy(text, e->m->out->base + at, len);
+                    arena_reset_to(e->m->out, at);
+                    e->m->static_definitions.push(Str{text, len});
+                }
+            }
             char* global_text = static_cast<char*>(arena_push(e->scratch, global.len + 3, 1));
             global_text[0] = '@';
             global_text[1] = '"';
@@ -15398,7 +15412,9 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     if (site == nullptr || (*site >> 32) != 0) return -1;
     u32 var = static_cast<u32>(*site & 0xFFFFFFFFu);
     const Decl& vd = p->decls.data[var];
-    if (vd.kind != DeclKind::Var || vd.init != c.a || p->scopes.data[vd.scope].kind != ScopeKind::Namespace) return -1;
+    // (Or a static member's in its class, "constexpr static auto F = [](...) {...};".)
+    bool in_class = p->scopes.data[vd.scope].kind == ScopeKind::Class && vd.parent == p->scopes.data[vd.scope].owner;
+    if (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class)) return -1;
     if (!tok_is(s, p->nodes.data[c.a].tok + 1, Tok::RSquare)) return -1;
     for (u32 i = 0; i < e->m->lambdas.count; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == 0) return static_cast<i32>(i);
@@ -16539,18 +16555,21 @@ void emit_variable(Module* m, u32 var) {
         emit_global_made(m, var, type);
         return;
     }
+    bool in_class = p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner;
     if (canonical_type(s, type).kind == TypeKind::Closure && d.init != 0 && d.init == canonical_type(s, type).a &&
-        p->scopes.data[d.scope].kind == ScopeKind::Namespace && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare)) {
+        (p->scopes.data[d.scope].kind == ScopeKind::Namespace || in_class) && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare)) {
         // "auto F = [](...) { ... };": the closure of a lambda that captures nothing, which has
-        // no bytes to set.
+        // no bytes to set. (Or a static member's, "constexpr static auto F = [](...) {...};" in
+        // its class, defined where it is used.)
         u64 at = arena_pos(m->scratch);
         if (!sema_mangle(s, var, 0, m->scratch)) return;
         Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
         u32 index = note_used(m, name, var, 0, false);
         if (m->used.data[index].defined) return;
         m->used.data[index].defined = true;
-        bool comdat = false;
-        const char* linkage = linkage_of(s, var, 0, false, &comdat);
+        bool comdat = in_class;
+        // (A static member defined in its class is inline: each object file's, kept once.)
+        const char* linkage = in_class ? "linkonce_odr dso_local " : linkage_of(s, var, 0, false, &comdat);
         bool is_const = (qt_quals(canonical(s, type)) & kQualConst) != 0;
         putf(m->out, "@\"%.*s\" = %s%s [1 x i8] zeroinitializer%s, align 1\n\n", S(name), linkage, is_const ? "constant" : "global", comdat ? ", comdat" : "");
         if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));

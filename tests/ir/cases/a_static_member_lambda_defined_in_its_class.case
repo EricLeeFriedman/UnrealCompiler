@@ -1,0 +1,13 @@
+// "constexpr static auto ShouldChooseDefault = [](const IPrimitiveComponent*) { return true; };"
+// in a class, then "+ShouldChooseDefault" as a default argument: the member's type is its
+// closure, the variable is "?Def@I@@2V<lambda_1>@01@B", inline, and calling it or converting it
+// to a function pointer generates its function (IStreamingManager in ContentStreaming.h).
+struct C;
+struct I {
+  constexpr static auto Def = [](const C*) { return true; };
+  virtual int Get(int n, bool (*Choose)(const C*) = +Def) = 0;
+  int Call() { return Get(1); }
+};
+struct J : I { int Get(int n, bool (*Choose)(const C*)) override { return Choose(nullptr) ? n + 1 : 0; } };
+namespace N { struct S { static constexpr auto L = [](long v) { return int(v) * 6; }; }; }
+int run() { J j; return j.Call() + I::Def(nullptr) * 10 + N::S::L(2) * 100; }

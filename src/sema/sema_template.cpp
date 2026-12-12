@@ -258,6 +258,10 @@ QualType class_param_type(Sema* s, u32 param, QualType type, const TArg& in, u32
     const DeclSyntax* sx = syntax_or_null(s, param);
     if (sx == nullptr || sx->spec_end <= sx->spec_first) return 0;
     u32 name_tok = sx->spec_end - 1;
+    if (kw_at(s, name_tok) == Kw::auto_ && in.type != 0 && !is_unresolved(s, in.type) && canonical_type(s, in.type).kind == TypeKind::Record) {
+        // "template <auto D>", "template <CErrorDeclaration auto D>": the object's own class.
+        return canonical(s, in.type) & ~kQualMask;
+    }
     u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
     if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) return 0;
     bool outside = false;

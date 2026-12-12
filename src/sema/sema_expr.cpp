@@ -4274,6 +4274,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // "using N::f;" inside a function: the functions it names, beside whatever else the
         // call finds.
         u32 also = 0;
+        // (One beside functions or other using-declarations of that name in its own namespace,
+        // "inline F128 andnot(...); using fallback::andnot;", or trimd's "using sse::andnot;
+        // using scalar::andnot;": all of them, as overload resolution follows it.)
+        bool beside = false;
         // ("std::memset(...)" through "namespace std { using ::memset; }": the functions it names.
         // So through one that names another such, "namespace acl_impl { using rtm_impl::bit_cast; }"
         // where rtm_impl has "using std::bit_cast;".)
@@ -4282,6 +4286,13 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             const Decl& named = p->decls.data[p->decls.data[found].target];
             if (where == ScopeKind::Namespace && (named.kind == DeclKind::Function || named.kind == DeclKind::FunctionTemplate ||
                                                   (named.kind == DeclKind::UsingDecl && p->scopes.data[named.scope].kind == ScopeKind::Namespace))) {
+                u32 scope = p->decls.data[found].scope;
+                u32 looked = 0;
+                for (u32 x = p->decls.data[found].prev_named; x != 0 && !beside && looked < 64; x = p->decls.data[x].prev_named, ++looked) {
+                    DeclKind other = p->decls.data[x].kind;
+                    beside = p->decls.data[x].scope == scope && (other == DeclKind::Function || other == DeclKind::FunctionTemplate || other == DeclKind::UsingDecl);
+                }
+                if (beside) break;
                 found = p->decls.data[found].target;
                 continue;
             }
@@ -4293,7 +4304,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         DeclKind kind = p->decls.data[found].kind;
         // "using Base::f;" in a class names the base's functions: overload resolution follows it.
         bool by_using = kind == DeclKind::UsingDecl && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class;
-        if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate && !by_using) return call_object(t, node_key(t, node), n.first, argc, depth);
+        if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate && !by_using && !beside) return call_object(t, node_key(t, node), n.first, argc, depth);
         // An unqualified call also looks in the namespaces of its arguments' types: with an
         // argument of class or enum type, another function may be found there.
         bool qualified = target->extra != 0 && target->extra != target->tok;
@@ -7396,6 +7407,11 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             if (e.type == 0 || is_unresolved(s, e.type)) return 0;
             return e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
         }
+        if (named != 0 && p->decls.data[named].kind == DeclKind::Function && !(p->decls.data[named].flags & kDeclTemplated) && (n.extra == 0 || n.extra == n.tok)) {
+            // A function, "using FSplit = decltype(SplitByAxisX);": its function type.
+            QualType type = decl_type(s, named, 0);
+            return type != 0 && !is_unresolved(s, type) ? type : 0;
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
         const Decl& d = p->decls.data[named];
@@ -7524,7 +7540,8 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
                     bool by_reference = tok_is(s, p->decls.data[decl].tok - 1, Tok::Amp);
                     out = by_reference ? type_reference(s, canonical(s, e.type), false) : canonical(s, e.type) & ~kQualMask;
                 }
-            } else if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field) {
+            } else if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || (kind == DeclKind::Function && !(p->decls.data[decl].flags & kDeclTemplated))) {
+                // (A function, "decltype(separateTwistComponentByAxisX)*": its function type.)
                 QualType declared = expr_decl_type(s, decl, inst);
                 if (declared != 0 && !is_unresolved(s, declared)) {
                     out = declared;

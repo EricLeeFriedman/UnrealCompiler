@@ -1,0 +1,34 @@
+// The copy constructor a class does not declare is deleted where a member's or base's copy is,
+// so std::is_copy_constructible says no (and a vector of it moves when it grows); a member whose
+// deleted copy a requires-clause rules out leaves it copyable.
+template <typename T> struct Offset {
+    T value;
+    Offset() : value{} {}
+    ~Offset() = default;
+    Offset(const Offset&) = delete;
+    Offset& operator=(const Offset&) = delete;
+    Offset(Offset&& r) : value{r.value} {}
+};
+struct Index {
+    unsigned id;
+    Offset<unsigned> offset;
+    template <int L = 16> int label() { return L; }
+};
+struct Derived : Offset<int> { int x; };
+struct Plain { unsigned id; int more[2]; };
+
+template <typename T> constexpr bool small = sizeof(T) <= 4;
+template <typename T> struct Opt {
+    T value;
+    Opt() : value{} {}
+    Opt(const Opt&) requires (!small<T>) = delete;
+    Opt(const Opt& o) requires small<T> : value(o.value) {}
+};
+struct HoldsOpt { Opt<int> a; };
+struct HoldsBigOpt { Opt<double> a; };
+
+int run() {
+    return __is_constructible(Index, const Index&) * 1 + __is_constructible(Index, Index&) * 2 + __is_constructible(Index, Index&&) * 4 +
+           __is_constructible(Derived, const Derived&) * 8 + __is_constructible(Plain, const Plain&) * 16 + __is_constructible(HoldsOpt, const HoldsOpt&) * 32 +
+           __is_constructible(HoldsBigOpt, const HoldsBigOpt&) * 64 + __is_constructible(Opt<int>, const Opt<int>&) * 128;
+}

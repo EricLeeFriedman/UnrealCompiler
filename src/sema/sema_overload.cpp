@@ -263,6 +263,17 @@ bool inherits_constructors(Sema* s, u32 def, u32* named = nullptr) {
             }
             const PpToken& before = tok_at(s, at);
             if (before.kind == Tok::Identifier && before.ident == last.ident) return true;
+            // (Through an alias of the base, "using Base = ConstArrayView<char>; using
+            // Base::ArrayView;": a base of that name, in a class that is no template's.)
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            Why why = Why::None;
+            if (before.kind == Tok::Identifier && !(u.flags & kDeclTypename) && !(p->decls.data[def].flags & (kDeclTemplated | kDeclSpecialization)) &&
+                class_bases(s, def, 0, &bases, &base_count, &why)) {
+                for (u32 i = 0; i < base_count; ++i) {
+                    if (p->decls.data[bases[i].decl].name == last.ident) return true;
+                }
+            }
         }
     }
     return false;

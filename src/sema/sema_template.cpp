@@ -2170,6 +2170,18 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && written[i].type != 0 && param_kind == DeclKind::TemplateValueParam) {
             // "f<nullptr>()": the null pointer of the parameter's type.
             const Type& given = canonical_type(s, written[i].type);
+            // (A number of another type, "pow<1u>" for "template <size_t E>": the parameter's
+            // value, which an instance's arguments are; else that specialization is not found and
+            // "pow<E - 1u>" never ends.)
+            bool number = given.kind == TypeKind::Builtin && builtin_is_integer(given.builtin);
+            if (number) {
+                QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
+                const Type pt = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                TArg converted = {};
+                if (pt.kind == TypeKind::Builtin && builtin_is_integer(pt.builtin) && pt.builtin != given.builtin && convert_value(s, type, written[i], &converted)) {
+                    d.slots[i] = converted;
+                }
+            }
             if (given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr) {
                 QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
                 TArg converted = {};

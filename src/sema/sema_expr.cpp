@@ -403,7 +403,10 @@ static bool specializes(Sema* s, u32 spec, u32 inst) {
     if (made == 0 || made == inst) return true;
     const Inst& a = s->insts.data[made];
     const Inst& b = s->insts.data[inst];
-    return a.tmpl == b.tmpl && a.parent == b.parent && same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count);
+    // (The template declared first and again where it is defined is one: "pow<E - 1u>" in its
+    // definition names the second, "template <> float pow<1u>(float)" the first.)
+    bool same_template = a.tmpl == b.tmpl || (a.tmpl != 0 && b.tmpl != 0 && function_template_again(s, a.tmpl, b.tmpl));
+    return same_template && a.parent == b.parent && same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count);
 }
 
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a

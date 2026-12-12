@@ -5503,6 +5503,9 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     const Type ca = canonical_type(s, operands[0].type);
     Tok op = static_cast<Tok>(n.op);
     operands[1] = type_expr(t, right_node, depth + 1);
+    // (The operator's token, where the using-directives of the blocks around it are found: "using
+    // namespace UE::MovieScene; Field |= Type;". Typing the operands set it to theirs.)
+    t->op_tok = n.tok;
     if (op == Tok::Equal && operands[1].type == 0 && ca.kind == TypeKind::Pointer) {
         // "p = f" where several functions are f: the one of the type p points to.
         u32 chosen = 0;
@@ -6395,6 +6398,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             t->op_key = node_key(t, node);
             Expr e = assign_expr(t, n, depth);
             t->op_key = 0;
+            t->op_tok = 0;
             return e;
         }
         case NodeKind::Conditional: return conditional_expr(t, n, depth);
@@ -9563,10 +9567,31 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
         // (Every element of that type, and none a pack or a designator.)
         QualType element = 0;
         u64 listed = 0;
-        for (u32 c = p->nodes.data[out->range].first; c != 0; c = p->nodes.data[c].next, ++listed) {
+        // ("{Types...}": an element for each of the pack's.)
+        PackUse use = {};
+        u32 k = 0;
+        for (u32 c = p->nodes.data[out->range].first; c != 0; ++listed) {
             NodeKind ck = p->nodes.data[c].kind;
-            if (ck == NodeKind::Pack || ck == NodeKind::Designator || ck == NodeKind::InitList) return false;
-            Expr el = type_expr(t, c, depth + 1);
+            if (ck == NodeKind::Designator || ck == NodeKind::InitList) return false;
+            if (ck == NodeKind::Pack && k == 0 && (!body_pack_use(t, c, &use) || use.count > 4096)) return false;
+            if (ck == NodeKind::Pack && use.count == 0) {
+                c = p->nodes.data[c].next;
+                --listed;
+                continue;
+            }
+            Expr el = {};
+            if (ck == NodeKind::Pack) {
+                u32 before = body_pack_begin(t, use, k);
+                el = type_expr(t, p->nodes.data[c].first, depth + 1);
+                body_pack_end(t, use, before);
+                if (++k == use.count) {
+                    k = 0;
+                    c = p->nodes.data[c].next;
+                }
+            } else {
+                el = type_expr(t, c, depth + 1);
+                c = p->nodes.data[c].next;
+            }
             if (el.type == 0 || is_unresolved(s, el.type)) return false;
             QualType ty = canonical(s, el.type) & ~kQualMask;
             // (E is deduced as from a parameter "E": an array or a function decays to a pointer,

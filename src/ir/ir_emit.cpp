@@ -13305,15 +13305,35 @@ void range_for_statement(Emit* e, u32 node) {
         }
         Str array = temp_slot(e, static_cast<u32>(size * rf.bound), align);
         u32 at = 0;
-        for (u32 c = s->p->nodes.data[rf.range].first; c != 0 && e->why == nullptr; c = s->p->nodes.data[c].next, ++at) {
+        // ("{Types...}": an element for each of the pack's, each made with the pack at it.)
+        PackUse use = {};
+        u32 k = 0;
+        for (u32 c = s->p->nodes.data[rf.range].first; c != 0 && e->why == nullptr; ++at) {
+            bool is_pack = s->p->nodes.data[c].kind == NodeKind::Pack;
+            if (is_pack && k == 0 && !body_pack_use(&e->typer, c, &use)) {
+                fail(e, "a range-based for over a list with a pack not followed");
+                return;
+            }
+            if (is_pack && use.count == 0) {
+                c = s->p->nodes.data[c].next;
+                --at;
+                continue;
+            }
+            u32 before = is_pack ? body_pack_begin(&e->typer, use, k) : 0;
+            u32 item = is_pack ? s->p->nodes.data[c].first : c;
             Str place = at == 0 ? array : offset_address(e, array, size * at);
             if (is_class) {
-                construct_into(e, element, c, false, place);
+                construct_into(e, element, item, false, place);
                 push_clean(e, place, element);
             } else {
-                store(e, convert(e, rvalue_for(e, c, element), element, false), place);
+                store(e, convert(e, rvalue_for(e, item, element), element, false), place);
             }
             flush_temps(e);
+            if (is_pack) body_pack_end(&e->typer, use, before);
+            if (!is_pack || ++k == use.count) {
+                k = 0;
+                c = s->p->nodes.data[c].next;
+            }
         }
         over.text = array;
         over.type = element;

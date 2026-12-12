@@ -1,0 +1,8 @@
+enum class E : unsigned char { A = 1, B = 2 };
+namespace N { namespace M {
+inline E& operator|=(E& l, E r) { return l = (E)((unsigned char)l | (unsigned char)r); }
+inline E operator|(E l, E r) { return (E)((unsigned char)l | (unsigned char)r); }
+} }
+struct F { E v; void Add(E t); };
+void F::Add(E t) { using namespace N::M; v |= t; v = (v | E::A) | t; }
+int run() { F f = {E::B}; f.Add(E::A); return (int)f.v; }

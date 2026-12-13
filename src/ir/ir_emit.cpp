@@ -2574,6 +2574,7 @@ bool has_body(Sema* s, u32 fn) {
 
 bool function_is_imported(Sema* s, u32 decl);
 static bool class_has_declspec(Sema* s, u32 decl, Str spec);
+const Scope& home_scope(const Parser* p, u32 fn);
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     if (function_is_imported(s, definition)) return false;
     // (Nor a member of an instance a DLL's import library gives, "template class
@@ -2581,7 +2582,9 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     // clang-cl does, not defined again here.)
     if (inst != 0) {
         u32 here = sema_instantiated_here(s, inst);
-        if (here != 0 && class_has_declspec(s, here, str_lit("dllimport"))) return false;
+        // (Its own members only: a class nested in it is not imported with it, and its members
+        // are made where used, "basic_ostream<char>::sentry" in MSVC's <ostream>.)
+        if (here != 0 && class_has_declspec(s, here, str_lit("dllimport")) && home_scope(s->p, definition).owner == s->insts.data[inst].pattern) return false;
     }
     const char* linkage = linkage_of(s, definition, inst, true, comdat);
     if (linkage[0] != 'd' && linkage[0] != 'w') return true;
@@ -15882,15 +15885,12 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     // (A function template's explicit specialization is a function of its own, exported as one
     // where it is declared so.)
     bool specialization = inst != 0 && is_function && (s->p->decls.data[decl].flags & kDeclSpecialization) != 0;
-    // (A member a class template's instance specializes, declared exported before it is
+    // (A member a class template's instance specializes, defined exported, "template<> CORE_API
+    // uint32& TThreadSingleton<FMemStack>::GetTlsSlot() {...}", or declared exported before it is
     // defined: "template<> SLATE_API TWeakPtr<T>& TCommands<T>::GetInstance();", then
     // UE_DEFINE_TCOMMANDS's definition without it.)
-    // (Or declared exported where it is defined: "template<> RHI_API void
-    // FRHICommandSetShaderParameters<FRHIComputeShader>::Execute(...) {...}".)
-    if (inst != 0 && is_function && plain[0] == 'd' && specialized_member_inst(s, decl) == inst && sema_declspec(s, decl, str_lit("dllexport"))) {
-        return "dso_local dllexport ";
-    }
-    if (inst != 0 && is_function && plain[0] == 'd' && specialized_member_inst(s, decl) == inst && !sema_declspec(s, decl, str_lit("dllexport"))) {
+    if (inst != 0 && is_function && plain[0] == 'd' && specialized_member_inst(s, decl) == inst) {
+        if (sema_declspec(s, decl, str_lit("dllexport"))) return "dso_local dllexport ";
         const Decl& d = s->p->decls.data[decl];
         outside_definitions(s);
         const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);

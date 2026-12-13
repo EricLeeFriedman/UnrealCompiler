@@ -1,0 +1,32 @@
+// "template class __declspec(dllimport) basic_ostream<char>;" in MSVC's <ostream> imports the
+// instance's own members from the DLL, but not those of a class nested in it,
+// "basic_ostream<char>::sentry": those are made where used, as clang-cl does.
+template <class E> struct Ios { int state; };
+template <class E> class Out : public Ios<E> {
+public:
+  class Base {
+  public:
+    Out& out;
+    Base(Out& o) : out(o) {}
+    ~Base() { out.state += 100; }
+  };
+  class Sentry : public Base {
+  public:
+    bool ok;
+    explicit Sentry(Out& o) : Base(o) { ok = o.state == 0; }
+    ~Sentry() noexcept { this->out.state += 10; }
+    explicit operator bool() const { return ok; }
+    Sentry(const Sentry&) = delete;
+  };
+};
+template class __declspec(dllimport) Out<char>;
+int run() {
+  Out<char> o;
+  o.state = 0;
+  int seen = 0;
+  {
+    const Out<char>::Sentry k(o);
+    if (k) seen = 1;
+  }
+  return o.state + seen;
+}

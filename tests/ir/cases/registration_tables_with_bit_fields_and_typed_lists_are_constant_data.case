@@ -1,0 +1,99 @@
+// UHT's registration tables are constant data, as clang makes them, not zeros the program fills
+// in when it starts (which another object file's registration, run first, could read): a
+// FClassParams with bit-fields counting its arrays, and a FClassRegisterCompiledInInfo whose
+// version information is written "FClassReloadVersionInfo{ sizeof(X), hash }".
+template <typename T, unsigned N> char (&UEArrayCountHelper(const T (&)[N]))[N + 1];
+#define UE_ARRAY_COUNT(array) (sizeof(UEArrayCountHelper(array)) - 1)
+
+struct UClass;
+enum class ETypeConstructPhase : unsigned char { Outer, Inner };
+using FTypeConstructFunc = UClass*(ETypeConstructPhase);
+UClass* Z_Construct_UClass_UThing(ETypeConstructPhase) { return nullptr; }
+UClass* Z_Construct_UClass_UBase(ETypeConstructPhase) { return nullptr; }
+UClass* Z_Construct_UPackage(ETypeConstructPhase) { return nullptr; }
+
+struct FCppClassTypeInfoStatic { bool bIsAbstract; };
+struct FPropertyParamsBase { const char* NameUTF8; unsigned long long Flags; };
+struct FMetaDataPairParam { const char* NameUTF8; const char* ValueUTF8; };
+struct FIntPropertyParams { const char* NameUTF8; unsigned long long Flags; int Offset; };
+struct FClassParams {
+    UClass* (*ClassNoRegisterFunc)(ETypeConstructPhase);
+    const char* ClassConfigNameUTF8;
+    const FCppClassTypeInfoStatic* CppClassInfo;
+    FTypeConstructFunc* const* DependencySingletonFuncArray;
+    const void* FunctionLinkArray;
+    const FPropertyParamsBase* const* PropertyArray;
+    const void* ImplementedInterfaceArray;
+    unsigned NumDependencySingletons : 4;
+    unsigned NumFunctions : 11;
+    unsigned NumProperties : 11;
+    unsigned NumImplementedInterfaces : 6;
+    unsigned ClassFlags;
+    unsigned short NumMetaData;
+    const FMetaDataPairParam* MetaDataArray;
+};
+
+struct UThing { char Pad[40]; };
+struct Z_Construct_UClass_UThing_Statics {
+    static constexpr FMetaDataPairParam Type_MetaData[] = {
+        {"IncludePath", "Thing.h"},
+        {"ModuleRelativePath", "Public/Thing.h"},
+    };
+    static const FIntPropertyParams NewProp_Count;
+    static const FPropertyParamsBase* const PropPointers[];
+    static FTypeConstructFunc* DependentSingletons[];
+    static constexpr FCppClassTypeInfoStatic StaticCppClassTypeInfo = {false};
+    static const FClassParams ClassParams;
+};
+const FIntPropertyParams Z_Construct_UClass_UThing_Statics::NewProp_Count = {"Count", 0x10, 32};
+const FPropertyParamsBase* const Z_Construct_UClass_UThing_Statics::PropPointers[] = {
+    (const FPropertyParamsBase*)&Z_Construct_UClass_UThing_Statics::NewProp_Count,
+};
+FTypeConstructFunc* Z_Construct_UClass_UThing_Statics::DependentSingletons[] = {
+    (FTypeConstructFunc*)Z_Construct_UClass_UBase,
+    (FTypeConstructFunc*)Z_Construct_UPackage,
+};
+const FClassParams Z_Construct_UClass_UThing_Statics::ClassParams = {
+    &Z_Construct_UClass_UThing,
+    nullptr,
+    &StaticCppClassTypeInfo,
+    DependentSingletons,
+    nullptr,
+    Z_Construct_UClass_UThing_Statics::PropPointers,
+    nullptr,
+    UE_ARRAY_COUNT(DependentSingletons),
+    0,
+    UE_ARRAY_COUNT(Z_Construct_UClass_UThing_Statics::PropPointers),
+    0,
+    0x000800A0u,
+    UE_ARRAY_COUNT(Z_Construct_UClass_UThing_Statics::Type_MetaData),
+    Z_Construct_UClass_UThing_Statics::Type_MetaData,
+};
+
+struct FClassReloadVersionInfo { unsigned long long Size; unsigned Hash; };
+template <class T, class V> struct TRegistrationInfo { T* InnerSingleton; T* OuterSingleton; V ReloadVersionInfo; };
+TRegistrationInfo<UClass, FClassReloadVersionInfo> Z_Registration_Info_UClass_UThing;
+UClass* StaticClassOfThing() { return nullptr; }
+struct FClassRegisterCompiledInInfo {
+    UClass* (*OuterRegister)(ETypeConstructPhase);
+    UClass* (*InnerRegister)();
+    const wchar_t* Name;
+    TRegistrationInfo<UClass, FClassReloadVersionInfo>* Info;
+    FClassReloadVersionInfo VersionInfo;
+};
+struct Z_CompiledInDeferFile_Statics {
+    static constexpr FClassRegisterCompiledInInfo ClassInfo[] = {
+        {Z_Construct_UClass_UThing, StaticClassOfThing, L"UThing", &Z_Registration_Info_UClass_UThing,
+         FClassReloadVersionInfo{sizeof(UThing), 2803456789u}},
+    };
+};
+
+int run() {
+    const FClassParams& p = Z_Construct_UClass_UThing_Statics::ClassParams;
+    if (p.NumDependencySingletons != 2 || p.NumFunctions != 0 || p.NumProperties != 1 || p.NumImplementedInterfaces != 0) return 1;
+    if (p.ClassFlags != 0x000800A0u || p.NumMetaData != 2 || p.MetaDataArray[1].ValueUTF8[0] != 'P') return 2;
+    if (p.DependencySingletonFuncArray[1] != (FTypeConstructFunc*)Z_Construct_UPackage || p.PropertyArray[0]->Flags != 0x10) return 3;
+    const FClassRegisterCompiledInInfo& c = Z_CompiledInDeferFile_Statics::ClassInfo[0];
+    if (c.VersionInfo.Size != 40 || c.VersionInfo.Hash != 2803456789u || c.Info != &Z_Registration_Info_UClass_UThing || c.Name[1] != L'T') return 4;
+    return 0;
+}

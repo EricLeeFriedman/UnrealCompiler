@@ -18777,9 +18777,22 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     return true;
 }
 
+// The list in braces "T{...}" makes an object of class `type` from, "FClassReloadVersionInfo{
+// sizeof(X), 123u }" as a member's value (UHT's CONSTRUCT_RELOAD_VERSION_INFO): as the list
+// alone would. `node` itself if it is no such thing.
+static u32 braced_list_of_construct(Emit* e, u32 node, QualType type) {
+    const Parser* p = e->s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Construct || n.last == 0 || p->nodes.data[n.last].kind != NodeKind::InitList || n.first == n.last) return node;
+    Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || is_unresolved(e->s, typed.type) || (canonical(e->s, typed.type) & ~kQualMask) != (canonical(e->s, type) & ~kQualMask)) return node;
+    return n.last;
+}
+
 static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    node = braced_list_of_construct(e, node, type);
     const RecordLayout* found = plain_layout(s, type);
     if (found == nullptr || (found->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic | kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0) return false;
     if (needs_destruction(s, type, 0) || offset + found->size > image->size) return false;
@@ -18808,10 +18821,32 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
         const Decl& fd = p->decls.data[field];
         if (fd.kind != DeclKind::Field) return false;  // (an unnamed struct or union)
         bool bit_field = false;
-        field_bit_width(s, field, layout.inst, &bit_field);
+        u32 width = field_bit_width(s, field, layout.inst, &bit_field);
         u64 bits = s->field_offsets.data[layout.first_field + i];
         QualType field_type = decl_type(s, field, layout.inst);
-        if (bit_field || bits % 8 != 0 || field_type == 0 || is_unresolved(s, field_type)) return false;
+        if (field_type == 0 || is_unresolved(s, field_type)) return false;
+        if (bit_field) {
+            // A bit-field, "uint32 NumProperties : 11" (UHT's FClassParams): the value's low
+            // `width` bits, at its bit. (An unnamed one takes no value from the list.)
+            if (fd.name == 0) continue;
+            if (item == 0) {
+                if (fd.init != 0) return false;
+                continue;
+            }
+            Scalar sc = scalar_of(s, field_type);
+            Value value = {};
+            Why why = Why::None;
+            if ((sc.kind != kInt && sc.kind != kBool) || width == 0 || width > 64 || offset * 8 + bits + width > image->size * 8) return false;
+            if (!eval_node(s, item, e->typer.env, &value, &why) || value.object != 0) return false;
+            u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
+            u64 at = offset * 8 + bits;
+            for (u32 k = 0; k < width; ++k) {
+                if ((v >> k) & 1) image->bytes[(at + k) / 8] |= static_cast<u8>(1u << ((at + k) % 8));
+            }
+            item = p->nodes.data[item].next;
+            continue;
+        }
+        if (bits % 8 != 0) return false;
         if (item == 0) {
             if (fd.init != 0 || !zero_object(s, field_type, 0)) return false;
             continue;
@@ -18820,6 +18855,7 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
         if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
         // (A member that is a class or an array takes a list in braces of its own.)
         Type fc = canonical_type(s, field_type);
+        if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = p->nodes.data[braced_list_of_construct(e, item, field_type)].kind;
         if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList) return false;
         if (!image_value(e, image, field_type, item, offset + bits / 8, depth + 1)) return false;
         item = p->nodes.data[item].next;

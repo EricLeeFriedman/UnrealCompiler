@@ -1,0 +1,20 @@
+// Members of an unnamed union or struct get their default member initializers when the class
+// around them is made ("union { FMapHandle Fixed; FAssetDataTagMap* Loose; uint64 Bits = 0; };",
+// and FIndex3i's "int ABC[3] = { InvalidID, InvalidID, InvalidID };").
+namespace IC { constexpr int InvalidID = -1; }
+struct V { union { int* l; unsigned long long bits = 7; }; };
+struct V2 { union { int* l; unsigned long long bits = 7; }; V2() = default; };
+struct V3 { union { int* l; unsigned long long bits = 7; }; ~V3(); };
+V3::~V3() {}
+struct V4 { int k; union { int* l; unsigned long long bits = 7; }; struct { int x = 3; int y; }; V4() : k(1) {} };
+struct FIndex3i {
+  union { struct { int A; int B; int C; }; int ABC[3] = { IC::InvalidID, IC::InvalidID, IC::InvalidID }; };
+  FIndex3i() = default;
+  FIndex3i(int a, int b, int c) : A(a), B(b), C(c) {}
+};
+V g;
+int run() {
+  V a; V2 b; V3 c; V4 d; FIndex3i i; FIndex3i j(1, 2, 3);
+  int r = (int)a.bits + (int)b.bits * 10 + (int)c.bits * 100 + (int)d.bits * 1000 + d.x * 10000 + (int)g.bits * 100000;
+  return r + (i.A + i.B + i.C == -3) * 1000000 + (j.A + j.B + j.C == 6) * 2000000;
+}

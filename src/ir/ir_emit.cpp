@@ -13249,6 +13249,7 @@ static void debug_finish(Module* m, u64 start) {
     u32 fn_id = 0;
     u32 line = 0;
     bool in_switch = false;
+    bool invoke_end = false;  // the line is an invoke's second, "to label ... unwind ..."
     u32 pending = 0;
     // The text goes to `out`; the locations are listed (id, line, scope) for the metadata after it.
     Array<u32> listed = {};
@@ -13317,7 +13318,20 @@ static void debug_finish(Module* m, u64 start) {
         } else if (l.len == 1 && l.data[0] == '}') {
             fn = 0;
             in_switch = false;
-        } else if (fn != 0 && l.len > 2 && l.data[0] == ' ' && l.data[1] == ' ' && l.data[2] != ' ' && l.data[2] != ';') {
+        } else if (fn != 0 && l.len > 2 && l.data[0] == ' ' && l.data[1] == ' ' && (l.data[2] != ' ' || invoke_end) && l.data[2] != ';') {
+            // (An invoke's location goes after its "to label %a unwind label %b", the line after it.)
+            Str after = Str{text + next_at, 0};
+            while (next_at + after.len < len && text[next_at + after.len] != '\n') ++after.len;
+            bool invoke_start = l.data[2] != ' ' && after.len > 12 &&
+                                std::memcmp(after.data, "          to ", 13) == 0;
+            invoke_end = false;
+            if (invoke_start) {
+                invoke_end = true;
+                put(out, l);
+                put(out, str_lit("\n"));
+                at = next_at;
+                continue;
+            }
             bool switch_start = l.len > 9 && std::memcmp(l.data, "  switch ", 9) == 0;
             bool switch_end = in_switch && l.len == 3 && l.data[2] == ']';
             if (switch_start) {

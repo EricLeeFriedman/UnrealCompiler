@@ -270,6 +270,8 @@ struct Module {
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_atexit;
     bool uses_tlregdtor;           // __tlregdtor, which ends a thread's thread_local objects with it
+    Array<Str> thread_init_names;  // the functions that make a thread_local variable of a namespace,
+                                   //   run for each thread by __tls_init (".CRT$XDU"), not llvm.global_ctors
 };
 
 enum : u32 { kMaxTemps = 2048 };
@@ -2437,6 +2439,28 @@ bool defaulted_outside(Sema* s, u32 fn) {
     return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function && canonical_type(s, type).c == 0;
 }
 
+// The kind of special member `fn` is when it is a copy or move constructor declared "= default"
+// outside its class ("X::X(X&&) = default;"): kSpecialCopy or kSpecialMove, generated as the
+// class's own would be but defined here (it is no inline function); else 0.
+u32 defaulted_copy_outside(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || d.init != 0 || d.name != kNameConstructor) return 0;
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Class || d.parent == scope.owner || (d.flags & kDeclFriend)) return 0;
+    const DeclSyntax* fx = syntax_or_null(s, fn);
+    if (fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (fx->extra & kSyntaxDeleted)) return 0;
+    QualType type = decl_type(s, fn, 0);
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function || ft.c != 1) return 0;
+    const Type param = canonical_type(s, s->type_lists.data[ft.b]);
+    if (!is_reference(s, s->type_lists.data[ft.b])) return 0;
+    QualType self = canonical(s, type_record(s, scope.owner, 0)) & ~kQualMask;
+    if ((canonical(s, param.a) & ~kQualMask) != self) return 0;
+    return param.kind == TypeKind::RValueRef ? u32{kSpecialMove} : u32{kSpecialCopy};
+}
+
 // Whether the condition at `node` is "std::is_constant_evaluated()" or
 // "__builtin_is_constant_evaluated()", in parentheses or after "!" (*negated) or not.
 static bool constant_evaluated_test(Sema* s, u32 node, bool* negated) {
@@ -2829,7 +2853,9 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         copy_bytes(e, to, from, plain_layout(s, type), assign);
         return;
     }
-    u32 own = own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
+    // (Not in the body of that one itself, one defaulted outside its class, "X::X(X&&) = default;":
+    // that is member by member.)
+    u32 own = body ? 0 : own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
     if (own != 0) {
         special_call(e, own, layout.inst, to, from);
         return;
@@ -17356,6 +17382,9 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         // An assignment: the bases and members assigned in order, then "*this" returned.
         bool moving = e->moving;
         e->moving = canonical_type(s, last_type).kind == TypeKind::RValueRef;
+        // (Member by member: not by a call of this one, when it is the class's own, defaulted
+        // outside the class, "X& X::operator=(X&&) = default;".)
+        e->special_body = true;
         copy_object(e, self, other, cls, true, 1);
         e->moving = moving;
         if (e->why != nullptr) return;
@@ -18051,7 +18080,47 @@ static bool says_extern(Sema* s, u32 var) {
     return sx != nullptr && sx->spec_first >= 2 && tok_is(s, sx->spec_first - 1, Tok::StringLiteral) && kw_at(s, sx->spec_first - 2) == Kw::extern_;
 }
 
+static void emit_variable_here(Module* m, u32 var);
+
+// The definition of `name` written from `from` on, made thread_local: "@"x" = internal
+// thread_local global ...". (Each way a variable is defined writes "global" or "constant" after
+// its linkage.)
+static void definition_per_thread(Module* m, u64 from, Str name) {
+    Arena* out = m->out;
+    char* base = reinterpret_cast<char*>(out->base);
+    u64 end = arena_pos(out);
+    for (u64 at = from; at + name.len + 6 < end; ++at) {
+        if ((at != 0 && base[at - 1] != '\n') || base[at] != '@' || base[at + 1] != '"' || std::memcmp(base + at + 2, name.data, name.len) != 0 ||
+            std::memcmp(base + at + 2 + name.len, "\" = ", 4) != 0) {
+            continue;
+        }
+        u64 word = at + name.len + 6;
+        for (; word < end && base[word] != '\n'; ++word) {
+            if ((word + 7 <= end && std::memcmp(base + word, "global ", 7) == 0) || (word + 9 <= end && std::memcmp(base + word, "constant ", 9) == 0)) break;
+            while (word < end && base[word] != ' ' && base[word] != '\n') ++word;  // (a word of the linkage)
+        }
+        if (word >= end || base[word] == '\n') return;
+        const u64 added = 13;  // "thread_local "
+        arena_push(out, added, 1);
+        base = reinterpret_cast<char*>(out->base);
+        std::memmove(base + word + added, base + word, end - word);
+        std::memcpy(base + word, "thread_local ", added);
+        return;
+    }
+}
+
 void emit_variable(Module* m, u32 var) {
+    u64 from = arena_pos(m->out);
+    emit_variable_here(m, var);
+    Sema* s = m->s;
+    if (!has_specifier(s, var, Kw::thread_local_) || arena_pos(m->out) == from) return;
+    u64 at = arena_pos(m->scratch);
+    if (!sema_mangle(s, var, 0, m->scratch)) return;
+    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+    definition_per_thread(m, from, name);
+}
+
+static void emit_variable_here(Module* m, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
@@ -18612,6 +18681,8 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     // (A variable template's specialization, `inst`, is each object file's that uses it, as an
     // inline variable is.)
     bool is_inline = inst != 0 || has_specifier(s, var, Kw::inline_);
+    // (A thread_local one is made for each thread, by __tls_init, and ended by __tlregdtor.)
+    bool per_thread = has_specifier(s, var, Kw::thread_local_);
     // (So is a static member declared constexpr in its class: inline.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, var, Kw::constexpr_)) is_inline = true;
     if (d.init == 0 && zero_object(s, type, 0) && !is_inline) return;  // (defined above, as zero)
@@ -18682,7 +18753,11 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     } else {
         u64 name_at = arena_pos(m->scratch);
-        putf(m->scratch, "global.init.%u", m->global_inits);
+        if (per_thread) {
+            putf(m->scratch, "tls.init.%u", m->thread_init_names.count);
+        } else {
+            putf(m->scratch, "global.init.%u", m->global_inits);
+        }
         init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     }
     // An inline constant of a namespace ("inline constexpr VectorRegister4Float FloatOne = ...;",
@@ -18809,10 +18884,14 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     if (e->why == nullptr && (!reference || temporary.len != 0) && needs_destruction(s, held, 0)) {
         ensure_block(e);
         Str registered = temp_name(e);
-        putf(e->out, "  %.*s = call i32 @atexit(ptr @\"static.end.%u\")\n", S(registered), m->static_end_names.count);
+        putf(e->out, "  %.*s = call i32 @%s(ptr @\"static.end.%u\")\n", S(registered), per_thread ? "__tlregdtor" : "atexit", m->static_end_names.count);
         m->static_end_names.push(reference ? temporary : place);
         m->static_end_types.push(held);
-        m->uses_atexit = true;
+        if (per_thread) {
+            m->uses_tlregdtor = true;
+        } else {
+            m->uses_atexit = true;
+        }
     }
     if (e->why == nullptr && e->slot_count != 0) {
         u64 mark = arena_pos(e->scratch);
@@ -18835,9 +18914,13 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     }
     ensure_block(e);
     put(m->out, str_lit("  ret void\n}\n\n"));
-    ++m->global_inits;
-    m->global_init_names.push(init_name);
-    m->global_init_keys.push(is_inline ? name : Str{});
+    if (per_thread) {
+        m->thread_init_names.push(init_name);
+    } else {
+        ++m->global_inits;
+        m->global_init_names.push(init_name);
+        m->global_init_keys.push(is_inline ? name : Str{});
+    }
     if (temporary.len != 0) {
         // (Its own comdat, for an inline reference's.)
         if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(temporary.len - 1), temporary.data + 1);
@@ -19607,7 +19690,7 @@ static bool destructor_virtual(Sema* s, const RecordLayout* layout, u32 depth) {
 
 // Defines the special member `kind` of class `type` (whose own declaration, if it is declared
 // "= default", is `decl`), exported.
-static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported) {
+static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported, bool strong = false) {
     Sema* s = m->s;
     ++stats->functions;
     u64 name_at = arena_pos(m->scratch);
@@ -19653,8 +19736,10 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     // (A virtual destructor that overrides only a virtual base's is given "this" at that base's
     // table.)
     u64 shift = destructor && is_virtual && layout != nullptr ? deleter_shift(s, layout) : 0;
-    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) comdat {\nL0:\n", exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
-         destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "");
+    // (`strong`: one defaulted outside its class, "X::X(X&&) = default;", which this object file
+    // alone defines.)
+    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n", strong ? "dso_local" : exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
+         destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong ? "" : "comdat ");
     if (shift != 0) putf(m->out, "  %%this = getelementptr inbounds i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
     put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n  store ptr %this, ptr %this.addr, align 8\n"));
@@ -21263,6 +21348,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->failed_globals.init(scratch, 16);
     m->global_init_names.init(scratch, 16);
     m->global_init_keys.init(scratch, 16);
+    m->thread_init_names.init(scratch, 4);
     m->debug = !options.no_debug_info;
     m->prefix_decls = options.prefix_decls;
     m->pch_object = options.pch_object;
@@ -21297,6 +21383,12 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 if (d.kind != DeclKind::Function || d.parent == owner || (d.flags & kDeclTemplated)) continue;
                 member_inst = specialized_member_inst(s, decl);
                 if (member_inst == 0) continue;
+            }
+        }
+        if (where == ScopeKind::Class && member_inst == 0 && !(d.flags & (kDeclTemplated | kDeclLocal | kDeclHidden))) {
+            if (u32 kind = defaulted_copy_outside(s, decl); kind != 0) {
+                emit_special(m, type_record(s, p->scopes.data[d.scope].owner, 0), kind, decl, false, stats, false, true);
+                continue;
             }
         }
         if (d.kind != DeclKind::Function || !has_body(s, decl)) continue;
@@ -21455,6 +21547,14 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             }
         }
         put(out, str_lit("]\n\n"));
+    }
+    if (m->thread_init_names.count != 0) {
+        // What makes the thread_local variables of namespaces, for each thread as it starts:
+        // __tls_init, which the C runtime's ".CRT$XDU" table names, as clang has it.
+        put(out, str_lit("define internal void @__tls_init() {\nL0:\n"));
+        for (u32 i = 0; i < m->thread_init_names.count; ++i) putf(out, "  call void @\"%.*s\"()\n", S(m->thread_init_names.data[i]));
+        put(out, str_lit("  ret void\n}\n\n@\"__tls_init$initializer$\" = internal constant ptr @__tls_init, section \".CRT$XDU\"\n\n"
+                         "@llvm.used = appending global [1 x ptr] [ptr @\"__tls_init$initializer$\"], section \"llvm.metadata\"\n\n"));
     }
     if (m->uses_atexit) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));
     if (m->uses_tlregdtor) put(out, str_lit("declare dso_local i32 @__tlregdtor(ptr)\n\n"));

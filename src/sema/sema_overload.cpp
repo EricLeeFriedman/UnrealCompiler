@@ -1819,7 +1819,15 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         u32 made = 0;
         int r = 0;
         u64 key = hash_u64((u64{decl} << 32) | inst);
-        for (u32 i = 0; i < argc; ++i) key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}) ^ (u64{args[i].address_set} << 40) ^ args[i].address_inst);
+        for (u32 i = 0; i < argc; ++i) {
+            key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}) ^ (u64{args[i].address_set} << 40) ^ args[i].address_inst);
+            // (A list's shape too: "const C (&)[N]" given "{a, b}" and then "{a, b, c}" deduces
+            // another N from the same element type.)
+            if (args[i].is_list) {
+                key = hash_u64(key ^ (u64{1} << 63) ^ (u64{args[i].list_count} << 8) ^ (u64{args[i].list_uniform} << 16) ^ (u64{args[i].list_category} << 17) ^
+                               (u64{args[i].list_nested} << 24) ^ (u64{args[i].list_lists} << 32) ^ (u64{args[i].list_inner} << 40));
+            }
+        }
         const u64* known = set->written_count == 0 ? s->deductions.find(key) : nullptr;
         if (known != nullptr) {
             r = static_cast<int>(*known & 3) - 1;

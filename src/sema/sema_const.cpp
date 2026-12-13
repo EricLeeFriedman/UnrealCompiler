@@ -482,6 +482,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
     const Node& n = s->p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Paren: return expression_type(e, n.first, depth + 1);
+        // (A string literal: the array of its characters, "const C (&)[N]" deduced from "ab".)
+        case NodeKind::String: return string_literal_type(s, node);
         case NodeKind::This:
             // (In a call on an object made here: a pointer to the object's class.)
             return is_record_value(s, e->this_value) ? type_pointer(s, canonical(s, e->this_value.type) & ~kQualMask) : 0;
@@ -3204,6 +3206,8 @@ bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth) {
     return ok;
 }
 
+static bool list_array(Eval* e, u32 node, Value* out, u32 depth);
+
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -3216,7 +3220,10 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         if (made != 0 && !is_unresolved(s, made) && (canonical(s, made) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
             u32 first = tn.next;
             in.kind = NodeKind::ParenInit;
-            if (first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) {
+            // ("T{args}", or "T({args})" of an aggregate, which is the same object. Of another
+            // class "T({args})" is one argument, a list: "FAsciiSet({'.', '['})".)
+            if (first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 &&
+                (tok_is(s, in.tok, Tok::LBrace) || plain_aggregate(s, type))) {
                 first = p->nodes.data[first].first;
                 in.kind = NodeKind::InitList;
             }
@@ -3246,13 +3253,29 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             if (!expanded_args(e, arg, args, typed, &argc, kMaxCallArgs, depth)) return fail(e, Why::Call);
             continue;
         }
+        if (argc < kMaxCallArgs && p->nodes.data[arg].kind == NodeKind::InitList && p->nodes.data[arg].first != p->nodes.data[arg].last) {
+            // (Braces of numbers of one type, for "const T (&)[N]": the array they make,
+            // "FAsciiSet({'.', '[', ']', '\0'})".)
+            if (!list_array(e, arg, &args[argc], depth)) return false;
+            typed[argc] = {};
+            typed[argc].type = args[argc].type;
+            typed[argc].category = kPrvalue;
+            ++argc;
+            continue;
+        }
         if (argc >= kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
         if (!eval(e, arg, &args[argc], depth + 1)) return false;
         typed[argc] = value_expr(s, args[argc]);
         if (typed[argc].type == 0 && p->nodes.data[arg].kind == NodeKind::String && args[argc].object != 0) {
-            // (A string literal, held as a pointer to its first character: chosen for as that
-            // pointer, "View(const C* s, int len)" given "// ".)
-            typed[argc].type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
+            // (A string literal, held as a pointer to its first character: chosen for as the
+            // array it is, an lvalue, which "View(const C* s, int len)" given "// " takes as that
+            // pointer and "FAsciiSet(const CharType (&Chars)[N])" takes whole.)
+            typed[argc].type = string_literal_type(s, arg);
+            typed[argc].category = kLvalue;
+            if (typed[argc].type == 0) {
+                typed[argc].type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
+                typed[argc].category = kPrvalue;
+            }
         } else if (typed[argc].type == 0) {
             typed[argc].type = expression_type(e, arg, depth + 1);
             typed[argc].category = kLvalue;

@@ -1,0 +1,12 @@
+struct S { int s; S(int x) : s(x) {} S(const S& o) : s(o.s + 10) {} };
+struct V {
+  int a; S m;
+  V(int x) : a(x), m(x * 2) {}
+  V(const V&);
+  V(V&&);
+};
+inline V::V(const V&) = default;
+inline V::V(V&&) = default;
+struct U { int u; U(const U&); U(int x) : u(x) {} };
+inline U::U(const U&) = default;
+int run() { V v(3); V w(v); V z(static_cast<V&&>(w)); return w.a + w.m.s * 100 + z.m.s * 10000; }

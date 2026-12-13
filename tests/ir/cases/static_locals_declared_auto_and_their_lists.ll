@@ -83,23 +83,6 @@ $"?begin@?$initializer_list@H@std@@QEBAPEBHXZ" = comdat any
 
 define linkonce_odr dso_local ptr @"?Fields@?$Details@US@@@@SA@XZ"() comdat {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1??Fields@?$Details@US@@@@SA@XZ@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1??Fields@?$Details@US@@@@SA@XZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1??Fields@?$Details@US@@@@SA@XZ@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v50 = getelementptr inbounds i8, ptr @"?F@?1??Fields@?$Details@US@@@@SA@XZ@4US@@A", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v50, i8 0, i64 4, i1 false)
-  store i32 5, ptr %v50, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1??Fields@?$Details@US@@@@SA@XZ@4HA")
-  br label %L3
-L3:
   ret ptr @"?F@?1??Fields@?$Details@US@@@@SA@XZ@4US@@A"
 }
 
@@ -310,11 +293,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 $"?F@?1??Fields@?$Details@US@@@@SA@XZ@4US@@A" = comdat any
 
-@"?F@?1??Fields@?$Details@US@@@@SA@XZ@4US@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1??Fields@?$Details@US@@@@SA@XZ@4HA" = comdat any
-
-@"?$TSS0@?1??Fields@?$Details@US@@@@SA@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?F@?1??Fields@?$Details@US@@@@SA@XZ@4US@@A" = linkonce_odr dso_local global [4 x i8] c"\05\00\00\00", comdat, align 4
 
 $"?Paths@?1??paths@@YAHH@Z@4V?$initializer_list@UPath@@@std@@B" = comdat any
 
@@ -341,6 +320,4 @@ $"?$RT1@Categories@?1??Get@Def@@UEBA?AU?$View@UCat@@@@XZ@4V?$initializer_list@UC
 @"?$RT1@Categories@?1??Get@Def@@UEBA?AU?$View@UCat@@@@XZ@4V?$initializer_list@UCat@@@std@@B" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

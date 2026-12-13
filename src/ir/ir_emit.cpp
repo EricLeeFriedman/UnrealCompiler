@@ -3116,6 +3116,7 @@ Val closure_pointer(Emit* e, u32 node, QualType target);
 i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
 i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text);
 void object_into(Emit* e, u32 node, Str to, QualType type);
 Val declared_expr(Emit* e, u32 node, u32 decl);
 Val local_value(Emit* e, u32 decl, QualType declared);
@@ -4175,6 +4176,22 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     } else {
         ok = false;
     }
+    // (An array or an object whose initializer is a constant, "static constexpr bool Same[] =
+    // { std::is_same_v<Ts, T>... };": those bytes from the start, as clang has it, with nothing
+    // made the first time through.)
+    Str constant_text = {};
+    bool is_constant = false;
+    if (!ok && !reference && d.init != 0 && (c.kind == TypeKind::Array || c.kind == TypeKind::Record) && !(c.flags & kTypeIncomplete) &&
+        sema_size_align(s, type, &size, &align, &why) && !needs_destruction(s, type, 0)) {
+        QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
+        is_constant = ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_);
+        if (constant_value_text(e, is_constant, type, decl, e->inst, size, false, &constant_text)) {
+            ok = true;
+        } else {
+            constant_text = Str{};
+            if (e->why != nullptr) return Str{};
+        }
+    }
     bool guarded = false;
     if (!ok && per_thread && e->thread_bits >= 32) {
         fail(e, "a thread_local local variable made the first time through, of this type");
@@ -4292,8 +4309,11 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
     // (One in an exported function is exported with it, as MSVC does: the program has one.)
     bool exported = shared && std::strstr(function_linkage, "dllexport") != nullptr;
-    putf(e->scratch, "%.*s = %s %sglobal ", S(name), exported ? "weak_odr dso_local dllexport" : shared ? "linkonce_odr dso_local" : "internal", per_thread ? "thread_local " : "");
-    if (sc.kind != kNone && sc.kind != kVoid) {
+    putf(e->scratch, "%.*s = %s %s%s ", S(name), exported ? "weak_odr dso_local dllexport" : shared ? "linkonce_odr dso_local" : "internal", per_thread ? "thread_local " : "",
+         constant_text.len != 0 && is_constant ? "constant" : "global");
+    if (constant_text.len != 0) {
+        put(e->scratch, constant_text);
+    } else if (sc.kind != kNone && sc.kind != kVoid) {
         putf(e->scratch, "%s %s", mem_type(sc), value);
     } else {
         putf(e->scratch, "[%llu x i8] zeroinitializer", static_cast<unsigned long long>(size));
@@ -17415,6 +17435,90 @@ static void put_target_features(Emit* e, u32 fn) {
     }
 }
 
+// Whether the body of a consteval constructor leaves the object as its member initializers
+// made it: a body that only checks its arguments, "consteval TCheckedFormatString(const T (&Fmt)[N])
+// { switch (Check(Fmt).Status) { case Bad: FORMAT_ERROR(); } }". Its call is evaluated when the
+// program is compiled, and the object it makes is what is left; a valid program calls no function
+// there that is not constexpr. So the body is not generated, nor what only it calls. False for
+// anything that could change the object or what lies outside the call: an assignment, "++",
+// "this", a member named, a constexpr member function called, a lambda, a parameter that refers
+// to something it could change.
+bool consteval_body_inert(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0) return true;
+    if (depth > 200) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::This: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::Lambda: case NodeKind::Asm:
+        case NodeKind::Throw: case NodeKind::New: case NodeKind::Delete: case NodeKind::StmtExpr: case NodeKind::CoAwait:
+        case NodeKind::CoYield: case NodeKind::CoReturn: case NodeKind::Goto: case NodeKind::Try: case NodeKind::SehTry:
+        case NodeKind::MsIfExists: case NodeKind::Label: case NodeKind::Pack: case NodeKind::Fold:
+            return false;
+        case NodeKind::Unary:
+            if (n.op == static_cast<u16>(Tok::PlusPlus) || n.op == static_cast<u16>(Tok::MinusMinus)) return false;
+            break;
+        case NodeKind::Type: case NodeKind::Sizeof: case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::TypeTrait:
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::String: case NodeKind::Bool: case NodeKind::Nullptr:
+        case NodeKind::Null: case NodeKind::Break: case NodeKind::Continue:
+            return true;
+        case NodeKind::DeclStmt:
+            for (u32 decl = n.ref; decl < n.extra; ++decl) {
+                const Decl& d = p->decls.data[decl];
+                if (d.kind != DeclKind::Var) {
+                    if (d.kind == DeclKind::Typedef) continue;
+                    return false;
+                }
+                if (d.parent != n.last || (d.flags & kDeclLocal) == 0 || has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_)) return false;
+                if (!consteval_body_inert(e, d.init, depth + 1)) return false;
+            }
+            return true;
+        case NodeKind::Name: {
+            u32 decl = 0;
+            u32 inst = 0;
+            if (!body_name(&e->typer, node, &decl, &inst) || decl == 0) return false;
+            const Decl& d = p->decls.data[decl];
+            if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Var) return d.kind == DeclKind::Enumerator || (d.flags & kDeclLocal) != 0 || has_specifier(s, decl, Kw::constexpr_);
+            if (d.kind == DeclKind::Param) {
+                // (One that refers to an object or points to one: only if it cannot change it.)
+                QualType type = decl_type(s, decl, inst);
+                if (type == 0 || is_unresolved(s, type)) return false;
+                const Type c = canonical_type(s, type);
+                if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Pointer) {
+                    QualType to = canonical(s, c.a);
+                    // (Of an array, its elements': "const T (&Fmt)[N]".)
+                    for (u32 k = 0; k < 8 && (to & kQualConst) == 0 && canonical_type(s, to).kind == TypeKind::Array; ++k) to = canonical(s, canonical_type(s, to).a);
+                    return (to & kQualConst) != 0 || canonical_type(s, to).kind == TypeKind::Function;
+                }
+                return true;
+            }
+            if (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) {
+                // (A member function by its name alone is called on this object: only one that is
+                // not constexpr, which a valid program never calls here.)
+                bool member = d.parent != 0 && (p->decls.data[d.parent].kind == DeclKind::Class || p->decls.data[d.parent].kind == DeclKind::ClassTemplate);
+                if (!member || is_static_member(s, decl)) return true;
+                return !has_specifier(s, decl, Kw::constexpr_) && !has_specifier(s, decl, Kw::consteval_);
+            }
+            return false;
+        }
+        case NodeKind::Call: {
+            // (A function called with a member function's object: "x.f()" of a local x only.)
+            u32 callee = n.first;
+            while (callee != 0 && p->nodes.data[callee].kind == NodeKind::Paren) callee = p->nodes.data[callee].first;
+            if (callee == 0) return false;
+            const Node& cn = p->nodes.data[callee];
+            if (cn.kind != NodeKind::Name && cn.kind != NodeKind::Member) return false;
+            break;
+        }
+        default:
+            break;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (!consteval_body_inert(e, child, depth + 1)) return false;
+    }
+    return true;
+}
+
 bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -17617,6 +17721,9 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             if (plain_layout(s, e->this_class) == nullptr) fail(e, "a destructor of a class that is not plain");
         }
         if (p->nodes.data[d.init].op != 0) fail(e, "a function-try-block");
+        // (A consteval constructor whose body leaves the object as its member initializers made
+        // it: that body is not generated.)
+        if (is_constructor && block != 0 && has_specifier(s, fn, Kw::consteval_) && consteval_body_inert(e, block, 0)) block = 0;
         e->body = block;
         put_local_slots(e, block, 0);
         e->escape_at = arena_pos(e->out);
@@ -17658,7 +17765,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         }
         if (u32 special = defaulted_special(s, fn); special != 0 && e->why == nullptr) {
             defaulted_body(e, special, params, count);
-        } else {
+        } else if (block != 0) {
             statement(e, block);
         }
         labels_placed(e);
@@ -18187,6 +18294,26 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             return true;
         }
         if (e->why != nullptr) return false;
+        {
+            // A function's address named where the typer knows what the names mean, "{
+            // &TDestructorCaller<Ts>::Destruct... }" for each element of a pack.
+            u32 named = node;
+            while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+            if (named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u16>(Tok::Amp)) named = p->nodes.data[named].first;
+            const Type pc = canonical_type(s, type);
+            u32 fn = 0;
+            u32 fn_inst = 0;
+            // (Of overloaded functions, the one of the pointer's type.)
+            if (named != 0 && p->nodes.data[named].kind == NodeKind::Name && pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function &&
+                body_function_for(&e->typer, named, type, &fn, &fn_inst) && fn != 0 && p->decls.data[fn].kind == DeclKind::Function &&
+                !is_unresolved(s, decl_type(s, fn, fn_inst)) && (p->scopes.data[p->decls.data[fn].scope].kind != ScopeKind::Class || is_static_member(s, fn))) {
+                Val v = function_address(e, fn, fn_inst, decl_type(s, fn, fn_inst));
+                if (e->why != nullptr || v.text.len == 0) return false;
+                image->address_at.push(offset);
+                image->address_of.push(v.text);
+                return true;
+            }
+        }
         // Another const pointer of a namespace, "= COLOR_DARK_WHITE": what it holds.
         u32 inner = node;
         while (inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren) inner = p->nodes.data[inner].first;
@@ -18207,6 +18334,12 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     }
     Value value = {};
     Why why = Why::None;
+    if (sc.kind == kPointer) {
+        // (A lambda's closure converted to a pointer to its function is not a null pointer,
+        // whatever the evaluator makes of it.)
+        Expr typed = body_expr(&e->typer, node);
+        if (typed.type == 0 || canonical_type(s, typed.type).kind == TypeKind::Closure) return false;
+    }
     if (!eval_node(s, node, e->typer.env, &value, &why) || value.object != 0) return false;
     if (sc.kind == kPointer && value.bits != 0) return false;
     u64 bits = constant_bits(value, sc);
@@ -18301,6 +18434,20 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
         u64 index = 0;
         for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++index) {
             NodeKind kind = p->nodes.data[item].kind;
+            if (kind == NodeKind::Pack && !of_lists) {
+                // ("{ std::is_same_v<Ts, T>... }": an element for each of the pack's.)
+                PackUse use = {};
+                if (!body_pack_use(&e->typer, item, &use)) return false;
+                for (u32 k = 0; k < use.count; ++k, ++index) {
+                    if (index >= c.b) return false;
+                    u32 before = body_pack_begin(&e->typer, use, k);
+                    bool made = image_value(e, image, c.a, p->nodes.data[item].first, offset + index * size, depth + 1);
+                    body_pack_end(&e->typer, use, before);
+                    if (!made) return false;
+                }
+                --index;
+                continue;
+            }
             if (index >= c.b || kind == NodeKind::Designator || kind == NodeKind::Pack || (of_lists && kind != NodeKind::InitList)) return false;
             if (!image_value(e, image, c.a, item, offset + index * size, depth + 1)) return false;
         }
@@ -18351,6 +18498,19 @@ static void type_lambdas_in(Emit* e, u32 node, u32 depth) {
 // (With `evaluated_only`, only as the evaluator works out a constexpr constructor's object: for
 // one with a destructor, which a list does not make without its constructor.)
 static bool constant_definition(Emit* e, Str name, const char* linkage, bool comdat, bool is_constant, QualType type, u32 var, u32 inst, u64 size, u32 align, bool evaluated_only) {
+    Str value = {};
+    if (!constant_value_text(e, is_constant, type, var, inst, size, evaluated_only, &value)) return false;
+    Arena* out = e->m->out;
+    if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
+    putf(out, "@\"%.*s\" = %s%s %.*s%s, align %u\n\n", S(name), linkage, is_constant ? "constant" : "global", S(value), comdat ? ", comdat" : "", align);
+    return true;
+}
+
+// The constant an object of `type` (`size` bytes) is that variable `var`'s initializer makes,
+// as LLVM's type and value in e->scratch: "[n x i8] c"..."", or "<{ [n x i8] c"...", ptr @x,
+// ... }>" where it holds addresses. False if a part of it is not a constant.
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text) {
+    (void)is_constant;
     Sema* s = e->s;
     const Parser* p = s->p;
     u32 init = p->decls.data[var].init;
@@ -18390,9 +18550,8 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
             image.address_of.push(Str{text, static_cast<u64>(len)});
         }
     }
-    Arena* out = e->m->out;
-    if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
-    putf(out, "@\"%.*s\" = %s%s ", S(name), linkage, is_constant ? "constant" : "global");
+    Arena* out = e->scratch;
+    u64 text_at = arena_pos(out);
     // The bytes between the addresses, in order: "<{ [n x i8] c"...", ptr @x, ... }>".
     // (Sorted by where they go: the list is short.)
     for (u32 i = 1; i < image.address_at.count; ++i) {
@@ -18438,7 +18597,7 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
             if (pass == 0) put(out, str_lit(" "));
         }
     }
-    putf(out, "%s, align %u\n\n", comdat ? ", comdat" : "", align);
+    *value_text = Str{reinterpret_cast<const char*>(out->base) + text_at, arena_pos(out) - text_at};
     return true;
 }
 

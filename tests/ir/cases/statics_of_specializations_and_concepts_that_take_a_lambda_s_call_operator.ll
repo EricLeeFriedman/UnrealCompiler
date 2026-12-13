@@ -84,23 +84,6 @@ $"??$?0V<lambda_2>@?0??run@@YAHXZ@$0A@@Node@@QEAA@H$$QEAV<lambda_2>@?0??run@@YAH
 
 define linkonce_odr dso_local ptr @"??$get@H@N@@YAAEBUDesc@@XZ"() comdat {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$get@H@N@@YAAEBUDesc@@XZ@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$get@H@N@@YAAEBUDesc@@XZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$get@H@N@@YAAEBUDesc@@XZ@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v19 = getelementptr inbounds i8, ptr @"?d@?1???$get@H@N@@YAAEBUDesc@@XZ@4U2@B", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v19, i8 0, i64 4, i1 false)
-  store i32 1, ptr %v19, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$get@H@N@@YAAEBUDesc@@XZ@4HA")
-  br label %L3
-L3:
   ret ptr @"?d@?1???$get@H@N@@YAAEBUDesc@@XZ@4U2@B"
 }
 
@@ -108,23 +91,6 @@ $"??$get@H@N@@YAAEBUDesc@@XZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??$get@M@N@@YAAEBUDesc@@XZ"() comdat {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$get@M@N@@YAAEBUDesc@@XZ@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$get@M@N@@YAAEBUDesc@@XZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$get@M@N@@YAAEBUDesc@@XZ@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v21 = getelementptr inbounds i8, ptr @"?d@?1???$get@M@N@@YAAEBUDesc@@XZ@4U2@B", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v21, i8 0, i64 4, i1 false)
-  store i32 2, ptr %v21, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$get@M@N@@YAAEBUDesc@@XZ@4HA")
-  br label %L3
-L3:
   ret ptr @"?d@?1???$get@M@N@@YAAEBUDesc@@XZ@4U2@B"
 }
 
@@ -181,29 +147,13 @@ L0:
 
 $"??0Node@@QEAA@HAEBU?$QF@_N@@@Z" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
 $"?d@?1???$get@H@N@@YAAEBUDesc@@XZ@4U2@B" = comdat any
 
-@"?d@?1???$get@H@N@@YAAEBUDesc@@XZ@4U2@B" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1???$get@H@N@@YAAEBUDesc@@XZ@4HA" = comdat any
-
-@"?$TSS0@?1???$get@H@N@@YAAEBUDesc@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?d@?1???$get@H@N@@YAAEBUDesc@@XZ@4U2@B" = linkonce_odr dso_local constant [4 x i8] c"\01\00\00\00", comdat, align 4
 
 $"?d@?1???$get@M@N@@YAAEBUDesc@@XZ@4U2@B" = comdat any
 
-@"?d@?1???$get@M@N@@YAAEBUDesc@@XZ@4U2@B" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1???$get@M@N@@YAAEBUDesc@@XZ@4HA" = comdat any
-
-@"?$TSS0@?1???$get@M@N@@YAAEBUDesc@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?d@?1???$get@M@N@@YAAEBUDesc@@XZ@4U2@B" = linkonce_odr dso_local constant [4 x i8] c"\02\00\00\00", comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

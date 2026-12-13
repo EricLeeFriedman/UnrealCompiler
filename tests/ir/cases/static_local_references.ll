@@ -4,37 +4,19 @@ target triple = "x86_64-pc-windows-msvc"
 define internal ptr @"lambda.0"(ptr %closure) {
 L0:
   %v23 = alloca ptr, align 8
-  %t0 = load atomic i32, ptr @"static.22.0.guard" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"static.22.0.guard")
-  %t4 = load atomic i32, ptr @"static.22.0.guard" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v22 = getelementptr inbounds i8, ptr @"static.22.0", i64 0
-  call void @llvm.memset.p0.i64(ptr align 1 %v22, i8 0, i64 8, i1 false)
-  %t6 = trunc i32 0 to i8
-  store i8 %t6, ptr %v22, align 1
-  call void @_Init_thread_footer(ptr @"static.22.0.guard")
-  br label %L3
-L3:
   store ptr @"static.22.0", ptr %v23, align 8
+  %t0 = load ptr, ptr %v23, align 8
+  store i32 12, ptr %t0, align 4
+  %t1 = call ptr @"?count@@YAAEAHXZ"()
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = add nsw i32 %t2, 1
+  store i32 %t3, ptr %t1, align 4
+  %t4 = load i32, ptr %t1, align 4
+  %t5 = load ptr, ptr %v23, align 8
+  %t6 = getelementptr inbounds i8, ptr %t5, i64 4
+  store i32 %t4, ptr %t6, align 4
   %t7 = load ptr, ptr %v23, align 8
-  store i32 12, ptr %t7, align 4
-  %t8 = call ptr @"?count@@YAAEAHXZ"()
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = add nsw i32 %t9, 1
-  store i32 %t10, ptr %t8, align 4
-  %t11 = load i32, ptr %t8, align 4
-  %t12 = load ptr, ptr %v23, align 8
-  %t13 = getelementptr inbounds i8, ptr %t12, i64 4
-  store i32 %t11, ptr %t13, align 4
-  %t14 = load ptr, ptr %v23, align 8
-  ret ptr %t14
+  ret ptr %t7
 }
 
 define dso_local ptr @"?layout@A@@SAAEAUDesc@@XZ"() {
@@ -145,9 +127,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.21.0.guard" = internal global i32 0, align 4
 
-@"static.22.0" = internal global [8 x i8] zeroinitializer, align 1
-
-@"static.22.0.guard" = internal global i32 0, align 4
+@"static.22.0" = internal global [8 x i8] c"\00\00\00\00\00\00\00\00", align 1
 
 $"?n@?1??count@@YAAEAHXZ@4HA" = comdat any
 
@@ -160,6 +140,4 @@ $"?first@?1??pick@@YAAEAHAEAH@Z@4AEAHEA" = comdat any
 $"?$TSS0@?1??pick@@YAAEAHAEAH@Z@4HA" = comdat any
 
 @"?$TSS0@?1??pick@@YAAEAHAEAH@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

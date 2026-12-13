@@ -1,0 +1,34 @@
+// A consteval constructor whose body only checks its argument, as UE's checked format strings
+// are made: the object is what its member initializers make, and the check is not generated. One
+// whose body sets a member is generated whole.
+enum class Status { Ok, Percent };
+struct Result { Status status; int at; };
+static constexpr Result Check(const char* s, int at) {
+  return s[0] == 0 ? Result{Status::Ok, at} : s[0] == '%' && s[1] == '%' ? Result{Status::Percent, at} : Check(s + 1, at + 1);
+}
+struct Checked {
+  const char* text;
+  template <int N> consteval Checked(const char (&s)[N]) : text(s) {
+    Result r = Check(s, 0);
+    switch (r.status) {
+      case Status::Ok: break;
+      case Status::Percent: Error("two percent signs"); break;
+    }
+  }
+  void Error(const char*) {}
+};
+struct Doubled {
+  int v;
+  consteval Doubled(int x) : v(0) { v = x * 2; }
+};
+static int Length(Checked c) {
+  int n = 0;
+  while (c.text[n] != 0) ++n;
+  return n;
+}
+int run() {
+  int a = Length("hello");
+  int b = Length(Checked("abc"));
+  Doubled d(21);
+  return a == 5 && b == 3 && d.v == 42 ? 0 : 1;
+}

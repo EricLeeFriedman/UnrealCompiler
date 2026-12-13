@@ -1,0 +1,29 @@
+// A static local array whose initializer is a constant, its elements one for each of a pack's,
+// as TVariant's lookups are written: its bytes from the start, with nothing made the first time
+// through and no guard.
+template <class T> struct Caller {
+  static int Size(const void*) { return (int)sizeof(T); }
+};
+template <class... Ts> struct Lookup {
+  static int Size(unsigned long long index, const void* value) {
+    static constexpr int (*Sizes[])(const void*) = { &Caller<Ts>::Size... };
+    return Sizes[index](value);
+  }
+};
+template <class... Ts> struct Same {
+  template <class L> static bool Is(unsigned long long index) {
+    static constexpr bool Matches[] = { __is_same(Ts, L)... };
+    return Matches[index];
+  }
+};
+static int Squares(int i) {
+  static const int Table[] = { 0, 1, 4, 9, 16 };
+  return Table[i];
+}
+struct Big { long long a, b, c; };
+int run() {
+  Big big = {};
+  int size = Lookup<char, Big, int>::Size(1, &big);
+  bool same = Same<int, Big, char>::Is<Big>(1) && !Same<int, Big, char>::Is<Big>(2);
+  return size == 24 && same && Squares(3) == 9 ? 0 : 1;
+}

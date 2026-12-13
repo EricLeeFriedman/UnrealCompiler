@@ -147,6 +147,21 @@ def file_id(path: str) -> Optional[str]:
     return content_hash(path)
 
 
+def is_coff_object(path: str) -> bool:
+    """Whether `path` begins as an x64 COFF object does: a plain header (machine 0x8664) or a
+    /bigobj one (0x0000, 0xFFFF, then the machine)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(8)
+    except OSError:
+        return False
+    if len(head) < 8:
+        return False
+    if head[0:2] == bytes.fromhex("6486"):
+        return True
+    return head[0:4] == bytes.fromhex("0000ffff") and head[6:8] == bytes.fromhex("6486")
+
+
 def prepare(actions: List[Dict[str, Any]], backends: Dict[int, Dict[str, Any]], work: Path, script: str) -> Prepared:
     """The round's plan from the full plan. `backends`: the LLVM step of each of our compiles that
     goes ahead (action id: {"object", "ll"}). Skips the LLVM steps whose result is known, deletes
@@ -179,7 +194,9 @@ def prepare(actions: List[Dict[str, Any]], backends: Dict[int, Dict[str, Any]], 
     skip = set()
     for id_ in candidates:
         obj = backends[id_]["object"]
-        if objs_now.get(obj) is not None and objs_now[obj] == objects[key_name(obj)].get("object"):
+        # (Only an object that is whole: a stopped build left 14 half-written objects that were
+        # linked, "unknown file type", on MainGear, 2026-12-13.)
+        if objs_now.get(obj) is not None and objs_now[obj] == objects[key_name(obj)].get("object") and is_coff_object(obj):
             skip.add(id_)
 
     out = Prepared()

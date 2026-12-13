@@ -1175,6 +1175,8 @@ bool parse_lambda(Parser* p) {
     scope_push(p, ScopeKind::Function, 0);
     bump(p);  // [
     bool ok = true;
+    u32 named[32] = {};  // the init-captures' variables, named after the last capture
+    u32 named_count = 0;
     while (ok && !at(p, Tok::RSquare)) {
         if (at(p, Tok::Amp) || at(p, Tok::Equal)) {
             // A default, or a capture by reference.
@@ -1220,15 +1222,25 @@ bool parse_lambda(Parser* p) {
                 p->parent = saved_parent;
                 p->orphans = saved_orphans;
                 if (var != 0 && name != 0 && p->scope != 0) {
-                    u32* slot = p->names.find_or_add((u64{p->scope} << 32) | name, 0);
-                    p->decls.data[var].prev_named = *slot;
-                    *slot = var;
+                    if (named_count == 32) {
+                        ok = fail(p, "a lambda with this many init-captures");
+                    } else {
+                        named[named_count++] = var;
+                    }
                 }
             }
         } else {
             ok = fail(p, "expected a lambda capture");
         }
         if (!eat(p, Tok::Comma)) break;
+    }
+    // (Named once all are read: neither does the next one's initializer see them, "[P = *P,
+    // T = (*P)->Last]" reads the P around the lambda twice, [expr.prim.lambda.capture]/6.)
+    for (u32 i = 0; i < named_count; ++i) {
+        u32 var = named[i];
+        u32* slot = p->names.find_or_add((u64{p->scope} << 32) | p->decls.data[var].name, 0);
+        p->decls.data[var].prev_named = *slot;
+        *slot = var;
     }
     ok = ok && expect(p, Tok::RSquare, "expected ']' after the lambda's captures");
 

@@ -1682,6 +1682,22 @@ bool sema_exported_base(Sema* s, u32 inst) {
                 if (base.inst != 0) s->exported_bases.push(Entity{base.decl, base.inst});
             }
         }
+        // (And their own bases that are instances, and theirs: the instance an exported class
+        // derives from is exported, so what it derives from is too, as clang-cl has it,
+        // "TInteractiveToolCommands<T>" and its "TCommands<T>".)
+        for (u32 at = 0; at < s->exported_bases.count && at < 4096; ++at) {
+            const Entity e = s->exported_bases.data[at];
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, e.decl, e.inst, &why);
+            if (layout == nullptr) continue;
+            for (u32 i = 0; i < layout->base_count; ++i) {
+                const BasePlace base = s->bases.data[layout->first_base + i];
+                if (base.inst == 0) continue;
+                bool seen = false;
+                for (u32 j = 0; j < s->exported_bases.count && !seen; ++j) seen = s->exported_bases.data[j].inst == base.inst;
+                if (!seen) s->exported_bases.push(Entity{base.decl, base.inst});
+            }
+        }
     }
     for (u32 i = 0; i < s->exported_bases.count; ++i) {
         if (s->exported_bases.data[i].inst == inst) return true;

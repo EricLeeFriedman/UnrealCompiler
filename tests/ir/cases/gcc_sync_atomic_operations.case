@@ -1,0 +1,19 @@
+// GCC's older atomic operations (uFBX's "ufbxi_atomic_counter_dec" is "__sync_fetch_and_sub(p,
+// 1)" under clang): the fetch-and ones give what was there, the and-fetch ones what is there
+// after, the compare-and-swaps what was there or whether they exchanged.
+typedef unsigned long long u64_;
+struct R { u64_ refcount; int flag; };
+int run() {
+  R r = {}; r.refcount = 3; int fl = 0;
+  u64_ a = __sync_fetch_and_sub(&r.refcount, 1);
+  u64_ b = __sync_fetch_and_add(&r.refcount, 5);
+  if (__sync_fetch_and_sub(&r.refcount, 1) > 0) a += 100;
+  u64_ c = __sync_add_and_fetch(&r.refcount, 2);
+  u64_ d = __sync_sub_and_fetch(&r.refcount, 1);
+  int f = __sync_val_compare_and_swap(&fl, 0, 7);
+  bool g = __sync_bool_compare_and_swap(&fl, 7, 9);
+  int h = __sync_lock_test_and_set(&fl, 4);
+  __sync_fetch_and_or(&fl, 16);
+  int i = __sync_and_and_fetch(&fl, 0x14);
+  return (int)(a + b + c + d + f + g + h + i + r.refcount);
+}

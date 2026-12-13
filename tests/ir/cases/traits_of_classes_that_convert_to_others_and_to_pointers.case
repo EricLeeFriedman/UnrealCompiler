@@ -1,0 +1,33 @@
+// __is_assignable and __is_convertible_to where a class converts to another class or to a
+// pointer by a conversion function (nlohmann::json beside std::string_view, and its
+// "template <class T, enable_if not a pointer> operator T()").
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> struct is_pointer { static constexpr bool value = false; };
+template <class T> struct is_pointer<T*> { static constexpr bool value = true; };
+struct View {
+  const char* p;
+  View& operator=(const View&) = default;
+};
+struct Text {
+  const char* p;
+  operator View() const { View v = {p}; return v; }
+};
+struct Number {
+  int n;
+  operator int() const { return n; }
+};
+struct Any {
+  int n;
+  template <class T, typename enable_if<!is_pointer<T>::value, int>::type = 0>
+  operator T() const { return T(n); }
+};
+int run() {
+  int a = __is_assignable(View&, const Text);
+  int b = __is_assignable(const char*&, const Text);
+  int c = __is_assignable(int&, Number);
+  int d = __is_convertible_to(const Any&, const char*);
+  int e = __is_convertible_to(const Any&, long);
+  int f = __is_assignable(View&, Number);
+  return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000;
+}

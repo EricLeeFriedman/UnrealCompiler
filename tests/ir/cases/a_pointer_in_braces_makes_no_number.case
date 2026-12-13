@@ -1,0 +1,7 @@
+namespace std { template <class T> class initializer_list { const T* _First; const T* _Last; public: constexpr initializer_list() noexcept : _First(nullptr), _Last(nullptr) {} constexpr initializer_list(const T* f, const T* l) noexcept : _First(f), _Last(l) {} constexpr const T* begin() const noexcept { return _First; } constexpr const T* end() const noexcept { return _Last; } constexpr unsigned long long size() const noexcept { return static_cast<unsigned long long>(_Last - _First); } }; }
+struct S { int v; };
+template<class T> struct View { const T* p; int n; View(std::initializer_list<T> l) : p(l.begin()), n((int)l.size()) {} };
+struct Name { int k; Name(int v) : k(v) {} };
+int g(View<const S*> v, const Name& n) { return (*v.p)->v + n.k; }
+int g(unsigned long long h, const Name& n) { return 4; }
+int run() { S s = {30}; return g({&s}, Name(1)) + g({9ull}, Name(2)) * 100; }

@@ -1,0 +1,9 @@
+template <class T> void push(T c) { T* i = &c; i->operator()(); c.operator()(); }
+template <class T> int give(T* p, int v) { return p->operator()(v) + (*p)(v); }
+int run() {
+    int x = 1;
+    push([&x] { x += 2; });
+    push([&x]() mutable { x *= 3; });
+    auto add = [&x](int v) { return x + v; };
+    return x * 100 + give(&add, 4);
+}

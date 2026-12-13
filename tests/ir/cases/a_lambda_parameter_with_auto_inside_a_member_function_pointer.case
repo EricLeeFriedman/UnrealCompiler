@@ -1,0 +1,18 @@
+// A generic lambda's parameter with "auto" inside another declarator, a pointer to a member
+// function that returns "auto*" (MaterialX's ConnectOutputToInput): the argument's type.
+struct Node { int v; };
+struct S {
+  int base;
+  Node made;
+  Node* Create(int a, int b) { made.v = base + a * b; return &made; }
+  int go() {
+    int got = 0;
+    auto Connect = [&](int k, auto* (S::*Make)(int, int)) {
+      Node* n = (this->*Make)(k, 2);
+      got = n->v;
+    };
+    Connect(5, &S::Create);
+    return got;
+  }
+};
+int run() { S s = {}; s.base = 7; return s.go(); }

@@ -1,0 +1,23 @@
+// "a != b" where the class's operator!= takes the other operand only through a constructor and
+// a constrained operator== template takes it exactly: !(a == b) by that one, the better
+// (nlohmann::json's "*data != 0").
+template <class T> constexpr bool is_scalar_v = __is_scalar(T);
+struct J {
+  int v;
+  int via;
+  J() : v(0), via(0) {}
+  template <class T> J(T x) : v((int)x), via(1) {}
+  bool operator==(const J& o) const { return v == o.v; }
+  template <typename S>
+    requires is_scalar_v<S>
+  bool operator==(S rhs) const { return v == (int)rhs + 100; }
+  bool operator!=(const J& o) const { return !operator==(o); }
+};
+int run() {
+  J j;
+  j.v = 103;
+  const J* d = &j;
+  J k;
+  k.v = 103;
+  return (*d != 0) + (*d != 3) * 10 + (3 != *d) * 100 + (*d != k) * 1000 + (j != 3.0) * 10000;
+}

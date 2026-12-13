@@ -1,0 +1,8 @@
+// "__builtin_fpclassify(nan, infinite, normal, subnormal, zero, x)", which the Windows SDK's
+// fpclassify is written with for clang: which of the first five x is, a float or a double.
+int cls(double x) { return __builtin_fpclassify(0, 1, 4, 3, 2, x); }
+int clsf(float x) { return __builtin_fpclassify(0, 1, 4, 3, 2, x); }
+int run() {
+  double zero = 0.0;
+  return cls(0.0) + cls(1.0) * 10 + cls(1e-310) * 100 + cls(1.0 / zero) * 1000 + cls(zero / zero) * 3 + clsf(1e-40f) * 10000 + clsf(-2.0f) * 100000;
+}

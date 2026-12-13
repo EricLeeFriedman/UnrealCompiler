@@ -1823,8 +1823,11 @@ bool mangle_variable(Mangler* m, u32 var) {
     bool inline_var = false;
     const DeclSyntax* vx = syntax_or_null(s, var);
     for (u32 tok = vx != nullptr ? vx->spec_first : 0; vx != nullptr && tok < vx->spec_end && !inline_var; ++tok) inline_var = kw_at(s, tok) == Kw::inline_;
+    // (Nor is a variable template's specialization the translation unit's own: a template is
+    // no such variable, "template <class T> constexpr T Max = ...".)
+    bool of_var_template = m->inst != 0 && s->insts.data[m->inst].tmpl != 0 && p->decls.data[s->insts.data[m->inst].tmpl].kind == DeclKind::VarTemplate;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var) && !inline_var && c.kind != TypeKind::Record &&
-        c.kind != TypeKind::Closure) {
+        c.kind != TypeKind::Closure && c.kind != TypeKind::Vector && !of_var_template) {
         // (But one whose value is computed when the program starts, "const int32 Id =
         // Register(...)", is a variable the module defines, named as any other.)
         Value value = {};

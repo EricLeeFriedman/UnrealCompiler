@@ -1,0 +1,34 @@
+// An operator function called by a name qualified by its namespace, "ds::operator<<(os, v)",
+// and abseil's detect_specialization: a default template argument
+// "decltype(declval<ostream&>() << declval<const T&>())" that the stream's member and the
+// namespace's own operator<< both take exactly is not valid, and the other Detect is chosen.
+template <class T> T&& declval_();
+struct ostream_ { int n; ostream_& operator<<(unsigned long long v) { n += (int)v; return *this; } ostream_& operator<<(int v) { n -= v; return *this; } };
+struct string_ { int n; };
+namespace ds {
+long long operator<<(ostream_&, int value);
+unsigned long long operator<<(ostream_&, unsigned long long value) { return value * 2; }
+template <typename T, typename = decltype(declval_<ostream_&>() << declval_<const T&>())>
+const T& Detect(int);
+template <typename T>
+decltype(ds::operator<<(declval_<ostream_&>(), declval_<const T&>())) Detect(char);
+}
+struct thing { int v; };
+ostream_& operator<<(ostream_& o, const thing& t) { o.n += t.v; return o; }
+template <typename T> using StreamType = decltype(ds::Detect<T>(0));
+template <class T1, class T2> string_* Make(T1 a, T2 b, const char*) { static string_ s; s.n = (int)a + (int)b; return &s; }
+template <typename T1, typename T2>
+inline string_* Check_LEImpl(const T1& v1, const T2& v2, const char* exprtext) {
+  using U1 = StreamType<T1>;
+  using U2 = StreamType<T2>;
+  return (v1 <= v2) ? nullptr : Make<U1, U2>(U1(v1), U2(v2), exprtext);
+}
+int run() {
+  unsigned long long a = 3, b = 2;
+  ostream_ o = {0};
+  unsigned long long twice = ds::operator<<(o, a);
+  o << a;
+  StreamType<unsigned long long> x = a;
+  string_* s = Check_LEImpl(a, b, "x");
+  return (s ? s->n : 0) + (int)twice * 10 + o.n * 100 + (int)x * 1000;
+}

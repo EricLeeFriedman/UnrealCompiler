@@ -4724,6 +4724,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // "using Base::m;" in the class: the base's member.
         u32 named = decl;
         u32 named_inst = class_instance(s, e->inst);
+        // (Or a class this one derives from has it: the instance of that class the name is
+        // found in, "using TStepExecuterBase<MapQueryStep>::Step;" named in a class derived
+        // from TMapStepExecuterBase<X>.)
+        u32 found = 0;
+        u32 found_inst = 0;
+        if (p->nodes.data[node].kind == NodeKind::Name && body_name(&e->typer, node, &found, &found_inst) && found == decl && found_inst != 0) named_inst = found_inst;
+        u32 using_inst = named_inst;
         through_using(s, &named, &named_inst);
         if (named != decl && p->decls.data[named].kind == DeclKind::Field) return declared_expr(e, node, named);
         // (An enumerator of the base's, "Derived::Rows" for "using Base::Rows;": its value.)
@@ -4737,6 +4744,17 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         }
         DeclKind named_kind = p->decls.data[named].kind;
         if (named != decl && (named_kind == DeclKind::Var || named_kind == DeclKind::Enumerator)) return declared_expr(e, node, named);
+        // ("&Rate::CreateOperator" for "using BaseClass::CreateOperator;", the one static member
+        // function of that name in the base: its address.)
+        u32 fn = decl;
+        u32 fn_inst = using_inst;
+        if (using_member_function(s, &fn, &fn_inst) && fn != decl && p->decls.data[fn].kind == DeclKind::Function &&
+            has_specifier(s, member_declaration(s, fn, fn_inst), Kw::static_)) {
+            QualType fn_type = decl_type(s, fn, fn_inst);
+            if (fn_type != 0 && !is_unresolved(s, fn_type) && canonical_type(s, fn_type).kind == TypeKind::Function) {
+                return function_address(e, fn, fn_inst, canonical(s, fn_type) & ~kQualMask);
+            }
+        }
     }
     if (d.kind == DeclKind::VarTemplate) {
         // "v<args>": the variable template's specialization, a variable every object file
@@ -6079,8 +6097,10 @@ Val unary_expr(Emit* e, u32 node) {
                 u32 inst = 0;
                 // (Or a static member function reached through an object, "&this->F".)
                 bool found = e->s->p->nodes.data[named].kind == NodeKind::Name ? body_name(&e->typer, named, &decl, &inst) : e->s->p->nodes.data[named].kind == NodeKind::Member && body_member(&e->typer, named, &decl, &inst);
+                // (Or a using-declaration of one, "&Rate::CreateOperator".)
+                DeclKind named_kind = found ? e->s->p->decls.data[decl].kind : DeclKind::None;
                 if (!object.is_lvalue && object.scalar.kind == kPointer && found &&
-                    (e->s->p->decls.data[decl].kind == DeclKind::Function || e->s->p->decls.data[decl].kind == DeclKind::FunctionTemplate)) {
+                    (named_kind == DeclKind::Function || named_kind == DeclKind::FunctionTemplate || named_kind == DeclKind::UsingDecl)) {
                     v.text = object.text;
                     return v;
                 }

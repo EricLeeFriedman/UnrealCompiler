@@ -1,0 +1,37 @@
+// "((F*)Storage)->~F()" for a lambda's closure F, as TFunction-style storage and DestructItems
+// end one: the objects the closure holds copies of are destroyed (it did nothing).
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct T { int v; T(int x) : v(x) { put(x); } T(const T& o) : v(o.v + 1000) { put(v); } T(T&& o) : v(o.v + 2000) { put(v); } ~T() { put(-v); } int get() const { return v; } };
+struct H { T a; T b; H(int x) : a(x), b(x + 1) {} };
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+template<typename T> T&& mv(T& x) { return static_cast<T&&>(x); }
+// TFunction-like with inline storage and ops table
+struct Ops { int (*call)(void*, int); void (*copy)(void*, const void*); void (*move)(void*, void*); void (*destroy)(void*); };
+template<typename F> struct OpsFor {
+  static int call(void* p, int x) { return (*static_cast<F*>(p))(x); }
+  static void copy(void* d, const void* s) { new (d) F(*static_cast<const F*>(s)); }
+  static void move(void* d, void* s) { new (d) F(mv(*static_cast<F*>(s))); }
+  static void destroy(void* p) { static_cast<F*>(p)->~F(); }
+  static constexpr Ops ops = {&call, &copy, &move, &destroy};
+};
+struct Func {
+  alignas(16) unsigned char buf[48]; const Ops* ops;
+  Func() : ops(nullptr) {}
+  template<typename F> Func(F f) : ops(&OpsFor<F>::ops) { new (buf) F(mv(f)); }
+  Func(const Func& o) : ops(o.ops) { if (ops) ops->copy(buf, o.buf); }
+  Func(Func&& o) : ops(o.ops) { if (ops) { ops->move(buf, o.buf); } }
+  Func& operator=(Func&& o) { if (ops) ops->destroy(buf); ops = o.ops; if (ops) ops->move(buf, o.buf); return *this; }
+  ~Func() { if (ops) ops->destroy(buf); }
+  int operator()(int x) { return ops->call(buf, x); }
+};
+struct Registry { Func items[4]; int n = 0; void add(Func f) { items[n++] = mv(f); } };
+template<typename E> static void destruct_items(E* p, int n) { typedef E Elem; while (n--) { p->Elem::~Elem(); ++p; } }
+int run() {
+  { Registry r; T t(3); r.add([t](int x) { return t.v * x; }); put(r.items[0](2)); }
+  { T t(5); Func f = [t](int x) { return t.v * x; }; Func g = mv(f); put(g(3)); }
+  { T t(6); auto l = [t]() { return t.v; }; alignas(16) unsigned char raw[sizeof(l)]; auto* p = new (raw) decltype(l)(mv(l)); put((*p)()); destruct_items(p, 1); }
+  put(999);
+  return digest();
+}

@@ -6595,14 +6595,18 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     const Decl& d = s->p->decls.data[decl];
     QualType record = canonical(s, type) & ~kQualMask;
     TypeKind kind = canonical_type(s, record).kind;
-    if (kind != TypeKind::Record && kind != TypeKind::Vector) return false;
+    // (Or an array of them from a list, "static constexpr FPoolDesc AllPoolDesc[N] = {
+    // MakePoolDesc<64>(224), ...}": its elements' bytes too.)
+    bool array = kind == TypeKind::Array && d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::InitList;
+    if (kind != TypeKind::Record && kind != TypeKind::Vector && !array) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     own.cap = 1024;
     own.data = push_array<Value>(&s->scratch, own.cap);
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     Value v = {};
-    bool ok = local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == record;
+    bool ok = array ? aggregate_object(&e, record, s->p->nodes.data[d.init].first, &v, 1)
+                    : local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == record;
     u64 have = 0;
     const Value* slots = ok ? block_slots(&e, v.object, &have) : nullptr;
     u32 at = static_cast<u32>(v.bits);

@@ -2305,6 +2305,16 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         !decl_is_dependent(s, p->scopes.data[outer].owner)) {
         associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1, false);
     }
+    // (A class template's instance, the template a member of a class that is no template: that
+    // class, "Ar << Offset" of OodleNetwork's TRewritable<uint32> finding its outer class's friend.)
+    if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
+        u32 owner = p->scopes.data[outer].owner;
+        const Inst& in = s->insts.data[cls.inst];
+        if (in.tmpl != 0 && p->decls.data[in.tmpl].scope == outer && !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) &&
+            !decl_is_dependent(s, owner)) {
+            associate_class(s, a, Entity{tag_key(s, owner), 0}, depth + 1, false);
+        }
+    }
     // (A class written inside a class template, in an instance of it: that instance.)
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
         const Inst& in = s->insts.data[cls.inst];

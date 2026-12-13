@@ -1,0 +1,9 @@
+// A function template named with explicit arguments where unqualified lookup finds a plain function of the same name: argument-dependent lookup finds the template.
+enum EFlags { FA = 1, FB = 2 };
+struct Cls { int v; };
+template<class T> T* NewObj(void* outer, const char* name, EFlags f) { static T t; t.v = f; return &t; }
+namespace Util {
+  int* NewObj(Cls* c, int n);
+  int make() { Cls* p = NewObj<Cls>(nullptr, "x", EFlags(FA | FB)); return p->v; }
+}
+int run() { return Util::make(); }

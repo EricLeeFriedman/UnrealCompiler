@@ -429,6 +429,18 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                         }
                     }
                     break;
+                case NameKind::Value:
+                    // A function found by unqualified lookup, followed by "<": template
+                    // arguments, where a template of that name is declared somewhere, for
+                    // argument-dependent lookup to find ([temp.names]/3): "NewObject<UPackage>(...)"
+                    // in PyUtil, which declares a NewObject of its own.
+                    take = template_keyword;
+                    if (!take && !qualified && !(mode & (kNameMember | kNameNoGuess)) && decl != 0 && p->decls.data[decl].kind == DeclKind::Function &&
+                        p->template_names.contains(name) && guess_template_args(p)) {
+                        take = true;
+                        ++p->stats.guessed_templates;
+                    }
+                    break;
                 default:
                     take = template_keyword;
                     break;

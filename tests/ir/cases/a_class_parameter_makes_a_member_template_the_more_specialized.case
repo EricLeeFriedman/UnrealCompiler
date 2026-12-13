@@ -1,0 +1,20 @@
+// A parameter of the class written in a member template's parameter is one type, not deduced:
+// "Op(T&, Tag)" is the more specialized beside "Op(Ts&, Tag)" (OpenVDB's CsgUnionOrIntersectionOp).
+struct Steal {};
+struct Tree { int v; };
+template <typename T, bool U>
+struct Op {
+  int k;
+  template <typename TagT> Op(T& t, TagT) { k = t.v + 1; }
+  template <typename Ts, typename TagT> Op(Ts& ts, TagT) { k = 100; }
+  template <typename TagT> int f(T& t, TagT) { return t.v + 10; }
+  template <typename Ts, typename TagT> int f(Ts&, TagT) { return 200; }
+};
+int run() {
+  Tree t = {};
+  t.v = 4;
+  Op<Tree, true> o(t, Steal());
+  int other = 0;
+  Op<Tree, false> p(other, Steal());
+  return o.k + o.f(t, Steal()) * 1000 + p.k * 100000 + o.f(other, 1) * 10000000;
+}

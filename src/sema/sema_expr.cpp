@@ -401,6 +401,37 @@ static bool specializes(Sema* s, u32 spec, u32 inst) {
            same_args(s, s->targs.data + a.first_bind, a.bind_count, s->targs.data + b.first_bind, b.bind_count);
 }
 
+// The type of function `fn` in `inst`, or where it returns a placeholder ("auto"), its
+// parameters' types in `inst` with void for the result: a specialization of a template that
+// returns "auto" returns "auto" too, so is told by its parameters alone (and what the template
+// returns may be being worked out, from the specialization found here).
+// `void_result`: void for the result whatever it is (the template's is a placeholder; its
+// specialization's may be worked out already).
+static QualType type_to_specialize(Sema* s, u32 fn, u32 inst, bool void_result, bool* placeholder) {
+    const Parser* p = s->p;
+    QualType written = decl_type_written(s, fn);
+    const Type w = written != 0 ? canonical_type(s, written) : Type{};
+    if (w.kind != TypeKind::Function || canonical_type(s, w.a).kind != TypeKind::Unresolved || unresolved_why(s, w.a) != Why::Auto) {
+        QualType type = decl_type(s, fn, inst);
+        const Type c = type != 0 ? canonical_type(s, type) : Type{};
+        if (!void_result || c.kind != TypeKind::Function) return type;
+        return type_function(s, type_builtin(s, Builtin::Void), s->type_lists.data + c.b, c.c, static_cast<u16>(c.flags & ~kTypeUnresolvedPart));
+    }
+    *placeholder = true;
+    QualType params[kMaxCallArgs] = {};
+    u32 count = 0;
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& pd = p->decls.data[c];
+        if (pd.kind != DeclKind::Param || p->scopes.data[pd.scope].kind != ScopeKind::Function || p->scopes.data[pd.scope].owner != fn) continue;
+        if (count == w.c || count == kMaxCallArgs) return 0;
+        QualType param = decl_type(s, c, inst);
+        if (param == 0) return 0;
+        params[count++] = param;
+    }
+    if (count != w.c) return 0;
+    return type_function(s, type_builtin(s, Builtin::Void), params, count, static_cast<u16>(w.flags & ~kTypeUnresolvedPart));
+}
+
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
 // class template, a member template or a function template that is declared first and defined
 // later. It is the one of that name in the same scope whose type in `inst` is `fn`'s. `fn`
@@ -417,11 +448,12 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         special_definitions(s);
         const u32* head = s->special_defs.find((u64{p->decls.data[d.parent].scope} << 32) | d.name);
         if (head != nullptr && *head != 0) {
-            QualType type = decl_type(s, fn, inst);
+            bool placeholder = false;
+            QualType type = type_to_specialize(s, fn, inst, false, &placeholder);
             u32 declared = 0;
             for (u32 at = *head; at != 0 && type != 0 && !is_unresolved(s, type); at = s->special_list.data[at - 1].inst) {
                 u32 x = s->special_list.data[at - 1].decl;
-                QualType other = decl_type(s, x, inst);
+                QualType other = type_to_specialize(s, x, inst, placeholder, &placeholder);
                 if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
                 // (Of the same type, "template <> int Get<int>()" and "template <> int
                 // Get<float>()": the one whose arguments are the instance's.)

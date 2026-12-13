@@ -1849,6 +1849,13 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
             continue;
         }
         if (type_of(s, pattern).kind == TypeKind::Unresolved && pattern != from) non_deduced = true;
+        // (A parameter of the class the templates are members of is not deduced: it is one type,
+        // taken only by itself. So "template <class Tag> Op(T&, Tag)" is the more specialized
+        // beside "template <class Ts, class Tag> Op(Ts&, Tag)".)
+        if (type_of(s, pattern).kind == TypeKind::Param && slot_of(&d, type_of(s, pattern).a) < 0) {
+            if (pattern != from) return false;
+            continue;
+        }
         if (!deduce_type(&d, pattern, from, 0)) return false;
     }
     // (A parameter named only where nothing is deduced, "typename TI::FValueType", left without a

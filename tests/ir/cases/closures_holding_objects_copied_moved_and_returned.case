@@ -1,0 +1,21 @@
+// Closures that hold objects: a variable copied or moved from another closure variable, one made
+// from a closure a call returns, and a lambda returned from a lambda (made where the result is,
+// its captures neither copied again nor ended). Before, the first two were not generated and the
+// last copied, moved and ended a temporary closure.
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct T { int v; T(int x) : v(x) { put(x); } T(const T& o) : v(o.v + 1000) { put(v); } T(T&& o) : v(o.v + 2000) { put(v); } ~T() { put(-v); } int get() const { return v; } };
+struct H { T a; T b; H(int x) : a(x), b(x + 1) {} };
+template<typename U> U&& mv(U& x) { return static_cast<U&&>(x); }
+struct Widget {
+  T name{70}; int count = 3;
+  auto maker() { return [this, n = name](int k) { return n.v + count * k; }; }
+};
+int run() {
+  { T a(1); auto l = [a](int x) { return a.v + x; }; put(l(10)); auto l2 = l; put(l2(20)); auto l3 = mv(l); put(l3(30)); }
+  { Widget w; auto m = w.maker(); w.count = 5; put(m(2)); }
+  { int k = 4; auto outer = [k, t = T(4)]() { return [k, t]() { return k + t.v; }; }; auto in = outer(); put(in()); }
+  put(999);
+  return digest();
+}

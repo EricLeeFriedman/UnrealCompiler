@@ -13923,23 +13923,34 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             return;
         }
         ensure_block(e);
-        e->m->uses_memcpy = true;
-        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u %.*s, i64 %u, i1 false)\n", align, decl, align, S(made.text), size);
+        char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
+        Str slot = Str{slot_text, static_cast<u64>(slot_len)};
         if (closure_with_objects(e->m, s, type) != nullptr) {
-            // The objects it holds are the variable's now: the temporary is not ended, the
+            // A temporary, the lambda itself or a closure a call returned ("auto m = w.Maker();"):
+            // the objects it holds are the variable's now, the temporary is not ended, and the
             // variable is when its block is left.
-            if (p->nodes.data[init].kind != NodeKind::Lambda || e->temp_count == 0 || !str_eq(e->temp_at[e->temp_count - 1], made.text) ||
-                e->temp_flag[e->temp_count - 1].len != 0) {
+            if (e->temp_count != 0 && str_eq(e->temp_at[e->temp_count - 1], made.text) && e->temp_flag[e->temp_count - 1].len == 0) {
+                --e->temp_count;
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u %.*s, i64 %u, i1 false)\n", align, decl, align, S(made.text), size);
+            } else if (p->nodes.data[init].kind != NodeKind::Lambda) {
+                // Another closure, "auto l2 = l;" or "auto l3 = MoveTemp(l);": copied, or moved
+                // from an xvalue, capture by capture.
+                e->moving = body_expr(&e->typer, init).category == kXvalue;
+                copy_closure(e, slot, made.text, type & ~kQualMask);
+                e->moving = false;
+                if (e->why != nullptr) return;
+            } else {
                 fail(e, "a variable made from another closure that holds objects");
                 return;
             }
-            --e->temp_count;
-            char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
-            int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
             flush_temps(e);
-            push_clean(e, Str{slot_text, static_cast<u64>(slot_len)}, type & ~kQualMask);
+            push_clean(e, slot, type & ~kQualMask);
             return;
         }
+        e->m->uses_memcpy = true;
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u %.*s, i64 %u, i1 false)\n", align, decl, align, S(made.text), size);
         flush_temps(e);
         return;
     }
@@ -15444,7 +15455,11 @@ void statement_inner(Emit* e, u32 node) {
                     return;
                 }
                 Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
-                if (closure_with_objects(e->m, s, e->result) != nullptr) {
+                // (A temporary, "return [t] { ... };": it is the result, its objects not copied
+                // or ended, as clang makes it where the result is.)
+                bool temporary = e->temp_count != 0 && str_eq(e->temp_at[e->temp_count - 1], from.text) && e->temp_flag[e->temp_count - 1].len == 0;
+                if (temporary) --e->temp_count;
+                if (closure_with_objects(e->m, s, e->result) != nullptr && !temporary) {
                     e->moving = body_expr(&e->typer, n.first).category == kXvalue;
                     copy_closure(e, into, from.text, e->result & ~kQualMask);
                     e->moving = false;

@@ -16043,14 +16043,18 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     bool in_class = p->scopes.data[vd.scope].kind == ScopeKind::Class && vd.parent == p->scopes.data[vd.scope].owner;
     if (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class)) return -1;
     if (!tok_is(s, p->nodes.data[c.a].tok + 1, Tok::RSquare)) return -1;
-    for (u32 i = 0; i < e->m->lambdas.count; ++i) {
-        if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == 0) return static_cast<i32>(i);
+    i32 known = -1;
+    for (u32 i = 0; i < e->m->lambdas.count && known < 0; ++i) {
+        if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == 0) known = static_cast<i32>(i);
     }
+    // (Laid out already where its closure was copied, "GetIndexFunc CustomGetIndex =
+    // Private::DefaultIndexGetter" of PCG's SortKeyIndicesByAttribute, and not generated yet.)
+    if (known >= 0 && (e->m->lambdas.data[known].emitted || e->m->lambdas.data[known].generic)) return known;
     Typer around = e->typer;
     u32 this_class = e->this_class;
     body_begin_variable(s, &e->typer, var);
     e->this_class = 0;
-    i32 index = lambda_info(e, c.a);
+    i32 index = known >= 0 ? known : lambda_info(e, c.a);
     if (index >= 0 && !e->m->lambdas.data[index].generic) {
         e->m->lambdas.data[index].emitted = true;
         const char* why = nullptr;
@@ -16105,7 +16109,9 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     for (u32 i = 0; i < e->m->lambdas.count && info == nullptr; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d && e->m->lambdas.data[i].bind == c.b) info = &e->m->lambdas.data[i];
     }
-    if (info == nullptr) {
+    // (Or one laid out and not generated yet, a namespace's lambda copied into a template's
+    // argument: generated now.)
+    if (info == nullptr || (!info->emitted && !info->generic && c.d == 0)) {
         i32 index = namespace_lambda(e, c);
         if (e->why != nullptr) return Val{};
         if (index >= 0) info = &e->m->lambdas.data[index];

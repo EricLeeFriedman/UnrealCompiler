@@ -276,6 +276,7 @@ struct Module {
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_atexit;
+    bool uses_tls_guard;           // __tls_guard and __dyn_tls_on_demand_init, which make a thread's thread_local objects late
     bool uses_tlregdtor;           // __tlregdtor, which ends a thread's thread_local objects with it
     Array<Str> thread_init_names;  // the functions that make a thread_local variable of a namespace,
                                    //   run for each thread by __tls_init (".CRT$XDU"), not llvm.global_ctors
@@ -4214,6 +4215,36 @@ bool function_is_imported(Sema* s, u32 decl) {
 void use_intrinsic(Emit* e, const char* declaration);
 
 // A thread_local variable's address for this thread: LLVM's intrinsic gives it, each time.
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text);
+
+// Whether each thread makes the thread_local variable `var` by code of its own (its
+// initializer is not a constant, or its class has a destructor), as clang decides where it
+// tests __tls_guard before the variable is used.
+bool thread_made_by_code(Emit* e, u32 var) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    QualType type = decl_type(s, var, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    if (needs_destruction(s, type, 0)) return true;
+    u32 def = var;
+    const u32* latest = p->decls.data[var].name != 0 ? p->names.find((u64{p->decls.data[var].scope} << 32) | p->decls.data[var].name) : nullptr;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].init != 0) def = x;
+    }
+    if (p->decls.data[def].init == 0 && zero_object(s, type, 0)) return false;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, canonical(s, type) & ~kQualMask, &size, &align, &why)) return true;
+    const char* was = e->why;
+    Temp temp = temp_begin(e->scratch);
+    Str text = {};
+    bool constant = constant_value_text(e, false, canonical(s, type) & ~kQualMask, def, 0, size, false, &text);
+    temp_end(temp);
+    e->why = was;
+    return !constant;
+}
+
 Str thread_address(Emit* e, Str name) {
     use_intrinsic(e, "nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)");
     ensure_block(e);
@@ -5634,6 +5665,24 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         Str name = mangled(e, decl, 0);
         if (name.len == 0) return fail(e, "a variable with no mangled name yet");
         note_used(e->m, name, decl, 0, false);
+        if (has_specifier(s, decl, Kw::thread_local_) && thread_made_by_code(e, decl)) {
+            // (One each thread makes by code, "thread_local FTlsValuesHolder TlsValuesHolder;":
+            // a thread that was running before this module was loaded has not made this
+            // module's yet, so it makes them now, as clang has it.)
+            ensure_block(e);
+            Str flag = temp_name(e);
+            Str unmade = temp_name(e);
+            u32 make = e->labels++;
+            u32 done = e->labels++;
+            putf(e->out, "  %.*s = load i8, ptr @__tls_guard, align 1\n", S(flag));
+            putf(e->out, "  %.*s = icmp eq i8 %.*s, 0\n", S(unmade), S(flag));
+            branch_if(e, unmade, make, done);
+            begin_block(e, make);
+            put(e->out, str_lit("  call void @__dyn_tls_on_demand_init()\n"));
+            branch(e, done);
+            begin_block(e, done);
+            e->m->uses_tls_guard = true;
+        }
         char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
         text[0] = '@';
         text[1] = '"';
@@ -21951,7 +22000,7 @@ static void put_linker_option(Arena* out, u32 index, Str option) {
 // libraries the compile's runtime flags name (`default_libs`), then its pragmas':
 // "#pragma comment(lib, "x")" is /DEFAULTLIB:x.lib, "#pragma comment(linker, "...")" the text,
 // and "#pragma detect_mismatch("n", "v")" /FAILIFMISMATCH:"n=v".
-static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> default_libs) {
+static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> default_libs, bool dynamic_tls) {
     const Parser* p = s->p;
     const u32* words = p->keywords->words;
     u32 count = 0;
@@ -21960,6 +22009,10 @@ static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> 
         put_linker_option(out, count++, default_lib_option(scratch, default_libs.data[i]));
         temp_end(temp);
     }
+    // (A module that makes thread_local variables when each thread starts, by __tls_init in
+    // ".CRT$XDU", has the C runtime's TLS callback that runs that table linked in, as clang has
+    // it: without it no thread's are made, "thread_local FTlsValuesHolder TlsValuesHolder;".)
+    if (dynamic_tls) put_linker_option(out, count++, str_lit("/include:__dyn_tls_init"));
     for (u32 i = 0; i + 1 < p->linker_pragmas.count; i += 2) {
         Temp temp = temp_begin(scratch);
         const PpToken* t = p->pp->out.data + p->linker_pragmas.data[i];
@@ -22524,6 +22577,10 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     // inline wmemcmp. LLVM takes a "declare" and a "define" of one name as two definitions.)
     if (m->uses_atexit) declare_once(out, m, str_lit("dso_local i32 @atexit(ptr)"));
     if (m->uses_tlregdtor) declare_once(out, m, str_lit("dso_local i32 @__tlregdtor(ptr)"));
+    if (m->uses_tls_guard) {
+        if (!is_used(m, str_lit("__tls_guard"))) put(out, str_lit("@__tls_guard = external dso_local thread_local global i8\n\n"));
+        declare_once(out, m, str_lit("dso_local void @__dyn_tls_on_demand_init()"));
+    }
     for (u32 i = 0; i < m->intrinsics.count; ++i) declare_once(out, m, m->intrinsics.data[i]);
     if (m->uses_delete) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)"));
     if (m->uses_new_aligned) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)"));
@@ -22649,7 +22706,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         putf(out, ", align %u\n\n", align);
     }
     if (m->debug) debug_finish(m, start);
-    emit_linker_options(s, out, scratch, options.default_libs);
+    emit_linker_options(s, out, scratch, options.default_libs, m->thread_init_names.count != 0);
     hash_long_names(out, start);
     if (options.share_index != nullptr) share_index(out, start, scratch, options.share_index);
     temp_end(temp);

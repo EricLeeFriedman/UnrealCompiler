@@ -1295,7 +1295,9 @@ u32 sema_template_member_definition(Sema* s, u32 var) {
     const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
         u32 x = s->outside_list.data[at - 1].decl;
-        if (p->decls.data[x].kind == DeclKind::Var && !(p->decls.data[x].flags & kDeclSpecialization)) return x;
+        // (Not an explicit specialization, "template <> R S<double>::r(77);", which is that
+        // instance's alone: the parser does not mark one of a member.)
+        if (p->decls.data[x].kind == DeclKind::Var && !(p->decls.data[x].flags & kDeclSpecialization) && member_specialization_inst(s, x) == 0) return x;
     }
     return 0;
 }

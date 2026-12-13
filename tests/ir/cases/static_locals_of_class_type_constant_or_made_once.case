@@ -1,0 +1,17 @@
+// Static locals of class type: a constexpr constructor's object is constant (no guard needed), even with a destructor or not const; a dynamic one is made on the first call only; one per instance of a template.
+int made = 0;
+struct P { int a; int b; constexpr P(int x, int y) : a(x), b(y) {} };
+struct Q { int a; const char* s; constexpr Q(int x, const char* t) : a(x), s(t) {} ~Q() {} };
+struct R { int a; R(int x) : a(x) { ++made; } };
+int f() { static P p{1, 2}; p.a += 10; return p.a + p.b; }
+int g() { static Q q{3, "xy"}; static constexpr P k{4, 5}; return q.a + q.s[1] + k.b; }
+int h(int x) { static R r(x); return r.a; }
+template <typename T> int t() { static R r(sizeof(T)); return r.a; }
+int run() {
+  int r = 0;
+  if (f() == 13 && f() == 23) r |= 1;
+  if (g() == 3 + 'y' + 5) r |= 2;
+  if (h(7) == 7 && h(9) == 7 && made == 1) r |= 4;
+  if (t<char>() == 1 && t<int>() == 4 && t<char>() == 1 && made == 3) r |= 8;
+  return r;
+}

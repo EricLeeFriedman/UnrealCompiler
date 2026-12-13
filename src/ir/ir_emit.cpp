@@ -4400,7 +4400,7 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
     return made;
 }
 
-void emit_global_made(Module* m, u32 var, QualType type, u32 inst);
+void emit_global_made(Module* m, u32 var, QualType type, u32 inst = 0, bool specialized = false);
 Str address_constant(Module* m, u32 node, QualType pointer);
 
 // A variable template's specialization that is an object made when the program starts, by a
@@ -5100,6 +5100,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 u32 outside = placed && d.init == 0 && !is_reference(s, declared) ? sema_template_member_definition(s, decl) : 0;
                 if (outside != 0 && p->decls.data[outside].init == 0) {
                     if (!made_at_start(e, decl, member_inst, declared)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
+                    defined_here = false;
+                } else if (outside != 0) {
+                    // (With an initializer, "template <typename T> R S<T>::r(sizeof(T));": that
+                    // one's, in the instance, made the same way.)
+                    if (!made_at_start(e, outside, member_inst, declared)) return fail(e, "a static member of a class template's instance that is not made when the program starts");
                     defined_here = false;
                 }
                 NodeKind member_init = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
@@ -18070,7 +18075,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
 }
 
 // A variable of a namespace: its definition if it has a constant initializer or none.
-void emit_global_made(Module* m, u32 var, QualType type, u32 inst = 0);
+void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool specialized);
 
 // Whether this declaration of a variable says it is defined elsewhere: "extern int x;", or
 // "extern "C" int x;", where the linkage named without braces declares only.
@@ -18674,13 +18679,15 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
 // a constructor, a number from a call): defined as zero bytes, and a function "global.init.<n>"
 // that llvm.global_ctors runs computes it, and has it ended when the program ends if it must
 // be. One that cannot be computed is noted in Module::failed_globals, and is not defined.
-void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
+void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     // (A variable template's specialization, `inst`, is each object file's that uses it, as an
-    // inline variable is.)
+    // inline variable is. So is a class template's static member `specialized` explicitly, as
+    // clang has it, but "weak_odr": kept though no object file here uses it.)
     bool is_inline = inst != 0 || has_specifier(s, var, Kw::inline_);
+    const char* shared_linkage = !specialized ? "linkonce_odr dso_local " : sema_declspec(s, var, str_lit("dllexport")) ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
     // (A thread_local one is made for each thread, by __tls_init, and ended by __tlregdtor.)
     bool per_thread = has_specifier(s, var, Kw::thread_local_);
     // (So is a static member declared constexpr in its class: inline.)
@@ -18731,7 +18738,7 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
         bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
         bool comdat = is_inline;
-        const char* linkage = is_inline ? "linkonce_odr dso_local " : linkage_of(s, var, 0, false, &comdat);
+        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, 0, false, &comdat);
         if ((!destroyed || (object && d.init != 0)) && constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align, destroyed)) {
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
@@ -18772,7 +18779,7 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     if (own_copy) is_inline = false;
     bool zero_inline = is_inline && d.init == 0 && zero_object(s, type, 0);
     if (zero_inline) {
-        putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name),
+        putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name), shared_linkage,
              static_cast<unsigned long long>(size), align);
         index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
@@ -18932,8 +18939,8 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         return;
     }
     if (is_inline) {
-        putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n",
-             S(init_name), S(name), S(name), static_cast<unsigned long long>(size), align);
+        putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, comdat, align %u\n\n",
+             S(init_name), S(name), S(name), shared_linkage, static_cast<unsigned long long>(size), align);
         index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
         return;
@@ -19738,7 +19745,9 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     u64 shift = destructor && is_virtual && layout != nullptr ? deleter_shift(s, layout) : 0;
     // (`strong`: one defaulted outside its class, "X::X(X&&) = default;", which this object file
     // alone defines.)
-    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n", strong ? "dso_local" : exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
+    // (Exported where its class or its declaration says so, "class CORE_API FOutputDevice".)
+    if (strong && decl != 0 && sema_declspec(s, decl, str_lit("dllexport"))) exported = true;
+    putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n", strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : "linkonce_odr dso_local",
          destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong ? "" : "comdat ");
     if (shift != 0) putf(m->out, "  %%this = getelementptr inbounds i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
@@ -21280,6 +21289,15 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
         // A variable of a namespace, or a static member's definition outside its class.
+        // (Or an explicit specialization of a class template's static member, "template <>
+        // const FVector3d FVector3d::ZeroVector(0, 0, 0);": defined here, for that instance.)
+        if (where == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner && !(d.flags & kDeclTemplated) &&
+            (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated)) {
+            u32 member_inst = specialized_member_inst(s, decl);
+            QualType type = member_inst != 0 ? decl_type(s, decl, member_inst) : 0;
+            if (type != 0 && !is_unresolved(s, type) && !has_specifier(s, decl, Kw::extern_)) emit_global_made(m, decl, type, member_inst, true);
+            if (member_inst != 0) continue;
+        }
         if (where == ScopeKind::Namespace || d.parent != p->scopes.data[d.scope].owner) emit_variable(m, decl);
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) {

@@ -1,0 +1,7 @@
+// Explicit specializations of a class template's static members, "template <> const V<double> V<double>::Zero(0, 0);": defined here, each for its instance.
+template <typename T> struct V { T x, y; V(T a, T b) : x(a), y(b) {} static const V Zero; static const V One; static int count; };
+template <> const V<float> V<float>::Zero(0, 0);
+template <> const V<double> V<double>::Zero(0, 0);
+template <> const V<double> V<double>::One(1, 1);
+template <> int V<double>::count = 5;
+int run() { return (int)(V<double>::One.x + V<double>::Zero.y + V<float>::Zero.x) + V<double>::count; }

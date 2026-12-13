@@ -379,6 +379,14 @@ struct PackChange {
 };
 UC_ASSERT_PLAIN_DATA(PackChange);
 
+// The scopes a name is declared in, the first three of them, and how many there are: most names
+// are declared in one or two scopes, and an unqualified lookup asks every scope around it.
+struct NameScopes {
+    u32 count;
+    u32 scopes[3];
+};
+UC_ASSERT_PLAIN_DATA(NameScopes);
+
 struct Parser {
     Pp* pp;
     const KeywordTable* keywords;
@@ -394,6 +402,7 @@ struct Parser {
     Array<Node> nodes;    // [0] unused
     Array<ScopeLink> links;
     HashMap<u64, u32> names;        // (scope << 32 | name) to the latest Decl
+    Array<NameScopes> name_scopes;  // by name: the scopes it is declared in (lookup_local's quick no)
     HashMap<u32, u32> template_names;  // identifiers declared as a template anywhere
     Array<DeferredParse> deferred;
     Array<TemplateHead> heads;      // template heads of the declarations being parsed

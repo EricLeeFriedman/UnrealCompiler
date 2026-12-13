@@ -4712,11 +4712,22 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
             }
         }
-        if (plain && argc == 0 && t->cls != 0 && kw_at(s, target->tok) == Kw::operator_ && operator_name_at(s, target->tok) == 0) {
+        if (argc == 0 && t->cls != 0 && target->ref == 0 && !global && kw_at(s, target->tok) == Kw::operator_ && operator_name_at(s, target->tok) == 0 &&
+            (plain || (target->tok >= 2 && tok_is(s, target->tok - 1, Tok::ColonColon)))) {
             // "operator bool()" in a member function: the conversion function of this object's
-            // class to the type written, called on *this.
+            // class to the type written, called on *this. "Base::operator bool()": Base's.
             if (!t->this_known) return unknown();
-            const Type own = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
+            Type own = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
+            if (!plain) {
+                QualType qualifier = 0;
+                bool is_namespace = false;
+                Why why = Why::None;
+                if (!read_qualifier(s, target->extra, target->tok - 1, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 ||
+                    is_unresolved(s, qualifier)) {
+                    return unknown();
+                }
+                own = canonical_type(s, qualifier);
+            }
             u32 fn = 0;
             u32 fn_inst = 0;
             if (own.kind != TypeKind::Record || !conversion_named(t, target->tok, Entity{own.a, own.d}, &fn, &fn_inst)) return unknown();

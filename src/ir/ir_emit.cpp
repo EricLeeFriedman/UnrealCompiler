@@ -15782,9 +15782,26 @@ static bool member_declared_exported(Sema* s, u32 decl, u32 inst) {
     return false;
 }
 
+// Whether `decl` is declared in an unnamed namespace, "namespace { T Instance; }", or in a class
+// inside one: nothing outside this translation unit can name it, so it is this object file's
+// alone, as clang makes it.
+static bool in_unnamed_namespace(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 sc = p->decls.data[decl].scope, steps = 0; sc != 0 && steps < 64; ++steps) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind != ScopeKind::Namespace && scope.kind != ScopeKind::Class) return false;
+        if (scope.owner == 0) return false;
+        const Decl& od = p->decls.data[scope.owner];
+        if (scope.kind == ScopeKind::Namespace && od.name == kNameAnonNamespace) return true;
+        sc = od.scope;
+    }
+    return false;
+}
+
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
+    if (in_unnamed_namespace(s, decl)) return "internal ";
     // (Of a static variable's lambda: this object file's alone.)
     if (inst != 0 && names_static_closure(s, inst)) return "internal ";
     if (is_function && in_namespace_class_with_no_name(s, decl)) return "internal ";

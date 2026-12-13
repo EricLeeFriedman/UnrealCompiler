@@ -41,7 +41,7 @@ L3:
   ret i32 %t12
 }
 
-define linkonce_odr dso_local float @"??$First@UFloatChannel@@@?A0x7FC3D3CA@@YAMAEBUFloatChannel@@@Z"(ptr %a0) comdat {
+define internal float @"??$First@UFloatChannel@@@?A0x7FC3D3CA@@YAMAEBUFloatChannel@@@Z"(ptr %a0) {
 L0:
   %v64 = alloca ptr, align 8
   store ptr %a0, ptr %v64, align 8
@@ -62,9 +62,7 @@ L3:
   ret float %t7
 }
 
-$"??$First@UFloatChannel@@@?A0x7FC3D3CA@@YAMAEBUFloatChannel@@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$First@UBoolChannel@@@?A0x7FC3D3CA@@YA_NAEBUBoolChannel@@@Z"(ptr %a0) comdat {
+define internal zeroext i1 @"??$First@UBoolChannel@@@?A0x7FC3D3CA@@YA_NAEBUBoolChannel@@@Z"(ptr %a0) {
 L0:
   %v64 = alloca ptr, align 8
   store ptr %a0, ptr %v64, align 8
@@ -86,8 +84,6 @@ L3:
   %t9 = phi i1 [ false, %L1 ], [ %t8, %L2 ]
   ret i1 %t9
 }
-
-$"??$First@UBoolChannel@@@?A0x7FC3D3CA@@YA_NAEBUBoolChannel@@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"?GetValues@FloatChannel@@QEBAAEBU?$Values@UFloatValue@@@@XZ"(ptr %this) comdat {
 L0:
@@ -124,7 +120,7 @@ L0:
 
 $"??A?$Values@UFloatValue@@@@QEBAAEBUFloatValue@@H@Z" = comdat any
 
-define linkonce_odr dso_local float @"??$Unwrap@UFloatValue@@@?A0x7FC3D3CA@@YAMAEBUFloatValue@@@Z"(ptr %a0) comdat {
+define internal float @"??$Unwrap@UFloatValue@@@?A0x7FC3D3CA@@YAMAEBUFloatValue@@@Z"(ptr %a0) {
 L0:
   %v57 = alloca ptr, align 8
   store ptr %a0, ptr %v57, align 8
@@ -132,8 +128,6 @@ L0:
   %t1 = load float, ptr %t0, align 4
   ret float %t1
 }
-
-$"??$Unwrap@UFloatValue@@@?A0x7FC3D3CA@@YAMAEBUFloatValue@@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"?GetValues@BoolChannel@@QEBAAEBU?$Values@_N@@XZ"(ptr %this) comdat {
 L0:
@@ -169,7 +163,7 @@ L0:
 
 $"??A?$Values@_N@@QEBAAEB_NH@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$Unwrap@_N@?A0x7FC3D3CA@@YA_N_N@Z"(i1 zeroext %a0) comdat {
+define internal zeroext i1 @"??$Unwrap@_N@?A0x7FC3D3CA@@YA_N_N@Z"(i1 zeroext %a0) {
 L0:
   %v53 = alloca i8, align 1
   %t0 = zext i1 %a0 to i8
@@ -178,8 +172,6 @@ L0:
   %t2 = trunc i8 %t1 to i1
   ret i1 %t2
 }
-
-$"??$Unwrap@_N@?A0x7FC3D3CA@@YA_N_N@Z" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

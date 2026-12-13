@@ -3894,7 +3894,8 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     }
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && value.bits != 0)) return false;
+    // (A pointer only a null one: not one to an object, "= T" of a template parameter object.)
+    if (!eval_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && (value.bits != 0 || value.object != 0))) return false;
     *bits = constant_bits(value, sc);
     return true;
 }

@@ -7,66 +7,32 @@ define dso_local ptr @"?MakeB@@YAPEAUObj@@H@Z"(i32 %a0) {
 L0:
   %v16 = alloca i32, align 4
   store i32 %a0, ptr %v16, align 4
-  %t0 = load atomic i32, ptr @"static.18.0.guard" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
+  %t0 = load i32, ptr %v16, align 4
+  %t1 = icmp ne i32 %t0, 0
+  br i1 %t1, label %L1, label %L2
 L1:
-  call void @_Init_thread_header(ptr @"static.18.0.guard")
-  %t4 = load atomic i32, ptr @"static.18.0.guard" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
+  br label %L3
 L2:
-  %v18 = getelementptr inbounds i8, ptr @"static.18.0", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v18, i8 0, i64 4, i1 false)
-  store i32 2, ptr %v18, align 4
-  call void @_Init_thread_footer(ptr @"static.18.0.guard")
   br label %L3
 L3:
-  %t6 = load i32, ptr %v16, align 4
-  %t7 = icmp ne i32 %t6, 0
-  br i1 %t7, label %L4, label %L5
-L4:
-  br label %L6
-L5:
-  br label %L6
-L6:
-  %t8 = phi ptr [ @"static.18.0", %L4 ], [ null, %L5 ]
-  ret ptr %t8
+  %t2 = phi ptr [ @"static.18.0", %L1 ], [ null, %L2 ]
+  ret ptr %t2
 }
 
 define dso_local ptr @"?MakeA@@YAPEAUObj@@H@Z"(i32 %a0) {
 L0:
   %v19 = alloca i32, align 4
   store i32 %a0, ptr %v19, align 4
-  %t0 = load atomic i32, ptr @"static.21.0.guard" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
+  %t0 = load i32, ptr %v19, align 4
+  %t1 = icmp ne i32 %t0, 0
+  br i1 %t1, label %L1, label %L2
 L1:
-  call void @_Init_thread_header(ptr @"static.21.0.guard")
-  %t4 = load atomic i32, ptr @"static.21.0.guard" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
+  br label %L3
 L2:
-  %v21 = getelementptr inbounds i8, ptr @"static.21.0", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v21, i8 0, i64 4, i1 false)
-  store i32 1, ptr %v21, align 4
-  call void @_Init_thread_footer(ptr @"static.21.0.guard")
   br label %L3
 L3:
-  %t6 = load i32, ptr %v19, align 4
-  %t7 = icmp ne i32 %t6, 0
-  br i1 %t7, label %L4, label %L5
-L4:
-  br label %L6
-L5:
-  br label %L6
-L6:
-  %t8 = phi ptr [ @"static.21.0", %L4 ], [ null, %L5 ]
-  ret ptr %t8
+  %t2 = phi ptr [ @"static.21.0", %L1 ], [ null, %L2 ]
+  ret ptr %t2
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -97,21 +63,7 @@ L0:
   ret i32 %t22
 }
 
-@_Init_thread_epoch = external thread_local global i32, align 4
+@"static.18.0" = internal global [4 x i8] c"\02\00\00\00", align 4
 
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
-@"static.18.0" = internal global [4 x i8] zeroinitializer, align 4
-
-@"static.18.0.guard" = internal global i32 0, align 4
-
-@"static.21.0" = internal global [4 x i8] zeroinitializer, align 4
-
-@"static.21.0.guard" = internal global i32 0, align 4
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+@"static.21.0" = internal global [4 x i8] c"\01\00\00\00", align 4
 

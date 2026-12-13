@@ -1,0 +1,35 @@
+// Defaulted move and copy in class templates, defaulted outside the class, and implicit ones of a class whose members are templates: which member functions run.
+int copies = 0, moves = 0, copy_assigns = 0, move_assigns = 0;
+struct C { int v; C(int x = 0) : v(x) {} C(const C& o) : v(o.v) { ++copies; } C(C&& o) : v(o.v) { o.v = -1; ++moves; }
+  C& operator=(const C& o) { v = o.v; ++copy_assigns; return *this; } C& operator=(C&& o) { v = o.v; o.v = -1; ++move_assigns; return *this; } };
+template <typename T> struct Box { T item; Box(int x) : item(x) {} Box(Box&&) = default; Box(const Box&) = default; Box& operator=(Box&&) = default; Box& operator=(const Box&) = default; };
+template <typename T> struct Holder { T* data; int n; Holder(int x) : data(new T(x)), n(1) {}
+  Holder(Holder&& o) : data(o.data), n(o.n) { o.data = nullptr; o.n = 0; ++moves; }
+  Holder& operator=(Holder&& o) { T* d = data; data = o.data; n = o.n; o.data = d; o.n = 0; ++move_assigns; return *this; }
+  Holder(const Holder& o) : data(new T(*o.data)), n(o.n) { ++copies; }
+  Holder& operator=(const Holder& o) { *data = *o.data; ++copy_assigns; return *this; }
+  ~Holder() { delete data; } };
+struct Out { C c; Holder<int> h; Out(int x) : c(x), h(x) {} Out(Out&&); Out& operator=(Out&&); ~Out() = default; };
+Out::Out(Out&&) = default;
+Out& Out::operator=(Out&&) = default;
+struct Implicit { Box<C> b; Holder<C> h; Implicit(int x) : b(x), h(x) {} };
+int run() {
+  int r = 0;
+  Box<C> a(1), b(2);
+  copies = moves = copy_assigns = move_assigns = 0;
+  b = static_cast<Box<C>&&>(a);
+  Box<C> c(static_cast<Box<C>&&>(b));
+  if (move_assigns == 1 && moves == 1 && copies == 0 && copy_assigns == 0 && a.item.v == -1 && c.item.v == 1) r |= 1;
+  Out o(3), p(4);
+  copies = moves = copy_assigns = move_assigns = 0;
+  p = static_cast<Out&&>(o);
+  Out q(static_cast<Out&&>(p));
+  if (move_assigns == 2 && moves == 2 && copies == 0 && copy_assigns == 0 && q.c.v == 3 && *q.h.data == 3 && p.h.data == nullptr) r |= 2;
+  Implicit i(5), j(6);
+  copies = moves = copy_assigns = move_assigns = 0;
+  j = static_cast<Implicit&&>(i);
+  Implicit k(static_cast<Implicit&&>(j));
+  Implicit l(k);
+  if (move_assigns == 2 && moves == 2 && copies == 3 && copy_assigns == 0 && k.b.item.v == 5 && l.h.data->v == 5) r |= 4;
+  return r;
+}

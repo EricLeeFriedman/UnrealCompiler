@@ -1,13 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  store ptr @"?Dispatch@@YAXPEBEPEAE_K@Z", ptr @"?Enc@@3P6AXPEBEPEAE_K@ZEA", align 8
-  ret void
-}
-
-@"?Enc@@3P6AXPEBEPEAE_K@ZEA" = internal global [8 x i8] zeroinitializer, align 8
+@"?Enc@@3P6AXPEBEPEAE_K@ZEA" = internal global <{ ptr }> <{ ptr @"?Dispatch@@YAXPEBEPEAE_K@Z" }>, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -135,8 +129,6 @@ L0:
   store ptr @"?EncSW@@YAXPEBEPEAE_K@Z", ptr @"?Enc@@3P6AXPEBEPEAE_K@ZEA", align 8
   ret void
 }
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

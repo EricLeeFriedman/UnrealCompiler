@@ -1,0 +1,37 @@
+// Implicit and defaulted copies of classes with bit-fields, unions, a virtual table, an empty base, and a virtual base: every byte that matters copied, the table the copy's own.
+int copies = 0;
+struct C { int v; C(int x = 0) : v(x) {} C(const C& o) : v(o.v) { ++copies; } C& operator=(const C& o) { v = o.v; ++copies; return *this; } };
+struct Bits { unsigned a : 3; unsigned b : 5; int c : 7; C obj; };
+union U { int i; float f; };
+struct WithUnion { U u; C obj; char tag; };
+struct Empty {};
+struct V { virtual int f() const { return 1; } C obj; virtual ~V() = default; V(int x) : obj(x) {} V(const V&) = default; V& operator=(const V&) = default; };
+struct W : V { int f() const override { return 2 + obj.v; } W(int x) : V(x) {} };
+struct E : Empty { C obj; int n; };
+struct VB { int base = 3; C obj; };
+struct M1 : virtual VB { int m1 = 10; };
+struct M2 : virtual VB { int m2 = 20; };
+struct D : M1, M2 { int d = 30; };
+int run() {
+  int r = 0;
+  Bits b{5, 17, -9, C(4)};
+  Bits b2 = b;
+  Bits b3{}; b3 = b2;
+  if (b3.a == 5 && b3.b == 17 && b3.c == -9 && b3.obj.v == 4) r |= 1;
+  WithUnion w{}; w.u.i = 0x12345678; w.obj.v = 6; w.tag = 'q';
+  WithUnion w2 = w;
+  if (w2.u.i == 0x12345678 && w2.obj.v == 6 && w2.tag == 'q') r |= 2;
+  W x(7);
+  V copied = x;  // sliced: V's table
+  W y(1); y = x;
+  if (copied.f() == 1 && y.f() == 9) r |= 4;
+  E e{}; e.obj.v = 8; e.n = 9;
+  E e2 = e;
+  if (e2.obj.v == 8 && e2.n == 9) r |= 8;
+  D d; d.base = 40; d.obj.v = 41; d.m1 = 11; d.m2 = 21; d.d = 31;
+  D d2 = d;
+  D d3; d3 = d2;
+  M2& as2 = d3;
+  if (d3.base == 40 && d3.obj.v == 41 && d3.m1 == 11 && as2.m2 == 21 && as2.base == 40 && d3.d == 31) r |= 16;
+  return r;
+}

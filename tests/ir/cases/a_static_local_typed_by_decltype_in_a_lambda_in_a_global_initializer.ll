@@ -7,27 +7,11 @@ define internal void @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
   %v50 = alloca i32, align 4
   store i32 %a0, ptr %v50, align 4
-  %t0 = load atomic i32, ptr @"static.51.0.guard" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"static.51.0.guard")
-  %t4 = load atomic i32, ptr @"static.51.0.guard" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v51 = getelementptr inbounds i8, ptr @"static.51.0", i64 0
-  %t6 = call ptr @"??0?$Rec@D@@QEAA@PEBDH@Z"(ptr %v51, ptr @.str.1, i32 5)
-  call void @_Init_thread_footer(ptr @"static.51.0.guard")
-  br label %L3
-L3:
   call void @"?Log@@YAXAEBU?$Rec@D@@@Z"(ptr @"static.51.0")
-  %t7 = load i32, ptr %v50, align 4
-  %t8 = load i32, ptr @"?Total@@3HA", align 4
-  %t9 = add nsw i32 %t8, %t7
-  store i32 %t9, ptr @"?Total@@3HA", align 4
+  %t0 = load i32, ptr %v50, align 4
+  %t1 = load i32, ptr @"?Total@@3HA", align 4
+  %t2 = add nsw i32 %t1, %t0
+  store i32 %t2, ptr @"?Total@@3HA", align 4
   ret void
 }
 
@@ -75,27 +59,6 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local ptr @"??0?$Rec@D@@QEAA@PEBDH@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v28 = alloca ptr, align 8
-  %v29 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v28, align 8
-  store i32 %a1, ptr %v29, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v28, align 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t4 = load i32, ptr %v29, align 4
-  store i32 %t4, ptr %t3, align 4
-  %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
-}
-
-$"??0?$Rec@D@@QEAA@PEBDH@Z" = comdat any
-
 define internal i64 @"??$make@V<lambda_1>@Cmd@@@@YA?AUDelegate@@V<lambda_1>@Cmd@@@Z"(i8 %a0) {
 L0:
   %m0 = alloca [8 x i8], align 8
@@ -126,23 +89,13 @@ L0:
 
 $"??0Command@@QEAA@PEBDUDelegate@@@Z" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }]
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
 @.str.1 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
-@"static.51.0" = internal global [16 x i8] zeroinitializer, align 8
-
-@"static.51.0.guard" = internal global i32 0, align 4
+@"static.51.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 8
 
 define internal void @"lambda.0.invoke"(i32 %a0) {
 L0:

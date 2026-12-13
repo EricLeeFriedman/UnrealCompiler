@@ -66,6 +66,12 @@ u32 param_depth(Sema* s, u32 param) {
         through_home |= sc == home;
         if (scope.kind == ScopeKind::TemplateParams) {
             ++depth;
+        } else if (scope.kind == ScopeKind::Function && scope.owner != 0 && (p->decls.data[scope.owner].flags & kDeclTemplated) &&
+                   !(p->scopes.data[scope.parent].kind == ScopeKind::TemplateParams && p->scopes.data[scope.parent].owner == scope.owner)) {
+            // (A function template defined outside its class, "template <class V> void
+            // S::F(V&&) { []<class T>(...) {...}; }": its body's scope is in the class's, not
+            // in its head's, which is a level.)
+            ++depth;
         } else if (scope.kind == ScopeKind::Class && scope.owner != 0) {
             // An explicit specialization is a level with no parameters.
             if ((p->decls.data[scope.owner].flags & kDeclSpecialization) && !has_own_params(s, scope.owner)) ++depth;

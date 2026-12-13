@@ -1,0 +1,39 @@
+struct Line { int d; };
+struct Rec { long long r; };
+template <class F, class V> decltype(auto) Apply(F&& f, V&& v) { return f(v); }
+struct State {
+  int total;
+  template <typename VisitorType> void FlushTo(VisitorType&& Visitor);
+  void Flush();
+};
+template <typename VisitorType> void State::FlushTo(VisitorType&& Visitor) {
+  Line l = {3};
+  Rec r = {40};
+  auto Each = [this, &Visitor]<class ValueType>(const ValueType& Value) {
+    if constexpr (sizeof(ValueType) == 4) Visitor(Value); else total += (int)Value.r;
+  };
+  Apply(Each, l);
+  Apply(Each, r);
+}
+void State::Flush() {
+  struct FVisitor {
+    State& S;
+    const int Id = 7;
+    void operator()(const Line& L) { S.total += L.d + Id; }
+    void operator()(const Rec& R) { S.total += (int)R.r; }
+  };
+  FlushTo(FVisitor{*this});
+}
+template <class T> struct Box {
+  T held;
+  template <class V> int Each(V&& v);
+};
+template <class T> template <class V> int Box<T>::Each(V&& v) {
+  return [&]<class U>(const U& u) { return (int)sizeof(U) * 100 + v(u); }(held);
+}
+int run() {
+  State s = {0};
+  s.Flush();
+  Box<short> b = {5};
+  return s.total + b.Each([](short x) { return x * 1000; });
+}

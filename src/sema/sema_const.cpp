@@ -3100,6 +3100,33 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
         u32 each = slot_count(s, c.a, 0);
         u32 count = c.kind == TypeKind::Vector ? vector_lanes(s, c) : c.b;
         if (each == 0 || count == 0) return fail(e, Why::Call);
+        u32 text = *item;
+        for (u32 steps = 0; steps < 8 && text != 0 && p->nodes.data[text].kind == NodeKind::Paren; ++steps) text = p->nodes.data[text].first;
+        if (c.kind == TypeKind::Array && text != 0 && p->nodes.data[text].kind == NodeKind::String) {
+            // An array of characters from a string literal, "{1, "Hi"}" or "{1, ("Hi")}": its
+            // characters, the terminating zero among them, and zeros after them
+            // ([dcl.init.string]); not one element from the literal's address.
+            Value literal = {};
+            if (!eval(e, text, &literal, depth + 1)) return false;
+            u64 have_from = 0;
+            u64 have_to = 0;
+            const Value* from = block_slots(e, literal.object, &have_from);
+            if (from == nullptr || literal.bits > have_from || each != 1) return fail(e, Why::Call);
+            u64 length = have_from - literal.bits;
+            // (A zero that does not fit is left out, "char Tag[3] = "abc"" of C; any other
+            // character is too many.)
+            if (length > count + 1 || (length == count + 1 && from[literal.bits + count].bits != 0)) return fail(e, Why::Call);
+            Value* to = block_slots(e, object, &have_to);
+            if (to == nullptr || at + count > have_to) return fail(e, Why::Call);
+            for (u64 i = 0; i < length && i < count; ++i) {
+                bool ok = false;
+                Value converted = convert_to(s, from[literal.bits + i], c.a, &ok);
+                if (!ok) return fail(e, Why::Call);
+                to[at + i] = converted;
+            }
+            *item = p->nodes.data[*item].next;
+            return true;
+        }
         for (u32 i = 0; i < count && *item != 0; ++i) {
             if (!fill_slots(e, c.a, object, at + i * each, item, false, depth + 1)) return false;
         }

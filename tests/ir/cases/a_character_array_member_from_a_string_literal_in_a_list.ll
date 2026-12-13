@@ -1,33 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?current@@3UStatus@?A0x7FC3D3CA@@A", i8 0, i64 32, i1 false)
-  store i32 0, ptr @"?current@@3UStatus@?A0x7FC3D3CA@@A", align 4
-  %t0 = getelementptr inbounds i8, ptr @"?current@@3UStatus@?A0x7FC3D3CA@@A", i64 4
-  call void @llvm.memset.p0.i64(ptr align 1 %t0, i8 0, i64 16, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t0, ptr align 1 @.str.0, i64 3, i1 false)
-  %t1 = getelementptr inbounds i8, ptr @"?current@@3UStatus@?A0x7FC3D3CA@@A", i64 24
-  store ptr null, ptr %t1, align 8
-  ret void
-}
+@"?current@@3UStatus@?A0x7FC3D3CA@@A" = internal global [32 x i8] c"\00\00\00\00Ok\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
-@"?current@@3UStatus@?A0x7FC3D3CA@@A" = internal global [32 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.1"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?other@@3UStatus@?A0x7FC3D3CA@@A", i8 0, i64 32, i1 false)
-  store i32 1, ptr @"?other@@3UStatus@?A0x7FC3D3CA@@A", align 4
-  %t0 = getelementptr inbounds i8, ptr @"?other@@3UStatus@?A0x7FC3D3CA@@A", i64 4
-  call void @llvm.memset.p0.i64(ptr align 1 %t0, i8 0, i64 16, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t0, ptr align 1 @.str.1, i64 3, i1 false)
-  %t1 = getelementptr inbounds i8, ptr @"?other@@3UStatus@?A0x7FC3D3CA@@A", i64 24
-  store ptr null, ptr %t1, align 8
-  ret void
-}
-
-@"?other@@3UStatus@?A0x7FC3D3CA@@A" = internal global [32 x i8] zeroinitializer, align 8
+@"?other@@3UStatus@?A0x7FC3D3CA@@A" = internal global [32 x i8] c"\01\00\00\00Hi\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
 define dso_local i32 @"?sum@@YAHPEBDH@Z"(ptr %a0, i32 %a1) {
 L0:
@@ -79,16 +55,16 @@ L0:
   store i32 %t0, ptr %v36, align 4
   %t1 = getelementptr inbounds i8, ptr %v36, i64 4
   call void @llvm.memset.p0.i64(ptr align 1 %t1, i8 0, i64 16, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t1, ptr align 1 @.str.2, i64 6, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t1, ptr align 1 @.str.0, i64 6, i1 false)
   call void @llvm.memset.p0.i64(ptr align 2 %v37, i8 0, i64 14, i1 false)
   call void @llvm.memset.p0.i64(ptr align 2 %v37, i8 0, i64 12, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %v37, ptr align 2 @.str.3, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %v37, ptr align 2 @.str.1, i64 8, i1 false)
   %t2 = getelementptr inbounds i8, ptr %v37, i64 12
   %t3 = trunc i32 7 to i16
   store i16 %t3, ptr %t2, align 2
   call void @llvm.memset.p0.i64(ptr align 4 %v38, i8 0, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %v38, i8 0, i64 3, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v38, ptr align 1 @.str.4, i64 3, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v38, ptr align 1 @.str.2, i64 3, i1 false)
   %t4 = getelementptr inbounds i8, ptr %v38, i64 4
   store i32 9, ptr %t4, align 4
   %t5 = getelementptr inbounds i8, ptr %v36, i64 4
@@ -132,17 +108,11 @@ L0:
   ret i32 %t8
 }
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.1", ptr null }]
+@.str.0 = private unnamed_addr constant [6 x i8] c"local\00", align 1
 
-@.str.0 = private unnamed_addr constant [3 x i8] c"Ok\00", align 1
+@.str.1 = private unnamed_addr constant [4 x i16] [i16 97, i16 98, i16 99, i16 0], align 2
 
-@.str.1 = private unnamed_addr constant [3 x i8] c"Hi\00", align 1
-
-@.str.2 = private unnamed_addr constant [6 x i8] c"local\00", align 1
-
-@.str.3 = private unnamed_addr constant [4 x i16] [i16 97, i16 98, i16 99, i16 0], align 2
-
-@.str.4 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
+@.str.2 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

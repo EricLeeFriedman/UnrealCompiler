@@ -534,6 +534,9 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->vtables_kept_list.init(&s->arena);
     s->vtable_slots.init(&s->arena);
     s->vtable_places.init(&s->arena, 1 << 8);
+    s->mangled.init(&s->arena, 1 << 10);
+    s->mangled_text.init(&s->arena);
+    s->static_closures.init(&s->arena, 1 << 8);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->body_inst_next.init(&s->arena, 64);

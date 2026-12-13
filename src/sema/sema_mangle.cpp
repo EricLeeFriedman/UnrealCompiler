@@ -2230,7 +2230,7 @@ u32 member_declaration(Sema* s, u32 fn, u32 inst) {
     return declared != 0 ? declared : fn;
 }
 
-bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
+static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
     const Parser* p = s->p;
     if (p->decls.data[decl].kind == DeclKind::Function && (p->decls.data[decl].flags & kDeclSpecialization) && inst != 0) {
         // A function template's instance the program specializes itself: named as the
@@ -2302,6 +2302,24 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     }
     if (!ok) out->pos = start;
     return ok;
+}
+
+// A name, once found, is kept: the generator asks for a function's again at every call of it.
+// (One not found is not: it may be once more of the program is known.)
+bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
+    u64 key = (u64{inst} << 32) | decl;
+    if (const u64* kept = s->mangled.find(key)) {
+        u32 len = static_cast<u32>(*kept >> 32);
+        std::memcpy(arena_push(out, len, 1), s->mangled_text.data + static_cast<u32>(*kept), len);
+        return true;
+    }
+    u64 start = out->pos;
+    if (!mangle_uncached(s, decl, inst, out)) return false;
+    u32 len = static_cast<u32>(out->pos - start);
+    u64 at = s->mangled_text.count;
+    s->mangled_text.append(reinterpret_cast<const char*>(out->base) + start, len);
+    s->mangled.put(key, (u64{len} << 32) | at);
+    return true;
 }
 
 Str sema_dump_mangled(Sema* s, Arena* arena) {

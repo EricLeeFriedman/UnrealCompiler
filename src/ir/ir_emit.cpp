@@ -15402,7 +15402,7 @@ static bool static_namespace_function(Sema* s, u32 fn) {
     return has_specifier(s, fn, Kw::static_);
 }
 
-bool names_static_closure(Sema* s, u32 inst, u32 depth) {
+static bool static_closure_walk(Sema* s, u32 inst, u32 depth) {
     for (u32 i = inst; i != 0 && depth < 4; i = s->insts.data[i].parent) {
         const Inst& in = s->insts.data[i];
         for (u32 k = 0; k < in.arg_count + in.bind_count; ++k) {
@@ -15426,13 +15426,13 @@ bool names_static_closure(Sema* s, u32 inst, u32 depth) {
                 u32 fn = s->p->decls.data[c.a].parent;
                 for (u32 steps = 0; fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function && steps < 64; ++steps) fn = s->p->decls.data[fn].parent;
                 if (static_namespace_function(s, fn)) return true;
-                if (c.d != 0 && names_static_closure(s, c.d, depth + 1)) return true;
+                if (c.d != 0 && static_closure_walk(s, c.d, depth + 1)) return true;
             } else if (c.kind == TypeKind::Enum && s->p->decls.data[c.a].name == 0 && !(s->p->decls.data[c.a].flags & kDeclTypedefName)) {
                 // (An enum with no name, which another object file names alike for another:
                 // clang's too. One that is a class's member is the class's, "Traits<T>::Flag".)
                 if (s->p->scopes.data[s->p->decls.data[c.a].scope].kind != ScopeKind::Class) return true;
-                if (c.d != 0 && names_static_closure(s, c.d, depth + 1)) return true;
-            } else if (c.kind == TypeKind::Record && c.d != 0 && names_static_closure(s, c.d, depth + 1)) {
+                if (c.d != 0 && static_closure_walk(s, c.d, depth + 1)) return true;
+            } else if (c.kind == TypeKind::Record && c.d != 0 && static_closure_walk(s, c.d, depth + 1)) {
                 return true;
             }
         }
@@ -15440,11 +15440,22 @@ bool names_static_closure(Sema* s, u32 inst, u32 depth) {
     return false;
 }
 
+// (The answer is kept for each instance, while no more lambdas are known: the generator asks
+// again for every function and local it names.)
+bool names_static_closure(Sema* s, u32 inst) {
+    u64 known = s->lambda_functions.count;
+    const u64* kept = s->static_closures.find(inst);
+    if (kept != nullptr && (*kept >> 1) == known) return (*kept & 1) != 0;
+    bool named = static_closure_walk(s, inst, 0);
+    s->static_closures.put(inst, (known << 1) | (named ? 1 : 0));
+    return named;
+}
+
 // Whether class `decl` of instance `inst` is this object file's alone: an instance for a lambda
 // or class of a static function or variable, or a class declared in a static function. Its
 // tables and the functions only they name are internal, as its member functions are.
 static bool object_file_class(Sema* s, u32 decl, u32 inst) {
-    if (inst != 0 && names_static_closure(s, inst, 0)) return true;
+    if (inst != 0 && names_static_closure(s, inst)) return true;
     if (decl == 0 || !(s->p->decls.data[decl].flags & kDeclLocal)) return false;
     u32 fn = s->p->decls.data[decl].parent;
     for (u32 steps = 0; fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function && steps < 64; ++steps) fn = s->p->decls.data[fn].parent;
@@ -15486,7 +15497,7 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
     // (Of a static variable's lambda: this object file's alone.)
-    if (inst != 0 && names_static_closure(s, inst, 0)) return "internal ";
+    if (inst != 0 && names_static_closure(s, inst)) return "internal ";
     if (is_function && in_namespace_class_with_no_name(s, decl)) return "internal ";
     // (A specialization written in its class, as MSVC allows, is defined there: inline.)
     const bool in_class = s->p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == s->p->scopes.data[d.scope].owner;
@@ -18337,7 +18348,9 @@ static void type_lambdas_in(Emit* e, u32 node, u32 depth) {
 // Writes the definition of variable `name` with `linkage` as the constant bytes its
 // initializer `init` gives an object of `type`, if every part of it is a constant. Nothing is
 // written, and false returned, if one is not.
-static bool constant_definition(Emit* e, Str name, const char* linkage, bool comdat, bool is_constant, QualType type, u32 var, u32 inst, u64 size, u32 align) {
+// (With `evaluated_only`, only as the evaluator works out a constexpr constructor's object: for
+// one with a destructor, which a list does not make without its constructor.)
+static bool constant_definition(Emit* e, Str name, const char* linkage, bool comdat, bool is_constant, QualType type, u32 var, u32 inst, u64 size, u32 align, bool evaluated_only) {
     Sema* s = e->s;
     const Parser* p = s->p;
     u32 init = p->decls.data[var].init;
@@ -18352,18 +18365,19 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     // (Or a string literal, for an array of characters: = TEXT("TArray<").)
     bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
                                 (held.kind != kNone && held.kind != kVoid && held.kind != kVector));
-    if (!listed || !image_value(e, &image, type, init, 0, 0)) {
+    if (evaluated_only || !listed || !image_value(e, &image, type, init, 0, 0)) {
         // (The string literals it wrote stay, unused: LLVM drops them.)
         e->why = nullptr;
         image.address_at.count = 0;
         image.address_of.count = 0;
-        // An object a constexpr constructor makes, which the evaluator works out: its bytes.
-        // (Only a const one: one that may be written could be written before it is made.)
+        // An object a constexpr constructor makes, which the evaluator works out: its bytes,
+        // const or not. (Constant initialization is not optional, [basic.start.static]/2: an
+        // initializer run when the program starts, of another variable, may read it first.)
         // (With pointers into string literals, "static inline const FAnsiStringView Null =
         // ANSITEXTVIEW("null")": each a private constant of the characters, as clang has it.)
         ConstString strings[16] = {};
         u32 string_count = 0;
-        if (!is_constant || !constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, 16, &string_count)) return false;
+        if (!constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, 16, &string_count)) return false;
         for (u32 i = 0; i < string_count; ++i) {
             const ConstString& str = strings[i];
             u32 index = e->m->strings.push(str.bytes);
@@ -18475,17 +18489,26 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     type_lambdas_in(e, d.init, 0);
     // One whose initializer is all constants is those bytes, as clang has it: nothing made
     // when the program starts.
+    // (So is one with a destructor, whose constructor is constexpr: its bytes, and a function
+    // that only has it ended when the program ends, as clang has it. [basic.start.static]/2:
+    // its initialization is constant, which another variable's made when the program starts,
+    // before it, may read.)
     bool reference = is_reference(s, held);
-    if (!needs_destruction(s, held, 0) && !reference) {
+    bool constant_made = false;
+    if (!reference) {
+        bool destroyed = needs_destruction(s, held, 0);
         const Type hc = canonical_type(s, held);
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
-        bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
+        bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
         bool comdat = is_inline;
         const char* linkage = is_inline ? "linkonce_odr dso_local " : linkage_of(s, var, 0, false, &comdat);
-        if (constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align)) {
+        if ((!destroyed || (object && d.init != 0)) && constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align, destroyed)) {
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
-            return;
+            if (!destroyed) return;
+            constant_made = true;
+            start = arena_pos(m->out);
+            e->fn_start = start;
         }
     }
     // An inline variable is each object file's that uses it, kept once in the program by its
@@ -18510,7 +18533,7 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     // inline variable shared by the program, as such a constant would be, is not one it may
     // change. (Its initializer has no effect but its value: copies in other object files are
     // the same.)
-    bool own_copy = is_inline && p->scopes.data[d.scope].kind == ScopeKind::Namespace && (has_specifier(s, var, Kw::constexpr_) || (d.init != 0 && (qt_quals(canonical(s, type)) & kQualConst) != 0)) &&
+    bool own_copy = !constant_made && is_inline && p->scopes.data[d.scope].kind == ScopeKind::Namespace && (has_specifier(s, var, Kw::constexpr_) || (d.init != 0 && (qt_quals(canonical(s, type)) & kQualConst) != 0)) &&
                     !needs_destruction(s, held, 0);
     if (own_copy) is_inline = false;
     bool zero_inline = is_inline && d.init == 0 && zero_object(s, type, 0);
@@ -18536,7 +18559,9 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
     Str temporary = {};
     u64 temporary_size = 0;
     u32 temporary_align = 0;
-    if (reference) {
+    if (constant_made) {
+        // (Made already: only ended, below.)
+    } else if (reference) {
         QualType referred = canonical(s, canonical_type(s, held).a) & ~kQualMask;
         const Node& in = p->nodes.data[init];
         u32 single = (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last ? in.first : init;
@@ -18659,6 +18684,10 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(temporary.len - 1), temporary.data + 1);
         putf(m->out, "%.*s = %s global [%llu x i8] zeroinitializer%s, align %u\n\n", S(temporary), is_inline ? "linkonce_odr dso_local" : "internal",
              static_cast<unsigned long long>(temporary_size), is_inline ? ", comdat" : "", temporary_align);
+    }
+    if (constant_made) {
+        if (is_inline) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(init_name));
+        return;
     }
     if (is_inline) {
         putf(m->out, "$\"%.*s\" = comdat any\n\n$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local global [%llu x i8] zeroinitializer, comdat, align %u\n\n",

@@ -10755,21 +10755,28 @@ u32 specialized_template(Sema* s, u32 spec, u32* inst) {
     Expr args[32] = {};
     for (u32 i = 0; i < ft.c; ++i) args[i] = of_declared(s, s->type_lists.data[ft.b + i], false);
     u32 found = 0;
+    u32 found_template = 0;
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     u32 steps = 0;
-    for (u32 x = latest != nullptr ? *latest : 0; read && x != 0 && found == 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+    for (u32 x = latest != nullptr ? *latest : 0; read && x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& xd = p->decls.data[x];
         if (xd.scope != d.scope || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
+        u32 key = x;
         u32 made = 0;
-        if (deduce_call(s, template_key(s, x), 0, written.data, written.count, args, ft.c, &made) != 1 || made == 0) continue;
+        if (deduce_call(s, key, 0, written.data, written.count, args, ft.c, &made) != 1 || made == 0) continue;
         // (The instance's function has the specialization's type: "template <> void f(int)" and
         // "template <> void f(long)" are two.)
-        u32 fn = p->decls.data[template_key(s, x)].target;
+        u32 fn = p->decls.data[key].target;
         QualType made_type = fn != 0 ? decl_type(s, fn, made) : 0;
-        if (made_type != 0 && !is_unresolved(s, made_type) && canonical(s, made_type) == canonical(s, type)) {
-            found = fn;
-            *inst = made;
-        }
+        if (made_type == 0 || is_unresolved(s, made_type) || canonical(s, made_type) != canonical(s, type)) continue;
+        // (Of two templates it could specialize, the more specialized: "template <> V2
+        // Lerp(const V2&, const V2&, const V2&)" is of "template <class U> V2 Lerp(const V2&,
+        // const V2&, const U&)", not of "template <class T, class U> T Lerp(const T&, const T&,
+        // const U&)" [temp.expl.spec], [temp.deduct.decl].)
+        if (found != 0 && (function_template_again(s, found_template, key) || function_template_order(s, found_template, key, ft.c) <= 0)) continue;
+        found = fn;
+        found_template = key;
+        *inst = made;
     }
     temp_end(temp);
     return found;

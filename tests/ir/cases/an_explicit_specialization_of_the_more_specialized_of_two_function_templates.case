@@ -1,0 +1,15 @@
+// "template <> FVector2D Lerp(const FVector2D&, const FVector2D&, const FVector2D&)" beside
+// "template <class T, class U> T Lerp(const T&, const T&, const U&)" and "template <class U>
+// FVector2D Lerp(const FVector2D&, const FVector2D&, const U&)" (PCG's metadata maths): it
+// specializes the second, the more specialized, so a call of that one with U = V2 is it.
+struct V2 { double X, Y; };
+template <typename T, typename U> inline T Lerp(const T& a, const T& b, const U& r) { return a + (b - a) * r; }
+template <typename U> inline V2 Lerp(const V2& a, const V2& b, const U& r) { return V2{Lerp(a.X, b.X, r), Lerp(a.Y, b.Y, r)}; }
+template <> inline V2 Lerp(const V2& a, const V2& b, const V2& r) { return V2{Lerp(a.X, b.X, r.X), Lerp(a.Y, b.Y, r.Y)}; }
+template <typename T> T Tern(const T& a, const T& b, const T& c) { return Lerp(a, b, c); }
+int run() {
+  V2 a{0, 0}, b{10, 20}, r{0.5, 0.25};
+  V2 x = Tern(a, b, r);
+  V2 y = Lerp(a, b, 0.5);
+  return (int)(x.X + x.Y * 10 + y.X * 100 + y.Y * 1000);
+}

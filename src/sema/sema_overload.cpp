@@ -2079,13 +2079,14 @@ constexpr u32 kMaxAssociated = 256;
 struct Associated {
     Entity classes[kMaxAssociated];
     u32 defs[kMaxAssociated];      // their definitions, 0 for one that has none
+    bool with_args[kMaxAssociated];  // whether its template arguments were associated too
     u32 class_count;
     u32 scopes[64];
     u32 scope_count;
     bool unknown;
 };
 
-void associate_class(Sema* s, Associated* a, Entity cls, u32 depth);
+void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base);
 
 void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
     if (type == 0 || depth > 64) return;
@@ -2104,13 +2105,13 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
             associate_type(s, a, c.a, depth + 1);
             for (u32 i = 0; i < c.c; ++i) associate_type(s, a, s->type_lists.data[c.b + i], depth + 1);
             break;
-        case TypeKind::Record: associate_class(s, a, Entity{c.a, c.d}, depth + 1); break;
+        case TypeKind::Record: associate_class(s, a, Entity{c.a, c.d}, depth + 1, false); break;
         case TypeKind::Enum: {
             u32 sc = p->decls.data[c.a].scope;
             // An enum in a class: the class is associated, and its namespace with it.
             if (p->scopes.data[sc].kind == ScopeKind::Class && p->scopes.data[sc].owner != 0 && c.d == 0 &&
                 !decl_is_dependent(s, p->scopes.data[sc].owner)) {
-                associate_class(s, a, Entity{tag_key(s, p->scopes.data[sc].owner), 0}, depth + 1);
+                associate_class(s, a, Entity{tag_key(s, p->scopes.data[sc].owner), 0}, depth + 1, false);
             }
             while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
             if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64);
@@ -2132,10 +2133,36 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
     }
 }
 
-void associate_class(Sema* s, Associated* a, Entity cls, u32 depth) {
+// The arguments of a template's specialization: the types among them, with what is associated
+// with each.
+void associate_template_args(Sema* s, Associated* a, u32 inst, u32 depth) {
+    const Inst& in = s->insts.data[inst];
+    for (u32 i = 0; i < in.arg_count; ++i) {
+        const TArg& arg = s->targs.data[in.first_arg + i];
+        if (arg.kind == ArgKind::Type) {
+            associate_type(s, a, arg.type, depth + 1);
+        } else if (arg.kind == ArgKind::Pack) {
+            for (u32 k = 0; k < pack_count(arg); ++k) {
+                const TArg& element = s->targs.data[pack_first(arg) + k];
+                if (element.kind == ArgKind::Type) associate_type(s, a, element.type, depth + 1);
+            }
+        }
+    }
+}
+
+// `base`: the class is associated as a base of another, which brings in neither its template
+// arguments nor the class it is a member of (a friend of Weak<Ext> is not found for a class
+// deriving from SetBase<Sel, Weak<Ext>>, Sequencer's FOutlinerSelection).
+void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     const Parser* p = s->p;
     for (u32 i = 0; i < a->class_count; ++i) {
-        if (a->classes[i].decl == cls.decl && a->classes[i].inst == cls.inst) return;
+        if (a->classes[i].decl != cls.decl || a->classes[i].inst != cls.inst) continue;
+        // (Found first as a base, and now as the type of an argument: its arguments too.)
+        if (!base && !a->with_args[i] && cls.inst != 0 && depth <= 64) {
+            a->with_args[i] = true;
+            associate_template_args(s, a, cls.inst, depth);
+        }
+        return;
     }
     if (a->class_count == kMaxAssociated || depth > 64) {
         a->unknown = true;
@@ -2144,6 +2171,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth) {
     u32 slot = a->class_count++;
     a->classes[slot] = cls;
     a->defs[slot] = 0;
+    a->with_args[slot] = !base;
     // Its namespace: the innermost one around it, with those inline in it or it is inline in.
     u32 sc = p->decls.data[cls.decl].scope;
     while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
@@ -2158,20 +2186,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth) {
         }
     }
     // The arguments of a template's specialization.
-    if (cls.inst != 0) {
-        const Inst& in = s->insts.data[cls.inst];
-        for (u32 i = 0; i < in.arg_count; ++i) {
-            const TArg& arg = s->targs.data[in.first_arg + i];
-            if (arg.kind == ArgKind::Type) {
-                associate_type(s, a, arg.type, depth + 1);
-            } else if (arg.kind == ArgKind::Pack) {
-                for (u32 k = 0; k < pack_count(arg); ++k) {
-                    const TArg& element = s->targs.data[pack_first(arg) + k];
-                    if (element.kind == ArgKind::Type) associate_type(s, a, element.type, depth + 1);
-                }
-            }
-        }
-    }
+    if (cls.inst != 0 && !base) associate_template_args(s, a, cls.inst, depth);
     // Its bases.
     u32 def = 0;
     u32 env = 0;
@@ -2189,20 +2204,21 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth) {
     }
     for (u32 i = 0; i < count; ++i) {
         BaseSpec b = bases[i];
-        associate_class(s, a, Entity{b.decl, b.inst}, depth + 1);
+        associate_class(s, a, Entity{b.decl, b.inst}, depth + 1, true);
     }
     // The class it is a member of.
     u32 outer = p->decls.data[def].scope;
+    if (base) return;
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst == 0 &&
         !decl_is_dependent(s, p->scopes.data[outer].owner)) {
-        associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1);
+        associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1, false);
     }
     // (A class written inside a class template, in an instance of it: that instance.)
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
         const Inst& in = s->insts.data[cls.inst];
         u32 owner = p->scopes.data[outer].owner;
         if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (in.pattern == owner || tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, owner))) {
-            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1);
+            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1, false);
         }
     }
 }

@@ -1,0 +1,5 @@
+template <class C> struct SV { const C* d; int n;
+  constexpr SV(const C* p [[clang::lifetimebound]], int s) : d(p), n(s) {}
+  constexpr SV(const C* p [[clang::lifetimebound]]) : d(p), n(0) {} };
+const char* g(const char* p [[clang::lifetimebound]]) { return p; }
+int run() { SV<char> a("x", 1); SV<char> b("y"); g("z"); return a.n + b.n - 1; }

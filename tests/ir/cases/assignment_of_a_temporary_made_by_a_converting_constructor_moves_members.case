@@ -1,0 +1,5 @@
+struct R { int* p; R() : p(nullptr) {} R(const R& o) : p(o.p) {} R(R&& o) : p(o.p) { o.p = nullptr; } R& operator=(const R& o) { p = o.p; return *this; } R& operator=(R&& o) { p = o.p; o.p = nullptr; return *this; } };
+template <class T> struct A { T v; bool set; R d; A() : v(), set(false) {} template <class O> A(const O& o) : v(o), set(true) {} };
+struct E { int k; };
+struct S { A<E> a; S() { a = E{3}; } };
+int run() { S s; return s.a.v.k - 3; }

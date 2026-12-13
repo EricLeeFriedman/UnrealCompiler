@@ -1,0 +1,5 @@
+struct O; struct Fr;
+namespace CG { struct F { const char8_t* N; void (*P)(O* c, Fr& s, void* const r); int K; }; }
+struct L { static void execA(O* c, Fr& s, void* const r) {} static void execB(O* c, Fr& s, void* const r) {} };
+struct St { static constexpr CG::F Funcs[] = { { .N = u8"A", .P = &L::execA }, { .N = u8"B", .P = &L::execB, .K = 2 }, { .P = &L::execA, .K = 3 } }; };
+int run() { return St::Funcs[1].N[0] == 'B' && St::Funcs[2].N == nullptr && St::Funcs[2].K == 3 && St::Funcs[0].P == &L::execA ? 0 : 1; }

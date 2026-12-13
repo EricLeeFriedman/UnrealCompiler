@@ -1,0 +1,6 @@
+// "{ 8, +[](int x) { ... } }": a lambda converted to a pointer to its function, in a list of
+// initializers of a variable, is the function's address and never a null pointer.
+struct Ops { unsigned size; int (*get)(int); };
+static const Ops Table = { 8, +[](int x) { return x * 3; } };
+struct Holder { inline static const Ops Inline = { 4, +[](int x) { return x + 1; } }; };
+int run() { return Table.get(2) + Holder::Inline.get(1) - 8; }

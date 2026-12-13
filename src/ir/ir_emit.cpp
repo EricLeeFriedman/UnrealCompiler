@@ -11791,7 +11791,12 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
                 made = expr(e, node).text;
             }
             if (e->why != nullptr) return;
+            // (Moved from, where it is no lvalue: "return Launch(...);" of a TTask, an FTaskHandle
+            // by its constructor that moves.)
+            bool was = e->moving;
+            e->moving = source.category != kLvalue;
             copy_object(e, to, offset_address(e, made, offset), type, false, 0);
+            e->moving = was;
             return;
         }
         // A value of another class that converts itself to this one: the object is what its
@@ -18938,6 +18943,16 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
     return Str{text, named.len + 3};
 }
 
+// Whether a lambda is written in expression `node`.
+static bool holds_lambda(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 32) return false;
+    if (p->nodes.data[node].kind == NodeKind::Lambda) return true;
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
+        if (holds_lambda(p, child, depth + 1)) return true;
+    }
+    return false;
+}
+
 static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth = 0) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19015,6 +19030,8 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         // whatever the evaluator makes of it.)
         Expr typed = body_expr(&e->typer, node);
         if (typed.type == 0 || canonical_type(s, typed.type).kind == TypeKind::Closure) return false;
+        // (Nor is one converted by a "+" before it, "+[](const void* p) { ... }".)
+        if (holds_lambda(p, node, 0)) return false;
     }
     if (!eval_node(s, node, e->typer.env, &value, &why) || value.object != 0) return false;
     if (sc.kind == kPointer && value.bits != 0) return false;
@@ -19093,17 +19110,29 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
             continue;
         }
         if (bits % 8 != 0) return false;
+        // (".m = value": the value is m's, and the members before m that the list leaves out
+        // are as no value were given them. UHT's "{ .NameUTF8 = u8"F", .Pointer = &C::execF }".)
+        u32 value_node = item;
+        if (item != 0 && p->nodes.data[item].kind == NodeKind::Designator) {
+            const Node& dn = p->nodes.data[item];
+            if (tok_at(s, dn.tok).kind != Tok::Identifier || dn.last == 0 || fd.name == 0) return false;
+            if (tok_at(s, dn.tok).ident != fd.name) {
+                if (fd.init != 0 || !zero_object(s, field_type, 0)) return false;
+                continue;
+            }
+            value_node = dn.last;
+        }
         if (item == 0) {
             if (fd.init != 0 || !zero_object(s, field_type, 0)) return false;
             continue;
         }
-        NodeKind kind = p->nodes.data[item].kind;
+        NodeKind kind = p->nodes.data[value_node].kind;
         if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
         // (A member that is a class or an array takes a list in braces of its own.)
         Type fc = canonical_type(s, field_type);
-        if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = p->nodes.data[braced_list_of_construct(e, item, field_type)].kind;
+        if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
         if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList) return false;
-        if (!image_value(e, image, field_type, item, offset + bits / 8, depth + 1)) return false;
+        if (!image_value(e, image, field_type, value_node, offset + bits / 8, depth + 1)) return false;
         item = p->nodes.data[item].next;
     }
     return item == 0;

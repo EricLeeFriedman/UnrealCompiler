@@ -1,0 +1,12 @@
+struct T;
+struct H { int h; H(int x) : h(x) {} H(const H& o) : h(o.h + 1) {} };
+struct T {
+  int a; H m;
+  T(int x) : a(x), m(x) {}
+  T(const T&);
+  T(T&&);
+};
+void take(const T&);
+T::T(const T&) = default;
+T::T(T&&) = default;
+int run() { T t(5); T u(t); T w(static_cast<T&&>(u)); return u.m.h * 100 + w.m.h; }

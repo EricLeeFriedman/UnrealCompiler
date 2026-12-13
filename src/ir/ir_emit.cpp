@@ -2443,6 +2443,17 @@ bool defaulted_outside(Sema* s, u32 fn) {
     return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function && canonical_type(s, type).c == 0;
 }
 
+// Whether the reference `param` is to the class `owner`, by any of its declarations: "const
+// FTextBlockStyle&" may name the class by a declaration before its definition.
+static bool refers_to_class(Sema* s, QualType param, u32 owner) {
+    QualType referred = canonical(s, canonical_type(s, param).a) & ~kQualMask;
+    if (referred == (canonical(s, type_record(s, owner, 0)) & ~kQualMask)) return true;
+    const Type rt = type_of(s, referred);
+    if (rt.kind != TypeKind::Record || rt.d != 0) return false;
+    u32 a = tag_definition(s, rt.a);
+    return a != 0 && a == tag_definition(s, owner);
+}
+
 // The kind of special member `fn` is when it is a copy or move constructor declared "= default"
 // outside its class ("X::X(X&&) = default;"): kSpecialCopy or kSpecialMove, generated as the
 // class's own would be but defined here (it is no inline function); else 0.
@@ -2459,9 +2470,7 @@ u32 defaulted_copy_outside(Sema* s, u32 fn) {
     const Type ft = canonical_type(s, type);
     if (ft.kind != TypeKind::Function || ft.c != 1) return 0;
     const Type param = canonical_type(s, s->type_lists.data[ft.b]);
-    if (!is_reference(s, s->type_lists.data[ft.b])) return 0;
-    QualType self = canonical(s, type_record(s, scope.owner, 0)) & ~kQualMask;
-    if ((canonical(s, param.a) & ~kQualMask) != self) return 0;
+    if (!is_reference(s, s->type_lists.data[ft.b]) || !refers_to_class(s, s->type_lists.data[ft.b], scope.owner)) return 0;
     return param.kind == TypeKind::RValueRef ? u32{kSpecialMove} : u32{kSpecialCopy};
 }
 
@@ -2515,11 +2524,51 @@ u32 defaulted_special(Sema* s, u32 fn) {
     return equality ? 1 : inequality ? 3 : ordering ? 4 : 2;
 }
 
+static bool declared_inline(Sema* s, u32 decl);
+bool has_specifier(Sema* s, u32 decl, Kw kw);
+
+// defaulted_copy_outside of one declared inline, "inline X::X(const X&) = default;" in a
+// header: generated where it is used, linkonce_odr, as the class's own would be.
+// (`fn` may be the declaration in the class: the one outside is found among its redeclarations,
+// *outside.)
+static u32 inline_copy_outside(Sema* s, u32 fn, u32* outside = nullptr) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || d.name != kNameConstructor || d.init != 0) return 0;
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || (p->decls.data[scope.owner].flags & kDeclTemplated)) return 0;
+    u32 kind = defaulted_copy_outside(s, fn);
+    u32 found = kind != 0 ? fn : 0;
+    if (kind == 0) {
+        // (The declaration in the class: the copy or move it declares, and the one defaulted
+        // outside the class that defines it.)
+        QualType type = decl_type(s, fn, 0);
+        if (type == 0 || is_unresolved(s, type)) return 0;
+        const Type ft = canonical_type(s, type);
+        if (ft.kind != TypeKind::Function || ft.c != 1 || !is_reference(s, s->type_lists.data[ft.b])) return 0;
+        const Type param = canonical_type(s, s->type_lists.data[ft.b]);
+        if (!refers_to_class(s, s->type_lists.data[ft.b], scope.owner)) return 0;
+        u32 wanted = param.kind == TypeKind::RValueRef ? u32{kSpecialMove} : u32{kSpecialCopy};
+        outside_definitions(s);
+        const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+        for (u32 at = head != nullptr ? *head : 0; at != 0 && found == 0; at = s->outside_list.data[at - 1].inst) {
+            u32 x = s->outside_list.data[at - 1].decl;
+            if (defaulted_copy_outside(s, x) == wanted) found = x;
+        }
+        if (found == 0) return 0;
+        kind = wanted;
+    }
+    if (!declared_inline(s, found) && !declared_inline(s, fn) && !has_specifier(s, found, Kw::constexpr_) && !has_specifier(s, fn, Kw::constexpr_)) return 0;
+    if (outside != nullptr) *outside = found;
+    return kind;
+}
+
 // Whether `fn` has a body to generate: one written, or one "= default" outside its class gives
 // it, or a defaulted operator== or assignment (defaulted_special).
 bool has_body(Sema* s, u32 fn) {
     const Decl& d = s->p->decls.data[fn];
-    return (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body) || defaulted_outside(s, fn) || defaulted_special(s, fn) != 0;
+    return (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body) || defaulted_outside(s, fn) || defaulted_special(s, fn) != 0 ||
+           inline_copy_outside(s, fn) != 0;
 }
 
 bool function_is_imported(Sema* s, u32 decl);
@@ -21201,6 +21250,11 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
         if (m->too_deep) {
             why = "instances that ask for one another more than 1024 deep";
             m->fail_tok = d.tok;
+        } else if (u32 kind = inst == 0 ? inline_copy_outside(s, decl) : 0; kind != 0) {
+            emit_special(m, type_record(s, s->p->scopes.data[d.scope].owner, 0), kind, decl, false, stats, false);
+            m->used.data[index].defined = true;
+            ++stats->generated;
+            return;
         } else if (emit_function(m, decl, inst, name, &why)) {
             m->used.data[index].defined = true;
             ++stats->generated;
@@ -21512,6 +21566,25 @@ static void share_index(Arena* out, u64 start, Arena* scratch, Arena* index) {
     }
 }
 
+// "declare <text>" for a function the compiler's own code calls (atexit, operator new[], an
+// intrinsic), unless the module uses that name itself: then the module's own declaration or
+// definition is written, and LLVM takes a second one as a redefinition.
+static void declare_once(Arena* out, Module* m, Str text) {
+    u64 at = 0;
+    while (at < text.len && text.data[at] != '@') ++at;
+    u64 begin = at + 1;
+    u64 end = begin;
+    if (begin < text.len && text.data[begin] == '"') {
+        ++begin;
+        end = begin;
+        while (end < text.len && text.data[end] != '"') ++end;
+    } else {
+        while (end < text.len && text.data[end] != '(') ++end;
+    }
+    if (end <= text.len && end > begin && is_used(m, Str{text.data + begin, end - begin})) return;
+    putf(out, "declare %.*s\n\n", S(text));
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -21601,7 +21674,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             }
         }
         if (where == ScopeKind::Class && member_inst == 0 && !(d.flags & (kDeclTemplated | kDeclLocal | kDeclHidden))) {
-            if (u32 kind = defaulted_copy_outside(s, decl); kind != 0) {
+            // (Not an inline one, "inline X::X(const X&) = default;" in a header: made where it
+            // is used, as any inline function is, FDetailsViewArgs.)
+            if (u32 kind = defaulted_copy_outside(s, decl); kind != 0 && inline_copy_outside(s, decl) == 0) {
                 emit_special(m, type_record(s, p->scopes.data[d.scope].owner, 0), kind, decl, false, stats, false, true);
                 continue;
             }
@@ -21711,6 +21786,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     u32 ends_done = 0;
     u32 specials_done = 0;
     u32 deferred_done = 0;
+    u32 used_scanned = 0;
     for (;;) {
         while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
                specials_done < m->specials.count) {
@@ -21731,6 +21807,25 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             }
             for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
         }
+        // Inline copies and moves defaulted outside their class that were called, "inline
+        // X::X(const X&) = default;": generated as the class's own are, linkonce_odr.
+        bool more_specials = false;
+        for (; used_scanned < m->used.count; ++used_scanned) {
+            const Used used = m->used.data[used_scanned];
+            if (!used.is_function || used.defined || used.decl == 0 || used.inst != 0) continue;
+            u32 outside = 0;
+            u32 kind = inline_copy_outside(s, used.decl, &outside);
+            if (kind == 0 || function_is_imported(s, outside)) continue;
+            QualType self = canonical(s, type_record(s, s->p->scopes.data[s->p->decls.data[outside].scope].owner, 0)) & ~kQualMask;
+            bool listed = false;
+            for (u32 k = 0; k < m->specials.count && !listed; ++k) listed = m->specials.data[k] == self && m->special_kinds.data[k] == kind;
+            if (listed) continue;
+            m->specials.push(self);
+            m->special_kinds.push(kind);
+            m->special_decls.push(used.decl);
+            more_specials = true;
+        }
+        if (more_specials) continue;
         // Those that needed a closure from a function not generated then, tried again: while one
         // more is generated each time, and at last without deferring again.
         if (deferred_done == m->deferred.count) break;
@@ -21772,20 +21867,22 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         put(out, str_lit("  ret void\n}\n\n@\"__tls_init$initializer$\" = internal constant ptr @__tls_init, section \".CRT$XDU\"\n\n"
                          "@llvm.used = appending global [1 x ptr] [ptr @\"__tls_init$initializer$\"], section \"llvm.metadata\"\n\n"));
     }
-    if (m->uses_atexit) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));
-    if (m->uses_tlregdtor) put(out, str_lit("declare dso_local i32 @__tlregdtor(ptr)\n\n"));
-    for (u32 i = 0; i < m->intrinsics.count; ++i) putf(out, "declare %.*s\n\n", S(m->intrinsics.data[i]));
-    // (Not where the program calls that function by name too: its own declaration is written.)
-    if (m->uses_delete && !is_used(m, str_lit("??3@YAXPEAX_K@Z"))) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
-    if (m->uses_new_aligned) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)\n\n"));
-    if (m->uses_delete_aligned) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)\n\n"));
-    if (m->uses_new && !is_used(m, str_lit("??2@YAPEAX_K@Z"))) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)\n\n"));
-    if (m->uses_new_array) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)\n\n"));
-    if (m->uses_delete_array) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX@Z\"(ptr)\n\n"));
-    if (m->uses_delete_array_sized) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
-    if (m->uses_new_array_aligned) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)\n\n"));
-    if (m->uses_delete_array_aligned) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAXW4align_val_t@std@@@Z\"(ptr, i64)\n\n"));
-    if (m->uses_delete_array_sized_aligned) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)\n\n"));
+    // (Each only where the module does not use that function by name itself, defining or
+    // declaring it: "operator new[]" defined by a module's boilerplate, the C library's
+    // inline wmemcmp. LLVM takes a "declare" and a "define" of one name as two definitions.)
+    if (m->uses_atexit) declare_once(out, m, str_lit("dso_local i32 @atexit(ptr)"));
+    if (m->uses_tlregdtor) declare_once(out, m, str_lit("dso_local i32 @__tlregdtor(ptr)"));
+    for (u32 i = 0; i < m->intrinsics.count; ++i) declare_once(out, m, m->intrinsics.data[i]);
+    if (m->uses_delete) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)"));
+    if (m->uses_new_aligned) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)"));
+    if (m->uses_delete_aligned) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)"));
+    if (m->uses_new) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)"));
+    if (m->uses_new_array) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)"));
+    if (m->uses_delete_array) declare_once(out, m, str_lit("dso_local void @\"??_V@YAXPEAX@Z\"(ptr)"));
+    if (m->uses_delete_array_sized) declare_once(out, m, str_lit("dso_local void @\"??_V@YAXPEAX_K@Z\"(ptr, i64)"));
+    if (m->uses_new_array_aligned) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??_U@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)"));
+    if (m->uses_delete_array_aligned) declare_once(out, m, str_lit("dso_local void @\"??_V@YAXPEAXW4align_val_t@std@@@Z\"(ptr, i64)"));
+    if (m->uses_delete_array_sized_aligned) declare_once(out, m, str_lit("dso_local void @\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)"));
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
     for (u32 i = 0; i < m->strings.count; ++i) {
         Str bytes = m->strings.data[i];
@@ -21848,15 +21945,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 }
             }
             // (One the module also calls as the compiler's own, "__builtin_strlen", is declared
-            // once, as that.)
-            bool declared_already = false;
-            for (u32 k = 0; k < m->intrinsics.count && !declared_already; ++k) {
-                Str d = m->intrinsics.data[k];
-                for (u64 at = 0; at + used.name.len + 2 <= d.len && !declared_already; ++at) {
-                    declared_already = d.data[at] == '@' && std::memcmp(d.data + at + 1, used.name.data, used.name.len) == 0 && d.data[at + 1 + used.name.len] == '(';
-                }
-            }
-            if (!declared_already) declare_function(m, used);
+            // once, as this: declare_once leaves out the compiler's.)
+            declare_function(m, used);
             continue;
         }
         bool var_template = used.inst != 0 && s->insts.data[used.inst].tmpl != 0 && s->p->decls.data[s->insts.data[used.inst].tmpl].kind == DeclKind::VarTemplate;

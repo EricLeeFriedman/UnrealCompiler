@@ -1385,7 +1385,9 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     if (to.kind == kPointer) {
         if (from.kind == kPointer) return v.text;
         if (from.kind == kInt && str_eq(v.text, str_lit("0"))) return str_lit("null");  // a null pointer constant
-        if (from.kind != kInt || !is_explicit) {
+        // ("RetT(false)" of a pointer type, OpenVDB's ValueAccessor: the number the bool is.)
+        if (from.kind == kBool && is_explicit && str_eq(v.text, str_lit("false"))) return str_lit("null");
+        if ((from.kind != kInt && from.kind != kBool) || !is_explicit) {
             fail(e, "a conversion to a pointer");
             return Str{};
         }
@@ -2742,7 +2744,11 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             return;
         }
         for (u32 i = 0; i < array.b && e->why == nullptr; ++i) {
-            copy_object(e, offset_address(e, to, u64{i} * element_size), offset_address(e, from, u64{i} * element_size), element, assign, depth + 1);
+            // (Each address in turn: the order the instructions are written in is the same
+            // whichever compiler built this one.)
+            Str into = offset_address(e, to, u64{i} * element_size);
+            Str out_of = offset_address(e, from, u64{i} * element_size);
+            copy_object(e, into, out_of, element, assign, depth + 1);
         }
         return;
     }
@@ -12900,7 +12906,11 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
                  static_cast<unsigned long long>(size));
         } else if (canonical_type(s, element).kind == TypeKind::Record && ac.b <= 8) {
             u64 each = size / ac.b;
-            for (u64 i = 0; i < ac.b && e->why == nullptr; ++i) copy_object(e, offset_address(e, to, each * i), offset_address(e, from.text, each * i), element, false, 0);
+            for (u64 i = 0; i < ac.b && e->why == nullptr; ++i) {
+                Str into = offset_address(e, to, each * i);
+                Str out_of = offset_address(e, from.text, each * i);
+                copy_object(e, into, out_of, element, false, 0);
+            }
         } else {
             fail(e, "a structured binding's copy of an array of this kind");
             return;

@@ -990,7 +990,8 @@ static Str instance_member_name(Typer* t, bool qualified, u32 owner, u32 owner_i
     if (qualified) {
         if (prefix.len != 0) std::memcpy(arena_push(arena, prefix.len, 1), prefix.data, prefix.len);
         char text[1024] = {};
-        u32 len = class_instance_text(s, owner, owner_inst, text, sizeof(text));
+        // (By the template's first class, which names its instances' type.)
+        u32 len = class_instance_text(s, p->decls.data[s->insts.data[owner_inst].tmpl].target, owner_inst, text, sizeof(text));
         if (len == 0) {
             arena_reset_to(arena, start);
             return Str{};
@@ -1027,7 +1028,9 @@ bool function_name_place(Typer* t, u32* owner, Str* prefix, u32* owner_inst) {
         u32 class_inst = kind == DeclKind::ClassTemplate ? t->body_inst : kind == DeclKind::FunctionTemplate && member ? in.parent : 0;
         if (class_inst != 0) {
             const Inst& ci = s->insts.data[class_inst];
-            if (!member || ci.parent != 0 || ci.tmpl == 0 || p->decls.data[ci.tmpl].kind != DeclKind::ClassTemplate || p->decls.data[ci.tmpl].target != scope.owner ||
+                    if (!member || ci.parent != 0 || ci.tmpl == 0 || p->decls.data[ci.tmpl].kind != DeclKind::ClassTemplate ||
+                p->decls.data[scope.owner].parent == 0 || p->decls.data[p->decls.data[scope.owner].parent].kind != DeclKind::ClassTemplate ||
+                template_key(s, p->decls.data[scope.owner].parent) != template_key(s, ci.tmpl) ||
                 (ci.flags & (kInstDependent | kInstRaw))) {
                 return false;
             }
@@ -1035,7 +1038,9 @@ bool function_name_place(Typer* t, u32* owner, Str* prefix, u32* owner_inst) {
         } else if (in.parent != 0 || kind != DeclKind::FunctionTemplate) {
             return false;
         }
-    } else if (fn.flags & kDeclTemplated) {
+    } else if ((fn.flags & kDeclTemplated) || decl_is_dependent(s, t->function)) {
+        // (A member of a class template typed with no instance: what its name is there is not
+        // known.)
         return false;
     }
     *owner = member ? scope.owner : fn.parent;

@@ -12,11 +12,13 @@ template <class R> struct Fit {
 template <class A, int N> struct Two { const char* get() { return __FUNCTION__; } };
 }
 namespace n { struct P {}; template <class T> struct Q {}; enum class F { f1 }; }
+template <class A> struct Fwd;
+template <class A> struct Fwd { const char* g() { return __FUNCTION__; } };
 template <class A> struct T1 { const char* g() { return __FUNCTION__; } };
 template <bool B, class C = int> struct T3 { const char* g() { return __FUNCTION__; } };
 int run() {
   gte::Fit<float> f(3);
   gte::Two<gte::Fit<int>*, 3> t;
   return hash(f.a) + hash(f.get()) + hash(f.st()) + hash(f.v()) + hash(f.tm(1)) + hash(f.fu()) + hash(t.get()) +
-         hash(T1<n::Q<n::Q<bool>>>().g()) + hash(T1<const n::P*>().g()) + hash(T1<n::F>().g()) + hash(T3<true>().g()) + hash(T1<unsigned long long>().g());
+         hash(T1<n::Q<n::Q<bool>>>().g()) + hash(T1<const n::P*>().g()) + hash(T1<n::F>().g()) + hash(T3<true>().g()) + hash(T1<unsigned long long>().g()) + hash(Fwd<n::P>().g());
 }

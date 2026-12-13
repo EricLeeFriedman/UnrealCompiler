@@ -47,31 +47,32 @@ L0:
   %m2 = alloca [1 x i8], align 1
   %m3 = alloca [1 x i8], align 1
   %m4 = alloca [1 x i8], align 1
-  %v58 = alloca [16 x i8], align 8
-  %v59 = alloca [1 x i8], align 1
-  %t0 = call ptr @"??0?$Fit@M@gte@@QEAA@H@Z"(ptr %v58, i32 3)
-  %t1 = getelementptr inbounds i8, ptr %v58, i64 8
+  %m5 = alloca [1 x i8], align 1
+  %v66 = alloca [16 x i8], align 8
+  %v67 = alloca [1 x i8], align 1
+  %t0 = call ptr @"??0?$Fit@M@gte@@QEAA@H@Z"(ptr %v66, i32 3)
+  %t1 = getelementptr inbounds i8, ptr %v66, i64 8
   %t2 = load ptr, ptr %t1, align 8
   %t3 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t2)
-  %t4 = call ptr @"?get@?$Fit@M@gte@@QEAAPEBDXZ"(ptr %v58)
+  %t4 = call ptr @"?get@?$Fit@M@gte@@QEAAPEBDXZ"(ptr %v66)
   %t5 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t4)
   %t6 = add nsw i32 %t3, %t5
   %t7 = call ptr @"?st@?$Fit@M@gte@@SAPEBDXZ"()
   %t8 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t7)
   %t9 = add nsw i32 %t6, %t8
-  %t10 = load ptr, ptr %v58, align 8
+  %t10 = load ptr, ptr %v66, align 8
   %t11 = getelementptr inbounds ptr, ptr %t10, i64 0
   %t12 = load ptr, ptr %t11, align 8
-  %t13 = call ptr %t12(ptr %v58)
+  %t13 = call ptr %t12(ptr %v66)
   %t14 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t13)
   %t15 = add nsw i32 %t9, %t14
-  %t16 = call ptr @"??$tm@H@?$Fit@M@gte@@QEAAPEBDH@Z"(ptr %v58, i32 1)
+  %t16 = call ptr @"??$tm@H@?$Fit@M@gte@@QEAAPEBDH@Z"(ptr %v66, i32 1)
   %t17 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t16)
   %t18 = add nsw i32 %t15, %t17
-  %t19 = call ptr @"?fu@?$Fit@M@gte@@QEAAPEBDXZ"(ptr %v58)
+  %t19 = call ptr @"?fu@?$Fit@M@gte@@QEAAPEBDXZ"(ptr %v66)
   %t20 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t19)
   %t21 = add nsw i32 %t18, %t20
-  %t22 = call ptr @"?get@?$Two@PEAU?$Fit@H@gte@@$02@gte@@QEAAPEBDXZ"(ptr %v59)
+  %t22 = call ptr @"?get@?$Two@PEAU?$Fit@H@gte@@$02@gte@@QEAAPEBDXZ"(ptr %v67)
   %t23 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t22)
   %t24 = add nsw i32 %t21, %t23
   call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
@@ -94,7 +95,11 @@ L0:
   %t37 = call ptr @"?g@?$T1@_K@@QEAAPEBDXZ"(ptr %m4)
   %t38 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t37)
   %t39 = add nsw i32 %t36, %t38
-  ret i32 %t39
+  call void @llvm.memset.p0.i64(ptr align 1 %m5, i8 0, i64 1, i1 false)
+  %t40 = call ptr @"?g@?$Fwd@UP@n@@@@QEAAPEBDXZ"(ptr %m5)
+  %t41 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t40)
+  %t42 = add nsw i32 %t39, %t41
+  ret i32 %t42
 }
 
 define linkonce_odr dso_local ptr @"??0?$Fit@M@gte@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
@@ -205,6 +210,15 @@ L0:
 
 $"?g@?$T1@_K@@QEAAPEBDXZ" = comdat any
 
+define linkonce_odr dso_local ptr @"?g@?$Fwd@UP@n@@@@QEAAPEBDXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret ptr @.str.11
+}
+
+$"?g@?$Fwd@UP@n@@@@QEAAPEBDXZ" = comdat any
+
 @"??_7?$Fit@M@gte@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?v@?$Fit@M@gte@@UEAAPEBDXZ"], comdat, align 8
 
 $"??_7?$Fit@M@gte@@6B@" = comdat any
@@ -213,7 +227,7 @@ define linkonce_odr dso_local ptr @"?v@?$Fit@M@gte@@UEAAPEBDXZ"(ptr %this) comda
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.11
+  ret ptr @.str.12
 }
 
 $"?v@?$Fit@M@gte@@UEAAPEBDXZ" = comdat any
@@ -240,7 +254,9 @@ $"?v@?$Fit@M@gte@@UEAAPEBDXZ" = comdat any
 
 @.str.10 = private unnamed_addr constant [26 x i8] c"T1<unsigned long long>::g\00", align 1
 
-@.str.11 = private unnamed_addr constant [27 x i8] c"virtual gte::Fit<float>::v\00", align 1
+@.str.11 = private unnamed_addr constant [20 x i8] c"Fwd<struct n::P>::g\00", align 1
+
+@.str.12 = private unnamed_addr constant [27 x i8] c"virtual gte::Fit<float>::v\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

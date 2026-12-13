@@ -909,7 +909,8 @@ bool needs_destruction(Sema* s, QualType type, u32 depth) {
 
 // The class's own destructor (`name` kNameDestructor), copy constructor or copy assignment:
 // the function of that name that takes one of its own class, or for the destructor the one
-// declared. 0 if the class has none of its own, or it is "= default" or "= delete".
+// declared. 0 if the class has none of its own, or it is "= default" or "= delete" (or,
+// `moving`, the move is "= default").
 u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = false) {
     const Parser* p = s->p;
     QualType self = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
@@ -917,11 +918,19 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
     u32 inst = layout->inst;
     u32 copy = 0;
     u32 move = 0;
+    bool defaulted_move = false;
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         // ("friend A::A(const B&);" in B is A's.)
         if (d.kind != DeclKind::Function || d.name != name || (d.flags & kDeclFriend)) continue;
         const DeclSyntax* fx = syntax_or_null(s, child);
+        if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && moving && name != kNameDestructor && takes_own_class(s, child, inst, self)) {
+            // (A move declared "= default" beside a copy of the class's own, TDelegate's: the
+            // move is member by member, not the copy, which may come back to the move.)
+            QualType type = decl_type(s, child, inst);
+            const Type ft = canonical_type(s, type);
+            if (ft.kind == TypeKind::Function && ft.c == 1 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::RValueRef) defaulted_move = true;
+        }
         if (fx != nullptr && (fx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) continue;
         if (name == kNameDestructor) return child;
         if (!takes_own_class(s, child, inst, self)) continue;
@@ -934,6 +943,7 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
         if (taken == TypeKind::LValueRef) copy = child;
         if (taken == TypeKind::RValueRef) move = child;
     }
+    if (moving && move == 0 && defaulted_move) return 0;
     return moving && move != 0 ? move : copy;
 }
 

@@ -1,0 +1,23 @@
+int copies = 0;
+struct Base {
+  int v;
+  Base& operator=(Base&& o) { v = o.v; o.v = 0; return *this; }
+};
+template <class F> struct Box : Base {
+  Box& operator=(const Box& o) { ++copies; Box local; local.v = o.v + 1; *this = static_cast<Box&&>(local); return *this; }
+  Box& operator=(Box&&) = default;
+};
+struct Plain {
+  int v;
+  Plain& operator=(const Plain& o) { ++copies; v = o.v * 100; return *this; }
+  Plain& operator=(Plain&&) = default;
+};
+int run() {
+  Box<int> a; a.v = 4;
+  Box<int> b; b.v = 0;
+  b = a;
+  Plain c; c.v = 3;
+  Plain d; d.v = 0;
+  d = static_cast<Plain&&>(c);
+  return copies * 1000 + b.v * 10 + d.v;
+}

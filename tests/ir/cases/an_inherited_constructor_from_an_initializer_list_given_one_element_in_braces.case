@@ -1,0 +1,33 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+struct Material { int v; };
+struct Mesh { int m; };
+struct Component { int c; };
+template<typename T> struct Array {
+  T items[4]; int n;
+  Array() : n(0) {}
+  Array(std::initializer_list<T> l) : n(0) { for (unsigned long long i = 0; i < l.size(); ++i) items[n++] = l.begin()[i]; }
+  int Num() const { return n; }
+};
+class MaterialArray : public Array<const Material*> { public: using Array::Array; };
+struct Builder {
+  int Add(const Mesh* m, const MaterialArray& a = {}, int lod = -1) { return a.Num() * 10 + a.items[0]->v + lod; }
+  int Add(const Component* c, const MaterialArray& a = {}, int lod = -1) { return a.Num() * 100; }
+};
+int run() {
+  Material mat = {4};
+  const Material* p = &mat;
+  Mesh mesh = {2};
+  const Mesh* pm = &mesh;
+  Builder b;
+  MaterialArray two = { p, p };
+  return b.Add(pm, { p }) + two.Num() * 1000;
+}

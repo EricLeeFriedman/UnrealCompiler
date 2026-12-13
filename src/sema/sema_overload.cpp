@@ -3120,6 +3120,46 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
         out.why = kWhyTooMany;
     }
+    u32 list_env = env;
+    if (braces && inherits && !takes_list) {
+        // (Inherited, a base's constructor from a std::initializer_list: braces mean it as they
+        // would the class's own, "FGLTFMaterialArray({ Material })" of "using TArray::TArray".)
+        for (u32 level = 0; level < levels; ++level) {
+            u32 base_scope = p->decls.data[base_defs[level]].own_scope;
+            const u32* base_found = base_scope != 0 ? p->names.find((u64{base_scope} << 32) | kNameConstructor) : nullptr;
+            u32 base_steps = 0;
+            for (u32 x = base_found != nullptr ? *base_found : 0; x != 0 && base_steps < 256; x = p->decls.data[x].prev_named) {
+                const Decl& d = p->decls.data[x];
+                if (d.scope != base_scope) continue;
+                ++base_steps;
+                if (d.kind != DeclKind::Function) continue;
+                QualType type = decl_type(s, x, base_envs[level]);
+                if (type == 0 || is_unresolved(s, type)) continue;
+                const Type ft = canonical_type(s, type);
+                if (ft.kind != TypeKind::Function || ft.c == 0) continue;
+                const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+                const Type by_value = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical_type(s, first.a) : first;
+                if (by_value.kind != TypeKind::Record || by_value.d == 0) continue;
+                u32 tmpl = s->insts.data[by_value.d].tmpl;
+                Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
+                if (name.len != 16 || std::memcmp(name.data, "initializer_list", 16) != 0) continue;
+                takes_list = true;
+                ++list_constructors;
+                const Inst& list = s->insts.data[by_value.d];
+                const TArg element = list.arg_count == 1 ? s->targs.data[list.first_arg] : TArg{};
+                QualType element_type = element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) ? canonical(s, element.type) : kAnyElements;
+                any_element = any_element == 0 || any_element == element_type ? element_type : kAnyElements;
+                u32 count = 0;
+                bool pack = false;
+                if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && required_params(s, x, &count, &pack) <= 1) {
+                    ++list_alone;
+                    list_constructor = x;
+                    list_element = element.type;
+                    list_env = base_envs[level];
+                }
+            }
+        }
+    }
     bool same_class_argument = argc == 1 && (canonical(s, args[0].type) & ~kQualMask) == self;
     if (braces) {
         if (takes_list && argc == 0 && !default_ctor && !inherits && list_constructors == 1 && list_constructor != 0) {
@@ -3132,7 +3172,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             out.value.type = self;
             out.value.category = kPrvalue;
             out.decl = list_constructor;
-            out.inst = env;
+            out.inst = list_env;
             out.list_element = list_element;
             return out;
         }
@@ -3162,7 +3202,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     out.value.type = self;
                     out.value.category = kPrvalue;
                     out.decl = list_constructor;
-                    out.inst = env;
+                    out.inst = list_env;
                     out.list_element = list_element;
                     return out;
                 }
@@ -3183,7 +3223,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     out.value.type = self;
                     out.value.category = kPrvalue;
                     out.decl = list_constructor;
-                    out.inst = env;
+                    out.inst = list_env;
                     out.list_element = list_element;
                     return out;
                 }

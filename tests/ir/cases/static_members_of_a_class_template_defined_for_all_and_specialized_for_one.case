@@ -1,0 +1,9 @@
+// A class template's static member defined for every instance outside the class, and explicitly specialized for one: each instance's from the definition that is its own.
+int made = 0;
+struct R { int a; R(int x) : a(x) { ++made; } };
+template <typename T> struct S { static R r; static int n; };
+template <typename T> R S<T>::r(static_cast<int>(sizeof(T)));
+template <> R S<double>::r(77);
+template <typename T> int S<T>::n = static_cast<int>(sizeof(T)) * 2;
+template <> int S<char>::n = 50;
+int run() { return (S<char>::r.a == 1 ? 1 : 0) + (S<double>::r.a == 77 ? 2 : 0) + (S<int>::r.a == 4 ? 4 : 0) + (S<char>::n == 50 ? 8 : 0) + (S<short>::n == 4 ? 16 : 0) + (made == 3 ? 32 : 0); }

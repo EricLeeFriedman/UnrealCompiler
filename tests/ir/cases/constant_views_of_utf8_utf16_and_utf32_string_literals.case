@@ -1,0 +1,11 @@
+// Constexpr views of u8"", u"" and U"" string literals, made by a constructor or a literal operator, as namespace constants and static inline members: constant bytes pointing at the characters, readable before any initializer runs.
+template <typename C> struct View { const C* data; int size; constexpr View(const C* d, int n) : data(d), size(n) {} };
+constexpr View<char8_t> operator""_U8SV(const char8_t* s, decltype(sizeof(0)) n) { return View<char8_t>(s, (int)n); }
+struct Decl { static inline constexpr View<char8_t> TypeName = u8"Core::FCancellationError"_U8SV; };
+constexpr View<char8_t> A(u8"Coreé", 6);
+constexpr View<char16_t> B(u"xé\U0001F600", 4);
+constexpr View<char32_t> C(U"x\U0001F600", 2);
+int read_early();
+int early = read_early();
+int read_early() { return Decl::TypeName.size + Decl::TypeName.data[1] + A.size + A.data[4] + B.size + B.data[1] + B.data[2] + C.size + (int)(C.data[1] & 0xFFFF); }
+int run() { return early == read_early() && early == 24 + 'o' + 6 + 0xC3 + 4 + 0xE9 + 0xD83D + 2 + 0xF600 ? 1 : 0; }

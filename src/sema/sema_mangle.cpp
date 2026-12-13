@@ -2244,7 +2244,9 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var) return false;
     // (A member function defined for one instance of its class template, "template <> void
     // C<int>::f() {}", is that instance's member like any other.)
-    bool for_instance = d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && inst != 0 && specialized_member_inst(s, decl) == inst;
+    // (Or a static data member's, "template <> const FVector3f FVector3f::ZeroVector(0, 0, 0);",
+    // named through an alias of the instance.)
+    bool for_instance = (d.kind == DeclKind::Function || d.kind == DeclKind::Var) && (d.flags & kDeclSpecialization) && inst != 0 && specialized_member_inst(s, decl) == inst;
     // (So is a variable template's specialization chosen for an instance, "template <class T>
     // constexpr X v<T*> = ...": named as the template's instance.)
     if (d.kind == DeclKind::Var && (d.flags & kDeclSpecialization) && inst != 0 && s->insts.data[inst].pattern == decl && s->insts.data[inst].tmpl != 0 &&

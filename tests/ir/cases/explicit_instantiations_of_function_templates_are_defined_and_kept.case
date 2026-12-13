@@ -1,0 +1,21 @@
+struct MathLib {
+  template <class T> static T clamp_up(T a);
+  template <class T> T twice(T a) const { return a * 2; }
+};
+template <class T> T MathLib::clamp_up(T a) { return a < 0 ? 0 : a + 1; }
+template __declspec(dllexport) int MathLib::clamp_up<int>(int);
+template long MathLib::clamp_up<long>(long);
+template int MathLib::twice<int>(int) const;
+
+template <class T> T square(T a) { return a * a; }
+template __declspec(dllexport) short square<short>(short);
+template char square(char);
+extern template int square<int>(int);
+
+template <class T, class U> T convert(U u) { return (T)u + 1; }
+template double convert<double, int>(int);
+
+int run() {
+  MathLib m;
+  return MathLib::clamp_up(-3) + MathLib::clamp_up(4) + m.twice(5) + square((short)6) + (int)convert<double>(8);
+}

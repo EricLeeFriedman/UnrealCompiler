@@ -1,0 +1,13 @@
+// Static members of class templates and variable templates made at start: each instance's made once, before run(), with its own value.
+int made = 0;
+struct R { int a; R(int x) : a(x) { ++made; } };
+template <typename T> struct S { static R r; static inline R ir{static_cast<int>(sizeof(T)) * 10}; };
+template <typename T> R S<T>::r(static_cast<int>(sizeof(T)));
+template <typename T> R vt(static_cast<int>(sizeof(T)) + 100);
+template <typename T> inline const int ci = static_cast<int>(sizeof(T)) * 3;
+int use() { return S<char>::r.a + S<int>::r.a + S<char>::ir.a + vt<short>.a + vt<double>.a + ci<int> + ci<char>; }
+int run() {
+  int before = made;
+  int v = use();
+  return (v == 1 + 4 + 10 + 102 + 108 + 12 + 3 ? 1 : 0) + (before == 5 && made == 5 ? 2 : 0);
+}

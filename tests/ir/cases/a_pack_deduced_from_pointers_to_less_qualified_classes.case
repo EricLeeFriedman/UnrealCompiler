@@ -1,0 +1,12 @@
+// A pack deduced from pointers to classes given to "const Cs*... cs", the pointees qualified
+// as the pattern's are: TEDS's FTestQueryFunctionResponse::SetConstColumns(&Column), with a
+// constraint on each, beside a single parameter "const T*" and "Cs*...".
+template <class T> concept TCol = requires { T::Id(); };
+struct A { static int Id() { return 3; } int v; };
+struct B { static int Id() { return 5; } int v; };
+struct R {
+  int sum = 0;
+  template <TCol... C> void SetConst(const C*... cs) { ((sum += C::Id() + cs->v), ...); }
+  template <TCol... C> void SetMut(C*... cs) { ((sum += C::Id() * cs->v), ...); }
+};
+int run() { R r; A a{1}; B b{2}; r.SetMut(&a); r.SetConst(&b); r.SetConst(&a, &b); const A ca{4}; r.SetConst(&ca); return r.sum; }

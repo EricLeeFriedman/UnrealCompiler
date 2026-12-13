@@ -1178,6 +1178,18 @@ static QualType base_of_template(Sema* s, Entity cls, u32 decl) {
 // One parameter type of the function against one argument of the call. What the language
 // allows beyond an exact match is tried in turn: a reference or a pointer to a more qualified
 // type than the argument's, and a specialization "TFoo<T>" for an argument derived from one.
+// An argument's pointer type `from` with the qualifiers the pattern's pointee has added to its
+// own pointee, "const B*" for "B*" given to "const Cs*... cs": a qualification conversion, as
+// [temp.deduct.call]/4.2 allows, for an element of a pack deduced from several arguments.
+static QualType with_pattern_pointee_quals(Sema* s, QualType pattern, QualType from) {
+    const Type pt = type_of(s, canonical(s, pattern));
+    const Type ft = type_of(s, from);
+    if (pt.kind != TypeKind::Pointer || ft.kind != TypeKind::Pointer) return from;
+    u32 more = qt_quals(canonical(s, pt.a));
+    if (more == 0) return from;
+    return type_pointer(s, canonical(s, ft.a) | more) | qt_quals(from);
+}
+
 bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     Sema* s = d->s;
     // ("&f" of function templates: the parameter is not deduced from it, [temp.deduct.call]/6.)
@@ -1634,6 +1646,7 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
                     if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
                     if (at.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
                     from &= ~kQualMask;
+                    from = with_pattern_pointee_quals(s, pattern, from);
                 }
                 list[k] = type_arg(from);
             }
@@ -2504,6 +2517,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
                 if (at.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
                 from &= ~kQualMask;
+                from = with_pattern_pointee_quals(s, pattern, from);
             }
             list[k] = type_arg(from);
         }

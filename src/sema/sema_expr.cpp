@@ -940,24 +940,104 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
     return lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
 }
 
+// A class template's instance as clang-cl prints it in __FUNCTION__, "gte::Two<struct gte::Fit<int> *, 3>":
+// sema_print_type's text without the "struct " or "class " before it. 0 if it does not fit.
+static u32 class_instance_text(Sema* s, u32 cls, u32 inst, char* out, u32 cap) {
+    u32 len = sema_print_type_to(s, type_record(s, cls, inst), out, cap);
+    if (len == 0 || len >= cap) return 0;
+    const Str keys[3] = {str_lit("class "), str_lit("struct "), str_lit("union ")};
+    for (const Str& key : keys) {
+        if (len > key.len && std::memcmp(out, key.data, key.len) == 0) {
+            std::memmove(out, out + key.len, len - key.len);
+            len -= static_cast<u32>(key.len);
+            break;
+        }
+    }
+    // (Where clang-cl's printing differs: "bool", not "_Bool", and ">>" closing arguments.)
+    auto ident = [](char c) { return c == '_' || (c >= '0' && c <= '9') || ((c | 0x20) >= 'a' && (c | 0x20) <= 'z'); };
+    u32 to = 0;
+    for (u32 from = 0; from < len;) {
+        if (from + 3 <= len && std::memcmp(out + from, "> >", 3) == 0) {
+            out[to++] = '>';
+            from += 2;
+            continue;
+        }
+        if (from + 5 <= len && std::memcmp(out + from, "_Bool", 5) == 0 && (from == 0 || !ident(out[from - 1])) && (from + 5 == len || !ident(out[from + 5]))) {
+            std::memcpy(out + to, "bool", 4);
+            to += 4;
+            from += 5;
+            continue;
+        }
+        out[to++] = out[from++];
+    }
+    return to;
+}
+
+// "__FUNCTION__" (qualified) or "__func__" in a member of a class template's instance.
+static Str instance_member_name(Typer* t, bool qualified, u32 owner, u32 owner_inst, Str prefix, Arena* arena) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl& fn = p->decls.data[t->function];
+    // "static gte::Fit<float>::st": the class's instance as clang-cl prints it.
+    Str name = {};
+    if (fn.name != 0 && fn.name < kNameSpecial) {
+        name = ident_text(s, fn.name);
+    } else if (fn.name == kNameConstructor || fn.name == kNameDestructor) {
+        name = p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial ? ident_text(s, p->decls.data[owner].name) : Str{};
+    }
+    if (name.len == 0) return Str{};
+    u64 start = arena->pos;
+    if (qualified) {
+        if (prefix.len != 0) std::memcpy(arena_push(arena, prefix.len, 1), prefix.data, prefix.len);
+        char text[1024] = {};
+        u32 len = class_instance_text(s, owner, owner_inst, text, sizeof(text));
+        if (len == 0) {
+            arena_reset_to(arena, start);
+            return Str{};
+        }
+        std::memcpy(arena_push(arena, len + 2, 1), text, len);
+        std::memcpy(reinterpret_cast<char*>(arena->base) + arena->pos - 2, "::", 2);
+    }
+    if (fn.name == kNameDestructor) *static_cast<char*>(arena_push(arena, 1, 1)) = '~';
+    std::memcpy(arena_push(arena, name.len, 1), name.data, name.len);
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
 // Where "__FUNCTION__" puts the function the typer is in: the class or namespace it is a member
 // of (for a member defined outside its class, the class), and what clang-cl writes before its
 // name, "static " or "virtual ". Only for a function in no template, or a function template's
 // function in no class template (named without its arguments, as clang-cl names it). False for
-// the others, which are spelled in ways not followed.
-bool function_name_place(Typer* t, u32* owner, Str* prefix) {
+// the others, which are spelled in ways not followed. Or a member of a class template's
+// instance that is in no other ("gte::Fit<float>::Fit"), whose instance is *owner_inst then,
+// printed whole by class_instance_text.
+bool function_name_place(Typer* t, u32* owner, Str* prefix, u32* owner_inst) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Decl& fn = p->decls.data[t->function];
+    *owner_inst = 0;
     if (fn.kind != DeclKind::Function || (fn.flags & kDeclSpecialization) || t->in_template) return false;
+    const Scope& scope = p->scopes.data[fn.scope];
+    bool member = scope.kind == ScopeKind::Class && scope.owner != 0 && !(fn.flags & kDeclFriend);
     if (t->body_inst != 0) {
         const Inst& in = s->insts.data[t->body_inst];
-        if (!(fn.flags & kDeclTemplated) || in.parent != 0 || in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::FunctionTemplate) return false;
+        if (in.tmpl == 0) return false;
+        DeclKind kind = p->decls.data[in.tmpl].kind;
+        if (kind != DeclKind::ClassTemplate && !(fn.flags & kDeclTemplated)) return false;
+        // (A member function template's instance is in its class's.)
+        u32 class_inst = kind == DeclKind::ClassTemplate ? t->body_inst : kind == DeclKind::FunctionTemplate && member ? in.parent : 0;
+        if (class_inst != 0) {
+            const Inst& ci = s->insts.data[class_inst];
+            if (!member || ci.parent != 0 || ci.tmpl == 0 || p->decls.data[ci.tmpl].kind != DeclKind::ClassTemplate || p->decls.data[ci.tmpl].target != scope.owner ||
+                (ci.flags & (kInstDependent | kInstRaw))) {
+                return false;
+            }
+            *owner_inst = class_inst;
+        } else if (in.parent != 0 || kind != DeclKind::FunctionTemplate) {
+            return false;
+        }
     } else if (fn.flags & kDeclTemplated) {
         return false;
     }
-    const Scope& scope = p->scopes.data[fn.scope];
-    bool member = scope.kind == ScopeKind::Class && scope.owner != 0 && !(fn.flags & kDeclFriend);
     *owner = member ? scope.owner : fn.parent;
     // (A function template's function is in the template, which is in the namespace.)
     if (*owner != 0 && p->decls.data[*owner].kind == DeclKind::FunctionTemplate) *owner = p->decls.data[*owner].parent;
@@ -1015,7 +1095,15 @@ Expr function_name_type(Typer* t, const Node& n) {
     const Decl& fn = p->decls.data[t->function];
     u32 owner = 0;
     Str prefix = {};
-    if (!function_name_place(t, &owner, &prefix)) return unknown();
+    u32 owner_inst = 0;
+    if (!function_name_place(t, &owner, &prefix, &owner_inst)) return unknown();
+    if (owner_inst != 0) {
+        Temp temp = temp_begin(&s->scratch);
+        u64 length = instance_member_name(t, qualified, owner, owner_inst, prefix, &s->scratch).len;
+        temp_end(temp);
+        if (length == 0) return unknown();
+        return lvalue(type_array(s, type_builtin(s, wide ? Builtin::WChar : Builtin::Char) | kQualConst, length + 1, false));
+    }
     u64 length = qualified ? prefix.len : 0;
     if (fn.name != 0 && fn.name < kNameSpecial) {
         length += ident_text(s, fn.name).len;
@@ -10440,7 +10528,15 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
         // (Without the "static " or "virtual " the function's own __FUNCTION__ has.)
         u32 owner = 0;
         Str prefix = {};
-        if (function_name_place(&outer, &owner, &prefix) && prefix.len != 0 && name.len >= prefix.len) {
+        u32 owner_inst = 0;
+        bool placed = function_name_place(&outer, &owner, &prefix, &owner_inst);
+        if (owner_inst != 0) {
+            // (A lambda in a member of a class template's instance: its parameters' types are
+            // not printed as clang prints them there.)
+            arena_reset_to(arena, start);
+            return Str{};
+        }
+        if (placed && prefix.len != 0 && name.len >= prefix.len) {
             char* text = reinterpret_cast<char*>(arena->base) + start;
             std::memmove(text, text + prefix.len, name.len - prefix.len);
             arena->pos -= prefix.len;
@@ -10665,7 +10761,9 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     const Decl& fn = p->decls.data[t->function];
     u32 owner = 0;
     Str prefix = {};
-    if (!function_name_place(t, &owner, &prefix)) return Str{};
+    u32 owner_inst = 0;
+    if (!function_name_place(t, &owner, &prefix, &owner_inst)) return Str{};
+    if (owner_inst != 0) return instance_member_name(t, qualified, owner, owner_inst, prefix, arena);
     // "static " or "virtual ", the scopes outermost first, then the name.
     u32 chain[32] = {};
     u32 count = 0;

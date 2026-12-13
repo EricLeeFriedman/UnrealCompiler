@@ -21442,7 +21442,11 @@ static bool export_instance_specials(Module* m, IrStats* stats, u32* scanned) {
         // (Only one laid out already: one only named is not made here.)
         const RecordLayout* layout = sema_layout_if_done(s, type_record(s, tag_key(s, td.target), i));
         if (layout == nullptr || layout->inst != i) continue;
-        if (!class_is_exported(s, layout->decl) && !class_is_exported(s, td.target)) continue;
+        // (An explicit specialization, "template<> class X<int> {...};", is exported only where it
+        // says so itself, as clang-cl does: not because its primary template is.)
+        const Decl& ld = p->decls.data[layout->decl];
+        bool explicit_specialization = (ld.flags & kDeclSpecialization) && !(ld.flags & kDeclTemplated) && is_explicit_specialization(s, layout->decl);
+        if (!class_is_exported(s, layout->decl) && (explicit_specialization || !class_is_exported(s, td.target))) continue;
         if (class_has_declspec(s, layout->decl, str_lit("dllimport"))) continue;
         export_class_specials(m, layout_type(s, layout), stats, 0);
         any = true;

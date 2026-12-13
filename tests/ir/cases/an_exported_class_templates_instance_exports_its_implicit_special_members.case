@@ -1,6 +1,8 @@
 // "template <class T> struct __declspec(dllexport) C {...};": an instance laid out here exports
 // its implicit special members (constructors, assignments, destructor), as clang-cl does, so
 // other modules that import the instance link. Its other members are exported only where used.
+// An explicit specialization that does not say dllexport itself, "template <> struct Box<char>",
+// is not exported.
 struct Counter {
   int* hits;
   Counter() : hits(nullptr) {}
@@ -13,6 +15,10 @@ template <class T> struct __declspec(dllexport) Box {
   Counter c;
   int get() const { return v; }
   int unused() const { return -1; }
+};
+template <> struct Box<char> {
+  char v;
+  Counter c;
 };
 template <class T> struct __declspec(dllexport) Plain {
   T a;
@@ -28,6 +34,13 @@ int run() {
     Box<int> z;
     z = y;
     hits += z.get();
+  }
+  {
+    Box<char> b;
+    b.v = 3;
+    b.c.hits = &hits;
+    Box<char> d = b;
+    hits += d.v;
   }
   Plain<short> p = {1, 2};
   Plain<short> q = p;

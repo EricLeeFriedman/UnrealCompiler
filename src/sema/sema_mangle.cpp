@@ -730,6 +730,8 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
     } else {
         QualType result = canonical(s, ft.a);
         const Type rc = type_of(s, result);
+        // (Written as the function type has it, when that is the type as written.)
+        QualType written_result = canonical(s, ft.a) == result ? ft.a : result;
         // A class or an enum returned by value is written with its qualifiers before it.
         // So is any other type returned with qualifiers: "const int f()" is "?BH".
         if (rc.kind == TypeKind::Record || rc.kind == TypeKind::Enum || rc.kind == TypeKind::Vector ||
@@ -737,7 +739,7 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
             put(m, '?');
             put(m, qualifier_code(qt_quals(result)));
         }
-        if (!put_type(m, result, false)) return false;
+        if (!put_type(m, written_result, false)) return false;
     }
     if (ft.c == 0 && !(ft.flags & kTypeVariadic)) {
         put(m, 'X');
@@ -750,8 +752,13 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
                 declared = p->decls.data[declared].next;
             }
             u32 own = 0;
+            // (A function type's own parameter, with no declaration: the qualifiers its type is
+            // written with, which only a type as written keeps; see written_function.)
+            if (fn == 0) own = qt_quals(canonical(s, s->type_lists.data[ft.b + i])) & (kQualConst | kQualVolatile);
+            QualType raw = s->type_lists.data[ft.b + i];
             if (declared != 0) {
                 QualType written = decl_type(s, declared, m->inst);
+                if (written != 0 && !is_unresolved(s, written)) raw = written;
                 if (written != 0 && !is_unresolved(s, written)) own = qt_quals(canonical(s, written)) & (kQualConst | kQualVolatile | kQualRestrict);
                 // "T a[]" is "T* const a" in a name.
                 if (written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Array) own |= kQualConst;
@@ -794,8 +801,13 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
                 }
             }
             if (seen) continue;
+            // (A pointer to a function is written as the parameter is, so that the function's
+            // own parameters keep their qualifiers; see written_function.)
+            bool as_written = (canonical(s, raw) & ~kQualMask) == (param & ~kQualMask);
+            QualType written = type_of(s, param).kind == TypeKind::Pointer ? (as_written ? (raw & ~kQualMask) | own : key)
+                                                                              : (as_written ? raw & ~kQualMask : param) | (own & kQualRestrict);
             u64 before = m->out->pos;
-            if (!put_type(m, type_of(s, param).kind == TypeKind::Pointer ? key : param | (own & kQualRestrict), false)) return false;
+            if (!put_type(m, written, false)) return false;
             if (m->out->pos - before > 1 && m->type_count < 10) m->types[m->type_count++] = key;
         }
         put(m, (ft.flags & kTypeVariadic) ? 'Z' : '@');
@@ -973,6 +985,27 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
     return ok;
 }
 
+// `type` without the names it is written with: typedefs, "using" aliases and written names.
+static QualType written_sugar_off(Sema* s, QualType type) {
+    for (u32 steps = 0; steps < 32; ++steps) {
+        const Type t = type_of(s, type);
+        if (t.kind == TypeKind::Typedef) type = t.b;
+        else if (t.kind == TypeKind::Written) type = t.a;
+        else break;
+    }
+    return type;
+}
+
+// For `type`, a pointer or reference to a function, perhaps through typedefs: the function type
+// as written, whose parameters keep their own qualifiers; else `canon`, the canonical one.
+static Type written_function(Sema* s, QualType type, TypeKind kind, const Type& canon) {
+    QualType at = written_sugar_off(s, type);
+    if (type_of(s, at).kind != kind) return canon;
+    const Type written = type_of(s, written_sugar_off(s, type_of(s, at).a));
+    if (written.kind != TypeKind::Function || written.c != canon.c || written.flags != canon.flags) return canon;
+    return written;
+}
+
 bool put_type(Mangler* m, QualType type, bool is_parameter) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -1002,7 +1035,9 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             if (pc.kind == TypeKind::Function) {
                 if (pc.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) return false;
                 put(m, '6');
-                return put_function(m, pc, false);
+                // (The function type as written, not the canonical one: MSVC keeps a pointer
+                // parameter's own qualifiers in it, "void (*)(void* const)" is "P6AXQEAX@Z".)
+                return put_function(m, written_function(s, type, c.kind, pc), false);
             }
             put(m, 'E');  // a 64-bit pointer
             if (qt_quals(q) & kQualRestrict) put(m, 'I');  // __restrict
@@ -1031,7 +1066,11 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             }
             put(m, qualifier_code(qt_quals(pointee)));
             // A pointer pointed to says its own qualifiers again, in its letter.
-            return put_type(m, pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer ? pointee : pointee & ~kQualMask, false);
+            // (What it points to as written, with the same qualifiers: see written_function.)
+            QualType at = pointee;
+            QualType outer = written_sugar_off(s, type);
+            if (type_of(s, outer).kind == c.kind && canonical(s, type_of(s, outer).a) == pointee) at = type_of(s, outer).a;
+            return put_type(m, pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer ? at : at & ~kQualMask, false);
         }
         case TypeKind::MemberPointer: {
             // A pointer to a member: "P" (its own qualifiers as a pointer's), then for a
@@ -1064,7 +1103,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             if (!function) return put_type(m, member & ~kQualMask, false);
             put(m, 'E');
             put(m, static_cast<char>('A' + ((mc.flags & kTypeConst) ? 1 : 0) + ((mc.flags & kTypeVolatile) ? 2 : 0)));
-            return put_function(m, mc, false);
+            return put_function(m, written_function(s, type, TypeKind::MemberPointer, mc), false);
         }
         case TypeKind::Record:
         case TypeKind::Enum: {
@@ -1519,6 +1558,12 @@ bool mangle_function(Mangler* m, u32 fn) {
     if (type == 0 || is_unresolved(s, type)) return false;
     Type ft = canonical_type(s, type);
     if (ft.kind != TypeKind::Function) return false;
+    {
+        // (The type as written, so that its result keeps a function's parameters' qualifiers;
+        // see written_function.)
+        const Type written = type_of(s, written_sugar_off(s, type));
+        if (written.kind == TypeKind::Function && written.c == ft.c && written.flags == ft.flags && canonical(s, written.a) == canonical(s, ft.a)) ft = written;
+    }
     if (d.name == kNameConversion) {
         // What it returns is what it converts to.
         QualType target = conversion_target(s, fn, m->inst);
@@ -1940,7 +1985,8 @@ bool mangle_variable(Mangler* m, u32 var) {
         return true;
     }
     if (c.kind == TypeKind::Function) return false;
-    if (!put_type(m, q, false)) return false;
+    // (As written, so that a function pointed to keeps its parameters' qualifiers.)
+    if (!put_type(m, type, false)) return false;
     // After the type: for a pointer or a reference, that it is a 64-bit one and the qualifiers
     // of what it points to; for anything else, the variable's own.
     bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;

@@ -984,9 +984,9 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (p->explicit_instantiation != 0 && !ds->is_typedef) {
         // "template void f<int>(int a);" declares nothing new, not even a. (It is noted, for
         // semantic analysis to find the instance it defines: no name finds it.)
-        if (d->is_function && !(d->flags & kNameIsConstructor) && d->name != 0) {
+        if (d->is_function && d->name != 0) {
             u32 scope = d->qualifier_scope != 0 ? d->qualifier_scope : declaring_scope(p, d);
-            u32 noted = declare_unnamed(p, DeclKind::Function, d->name, d->name_tok, scope, kDeclSpecialization);
+            u32 noted = declare_unnamed(p, DeclKind::Function, (d->flags & kNameIsConstructor) ? kNameConstructor : d->name, d->name_tok, scope, kDeclSpecialization);
             DeclSyntax* syntax = syntax_of(p, noted);
             syntax->spec_first = ds->first_tok;
             syntax->spec_end = ds->end_tok;

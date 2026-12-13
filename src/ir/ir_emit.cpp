@@ -18157,6 +18157,7 @@ static void definition_per_thread(Module* m, u64 from, Str name) {
         u64 word = at + name.len + 6;
         for (; word < end && base[word] != '\n'; ++word) {
             if ((word + 7 <= end && std::memcmp(base + word, "global ", 7) == 0) || (word + 9 <= end && std::memcmp(base + word, "constant ", 9) == 0)) break;
+            if (word + 13 <= end && std::memcmp(base + word, "thread_local ", 13) == 0) return;  // (said already)
             while (word < end && base[word] != ' ' && base[word] != '\n') ++word;  // (a word of the linkage)
         }
         if (word >= end || base[word] == '\n') return;
@@ -18734,7 +18735,21 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
 // a constructor, a number from a call): defined as zero bytes, and a function "global.init.<n>"
 // that llvm.global_ctors runs computes it, and has it ended when the program ends if it must
 // be. One that cannot be computed is noted in Module::failed_globals, and is not defined.
+static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, bool specialized);
+
 void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
+    u64 from = arena_pos(m->out);
+    emit_global_made_here(m, var, type, inst, specialized);
+    // (A thread_local one's definition says so: a static member's, "static thread_local T* p;",
+    // made for an instance, too.)
+    Sema* s = m->s;
+    if (!has_specifier(s, var, Kw::thread_local_) || arena_pos(m->out) == from) return;
+    u64 at = arena_pos(m->scratch);
+    if (!sema_mangle(s, var, inst, m->scratch)) return;
+    definition_per_thread(m, from, Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+}
+
+static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
@@ -21079,6 +21094,23 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
         instantiate_members(m, layout, 0);
         if (class_is_exported(s, here.decl) || class_is_exported(s, layout->decl)) export_class_specials(m, layout_type(s, layout), stats, 0);
     }
+    // A member function of a class template's instance, "template X<int>::X(const int&);".
+    for (u32 x = m->pch_object ? 1 : m->prefix_decls; x < (m->pch_object ? m->prefix_decls : p->decls.count); ++x) {
+        const Decl& d = p->decls.data[x];
+        if (x == 0 || d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation)) continue;
+        u32 inst = 0;
+        u32 member = sema_instantiated_member(s, x, &inst);
+        u32 definition = member != 0 ? definition_of(s, member, inst) : 0;
+        if (definition == 0 || !has_body(s, definition)) continue;
+        u64 name_at = arena_pos(m->scratch);
+        if (!sema_mangle(s, member, inst, m->scratch)) continue;
+        Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+        bool exported = sema_declspec(s, member, str_lit("dllexport")) || class_is_exported(s, x);
+        m->instantiated_names.put(hash_str(name), exported ? 2 : 1);
+        bool added = false;
+        m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+        if (added) m->wanted.push(Entity{definition, inst});
+    }
 }
 
 // The special members every exported class defined in the translation unit exports.
@@ -21501,8 +21533,10 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // A variable of a namespace, or a static member's definition outside its class.
         // (Or an explicit specialization of a class template's static member, "template <>
         // const FVector3d FVector3d::ZeroVector(0, 0, 0);": defined here, for that instance.)
+        // (Or of a class inside one: "template <> thread_local FMallocBinned3::FPerThreadFreeBlockLists*
+        // FMallocBinned3::FPerThreadFreeBlockLists::ThreadSingleton = nullptr;".)
         if (where == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner && !(d.flags & kDeclTemplated) &&
-            (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated)) {
+            ((p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated) || decl_is_dependent(s, p->scopes.data[d.scope].owner))) {
             u32 member_inst = specialized_member_inst(s, decl);
             QualType type = member_inst != 0 ? decl_type(s, decl, member_inst) : 0;
             // (One with no initializer only declares the specialization, "template <> const
@@ -21824,7 +21858,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // A variable defined elsewhere: its type here only says how it is aligned, and one
         // that is not plain bytes (an object with a constructor) is named as a byte.
         // (One in another module's DLL is reached through the address the loader fills in.)
-        putf(out, "@\"%.*s\" = external %s global ", S(used.name), is_imported(s, used.decl) ? "dllimport" : "dso_local");
+        // (A thread_local one is each thread's: "static thread_local T* ThreadSingleton;".)
+        putf(out, "@\"%.*s\" = external %s %sglobal ", S(used.name), is_imported(s, used.decl) ? "dllimport" : "dso_local",
+             has_specifier(s, used.decl, Kw::thread_local_) ? "thread_local " : "");
         u64 type_at = arena_pos(out);
         u32 align = 1;
         if (!put_object_type(s, out, decl_type(s, used.decl, used.inst), &align)) {

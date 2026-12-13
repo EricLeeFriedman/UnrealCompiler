@@ -19935,12 +19935,20 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     }
     ensure_block(e);
     put(m->out, str_lit("  ret void\n}\n\n"));
+    // (One that every object file defines and the program keeps once, "__declspec(selectany)"
+    // as DirectXMath's XMGLOBALCONST is: in its comdat, which keeps the entry that runs the
+    // function that makes it, as clang has it. Where the linker keeps another object file's
+    // copy, made as constant bytes there, this one's function is dropped with this copy and
+    // does not write to that one.)
+    bool comdat = false;
+    const char* linkage = own_copy || is_inline ? "internal " : linkage_of(s, var, 0, false, &comdat);
+    if (per_thread) comdat = false;
     if (per_thread) {
         m->thread_init_names.push(init_name);
     } else {
         ++m->global_inits;
         m->global_init_names.push(init_name);
-        m->global_init_keys.push(is_inline ? name : Str{});
+        m->global_init_keys.push(is_inline || comdat ? name : Str{});
     }
     if (temporary.len != 0) {
         // (Its own comdat, for an inline reference's.)
@@ -19959,9 +19967,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->used.data[index].defined = true;
         return;
     }
-    bool comdat = false;
-    const char* linkage = own_copy ? "internal " : linkage_of(s, var, 0, false, &comdat);
-    putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), align);
+    if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+    putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "", align);
     index = note_used(m, name, var, inst, false);
     m->used.data[index].defined = true;
 }

@@ -1,0 +1,18 @@
+// "extern const __declspec(selectany) T x = f();", as DirectXMath's XMGLOBALCONST is where its
+// value is not constant: the variable is in its comdat and the entry that runs the function
+// that makes it is tied to it, as clang has it. (It had no comdat and an entry of its own: where
+// the linker kept another object file's constant copy, this one's function wrote to that one.)
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct V { float f[4]; };
+inline float twice(float x) { return x * 2; }
+extern const __declspec(selectany) V K1 = {{twice(1), 2, 3, 4}};
+extern const __declspec(selectany) V K2 = {{1, 2, 3, 4}};
+__declspec(selectany) int Counter = static_cast<int>(twice(21));
+int run() {
+    put(static_cast<int>(K1.f[0])); put(static_cast<int>(K1.f[3]));
+    put(static_cast<int>(K2.f[1]));
+    put(Counter);
+    return digest();
+}

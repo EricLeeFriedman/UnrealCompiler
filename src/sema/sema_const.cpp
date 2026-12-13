@@ -1623,7 +1623,7 @@ Value slot_value(Sema* s, Value* slots, u32 object, u32 at, QualType type) {
 
 // "o.f", "this->f", or "f" naming a field of the object a constructor makes: the block the
 // member is in, the slot it starts at and its type. False if the object is not one held here.
-bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 depth) {
+bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 depth, u32* bit_width = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
@@ -1648,7 +1648,25 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
     if (p->decls.data[field].kind != DeclKind::Field || !field_slot(s, holder.type, field, &offset, type, 0)) return fail(e, Why::Constant);
     *object = holder.object;
     *at = static_cast<u32>(holder.bits) + offset;
+    if (bit_width != nullptr) {
+        bool is_bit_field = false;
+        u32 width = field_bit_width(s, field, canonical_type(s, holder.type).d, &is_bit_field);
+        *bit_width = is_bit_field ? width : 0;
+    }
     return true;
+}
+
+// The value of a bit-field of `width` bits that was given `v`: its low bits, as the field's
+// type reads them. (A slot keeps what it was given; the field holds only so many bits.)
+static Value bit_field_value(const Sema* s, Value v, QualType type, u32 width) {
+    if (v.object != 0 || width == 0 || width >= 64 || v.width == kWidthUnknown) return v;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) return v;
+    u64 low = v.bits & ((u64{1} << width) - 1);
+    if (!v.is_unsigned && ((low >> (width - 1)) & 1)) low |= ~u64{0} << width;
+    if (v.width == 32) low &= 0xffffffffu;
+    v.bits = low;
+    return v;
 }
 
 // The value of member "o.f": see member_slot.
@@ -1657,10 +1675,11 @@ bool eval_member(Eval* e, u32 node, Value* out, u32 depth) {
     u32 at = 0;
     QualType type = 0;
     u64 length = 0;
-    if (!member_slot(e, node, &object, &at, &type, depth)) return false;
+    u32 width = 0;
+    if (!member_slot(e, node, &object, &at, &type, depth, &width)) return false;
     Value* slots = block_slots(e, object, &length);
     if (slots == nullptr || at >= length) return fail(e, Why::Constant);
-    *out = slot_value(e->s, slots, object, at, type);
+    *out = bit_field_value(e->s, slot_value(e->s, slots, object, at, type), type, width);
     return out->width != kWidthUnknown || fail(e, Why::Constant);
 }
 
@@ -3257,6 +3276,11 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
         if (ft == 0 || is_unresolved(s, ft)) return fail(e, Why::Call);
         u32 slots = slot_count(s, ft, 0);
         if (slots == 0) return fail(e, Why::Call);
+        if (p->decls.data[field].name == 0 && p->decls.data[field].kind == DeclKind::Field) {
+            // (An unnamed bit-field takes no value from the list.)
+            offset += slots;
+            continue;
+        }
         u32 designated = 0;
         if (*item != 0 && p->nodes.data[*item].kind == NodeKind::Designator) {
             // ".m = value": the members before m that the list leaves out take their defaults;
@@ -6687,7 +6711,24 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
                 u32 field = s->field_decls.data[layout->first_field + i];
                 u64 bit = s->field_offsets.data[layout->first_field + i];
                 QualType ft = member_type(s, layout, field);
-                if (bit % 8 != 0 || ft == 0) return false;
+                if (ft == 0) return false;
+                bool is_bit_field = false;
+                u32 width = s->p->decls.data[field].kind == DeclKind::Field ? field_bit_width(s, field, layout->inst, &is_bit_field) : 0;
+                if (is_bit_field) {
+                    // A bit-field: the low `width` bits of its value, at its bit.
+                    if (*at >= length || width > 64 || (offset + bit / 8) >= size || offset * 8 + bit + width > size * 8) return false;
+                    const Value v = slots[(*at)++];
+                    if (v.object != 0) return false;
+                    const Type fc = canonical_type(s, ft);
+                    u64 bits = fc.kind == TypeKind::Builtin && fc.builtin == Builtin::Bool ? (v.bits != 0 ? 1 : 0) : v.bits;
+                    if (!v.is_unsigned && v.width == 32) bits = static_cast<u64>(value_signed(v));
+                    u64 first = offset * 8 + bit;
+                    for (u32 k = 0; k < width; ++k) {
+                        if ((bits >> k) & 1) out[(first + k) / 8] |= static_cast<u8>(1u << ((first + k) % 8));
+                    }
+                    continue;
+                }
+                if (bit % 8 != 0) return false;
                 if (!write_object(s, ft, slots, length, at, out, size, offset + bit / 8, depth + 1, sink)) return false;
             }
             return true;

@@ -1,0 +1,29 @@
+// Bit-fields of constant objects: given by designators or made by a constexpr constructor,
+// each holds only its own bits (the whole value was written, over its neighbours and the
+// padding), reads its low bits back in constant expressions, and an unnamed one takes no
+// value from the list.
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+enum class E8 : unsigned char { A = 1, C = 200 };
+struct S0 { int f0 : 4; E8 f1 : 3; };
+struct S1 { unsigned a : 3; unsigned : 5; unsigned b : 4; int c : 6; bool d : 1; };
+struct S2 { int a : 5; int b : 5; constexpr S2(int x, int y) : a(x), b(y) {} };
+static S0 g0 = {.f0 = -194, .f1 = E8::C};
+static constexpr S1 g1 = {.a = 13, .b = 37, .c = -40, .d = true};
+static constexpr S1 g2 = {13, 37, -40, true};
+static constexpr S2 g3(-35, 70);
+constexpr int k0 = g1.a;
+constexpr int k1 = g1.c;
+constexpr int k2 = g3.a;
+constexpr int k3 = g3.b;
+static void bytes(const void* p, int n) { for (int i = 0; i < n; ++i) put(((const unsigned char*)p)[i]); }
+int run() {
+    bytes(&g0, sizeof g0);
+    bytes(&g1, sizeof g1);
+    bytes(&g2, sizeof g2);
+    bytes(&g3, sizeof g3);
+    put(k0); put(k1); put(k2); put(k3);
+    put(g1.b); put(g2.c); put(g3.a);
+    return digest();
+}

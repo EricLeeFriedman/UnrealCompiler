@@ -399,6 +399,8 @@ struct Emit {
     u32 seh_leave;               // inside a "__try" block: the label "__leave" goes to (0 outside one)
     u32 seh_escaped[8];          // the variables of the function its filters name, by their declarations,
     u32 seh_escaped_count;       //   given to llvm.localescape in order (a filter's index into them),
+    u64 features_at;             // where the function's "target-features" go (after its parameters), or 0
+    u32 features;                // the instruction sets its own functions' calls need: kFeature*
     u64 escape_at;               //   which goes where its variables' slots end, in the first block
     Emit* seh_parent;            // a filter's function: the function its "__except" is in,
     Str seh_parent_name;         //   by its mangled name,
@@ -8006,6 +8008,11 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         std::snprintf(declaration, 192, "%s @llvm.%s(%s%s%s%s%s)", ty, d.intrinsic, types[0], argc > 1 ? ", " : "", argc > 1 ? types[1] : "", argc > 2 ? ", " : "",
                       argc > 2 ? types[2] : "");
         use_intrinsic(e, declaration);
+        // (What it needs past what every function has: the bits of Emit::features.)
+        const char* const needing[] = {"x86.sha", "x86.aesni", "x86.pclmulqdq", "x86.vcvtps2ph"};
+        for (u32 k = 0; k < 4; ++k) {
+            if (std::strncmp(d.intrinsic, needing[k], std::strlen(needing[k])) == 0) e->features |= 1u << k;
+        }
         ensure_block(e);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = call %s @llvm.%s(", S(v.text), ty, d.intrinsic);
@@ -17181,6 +17188,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     outer->fn_start += added;
     outer->slots_at += added;
     outer->escape_at += added;
+    if (outer->features_at != 0) outer->features_at += added;
     return ok;
 }
 
@@ -17484,11 +17492,11 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
 // The instruction sets a function asks for with "__attribute__((__target__("f16c")))", as
 // clang's headers declare their intrinsics: written after its parameters as LLVM's
 // "target-features" ("+f16c"), without which its instructions are not selected.
-static void put_target_features(Emit* e, u32 fn) {
+static bool put_target_features(Emit* e, u32 fn) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, fn);
-    if (sx == nullptr) return;
+    if (sx == nullptr) return false;
     for (u32 tok = sx->spec_first; tok + 2 < sx->spec_end; ++tok) {
         const PpToken& word = tok_at(s, tok);
         if (word.kind != Tok::Identifier || word.reserved != 0) continue;
@@ -17521,8 +17529,9 @@ static void put_target_features(Emit* e, u32 fn) {
         }
         put(e->out, str_lit("\""));
         temp_end(temp);
-        return;
+        return true;
     }
+    return false;
 }
 
 // Whether the body of a consteval constructor leaves the object as its member initializers
@@ -17773,7 +17782,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (is_constructor && constructor_takes_flag(s, fn, inst)) put(e->out, str_lit(", i32 %is_most_derived"));
         if (ft.flags & kTypeVariadic) put(e->out, first_param ? str_lit("...") : str_lit(", ..."));
         put(e->out, str_lit(")"));
-        put_target_features(e, fn);
+        e->features_at = put_target_features(e, fn) ? 0 : arena_pos(e->out);
         putf(e->out, "%s {\nL0:\n", comdat ? " comdat" : "");
         e->labels = 1;
         e->slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
@@ -17936,6 +17945,26 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             }
         }
         put(e->out, str_lit("}\n\n"));
+        if (e->why == nullptr && e->features != 0 && e->features_at != 0) {
+            // The instruction sets its calls of the compiler's own functions need ("sha1rnds4"
+            // through a macro, "_mm_sha1rnds4_epu32"), which a function may use anywhere with
+            // MSVC: without them LLVM selects no instruction for the call.
+            u64 mark = arena_pos(e->scratch);
+            put(e->scratch, str_lit(" \"target-features\"=\""));
+            const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c"};
+            bool first = true;
+            for (u32 i = 0; i < 4; ++i) {
+                if (!(e->features & (1u << i))) continue;
+                putf(e->scratch, "%s%s", first ? "" : ",", names[i]);
+                first = false;
+            }
+            put(e->scratch, str_lit("\""));
+            u64 len = arena_pos(e->scratch) - mark;
+            u64 tail = arena_pos(e->out) - e->features_at;
+            arena_push(e->out, len, 1);
+            std::memmove(e->out->base + e->features_at + len, e->out->base + e->features_at, tail);
+            std::memcpy(e->out->base + e->features_at, e->scratch->base + mark, len);
+        }
         if (e->why == nullptr && comdat) putf(e->out, "$\"%.*s\" = comdat any\n\n", S(name));
     }
     bool ok = e->why == nullptr;
@@ -20812,6 +20841,7 @@ static bool emit_seh_filter(Emit* outer, u32 filter, Str name) {
     outer->fn_start += added;
     outer->slots_at += added;
     outer->escape_at += added;
+    if (outer->features_at != 0) outer->features_at += added;
     return ok;
 }
 

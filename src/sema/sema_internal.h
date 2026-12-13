@@ -431,6 +431,11 @@ bool sema_exported_base(Sema* s, u32 inst);
 // `inst` in this translation unit (not one declared extern), or 0. Its members are each defined
 // here, and kept though nothing uses them.
 u32 sema_instantiated_here(Sema* s, u32 inst);
+// A function declared outside a class template and defined only as a friend in an instance this
+// translation unit explicitly instantiates: "friend R GetMember(Tag) { return Member; }" in
+// TShim, made by "template struct TShim<FTag, &A::x>;" for "friend R GetMember(FTag);" in FTag.
+// That friend, and the instance in *inst; 0 if there is none.
+u32 sema_friend_definition(Sema* s, u32 fn, u32* inst);
 // For an explicit instantiation of a member function of a class template's instance, "template
 // X<int>::X(const int&);" (a Function with kFunctionInstantiation): the member, with the
 // instance in *inst; else 0.

@@ -7393,10 +7393,20 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         bool comdat = false;
         // (Or one "= default" gives a body: see defaulted_special. Or one "= default" outside
         // its class, "List::List() = default;" of a class in an unnamed namespace.)
-        if (has_body(s, definition) && on_demand(s, definition, callee_inst, &comdat)) {
+        u32 definition_inst = callee_inst;
+        // (Or a friend defined in an instance of a class template explicitly instantiated here,
+        // "friend R GetMember(Tag) { ... }" for "friend R GetMember(FTag);".)
+        if (!has_body(s, definition) && callee_inst == 0) {
+            u32 friend_inst = 0;
+            if (u32 friend_fn = sema_friend_definition(s, definition, &friend_inst)) {
+                definition = friend_fn;
+                definition_inst = friend_inst;
+            }
+        }
+        if (has_body(s, definition) && on_demand(s, definition, definition_inst, &comdat)) {
             bool added = false;
-            e->m->is_wanted.find_or_add((u64{callee_inst} << 32) | definition, 1, &added);
-            if (added) e->m->wanted.push(Entity{definition, callee_inst});
+            e->m->is_wanted.find_or_add((u64{definition_inst} << 32) | definition, 1, &added);
+            if (added) e->m->wanted.push(Entity{definition, definition_inst});
         }
     }
     Val v = {};

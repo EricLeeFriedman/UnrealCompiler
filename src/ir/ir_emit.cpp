@@ -1475,6 +1475,9 @@ bool class_offset(Sema* s, QualType from, QualType to, u64* offset, bool* down) 
         *down = true;
         return true;
     }
+    // (Two instances of one template that are not each other's base, "TWeakObjectPtr<const
+    // UObject>" and TWeakObjectPtr<UObject>: not one class, which their definition would say.)
+    if (a->decl == b->decl && a != b) return false;
     if (base_place(s, a, b->decl, offset, 0)) return true;
     *down = true;
     return base_place(s, b, a->decl, offset, 0);
@@ -6667,19 +6670,7 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     QualType target = canonical(s, to) & ~kQualMask;
     u64 offset = 0;
     bool down = false;
-    // (Two instances of one template, unrelated, "TWeakObjectPtr<const UObject>" from a
-    // TWeakObjectPtr<UObject>: class_offset takes one for the other by their definition.)
-    bool unrelated = false;
-    if (from != target && canonical_type(s, from).kind == TypeKind::Record) {
-        const Type fc = canonical_type(s, from);
-        const Type tc = canonical_type(s, target);
-        bool up = false;
-        bool down_known = false;
-        Why why = Why::None;
-        unrelated = fc.a == tc.a && fc.d != tc.d && is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &up, &why, 0) &&
-                    is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &down_known, &why, 0) && !up && !down_known;
-    }
-    if (from == target || (!unrelated && canonical_type(s, from).kind == TypeKind::Record && class_offset(s, from, target, &offset, &down) && !down)) return Str{};
+    if (from == target || (canonical_type(s, from).kind == TypeKind::Record && class_offset(s, from, target, &offset, &down) && !down)) return Str{};
     if (canonical_type(s, from).kind == TypeKind::Record) {
         // A base the place of which is not known (a virtual base): bound as it is, not copied
         // into a temporary, whose copy constructor would take it again.
@@ -6706,6 +6697,20 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     if (e->conversion_depth >= 16) {
         fail(e, "a temporary for a reference made by a constructor that takes one of its own");
         return Str{};
+    }
+    if (canonical_type(s, from).kind == TypeKind::Record && written.category != kPrvalue) {
+        // (A conversion function that gives a reference to one of the class, "operator
+        // TArray<T*>&()": what it returns is bound, not a copy of it.)
+        u32 converter_inst = 0;
+        u32 converter = class_conversion_to(s, from, target, &converter_inst, false);
+        QualType gives = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+        if (gives != 0 && is_reference(s, gives) && (canonical(s, canonical_type(s, gives).a) & ~kQualMask) == target) {
+            Val object = expr(e, arg);
+            if (e->why != nullptr) return Str{};
+            Val made = call_given(e, 0, converter, converter_inst, gives, &object, 1, Str{});
+            if (e->why != nullptr) return Str{};
+            return made.text;
+        }
     }
     Str holder = temp_slot(e, layout->size, layout->align);
     if (e->why != nullptr) return Str{};

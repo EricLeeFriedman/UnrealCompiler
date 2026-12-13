@@ -67,6 +67,28 @@ static bool same_tokens(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
     return true;
 }
 
+// The one token argument `t` (in [t, end)) names, through aliases of one token, "using FReal =
+// FRealDouble;" and "using FRealDouble = double;": the token "double". `t` itself if it is no
+// such name.
+static u32 simple_alias_target(Parser* p, u32 t, u32 end) {
+    if (t + 1 >= end) return t;
+    Tok after = p->toks.data[t + 1].kind;
+    if (after != Tok::Comma && after != Tok::Greater && after != Tok::GreaterGreater) return t;
+    for (u32 steps = 0; steps < 8 && p->toks.data[t].kind == Tok::Identifier; ++steps) {
+        u32 found = lookup_unqualified(p, p->toks.data[t].ident);
+        if (found == 0 || p->decls.data[found].kind != DeclKind::Typedef) break;
+        u32 name = p->decls.data[found].tok;
+        if (name + 3 < p->toks.count && p->toks.data[name + 1].kind == Tok::Equal && p->toks.data[name + 3].kind == Tok::Semi) {
+            t = name + 2;  // "using X = T;"
+        } else if (name >= 2 && name + 1 < p->toks.count && p->toks.data[name + 1].kind == Tok::Semi && kw_of(p->toks.data[name - 2]) == Kw::typedef_) {
+            t = name - 1;  // "typedef T X;"
+        } else {
+            break;
+        }
+    }
+    return t;
+}
+
 // Like same_tokens, but a "::" that begins an argument ("TB<::F>" and "TB<F>") is not compared:
 // the arguments of a specialization written two ways.
 static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
@@ -75,7 +97,11 @@ static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
         if (argument_starts && a < a_end && p->toks.data[a].kind == Tok::ColonColon) ++a;
         if (argument_starts && b < b_end && p->toks.data[b].kind == Tok::ColonColon) ++b;
         if (a == a_end || b == b_end) return a == a_end && b == b_end;
-        if (!same_tokens(p, a, a + 1, b, b + 1)) return false;
+        // (An argument that is one name may be an alias of the other's, "M<FReal, 3>" for
+        // "M<FRealDouble, 3>".)
+        u32 x = argument_starts ? simple_alias_target(p, a, a_end) : a;
+        u32 y = argument_starts ? simple_alias_target(p, b, b_end) : b;
+        if (!same_tokens(p, x, x + 1, y, y + 1)) return false;
         Tok kind = p->toks.data[a].kind;
         argument_starts = kind == Tok::Less || kind == Tok::Comma;
         ++a;
@@ -161,7 +187,13 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
                 if (level == 0) break;
             }
         }
-        if (end < p->toks.count && same_arguments(p, spec.tok + 2, end, open + 1, close)) return candidate;
+        // (The arguments' names are looked up where the definition is written: in the
+        // namespace, outside the class whose member it defines.)
+        u32 saved = p->scope;
+        while (p->scope != 0 && p->scopes.data[p->scope].kind != ScopeKind::Namespace) p->scope = p->scopes.data[p->scope].parent;
+        bool same = end < p->toks.count && same_arguments(p, spec.tok + 2, end, open + 1, close);
+        p->scope = saved;
+        if (same) return candidate;
     }
     return 0;
 }
@@ -919,6 +951,12 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 r->lexical = d->outer_scope;
                 if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
                 d->redirect_scope = redirect;
+                // ("TRotation<FReal, 3>::F(...)" of an explicit specialization: inside that
+                // specialization, whose bases' names the rest may use.)
+                if (p->head_count == 0 && n.template_qualifiers != 0 && n.fixed_qualifiers == n.template_qualifiers && !d->has_template_args) {
+                    u32 specialization = written_specialization_scope(p, n.name_tok, n.scope);
+                    if (specialization != 0) p->scopes.data[redirect].parent = specialization;
+                }
             }
             skip_attributes(p);
         } else if (flags & kDeclaratorNamed) {

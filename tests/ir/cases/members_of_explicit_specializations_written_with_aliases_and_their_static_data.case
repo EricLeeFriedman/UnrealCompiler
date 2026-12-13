@@ -1,0 +1,23 @@
+namespace C {
+using RD = double;
+using RS = float;
+using R = RD;
+template<class T> struct Q { using R = T; T x; };
+template<class T, int N> class M { M() {} };
+template<> class M<RS, 3> : public Q<RS> { public: M(RS a) { x = a; } __declspec(dllexport) static const M<RS, 3> Zero; __declspec(dllexport) static M<RS, 3> Make(const M<RS, 3>& a, RS b); };
+template<> class M<RD, 3> : public Q<RD> { public: M(RD a) { x = a; } __declspec(dllexport) static const M<RD, 3> Zero; __declspec(dllexport) static M<RD, 3> Make(const M<RD, 3>& a, RD b); };
+const M<RS, 3> M<RS, 3>::Zero = M<RS, 3>(1);
+const M<RD, 3> M<RD, 3>::Zero = M<RD, 3>(2);
+M<R, 3> M<R, 3>::Make(const ::C::M<R, 3>& a, const R b) { R c = a.x + b; return M<R, 3>(c); }
+M<RS, 3> M<RS, 3>::Make(const ::C::M<RS, 3>& a, RS b) { return M<RS, 3>(a.x * b); }
+template<class T, int d> struct G {
+    T h;
+    template<class S> S Lerp(const S& a, const T& t) const;
+};
+template<class T, int d> template<class S> S G<T, d>::Lerp(const S& a, const T& t) const { return a + S(t * h); }
+}
+template float C::G<double, 3>::Lerp<float>(const float&, const double&) const;
+template __declspec(dllexport) double C::G<double, 3>::Lerp<double>(const double&, const double&) const;
+struct N { int i; N(const char* s) : i(s[0]) {} };
+extern const N NAME_X("A");
+int run() { return int(C::M<double, 3>::Make(C::M<double, 3>::Zero, 3).x + C::M<float, 3>::Make(C::M<float, 3>::Zero, 4).x) + NAME_X.i; }

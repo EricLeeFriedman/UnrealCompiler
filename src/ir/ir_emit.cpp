@@ -2423,6 +2423,7 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
     }
 }
 
+static bool member_of_explicit_specialization(Sema* s, u32 decl);
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
 // Whether the function `definition`, in `inst`, is generated only where it is used: one that
 // other object files may define too. (And a function template's instance the program
@@ -15843,6 +15844,17 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
 // file could define (an inline function) is kept even where nothing here uses it, as clang
 // does: weak_odr. A variable that says "__declspec(selectany)" is one that every object file
 // defines and the program keeps once.
+// Whether `decl` is a member of a class template's explicit specialization, "template <> struct
+// M<float, 3> { static const M Zero; };", declared in it or defined outside it.
+static bool member_of_explicit_specialization(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
+    u32 owner = p->scopes.data[d.scope].owner;
+    return owner != 0 && (p->decls.data[owner].flags & kDeclSpecialization) && !(p->decls.data[owner].flags & kDeclTemplated) &&
+           is_explicit_specialization(s, owner);
+}
+
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     const char* plain = plain_linkage_of(s, decl, inst, is_function, comdat);
     // (A member of a class template's instance that an exported class derives from is exported
@@ -18999,7 +19011,10 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // (A variable template's specialization, `inst`, is each object file's that uses it, as an
     // inline variable is. So is a class template's static member `specialized` explicitly, as
     // clang has it, but "weak_odr": kept though no object file here uses it.)
-    bool is_inline = inst != 0 || has_specifier(s, var, Kw::inline_);
+    // (A static member of a class template's explicit specialization is a variable of a class
+    // like any other: defined once, where the program defines it.)
+    bool explicit_member = inst != 0 && member_of_explicit_specialization(s, var);
+    bool is_inline = (inst != 0 && !explicit_member) || has_specifier(s, var, Kw::inline_);
     const char* shared_linkage = !specialized ? "linkonce_odr dso_local " : sema_declspec(s, var, str_lit("dllexport")) ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
     // (And a static member of an instance this translation unit instantiates explicitly.)
     // (Not one declared inline or constexpr, which is each object file's that uses it still.)
@@ -19057,7 +19072,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
         bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
         bool comdat = is_inline;
-        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, 0, false, &comdat);
+        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member ? inst : 0, false, &comdat);
         if ((!destroyed || object) && constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align, destroyed)) {
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
@@ -21318,6 +21333,10 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
             // A function template's instance, "template void f<int>(int);".
             u32 made = 0;
             u32 fn = specialized_template(s, here.decl, &made);
+            if (fn == 0) {
+                u32 owner = specialized_member_inst(s, here.decl);
+                fn = owner != 0 ? specialized_member_template(s, here.decl, owner, &made) : 0;
+            }
             u32 definition = fn != 0 ? definition_of(s, fn, made) : 0;
             if (definition == 0 || !has_body(s, definition)) continue;
             // (Its name, which says it is weak_odr where it is generated: an instance's number
@@ -21817,8 +21836,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // const FVector3d FVector3d::ZeroVector(0, 0, 0);": defined here, for that instance.)
         // (Or of a class inside one: "template <> thread_local FMallocBinned3::FPerThreadFreeBlockLists*
         // FMallocBinned3::FPerThreadFreeBlockLists::ThreadSingleton = nullptr;".)
-        if (where == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner && !(d.flags & kDeclTemplated) &&
-            ((p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated) || decl_is_dependent(s, p->scopes.data[d.scope].owner))) {
+        // (Or a static member of a class template's explicit specialization, "const PMatrix<float,
+        // 3, 3> PMatrix<float, 3, 3>::Zero = ...;": a variable of that instance, defined here.)
+        u32 data_owner = where == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
+        if (where == ScopeKind::Class && d.parent != data_owner && !(d.flags & kDeclTemplated) &&
+            ((p->decls.data[data_owner].flags & kDeclTemplated) || decl_is_dependent(s, data_owner) || member_of_explicit_specialization(s, decl))) {
             u32 member_inst = specialized_member_inst(s, decl);
             QualType type = member_inst != 0 ? decl_type(s, decl, member_inst) : 0;
             // (One with no initializer only declares the specialization, "template <> const

@@ -342,6 +342,7 @@ void outside_definitions(Sema* s) {
 namespace {
 
 u32 member_specialization_inst(Sema* s, u32 function);
+u32 member_template_specialization_inst(Sema* s, u32 function);
 
 // The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f":
 // the token after its '<' and its '>'. False if the qualifier has none.
@@ -485,6 +486,21 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // (Or only declared so, "template <> C<int>::C();": defined in another object file, and
         // not made here from the template's body.)
         if (declared != 0) return declared;
+    }
+    bool in_class_template_instance = is_template && inst != 0 && s->insts.data[inst].parent != 0 && p->scopes.data[pd.scope].kind == ScopeKind::Class &&
+                                      p->scopes.data[pd.scope].owner != 0 && (p->decls.data[p->scopes.data[pd.scope].owner].flags & kDeclTemplated) != 0;
+    if (in_class_template_instance) {
+        // A member template of a class template's instance that the program specializes for
+        // that instance ("template <> template <int N> int TA<S>::init() { ... }"): that
+        // definition, before the template's own.
+        outside_definitions(s);
+        const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
+        u32 class_inst = s->insts.data[inst].parent;
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            const Decl& xd = p->decls.data[s->outside_list.data[at - 1].decl];
+            if (xd.kind != DeclKind::FunctionTemplate || xd.target == 0 || member_template_specialization_inst(s, xd.target) != class_inst) continue;
+            if (defines(s, fn, xd.target, inst, &type)) return xd.target;
+        }
     }
     if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body) return fn;
     // A later declaration in the same namespace.
@@ -7108,12 +7124,36 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
 // For a member function of a class template that is specialized on its own, outside the class,
 // "template <> bool TVec<float>::Normalize() { ... }": the instance of the class it is a member
 // of, which its qualified name says. 0 for any other function.
-u32 member_specialization_inst(Sema* s, u32 function) {
+static u32 qualified_class_inst(Sema* s, u32 function, bool templated);
+
+u32 member_specialization_inst(Sema* s, u32 function) { return qualified_class_inst(s, function, false); }
+
+// For the function of a member template of a class template's instance that is specialized on
+// its own, "template <> template <int N> int TA<S>::init()": the instance of the class it is a
+// member template of. 0 for any other.
+u32 member_template_specialization_inst(Sema* s, u32 function) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[function];
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::FunctionTemplate || qualifier_is_primary(s, function)) return 0;
+    // (Its qualifier's arguments name none of the template parameters: not a partial
+    // specialization's, "template <class T> template <int N> int TA<T*>::init()".)
+    u32 first = 0;
+    u32 end = 0;
+    if (!qualifier_args(s, function, &first, &end)) return 0;
+    for (u32 t = first; t < end; ++t) {
+        u32 ref = tok_at(s, t).kind == Tok::Identifier ? p->tok_ref.data[t] : 0;
+        DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
+        if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return 0;
+    }
+    return qualified_class_inst(s, function, true);
+}
+
+static u32 qualified_class_inst(Sema* s, u32 function, bool templated) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[function];
     const Scope& scope = p->scopes.data[d.scope];
     const DeclSyntax* sx = syntax_or_null(s, function);
-    if (scope.kind != ScopeKind::Class || scope.owner == 0 || sx == nullptr || (d.flags & kDeclTemplated)) return 0;
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || sx == nullptr || (!templated && (d.flags & kDeclTemplated))) return 0;
     u32 first = sx->decl_first;
     while (first < d.tok && (tok_is(s, first, Tok::Star) || tok_is(s, first, Tok::Amp) || tok_is(s, first, Tok::AmpAmp))) ++first;
     u32 end = d.tok;
@@ -7423,6 +7463,50 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // "TEqualTo<>{}": a class value-initialized, where it can be.
                 QualType target = node_type(t, n.first);
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) return class_list_value_inits(s, target);
+            }
+            if (operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList && p->nodes.data[operand].first != 0) {
+                // "T{a, b}" of a class: well-formed where a constructor is chosen for the values
+                // ("decltype(T{std::forward<Args>(args)...})", RigLogic's can_instantiate), and
+                // not where none takes them. (A number only for a parameter of its own type: one of
+                // another may narrow, which a list does not allow.)
+                QualType target = node_type(t, n.first);
+                if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) {
+                    int all = 1;
+                    Expr given[kMaxCallArgs] = {};
+                    u32 count = 0;
+                    for (u32 item = p->nodes.data[operand].first; item != 0; item = p->nodes.data[item].next) {
+                        NodeKind kind = p->nodes.data[item].kind;
+                        if (kind == NodeKind::InitList || kind == NodeKind::Designator) return -1;
+                        int one = expr_valid(t, item, depth + 1);
+                        if (one == 0) return 0;
+                        if (one < 0) all = -1;
+                        if (all > 0 && !typed_arguments(t, item, given, &count, depth)) all = -1;
+                    }
+                    if (all <= 0) return all;
+                    OverloadResult chosen = constructor_for(t, target, operand, true, 0);
+                    if (chosen.kind == Overload::Unknown && chosen.why == kWhyNoCandidate) {
+                        // (None of its constructors, every one seen, takes them: ill-formed.)
+                        bool typed = true;
+                        for (u32 i = 0; i < count; ++i) typed = typed && given[i].type != 0 && !is_unresolved(s, given[i].type);
+                        if (typed && constructors_for(s, canonical(s, target) & ~kQualMask, given, count, false, true, true).kind == Overload::None) return 0;
+                    }
+                    if (chosen.kind != Overload::Chosen) return constructor_usable(s, chosen);
+                    // (A number given for a parameter of another type may narrow, which a list
+                    // does not allow: not told.)
+                    QualType chosen_type = chosen.implicit == kImplicitNone ? expr_decl_type(s, chosen.decl, chosen.inst) : 0;
+                    const Type ft = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+                    for (u32 i = 0; i < count; ++i) {
+                        if (given[i].type == 0 || is_unresolved(s, given[i].type)) return -1;
+                        const Type gc = canonical_type(s, given[i].type);
+                        if (gc.kind == TypeKind::Record || gc.kind == TypeKind::Pointer || gc.kind == TypeKind::Array || (gc.kind == TypeKind::Builtin && gc.builtin == Builtin::NullPtr)) continue;
+                        if (ft.kind != TypeKind::Function || i >= ft.c) return -1;
+                        QualType param = canonical(s, s->type_lists.data[ft.b + i]);
+                        const Type pc = canonical_type(s, param);
+                        if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = canonical(s, pc.a);
+                        if ((param & ~kQualMask) != (canonical(s, given[i].type) & ~kQualMask)) return -1;
+                    }
+                    return chosen.implicit != kImplicitNone ? 1 : constructor_usable(s, chosen);
+                }
             }
             if (operand == 0 || (p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList && p->nodes.data[operand].first == 0)) {
                 // "T()" and "T{}" of a scalar (std::default_initializable<int*>): a zero.

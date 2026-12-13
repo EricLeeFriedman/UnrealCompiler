@@ -91,6 +91,20 @@ u32 param_depth(Sema* s, u32 param) {
         if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || has_own_params(s, cls)) break;
         ++depth;
     }
+    // (So is each "template <>" written before the head, for the classes around a member
+    // template the program specializes for one of their instances, "template <> template <int
+    // N> int TA<S>::init()": such a head has no scope.)
+    if (!through_home && depth == 0) {
+        u32 t = p->decls.data[param].tok;
+        u32 nested = 0;
+        for (u32 steps = 0; t > 0 && steps < 4096; --t, ++steps) {
+            if (tok_is(s, t, Tok::Greater)) ++nested;
+            if (tok_is(s, t, Tok::GreaterGreater)) nested += 2;
+            if (tok_is(s, t, Tok::Less) && nested-- == 0) break;
+        }
+        // (t is at the head's '<'.)
+        for (; t >= 4 && kw_at(s, t - 1) == Kw::template_ && tok_is(s, t - 2, Tok::Greater) && tok_is(s, t - 3, Tok::Less) && kw_at(s, t - 4) == Kw::template_; t -= 3) ++depth;
+    }
     s->param_pos.data[param] = (pos & 0xFFFF) | ((depth + 1) << 16);
     return depth;
 }

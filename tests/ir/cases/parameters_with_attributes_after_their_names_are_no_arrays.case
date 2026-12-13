@@ -1,0 +1,8 @@
+struct View {
+    int n;
+    View(const unsigned long long* Rows [[clang::lifetimebound]], int Count);
+    int Get(const int* p [[maybe_unused]], int x) const;
+};
+View::View(const unsigned long long* Rows, int Count) : n(Count + (int)Rows[0]) {}
+int View::Get(const int* p, int x) const { return n + x + *p; }
+int run() { unsigned long long r[1] = {2}; View v(r, 3); int k = 1; return v.Get(&k, 4); }

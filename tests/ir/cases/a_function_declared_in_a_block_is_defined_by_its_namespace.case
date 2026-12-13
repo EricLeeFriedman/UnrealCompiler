@@ -1,0 +1,2 @@
+inline int Defrag() { return 7; }
+int run() { extern int Defrag(); return Defrag(); }

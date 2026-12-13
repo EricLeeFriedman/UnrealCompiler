@@ -763,7 +763,11 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
                 // (Or after the parentheses around it, "V(Transform)[3]".)
                 u32 after_name = pd.tok + 1;
                 if (pd.name != 0 && pd.tok > 0 && tok_is(s, pd.tok - 1, Tok::LParen) && after_name < p->toks.count && tok_is(s, after_name, Tok::RParen)) ++after_name;
-                if (pd.name != 0 && after_name < p->toks.count && tok_is(s, after_name, Tok::LSquare)) own |= kQualConst;
+                // (Not an attribute's "[[...]]": "const RowHandle* Rows UE_LIFETIMEBOUND".)
+                if (pd.name != 0 && after_name < p->toks.count && tok_is(s, after_name, Tok::LSquare) &&
+                    !(after_name + 1 < p->toks.count && tok_is(s, after_name + 1, Tok::LSquare))) {
+                    own |= kQualConst;
+                }
                 // "T& __restrict x": a reference's type keeps no qualifier, so the word is
                 // looked for where the parameter is declared.
                 const DeclSyntax* psx = syntax_or_null(s, declared);
@@ -1904,6 +1908,28 @@ static void read_explicit_instance(Sema* s, u32 tmpl, u32 written_in, const Hash
             }
             t = stop + 1;
         }
+        // (Its result as written, between "template" (and any "__declspec(...)") and its name with
+        // the qualifier before it: what deduces what the parameters do not.)
+        QualType result_written = 0;
+        if (params_read && less == 0) {
+            u32 from = tmpl + 1;
+            while (from < name && kw_at(s, from) == Kw::declspec && tok_is(s, from + 1, Tok::LParen)) from = skip_group(s, from + 1, name);
+            u32 to = name;
+            while (to >= 2 && tok_is(s, to - 1, Tok::ColonColon)) {
+                u32 before = to - 2;
+                if (tok_is(s, before, Tok::Greater)) {
+                    u32 opening = 0;
+                    for (u32 t = before; t > from && opening == 0; --t) {
+                        if (tok_is(s, t, Tok::Less) && skip_template_args(s, t) == before + 1) opening = t;
+                    }
+                    if (opening == 0) break;
+                    before = opening - 1;
+                }
+                if (!tok_is(s, before, Tok::Identifier)) break;
+                to = before;
+            }
+            if (to > from) result_written = read_type_id(s, from, to, Env{0, where});
+        }
         const u32* named = of_namespace ? templates.find(ident) : nullptr;
         u32 at = named != nullptr ? *named : 0;
         for (u32 child = of_namespace ? (at != 0 ? chain.data[at - 1].decl : 0) : p->decls.data[def].first_child; child != 0;
@@ -1929,7 +1955,16 @@ static void read_explicit_instance(Sema* s, u32 tmpl, u32 written_in, const Hash
             } else if (d.kind == DeclKind::FunctionTemplate) {
                 if (!params_read || d.name != ident || d.target == 0) continue;
                 u32 made_inst = 0;
-                if (deduce_call(s, child, inst, nullptr, 0, params, written, &made_inst) != 1 || made_inst == 0) continue;
+                if (deduce_call(s, child, inst, nullptr, 0, params, written, &made_inst) != 1 || made_inst == 0) {
+                    // (Or from the whole type, its result too: "template DATAFLOWENGINE_API
+                    // TObjectPtr<UDataflowBaseContent> CreateNewDataflowContent(const
+                    // TObjectPtr<UObject>&);", whose T only the result says.)
+                    if (result_written == 0 || is_unresolved(s, result_written)) continue;
+                    Expr whole = {};
+                    whole.type = canonical(s, type_function(s, result_written, param_types, written, variadic ? u16{kTypeVariadic} : u16{0})) & ~kQualMask;
+                    made_inst = 0;
+                    if (deduce_call(s, child, inst, nullptr, 0, &whole, kDeduceAddress, &made_inst) != 1 || made_inst == 0) continue;
+                }
                 fn = d.target;
                 fn_inst = made_inst;
             } else if (inst == 0 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclFriend)) ||

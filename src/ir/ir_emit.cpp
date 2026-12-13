@@ -8443,6 +8443,23 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         return convert(e, made, type, false);
     }
+    if (str_eq(name, str_lit("_mm_prefetch")) && argc == 2) {
+        // A hint that the line at an address be read into the cache: LLVM's prefetch, its
+        // locality from the hint (_MM_HINT_T0 1 is the closest, 3; _MM_HINT_NTA 0 is 0).
+        Val where = rvalue(e, args[0]);
+        Value hint = {};
+        Why hint_why = Why::None;
+        if (e->why != nullptr) return Val{};
+        if (where.scalar.kind != kPointer || !eval_node(s, args[1], e->typer.env, &hint, &hint_why)) return fail(e, "a prefetch with these arguments");
+        u64 h = hint.bits & 7;
+        u32 locality = h == 1 ? 3u : h == 2 ? 2u : h == 3 ? 1u : 0u;
+        ensure_block(e);
+        use_intrinsic(e, "void @llvm.prefetch.p0(ptr, i32, i32, i32)");
+        putf(e->out, "  call void @llvm.prefetch.p0(ptr %.*s, i32 0, i32 %u, i32 1)\n", S(where.text), locality);
+        Val none = {};
+        none.scalar.kind = kVoid;
+        return none;
+    }
     if ((str_eq(name, str_lit("__shiftleft128")) || str_eq(name, str_lit("__shiftright128"))) && argc == 3) {
         // A 128-bit value's two halves shifted: "__shiftleft128(low, high, n)" is the high half
         // of it shifted left, "__shiftright128" the low half shifted right (n taken mod 64), as
@@ -9347,7 +9364,7 @@ Val call_expr(Emit* e, u32 node) {
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
                                                    "_mm_mfence", "_mm_pause", "_mm_getcsr", "_mm_setcsr", "__cpuid", "__cpuidex", "_xgetbv", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh", "__shiftleft128", "__shiftright128",
-                                                   "__readgsqword", "__readgsdword", "__readgsbyte",
+                                                   "__readgsqword", "__readgsdword", "__readgsbyte", "_mm_prefetch",
                                                    "_exception_info", "_exception_code"};
             bool is_declared = false;
             for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));

@@ -1,0 +1,9 @@
+struct UObject { int id; };
+struct UContent : UObject { int extra; };
+template <class T> struct TObjectPtr { T* p; };
+namespace UE::Helpers {
+    template <class T> __declspec(dllexport) TObjectPtr<T> CreateNew(const TObjectPtr<UObject>& owner);
+    template <class T> TObjectPtr<T> CreateNew(const TObjectPtr<UObject>& owner) { static T made{}; made.id = owner.p ? owner.p->id : 0; return TObjectPtr<T>{&made}; }
+    template __declspec(dllexport) TObjectPtr<UContent> CreateNew(const TObjectPtr<UObject>& owner);
+}
+int run() { UObject o{5}; return UE::Helpers::CreateNew<UContent>(TObjectPtr<UObject>{&o}).p->id; }

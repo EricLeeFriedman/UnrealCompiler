@@ -4741,7 +4741,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 (needs_destruction(s, var_type, 0) && p->decls.data[pattern].init == 0)) {
                 return fail(e, "a variable template's specialization of this type");
             }
-        } else if (var_scalar.kind == kNone || var_scalar.kind == kVoid) {
+        } else if ((var_scalar.kind == kNone || var_scalar.kind == kVoid) && var_c.kind != TypeKind::Array) {
             return fail(e, "a variable template's specialization of this type");
         }
         u32 init = p->decls.data[pattern].init;

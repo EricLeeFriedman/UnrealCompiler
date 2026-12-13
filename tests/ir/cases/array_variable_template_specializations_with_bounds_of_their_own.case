@@ -1,0 +1,7 @@
+// Explicit specializations of a variable template that is an array, each with a bound of its
+// own (MSVC's __DIGIT_TABLE<char>[200] in xcharconv_ryu_tables.h): read by element.
+template <class _CharT> constexpr _CharT TABLE[] = {_CharT{}};
+template <> inline constexpr char TABLE<char>[6] = {'0', '1', '2', '3', '4', '5'};
+template <> inline constexpr wchar_t TABLE<wchar_t>[4] = {L'a', L'b', L'c', L'd'};
+template <class C> int at(int i) { return TABLE<C>[i]; }
+int run() { return at<char>(3) + at<wchar_t>(2) * 1000 + (int)sizeof(TABLE<char>) * 1000000 + TABLE<int>[0]; }

@@ -13415,13 +13415,37 @@ void range_for_statement(Emit* e, u32 node) {
         Str past = offset_address(e, over.text, rf.bound * step_bytes);
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(past), S(end.text));
     } else {
-        // (A class that is an iterator is ended with the loop, if it has anything to end.)
-        Val first = call_given(e, node, rf.begin_fn, rf.begin_inst, rf.iterator, &over, 1, pointers ? Str{} : it.text);
+        // (A class that is an iterator is ended with the loop, if it has anything to end. A
+        // static member begin or end, "static const TreeIterator& end()", is given no object.)
+        auto given = [&](u32 fn, u32 fn_inst) -> u32 {
+            return home_scope(s->p, fn).kind == ScopeKind::Class && is_static_member(s, member_declaration(s, fn, fn_inst)) ? 0 : 1;
+        };
+        // (One that returns a reference, "It& begin()", gives an object the slot's is copied from.)
+        auto copied = [&](Val made, Str slot, QualType type) {
+            if (pointers || !made.is_lvalue || str_eq(made.text, slot) || e->why != nullptr) return;
+            Expr from = {};
+            from.type = type;
+            from.category = kLvalue;
+            OverloadResult r = resolve_constructor(s, canonical(s, type) & ~kQualMask, &from, 1, true, false);
+            if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone) {
+                e->call_given = &made;
+                e->call_given_count = 1;
+                emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, slot);
+            } else if (r.kind == Overload::Chosen && r.implicit == kImplicitCopy) {
+                call_special(e, canonical(s, type) & ~kQualMask, kSpecialCopy, slot, made.text, false);
+            } else {
+                fail(e, "a range-based for's begin or end that returns a reference to an object not copied");
+            }
+        };
+        Val first = call_given(e, node, rf.begin_fn, rf.begin_inst, rf.iterator, &over, given(rf.begin_fn, rf.begin_inst), pointers ? Str{} : it.text);
         if (e->why != nullptr) return;
         if (pointers) store(e, first.is_lvalue ? load(e, first) : first, it.text);
-        Val last = call_given(e, node, rf.end_fn, rf.end_inst, rf.sentinel, &over, 1, pointers ? Str{} : end.text);
+        copied(first, it.text, rf.iterator);
+        if (e->why != nullptr) return;
+        Val last = call_given(e, node, rf.end_fn, rf.end_inst, rf.sentinel, &over, given(rf.end_fn, rf.end_inst), pointers ? Str{} : end.text);
         if (e->why != nullptr) return;
         if (pointers) store(e, last.is_lvalue ? load(e, last) : last, end.text);
+        copied(last, end.text, rf.sentinel);
         if (!pointers) {
             push_clean(e, it.text, rf.iterator);
             push_clean(e, end.text, rf.sentinel);

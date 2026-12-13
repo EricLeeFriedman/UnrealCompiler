@@ -7101,6 +7101,12 @@ Val through_conversion_to(Emit* e, Val object, QualType to) {
         bool const_object = (qt_quals(canonical(s, object.type)) & kQualConst) != 0;
         if (type != 0 && !is_unresolved(s, type) && (!const_object || (canonical_type(s, type).flags & kTypeConst))) fn = exact;
     }
+    // (To a number, of several: those to what converts to a number, not to a scoped enumeration.)
+    const Type tc = canonical_type(s, to);
+    if (fn == 0 && tc.kind == TypeKind::Builtin && scalar_of(s, to).kind != kBool) {
+        fn = class_number_function(s, object.type, false, &inst);
+        if (fn == 0) fn = class_number_function(s, object.type, true, &inst);
+    }
     if (fn == 0) return through_conversion(e, object, true);
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }

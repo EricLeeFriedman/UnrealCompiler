@@ -829,6 +829,9 @@ u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // The one conversion function of class `cls` to a pointer that is not explicit, with the instance
 // it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
+// The same of those to what converts to a number (a scoped enumeration does not): for a cast to
+// a number.
+u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // The conversion function of class `from` (its own, or else a base's; an explicit one only with
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.

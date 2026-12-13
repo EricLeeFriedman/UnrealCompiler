@@ -15782,9 +15782,26 @@ static bool member_declared_exported(Sema* s, u32 decl, u32 inst) {
     return false;
 }
 
+// Whether `decl` is declared in an unnamed namespace, "namespace { T Instance; }", or in a class
+// inside one: nothing outside this translation unit can name it, so it is this object file's
+// alone, as clang makes it.
+static bool in_unnamed_namespace(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 sc = p->decls.data[decl].scope, steps = 0; sc != 0 && steps < 64; ++steps) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind != ScopeKind::Namespace && scope.kind != ScopeKind::Class) return false;
+        if (scope.owner == 0) return false;
+        const Decl& od = p->decls.data[scope.owner];
+        if (scope.kind == ScopeKind::Namespace && od.name == kNameAnonNamespace) return true;
+        sc = od.scope;
+    }
+    return false;
+}
+
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
+    if (in_unnamed_namespace(s, decl)) return "internal ";
     // (Of a static variable's lambda: this object file's alone.)
     if (inst != 0 && names_static_closure(s, inst)) return "internal ";
     if (is_function && in_namespace_class_with_no_name(s, decl)) return "internal ";
@@ -21442,7 +21459,11 @@ static bool export_instance_specials(Module* m, IrStats* stats, u32* scanned) {
         // (Only one laid out already: one only named is not made here.)
         const RecordLayout* layout = sema_layout_if_done(s, type_record(s, tag_key(s, td.target), i));
         if (layout == nullptr || layout->inst != i) continue;
-        if (!class_is_exported(s, layout->decl) && !class_is_exported(s, td.target)) continue;
+        // (An explicit specialization, "template<> class X<int> {...};", is exported only where it
+        // says so itself, as clang-cl does: not because its primary template is.)
+        const Decl& ld = p->decls.data[layout->decl];
+        bool explicit_specialization = (ld.flags & kDeclSpecialization) && !(ld.flags & kDeclTemplated) && is_explicit_specialization(s, layout->decl);
+        if (!class_is_exported(s, layout->decl) && (explicit_specialization || !class_is_exported(s, td.target))) continue;
         if (class_has_declspec(s, layout->decl, str_lit("dllimport"))) continue;
         export_class_specials(m, layout_type(s, layout), stats, 0);
         any = true;

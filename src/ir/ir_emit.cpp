@@ -5461,7 +5461,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
+            // (Not where its object is wanted, "&V" of "inline const int V = 16;": the variable
+            // the program keeps one of.)
+            if (sc.kind != kNone && node != e->place_of && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
         }
         if (node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner &&
             (qt_quals(canonical(s, declared)) & kQualConst) &&

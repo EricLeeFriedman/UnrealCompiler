@@ -1,0 +1,33 @@
+template<class T> struct Cmd { T* s; __declspec(dllexport) void Execute(int x); };
+struct CA {}; struct CB {};
+template<> __declspec(dllexport) void Cmd<CA>::Execute(int x) { s = nullptr; }
+template<> __declspec(dllexport) void Cmd<CB>::Execute(int x) { s = nullptr; }
+template<class T> struct TI { };
+template<typename T> struct TI<T*> { static int G(int a, int b); };
+template<typename T> int TI<T*>::G(int a, int b) { return a * 10 + b; }
+template<class A, class T> struct P { };
+template<class A, typename T> struct TI<P<A, T>> { static unsigned G(); };
+template<class A, typename T> unsigned TI<P<A, T>>::G() { return sizeof(T); }
+template<int... I> struct Seq {};
+template<class U> struct TAdd { U u; };
+template<class... T> struct B { int n; };
+template<class... T> struct Impl;
+template<> struct Impl<Seq<>> { template<class U, class P> B<TAdd<U>> Add(U c, P&& p); B<int> Tag(int c); };
+inline B<int> Impl<Seq<>>::Tag(int c) { return B<int>{c}; }
+template<class... T, int... I> struct Impl<Seq<I...>, T...> {
+  int x;
+  template<class U, class P> B<T..., TAdd<U>> Add(U c, P&& p);
+  B<T..., int> Tag(int c);
+};
+template<class... T, int... I>
+B<T..., int> Impl<Seq<I...>, T...>::Tag(int c) { return B<T..., int>{c + x}; }
+template<class U, class P>
+inline B<TAdd<U>> Impl<Seq<>>::Add(U c, P&& p) { return B<TAdd<U>>{(int)c + p}; }
+template<class... T, int... I>
+template<class U, class P>
+B<T..., TAdd<U>> Impl<Seq<I...>, T...>::Add(U c, P&& p) { return B<T..., TAdd<U>>{(int)c + p + x}; }
+int run() {
+  Impl<Seq<>> a;
+  Impl<Seq<0>, int> b{1};
+  return TI<int*>::G(4, 2) + (int)TI<P<int, double>>::G() + a.Add(2, 3).n + b.Add(4, 5).n + a.Tag(6).n + b.Tag(7).n;
+}

@@ -52,6 +52,29 @@ bool has_own_params(const Sema* s, u32 decl) {
     return false;
 }
 
+// Whether explicit specialization `cls` lends its scope to its class template, which is only
+// declared: "A<T>::" qualifiers then lead into it, for the partial specializations' members too.
+static bool lends_scope(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    u32 tmpl = p->decls.data[cls].target;
+    u32 primary = tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate ? p->decls.data[tmpl].target : 0;
+    return primary != 0 && primary != cls && p->decls.data[cls].own_scope != 0 && p->decls.data[primary].own_scope == p->decls.data[cls].own_scope;
+}
+
+// Whether template parameter scope `heads` is the own head of the template whose parameters it
+// holds: not a head written for the classes around it, which has the template's own head inside
+// it (made right after it).
+// (A function that is not a template has none: its head is its class's, "template <class...
+// T, int... I> R Impl<Seq<I...>, T...>::Tag(int)".)
+static bool own_head(const Parser* p, u32 heads) {
+    u32 owner = p->scopes.data[heads].owner;
+    if (owner != 0 && p->decls.data[owner].kind == DeclKind::Function &&
+        !(p->decls.data[owner].parent != 0 && p->decls.data[p->decls.data[owner].parent].kind == DeclKind::FunctionTemplate)) {
+        return false;
+    }
+    return heads + 1 >= p->scopes.count || p->scopes.data[heads + 1].kind != ScopeKind::TemplateParams || p->scopes.data[heads + 1].parent != heads;
+}
+
 u32 param_depth(Sema* s, u32 param) {
     u32 pos = s->param_pos.data[param];
     if ((pos >> 16) != 0) return (pos >> 16) - 1;
@@ -88,7 +111,11 @@ u32 param_depth(Sema* s, u32 param) {
     // "template <class U> void A<int>::f(U)": that class is a level too, which no head names.
     for (u32 sc = home; !through_home && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent) {
         u32 cls = p->scopes.data[sc].owner;
-        if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || has_own_params(s, cls)) break;
+        // (Not one whose scope only stands in for a template that is never defined, reached by
+        // a partial specialization's member, "template <class... T, int... I> template <class
+        // U> R Impl<Seq<I...>, T...>::Add(U)" beside "template <> struct Impl<Seq<>>": its
+        // first head is the class's level.)
+        if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || has_own_params(s, cls) || ((depth != 0 || !own_head(p, heads)) && lends_scope(s, cls))) break;
         ++depth;
     }
     // (So is each "template <>" written before the head, for the classes around a member
@@ -3242,7 +3269,9 @@ bool is_explicit_specialization(const Sema* s, u32 class_decl) {
 u32 scope_lent_by(const Sema* s, u32 class_decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[class_decl];
-    if (d.kind != DeclKind::Class || !(d.flags & kDeclSpecialization) || d.own_scope == 0 || is_explicit_specialization(s, class_decl)) return 0;
+    // (An explicit specialization lends it too, defined first: "template <> struct Impl<Seq<>>"
+    // before "template <class... T, int... I> struct Impl<Seq<I...>, T...>".)
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclSpecialization) || d.own_scope == 0) return 0;
     u32 tmpl = d.target;
     u32 primary = tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate ? p->decls.data[tmpl].target : 0;
     return primary != 0 && primary != class_decl && p->decls.data[primary].own_scope == d.own_scope ? primary : 0;

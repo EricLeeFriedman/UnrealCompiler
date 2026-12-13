@@ -16,7 +16,7 @@ L0:
 
 define dso_local ptr @"?Static@?$SLayout@$00@@SAAEAUDesc@@XZ"() {
 L0:
-  ret ptr @"static.28.6"
+  ret ptr @"static.28.7"
 }
 
 define dso_local ptr @"?Get@?$SLayout@$00@@UEBAAEBUDesc@@XZ"(ptr %this) {
@@ -36,5 +36,5 @@ L0:
 
 @"static.25.2" = internal global [4 x i8] c"\01\00\00\00", align 4
 
-@"static.28.6" = internal global [4 x i8] c"\02\00\00\00", align 4
+@"static.28.7" = internal global [4 x i8] c"\02\00\00\00", align 4
 

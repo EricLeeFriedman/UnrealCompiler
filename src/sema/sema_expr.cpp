@@ -362,13 +362,12 @@ u32 member_template_specialization_inst(Sema* s, u32 function);
 static bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
     u32 tok = s->p->decls.data[member].tok;
     if (tok < 3 || !tok_is(s, tok - 1, Tok::ColonColon) || !tok_is(s, tok - 2, Tok::Greater)) return false;
-    u32 depth = 0;
+    // The '<' whose list that '>' closes. (Counted by the closers the parser found: a ">>"
+    // closes two lists but is left one '>' token, "TI<P<A, T>>::G".)
     for (u32 t = tok - 2, steps = 0; t > 0 && steps < 512; --t, ++steps) {
-        Tok kind = tok_at(s, t).kind;
-        if (kind == Tok::Greater) ++depth;
-        if (kind == Tok::GreaterGreater) depth += 2;
-        if (kind == Tok::Less && --depth == 0) {
-            *first = t + 1;
+        if (!tok_is(s, t - 1, Tok::Less)) continue;
+        if (template_args_end(s, t - 1) == tok - 2 && !(*s->p->closers.find(t - 1) & kCloserSplit)) {
+            *first = t;
             *end = tok - 2;
             return true;
         }

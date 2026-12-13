@@ -2233,6 +2233,9 @@ u32 member_declaration(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     const Scope& scope = p->scopes.data[p->decls.data[fn].scope];
     if (scope.kind != ScopeKind::Class || scope.owner == 0) return fn;
+    // (A member of a partial specialization defined outside it, "template <class T> int
+    // TI<T*>::G(int a)": its declaration in that specialization, "static int G(int a);".)
+    if (u32 partial = partial_member_declaration(s, fn, inst); partial != fn) return partial;
     u32 declared = in_class_declaration(s, fn, scope.owner, inst);
     return declared != 0 ? declared : fn;
 }

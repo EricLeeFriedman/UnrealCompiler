@@ -15885,6 +15885,11 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     // (A member a class template's instance specializes, declared exported before it is
     // defined: "template<> SLATE_API TWeakPtr<T>& TCommands<T>::GetInstance();", then
     // UE_DEFINE_TCOMMANDS's definition without it.)
+    // (Or declared exported where it is defined: "template<> RHI_API void
+    // FRHICommandSetShaderParameters<FRHIComputeShader>::Execute(...) {...}".)
+    if (inst != 0 && is_function && plain[0] == 'd' && specialized_member_inst(s, decl) == inst && sema_declspec(s, decl, str_lit("dllexport"))) {
+        return "dso_local dllexport ";
+    }
     if (inst != 0 && is_function && plain[0] == 'd' && specialized_member_inst(s, decl) == inst && !sema_declspec(s, decl, str_lit("dllexport"))) {
         const Decl& d = s->p->decls.data[decl];
         outside_definitions(s);

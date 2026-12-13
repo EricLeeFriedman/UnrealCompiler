@@ -2785,10 +2785,30 @@ static bool default_made_constant(Sema* s, QualType record, u32 depth) {
 // The members of a class laid out as `layout` that hold values, in order: its fields, and in
 // the place of an unnamed struct or union in it, its members (a union's first only), each with
 // the instance it is declared in. False where there are more than `cap`.
+// Whether member `field` of `layout`, or a member of the unnamed struct or union it is, has a
+// default member initializer.
+static bool holds_default_init(Sema* s, const RecordLayout* layout, u32 field, u32 depth) {
+    const Decl& fd = s->p->decls.data[field];
+    if (fd.kind != DeclKind::Class || fd.name != 0) return fd.kind == DeclKind::Field && fd.init != 0;
+    Why why = Why::None;
+    const Type ac = canonical_type(s, member_type(s, layout, field));
+    const RecordLayout* inner = ac.kind == TypeKind::Record ? layout_of(s, ac.a, ac.d, &why) : nullptr;
+    if (inner == nullptr || depth > 8) return true;
+    for (u32 i = 0; i < inner->field_count; ++i) {
+        if (holds_default_init(s, inner, s->field_decls.data[inner->first_field + i], depth + 1)) return true;
+    }
+    return false;
+}
+
 static bool member_leaves(Sema* s, const RecordLayout* layout, u32* out, u32* insts, u32 cap, u32* count, u32 depth) {
     const Parser* p = s->p;
     if (depth > 8) return false;
     bool is_union = (layout->flags & kLayoutUnion) != 0;
+    // (A union whose initialized member is not its first, "union { int* l; uint64 bits = 7; }",
+    // "union { struct { int A, B, C; }; int ABC[3] = {...}; }": its slots hold only the first.)
+    for (u32 i = 1; is_union && i < layout->field_count; ++i) {
+        if (holds_default_init(s, layout, s->field_decls.data[layout->first_field + i], depth)) return false;
+    }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
         const Decl& fd = p->decls.data[field];

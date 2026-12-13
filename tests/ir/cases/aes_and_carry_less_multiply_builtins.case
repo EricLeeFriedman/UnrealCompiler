@@ -1,0 +1,16 @@
+// The AES-NI and PCLMULQDQ builtins clang's <wmmintrin.h> uses (Core AES.cpp's hardware path).
+typedef long long v2di __attribute__((__vector_size__(16)));
+typedef long long m128i __attribute__((__vector_size__(16), __aligned__(16)));
+__attribute__((target("aes,pclmul"))) static long long mix(long long a, long long b) {
+  m128i x = {a, b};
+  m128i y = {b, a};
+  m128i r = (m128i)__builtin_ia32_aesenc128((v2di)x, (v2di)y);
+  r = (m128i)__builtin_ia32_aesenclast128((v2di)r, (v2di)y);
+  r = (m128i)__builtin_ia32_aesdec128((v2di)r, (v2di)x);
+  r = (m128i)__builtin_ia32_aesdeclast128((v2di)r, (v2di)x);
+  r = (m128i)__builtin_ia32_aesimc128((v2di)r);
+  r = (m128i)__builtin_ia32_aeskeygenassist128((v2di)r, 0x1b);
+  r = (m128i)__builtin_ia32_pclmulqdq128((v2di)r, (v2di)x, 0x11);
+  return r[0] ^ r[1];
+}
+int run() { return (int)(mix(0x0123456789abcdefLL, 0x0fedcba987654321LL) & 0x7fffffff); }

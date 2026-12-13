@@ -4848,7 +4848,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
             if (other.scope != d.scope || x == decl) continue;
-            QualType other_type = other.kind == DeclKind::Function && !(other.flags & kDeclTemplated) ? decl_type(s, x, fn_inst) : 0;
+            // (A declaration through a typedef of the function's type, "static AesFunc F;", is
+            // a variable to the parser: the same function.)
+            bool same_kind = (other.kind == DeclKind::Function && !(other.flags & kDeclTemplated)) || (other.kind == DeclKind::Var && other.init == 0);
+            QualType other_type = same_kind ? decl_type(s, x, fn_inst) : 0;
             if (other_type == 0 || canonical(s, other_type) != own_type) {
                 return fail(e, "a function's name as a value where several go by it");
             }
@@ -7720,6 +7723,10 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         {"sha1msg1", "x86.sha1msg1", 0},              {"sha1msg2", "x86.sha1msg2", 0},
         {"sha256rnds2", "x86.sha256rnds2", 0},        {"sha256msg1", "x86.sha256msg1", 0},
         {"sha256msg2", "x86.sha256msg2", 0},
+        {"aesenc128", "x86.aesni.aesenc", 0},         {"aesenclast128", "x86.aesni.aesenclast", 0},
+        {"aesdec128", "x86.aesni.aesdec", 0},         {"aesdeclast128", "x86.aesni.aesdeclast", 0},
+        {"aesimc128", "x86.aesni.aesimc", 0},         {"aeskeygenassist128", "x86.aesni.aeskeygenassist", 8},
+        {"pclmulqdq128", "x86.pclmulqdq", 8},
     };
     for (const Direct& d : directs) {
         if (!ia32 || !str_eq(rest, str_from_cstr(d.name))) continue;

@@ -3187,6 +3187,27 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             return lookup_inherited(s, t->env, name.ident, decl, inst, &why) == Found::Yes;
         }
     }
+    {
+        // A function declared through a typedef of a function type, "static AesFunc
+        // AesEncryptSW;", which the parser takes for a variable: the function of that name
+        // defined (or declared) in the same scope, if there is one.
+        const Parser* p = s->p;
+        const Decl& d = p->decls.data[*decl];
+        if (d.kind == DeclKind::Var && d.init == 0 && *inst == 0 && !(d.flags & kDeclLocal)) {
+            QualType type = decl_type(s, *decl, 0);
+            if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function) {
+                const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+                for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+                    const Decl& o = p->decls.data[x];
+                    if (o.scope != d.scope || o.kind != DeclKind::Function || (o.flags & kDeclTemplated)) continue;
+                    QualType other = decl_type(s, x, 0);
+                    if (other == 0 || is_unresolved(s, other) || canonical(s, other) != canonical(s, type)) continue;
+                    *decl = x;
+                    break;
+                }
+            }
+        }
+    }
     return true;
 }
 
@@ -4204,6 +4225,8 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         {"vec_ext_v4sf", kElement}, {"vec_ext_v2df", kElement},
         {"sha1rnds4", kSame}, {"sha1nexte", kSame}, {"sha1msg1", kSame}, {"sha1msg2", kSame},
         {"sha256rnds2", kSame}, {"sha256msg1", kSame}, {"sha256msg2", kSame},
+        {"aesenc128", kSame}, {"aesenclast128", kSame}, {"aesdec128", kSame}, {"aesdeclast128", kSame},
+        {"aesimc128", kSame}, {"aeskeygenassist128", kSame}, {"pclmulqdq128", kSame},
     };
     Gives gives = kSame;
     bool is_known = str_eq(text, str_lit("__builtin_elementwise_min")) || str_eq(text, str_lit("__builtin_elementwise_max")) ||

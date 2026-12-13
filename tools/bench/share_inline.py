@@ -8,12 +8,14 @@ keeps one copy. Here, for the modules of one link, made by `sema_dump --ir --sha
 `.ll` and `.share` index side by side), each function that more than one of them defines gets one
 owner: of the modules that define it, the one with the smallest hash of (function name, module
 name), so a rebuild picks the same one. In the owner the function becomes `weak_odr` (always
-kept, in its COMDAT). In the others:
-  - one of `--declare-over` lines or more becomes a declaration: LLVM would not inline it anyway
-    (ThinLTO, likewise, imports only functions of under 100 instructions to inline them), so it is
-    neither optimized nor generated there, and its calls refer to the owner's copy;
-  - a smaller one becomes `available_externally`, without its COMDAT: LLVM can still inline it as
-    before, but generates no code for it.
+kept, in its COMDAT). In the others it becomes `available_externally`, without its COMDAT: LLVM
+can still inline it exactly as before, but generates no code for it. (On 40 ControlRig modules,
+all 5,288 function bodies the optimizer kept in both builds came out identical.)
+With `--declare-over N`, one of N or more lines is instead only declared there, so it is not
+even optimized there. That saves more (LLVM CPU over the whole corpus: -22.6% at 100, against -14.1%),
+but the line count, taken before optimization, does not tell what LLVM inlines: on ControlRig,
+declaring at 100 lines kept 2,141 call sites from being inlined (a format check that folds away,
+a bit-array scan, a hash mix), and at 30 lines 6,185. So it is off by default (0).
 A function of fewer than `--min-lines` lines is left as it is: it is mostly inlined everywhere,
 and owning it would make one module keep a copy that nothing may call.
 
@@ -38,7 +40,7 @@ OWNER = b"weak_odr".ljust(WIDTH)
 OTHER = b"available_externally"
 COMDAT = b" comdat"
 DEFAULT_MIN_LINES = 10
-DEFAULT_DECLARE_OVER = 100
+DEFAULT_DECLARE_OVER = 0
 
 
 def read_index(ll: Path):

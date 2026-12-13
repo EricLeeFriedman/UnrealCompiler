@@ -54,15 +54,19 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
   rest can still be linked and run. The frontend pass also runs the actions that make headers
   the files include (ISPC headers, `.tlh` files). `plan-summary.json` and the log say how many files are ours.
 - **build --incremental.** For rounds after a frontend change (below).
-- **plan --share-inline** (off by default while it is measured). Each DLL or EXE compiles its
+- **plan --share-inline** (off by default until the MainGear A/B). Each DLL or EXE compiles its
   shared inline functions once. After the frontends of a link's modules, a share action
   (`tools/bench/share_inline.py`) gives each inline function that more than one of them defines
   an owner, picked by a hash so rebuilds agree. The owner keeps it (`weak_odr`); the other modules
-  keep it only to inline it (`available_externally`), or, for one of `--share-declare-over` lines
-  or more (default 100, about where LLVM stops inlining), only declare it. Functions under 10
-  lines are left alone. Modules in a static library or in more than one link take no part. On
-  the cloud corpus's 193 ControlRig modules, LLVM's CPU time went from 96.5 s to 75.6 s (and to
-  54.4 s with `--share-declare-over 30`), and every symbol still resolved within the group.
+  keep it only to inline it (`available_externally`), so the optimized code is the same (5,288 of
+  5,288 function bodies identical on ControlRig) and only the copies the linker would throw away
+  are not generated. Functions under 10 lines are left alone. Modules in a static library or in
+  more than one link take no part. On the whole cloud corpus (965 module groups, 23,080 files),
+  LLVM's CPU time went from 14,361 s to 12,337 s (-14.1%), and no symbol went unresolved, no
+  duplicate definition appeared and no export changed.
+  `--share-declare-over N` also turns shared functions of N or more lines into declarations outside
+  their owner (-22.6% at 100), but the line count, taken before optimization, does not say what
+  LLVM would inline: at 100 lines, 2,141 call sites in 40 ControlRig files stopped being inlined.
 - **check.** The editor starts with no window and quits, then runs the automation tests named
   by `--tests` (by default `System.Core`).
 

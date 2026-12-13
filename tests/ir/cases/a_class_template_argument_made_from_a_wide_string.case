@@ -1,0 +1,22 @@
+// A class template parameter of class type, its argument a wide string, L"...", deduced by a
+// guide from the array (Concert's FCVarBool<TEXT("LevelInstance.ForceEditorWorldMode"), false>);
+// and wide strings read in other constants.
+typedef unsigned long long size_t;
+template <size_t N>
+struct CVarString {
+  wchar_t Storage[N + 1]{};
+  constexpr CVarString(wchar_t const* InStr) { for (size_t i = 0; i != N; i++) Storage[i] = InStr[i]; }
+  constexpr operator wchar_t const*() const { return Storage; }
+};
+template <size_t N> CVarString(wchar_t const (&)[N]) -> CVarString<N - 1>;
+template <CVarString T, bool E>
+struct FCVarBool {
+  static constexpr wchar_t const* CvarName = T;
+  bool IsEnabled() const { return CvarName[0] == L'L' && !E; }
+  int Len() const { int n = 0; while (CvarName[n]) ++n; return n; }
+};
+static FCVarBool<L"Level.Force", false> A;
+static FCVarBool<L"Edit", true> B;
+constexpr const wchar_t* Greeting = L"hi" L"!";
+constexpr wchar_t Third = L"ab\x263A"[2];
+int run() { return (A.IsEnabled() ? 1 : 0) + (B.IsEnabled() ? 2 : 0) + A.Len() * 10 + B.Len() * 100 + (Greeting[2] == L'!' ? 1000 : 0) + (Third == 0x263A ? 10000 : 0); }

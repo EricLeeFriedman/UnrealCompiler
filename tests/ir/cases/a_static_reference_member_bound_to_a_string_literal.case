@@ -1,0 +1,12 @@
+// "static inline decltype(auto) Format = "...";" in explicit specializations of a class
+// template, and "static inline const char (&R)[3] = "xy";": the literal is what each refers to
+// (Core's TCbJsonWriterConstants).
+template <class C> struct K;
+template <> struct K<char> { static inline decltype(auto) Fmt = "ab%d"; static inline decltype(auto) Other = "xyz"; };
+template <> struct K<wchar_t> { static inline decltype(auto) Fmt = L"cd%d"; };
+template <class C> int len(const C* p) { int n = 0; while (p[n]) ++n; return n; }
+template <class C> int use() { using F = K<C>; return len(F::Fmt) + (int)sizeof(F::Fmt) * 10; }
+int run2();
+int run() { return use<char>() + use<wchar_t>() * 1000 + K<char>::Other[1] + run2() * 7; }
+struct P { static inline decltype(auto) Fmt = "ab%d"; static inline const char (&R)[3] = "xy"; };
+int run2() { return P::Fmt[1] + (int)sizeof(P::Fmt) * 1000 + P::R[0] * 100000; }

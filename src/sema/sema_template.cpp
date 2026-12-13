@@ -91,6 +91,20 @@ u32 param_depth(Sema* s, u32 param) {
         if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || has_own_params(s, cls)) break;
         ++depth;
     }
+    // (So is each "template <>" written before the head, for the classes around a member
+    // template the program specializes for one of their instances, "template <> template <int
+    // N> int TA<S>::init()": such a head has no scope.)
+    if (!through_home && depth == 0) {
+        u32 t = p->decls.data[param].tok;
+        u32 nested = 0;
+        for (u32 steps = 0; t > 0 && steps < 4096; --t, ++steps) {
+            if (tok_is(s, t, Tok::Greater)) ++nested;
+            if (tok_is(s, t, Tok::GreaterGreater)) nested += 2;
+            if (tok_is(s, t, Tok::Less) && nested-- == 0) break;
+        }
+        // (t is at the head's '<'.)
+        for (; t >= 4 && kw_at(s, t - 1) == Kw::template_ && tok_is(s, t - 2, Tok::Greater) && tok_is(s, t - 3, Tok::Less) && kw_at(s, t - 4) == Kw::template_; t -= 3) ++depth;
+    }
     s->param_pos.data[param] = (pos & 0xFFFF) | ((depth + 1) << 16);
     return depth;
 }
@@ -2787,6 +2801,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 // (Nor one written out down to something the given member's type is not:
                 // "TArray<R> T::*" given a "UObject* C::*".)
                 if (member != 0 && given_member != 0 && is_unresolved(s, member) && certainly_differs(s, member, given_member, 0)) return 0;
+                // (Nor a member function of another type, "R (C::*)() const" given an "int
+                // (C::*)(int) const": no conversion makes one of the other.)
+                if (member != 0 && given_member != 0 && canonical_type(s, member).kind == TypeKind::Function && certainly_differs(s, member, given_member, 0)) return 0;
             }
             // (Nor an array's element and bound from what is not an array: "T (&)[N]" given an object.)
             if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind != TypeKind::Array) return 0;
@@ -3982,6 +3999,21 @@ static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, boo
         case TypeKind::Pointer:
             if (gc.kind != TypeKind::Pointer) return true;
             return differs_in(s, pc.a, gc.a, depth + 1, exact);
+        case TypeKind::Function: {
+            // (A member function's type, "R (C::*)() const" given an "int (C::*)(int) const":
+            // as many parameters, each and the result not certainly another type.)
+            if (gc.kind != TypeKind::Function) return true;
+            if ((pc.flags & kTypeVariadic) != (gc.flags & kTypeVariadic)) return false;
+            for (u32 i = 0; i < pc.c; ++i) {
+                if (type_of(s, canonical(s, s->type_lists.data[pc.b + i])).kind == TypeKind::PackExpansion) return false;
+            }
+            if (pc.c != gc.c) return true;
+            if (differs_in(s, pc.a, gc.a, depth + 1, false)) return true;
+            for (u32 i = 0; i < pc.c; ++i) {
+                if (differs_in(s, s->type_lists.data[pc.b + i], s->type_lists.data[gc.b + i], depth + 1, false)) return true;
+            }
+            return false;
+        }
         case TypeKind::Builtin:
             return gc.kind != TypeKind::Builtin || gc.builtin != pc.builtin;
         case TypeKind::Enum:

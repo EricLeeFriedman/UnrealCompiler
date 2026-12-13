@@ -1277,6 +1277,24 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             }
             OverloadResult made = constructors_in(s, target & ~kQualMask, elems, arg.list_count, true, true, true, false);
             if (made.kind == Overload::None) return conv_of(Rank::None);
+            if (arg.designated == 0 && plain_aggregate(s, target & ~kQualMask)) {
+                // (An aggregate, member by member: not where an initializer does not convert to
+                // its member, "SendMessage({FGenericMessage::EType::X, Guid})" beside
+                // SendMessage(FChunkSourceEvent), whose first member is another enum; nor from
+                // more initializers than it has members. Up to a member that is an array or an
+                // aggregate, which may take several without braces of their own.)
+                Why why = Why::None;
+                const RecordLayout* layout = layout_of(s, rc.a, rc.d, &why);
+                for (u32 i = 0; layout != nullptr && !(layout->flags & kLayoutUnion) && i < arg.list_count; ++i) {
+                    if (i >= layout->field_count) return conv_of(Rank::None);
+                    QualType member = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+                    if (member == 0 || is_unresolved(s, member)) break;
+                    const Type mc = canonical_type(s, member);
+                    if (mc.kind == TypeKind::Array || (mc.kind == TypeKind::Record && plain_aggregate(s, member))) break;
+                    if (elems[i].is_list) continue;
+                    if (convert(s, elems[i], member, true, false, 0).rank == Rank::None) return conv_of(Rank::None);
+                }
+            }
         }
         if (!to_list && arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u, arg.list_inner_first)) return conv_of(Rank::None);
         if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {

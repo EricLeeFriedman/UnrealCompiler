@@ -1,0 +1,17 @@
+// "&OperatorType::CreateOperator" where the class has "using BaseClass::CreateOperator;" of a static
+// member function (Metasound FNodeFacade): its address.
+struct P { int v; };
+template<class V, class Self> struct Base {
+  static int CreateOperator(const P& p, int k) { return p.v * 10 + k + sizeof(V); }
+};
+struct Rate : Base<char, Rate> {
+  using BaseClass = Base<char, Rate>;
+  using BaseClass::CreateOperator;
+};
+typedef int (*Factory)(const P&, int);
+struct Facade {
+  Factory f;
+  Facade(Factory x) : f(x) {}
+  template<class Op> Facade(Op*, int) : Facade(&Op::CreateOperator) {}
+};
+int run() { Facade a((Rate*)nullptr, 0); Facade b(&Rate::CreateOperator); P p{4}; return a.f(p, 1) + b.f(p, 2) * 100; }

@@ -1,0 +1,16 @@
+// "static TArray<FPooledGLUniformBuffer> SafeGLUniformBufferPools[NUM_SAFE_FRAMES][NUM_POOL_BUCKETS][2];":
+// every object made by its default constructor when the program starts, in order. (Each array
+// counts its own: the order of the variables' initializers is not what is checked.)
+int made_a = 0;
+int made_b = 0;
+int made_c = 0;
+struct PoolA { int n; int* data; PoolA() : n(++made_a), data(nullptr) {} ~PoolA() { data = nullptr; } };
+struct PoolB { int n; int* data; PoolB() : n(++made_b), data(nullptr) {} ~PoolB() { data = nullptr; } };
+struct PoolC { int n; int* data; PoolC() : n(++made_c), data(nullptr) {} ~PoolC() { data = nullptr; } };
+static PoolA pools[3][45][2];
+static PoolB wide[300];
+struct Plain { PoolC p; int k; };
+static Plain grid[2][3];
+int run() {
+  return pools[2][44][1].n * 1000 + pools[0][1][0].n + wide[299].n * 7 + grid[1][2].p.n * 3 + made_a + made_c * 100000;
+}

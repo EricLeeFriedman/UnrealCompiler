@@ -826,13 +826,29 @@ static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow, bool* is_mutable)
 // The whole name of the call operator of the lambda at `lambda` (not generic), in `inst`:
 // "??R<lambda_0>@?0??f@@YAHXZ@" and its type, as clang writes it: "QEBA?A?<auto>@@" (or "QEBA@"
 // for a result written; "QEAA" for a mutable one), its parameters, and "Z" ("XZ" for none).
-bool put_lambda_call(Mangler* m, u32 lambda, u32 inst) {
+// With `generic`, a generic lambda's too: one name for all of its instances, "??$?R<auto>@"
+// and "<auto>@" for each parameter whose type is "auto" (clang names each instance apart, from
+// its arguments, which the class is not told of here). For a class declared in its body, which
+// is one class for all of them.
+bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u32 arrow = 0;
     bool is_mutable = false;
     if (!lambda_call_shape(s, lambda, &arrow, &is_mutable)) return false;
-    put(m, str_lit("??R"));
+    bool is_generic = false;
+    {
+        const Node& ln = p->nodes.data[lambda];
+        u32 param = ln.ref;
+        for (u32 i = 0; i < ln.op && !is_generic; ++i, param = p->decls.data[param].next) {
+            QualType type = param != 0 ? decl_type(s, param, inst) : 0;
+            is_generic = type == 0 || is_unresolved(s, type);
+        }
+        u32 written_less = skip_group(s, ln.tok, p->toks.count);
+        if (written_less < p->toks.count && tok_is(s, written_less, Tok::Less)) is_generic = true;
+    }
+    if (is_generic && !generic) return false;
+    put(m, is_generic ? str_lit("??$?R<auto>@") : str_lit("??R"));
     // (The function's name is numbered apart from what is around it.)
     Mangler outer = *m;
     m->name_count = 0;
@@ -850,7 +866,11 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst) {
     u32 param = ln.ref;
     for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
         QualType type = param != 0 ? decl_type(s, param, inst) : 0;
-        if (type == 0 || is_unresolved(s, type)) return false;  // (one "auto": a generic lambda)
+        if (type == 0 || is_unresolved(s, type)) {
+            if (!is_generic) return false;
+            put(m, str_lit("<auto>@"));
+            continue;
+        }
         // A type written before, of more than one character, is written by its place.
         QualType key = canonical(s, type);
         bool seen = false;
@@ -902,7 +922,7 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
         put(m, '?');
         put_number(m, static_cast<i64>(number) + 1);
         put(m, '?');
-        return put_lambda_call(m, *lambda, inst);
+        return put_lambda_call(m, *lambda, inst, true);
     }
     u32 function = sc > 1 ? p->scopes.data[sc].owner : 0;
     if (function == 0 || p->decls.data[function].kind != DeclKind::Function || p->decls.data[function].init == 0) return false;

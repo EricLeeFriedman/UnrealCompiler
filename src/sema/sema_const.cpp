@@ -3962,12 +3962,18 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 chosen_template = 0;
     u32 scope = p->decls.data[found].scope;
     u32 steps = 0;
+    // (Each candidate there is taken away by substitution failing, in its deduction or its
+    // type: no call, as an answer, "EnIf<IsSer<T>(), A&>::Type" of an IsSer that is not there
+    // for T.)
+    u32 candidates = 0;
+    u32 substitution_failed = 0;
     for (u32 x = found; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl d = p->decls.data[x];
         if (d.scope != scope || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
         if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) continue;
         if (d.kind != DeclKind::FunctionTemplate && written.count != 0) continue;
+        ++candidates;
         u32 params = 0;
         bool pack = false;
         bool defaulted = true;  // each parameter past the arguments has a default argument
@@ -4020,10 +4026,17 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             }
             u32 made = 0;
             int deduced = all_typed ? deduce_call(s, x, inst, written.data, written.count, typed, argc, &made) : -1;
-            if (deduced == 0) continue;
+            if (deduced == 0) {
+                ++substitution_failed;
+                continue;
+            }
             candidate_inst = deduced == 1 ? made : function_template_inst(s, x, inst, written.data, written.count);
         }
         QualType type = decl_type(s, fn, candidate_inst);
+        if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) {
+            ++substitution_failed;
+            continue;
+        }
         const Type ft = type != 0 ? canonical_type(s, type) : Type{};
         if (ft.kind != TypeKind::Function || ft.c != (pack ? argc : params) || (ft.c < argc && !(ft.flags & kTypeVariadic))) continue;
         bool viable = true;
@@ -4141,6 +4154,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         fn_type = type;
     }
     temp_end(args_temp);
+    if (chosen == 0 && candidates != 0 && substitution_failed == candidates) return fail(e, Why::Substitution);
     if (chosen == 0 || ambiguous || !is_constexpr_function(s, chosen)) return fail(e, Why::Call);
     // The default arguments of the parameters past those given, each in the function's own
     // instance.
@@ -6185,8 +6199,58 @@ bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
 
 namespace {
 
+// Where the pointers write_object meets that are not null go: a pointer into a string literal's
+// characters, kept as the characters and the element pointed at. Null where only bytes are
+// written.
+struct PointerSink {
+    const Cells* cells;     // the cells of the evaluation the object was made in
+    Arena* keep;            // where the characters are copied
+    ConstString* strings;
+    u32 cap;
+    u32 count;
+};
+
+// The characters of the block a pointer `v` points into, where that block is a string literal's
+// (every slot a character of one type): put in `sink`, at `offset`. False otherwise.
+bool sink_string(Sema* s, PointerSink* sink, const Value& v, u64 offset) {
+    if (sink == nullptr || sink->count == sink->cap) return false;
+    const Value* block = nullptr;
+    u64 length = 0;
+    if (v.object & kValuePersist) {
+        u32 base = (v.object & ~kValuePersist) - 1;
+        if (base >= s->const_cells.count) return false;
+        length = s->const_cells.data[base].bits;
+        block = s->const_cells.data + base + 1;
+    } else {
+        if (sink->cells == nullptr || v.object > sink->cells->count) return false;
+        length = sink->cells->data[v.object - 1].bits;
+        block = sink->cells->data + v.object;
+    }
+    if (length == 0 || length > (1u << 20) || v.bits > length) return false;
+    QualType unit_type = block[0].type;
+    if (unit_type == 0 || canonical_type(s, unit_type).kind != TypeKind::Builtin) return false;
+    Builtin b = canonical_type(s, unit_type).builtin;
+    u32 unit = b == Builtin::Char || b == Builtin::SChar || b == Builtin::UChar || b == Builtin::Char8 ? 1u : b == Builtin::WChar || b == Builtin::Char16 ? 2u : b == Builtin::Char32 ? 4u : 0u;
+    if (unit == 0) return false;
+    for (u64 i = 0; i < length; ++i) {
+        if (block[i].object != 0 || block[i].type == 0 || canonical(s, block[i].type) != canonical(s, unit_type)) return false;
+    }
+    // (A string ends with a zero.)
+    if (block[length - 1].bits != 0) return false;
+    u8* chars = static_cast<u8*>(arena_push(sink->keep, length * unit, 1));
+    for (u64 i = 0; i < length; ++i) {
+        for (u32 k = 0; k < unit; ++k) chars[i * unit + k] = static_cast<u8>(block[i].bits >> (8 * k));
+    }
+    ConstString& out = sink->strings[sink->count++];
+    out.at = offset;
+    out.element = v.bits;
+    out.unit = unit;
+    out.bytes = Str{reinterpret_cast<const char*>(chars), length * unit};
+    return true;
+}
+
 // The bytes of an object of type `t` at `offset` in `out`, from its slots from *at on.
-bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, u8* out, u64 size, u64 offset, u32 depth) {
+bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, u8* out, u64 size, u64 offset, u32 depth, PointerSink* sink) {
     if (t == 0 || depth > 16 || is_unresolved(s, t)) return false;
     const Type c = canonical_type(s, t);
     switch (c.kind) {
@@ -6198,6 +6262,7 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
             Why why = Why::None;
             if (*at >= length || !sema_size_align(s, t, &bytes, &align, &why) || bytes > 8 || offset + bytes > size) return false;
             const Value v = slots[(*at)++];
+            if (c.kind == TypeKind::Pointer && v.object != 0 && bytes == 8) return sink_string(s, sink, v, offset);  // (its bytes are the address's)
             if (c.kind == TypeKind::Pointer && (v.object != 0 || v.bits != 0)) return false;  // only a null pointer is bytes alone
             if (is_floating_type(s, t)) {
                 // A float's four bytes, or a double's eight. (A slot never given a value is zero.)
@@ -6229,7 +6294,7 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
             u32 lanes = vector_lanes(s, c);
             if (lanes == 0 || !sema_size_align(s, c.a, &each, &align, &why)) return false;
             for (u32 i = 0; i < lanes; ++i) {
-                if (!write_object(s, c.a, slots, length, at, out, size, offset + each * i, depth + 1)) return false;
+                if (!write_object(s, c.a, slots, length, at, out, size, offset + each * i, depth + 1, sink)) return false;
             }
             return true;
         }
@@ -6239,7 +6304,7 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
             Why why = Why::None;
             if ((c.flags & kTypeIncomplete) || !sema_size_align(s, c.a, &each, &align, &why)) return false;
             for (u32 i = 0; i < c.b; ++i) {
-                if (!write_object(s, c.a, slots, length, at, out, size, offset + each * i, depth + 1)) return false;
+                if (!write_object(s, c.a, slots, length, at, out, size, offset + each * i, depth + 1, sink)) return false;
             }
             return true;
         }
@@ -6254,11 +6319,11 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
                     return true;
                 }
                 u32 field = s->field_decls.data[layout->first_field];
-                return write_object(s, decl_type(s, field, layout->inst), slots, length, at, out, size, offset, depth + 1);
+                return write_object(s, decl_type(s, field, layout->inst), slots, length, at, out, size, offset, depth + 1, sink);
             }
             for (u32 i = 0; i < layout->base_count; ++i) {
                 const BasePlace b = s->bases.data[layout->first_base + i];
-                if (!write_object(s, type_record(s, b.decl, b.inst), slots, length, at, out, size, offset + b.offset, depth + 1)) return false;
+                if (!write_object(s, type_record(s, b.decl, b.inst), slots, length, at, out, size, offset + b.offset, depth + 1, sink)) return false;
             }
             if (layout->field_count == 0 && layout->base_count == 0) {
                 ++*at;  // (an empty class's one slot)
@@ -6268,7 +6333,7 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
                 u32 field = s->field_decls.data[layout->first_field + i];
                 u64 bit = s->field_offsets.data[layout->first_field + i];
                 if (bit % 8 != 0) return false;
-                if (!write_object(s, decl_type(s, field, layout->inst), slots, length, at, out, size, offset + bit / 8, depth + 1)) return false;
+                if (!write_object(s, decl_type(s, field, layout->inst), slots, length, at, out, size, offset + bit / 8, depth + 1, sink)) return false;
             }
             return true;
         }
@@ -6286,7 +6351,7 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {
     const Value* slots = s->const_cells.data + base + 1;
     u32 at = static_cast<u32>(object.bits);
     std::memset(out, 0, size);
-    return write_object(s, object.type, slots, length, &at, out, size, 0, 0);
+    return write_object(s, object.type, slots, length, &at, out, size, 0, 0, nullptr);
 }
 
 const Value* constant_object_slots(const Sema* s, u32 object, u32* length) {
@@ -6298,6 +6363,12 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length) {
 }
 
 bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size) {
+    u32 count = 0;
+    return constant_variable_image(s, decl, inst, type, out, size, nullptr, nullptr, 0, &count);
+}
+
+bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count) {
+    *count = 0;
     const Decl& d = s->p->decls.data[decl];
     QualType record = canonical(s, type) & ~kQualMask;
     TypeKind kind = canonical_type(s, record).kind;
@@ -6314,7 +6385,9 @@ bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     u32 at = static_cast<u32>(v.bits);
     if (slots != nullptr) {
         std::memset(out, 0, size);
-        ok = write_object(s, record, slots, static_cast<u32>(have), &at, out, size, 0, 0);
+        PointerSink sink = {&own, keep, strings, cap, 0};
+        ok = write_object(s, record, slots, static_cast<u32>(have), &at, out, size, 0, 0, keep != nullptr ? &sink : nullptr);
+        *count = sink.count;
     } else {
         ok = false;
     }

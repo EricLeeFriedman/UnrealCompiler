@@ -1,0 +1,14 @@
+// static_cast to a const reference to another instance of the object's template: a temporary made by the converting constructor, which the reference names.
+template<bool B, class T = void> struct EnIf { using type = T; };
+template<class T> struct EnIf<false, T> {};
+template<class A, class B> struct Conv { static constexpr bool value = true; };
+template<class T> struct WP {
+  int idx;
+  WP() : idx(0) {}
+  WP(const WP&) = default;
+  template<class O, class = typename EnIf<Conv<O*, T*>::value>::type> WP(const WP<O>& o) : idx(o.idx) {}
+};
+struct UO { int x; };
+int take(const WP<const UO>& p) { return p.idx; }
+int pass(const WP<UO> p) { return take(static_cast<const WP<const UO>&>(p)); }
+int run() { WP<UO> w; w.idx = 5; return pass(w); }

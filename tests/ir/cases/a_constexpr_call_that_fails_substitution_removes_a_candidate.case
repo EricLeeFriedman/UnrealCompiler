@@ -1,0 +1,16 @@
+// A constexpr call in a return type, of a function whose own return type fails substitution: no call, so the candidate is taken away, not left undecided.
+template<bool B, class T = void> struct EnIf { using Type = T; };
+template<class T> struct EnIf<false, T> {};
+template<class T> struct IsPtrish { static constexpr bool value = false; };
+struct Obj { static constexpr bool S = true; };
+template<> struct IsPtrish<Obj> { static constexpr bool value = true; };
+template<class T> constexpr typename EnIf<IsPtrish<T>::value, bool>::Type IsSer() { return true; }
+struct FAr { int n; };
+struct CAr : FAr {};
+template<class T> struct UP { T* p; };
+template<class T, class A> struct Arr { T d[2]; int num; };
+template<class T, class A> FAr& operator<<(FAr& a, Arr<T, A>& x) { a.n += 1; return a; }
+template<class T, class A> CAr& operator<<(CAr& a, Arr<T, A>& x) { a.n += 10; return a; }
+template<class T, class A> typename EnIf<IsSer<T>(), CAr&>::Type operator<<(CAr& a, Arr<UP<T>, A>& x) { a.n += 100; return a; }
+struct Al {};
+int run() { CAr c{}; Arr<UP<Arr<int, Al>>, Al> v{}; Arr<UP<Obj>, Al> w{}; c << v; c << w; return c.n; }

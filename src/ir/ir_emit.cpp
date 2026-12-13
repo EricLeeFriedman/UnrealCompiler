@@ -180,6 +180,8 @@ struct ClosureCall {
     bool with_this;    // the result is passed as a member function's of that kind is
     bool pointer;      // not a closure: a call through a pointer to function, which `name` is the value of
     bool member;       // such a call through a pointer to a member function: `object` is the object's address
+    u32 default_count; // the last arguments are defaults of a lambda generated where it is called:
+    u32 lambda;        // typed in that lambda (Module::lambdas), for its template's arguments
 };
 
 // A function given debug information: its DISubprogram, written once the module is done.
@@ -5360,7 +5362,21 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             bool plain_address = false;
             if (number && sc.kind == kPointer && d.init != 0 && plain_init) {
                 u32 inner = number_init;
-                for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+                // (Through casts too: "const LPSTR vsViewKindTextView = (char*) "{7651A703-...}";"
+                // of a type library's header.)
+                for (u32 steps = 0; steps < 8 && inner != 0; ++steps) {
+                    NodeKind kind = p->nodes.data[inner].kind;
+                    if (kind == NodeKind::Paren) {
+                        inner = p->nodes.data[inner].first;
+                    } else if ((kind == NodeKind::CStyleCast || kind == NodeKind::NamedCast) && p->nodes.data[inner].first != 0) {
+                        u32 operand = p->nodes.data[p->nodes.data[inner].first].next;
+                        for (u32 k = 0; k < 8 && operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren; ++k) operand = p->nodes.data[operand].first;
+                        if (operand == 0 || p->nodes.data[operand].kind != NodeKind::String) break;
+                        inner = operand;
+                    } else {
+                        break;
+                    }
+                }
                 u64 at = arena_pos(e->scratch);
                 plain_address = (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) || address_constant(e->m, number_init, declared).len != 0;
                 arena_reset_to(e->scratch, at);
@@ -6999,6 +7015,15 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 const Node& bn = p->nodes.data[begins];
                 e->call_site = bn.kind == NodeKind::Name && bn.extra != 0 && bn.extra < bn.tok ? bn.extra : bn.tok;
             }
+        }
+        if (closure != nullptr && closure->default_count != 0 && at + closure->default_count == all_count) {
+            const LambdaInfo& lambda = e->m->lambdas.data[closure->lambda];
+            for (u32 k = 0; k < lambda.explicit_count; ++k) s->explicit_own[k] = s->targs.data[lambda.explicit_at + k];
+            s->explicit_own_count = lambda.explicit_count;
+            bool placed = body_closure_begin(s, &e->typer, type_closure(s, lambda.node, lambda.inst, lambda.bind), lambda.fn_type);
+            s->explicit_own_count = 0;
+            if (!placed || e->typer.lambda_count == kMaxLambdaDepth) return fail(e, "a call that leaves arguments of a lambda written elsewhere to their defaults");
+            e->typer.lambdas[e->typer.lambda_count++] = lambda.node;
         }
         // (Values given for the first arguments, "{a, b}"'s list for a constructor from one; the
         // defaults after them are written.)
@@ -16799,14 +16824,23 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         }
     }
     // A parameter left out is its default, written in the lambda (in the function around it).
+    u32 defaults = 0;
+    bool any_unalike = false;
     for (u32 param = p->nodes.data[c.a].ref, i = 0; param != 0 && i < p->nodes.data[c.a].op; param = p->decls.data[param].next, ++i) {
         if (i < passed || (p->decls.data[param].flags & kDeclPack)) continue;
         if (p->decls.data[param].init == 0 || argc == kMaxCallArgs) break;
         // (Generated apart from where it is written: only a default that names nothing of the
         // function around it, "uint32 OperationType = SUBSTRATE_MOVE_CONNECTION", a number,
         // reads the same here.)
-        if (info->remote && !default_reads_alike(p, p->decls.data[param].init)) return fail(e, "a call that leaves arguments of a lambda written elsewhere to their defaults");
+        // (Generated where it is called: a default is typed in the lambda, for its template's
+        // arguments, "[]<typename T>(TSubclassOf<T> C = T::StaticClass())".)
+        if (info->remote && !default_reads_alike(p, p->decls.data[param].init)) any_unalike = true;
         args[argc++] = p->decls.data[param].init;
+        ++defaults;
+    }
+    if (any_unalike) {
+        call.default_count = defaults;
+        call.lambda = static_cast<u32>(info - e->m->lambdas.data);
     }
     e->closure = &call;
     e->into = into;
@@ -18486,7 +18520,22 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
         image.address_of.count = 0;
         // An object a constexpr constructor makes, which the evaluator works out: its bytes.
         // (Only a const one: one that may be written could be written before it is made.)
-        if (!is_constant || !constant_variable_bytes(s, var, inst, type, image.bytes, size)) return false;
+        // (With pointers into string literals, "static inline const FAnsiStringView Null =
+        // ANSITEXTVIEW("null")": each a private constant of the characters, as clang has it.)
+        ConstString strings[16] = {};
+        u32 string_count = 0;
+        if (!is_constant || !constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, 16, &string_count)) return false;
+        for (u32 i = 0; i < string_count; ++i) {
+            const ConstString& str = strings[i];
+            u32 index = e->m->strings.push(str.bytes);
+            e->m->string_units.push(static_cast<u8>(str.unit));
+            char* text = static_cast<char*>(arena_push(e->scratch, 96, 1));
+            int len = str.element == 0 ? std::snprintf(text, 96, "@.str.%u", index)
+                                       : std::snprintf(text, 96, "getelementptr inbounds (i8, ptr @.str.%u, i64 %llu)", index,
+                                                       static_cast<unsigned long long>(str.element * str.unit));
+            image.address_at.push(str.at);
+            image.address_of.push(Str{text, static_cast<u64>(len)});
+        }
     }
     Arena* out = e->scratch;
     u64 text_at = arena_pos(out);

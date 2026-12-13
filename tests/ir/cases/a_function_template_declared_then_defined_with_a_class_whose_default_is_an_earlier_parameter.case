@@ -1,0 +1,16 @@
+// Eigen::Matrix<S, R, C, Options, MaxRows = R, MaxCols = C> through an alias: the defaults are the
+// arguments given for R and C, so DynamicMesh's SliceDenseMatrix declared in DenseMatrix.h and
+// defined in DenseMatrix.cpp is one template, not two that tie (a unity file holding both).
+template <class S, int R, int C, int O = ((R == 1 && C != 1) ? 1 : (C == 1 && R != 1) ? 0 : 0), int MR = R, int MC = C> struct Mat { S v[2]; };
+namespace UE { namespace G {
+template <typename S, int R, int C> using TDM = Mat<S, R, C>;
+template <typename S> using TDMX = TDM<S, -1, -1>;
+template <typename S, int R, int C> bool Slice(const TDM<S, R, C>& In, const int& Rows, TDMX<S>& Out);
+template <typename S, int R, int C> bool Slice(const TDM<S, R, C>& In, const int& Rows, const int& Cols, TDMX<S>& Out);
+} }
+namespace UE { namespace G {
+template <typename S, int R, int C> bool Slice(const TDM<S, R, C>& In, const int& Rows, TDMX<S>& Out) { Out.v[0] = In.v[0] + Rows; return true; }
+template <typename S, int R, int C> bool Slice(const TDM<S, R, C>& In, const int& Rows, const int& Cols, TDMX<S>& Out) { Out.v[0] = In.v[0] * Rows + Cols; return true; }
+} }
+namespace UE { namespace G { int f() { TDM<double, -1, 1> a = {{2, 3}}; TDMX<double> o = {}; Slice(a, 3, o); int r = (int)o.v[0]; Slice(a, 3, 4, o); return r * 100 + (int)o.v[0]; } } }
+int run() { return UE::G::f(); }

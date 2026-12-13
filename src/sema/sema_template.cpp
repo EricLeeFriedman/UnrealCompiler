@@ -378,6 +378,15 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             if (!evaluated) {
                 const Node& n0 = p->nodes.data[pd.init];
                 if (w == Why::Dependent && n0.kind == NodeKind::Name && n0.ref != 0 && p->decls.data[n0.ref].kind == DeclKind::TemplateValueParam) {
+                    // (An earlier parameter of this template, "int MaxRows = Rows": the argument
+                    // given for it, itself another template's parameter, as Eigen::Matrix's
+                    // defaults are in "TDenseMatrix<ScalarType, Rows, Cols>".)
+                    for (u32 j = 0; j < index && j < count; ++j) {
+                        if (params[j] == n0.ref && bound[j].kind != ArgKind::None) {
+                            *out = bound[j];
+                            return true;
+                        }
+                    }
                     *out = {};
                     out->kind = ArgKind::ValueParam;
                     out->value = n0.ref;

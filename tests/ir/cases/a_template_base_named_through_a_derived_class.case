@@ -1,0 +1,8 @@
+// A class's base, an instance of a template, named by its own name through the class: "Sess::Base(p)", and created by new.
+namespace N {
+template<class T> struct Base { T* p_; explicit Base(T* p) : p_(p) {} };
+template<class T> struct CImpl : Base<T> { using B = Base<T>; using B::B; };
+template<class T> struct Impl : CImpl<T> { using B = CImpl<T>; using B::B; };
+struct Sess : Impl<int> { explicit Sess(int* p) : Impl{p} {} };
+}
+int run() { int v = 5; N::Sess* s = static_cast<N::Sess*>(new N::Sess::Base(&v)); int r = *s->p_; delete (N::Base<int>*)s; return r; }

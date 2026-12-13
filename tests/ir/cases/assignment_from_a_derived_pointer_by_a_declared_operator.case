@@ -1,0 +1,15 @@
+struct UO { int v; };
+struct UP : UO { int w; };
+enum ENoInit { NoInit };
+template <class T> struct NP {
+    constexpr NP() = default;
+    explicit NP(ENoInit) : p(nullptr) {}
+    explicit constexpr NP(T* q) : p(q) {}
+    NP& operator=(T* v) { p = v; return *this; }
+    T* p = nullptr;
+};
+struct B { NP<UO> Outer; void Set(UP* pk) { Outer = pk; } };
+int More();
+int run() { if (More() != 73) return -1; UP u = {}; u.v = 4; B b; b.Set(&u); return b.Outer.p->v; }
+struct NQ { NQ& operator=(UO* v) { p = v; n = 1; return *this; } NQ& operator=(int k) { n = k; return *this; } UO* p; int n; };
+int More() { UP u = {}; u.v = 6; NQ q = {}; q = &u; int a = q.n + q.p->v; q = (short)3; return a * 10 + q.n; }

@@ -1,0 +1,33 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+struct UObject { int id; };
+template <class T> struct TArray { T* p; };
+template <class T> struct TObjectPtr { T* p; };
+struct FMem { const char* Name; unsigned Off; int Kind; };
+template <class T> struct TMemberDeclaration : FMem {
+  template <class... Ts> TMemberDeclaration(Ts&&... a) : FMem{a...} {}
+};
+template <class T, class R> TMemberDeclaration<T> MakeMember(const char* N, unsigned O, R T::*) { return TMemberDeclaration<T>(N, O, 1); }
+template <class T, class R> TMemberDeclaration<T> MakeMember(const char* N, unsigned O, TArray<R> T::*) { return TMemberDeclaration<T>(N, O, 2); }
+template <class T, class R> TMemberDeclaration<T> MakeMember(const char* N, unsigned O, TObjectPtr<R> T::*) { return TMemberDeclaration<T>(N, O, 3); }
+template <class T> int Exact(unsigned long long, int T::*) { return 10; }
+template <class T> int Exact(unsigned long long, UObject* T::*) { return 20; }
+struct C { UObject* Dest; TArray<UObject*> List; TObjectPtr<UObject> Ptr; int x; };
+template <class T> int Declare(int c, std::initializer_list<TMemberDeclaration<T>> M) {
+  int sum = c;
+  for (unsigned long long i = 0; i < M.size(); ++i) sum = sum * 10 + M.begin()[i].Kind;
+  return sum;
+}
+int run() {
+  return Declare(1, { MakeMember("Dest", __builtin_offsetof(C, Dest), &C::Dest), MakeMember("List", __builtin_offsetof(C, List), &C::List),
+                      MakeMember("Ptr", __builtin_offsetof(C, Ptr), &C::Ptr) }) +
+         Exact(0, &C::Dest) + Exact(0, &C::x) * 100;
+}

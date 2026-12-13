@@ -242,6 +242,9 @@ struct Module {
     bool uses_delete_array;
     bool uses_delete_array_sized;
     bool uses_new_aligned;         // the forms told the alignment, for a type aligned more than 16
+    bool uses_new_array_aligned;
+    bool uses_delete_array_aligned;
+    bool uses_delete_array_sized_aligned;
     bool uses_delete_aligned;
     bool uses_memcpy;
     bool uses_memset;
@@ -380,6 +383,12 @@ struct Emit {
     bool seh_filter;             // a "__except (filter)"'s function: _exception_info() is its first parameter
     u32 seh_filters;             // how many filters the function's "__except"s have been given
     u32 seh_leave;               // inside a "__try" block: the label "__leave" goes to (0 outside one)
+    u32 seh_escaped[8];          // the variables of the function its filters name, by their declarations,
+    u32 seh_escaped_count;       //   given to llvm.localescape in order (a filter's index into them),
+    u64 escape_at;               //   which goes where its variables' slots end, in the first block
+    Emit* seh_parent;            // a filter's function: the function its "__except" is in,
+    Str seh_parent_name;         //   by its mangled name,
+    Str seh_frame;               //   and that one's frame, recovered (empty until a variable is named)
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
 
@@ -1477,7 +1486,9 @@ bool literal_arithmetic(const Parser* p, u32 node, u32 depth) {
         case NodeKind::Unary: return (n.op == static_cast<u32>(Tok::Minus) || n.op == static_cast<u32>(Tok::Plus)) && literal_arithmetic(p, n.first, depth + 1);
         case NodeKind::Binary: {
             Tok op = static_cast<Tok>(n.op);
-            bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash;
+            // (And of integers, "100 / (1 << 5)".)
+            bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::LessLess ||
+                              op == Tok::GreaterGreater || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret;
             return arithmetic && literal_arithmetic(p, n.first, depth + 1) && literal_arithmetic(p, n.last, depth + 1);
         }
         default: return false;
@@ -1517,7 +1528,8 @@ static bool computed_alike(Sema* s, u32 node, u32 depth, bool callee) {
         case NodeKind::Binary: {
             Tok op = static_cast<Tok>(n.op);
             bool pure = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Less || op == Tok::Greater ||
-                        op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::AmpAmp || op == Tok::PipePipe;
+                        op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::AmpAmp || op == Tok::PipePipe ||
+                        op == Tok::LessLess || op == Tok::GreaterGreater || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret;
             return pure && computed_alike(s, n.first, depth + 1, false) && computed_alike(s, n.last, depth + 1, false);
         }
         case NodeKind::Paren:
@@ -3058,6 +3070,7 @@ Val constant_expr(Emit* e, u32 node, QualType type);
 void object_into(Emit* e, u32 node, Str to, QualType type);
 Val declared_expr(Emit* e, u32 node, u32 decl);
 Val local_value(Emit* e, u32 decl, QualType declared);
+Val seh_recovered(Emit* e, u32 decl, QualType declared);
 void value_into(Emit* e, u32 node, Str to, QualType type);
 Val call_given(Emit* e, u32 node, u32 fn, u32 inst, QualType type, const Val* operands, u32 count, Str into);
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to);
@@ -4853,7 +4866,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     Val v = {};
     v.is_lvalue = true;
     bool local = d.kind == DeclKind::Param || (d.flags & kDeclLocal) != 0;
-    if (local && e->seh_filter) return fail(e, "a filter that names a variable of the function it is in");
+    if (local && e->seh_filter) return seh_recovered(e, decl, declared);
     if (local && d.kind == DeclKind::Var && e->typer.lambda_count != 0 && d.tok < p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok &&
         has_specifier(s, decl, Kw::constexpr_)) {
         // A constexpr number of the function a lambda is written in, which the lambda does not
@@ -5064,6 +5077,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
             if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
+            // (A static member named through an object the evaluator does not follow, "Shader->ThreadGroupSizeX"
+            // by an operator->: the member's own value. The object is still computed, by the caller.)
+            value = Value{};
+            if (sc.kind != kNone && (sc.kind == kInt || sc.kind == kBool) && p->nodes.data[node].kind == NodeKind::Member && !decl_is_dependent(s, decl) &&
+                decl_value(s, decl, 0, &value, &why) && value.object == 0) {
+                return constant(e, typed.type, value.bits);
+            }
             // A value semantic analysis does not work out (a vector or an object, as the
             // constants of Unreal's math are): what a constexpr variable's initializer
             // computes is computed here, typed where the variable is declared. LLVM folds it.
@@ -5146,7 +5166,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (A const integer of a namespace that is not constexpr and whose initializer is not
             // a constant, "const int32 StaticModuleId = RegisterModule(...)": the variable itself,
             // made when the program starts, below.)
-            bool computed = (sc.kind == kInt || sc.kind == kBool) && d.init != 0 && !has_specifier(s, decl, Kw::constexpr_) && !plain_constant && !plain_address &&
+            // (Or a const vector made by a call, "static const __m128i c_bias_16 = _mm_set1_epi16(...)".)
+            bool computed = (sc.kind == kInt || sc.kind == kBool || (sc.kind == kVector && !plain_vector)) && d.init != 0 && !has_specifier(s, decl, Kw::constexpr_) && !plain_constant && !plain_address &&
                             p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl);
             if (!computed) {
                 if (d.init == 0 || (number && !plain_init && !plain_vector) || (!number && layout == nullptr) ||
@@ -5221,6 +5242,51 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
 }
 
 // The local variable or parameter `decl`, of the declared type `declared`, in its slot.
+// A variable of the function a "__except" filter is in, named in the filter: its slot, recovered
+// from that function's frame (llvm.localrecover), as clang does. The function hands it over with
+// llvm.localescape.
+Val seh_recovered(Emit* e, u32 decl, QualType declared) {
+    Sema* s = e->s;
+    Emit* parent = e->seh_parent;
+    if (parent == nullptr || parent->seh_parent != nullptr || parent->typer.lambda_count != 0 || parent->escape_at == 0) {
+        return fail(e, "a filter that names a variable of the function it is in");
+    }
+    for (u32 i = 0; i < parent->captured_count; ++i) {
+        if (parent->captured[i] == decl) return fail(e, "a filter that names a variable a lambda captures");
+    }
+    if (decl == parent->pack_param && decl != 0) return fail(e, "a filter that names a parameter pack");
+    u32 index = 0;
+    while (index < parent->seh_escaped_count && parent->seh_escaped[index] != decl) ++index;
+    if (index == parent->seh_escaped_count) {
+        if (index == 8) return fail(e, "a filter that names this many variables of the function it is in");
+        parent->seh_escaped[parent->seh_escaped_count++] = decl;
+    }
+    ensure_block(e);
+    if (e->seh_frame.len == 0) {
+        use_intrinsic(e, "ptr @llvm.eh.recoverfp(ptr, ptr)");
+        e->seh_frame = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.eh.recoverfp(ptr @\"%.*s\", ptr %%seh.frame)\n", S(e->seh_frame), S(e->seh_parent_name));
+    }
+    use_intrinsic(e, "ptr @llvm.localrecover(ptr, ptr, i32 immarg)");
+    Str slot = temp_name(e);
+    putf(e->out, "  %.*s = call ptr @llvm.localrecover(ptr @\"%.*s\", ptr %.*s, i32 %u)\n", S(slot), S(e->seh_parent_name), S(e->seh_frame), index);
+    Val v = {};
+    v.is_lvalue = true;
+    v.text = slot;
+    bool indirect = false;
+    for (u32 i = 0; i < parent->indirect_count; ++i) indirect = indirect || parent->indirect[i] == decl;
+    if (indirect || is_reference(s, declared)) {
+        Str address = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(slot));
+        v.text = address;
+        v.type = indirect ? declared : canonical_type(s, declared).a;
+    } else {
+        v.type = declared;
+    }
+    v.scalar = scalar_of(s, v.type);
+    return v;
+}
+
 Val local_value(Emit* e, u32 decl, QualType declared) {
     Sema* s = e->s;
     Val v = {};
@@ -8671,7 +8737,6 @@ Val new_expr(Emit* e, u32 node) {
             return fail(e, "new with these placement arguments");
         }
     } else {
-        if (align > 16 && bound != 0) return fail(e, "new of an array of a type aligned more than the allocator aligns");
         u32 allocator = 0;
         u32 allocator_inst = 0;
         if (own_allocation(s, made, bound != 0 ? kNameOperatorNewArray : kNameOperatorNew)) {
@@ -8717,8 +8782,9 @@ Val new_expr(Emit* e, u32 node) {
             v.text = memory.text;
         } else if (bound != 0) {
             // Objects of a class are each made by its default constructor, unless that does
-            // nothing. An array of objects with destructors keeps its length in 8 bytes before
-            // it, for delete[].
+            // nothing. An array of objects with destructors keeps its length before it, for
+            // delete[], in 8 bytes or as many as the type aligns to. (A type aligned more than
+            // the allocator aligns takes the forms told the alignment.)
             bool made_each = false;
             bool counted = false;
             if (is_class) {
@@ -8733,18 +8799,25 @@ Val new_expr(Emit* e, u32 node) {
             ensure_block(e);
             Str bytes = temp_name(e);
             putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(elements), static_cast<unsigned long long>(size));
+            u32 cookie = align > 8 ? align : 8;
+            Str asked = bytes;
             if (counted) {
-                Str with_count = temp_name(e);
-                putf(e->out, "  %.*s = add i64 %.*s, 8\n", S(with_count), S(bytes));
-                Str memory = temp_name(e);
-                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(memory), S(with_count));
-                putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(elements), S(memory));
-                v.text = offset_address(e, memory, 8);
-            } else {
-                v.text = temp_name(e);
-                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(v.text), S(bytes));
+                asked = temp_name(e);
+                putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(asked), S(bytes), cookie);
             }
-            e->m->uses_new_array = true;
+            Str memory = temp_name(e);
+            if (align > 16) {
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %.*s, i64 %u)\n", S(memory), S(asked), align);
+                e->m->uses_new_array_aligned = true;
+            } else {
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(memory), S(asked));
+                e->m->uses_new_array = true;
+            }
+            v.text = memory;
+            if (counted) {
+                putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(elements), S(memory));
+                v.text = offset_address(e, memory, cookie);
+            }
             if (made_each) construct_each(e, made, has_init ? init : 0, v.text, elements, size);
             if (e->why != nullptr) return Val{};
             if (has_init && !made_each) {
@@ -8857,7 +8930,6 @@ Val delete_expr(Emit* e, u32 node) {
     u64 table_at = 0;
     if (canonical_type(s, held).kind == TypeKind::Builtin && canonical_type(s, held).builtin == Builtin::Void) return fail(e, "delete of a pointer to void");
     if (canonical_type(s, held).kind == TypeKind::Array || !sema_size_align(s, held, &size, &align, &why) || size == 0) return fail(e, "delete of this type");
-    if (align > 16 && is_array) return fail(e, "delete of an array of a type aligned more than the allocator aligns");
     if (is_class) {
         const RecordLayout* layout = plain_layout(s, held);
         if (layout == nullptr) return fail(e, "delete of a class that is not plain");
@@ -8920,10 +8992,11 @@ Val delete_expr(Emit* e, u32 node) {
     branch_if(e, there, yes, end);
     begin_block(e, yes);
     if (is_array && is_class && needs_destruction(s, held, 0)) {
-        // Its length is in the 8 bytes before it: each object is ended, from the last, and
-        // the memory freed from there.
+        // Its length is in the 8 bytes before it (or as many as the type aligns to): each
+        // object is ended, from the last, and the memory freed from there.
+        u32 cookie = align > 8 ? align : 8;
         Str memory = temp_name(e);
-        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -8\n", S(memory), S(pointer.text));
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -%u\n", S(memory), S(pointer.text), cookie);
         Str length = temp_name(e);
         putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(length), S(memory));
         Str index = temp_slot(e, 8, 8);
@@ -8953,12 +9026,22 @@ Val delete_expr(Emit* e, u32 node) {
         Str bytes = temp_name(e);
         Str total = temp_name(e);
         putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
-        putf(e->out, "  %.*s = add i64 %.*s, 8\n", S(total), S(bytes));
-        putf(e->out, "  call void @\"??_V@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)\n", S(memory), S(total));
-        e->m->uses_delete_array_sized = true;
+        putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
+        if (align > 16) {
+            putf(e->out, "  call void @\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %.*s, i64 %u)\n", S(memory), S(total), align);
+            e->m->uses_delete_array_sized_aligned = true;
+        } else {
+            putf(e->out, "  call void @\"??_V@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)\n", S(memory), S(total));
+            e->m->uses_delete_array_sized = true;
+        }
     } else if (is_array) {
-        putf(e->out, "  call void @\"??_V@YAXPEAX@Z\"(ptr %.*s)\n", S(pointer.text));
-        e->m->uses_delete_array = true;
+        if (align > 16) {
+            putf(e->out, "  call void @\"??_V@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)\n", S(pointer.text), align);
+            e->m->uses_delete_array_aligned = true;
+        } else {
+            putf(e->out, "  call void @\"??_V@YAXPEAX@Z\"(ptr %.*s)\n", S(pointer.text));
+            e->m->uses_delete_array = true;
+        }
     } else if (by_table) {
         Str object = table_at != 0 ? table_address(e, pointer.text, plain_layout(s, held), table_at) : pointer.text;
         if (e->why != nullptr) return Val{};
@@ -14840,11 +14923,26 @@ static bool declared_inline(Sema* s, u32 decl) {
     return false;
 }
 
+// Whether `decl` is a member of a class with no name declared in a namespace, "static struct
+// { ... } GCache;", or of a class inside one: a class with no linkage, this object file's alone.
+static bool in_namespace_class_with_no_name(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 sc = p->decls.data[decl].scope, steps = 0; sc != 0 && steps < 32 && p->scopes.data[sc].kind == ScopeKind::Class; ++steps) {
+        u32 owner = p->scopes.data[sc].owner;
+        if (owner == 0) return false;
+        const Decl& od = p->decls.data[owner];
+        if (od.name == 0 && !(od.flags & kDeclTypedefName) && p->scopes.data[od.scope].kind == ScopeKind::Namespace) return true;
+        sc = od.scope;
+    }
+    return false;
+}
+
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
     // (Of a static variable's lambda: this object file's alone.)
     if (inst != 0 && names_static_closure(s, inst, 0)) return "internal ";
+    if (is_function && in_namespace_class_with_no_name(s, decl)) return "internal ";
     // (A specialization written in its class, as MSVC allows, is defined there: inline.)
     const bool in_class = s->p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == s->p->scopes.data[d.scope].owner;
     if (inst != 0 && is_function && ((d.flags & kDeclSpecialization) || specialized_member_inst(s, decl) == inst) && !declared_inline(s, decl) &&
@@ -14978,7 +15076,8 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
     auto list_of = [&](u32 mi) -> u32 {
         if (mi == 0) return 0;
         u32 first = p->nodes.data[mi].first;
-        return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 ? first : mi;
+        // ("m{a, b}" is the list; "m({a, b})" is one argument, a list, given to m's constructor.)
+        return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 && !tok_is(s, p->nodes.data[first].tok - 1, Tok::LParen) ? first : mi;
     };
     for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
@@ -15160,7 +15259,8 @@ void member_initializers(Emit* e, u32 fn) {
     auto list_of = [&](u32 mi) -> u32 {
         if (mi == 0) return 0;
         u32 first = p->nodes.data[mi].first;
-        return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 ? first : mi;
+        // ("m{a, b}" is the list; "m({a, b})" is one argument, a list, given to m's constructor.)
+        return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 && !tok_is(s, p->nodes.data[first].tok - 1, Tok::LParen) ? first : mi;
     };
     // A constructor that hands the whole object to another of the class's constructors,
     // ": T(args)": that one is called, and makes everything.
@@ -16326,6 +16426,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     std::memcpy(arena_push(m->out, kept, 1), saved, kept);
     outer->fn_start += added;
     outer->slots_at += added;
+    outer->escape_at += added;
     return ok;
 }
 
@@ -16854,6 +16955,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (p->nodes.data[d.init].op != 0) fail(e, "a function-try-block");
         e->body = block;
         put_local_slots(e, block, 0);
+        e->escape_at = arena_pos(e->out);
         if (has_this && e->why == nullptr) {
             // (An override of a function of a base that is not at the object's start is given
             // "this" where that base's table is: moved back to the object's start.)
@@ -16928,6 +17030,20 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             Str self = this_pointer(e);
             putf(e->out, "  ret ptr %.*s\n", S(self));
             e->terminated = true;
+        }
+        if (e->why == nullptr && e->seh_escaped_count != 0) {
+            // The variables its filters name, handed to them: at the end of the first block's
+            // slots, which the temporaries' go before.
+            use_intrinsic(e, "void @llvm.localescape(...)");
+            u64 mark = arena_pos(e->scratch);
+            put(e->scratch, str_lit("  call void (...) @llvm.localescape("));
+            for (u32 i = 0; i < e->seh_escaped_count; ++i) putf(e->scratch, "%sptr %%v%u", i == 0 ? "" : ", ", e->seh_escaped[i]);
+            put(e->scratch, str_lit(")\n"));
+            u64 len = arena_pos(e->scratch) - mark;
+            u64 tail = arena_pos(e->out) - e->escape_at;
+            arena_push(e->out, len, 1);
+            std::memmove(e->out->base + e->escape_at + len, e->out->base + e->escape_at, tail);
+            std::memcpy(e->out->base + e->escape_at, e->scratch->base + mark, len);
         }
         if (e->why == nullptr && e->slot_count != 0) {
             // The temporaries' slots, put in before everything after the block's label.
@@ -19005,6 +19121,7 @@ static bool put_personality(Emit* e, bool seh) {
     std::memmove(e->out->base + at + text.len, e->out->base + at, tail_len);
     std::memcpy(e->out->base + at, text.data, text.len);
     e->slots_at += text.len;
+    e->escape_at += text.len;
     if (seh) {
         e->seh_personality = true;
     } else {
@@ -19337,6 +19454,8 @@ static bool emit_seh_filter(Emit* outer, u32 filter, Str name) {
     e->typer = outer->typer;
     e->initializers = outer->initializers;
     e->seh_filter = true;
+    e->seh_parent = outer;
+    e->seh_parent_name = mangled(outer, outer->fn, outer->inst);
     putf(e->out, "define internal noundef i32 @\"%.*s\"(ptr noundef %%seh.info, ptr noundef %%seh.frame) {\nL0:\n", S(name));
     e->labels = 1;
     e->slots_at = arena_pos(e->out);
@@ -19358,6 +19477,7 @@ static bool emit_seh_filter(Emit* outer, u32 filter, Str name) {
     std::memcpy(arena_push(m->out, kept, 1), saved, kept);
     outer->fn_start += added;
     outer->slots_at += added;
+    outer->escape_at += added;
     return ok;
 }
 
@@ -19385,6 +19505,8 @@ void seh_try_statement(Emit* e, u32 node) {
     Why known_why = Why::None;
     bool catch_all = eval_node(s, filter, e->typer.env, &known, &known_why) && known.bits == 1;
     Str filter_name = {};
+    u64 filter_from = 0;  // where the filter's function was written, and how long it is
+    u64 filter_len = 0;
     if (!catch_all) {
         if (e->typer.lambda_count != 0) {
             fail(e, "a __try with a filter in a lambda");
@@ -19405,7 +19527,9 @@ void seh_try_statement(Emit* e, u32 node) {
         char* text = static_cast<char*>(arena_push(e->scratch, end + 32, 1));
         int len = std::snprintf(text, end + 32, "?filt$%u@0@%.*s", e->seh_filters++, static_cast<int>(end - 1), parent.data + 1);
         filter_name = Str{text, static_cast<u64>(len)};
+        filter_from = e->fn_start;
         if (!emit_seh_filter(e, filter, filter_name)) return;
+        filter_len = e->fn_start - filter_from;
     }
     if (!put_personality(e, true)) return;
     ensure_block(e);
@@ -19421,7 +19545,20 @@ void seh_try_statement(Emit* e, u32 node) {
     e->seh_leave = outer_leave;
     if (e->why != nullptr) return;
     if (!e->terminated) branch(e, after);
+    u32 labels_before = e->labels;
     eh_invokes(e, body_from, start_block, dispatch);
+    if (e->labels == labels_before && filter_len != 0) {
+        // (No call in the block, so nothing can reach the filter: its function is taken back out,
+        // as a filter that recovers the function's variables from a frame with no funclet has
+        // no frame to recover them from.)
+        u64 tail = arena_pos(e->out) - (filter_from + filter_len);
+        std::memmove(e->out->base + filter_from, e->out->base + filter_from + filter_len, tail);
+        arena_reset_to(e->out, filter_from + tail);
+        e->fn_start -= filter_len;
+        e->slots_at -= filter_len;
+        if (e->escape_at != 0) e->escape_at -= filter_len;
+        catch_all = true;
+    }
     u32 pad = e->labels++;
     u32 handler_block = e->labels++;
     putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [label %%L%u] unwind to caller\nL%u:\n  %%cp%u = catchpad within %%cs%u [ptr ", dispatch, dispatch, pad, pad, pad,
@@ -19948,6 +20085,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->uses_new_array) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)\n\n"));
     if (m->uses_delete_array) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX@Z\"(ptr)\n\n"));
     if (m->uses_delete_array_sized) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
+    if (m->uses_new_array_aligned) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)\n\n"));
+    if (m->uses_delete_array_aligned) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAXW4align_val_t@std@@@Z\"(ptr, i64)\n\n"));
+    if (m->uses_delete_array_sized_aligned) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)\n\n"));
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
     for (u32 i = 0; i < m->strings.count; ++i) {
         Str bytes = m->strings.data[i];

@@ -66,6 +66,12 @@ u32 param_depth(Sema* s, u32 param) {
         through_home |= sc == home;
         if (scope.kind == ScopeKind::TemplateParams) {
             ++depth;
+        } else if (scope.kind == ScopeKind::Function && scope.owner != 0 && (p->decls.data[scope.owner].flags & kDeclTemplated) &&
+                   !(p->scopes.data[scope.parent].kind == ScopeKind::TemplateParams && p->scopes.data[scope.parent].owner == scope.owner)) {
+            // (A function template defined outside its class, "template <class V> void
+            // S::F(V&&) { []<class T>(...) {...}; }": its body's scope is in the class's, not
+            // in its head's, which is a level.)
+            ++depth;
         } else if (scope.kind == ScopeKind::Class && scope.owner != 0) {
             // An explicit specialization is a level with no parameters.
             if ((p->decls.data[scope.owner].flags & kDeclSpecialization) && !has_own_params(s, scope.owner)) ++depth;
@@ -2726,10 +2732,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (wanted_kind == TypeKind::MemberPointer && given_kind == TypeKind::MemberPointer) {
                 QualType member = type_of(s, wanted).a;
                 QualType given_member = canonical_type(s, args[i].type).a;
-                if (member != 0 && given_member != 0 && !is_unresolved(s, member) && !names_deducible(s, member, 0) &&
+                // (A member's type that names no parameter at all: "int T::*" given a "UObject* C::*".)
+                if (member != 0 && given_member != 0 && !is_unresolved(s, member) &&
                     canonical_type(s, member).kind != TypeKind::Function && (canonical(s, member) & ~kQualMask) != (canonical(s, given_member) & ~kQualMask)) {
                     return 0;
                 }
+                // (Nor one written out down to something the given member's type is not:
+                // "TArray<R> T::*" given a "UObject* C::*".)
+                if (member != 0 && given_member != 0 && is_unresolved(s, member) && certainly_differs(s, member, given_member, 0)) return 0;
             }
             // (Nor an array's element and bound from what is not an array: "T (&)[N]" given an object.)
             if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind != TypeKind::Array) return 0;

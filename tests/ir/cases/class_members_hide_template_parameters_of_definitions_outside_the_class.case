@@ -1,0 +1,26 @@
+// "template <class OBJECT_ARRAY, typename TPayloadType, class T, int d> ...
+// TBoundingVolumeHierarchy<OBJECT_ARRAY, TPayloadType, T, d>::FindAllIntersectionsHelper(...)"
+// whose class has "using TPayloadType = ...": in the body, the class's member hides the
+// parameter of the same name, [temp.local]/7. Not the member template's own parameters, nor in a
+// partial specialization's member, whose scope may be another specialization's.
+template <class L> struct Traits { using P = typename L::Elem; };
+struct Leaf { using Elem = short; };
+template <class P> int Size() { return sizeof(P); }
+template <class O, class L> struct H {
+  using P = typename Traits<L>::P;
+  int F() const;
+  template <class P> int G() const;
+};
+template <class O, class P> int H<O, P>::F() const { return Size<P>(); }
+template <class O, class L> template <class P> int H<O, L>::G() const { return Size<P>(); }
+template struct H<int, Leaf>;
+struct Dense {}; struct Sparse {};
+template <class M, unsigned Mo, class K> class View;
+template <class M_, unsigned Mo_> class View<M_, Mo_, Dense> { public: enum { Mode = Mo_ + 100 }; };
+template <class M, unsigned Mode> class View<M, Mode, Sparse> { public: template <class O> unsigned Solve(O o) const; unsigned Get() const; };
+template <class E, unsigned Mode> template <class O> unsigned View<E, Mode, Sparse>::Solve(O o) const { return Mode + o; }
+template <class E, unsigned Mode> unsigned View<E, Mode, Sparse>::Get() const { return Mode; }
+int run() {
+  View<int, 3, Sparse> v;
+  return H<int, Leaf>().F() == 2 && H<int, Leaf>().G<double>() == 8 && v.Solve(1) == 4 && v.Get() == 3 ? 0 : 1;
+}

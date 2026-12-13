@@ -1,0 +1,19 @@
+// Eigen's "Assignment<Dst, Src, Func, SparseSelfAdjoint2Sparse>::run" (SparseSelfAdjointView.h):
+// of two member templates of a class template's instance, "run(SparseMatrix<DS, SO, StorageIndex>&,
+// const Src&, const AssignOpType&)" is more specialized than the one taking "const AssignFunc&",
+// read with the types the instance gives its members.
+template <class A, class B> struct assign_op {};
+template <class S, int O, class I> struct SparseMatrix { int V; };
+template <class Dst, class Src> struct Assignment {
+  typedef typename Dst::StorageIndex StorageIndex;
+  typedef assign_op<typename Dst::Scalar, typename Src::Scalar> AssignOpType;
+  template <class DS, int SO> static int run(SparseMatrix<DS, SO, StorageIndex>&, const Src&, const AssignOpType&) { return 1; }
+  template <class DS, int SO, class F> static int run(SparseMatrix<DS, SO, StorageIndex>&, const Src&, const F&) { return 2; }
+};
+struct Src { typedef float Scalar; };
+struct Dst { typedef float Scalar; typedef int StorageIndex; };
+int run() {
+  SparseMatrix<float, 0, int> m = {};
+  Src s;
+  return Assignment<Dst, Src>::run(m, s, assign_op<float, float>()) == 1 && Assignment<Dst, Src>::run(m, s, 3) == 2 ? 0 : 1;
+}

@@ -3196,6 +3196,7 @@ i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, 
 i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
 bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text);
+static void type_lambdas_in(Emit* e, u32 node, u32 depth);
 void object_into(Emit* e, u32 node, Str to, QualType type);
 Val declared_expr(Emit* e, u32 node, u32 decl);
 Val local_value(Emit* e, u32 decl, QualType declared);
@@ -4270,6 +4271,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
         sema_size_align(s, type, &size, &align, &why) && !needs_destruction(s, type, 0)) {
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
         is_constant = ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_);
+        // (Its lambdas typed first, as for a global: the evaluator does not type them, and a
+        // constructor chosen without their types is not chosen again, "static
+        // FDelayedAutoRegisterHelper Helper(Phase, [] { ... });".)
+        type_lambdas_in(e, d.init, 0);
         if (constant_value_text(e, is_constant, type, decl, e->inst, size, false, &constant_text)) {
             ok = true;
         } else {
@@ -21214,7 +21219,9 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
         const Decl& cd = p->decls.data[child];
         if (cd.flags & (kDeclTemplated | kDeclFriend | kDeclLocal | kDeclLambda)) continue;
         if (cd.kind == DeclKind::Class) {
-            if (cd.own_scope == 0 || depth > 8) continue;
+            // (Not a member template's specialization, "template <> struct Link<0> {...}" of
+            // UE's INTERNAL_LAYOUT_FIELD: its inline members are made where they are used.)
+            if (cd.own_scope == 0 || depth > 8 || (cd.flags & kDeclSpecialization)) continue;
             Why why = Why::None;
             const RecordLayout* inner = layout_of(s, tag_key(s, child), inst, &why);
             if (inner != nullptr && inner->decl != layout->decl) instantiate_members(m, inner, depth + 1);
@@ -21233,6 +21240,10 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
             continue;
         }
         if (cd.kind != DeclKind::Function) continue;
+        // (Not one whose requires-clause the instance does not meet, "bool RequestTransition()
+        // const requires bWithWriteAccess;" of TStateTreeStrongExecutionContext<false>,
+        // [temp.explicit]/10.)
+        if (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1) continue;
         u32 definition = definition_of(s, child, inst);
         if (!has_body(s, definition)) continue;
         bool added = false;

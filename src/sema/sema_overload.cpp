@@ -2625,6 +2625,13 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         if ((a.tmpl_of_instance || b.tmpl_of_instance) && !friend_beside_free && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
         int order = function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
         if (order != 0) return order;
+        // (Two of one class template's instance, alike as written: read in the instance, where a
+        // parameter's type the class gives is one type, "const AssignOpType&" of Eigen's
+        // Assignment beside "const AssignFunc&", which is then the more general.)
+        if (a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner) {
+            order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count - (a.has_object ? 1u : 0u));
+            if (order != 0) return order;
+        }
         // (Alike but that one is constrained and the other is not: the constrained one.)
         order = function_template_constraint_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
         if (order != 0) return order;

@@ -59,11 +59,13 @@ Str unnamed_type_name(Sema* s, u32 cls) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[cls];
     if (d.name != 0 || d.kind != DeclKind::Class || (d.flags & (kDeclTemplated | kDeclTypedefName))) return Str{};
-    // (A class's member only: one in a namespace has no linkage, nor what is declared with it,
-    // which are this file's alone, internal, as is not followed here. One in a function,
-    // "struct { ... } DetermineContent;", is named by its variable too: put_local_home says where.)
+    // (A class's member, or one in a namespace, which has no linkage: it and what is declared
+    // with it are this file's alone, internal. One in a function, "struct { ... }
+    // DetermineContent;", is named by its variable too: put_local_home says where.)
     bool local = (d.flags & kDeclLocal) != 0 && p->scopes.data[d.scope].kind != ScopeKind::Class;
-    if (p->scopes.data[d.scope].kind != ScopeKind::Class && !local) return Str{};
+    // (Or a namespace's, "static struct { ... } GCache;": internal, named alike.)
+    bool in_namespace = p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class && !local && !in_namespace) return Str{};
     QualType own = canonical(s, type_record(s, cls, 0)) & ~kQualMask;
     for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
         const Decl& xd = p->decls.data[x];
@@ -83,7 +85,7 @@ Str unnamed_type_name(Sema* s, u32 cls) {
         text[14 + var.len] = '>';
         return Str{text, length};
     }
-    if (local) return Str{};
+    if (local || in_namespace) return Str{};
     // An anonymous union or struct, "union { struct { ... } Video; };": "<unnamed-type-$S" and
     // which of the class's anonymous ones it is, from 1. (Clang counts them in the order it
     // names them, through the file: the same where they are the first named, and such a

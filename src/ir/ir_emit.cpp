@@ -14830,11 +14830,26 @@ static bool declared_inline(Sema* s, u32 decl) {
     return false;
 }
 
+// Whether `decl` is a member of a class with no name declared in a namespace, "static struct
+// { ... } GCache;", or of a class inside one: a class with no linkage, this object file's alone.
+static bool in_namespace_class_with_no_name(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 sc = p->decls.data[decl].scope, steps = 0; sc != 0 && steps < 32 && p->scopes.data[sc].kind == ScopeKind::Class; ++steps) {
+        u32 owner = p->scopes.data[sc].owner;
+        if (owner == 0) return false;
+        const Decl& od = p->decls.data[owner];
+        if (od.name == 0 && !(od.flags & kDeclTypedefName) && p->scopes.data[od.scope].kind == ScopeKind::Namespace) return true;
+        sc = od.scope;
+    }
+    return false;
+}
+
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
     // (Of a static variable's lambda: this object file's alone.)
     if (inst != 0 && names_static_closure(s, inst, 0)) return "internal ";
+    if (is_function && in_namespace_class_with_no_name(s, decl)) return "internal ";
     // (A specialization written in its class, as MSVC allows, is defined there: inline.)
     const bool in_class = s->p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == s->p->scopes.data[d.scope].owner;
     if (inst != 0 && is_function && ((d.flags & kDeclSpecialization) || specialized_member_inst(s, decl) == inst) && !declared_inline(s, decl) &&

@@ -9,13 +9,11 @@ L0:
   %v38 = alloca ptr, align 8
   %v39 = alloca ptr, align 8
   %t0 = call ptr @"??0Beacon@@QEAA@XZ"(ptr %v37)
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   %t2 = call i32 @"?GetMember@Priv@@YAPEQBeacon@@HUDriverTag@1@@Z"(i8 %t1)
   %t3 = sext i32 %t2 to i64
   %t4 = getelementptr inbounds i8, ptr %v37, i64 %t3
   store ptr %t4, ptr %v38, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t5 = load i8, ptr %m1, align 1
   %t6 = call i32 @"?GetMember@Priv@@YAPEQBeacon@@MUNameTag@1@@Z"(i8 %t5)
   %t7 = sext i32 %t6 to i64
@@ -62,6 +60,4 @@ L0:
 }
 
 $"?GetMember@Priv@@YAPEQBeacon@@MUNameTag@1@@Z" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

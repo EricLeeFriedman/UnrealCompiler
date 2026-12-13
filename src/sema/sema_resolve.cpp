@@ -1828,9 +1828,16 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 result = type_unresolved(s, Why::Syntax, d.tok);
                 break;
             }
+            // (A type alias written in a class is read where it is written, with the class
+            // still incomplete: its members declared after it are not found yet.)
+            const Scope& home = p->scopes.data[d.scope];
+            bool in_class = d.kind == DeclKind::Typedef && !(d.flags & kDeclLocal) && home.kind == ScopeKind::Class && home.owner != 0 &&
+                            s->incomplete_count < kMaxIncomplete;
+            if (in_class) s->incomplete[s->incomplete_count++] = IncompleteClass{home.owner, inst, d.tok};
             Reader r = {s, syntax->spec_first, syntax->spec_end, 0, env, false};
             QualType base = read_specifiers(&r);
             if (base == 0) {
+                if (in_class) --s->incomplete_count;
                 if (d.kind != DeclKind::Function) {
                     result = type_unresolved(s, Why::Syntax, syntax->spec_first);
                     break;
@@ -1850,6 +1857,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             Reader dr = {s, syntax->decl_first, syntax->decl_end, d.name != 0 ? d.tok : 0, env, false};
             bool named = false;
             result = read_declarator(&dr, base, &named);
+            if (in_class) --s->incomplete_count;
             if (d.kind == DeclKind::Param && result != 0 && !is_unresolved(s, result)) {
                 // A parameter declared as an array or a function is a pointer to it.
                 const Type c = canonical_type(s, result);

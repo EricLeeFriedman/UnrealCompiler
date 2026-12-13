@@ -394,6 +394,16 @@ UC_ASSERT_PLAIN_DATA(ClosureBind);
 
 enum : u32 { kMaxReturnsDeducing = 256 };
 
+// A class being read where a type alias is written in it: its members from `before` on are
+// not declared yet.
+struct IncompleteClass {
+    u32 decl;
+    u32 inst;
+    u32 before;
+};
+UC_ASSERT_PLAIN_DATA(IncompleteClass);
+constexpr u32 kMaxIncomplete = 16;
+
 struct Sema {
     Parser* p;
     SemaOptions options;
@@ -490,6 +500,8 @@ struct Sema {
                                         //   calling function names, candidates beside what lookup finds
     u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared
                                         //   after it are not found by unqualified lookup. 0: no limit
+    IncompleteClass incomplete[kMaxIncomplete];  // while type aliases written in classes are read: those
+    u32 incomplete_count;                       //   classes, still incomplete there
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in

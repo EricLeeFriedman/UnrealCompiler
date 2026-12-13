@@ -903,9 +903,11 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
 // Whether class `target` may be made from a list of `n` initializers, n of two or more: false
 // only where it certainly is not, an aggregate of fewer members that each hold one value, or a
 // class none of whose constructors takes that many ("FNullOpt" or "EInPlace" given two).
+// `lists`: where every initializer is itself a list of two or more, how many the shortest has;
+// 0 otherwise.
 bool list_not_deduced(Sema* s, u32 tmpl, const Type& wt, u32 index);
 
-static bool list_may_make(Sema* s, QualType target, u32 n, bool lists) {
+static bool list_may_make(Sema* s, QualType target, u32 n, u32 lists) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, target);
     if (c.kind != TypeKind::Record) return true;
@@ -944,10 +946,13 @@ static bool list_may_make(Sema* s, QualType target, u32 n, bool lists) {
         if (needed <= n && (n <= count || pack)) {
             // (Of initializers that are all lists of two or more, a constructor with a number,
             // a pointer or an enum among the parameters they are given to takes none.)
-            if (!lists || pack) return true;
+            if (lists == 0 || pack) return true;
             // (Of a template, its parameters as written: one that names its parameters may be
             // anything.)
-            QualType type = d.kind == DeclKind::Function ? decl_type(s, x, env) : decl_type_written(s, fn);
+            // (Its class's own types as the class's instance has them, "SizeType ExtraSlack" in
+            // TArray's "TArray(TArray<OtherElementType, AllocatorType>&& Other, SizeType ExtraSlack)".)
+            QualType type = d.kind == DeclKind::Function ? decl_type(s, x, env) : decl_type(s, fn, env);
+            if (type == 0 && d.kind != DeclKind::Function) type = decl_type_written(s, fn);
             if (type == 0 || (d.kind == DeclKind::Function && is_unresolved(s, type))) return true;
             const Type ft = type_of(s, type_of(s, type).canonical);
             if (ft.kind != TypeKind::Function || ft.c < n) return true;
@@ -981,7 +986,15 @@ static bool list_may_make(Sema* s, QualType target, u32 n, bool lists) {
         if (held.kind != TypeKind::Record || held.d == 0) continue;
         u32 tmpl = s->insts.data[held.d].tmpl;
         Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
-        if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) return true;
+        if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) {
+            // (Of initializers that are all lists of two or more, an element of a class made of
+            // none of them: "TArray<FFormatArgumentValue>" from "{{Key, Text}, {Key, Text}}",
+            // which is a map's.)
+            const TArg element = s->insts.data[held.d].arg_count == 1 ? s->targs.data[s->insts.data[held.d].first_arg] : TArg{};
+            if (lists != 0 && element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) &&
+                canonical_type(s, element.type).kind == TypeKind::Record && !list_may_make(s, element.type, lists, 0)) continue;
+            return true;
+        }
     }
     return false;
 }
@@ -1051,10 +1064,15 @@ static bool list_in_list_may_make(Sema* s, QualType target, u32 inner, QualType 
                     TypeKind element_kind = canonical_type(s, element.type).kind;
                     bool scalar = element_kind == TypeKind::Builtin || element_kind == TypeKind::Pointer || element_kind == TypeKind::Enum;
                     if (scalar && convert(s, expr_of_declared(s, inner_first, false), element.type, true, false, 0).rank == Rank::None) continue;
+                    // (Of a class element, one made of the inner list's initializers, or made of
+                    // its first, the inner list being the std::initializer_list itself: not
+                    // "TArray<FFormatArgumentValue>" from "{{TEXT("A"), Text}}", which is a map's.)
+                    if (element_kind == TypeKind::Record && inner >= 2 && !list_may_make(s, element.type, inner, 0) &&
+                        convert(s, expr_of_declared(s, inner_first, false), element.type, true, false, 0).rank == Rank::None) continue;
                 }
                 return true;
             }
-            if (!list_may_make(s, held, inner, false)) continue;
+            if (!list_may_make(s, held, inner, 0)) continue;
         }
         return true;
     }
@@ -1218,7 +1236,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return convert(s, element, to, false, false, 0);
             }
         }
-        if (!to_list && arg.list_count > 1 && !list_may_make(s, target, arg.list_count, arg.list_lists >= 3 && arg.list_lists < 255)) return conv_of(Rank::None);
+        if (!to_list && arg.list_count > 1 && !list_may_make(s, target, arg.list_count, arg.list_lists >= 3 && arg.list_lists < 255 ? arg.list_lists - 1u : 0u)) return conv_of(Rank::None);
         if (!to_list && arg.list_count > 1 && arg.list_elems != 0) {
             // (Initializers whose types are known, of a class none of whose constructors can take
             // them: "Add({Key, Value})" is not "Add(const FString&)", whose class has no

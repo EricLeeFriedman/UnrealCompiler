@@ -1,0 +1,14 @@
+namespace std { template<class E> class initializer_list { const E* b; unsigned long long n; public: const E* begin() const { return b; } const E* end() const { return b + n; } unsigned long long size() const { return n; } }; }
+struct Text { int v; };
+struct Value { int k; Value(int x) : k(x) {} Value(const Text& t) : k(t.v) {} };
+struct Pair { const char* key; Value value; };
+struct Map { int n; int sum; Map(std::initializer_list<Pair> l) : n((int)l.size()), sum(0) { for (const Pair& p : l) sum += p.value.k; } };
+template<typename T> struct Arr {
+  using SizeType = int;
+  int n;
+  Arr(std::initializer_list<T> l) : n((int)l.size() + 100) {}
+  template<typename O> Arr(Arr<O>&& other, SizeType extra) : n(other.n + extra) {}
+};
+int G(const Map& m) { return m.n * 10 + m.sum; }
+int G(const Arr<Value>& a) { return a.n; }
+int run() { return G({ {"A", Text{7}} }) * 1000 + G({ {"A", Text{7}}, {"B", Text{5}} }); }

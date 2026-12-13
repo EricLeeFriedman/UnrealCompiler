@@ -7389,7 +7389,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     bool plain = la != ra && lp.kind != TypeKind::Pointer && rp.kind != TypeKind::Pointer && lp.kind != TypeKind::MemberPointer &&
                                  rp.kind != TypeKind::MemberPointer && !(lp.kind == TypeKind::Builtin && lp.builtin == Builtin::Void) &&
                                  !(rp.kind == TypeKind::Builtin && rp.builtin == Builtin::Void);
-                    if (plain && expr_converts(s, left, canonical(s, right.type) & ~kQualMask) == 0 && expr_converts(s, right, canonical(s, left.type) & ~kQualMask) == 0) return 0;
+                    // (To pointers to the pointees with the qualifiers of both: "A* == const B*",
+                    // whose composite pointer type is const A*.)
+                    u32 both = qt_quals(canonical(s, lc.a)) | qt_quals(canonical(s, rc.a));
+                    if (plain && expr_converts(s, left, type_pointer(s, ra | both)) == 0 && expr_converts(s, right, type_pointer(s, la | both)) == 0) return 0;
                 }
             }
             if (e.type == 0 && n.kind == NodeKind::Unary && left.type != 0) {

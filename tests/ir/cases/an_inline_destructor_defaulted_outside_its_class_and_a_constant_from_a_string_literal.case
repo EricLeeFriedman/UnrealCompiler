@@ -1,0 +1,6 @@
+struct L { const char* s; constexpr L(const char* x) : s(x) {} };
+namespace Tabs { constexpr L Src = "abc"; }
+struct A { int k; A(int x) : k(x) {} ~A(); };
+inline A::~A() = default;
+struct B { A a; int j; B(int x) : a(x), j(x) {} };
+int run() { A a(3); B b(4); const L* p = &Tabs::Src; return a.k + b.a.k + (p->s[0] == 'a'); }

@@ -4841,13 +4841,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 return fail(e, "a member function's name as a value");
             }
         }
+        // (Every declaration of the name is looked at: one function may be declared hundreds of
+        // times in a unity file, and the walk stops at the first of another type.)
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-        u32 steps = 0;
+        QualType own_type = canonical(s, decl_type(s, decl, fn_inst));
         for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
             if (other.scope != d.scope || x == decl) continue;
             QualType other_type = other.kind == DeclKind::Function && !(other.flags & kDeclTemplated) ? decl_type(s, x, fn_inst) : 0;
-            if (++steps > 64 || other_type == 0 || canonical(s, other_type) != canonical(s, decl_type(s, decl, fn_inst))) {
+            if (other_type == 0 || canonical(s, other_type) != own_type) {
                 return fail(e, "a function's name as a value where several go by it");
             }
         }
@@ -6779,9 +6781,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         // (The callee, its declaration in its class, its definition, and the other declarations
         // of it: the defaults may be written in a header's declaration and the call find the
         // definition, "bool f(int a, bool b = false);" then "bool f(int a, bool b) {...}".)
-        u32 declarations[3 + 16] = {callee, member_declaration(s, callee, callee_inst), definition_of(s, callee, callee_inst)};
+        // (All of them: a unity file can declare a function again in each file it takes in,
+        // and the defaults are on the first.)
+        const u32 kMaxDeclarations = 4096;
+        u64 declarations_mark = arena_pos(e->scratch);
+        u32* declarations = push_array<u32>(e->scratch, 3 + (callee_inst == 0 ? kMaxDeclarations : 0));  // plain-data-ok: filled below up to `declaration_count`
+        declarations[0] = callee;
+        declarations[1] = member_declaration(s, callee, callee_inst);
+        declarations[2] = definition_of(s, callee, callee_inst);
         u32 declaration_count = 3;
-        if (callee_inst == 0) declaration_count += sema_redeclarations(s, callee, declarations + 3, 16);
+        if (callee_inst == 0) declaration_count += sema_redeclarations(s, callee, declarations + 3, kMaxDeclarations);
         for (u32 at = all_count; at + ahead < ft.c && at < kMaxCallArgs; ++at) {
             u32 found = 0;
             for (u32 which = 0; which < declaration_count && found == 0; ++which) {
@@ -6796,6 +6805,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             if (found == 0) break;
             all_args[all_count++] = found;
         }
+        arena_reset_to(e->scratch, declarations_mark);
     }
     Typer around = e->typer;
     u32 site_before = e->call_site;

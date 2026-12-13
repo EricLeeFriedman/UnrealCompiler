@@ -2574,6 +2574,7 @@ bool has_body(Sema* s, u32 fn) {
 
 bool function_is_imported(Sema* s, u32 decl);
 static bool class_has_declspec(Sema* s, u32 decl, Str spec);
+const Scope& home_scope(const Parser* p, u32 fn);
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     if (function_is_imported(s, definition)) return false;
     // (Nor a member of an instance a DLL's import library gives, "template class
@@ -2581,7 +2582,9 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     // clang-cl does, not defined again here.)
     if (inst != 0) {
         u32 here = sema_instantiated_here(s, inst);
-        if (here != 0 && class_has_declspec(s, here, str_lit("dllimport"))) return false;
+        // (Its own members only: a class nested in it is not imported with it, and its members
+        // are made where used, "basic_ostream<char>::sentry" in MSVC's <ostream>.)
+        if (here != 0 && class_has_declspec(s, here, str_lit("dllimport")) && home_scope(s->p, definition).owner == s->insts.data[inst].pattern) return false;
     }
     const char* linkage = linkage_of(s, definition, inst, true, comdat);
     if (linkage[0] != 'd' && linkage[0] != 'w') return true;
@@ -15790,9 +15793,26 @@ static bool member_declared_exported(Sema* s, u32 decl, u32 inst) {
 
 static bool member_of_explicit_specialization(Sema* s, u32 decl);
 
+// Whether `decl` is declared in an unnamed namespace, "namespace { T Instance; }", or in a class
+// inside one: nothing outside this translation unit can name it, so it is this object file's
+// alone, as clang makes it.
+static bool in_unnamed_namespace(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 sc = p->decls.data[decl].scope, steps = 0; sc != 0 && steps < 64; ++steps) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind != ScopeKind::Namespace && scope.kind != ScopeKind::Class) return false;
+        if (scope.owner == 0) return false;
+        const Decl& od = p->decls.data[scope.owner];
+        if (scope.kind == ScopeKind::Namespace && od.name == kNameAnonNamespace) return true;
+        sc = od.scope;
+    }
+    return false;
+}
+
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
+    if (in_unnamed_namespace(s, decl)) return "internal ";
     // (Of a static variable's lambda: this object file's alone.)
     if (inst != 0 && names_static_closure(s, inst)) return "internal ";
     if (is_function && in_namespace_class_with_no_name(s, decl)) return "internal ";
@@ -15900,10 +15920,12 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     // (A function template's explicit specialization is a function of its own, exported as one
     // where it is declared so.)
     bool specialization = inst != 0 && is_function && (s->p->decls.data[decl].flags & kDeclSpecialization) != 0;
-    // (A member a class template's instance specializes, declared exported before it is
+    // (A member a class template's instance specializes, defined exported, "template<> CORE_API
+    // uint32& TThreadSingleton<FMemStack>::GetTlsSlot() {...}", or declared exported before it is
     // defined: "template<> SLATE_API TWeakPtr<T>& TCommands<T>::GetInstance();", then
     // UE_DEFINE_TCOMMANDS's definition without it.)
-    if (inst != 0 && is_function && plain[0] == 'd' && specialized_member_inst(s, decl) == inst && !sema_declspec(s, decl, str_lit("dllexport"))) {
+    if (inst != 0 && is_function && plain[0] == 'd' && specialized_member_inst(s, decl) == inst) {
+        if (sema_declspec(s, decl, str_lit("dllexport"))) return "dso_local dllexport ";
         const Decl& d = s->p->decls.data[decl];
         outside_definitions(s);
         const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
@@ -21455,7 +21477,11 @@ static bool export_instance_specials(Module* m, IrStats* stats, u32* scanned) {
         // (Only one laid out already: one only named is not made here.)
         const RecordLayout* layout = sema_layout_if_done(s, type_record(s, tag_key(s, td.target), i));
         if (layout == nullptr || layout->inst != i) continue;
-        if (!class_is_exported(s, layout->decl) && !class_is_exported(s, td.target)) continue;
+        // (An explicit specialization, "template<> class X<int> {...};", is exported only where it
+        // says so itself, as clang-cl does: not because its primary template is.)
+        const Decl& ld = p->decls.data[layout->decl];
+        bool explicit_specialization = (ld.flags & kDeclSpecialization) && !(ld.flags & kDeclTemplated) && is_explicit_specialization(s, layout->decl);
+        if (!class_is_exported(s, layout->decl) && (explicit_specialization || !class_is_exported(s, td.target))) continue;
         if (class_has_declspec(s, layout->decl, str_lit("dllimport"))) continue;
         export_class_specials(m, layout_type(s, layout), stats, 0);
         any = true;

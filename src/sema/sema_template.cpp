@@ -125,8 +125,7 @@ u32 param_depth(Sema* s, u32 param) {
         u32 t = p->decls.data[param].tok;
         u32 nested = 0;
         for (u32 steps = 0; t > 0 && steps < 4096; --t, ++steps) {
-            if (tok_is(s, t, Tok::Greater)) ++nested;
-            if (tok_is(s, t, Tok::GreaterGreater)) nested += 2;
+            nested += angles_closed(tok_at(s, t));
             if (tok_is(s, t, Tok::Less) && nested-- == 0) break;
         }
         // (t is at the head's '<'.)
@@ -3356,8 +3355,12 @@ static bool declared_extern(Sema* s, u32 spec) {
         u32 first = sx != nullptr && sx->spec_first != 0 ? sx->spec_first : sx != nullptr ? sx->decl_first : 0;
         return first >= 2 && kw_at(s, first - 1) == Kw::template_ && kw_at(s, first - 2) == Kw::extern_;
     }
-    for (u32 t = s->p->decls.data[spec].tok, steps = 0; t > 1 && steps < 4; ++steps) {
+    // (Past what is between "class" and the name: "extern template class
+    // __declspec(dllexport) X<float, 1>;", UE_EXTERN_TEMPLATE_API.)
+    for (u32 t = s->p->decls.data[spec].tok, steps = 0; t > 1 && steps < 32; ++steps) {
         --t;
+        Tok kind = tok_at(s, t).kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return false;
         if (kw_at(s, t) != Kw::template_) continue;
         return kw_at(s, t - 1) == Kw::extern_;
     }
@@ -3484,7 +3487,7 @@ static bool expanded_within(Sema* s, u32 t, u32 end) {
             ++depth;
             continue;
         }
-        u32 closes = k == Tok::GreaterGreater ? 2 : (k == Tok::Greater || k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) ? 1 : 0;
+        u32 closes = (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) ? 1 : angles_closed(tok_at(s, x));
         if (closes == 0 && !(k == Tok::Comma && depth == 0)) continue;
         if (k == Tok::Comma) {
             if (!checked && tok_is(s, x - 1, Tok::Ellipsis)) return true;

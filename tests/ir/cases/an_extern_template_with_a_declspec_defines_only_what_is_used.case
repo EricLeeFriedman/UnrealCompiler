@@ -1,0 +1,20 @@
+// "extern template class UE_EXTERN_TEMPLATE_API TDynamicMeshOverlay<float, 1>;", where the macro
+// is "__declspec(dllexport)": an explicit instantiation declaration, not a definition, though the
+// declspec stands between "class" and the name. Its members are defined where the module
+// instantiates it, not here: nothing of it is defined or exported, as clang-cl does.
+struct Arr {
+  int* p;
+  Arr() : p(nullptr) {}
+  Arr(const Arr& o) : p(o.p) {}
+  ~Arr() {}
+};
+template <class T, int N> class Overlay {
+protected:
+  Arr a;
+public:
+  Overlay() {}
+  int Get() const { return N; }
+  int Unused() const { return -N; }
+};
+extern template class __declspec(dllexport) Overlay<float, 1>;
+int run() { return (int)sizeof(Overlay<float, 1>); }

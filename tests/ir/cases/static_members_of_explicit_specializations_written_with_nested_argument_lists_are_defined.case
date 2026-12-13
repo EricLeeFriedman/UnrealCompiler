@@ -1,0 +1,25 @@
+// DEFINE_METASOUND_DATA_REFERENCE_CORE_TYPE's "const TCHAR*
+// ::Metasound::TDataReferenceTypeInfo<TArray<bool>>::TypeName = TEXT(...);" for "template <>
+// struct ::Metasound::TDataReferenceTypeInfo<TArray<bool>> { static API const TCHAR* TypeName; ... }"
+// (MetasoundDataReferenceMacro.h): the static members of an explicit specialization defined
+// outside it are defined here, strong and exported where declared so, also where its arguments
+// end in ">>".
+template <class T> struct TArray { T* P; };
+namespace Metasound { template <class T> struct TDataReferenceTypeInfo; template <class T> struct TVariable { T V; }; }
+template <> struct ::Metasound::TDataReferenceTypeInfo<bool> { static __declspec(dllexport) const wchar_t* TypeName; static int Id(); private: static bool* TypePtr; };
+template <> struct ::Metasound::TDataReferenceTypeInfo<TArray<bool>> { static __declspec(dllexport) const wchar_t* TypeName; static int Id(); private: static TArray<bool>* TypePtr; };
+template <> struct ::Metasound::TDataReferenceTypeInfo<::Metasound::TVariable<TArray<bool>>> { static __declspec(dllexport) const wchar_t* TypeName; };
+bool* ::Metasound::TDataReferenceTypeInfo<bool>::TypePtr = nullptr;
+const wchar_t* ::Metasound::TDataReferenceTypeInfo<bool>::TypeName = L"Bool";
+int ::Metasound::TDataReferenceTypeInfo<bool>::Id() { return TypePtr == nullptr ? 1 : 0; }
+TArray<bool>* ::Metasound::TDataReferenceTypeInfo<TArray<bool>>::TypePtr = nullptr;
+const wchar_t* ::Metasound::TDataReferenceTypeInfo<TArray<bool>>::TypeName = L"Bool:Array";
+int ::Metasound::TDataReferenceTypeInfo<TArray<bool>>::Id() { return TypePtr == nullptr ? 2 : 0; }
+const wchar_t* ::Metasound::TDataReferenceTypeInfo<::Metasound::TVariable<TArray<bool>>>::TypeName = L"Bool:Array:Var";
+int run() {
+  using namespace Metasound;
+  return TDataReferenceTypeInfo<bool>::Id() == 1 && TDataReferenceTypeInfo<TArray<bool>>::Id() == 2 && TDataReferenceTypeInfo<bool>::TypeName[0] == L'B' &&
+                 TDataReferenceTypeInfo<TArray<bool>>::TypeName[5] == L'A' && TDataReferenceTypeInfo<TVariable<TArray<bool>>>::TypeName[11] == L'V'
+             ? 0
+             : 1;
+}

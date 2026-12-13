@@ -1,0 +1,8 @@
+// "auto EntityIndexSorted = [](...) {...};" in a namespace (MassEntityTestSuite): the lambda's
+// class has no linkage, so neither has the variable: internal, as clang makes it, not a strong
+// definition two object files could both make. An inline one is still kept once.
+namespace Observers {
+auto Sorted = [](int a, int b) { return a < b; };
+}
+inline auto Shared = [](int a) { return a + 1; };
+int run() { return (Observers::Sorted(1, 2) ? 10 : 0) + Shared(1); }

@@ -1832,6 +1832,12 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 for (u32 tok = syntax->spec_first; tok < syntax->spec_end && !is_constexpr; ++tok) {
                     Tok kind = tok_at(s, tok).kind;
                     if (kind == Tok::Less || kind == Tok::LParen) break;  // inside the type: not looked at
+                    if (kind == Tok::LBrace) {
+                        // (The body of a class defined with it, "struct A { constexpr A() {} } a;":
+                        // its members'.)
+                        tok = skip_group(s, tok, syntax->spec_end) - 1;
+                        continue;
+                    }
                     is_constexpr = kw_at(s, tok) == Kw::constexpr_;
                 }
                 if (is_constexpr && result != 0 && !is_unresolved(s, result)) {

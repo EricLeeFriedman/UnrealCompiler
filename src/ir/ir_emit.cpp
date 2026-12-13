@@ -3876,6 +3876,12 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
             tok = after - 1;
             continue;
         }
+        if (kind == Tok::LBrace) {
+            // (The body of a class defined with it, "struct A { static constexpr int K = 1; } a;":
+            // its members' specifiers.)
+            tok = skip_group(s, tok, sx->spec_end) - 1;
+            continue;
+        }
         if (kind == Tok::LParen) {
             // What is in parentheses is an attribute's or a decltype's, not a specifier:
             // "__attribute__((...)) static inline void f()".
@@ -18815,7 +18821,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
         bool comdat = is_inline;
         const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, 0, false, &comdat);
-        if ((!destroyed || (object && d.init != 0)) && constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align, destroyed)) {
+        if ((!destroyed || object) && constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align, destroyed)) {
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
             if (!destroyed) return;

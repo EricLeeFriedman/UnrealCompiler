@@ -1711,6 +1711,21 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             if (args[i].is_list && list_not_deduced(s, decl, in_inst, i)) return;
             if (!args[i].is_list && null_not_deduced(s, s->type_lists.data[wt.b + i], args[i])) return;
         }
+        if (wt.kind == TypeKind::Function && wt.c != 0 && set->written_count == 0) {
+            // A braced list given to a function parameter pack "TArgs&&... Args": nothing is
+            // deduced from it, the pack is left empty, and the list has no parameter
+            // ([temp.deduct.call]/1; TInstancedStruct::Make({}) beside Make(const T&)).
+            Type last = type_of(s, type_of(s, s->type_lists.data[wt.b + wt.c - 1]).canonical);
+            if (last.kind == TypeKind::PackExpansion) {
+                Type pattern = type_of(s, type_of(s, last.a).canonical);
+                if (pattern.kind == TypeKind::LValueRef || pattern.kind == TypeKind::RValueRef) pattern = type_of(s, type_of(s, pattern.a).canonical);
+                if (pattern.kind == TypeKind::Param) {
+                    for (u32 i = wt.c - 1; i < argc; ++i) {
+                        if (args[i].is_list) return;
+                    }
+                }
+            }
+        }
         // With its arguments deduced from the call, a template is a function like any other.
         // Remembered by the template and the arguments' types: the same calls come again and
         // again (every operator== template for each comparison), and each deduction makes an

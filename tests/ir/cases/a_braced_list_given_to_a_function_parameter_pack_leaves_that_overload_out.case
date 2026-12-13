@@ -1,0 +1,15 @@
+template<bool C, typename T = void> struct EI {};
+template<typename T> struct EI<true, T> { using type = T; };
+template<typename T> struct Dc { using type = T; };
+template<typename T> struct Dc<const T> { using type = T; };
+template<typename T> struct Dc<T&> { using type = typename Dc<T>::type; };
+struct B { int q; };
+struct D : B { unsigned char s = 3; bool x = false; };
+template<typename BaseT> struct TI {
+  int v;
+  template<typename T = BaseT, typename = typename EI<__is_base_of(BaseT, typename Dc<T>::type)>::type>
+  static TI Make(const T& S) { TI r; r.v = S.s + 10; return r; }
+  template<typename T = BaseT, typename... TArgs, typename = typename EI<__is_base_of(BaseT, typename Dc<T>::type)>::type>
+  static TI Make(TArgs&&... A) { TI r; r.v = sizeof...(A) + 100; return r; }
+};
+int run() { auto x = TI<D>::Make({}); return x.v; }

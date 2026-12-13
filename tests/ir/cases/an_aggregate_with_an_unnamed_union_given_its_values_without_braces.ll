@@ -122,7 +122,16 @@ L0:
   ret i32 %t39
 }
 
-@llvm.global_ctors = appending global [4 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.1", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.2", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.3", ptr null }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"global.init.0"()
+  call void @"global.init.1"()
+  call void @"global.init.2"()
+  call void @"global.init.3"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

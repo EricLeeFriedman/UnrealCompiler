@@ -3288,6 +3288,21 @@ void flush_temps(Emit* e) {
     e->temp_count = 0;
 }
 
+// The parameters a function destroys (those listed since `from`) go first to last, as MSVC
+// destroys them (clang's areArgsDestroyedLeftToRightInCallee): they are listed last to first,
+// as the last listed is destroyed first.
+void params_destroyed_first_to_last(Emit* e, u32 from) {
+    for (u32 lo = from, hi = e->clean_count; hi > lo + 1; ++lo) {
+        --hi;
+        Str at = e->clean_at[lo];
+        QualType type = e->clean_type[lo];
+        e->clean_at[lo] = e->clean_at[hi];
+        e->clean_type[lo] = e->clean_type[hi];
+        e->clean_at[hi] = at;
+        e->clean_type[hi] = type;
+    }
+}
+
 // Destroys the variables made since `down_to` of them were alive, last made first. They stay
 // listed: this is one way out of their block, and there may be others.
 void destroy_down_to(Emit* e, u32 down_to) {
@@ -4480,13 +4495,31 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     }
     bool comdat = false;
     const char* function_linkage = linkage_of(s, owner_fn, owner_inst, true, &comdat);
-    // linkonce_odr: the function may be in other object files. (A lambda's function is this
-    // module's own, and so is its static variable: one for each object file, where the
-    // language has one for the program. Unreal's ensure keeps "have I reported this" there.)
-    bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && e->typer.lambda_count == 0;
+    // In a lambda's body: the lambda's (not generic, nor generated where it is called).
+    u32 lambda = 0;
+    u32 lambda_inst = 0;
+    if (e->typer.lambda_count != 0) {
+        u32 node = e->typer.lambdas[e->typer.lambda_count - 1];
+        for (u32 i = 0; i < m->lambdas.count; ++i) {
+            const LambdaInfo& one = m->lambdas.data[i];
+            if (one.node != node || one.inst != e->typer.body_inst || one.generic || one.remote || one.bind != 0) continue;
+            lambda = node;
+            lambda_inst = one.inst;
+            break;
+        }
+    }
+    // linkonce_odr: the function may be in other object files. So may a lambda of such a
+    // function, whose own function is this module's: its static variable is named in its call
+    // operator as clang names it, so the program has one (Unreal's ensure keeps "have I
+    // reported this" there; a lambda that makes a singleton keeps it there). One that cannot be
+    // named so is this module's own: one for each object file.
+    bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && (e->typer.lambda_count == 0 || lambda != 0);
     u64 name_at = arena_pos(e->scratch);
     put(e->scratch, str_lit("@\""));
-    if (shared) {
+    if (shared && lambda != 0 && !sema_mangle_static_local(s, decl, owner_fn, lambda_inst, declared_type(e, decl), e->scratch, lambda)) shared = false;
+    if (lambda != 0) {
+        if (!shared) putf(e->scratch, "static.%u.%u", decl, owner_inst);
+    } else if (shared) {
         if (!sema_mangle_static_local(s, decl, owner_fn, owner_inst, declared_type(e, decl), e->scratch)) {
             fail(e, "a static local variable of an inline function with no mangled name yet");
             return Str{};
@@ -5428,7 +5461,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
+            // (Not where its object is wanted, "&V" of "inline const int V = 16;": the variable
+            // the program keeps one of.)
+            if (sc.kind != kNone && node != e->place_of && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
         }
         if (node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner &&
             (qt_quals(canonical(s, declared)) & kQualConst) &&
@@ -8195,6 +8230,29 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         ensure_block(e);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = extractelement %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
+        return v;
+    }
+    if (ia32 && rest.len > 8 && std::memcmp(rest.data, "vec_set_", 8) == 0 && argc == 3) {
+        // The vector with one lane replaced (_mm_insert_epi8/16/32/64), the value made the lane's type.
+        u64 lane = 0;
+        if (!immediate(args[2], &lane)) return fail(e, "a lane that is not a constant");
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        QualType vector_type = canonical(s, body_expr(&e->typer, args[0]).type);
+        const Type vc = canonical_type(s, vector_type);
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why size_why = Why::None;
+        if (a.scalar.kind != kVector || vc.kind != TypeKind::Vector || !sema_size_align(s, vc.a, &element_size, &element_align, &size_why) || element_size == 0) {
+            return fail(e, "an argument of this type to one of the compiler's own functions");
+        }
+        Val x = convert(e, rvalue(e, args[1]), vc.a, false);
+        if (e->why != nullptr) return Val{};
+        u64 lanes = vc.b / element_size;
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), reg_type(x.scalar), S(x.text),
+             static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
         return v;
     }
     // The rest are LLVM's intrinsics for the instruction, called with the arguments as they
@@ -17939,6 +17997,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             e->pack_type_at = info.pack_type_at;
             e->pack_captured = true;
         }
+        u32 params_from = e->clean_count;
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
@@ -17957,6 +18016,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 push_clean(e, Str{incoming, static_cast<u64>(incoming_len)}, s->type_lists.data[ft.b + i] & ~kQualMask);
             }
         }
+        params_destroyed_first_to_last(e, params_from);
         e->body = ln.last;
         // (Template parameters of values of its own, "[]<uint32... I>(TIntegerSequence<uint32,
         // I...>)", are what this call's types make them all through the body.)
@@ -18639,6 +18699,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
             debug_var(e, 0, type_pointer(s, e->this_class), 1, false);
         }
+        u32 params_from = e->clean_count;
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
@@ -18663,6 +18724,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 push_clean(e, Str{incoming, static_cast<u64>(incoming_len)}, s->type_lists.data[ft.b + i] & ~kQualMask);
             }
         }
+        params_destroyed_first_to_last(e, params_from);
         u32 block = 0;
         for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
             if (p->nodes.data[child].kind != NodeKind::MemInit) block = child;
@@ -19265,6 +19327,46 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         Val v = string_literal(e, inner);
         if (e->why != nullptr || v.text.len == 0) return Str{};
         return v.text;
+    }
+    {
+        // An element of such an array at an index that is a constant, "&Table[1]" or
+        // "Table + 1": the array's address and the element's offset, as clang has it.
+        u32 array_node = 0;
+        u32 index_node = 0;
+        const Node& in = p->nodes.data[inner];
+        if (in.kind == NodeKind::Unary && in.op == static_cast<u16>(Tok::Amp) && in.first != 0) {
+            u32 operand = in.first;
+            for (u32 steps = 0; steps < 8 && operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren; ++steps) operand = p->nodes.data[operand].first;
+            if (operand != 0 && p->nodes.data[operand].kind == NodeKind::Subscript && !is_overloaded(e, operand)) {
+                array_node = p->nodes.data[operand].first;
+                index_node = p->nodes.data[operand].last;
+            }
+        } else if (in.kind == NodeKind::Binary && in.op == static_cast<u16>(Tok::Plus) && in.first != 0 && in.first != in.last) {
+            array_node = in.first;
+            index_node = in.last;
+        }
+        u32 array_name = array_node;
+        for (u32 steps = 0; steps < 8 && array_name != 0 && p->nodes.data[array_name].kind == NodeKind::Paren; ++steps) array_name = p->nodes.data[array_name].first;
+        if (array_name != 0 && p->nodes.data[array_name].kind == NodeKind::Name && p->nodes.data[array_name].ref != 0 && index_node != 0) {
+            QualType of = p->decls.data[p->nodes.data[array_name].ref].kind == DeclKind::Var ? decl_type(s, p->nodes.data[array_name].ref, 0) : 0;
+            const Type ac = of != 0 && !is_unresolved(s, of) ? canonical_type(s, of) : Type{};
+            Value index = {};
+            Why why = Why::None;
+            u64 element_size = 0;
+            u32 element_align = 0;
+            if (ac.kind == TypeKind::Array && !(ac.flags & kTypeIncomplete) && sema_size_align(s, ac.a, &element_size, &element_align, &why) &&
+                eval_node(s, index_node, e->typer.env, &index, &why) && index.object == 0) {
+                i64 k = index.is_unsigned || index.width == 64 ? static_cast<i64>(index.bits) : value_signed(index);
+                if (k >= 0 && static_cast<u64>(k) <= ac.b) {
+                    Str base = image_address(e, array_name, pointer);
+                    if (base.len == 0) return Str{};
+                    if (k == 0) return base;
+                    u64 at = arena_pos(e->scratch);
+                    putf(e->scratch, "getelementptr (i8, ptr %.*s, i64 %llu)", S(base), static_cast<unsigned long long>(k) * element_size);
+                    return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+                }
+            }
+        }
     }
     Str named = address_constant(e->m, node, pointer);
     if (named.len != 0) {
@@ -19940,6 +20042,20 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             }
             bound = temporary;
             held = referred;  // (what is ended when the program ends, if anything)
+        }
+        if (e->why == nullptr && temporary.len == 0 && bound.len > 1 && bound.data[0] == '@' && arena_pos(m->out) == e->slots_at && e->slot_count == 0 && e->temp_count == 0) {
+            // Bound to a variable or a string whose address is a constant, nothing computed
+            // ("const FString& Name = Private::Name;", "const TCHAR (&Marker)[5] = TEXT("...");"):
+            // that address, constant, as clang has it. (Made when the program starts, another
+            // object file's initializer that reads it before then would find null.)
+            arena_reset_to(m->out, start);
+            bool comdat = is_inline;
+            const char* linkage = own_copy ? "internal " : is_inline ? shared_linkage : linkage_of(s, var, explicit_member ? inst : 0, false, &comdat);
+            if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+            putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(bound), comdat ? ", comdat" : "");
+            index = note_used(m, name, var, inst, false);
+            m->used.data[index].defined = true;
+            return;
         }
         if (e->why == nullptr) {
             ensure_block(e);
@@ -23021,17 +23137,35 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                          "declare dso_local void @_Init_thread_footer(ptr)\n\n"));
     }
     if (m->global_inits != 0) {
-        // What runs when the program starts, in the order the variables are declared.
-        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", m->global_inits);
+        // What runs when the program starts: those of inline and selectany variables, each kept
+        // with its variable, and then one function that runs the rest in the order the
+        // variables are declared, as clang has them. (LLVM may run entries of the same
+        // priority in any order: GlobalOpt at -O2 works out later ones that it can before
+        // earlier ones that it cannot.)
+        u32 ordered = 0;
+        u32 keyed = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
-            Str key = m->global_init_keys.data[i];
-            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ", i != 0 ? ", " : "", S(m->global_init_names.data[i]));
-            if (key.len != 0) {
-                putf(out, "ptr @\"%.*s\" }", S(key));
+            if (m->global_init_keys.data[i].len != 0) {
+                ++keyed;
             } else {
-                put(out, str_lit("ptr null }"));
+                ++ordered;
             }
         }
+        if (ordered != 0) {
+            put(out, str_lit("define internal void @\"global.init.ordered\"() {\nL0:\n"));
+            for (u32 i = 0; i < m->global_inits; ++i) {
+                if (m->global_init_keys.data[i].len == 0) putf(out, "  call void @\"%.*s\"()\n", S(m->global_init_names.data[i]));
+            }
+            put(out, str_lit("  ret void\n}\n\n"));
+        }
+        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", keyed + (ordered != 0 ? 1 : 0));
+        u32 written = 0;
+        for (u32 i = 0; i < m->global_inits; ++i) {
+            Str key = m->global_init_keys.data[i];
+            if (key.len == 0) continue;
+            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr @\"%.*s\" }", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]), S(key));
+        }
+        if (ordered != 0) putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.ordered\", ptr null }", written != 0 ? ", " : "");
         put(out, str_lit("]\n\n"));
     }
     if (m->thread_init_names.count != 0) {

@@ -1,0 +1,24 @@
+// MSVC's <istream> lays out basic_istream, basic_ostream and basic_iostream under
+// "#pragma vtordisp(push, 2)": every virtual base with a vfptr has a vtordisp in front of it.
+// Without it, std::ostringstream's basic_ios was 8 bytes early, and msvcp140's
+// ~basic_ostream, given the stream at the wrong place, crashed loading ProxyLODMeshReduction.
+struct Ios { virtual ~Ios() {} int state = 3; };
+struct Plain : virtual Ios { Plain() {} ~Plain() {} };
+#pragma vtordisp(push, 2)
+struct Out : virtual Ios { Out() {} ~Out() {} };
+struct NoCtor : virtual Ios { int x; };
+#pragma vtordisp(push, 0)
+struct Off : virtual Ios { Off() {} void f(); };
+#pragma vtordisp(pop)
+struct Still : virtual Ios { int y; };
+#pragma vtordisp(pop)
+struct Buf { char b[120]; };
+struct StringOut : Out { StringOut() {} ~StringOut() {} Buf buf; };
+struct After : virtual Ios { After() {} ~After() {} };
+template <class T> long long base_at(T& t) { return (char*)static_cast<Ios*>(&t) - (char*)&t; }
+int run() {
+  Plain a; Out b; NoCtor c; Off d; Still e; StringOut f; After g;
+  long long r = base_at(a) + base_at(b) * 100 + base_at(c) * 10000 + base_at(d) * 1000000 + base_at(e) * 100000000LL;
+  r += sizeof(StringOut) * 7 + base_at(f) * 3 + base_at(g) * 11;
+  return (int)(r % 2000000011) + f.state;
+}

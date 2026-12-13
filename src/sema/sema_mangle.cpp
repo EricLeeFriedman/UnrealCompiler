@@ -2127,13 +2127,15 @@ bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened
 
 }  // namespace
 
-bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out) {
+bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     if (d.name == 0 || d.name >= kNameSpecial) return false;
     u32 opened = 0;
     u32 scope = 0;
-    if (!scope_of_local(p, p->decls.data[fn].init, var, 0, &opened, &scope, 0) || scope == 0) return false;
+    // (In a lambda's body, its scopes are counted in that body, which is its call operator's.)
+    u32 body = lambda != 0 ? p->nodes.data[lambda].last : p->decls.data[fn].init;
+    if (!scope_of_local(p, body, var, 0, &opened, &scope, 0) || scope == 0) return false;
     Mangler m = {};
     m.s = s;
     m.out = out;
@@ -2151,12 +2153,13 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type,
     // Desc& Get<int>() { static Desc D; ... }": the function named as that instance, as
     // sema_mangle names it.)
     u32 named = fn;
-    if (p->decls.data[fn].kind == DeclKind::Function && (p->decls.data[fn].flags & kDeclSpecialization) && inst != 0) {
+    if (lambda == 0 && p->decls.data[fn].kind == DeclKind::Function && (p->decls.data[fn].flags & kDeclSpecialization) && inst != 0) {
         u32 tmpl = s->insts.data[inst].tmpl;
         const Decl& td = p->decls.data[tmpl];
         if (tmpl != 0 && td.kind == DeclKind::FunctionTemplate && td.name == p->decls.data[fn].name && td.target != 0) named = td.target;
     }
-    bool ok = mangle_function(&m, named);
+    // (A lambda's: its call operator, "??R<lambda_1>@?0??f@@YAHXZ@QEBA?A?<auto>@@XZ", as clang has it.)
+    bool ok = lambda != 0 ? put_lambda_call(&m, lambda, inst) : mangle_function(&m, named);
     if (ok && type == 0) type = decl_type(s, var, inst);
     ok = ok && type != 0 && !is_unresolved(s, type);
     if (ok) {
@@ -2429,6 +2432,14 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out) {
         u32 all[16] = {};
         u32 count = sema_redeclarations(s, decl, all, 16);
         for (u32 i = 0; i < count && !c_linkage; ++i) c_linkage = (p->decls.data[all[i]].reserved & kDeclCLinkage) != 0;
+    }
+    // (The program's entry points in the global namespace, "int main(int, const char**)": the
+    // name itself, as MSVC has it, whatever their parameters.)
+    if (!c_linkage && d.kind == DeclKind::Function && d.name != 0 && d.name < kNameSpecial && p->scopes.data[d.scope].parent == 0 &&
+        p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+        Str name = ident_text(s, d.name);
+        c_linkage = str_eq(name, str_lit("main")) || str_eq(name, str_lit("wmain")) || str_eq(name, str_lit("WinMain")) ||
+                    str_eq(name, str_lit("wWinMain")) || str_eq(name, str_lit("DllMain"));
     }
     // (An operator function's name is not one C has: it is mangled as C++'s in "extern "C"" too.)
     if (c_linkage && (d.name == 0 || d.name >= kNameSpecial)) c_linkage = false;

@@ -675,7 +675,9 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out);
 // The name of the static local variable `var`, declared in the outermost block of function
 // `fn`: "?v@?1??f@@YAHXZ@4HA". `type` is its type where the caller knows it ("static auto v =
 // ...", deduced in the body), else 0. False if it has none here (a type not named yet).
-bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out);
+// With `lambda`, one declared in the body of the lambda at that node (in `fn`), named in its
+// call operator as clang names it: "?v@?1???R<lambda_1>@?0??f@@YAHXZ@QEBA?A?<auto>@@XZ@4HA".
+bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda = 0);
 // A line with sema_mangle's name for each function and variable of a namespace or a class that
 // it can name, of each class template's specialization that was instantiated, and of each
 // function template's specialization a call resolved to. For checking against clang's names.

@@ -98,7 +98,7 @@ namespace uc {
     X(and_eq_, "and_eq") X(or_eq_, "or_eq") X(xor_eq_, "xor_eq") X(c_, "C") X(nsconst, "__NSConstantString") \
     X(func, "__func__") X(likely, "likely") X(unlikely, "unlikely") \
     X(pack, "pack") X(push, "push") X(pop, "pop") \
-    X(comment, "comment") X(lib, "lib") X(linker, "linker") X(detect_mismatch, "detect_mismatch")
+    X(vtordisp, "vtordisp") X(on, "on") X(off, "off") X(comment, "comment") X(lib, "lib") X(linker, "linker") X(detect_mismatch, "detect_mismatch")
 
 #define UC_KEYWORD_ENUM(name, spelling) name,
 enum class Kw : u8 {

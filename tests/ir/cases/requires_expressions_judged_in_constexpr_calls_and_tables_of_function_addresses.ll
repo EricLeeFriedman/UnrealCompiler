@@ -146,7 +146,13 @@ L0:
 
 $"??0?$Tup@P6AHHH@Z@@QEAA@P6AHHH@Z@Z" = comdat any
 
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B@@YAXXZ", ptr null }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"??__E?$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B@@YAXXZ"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 define internal void @"??__E?$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B@@YAXXZ"() {
 L0:

@@ -1,0 +1,21 @@
+// "&C2::f" and "&C2::g" are both the first slot of a table of C2's, but of different tables
+// (its own and its virtual base's): the one vcall thunk for that slot is defined once (it was
+// defined twice, which does not link).
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct A { int a = 1; virtual int g() { return 100 + a; } };
+struct C2 : virtual A { int c = 2; virtual int f() { return 200 + c; } int g() override { return 300 + c; } };
+struct C3 : C2 { int f() override { return 400 + c; } int g() override { return 500 + c; } };
+int run() {
+    C3 x;
+    C2* p = &x;
+    int (C2::*pf)() = &C2::f;
+    int (C2::*pg)() = &C2::g;
+    put((p->*pf)());
+    put((p->*pg)());
+    C2 y;
+    put((y.*pf)());
+    put((y.*pg)());
+    return digest();
+}

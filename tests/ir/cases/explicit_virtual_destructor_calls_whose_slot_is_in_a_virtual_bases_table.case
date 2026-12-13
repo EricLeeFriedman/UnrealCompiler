@@ -1,0 +1,24 @@
+// "b->~C2()" where C2's virtual destructor overrides its virtual base's, so its slot is in the
+// table of that virtual base: the call goes through that table to the object's own class's
+// destructor (it called C2's directly).
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+struct C0 { int d0 = 0; C0() { put(1); } virtual ~C0() { put(-1); } };
+struct C1 : C0 { int d1 = 10; virtual int f() { return d1; } C1() { put(2); } virtual ~C1() { put(-2); } };
+struct C2 : virtual C0 { int d2 = 20; virtual int g() { return d2; } C2() { put(3); } virtual ~C2() { put(-3); } };
+struct C4 : C0, C2, virtual C1 { int d4 = 40; C4() { put(5); } virtual ~C4() { put(-5); } };
+struct D : virtual C0 { D() { put(6); } ~D() { put(-6); } };
+struct E : D { E() { put(7); } ~E() { put(-7); } };
+int run() {
+    alignas(16) static unsigned char buf[sizeof(C4)];
+    C4* obj = new (buf) C4();
+    C2* b = obj;
+    put(b->g());
+    b->~C2();
+    alignas(16) static unsigned char buf2[sizeof(E)];
+    D* d = new (buf2) E();
+    d->~D();
+    return digest();
+}

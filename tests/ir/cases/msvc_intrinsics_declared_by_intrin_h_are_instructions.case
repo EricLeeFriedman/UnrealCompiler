@@ -1,0 +1,20 @@
+// What <intrin.h> declares as functions that are instructions: never called as functions,
+// which are nowhere to link to.
+extern "C" {
+unsigned __int64 __shiftright128(unsigned __int64 LowPart, unsigned __int64 HighPart, unsigned char Shift);
+unsigned __int64 __shiftleft128(unsigned __int64 LowPart, unsigned __int64 HighPart, unsigned char Shift);
+void __cpuid(int CPUInfo[4], int Function);
+void __cpuidex(int CPUInfo[4], int Function, int SubLeaf);
+unsigned __int64 __rdtsc(void);
+unsigned __int64 __readgsqword(unsigned long Offset);
+}
+unsigned __int64 Right(unsigned __int64 lo, unsigned __int64 hi, unsigned char n) { return __shiftright128(lo, hi, n); }
+unsigned __int64 Left(unsigned __int64 lo, unsigned __int64 hi, unsigned char n) { return __shiftleft128(lo, hi, n); }
+int Vendor() { int info[4] = {}; __cpuid(info, 0); int more[4] = {}; __cpuidex(more, 0, 0); return info[0] == more[0] ? 0 : 1; }
+bool Ticks() { return __rdtsc() != 0; }
+bool Teb() { return __readgsqword(0x30) != 0; }
+int run() {
+  unsigned __int64 hi = 0x0123456789ABCDEFull, lo = 0xFEDCBA9876543210ull;
+  bool ok = Right(lo, hi, 8) == 0xEFFEDCBA98765432ull && Left(lo, hi, 8) == 0x23456789ABCDEFFEull && Right(lo, hi, 72) == 0xEFFEDCBA98765432ull;
+  return ok ? 0 : 1;
+}

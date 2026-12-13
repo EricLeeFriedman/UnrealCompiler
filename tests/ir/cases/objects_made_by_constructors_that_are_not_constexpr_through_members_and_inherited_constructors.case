@@ -1,0 +1,13 @@
+// Objects that a constructor which is not constexpr makes, through an inherited constructor, a
+// member default initializer, an array member or a base: each made when the program starts, its
+// constructor run, never written as a constant.
+int Count;
+struct Reg { Reg() { ++Count; } Reg(int) { ++Count; } int x = 1; };
+struct I : Reg { using Reg::Reg; }; I i1(5);
+struct Mm { Reg r = Reg(2); }; Mm mm;
+struct Mb { Reg r{}; }; Mb mb;
+struct Arr { Reg r[2]; }; Arr arr;
+int f() { ++Count; return 4; }
+struct Fd { int v = f(); }; Fd fd;
+struct Tm { int k = 0; constexpr Tm() = default; }; struct Td : Tm { Reg r; }; Td td;
+int run() { return Count == 7 ? 0 : 1; }

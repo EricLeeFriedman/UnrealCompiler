@@ -1,0 +1,6 @@
+struct S {
+  int v = 5;
+  template<typename F> void Visit(F f) { f(2); f(3); }
+  int Go() { int t = 0; Visit([&t, &Self = *this](int k) { t += Self.v * k; Self.v++; }); return t * 100 + v; }
+};
+int run() { S s; return s.Go(); }

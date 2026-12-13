@@ -15612,7 +15612,9 @@ i32 lambda_info(Emit* e, u32 lambda) {
     for (u32 tok = ln.tok + 1, steps = 0; steps < 256 && !tok_is(s, tok, Tok::RSquare); ++tok, ++steps) {
         Tok kind = tok_at(s, tok).kind;
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) break;
-        if (kind == Tok::Star && kw_at(s, tok + 1) == Kw::this_) {
+        // (Not "&Self = *this", an init-capture of a reference to it.)
+        bool first = tok == ln.tok + 1 || tok_is(s, tok - 1, Tok::Comma);
+        if (first && kind == Tok::Star && kw_at(s, tok + 1) == Kw::this_) {
             fail(e, "a lambda that captures a copy of *this");
             return -1;
         }

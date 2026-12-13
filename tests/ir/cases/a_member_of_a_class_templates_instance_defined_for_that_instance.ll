@@ -8,12 +8,12 @@ L0:
 
 define dso_local ptr @"?GetStaticType@?$Shader@UPolicyB@@@@SAAEAUMeta@@XZ"() {
 L0:
-  ret ptr @"static.38.3"
+  ret ptr @"static.38.4"
 }
 
 define dso_local ptr @"?GetStaticType@?$Shader@UPolicyC@@@@SAAEAUMeta@@XZ"() {
 L0:
-  ret ptr @"static.40.4"
+  ret ptr @"static.40.3"
 }
 
 define dso_local i32 @"?Twice@?$Shader@UPolicyC@@@@SAHH@Z"(i32 %a0) {
@@ -114,7 +114,7 @@ $"?Member@?$Shader@UPolicyA@@@@QEBAHH@Z" = comdat any
 
 @"static.35.2" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
 
-@"static.38.3" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
+@"static.38.4" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
 
-@"static.40.4" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
+@"static.40.3" = internal global <{ ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
 

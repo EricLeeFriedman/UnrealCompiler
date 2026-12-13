@@ -1,0 +1,11 @@
+template<int N, class R> struct V { R x; };
+template<class R, class A, class B> class Q { public: struct Result { R distance; }; };
+template<int N, class R> class Q<R, V<N, R>, V<N, R>> {
+public:
+  struct Result { R distance, sq; };
+  Result operator()(V<N, R> const& a, V<N, R> const& b);
+};
+template<int N, typename R>
+typename Q<R, V<N, R>, V<N, R>>::Result
+Q<R, V<N, R>, V<N, R>>::operator()(V<N, R> const& a, V<N, R> const& b) { Result result; result.distance = a.x - b.x; result.sq = 1; return result; }
+int run() { Q<double, V<3, double>, V<3, double>> q; V<3, double> a{5}, b{2}; auto r = q(a, b); return (int)(r.distance + r.sq); }

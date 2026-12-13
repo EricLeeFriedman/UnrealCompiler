@@ -1,0 +1,18 @@
+// A constexpr constructor of a class template declared in the class and defined after it
+// (TVector's "constexpr TVector<T>::TVector(T InF, TVectorConstInit)"), giving an inline
+// constexpr variable of a namespace (FAISystem::InvalidLocation): constant data, as clang
+// makes it, not a copy made at start-up.
+struct ConstInit {};
+template<typename T> struct Vec {
+    union {
+        struct { T X; T Y; T Z; };
+        T XYZ[3];
+    };
+    constexpr Vec(T f, ConstInit);
+    constexpr Vec(T x, T y, T z);
+};
+template<typename T> constexpr Vec<T>::Vec(T f, ConstInit) : X(f), Y(f), Z(f) {}
+template<typename T> constexpr Vec<T>::Vec(T x, T y, T z) : X(x), Y(y), Z(z) {}
+inline constexpr Vec<double> Invalid = Vec<double>(3.4e38, ConstInit{});
+inline constexpr Vec<float> Up = Vec<float>(0.0f, 0.0f, 1.0f);
+int run() { return (Invalid.Y > 1e38 ? 1 : 0) + (Up.XYZ[2] == 1.0f ? 10 : 0); }

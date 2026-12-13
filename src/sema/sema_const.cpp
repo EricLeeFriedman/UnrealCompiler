@@ -3085,6 +3085,12 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
         }
         return given || fail(e, Why::Call);
     }
+    {
+        // A constructor declared in its class and defined after it ("template<typename T>
+        // constexpr TVector<T>::TVector(T InF, TVectorConstInit) : X(InF) ..."): that definition.
+        u32 defined = definition_of(s, ctor, r.inst);
+        if (defined != 0 && p->decls.data[defined].init != 0) ctor = defined;
+    }
     const Decl fd = p->decls.data[ctor];
     if (fd.init == 0 || !is_constexpr_function(s, ctor)) return fail(e, Why::Call);
     {

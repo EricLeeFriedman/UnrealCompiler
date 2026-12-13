@@ -12007,7 +12007,15 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
         if (xd.scope != d.scope || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
         u32 key = x;
         u32 made = 0;
-        if (deduce_call(s, key, owner, written.data, written.count, args, ft.c, &made) != 1 || made == 0) continue;
+        if (deduce_call(s, key, owner, written.data, written.count, args, ft.c, &made) != 1 || made == 0) {
+            // (Or from the whole function's type, where a parameter is in its result alone:
+            // "template <> int S::G(int&) const" of "template <class T> T G(int&) const"
+            // [temp.deduct.decl].)
+            Expr whole = {};
+            whole.type = canonical(s, type) & ~kQualMask;
+            made = 0;
+            if (deduce_call(s, key, owner, written.data, written.count, &whole, kDeduceAddress, &made) != 1 || made == 0) continue;
+        }
         // (The instance's function has the specialization's type: "template <> void f(int)" and
         // "template <> void f(long)" are two.)
         u32 fn = p->decls.data[key].target;

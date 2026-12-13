@@ -1,0 +1,12 @@
+struct Settings {
+    template <class T> T Get(int& c) const;
+    int base;
+};
+template <> int Settings::Get(int& c) const { return base + c; }
+template <> float Settings::Get(int& c) const { return static_cast<float>(base * c); }
+int run() {
+    Settings s = {};
+    s.base = 3;
+    int c = 4;
+    return s.Get<int>(c) + static_cast<int>(s.Get<float>(c));
+}

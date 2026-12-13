@@ -1,0 +1,21 @@
+template <class Alloc, int N> struct Common {
+  struct Lists {
+    int x;
+    static thread_local Lists* Single;
+    static Lists* Get() { return Single; }
+    static void Set(Lists* l) { Single = l; }
+  };
+  static thread_local int Count;
+  static int Bump() { return ++Count; }
+};
+template <class Alloc, int N> thread_local int Common<Alloc, N>::Count = N * 10;
+struct Binned : Common<Binned, 3> {};
+template <> thread_local Binned::Lists* Binned::Lists::Single = nullptr;
+
+int run() {
+  Binned::Lists l = {5};
+  int before = Binned::Lists::Get() == nullptr ? 100 : 0;
+  Binned::Lists::Set(&l);
+  Binned::Bump();
+  return before + Binned::Lists::Get()->x + Binned::Bump() + Common<int, 2>::Bump();
+}

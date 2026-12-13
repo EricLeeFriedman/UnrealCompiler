@@ -2280,7 +2280,10 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     // The class it is a member of.
     u32 outer = p->decls.data[def].scope;
     if (base) return;
-    if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst == 0 &&
+    // (Of a member class template's instance too, where the class around it is no template:
+    // "TRewritable<uint32>" in FOodleNetworkArchiveBase, whose friend operator<< it finds.)
+    if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 &&
+        (cls.inst == 0 || !(p->decls.data[p->scopes.data[outer].owner].flags & (kDeclTemplated | kDeclSpecialization))) &&
         !decl_is_dependent(s, p->scopes.data[outer].owner)) {
         associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1, false);
     }

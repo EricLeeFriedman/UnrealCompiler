@@ -1,0 +1,15 @@
+// "Ar << Offset" of a member class template's instance, TRewritable<uint32> in FOodleNetworkArchiveBase
+// (OodleNetworkArchives.cpp): the class around it is associated, and its friend template found.
+struct Ar { int n; Ar& operator<<(unsigned& v) { n += (int)v; return *this; } };
+class Base {
+public:
+  template<class T> struct Rw { T Value; Rw(T v) : Value(v) {} void Serialize(Ar& a) { a << Value; } };
+  struct Data {
+    Rw<unsigned> Offset;
+    Data() : Offset(5u) {}
+    void Serialize(Ar& a) { a << Offset; }
+  };
+  template<class T> inline friend Ar& operator<<(Ar& a, Rw<T>& v) { v.Serialize(a); return a; }
+  inline friend Ar& operator<<(Ar& a, Data& d) { d.Serialize(a); return a; }
+};
+int run() { Ar a{0}; Base::Data d; a << d; return a.n; }

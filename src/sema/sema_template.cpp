@@ -3326,8 +3326,12 @@ static bool declared_extern(Sema* s, u32 spec) {
         u32 first = sx != nullptr && sx->spec_first != 0 ? sx->spec_first : sx != nullptr ? sx->decl_first : 0;
         return first >= 2 && kw_at(s, first - 1) == Kw::template_ && kw_at(s, first - 2) == Kw::extern_;
     }
-    for (u32 t = s->p->decls.data[spec].tok, steps = 0; t > 1 && steps < 4; ++steps) {
+    // (Past what is between "class" and the name: "extern template class
+    // __declspec(dllexport) X<float, 1>;", UE_EXTERN_TEMPLATE_API.)
+    for (u32 t = s->p->decls.data[spec].tok, steps = 0; t > 1 && steps < 32; ++steps) {
         --t;
+        Tok kind = tok_at(s, t).kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return false;
         if (kw_at(s, t) != Kw::template_) continue;
         return kw_at(s, t - 1) == Kw::extern_;
     }

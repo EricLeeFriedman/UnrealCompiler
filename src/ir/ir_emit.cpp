@@ -15711,6 +15711,21 @@ static bool declared_inline(Sema* s, u32 decl) {
     return false;
 }
 
+// Whether function `decl` has a declaration that says "extern" (a storage class, not a language
+// linkage, "extern \"C\"").
+static bool declared_extern_inline(Sema* s, u32 decl) {
+    u32 all[16] = {};  // plain-data-ok: a function's redeclarations
+    u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        const DeclSyntax* sx = syntax_or_null(s, all[i]);
+        if (sx == nullptr) continue;
+        for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+            if (kw_at(s, tok) == Kw::extern_ && (tok + 1 >= sx->spec_end || tok_at(s, tok + 1).kind != Tok::StringLiteral)) return true;
+        }
+    }
+    return false;
+}
+
 // Whether `decl` is a member of a class with no name declared in a namespace, "static struct
 // { ... } GCache;", or of a class inside one: a class with no linkage, this object file's alone.
 static bool in_namespace_class_with_no_name(Sema* s, u32 decl) {
@@ -15859,6 +15874,11 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
     }
     if (is_function && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;
+        // (One also declared "extern", "extern uint32 F(const R&);" then "inline uint32 F(const
+        // R&) {...}", is defined by every object file that defines it, used or not, as MSVC and
+        // clang-cl do: weak_odr. Another object file may call it having seen only the extern
+        // declaration.)
+        if (declared_extern_inline(s, decl)) return "weak_odr dso_local ";
         return "linkonce_odr dso_local ";
     }
     return "dso_local ";

@@ -1,0 +1,15 @@
+// "extern uint32 GetBitStreamPositionForNetTrace(const FBitReader&);" then "inline uint32
+// GetBitStreamPositionForNetTrace(...) {...}": MSVC's "extern inline". Each object file that
+// defines it keeps it, used or not, weak_odr, as clang-cl does: another may call it having
+// seen only the extern declaration. One that says only "extern \"C\"" is an ordinary inline
+// function.
+struct Reader { int bits; };
+extern int Position(const Reader& r);
+inline int Position(const Reader& r) { return r.bits; }
+extern inline int Next(int x) { return x + 1; }
+inline int Plain(int x) { return x * 2; }
+extern "C" inline int CFunction(int x) { return x - 1; }
+int run() {
+  Reader r = {7};
+  return Position(r) + Next(1);
+}

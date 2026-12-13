@@ -4801,6 +4801,19 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 return address;
             }
         }
+        if (var_c.kind == TypeKind::MemberPointer && canonical_type(s, var_c.a).kind == TypeKind::Function && (qt_quals(canonical(s, var_type)) & kQualConst) &&
+            p->decls.data[pattern].init != 0 && p->nodes.data[p->decls.data[pattern].init].kind != NodeKind::InitList) {
+            // A constant that is a member function's address, "template <typename T> inline
+            // constexpr auto CacheStoreFunctionFor = TCacheStoreFunctionFor<T>::Function;": that
+            // member function's pointer (DerivedDataCacheReplay.cpp).
+            TArg given = {};
+            if (function_address_to(s, p->decls.data[pattern].init, Env{var_inst, pattern}, canonical(s, var_c.a) & ~kQualMask, &given, 0) && given.reserved == kArgFunction &&
+                canonical_type(s, given.type).kind == TypeKind::MemberPointer) {
+                Val address = member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), var_type);
+                address.is_lvalue = false;
+                return address;
+            }
+        }
         if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool)) {
             // A constant whose value is known where it is named is that value ("TIsX_V<T>").
             Value known = {};

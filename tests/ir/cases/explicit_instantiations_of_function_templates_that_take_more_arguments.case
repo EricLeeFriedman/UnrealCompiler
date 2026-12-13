@@ -1,0 +1,8 @@
+namespace V { enum Type : unsigned char { Error = 2, Log = 5 }; }
+template <class C> struct Rec { const C* fmt; int line; };
+template <class C> using RecParam = const Rec<C>&;
+template <V::Type Verbosity, class C>
+__declspec(noinline) void BasicLog(RecParam<C> r, const void* cat, ...) { (void)cat; (void)r; }
+template __declspec(dllexport) void BasicLog<V::Error>(RecParam<wchar_t> r, const void* cat, ...);
+template __declspec(dllexport) void BasicLog<V::Log>(RecParam<char> r, const void* cat, ...);
+int run() { Rec<char> r{"x", 1}; BasicLog<V::Log>(r, nullptr, 3); return 1; }

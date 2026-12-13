@@ -1,0 +1,11 @@
+typedef unsigned long long size_t;
+extern "C" int atexit(void (*)(void));
+void* operator new(size_t n);
+void operator delete(void* p) noexcept;
+void* operator new[](size_t n);
+void operator delete[](void* p) noexcept;
+void* operator new[](size_t n) { return ::operator new(n ? n : 1); }
+void operator delete[](void* p) noexcept { ::operator delete(p); }
+struct S { int v; S() : v(3) {} ~S() {} };
+static void bye() {}
+int run() { atexit(bye); S* s = new S[2]; int r = s[1].v; delete[] s; static S keep; return r + keep.v; }

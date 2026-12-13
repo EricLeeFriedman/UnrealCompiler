@@ -20287,7 +20287,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         }
         put(out, str_lit("]\n\n"));
     }
-    if (m->uses_atexit) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));
+    if (m->uses_atexit && !is_used(m, str_lit("atexit"))) put(out, str_lit("declare dso_local i32 @atexit(ptr)\n\n"));
     if (m->uses_tlregdtor) put(out, str_lit("declare dso_local i32 @__tlregdtor(ptr)\n\n"));
     for (u32 i = 0; i < m->intrinsics.count; ++i) {
         // (Not a C library function the module defines itself: "__builtin_wmemcmp" calls the
@@ -20304,12 +20304,12 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     }
     // (Not where the program calls that function by name too: its own declaration is written.)
     if (m->uses_delete && !is_used(m, str_lit("??3@YAXPEAX_K@Z"))) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
-    if (m->uses_new_aligned) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)\n\n"));
-    if (m->uses_delete_aligned) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)\n\n"));
+    if (m->uses_new_aligned && !is_used(m, str_lit("??2@YAPEAX_KW4align_val_t@std@@@Z"))) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)\n\n"));
+    if (m->uses_delete_aligned && !is_used(m, str_lit("??3@YAXPEAX_KW4align_val_t@std@@@Z"))) put(out, str_lit("declare dso_local void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)\n\n"));
     if (m->uses_new && !is_used(m, str_lit("??2@YAPEAX_K@Z"))) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64)\n\n"));
-    if (m->uses_new_array) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)\n\n"));
-    if (m->uses_delete_array) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX@Z\"(ptr)\n\n"));
-    if (m->uses_delete_array_sized) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
+    if (m->uses_new_array && !is_used(m, str_lit("??_U@YAPEAX_K@Z"))) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)\n\n"));
+    if (m->uses_delete_array && !is_used(m, str_lit("??_V@YAXPEAX@Z"))) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX@Z\"(ptr)\n\n"));
+    if (m->uses_delete_array_sized && !is_used(m, str_lit("??_V@YAXPEAX_K@Z"))) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
     for (u32 i = 0; i < m->strings.count; ++i) {
         Str bytes = m->strings.data[i];

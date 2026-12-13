@@ -1856,6 +1856,13 @@ static void read_explicit_instance(Sema* s, u32 tmpl, u32 written_in, const Hash
                 }
             }
         }
+        // (A function that takes more after its parameters, "(Record r, const FLogCategoryBase* c,
+        // ...)": the "..." is none of them.)
+        bool variadic = close > open + 1 && tok_is(s, close - 1, Tok::Ellipsis);
+        if (variadic) {
+            --written;
+            close = tok_is(s, close - 2, Tok::Comma) ? close - 2 : close - 1;
+        }
         u32 ident = kw_at(s, name) == Kw::operator_ ? sema_operator_name_at(s, name) : tok_at(s, name).ident;
         u32 matched = 0;
         u32 matched_inst = 0;
@@ -1932,7 +1939,10 @@ static void read_explicit_instance(Sema* s, u32 tmpl, u32 written_in, const Hash
                 continue;
             }
             QualType ft = decl_type(s, fn, fn_inst);
-            if (ft == 0 || is_unresolved(s, ft) || canonical_type(s, ft).kind != TypeKind::Function || canonical_type(s, ft).c != written) continue;
+            if (ft == 0 || is_unresolved(s, ft) || canonical_type(s, ft).kind != TypeKind::Function || canonical_type(s, ft).c != written ||
+                ((canonical_type(s, ft).flags & kTypeVariadic) != 0) != variadic) {
+                continue;
+            }
             // (A template declared before it is defined is listed twice: one function.)
             if (matched != 0 && of_namespace && same_function(s, matched, matched_inst, fn, fn_inst)) continue;
             bool same_types = params_read;

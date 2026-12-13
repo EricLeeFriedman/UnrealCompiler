@@ -1314,6 +1314,35 @@ static void ordered_virtuals(Sema* s, u32 def, u32 inst, Array<u32>* out, bool* 
     if (out->arena != &s->scratch) temp_end(temp);
 }
 
+static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth);
+
+// The table at `offset` in an object of the class, worked out once: each slot's function is
+// looked for in the tables of its own class, for every virtual function of every class whose
+// objects are copied ("plain_class" in the generator), which is otherwise the most of the time a
+// unity file with many UObject classes takes. (Only a table that is known is kept: one that is
+// not may be known once more is.)
+static bool kept_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth) {
+    u64 key = (u64{inst} << 32) | class_decl;
+    const u32* head = s->vtables_kept.find(key);
+    for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->vtables_kept_list.data[at - 1].next) {
+        const VTableKept kept = s->vtables_kept_list.data[at - 1];
+        if (kept.offset != offset) continue;
+        for (u32 i = 0; i < kept.count; ++i) out->push(s->vtable_slots.data[kept.first + i]);
+        return true;
+    }
+    u32 before = out->count;
+    if (!vtable_at(s, class_decl, inst, offset, out, depth)) return false;
+    VTableKept kept = {};
+    kept.offset = offset;
+    kept.first = s->vtable_slots.count;
+    kept.count = out->count - before;
+    kept.next = head != nullptr ? *head : 0;
+    for (u32 i = before; i < out->count; ++i) s->vtable_slots.push(out->data[i]);
+    s->vtables_kept_list.push(kept);
+    s->vtables_kept.put(key, s->vtables_kept_list.count);
+    return true;
+}
+
 static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 depth) {
     const Parser* p = s->p;
     Why why = Why::None;
@@ -1326,7 +1355,7 @@ static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 
     u32 def = layout->decl;
     u32 env = layout->inst;
     Entity primary = layout->primary_base;
-    if (primary.decl != 0 && !vtable_of(s, primary.decl, primary.inst, out, depth + 1)) return false;
+    if (primary.decl != 0 && !kept_vtable_at(s, primary.decl, primary.inst, 0, out, depth + 1)) return false;
     bool unknown = false;
     Temp temp = temp_begin(&s->scratch);
     Array<u32> virtuals = {};
@@ -1381,7 +1410,7 @@ static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 
     return ok && !unknown;
 }
 
-bool sema_vtable(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out) { return vtable_of(s, class_decl, inst, out, 0); }
+bool sema_vtable(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out) { return kept_vtable_at(s, class_decl, inst, 0, out, 0); }
 
 bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index) {
     const Parser* p = s->p;
@@ -1744,7 +1773,7 @@ static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot
         // (Not in the base's virtual bases: those are elsewhere in this object.)
         if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || offset - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
         u32 before = out->count;
-        if (vtable_at(s, base.decl, base.inst, offset - base.offset, out, depth + 1)) {
+        if (kept_vtable_at(s, base.decl, base.inst, offset - base.offset, out, depth + 1)) {
             placed = true;
         } else {
             out->count = before;
@@ -1782,12 +1811,18 @@ static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot
     return !unknown;
 }
 
-bool sema_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out) { return vtable_at(s, class_decl, inst, offset, out, 0); }
+bool sema_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out) { return kept_vtable_at(s, class_decl, inst, offset, out, 0); }
 
 bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[fn].parent;
     if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return false;
+    u64 place_key = (u64{inst} << 32) | fn;
+    if (const u64* known = s->vtable_places.find(place_key)) {
+        *offset = *known >> 21;
+        *index = static_cast<u32>((*known >> 1) & 0xFFFFF);
+        return true;
+    }
     Temp temp = temp_begin(&s->scratch);
     Array<VTableAt> tables = {};
     tables.init(&s->scratch);
@@ -1797,7 +1832,7 @@ bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index) {
         for (u32 t = 0; t < tables.count && !found; ++t) {
             Array<VSlot> slots = {};
             slots.init(&s->scratch);
-            if (!vtable_at(s, cls, inst, tables.data[t].offset, &slots, 0)) break;
+            if (!sema_vtable_at(s, cls, inst, tables.data[t].offset, &slots)) break;
             for (u32 i = 0; i < slots.count && !found; ++i) {
                 const VSlot& slot = slots.data[i];
                 bool same = destructor ? slot.kind == kSlotDestructor : slot.kind != kSlotDestructor && slot.decl == fn && slot.inst == inst;
@@ -1810,6 +1845,7 @@ bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index) {
         }
     }
     temp_end(temp);
+    if (found && *offset < (u64{1} << 43) && *index < (1u << 20)) s->vtable_places.put(place_key, (*offset << 21) | (u64{*index} << 1) | 1);
     return found;
 }
 

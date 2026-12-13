@@ -2421,7 +2421,10 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
         if (a.reversed != b.reversed && (a.tmpl == b.tmpl || function_template_again(s, a.tmpl, b.tmpl))) return a.reversed ? 1 : -1;
         // One as written and one swapped, neither a member: ordered with the swapped one's
         // parameters swapped back, and if that tells neither, the one as written.
-        if (a.reversed != b.reversed && !a.has_object && !b.has_object && a.conv_count == 2 && !a.tmpl_of_instance && !b.tmpl_of_instance) {
+        // (A friend declared in a class template's instance too, the class's parameters in it
+        // taken as types of their own: "operator==(const L*, const TWeakFieldPtr<R>&)" swapped,
+        // beside the namespace's "operator==(const TWeakFieldPtr<L>&, const R*)".)
+        if (a.reversed != b.reversed && !a.has_object && !b.has_object && a.conv_count == 2) {
             int order = function_template_order(s, a.tmpl, b.tmpl, 2, true);
             if (order != 0) return order;
             return a.reversed ? 1 : -1;

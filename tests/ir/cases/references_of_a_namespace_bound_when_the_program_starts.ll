@@ -3,19 +3,11 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?ended@@3HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.0"() {
-L0:
-  store i32 3, ptr @"?derived@@3UDerived@@A", align 4
-  %t0 = getelementptr inbounds i8, ptr @"?derived@@3UDerived@@A", i64 4
-  store i32 4, ptr %t0, align 4
-  ret void
-}
-
-@"?derived@@3UDerived@@A" = dso_local global [8 x i8] zeroinitializer, align 4
+@"?derived@@3UDerived@@A" = dso_local global [8 x i8] c"\03\00\00\00\04\00\00\00", align 4
 
 @"?counter@@3HA" = dso_local global i32 5, align 4
 
-define internal void @"global.init.1"() {
+define internal void @"global.init.0"() {
 L0:
   %t0 = call ptr @"??0FName@@QEAA@PEB_W@Z"(ptr @"?$RT1@G@@3AEBUFName@@EB", ptr @.str.0)
   store ptr @"?$RT1@G@@3AEBUFName@@EB", ptr @"?G@@3AEBUFName@@EB", align 8
@@ -43,7 +35,7 @@ $"?H@@3AEBUFName@@EB" = comdat any
 
 @"?H@@3AEBUFName@@EB" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 8
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.2"() {
 L0:
   %t0 = call i32 @"?next@@YAHXZ"()
   call void @"?make@@YA?AUFName@@H@Z"(ptr sret([4 x i8]) align 4 @"?$RT1@M@@3AEBUFName@@EB", i32 %t0)
@@ -57,7 +49,7 @@ L0:
 
 @"?B@@3AEBUBase@@EB" = dso_local constant ptr @"?derived@@3UDerived@@A", align 8
 
-define internal void @"global.init.4"() {
+define internal void @"global.init.3"() {
 L0:
   %t0 = call i32 @"?next@@YAHXZ"()
   store i32 %t0, ptr @"?$RT1@I@@3AEBHEB", align 4
@@ -69,7 +61,7 @@ L0:
 
 @"?I@@3AEBHEB" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.5"() {
+define internal void @"global.init.4"() {
 L0:
   %t0 = call i32 @"?next@@YAHXZ"()
   %t1 = call ptr @"??0Ended@@QEAA@H@Z"(ptr @"?$RT1@E@@3AEBUEnded@@EB", i32 %t0)
@@ -82,7 +74,7 @@ L0:
 
 @"?E@@3AEBUEnded@@EB" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.6"() {
+define internal void @"global.init.5"() {
 L0:
   call void @"?make@@YA?AUFName@@H@Z"(ptr sret([4 x i8]) align 4 @"?$RT1@Other@Node@@2AEBUFName@@EB", i32 2)
   store ptr @"?$RT1@Other@Node@@2AEBUFName@@EB", ptr @"?Other@Node@@2AEBUFName@@EB", align 8
@@ -273,7 +265,7 @@ L0:
 
 $"?IsA@Node@@UEBA_NAEBUFName@@@Z" = comdat any
 
-@llvm.global_ctors = appending global [8 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.1", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__EH@@3AEBUFName@@EB@@YAXXZ", ptr @"?H@@3AEBUFName@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.3", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.4", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.5", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.6", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Type@Node@@2AEBUFName@@EB@@YAXXZ", ptr @"?Type@Node@@2AEBUFName@@EB" }]
+@llvm.global_ctors = appending global [7 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__EH@@3AEBUFName@@EB@@YAXXZ", ptr @"?H@@3AEBUFName@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.2", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.3", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.4", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.5", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Type@Node@@2AEBUFName@@EB@@YAXXZ", ptr @"?Type@Node@@2AEBUFName@@EB" }]
 
 declare dso_local i32 @atexit(ptr)
 

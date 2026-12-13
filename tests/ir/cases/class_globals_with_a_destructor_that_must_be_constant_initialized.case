@@ -1,0 +1,11 @@
+// Globals with a constexpr constructor and a destructor: constant-initialized all the same (their destructor run at exit), so a dynamic initializer before them reads their values.
+int destroyed = 0;
+struct L { int a; const char* s; constexpr L(int x, const char* t) : a(x), s(t) {} ~L() { ++destroyed; } };
+int read_early();
+int early = read_early();
+L g1{5, "ab"};
+constinit L g2{6, "cd"};
+struct H { static inline L h{7, "ef"}; };
+static L g3{8, nullptr};
+int read_early() { return g1.a + g2.a + H::h.a + g3.a + (g1.s != nullptr && g1.s[1] == 'b' ? 100 : 0); }
+int run() { return (early == 126 ? 1 : 0) + (read_early() == 126 ? 2 : 0) + (destroyed == 0 ? 4 : 0); }

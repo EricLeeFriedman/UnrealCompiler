@@ -1,0 +1,20 @@
+// Function-local statics: made once, on first call, with a constant one constant-initialized; initialization order within one file.
+int order[8]; int order_n = 0;
+struct R { int id; R(int i) : id(i) { order[order_n++] = i; } };
+R r1(1);
+R r2(2);
+inline R r3(3);
+struct Counter { int n; Counter() : n(100) { order[order_n++] = 9; } };
+int next() { static Counter c; return ++c.n; }
+int konst() { static const int k[3] = {4, 5, 6}; static constexpr int j = 7; return k[2] + j; }
+int run() {
+  int r = 0;
+  int p1 = -1, p2 = -1, p3 = -1;
+  for (int i = 0; i < order_n; ++i) { if (order[i] == 1) p1 = i; if (order[i] == 2) p2 = i; if (order[i] == 3) p3 = i; }
+  if (order_n == 3 && p1 >= 0 && p2 == p1 + 1 && p3 >= 0) r |= 1;  // (an inline variable's place among them is not ordered)
+  int before = order_n;
+  int a = next(); int b = next();
+  if (a == 101 && b == 102 && order_n == before + 1) r |= 2;
+  if (konst() == 13) r |= 4;
+  return r;
+}

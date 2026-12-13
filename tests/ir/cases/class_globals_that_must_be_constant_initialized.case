@@ -1,0 +1,16 @@
+// Globals that must be constant-initialized: constexpr arrays and objects, constinit, inline variables and static members of class type, read before any dynamic initializer could run.
+struct P { int a; int b; constexpr P(int x, int y) : a(x), b(y) {} };
+struct Table { int v[4]; constexpr Table() : v{} { for (int i = 0; i < 4; ++i) v[i] = i * i; } };
+constexpr int squares[4] = {0, 1, 4, 9};
+constexpr Table table;
+constinit P ci{3, 4};
+inline constexpr P ip{5, 6};
+struct S { static constexpr P sp{7, 8}; static const P sc; static inline P si{9, 10}; static constexpr Table st{}; };
+const P S::sc{11, 12};
+int read_early();
+int early = read_early();  // dynamic: runs at start; reads the others, which must already hold their values
+int read_early() { return squares[3] + table.v[2] + ci.a + ip.b + S::sp.a + S::sc.b + S::si.a + S::st.v[3]; }
+int run() {
+  int expect = 9 + 4 + 3 + 6 + 7 + 12 + 9 + 9;
+  return (early == expect ? 1 : 0) + (read_early() == expect ? 2 : 0);
+}

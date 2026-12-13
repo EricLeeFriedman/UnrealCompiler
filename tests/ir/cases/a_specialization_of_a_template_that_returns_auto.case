@@ -1,0 +1,18 @@
+// An explicit specialization of a function template that returns "auto" (OpenVDB's
+// "template <> inline auto cwiseAdd(const Vec2H&, const float)"): the call takes the
+// specialization's body, and what it returns.
+struct V { int a; int b; };
+template <typename T1, typename T2>
+inline auto add(const T1& v, const T2 s) { return v + s; }
+template <>
+inline auto add(const V& v, const int s) { V out = {v.a + s, v.b + s}; return out; }
+template <typename T>
+auto twice(T v) { return v * 2; }
+template <>
+auto twice(V v) { V out = {v.a * 3, v.b * 3}; return out; }
+int run() {
+  V v = {1, 2};
+  const auto r = add(v, 3);
+  V w = twice(v);
+  return r.a * 10 + r.b + add(4, 5) * 100 + twice(7) * 10000 + w.a * 1000000 + w.b * 10000000;
+}

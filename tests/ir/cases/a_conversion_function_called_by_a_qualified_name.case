@@ -1,0 +1,15 @@
+// A conversion function called by a qualified name, "Base::operator bool()" (Eigen's
+// InnerVectorInnerIterator): that class's, called on this object's base.
+struct Pad { long long p; };
+struct BaseIt {
+  int i;
+  explicit operator bool() const { return i != 0; }
+  operator int() const { return i * 3; }
+};
+typedef BaseIt EvalIterator;
+struct D : Pad, EvalIterator {
+  bool ok() const { return EvalIterator::operator bool(); }
+  bool ok2() const { return BaseIt::operator bool() && i < 4; }
+  int three() const { return D::operator int() + BaseIt::operator int(); }
+};
+int run() { D d = {}; d.i = 3; return d.ok() + d.ok2() * 2 + d.three() * 4; }

@@ -1,0 +1,17 @@
+// An overloaded "&S::Create" given to a generic lambda whose parameter is a pointer to a member
+// function with "auto" in it (MaterialX): the parameter's form picks the overload.
+struct Node { int v; };
+struct S {
+  int base;
+  Node made;
+  Node* Create(int a, int b) { made.v = base + a * b; return &made; }
+  Node* Create(int a, int b, int c) { made.v = base + a * b * c; return &made; }
+  int go(bool which) {
+    int got = 0;
+    auto Connect = [&](int k, auto* (S::*Make)(int, int)) { got = (this->*Make)(k, 2)->v; };
+    auto Connect3 = [&](int k, auto* (S::*Make)(int, int, int)) { got = (this->*Make)(k, 2, 3)->v; };
+    which ? Connect(5, &S::Create) : Connect3(5, &S::Create);
+    return got;
+  }
+};
+int run() { S s = {}; s.base = 7; return s.go(true) + s.go(false) * 1000; }

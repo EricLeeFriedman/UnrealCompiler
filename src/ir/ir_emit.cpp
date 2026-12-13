@@ -382,6 +382,8 @@ struct Emit {
     u32 call_given_count;        //   is a member that takes one, then the arguments
     Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
     u32 try_depth;               // how many try blocks and handlers deep what is generated is
+    u32 eh_pad;                  // in a handler: 1 + the label of its catchpad, which a try in it is within
+    u32 eh_dispatch;             // in a try block: 1 + the label of its catchswitch, where a try in it unwinds to
     bool personality;            // the function has been given __CxxFrameHandler3 as its personality
     bool seh_personality;        //   or __C_specific_handler, for "__try"
     bool seh_filter;             // a "__except (filter)"'s function: _exception_info() is its first parameter
@@ -4740,8 +4742,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     }
     if (d.kind == DeclKind::VarTemplate) {
         // "v<args>": the variable template's specialization, a variable every object file
-        // that names it defines and the program keeps one of. Defined here only where its
-        // initializer is nothing or zero.
+        // that names it defines and the program keeps one of: as zero where its initializer is
+        // nothing or zero, else as made when the program starts (or its constant bytes).
         u32 pattern = 0;
         u32 var_inst = 0;
         if (!body_variable_instance(&e->typer, node, &pattern, &var_inst)) return fail(e, "a variable template's specialization that is not known");
@@ -4787,11 +4789,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // {...}" of PCG's grammar selection: made as a variable of a namespace is.)
         bool array = var_c.kind == TypeKind::Array && !(var_c.flags & kTypeIncomplete);
         if (object) {
-            // An object that is all zeros and needs no ending: one with no table of virtual
-            // functions and no destructor to run (std::atomic<uint8>, which "ensure" keeps).
+            // An object with no table of virtual functions (std::atomic<uint8>, which "ensure"
+            // keeps; a std::string made when the program starts, and ended when it ends).
             Why layout_why = Why::None;
             const RecordLayout* var_layout = sema_type_layout(s, var_type, &layout_why);
-            if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0 || needs_destruction(s, var_type, 0)) {
+            if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0 ||
+                (needs_destruction(s, var_type, 0) && p->decls.data[pattern].init == 0)) {
                 return fail(e, "a variable template's specialization of this type");
             }
         } else if (!array && (var_scalar.kind == kNone || var_scalar.kind == kVoid)) {
@@ -4803,7 +4806,6 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Why why = Why::None;
             NodeKind init_kind = p->nodes.data[init].kind;
             bool zero = !array && (init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0));
-            if (!zero && !object && !array) return fail(e, "a variable template's specialization with an initializer that is not zero");
             if (!zero && !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
         }
         Str name = mangled(e, pattern, var_inst);
@@ -5745,8 +5747,9 @@ Val binary_expr(Emit* e, u32 node) {
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
             return comparison(e, op, a, b, typed.type);
         case Tok::Spaceship: {
-            // "a <=> b" of whole numbers or pointers: a std::strong_ordering, which is one
-            // signed byte: -1, 0 or 1.
+            // "a <=> b" of whole numbers, bools or pointers: a std::strong_ordering, which is one
+            // signed byte: -1, 0 or 1. Of floating numbers a std::partial_ordering, the same
+            // but for -128 where neither is less, greater or equal (MSVC's _Ncmp::_Unordered).
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
@@ -5754,23 +5757,40 @@ Val binary_expr(Emit* e, u32 node) {
                 return fail(e, "a three-way comparison that gives this type");
             }
             bool pointers = a.scalar.kind == kPointer && b.scalar.kind == kPointer;
-            if (!pointers && (a.scalar.kind != kInt || b.scalar.kind != kInt)) return fail(e, "a three-way comparison of these");
+            bool numbers = (a.scalar.kind == kInt || a.scalar.kind == kBool || a.scalar.kind == kFloat) && (b.scalar.kind == kInt || b.scalar.kind == kBool || b.scalar.kind == kFloat);
+            if (!pointers && !numbers) return fail(e, "a three-way comparison of these");
             Scalar sc = pointers ? Scalar{kPointer, 64, false} : common_scalar(a.scalar, b.scalar);
             Str x = to_scalar(e, a, sc, false);
             Str y = to_scalar(e, b, sc, false);
             if (e->why != nullptr) return Val{};
             bool sg = sc.kind == kInt && sc.is_signed;
             ensure_block(e);
-            Str less = temp_name(e);
-            Str greater = temp_name(e);
-            Str less_byte = temp_name(e);
-            Str greater_byte = temp_name(e);
-            Str order = temp_name(e);
-            putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(less), sg ? "slt" : "ult", reg_type(sc), S(x), S(y));
-            putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(greater), sg ? "sgt" : "ugt", reg_type(sc), S(x), S(y));
-            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(less_byte), S(less));
-            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(greater_byte), S(greater));
-            putf(e->out, "  %.*s = sub i8 %.*s, %.*s\n", S(order), S(greater_byte), S(less_byte));
+            Str order = {};
+            if (sc.kind == kFloat) {
+                Str less = temp_name(e);
+                Str greater = temp_name(e);
+                Str equal = temp_name(e);
+                Str equal_or = temp_name(e);
+                Str greater_or = temp_name(e);
+                order = temp_name(e);
+                putf(e->out, "  %.*s = fcmp olt %s %.*s, %.*s\n", S(less), reg_type(sc), S(x), S(y));
+                putf(e->out, "  %.*s = fcmp ogt %s %.*s, %.*s\n", S(greater), reg_type(sc), S(x), S(y));
+                putf(e->out, "  %.*s = fcmp oeq %s %.*s, %.*s\n", S(equal), reg_type(sc), S(x), S(y));
+                putf(e->out, "  %.*s = select i1 %.*s, i8 0, i8 -128\n", S(equal_or), S(equal));
+                putf(e->out, "  %.*s = select i1 %.*s, i8 1, i8 %.*s\n", S(greater_or), S(greater), S(equal_or));
+                putf(e->out, "  %.*s = select i1 %.*s, i8 -1, i8 %.*s\n", S(order), S(less), S(greater_or));
+            } else {
+                Str less = temp_name(e);
+                Str greater = temp_name(e);
+                Str less_byte = temp_name(e);
+                Str greater_byte = temp_name(e);
+                order = temp_name(e);
+                putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(less), sg ? "slt" : "ult", reg_type(sc), S(x), S(y));
+                putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(greater), sg ? "sgt" : "ugt", reg_type(sc), S(x), S(y));
+                putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(less_byte), S(less));
+                putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(greater_byte), S(greater));
+                putf(e->out, "  %.*s = sub i8 %.*s, %.*s\n", S(order), S(greater_byte), S(less_byte));
+            }
             Val made = {};
             made.text = e->into.len != 0 ? e->into : temp_slot(e, 1, 1);
             made.type = typed.type & ~kQualMask;
@@ -11771,50 +11791,6 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init);
 // function is generated, its text holds a line ";dbgfn <index>" before its definition and
 // "  ;loc <line>" lines where the line changes; debug_finish turns those into the metadata.
 
-// The operator a name of kNameOperatorTok stands for, as written after "operator".
-static const char* operator_spelling(Tok tok) {
-    switch (tok) {
-        case Tok::Plus: return "+";
-        case Tok::Minus: return "-";
-        case Tok::Star: return "*";
-        case Tok::Slash: return "/";
-        case Tok::Percent: return "%";
-        case Tok::Caret: return "^";
-        case Tok::Amp: return "&";
-        case Tok::Pipe: return "|";
-        case Tok::Tilde: return "~";
-        case Tok::Exclaim: return "!";
-        case Tok::Equal: return "=";
-        case Tok::Less: return "<";
-        case Tok::Greater: return ">";
-        case Tok::PlusEqual: return "+=";
-        case Tok::MinusEqual: return "-=";
-        case Tok::StarEqual: return "*=";
-        case Tok::SlashEqual: return "/=";
-        case Tok::PercentEqual: return "%=";
-        case Tok::CaretEqual: return "^=";
-        case Tok::AmpEqual: return "&=";
-        case Tok::PipeEqual: return "|=";
-        case Tok::LessLess: return "<<";
-        case Tok::GreaterGreater: return ">>";
-        case Tok::LessLessEqual: return "<<=";
-        case Tok::GreaterGreaterEqual: return ">>=";
-        case Tok::EqualEqual: return "==";
-        case Tok::ExclaimEqual: return "!=";
-        case Tok::LessEqual: return "<=";
-        case Tok::GreaterEqual: return ">=";
-        case Tok::Spaceship: return "<=>";
-        case Tok::AmpAmp: return "&&";
-        case Tok::PipePipe: return "||";
-        case Tok::PlusPlus: return "++";
-        case Tok::MinusMinus: return "--";
-        case Tok::Comma: return ",";
-        case Tok::ArrowStar: return "->*";
-        case Tok::Arrow: return "->";
-        case Tok::LSquare: return "[]";
-        default: return nullptr;
-    }
-}
 
 static void put_own_name(Sema* s, u32 fn, Arena* arena);
 
@@ -13722,13 +13698,37 @@ void range_for_statement(Emit* e, u32 node) {
         Str past = offset_address(e, over.text, rf.bound * step_bytes);
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(past), S(end.text));
     } else {
-        // (A class that is an iterator is ended with the loop, if it has anything to end.)
-        Val first = call_given(e, node, rf.begin_fn, rf.begin_inst, rf.iterator, &over, 1, pointers ? Str{} : it.text);
+        // (A class that is an iterator is ended with the loop, if it has anything to end. A
+        // static member begin or end, "static const TreeIterator& end()", is given no object.)
+        auto given = [&](u32 fn, u32 fn_inst) -> u32 {
+            return home_scope(s->p, fn).kind == ScopeKind::Class && is_static_member(s, member_declaration(s, fn, fn_inst)) ? 0 : 1;
+        };
+        // (One that returns a reference, "It& begin()", gives an object the slot's is copied from.)
+        auto copied = [&](Val made, Str slot, QualType type) {
+            if (pointers || !made.is_lvalue || str_eq(made.text, slot) || e->why != nullptr) return;
+            Expr from = {};
+            from.type = type;
+            from.category = kLvalue;
+            OverloadResult r = resolve_constructor(s, canonical(s, type) & ~kQualMask, &from, 1, true, false);
+            if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone) {
+                e->call_given = &made;
+                e->call_given_count = 1;
+                emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, slot);
+            } else if (r.kind == Overload::Chosen && r.implicit == kImplicitCopy) {
+                call_special(e, canonical(s, type) & ~kQualMask, kSpecialCopy, slot, made.text, false);
+            } else {
+                fail(e, "a range-based for's begin or end that returns a reference to an object not copied");
+            }
+        };
+        Val first = call_given(e, node, rf.begin_fn, rf.begin_inst, rf.iterator, &over, given(rf.begin_fn, rf.begin_inst), pointers ? Str{} : it.text);
         if (e->why != nullptr) return;
         if (pointers) store(e, first.is_lvalue ? load(e, first) : first, it.text);
-        Val last = call_given(e, node, rf.end_fn, rf.end_inst, rf.sentinel, &over, 1, pointers ? Str{} : end.text);
+        copied(first, it.text, rf.iterator);
+        if (e->why != nullptr) return;
+        Val last = call_given(e, node, rf.end_fn, rf.end_inst, rf.sentinel, &over, given(rf.end_fn, rf.end_inst), pointers ? Str{} : end.text);
         if (e->why != nullptr) return;
         if (pointers) store(e, last.is_lvalue ? load(e, last) : last, end.text);
+        copied(last, end.text, rf.sentinel);
         if (!pointers) {
             push_clean(e, it.text, rf.iterator);
             push_clean(e, end.text, rf.sentinel);
@@ -15204,7 +15204,10 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
             const PpToken& name = tok_at(s, written.tok);
             // (The parser may have found something else of that name: a parameter named as the
             // member is, "Data(Data)", or something outside the class.)
-            bool unfound = written.ref == 0 || p->decls.data[written.ref].kind != DeclKind::Field;
+            // (Or, in a member of a partial specialization defined outside it, a member of another
+            // specialization of the template, as resolve_name says.)
+            bool unfound = written.ref == 0 || p->decls.data[written.ref].kind != DeclKind::Field ||
+                           (e->typer.partial_member && p->decls.data[written.ref].parent != fd.parent);
             bool by_name = unfound && name.kind == Tok::Identifier && name.ident == fd.name && written.extra == written.tok + 1;
             if (written.ref == field || by_name) mi = child;
         }
@@ -16228,6 +16231,17 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     // (The closure first: a lambda called where it is written is made, and generated, here.)
     Val object = expr(e, object_node != 0 ? object_node : n.first);
     if (e->why != nullptr) return Val{};
+    if (object_node != 0 && canonical_type(s, object.type).kind == TypeKind::Pointer) {
+        // ("p->operator()(args)": the closure p points to.)
+        QualType pointee = canonical_type(s, object.type).a;
+        Val pointer = object.is_lvalue ? load(e, object) : object;
+        if (e->why != nullptr) return Val{};
+        object = Val{};
+        object.text = pointer.text;
+        object.type = pointee;
+        object.scalar = scalar_of(s, pointee);
+        object.is_lvalue = true;
+    }
     const Type c = canonical_type(s, object.type);
     if (c.kind != TypeKind::Closure || !object.is_lvalue) return fail(e, "a call of something that is not a closure");
     const LambdaInfo* info = nullptr;
@@ -16252,7 +16266,14 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
             if (p->nodes.data[arg].kind != NodeKind::Pack) {
                 if (given_count == kMaxCallArgs) return fail(e, "a call with this many arguments");
-                given[given_count++] = body_expr(&e->typer, arg);
+                given[given_count] = body_expr(&e->typer, arg);
+                // ("&C::f" of several functions, given to "auto* (C::*Make)(int)": the one of
+                // that form.)
+                if (given[given_count].type == 0) {
+                    QualType picked = body_closure_overload_arg(&e->typer, object.type, arg, given_count);
+                    if (picked != 0) given[given_count] = Expr{picked, kPrvalue};
+                }
+                ++given_count;
                 // (A lambda written as the argument, "Copy(Normals, [&](int32 V) { ... })": its
                 // closure laid out first, which the function for these types takes by value.)
                 u32 written = arg;
@@ -19241,7 +19262,8 @@ Val throw_expr(Emit* e, u32 node) {
 // handler (T's TypeDescriptor, flags, and the slot the exception goes in). A handler is a funclet:
 // each call in it carries the pad's "funclet" bundle, and it leaves by catchret, to where the
 // try statement ends or to wherever it jumps or returns. The blocks are written as any others
-// are, then their text is changed: a try in a try or in a handler is not generated yet.
+// are, then their text is changed. A try in a handler has its catchswitch within the handler's
+// pad; a try in a try block (or in a handler of one) unwinds to that try's catchswitch.
 
 // The function is given __CxxFrameHandler3 as its personality, once; or __C_specific_handler,
 // for structured exceptions ("__try"), which a function cannot have beside a try.
@@ -19310,6 +19332,18 @@ static bool eh_call(const char* line, u64 len, u64* call_at, bool asm_too) {
     if (!eh_starts(line + at, len - at, "call ")) return false;
     *call_at = at;
     return eh_find(line, len, " @llvm.") == nullptr && (asm_too || eh_find(line, len, " asm ") == nullptr);
+}
+
+// The first line of an invoke: "  invoke ..." or "  %x = invoke ...".
+static bool eh_invoke(const char* line, u64 len) {
+    if (eh_starts(line, len, "  invoke ")) return true;
+    if (len < 4 || line[2] != '%') return false;
+    const char* eq = eh_find(line, len, " = invoke ");
+    if (eq == nullptr) return false;
+    for (const char* c = line + 2; c < eq; ++c) {
+        if (*c == ' ') return false;
+    }
+    return true;
 }
 
 // The text of the function from `from` (past fn_start) on, taken out of `out` to be written again.
@@ -19412,7 +19446,9 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
         u64 len = nl != nullptr ? static_cast<u64>(nl - line) : text.len - at;
         at += len + 1;
         u64 call_at = 0;
-        if (eh_call(line, len, &call_at, true)) {
+        // (A call or an invoke of a handler of a try in this one is in that handler's funclet.)
+        bool has_bundle = eh_find(line, len, "[ \"funclet\"(") != nullptr;
+        if ((eh_call(line, len, &call_at, true) || eh_invoke(line, len)) && !has_bundle) {
             if (line[len - 1] != ')') {
                 fail(e, "a call in a handler written with attributes after it");
                 return;
@@ -19449,8 +19485,9 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
                 putf(e->out, "  catchret from %%cp%u to label %%L%u\n", pad, target);
                 continue;
             }
-        } else {
-            // A jump on a condition out of the handler is not followed.
+        } else if (!eh_starts(line, len, "  %cs")) {
+            // A jump on a condition out of the handler is not followed. (A catchswitch of a try in
+            // the handler unwinds to where the handler does.)
             const char* c = line;
             const char* limit = line + len;
             while (c < limit) {
@@ -19473,10 +19510,6 @@ void try_statement(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (e->try_depth != 0) {
-        fail(e, "a try in a try or in a handler");
-        return;
-    }
     u32 handlers[64] = {};
     u32 count = 0;
     for (u32 child = p->nodes.data[n.first].next; child != 0; child = p->nodes.data[child].next) {
@@ -19492,17 +19525,32 @@ void try_statement(Emit* e, u32 node) {
     u32 after = e->labels++;
     u32 start_block = e->block;
     u64 body_from = arena_pos(e->out) - e->fn_start;
+    u32 outer_dispatch = e->eh_dispatch;
+    u32 outer_pad = e->eh_pad;
     ++e->try_depth;
+    e->eh_dispatch = dispatch + 1;
     statement(e, n.first);
+    e->eh_dispatch = outer_dispatch;
     --e->try_depth;
     if (e->why != nullptr) return;
     if (!e->terminated) branch(e, after);
     eh_invokes(e, body_from, start_block, dispatch);
     u32 first_pad = e->labels;
     e->labels += count;
-    putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [", dispatch, dispatch);
+    // Within the handler the try is in, if it is in one; unwinding to the try whose block it is
+    // in (or whose handler's, which unwinds there too), if there is one.
+    putf(e->out, "L%u:\n  %%cs%u = catchswitch within ", dispatch, dispatch);
+    if (outer_pad != 0) {
+        putf(e->out, "%%cp%u [", outer_pad - 1);
+    } else {
+        put(e->out, str_lit("none ["));
+    }
     for (u32 i = 0; i < count; ++i) putf(e->out, "%slabel %%L%u", i != 0 ? ", " : "", first_pad + i);
-    put(e->out, str_lit("] unwind to caller\n"));
+    if (outer_dispatch != 0) {
+        putf(e->out, "] unwind label %%L%u\n", outer_dispatch - 1);
+    } else {
+        put(e->out, str_lit("] unwind to caller\n"));
+    }
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         const Node& h = p->nodes.data[handlers[i]];
         u32 block = h.first;
@@ -19554,7 +19602,9 @@ void try_statement(Emit* e, u32 node) {
         }
         u64 from = arena_pos(e->out) - e->fn_start;
         ++e->try_depth;
+        e->eh_pad = pad + 1;
         statement(e, block);
+        e->eh_pad = outer_pad;
         --e->try_depth;
         if (e->why != nullptr) return;
         if (!e->terminated) branch(e, after);

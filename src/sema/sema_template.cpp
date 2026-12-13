@@ -1887,6 +1887,13 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
             continue;
         }
         if (type_of(s, pattern).kind == TypeKind::Unresolved && pattern != from) non_deduced = true;
+        // (A parameter of the class the templates are members of is not deduced: it is one type,
+        // taken only by itself. So "template <class Tag> Op(T&, Tag)" is the more specialized
+        // beside "template <class Ts, class Tag> Op(Ts&, Tag)".)
+        if (type_of(s, pattern).kind == TypeKind::Param && slot_of(&d, type_of(s, pattern).a) < 0) {
+            if (pattern != from) return false;
+            continue;
+        }
         if (!deduce_type(&d, pattern, from, 0)) return false;
     }
     // (A parameter named only where nothing is deduced, "typename TI::FValueType", left without a
@@ -2913,8 +2920,8 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         TypeKind wanted_kind = canonical_type(s, wanted.type).kind;
         if (written.kind == TypeKind::Record) return 0;
         if (written.kind == TypeKind::Pointer && wanted_kind != TypeKind::Pointer && !(wanted_kind == TypeKind::Builtin && canonical_type(s, wanted.type).builtin == Builtin::Bool)) return 0;
-        // ("template <class T> operator T()" to a number: T is that type.)
-        if (written.kind != TypeKind::Param || (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum)) return -1;
+        // ("template <class T> operator T()" to a number or a pointer: T is that type.)
+        if (written.kind != TypeKind::Param || (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer)) return -1;
     }
     if (!deduce_from_argument(&d, pattern, wanted)) return 0;
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)

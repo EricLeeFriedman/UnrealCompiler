@@ -1,0 +1,27 @@
+struct Storage {};
+template <class D> struct EBase { const D& derived() const { return *static_cast<const D*>(this); } };
+template <class P> struct Inverse;
+template <class P, class K> struct InvImpl;
+template <class P> struct InvImpl<P, Storage> : EBase<Inverse<P>> {};
+template <class P> struct Inverse : InvImpl<P, Storage> { const P& m; Inverse(const P& p) : m(p) {} };
+template <class D> struct PBase : EBase<D> {
+  template <class O> D& operator=(const PBase<O>& o) { return *(D*)this; }
+  Inverse<D> inverse() const { return Inverse<D>(this->derived()); }
+};
+struct PM : PBase<PM> {
+  int v;
+  PM() : v(1) {}
+  template <class O> PM(const InvImpl<O, Storage>& o) : v(-o.derived().m.v) {}
+  template <class O> PM& operator=(const PBase<O>& o) { v = 5; return *this; }
+};
+
+struct Storage2 {};
+template <class P> struct Inv2 { int m; };
+struct PM2 {
+  int v;
+  PM2() : v(1) {}
+  PM2(const PM2& o) : v(o.v + 100) {}
+  template <class O> PM2(const Inv2<O>& o) : v(o.m) {}
+  template <class O> PM2& operator=(const Inv2<O*>& o) { v = 5; return *this; }
+};
+int run() { PM a, b; a.v = 3; b = a.inverse(); PM2 c; Inv2<int> i = {9}; c = i; return b.v * 1000 + c.v; }

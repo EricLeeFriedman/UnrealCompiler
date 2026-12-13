@@ -1,0 +1,13 @@
+// A variable template's specialization of a class with a destructor, made when the program starts
+// and ended when it ends (MaterialX's "template <typename T> std::string ValueToString = ...").
+int ended = 0;
+struct Text {
+  int n;
+  Text(int x) : n(x * 2) {}
+  ~Text() { ++ended; }
+};
+namespace {
+template <typename T> constexpr T Max = T(41);
+template <typename T> Text Shown = Text(Max<T> + 1);
+}
+int run() { Text& t = Shown<int>; Shown<long>.n += 1; return t.n + Shown<long>.n * 1000 + ended * 1000000; }

@@ -1,0 +1,47 @@
+// Nested classes of partial specializations of a template only they define, defined outside
+// them (Eigen's unary_evaluator<...>::InnerIterator): each is the one its specialization
+// declares, and its own name inside is that specialization.
+struct IteratorBased {};
+template <class X, class Tag = IteratorBased> struct Eval;
+template <class A> struct Neg { A a; };
+template <class A> struct Twice { A a; };
+template <class A> struct Plain { A a; };
+template <class Q>
+struct Eval<Plain<Q>, IteratorBased> { int z; };
+template <class A>
+struct Eval<Neg<A>, IteratorBased> {
+  class It;
+  explicit Eval(const Neg<A>& n) : base(n.a) {}
+  A base;
+};
+template <class A>
+struct Eval<Twice<A>, IteratorBased> {
+  class It;
+  explicit Eval(const Twice<A>& n) : base(n.a) {}
+  A base;
+  long long wide;
+};
+template <class A>
+class Eval<Neg<A>, IteratorBased>::It {
+  const Eval& m_eval;
+public:
+  It(const Eval& e) : m_eval(e) {}
+  A value() const { return -m_eval.base; }
+};
+template <class A>
+class Eval<Twice<A>, IteratorBased>::It {
+  const Eval& m_eval;
+  int extra;
+public:
+  It(const Eval& e) : m_eval(e), extra(1) {}
+  A value() const { return 2 * m_eval.base + extra; }
+};
+int run() {
+  Neg<int> n = {5};
+  Twice<int> t = {7};
+  Eval<Neg<int>> en(n);
+  Eval<Twice<int>> et(t);
+  Eval<Neg<int>>::It a(en);
+  Eval<Twice<int>>::It b(et);
+  return a.value() * 100 + b.value() + (int)sizeof(b) * 1000;
+}

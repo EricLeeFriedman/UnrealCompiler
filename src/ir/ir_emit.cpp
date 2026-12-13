@@ -298,9 +298,10 @@ struct Emit {
     u32 indirect_count;
     u32 at_tok;            // the token of the expression or statement last come to (Module::fail_tok)
     u32 place_of;          // the name whose object is wanted, not its value ("&M" of "const int M = 5;"), or 0
-    u32 slot_sizes[4096];  // the temporary slots made so far: "%m<index>", written at the function's start
-    u32 slot_aligns[4096]; //   when the body is done
+    u32* slot_sizes;       // the temporary slots made so far: "%m<index>", written at the function's start
+    u32* slot_aligns;      //   when the body is done (on the scratch arena, slot_capacity of each)
     u32 slot_count;
+    u32 slot_capacity;
     Str into;              // set for one call: where its result, an object, is to be made
     Str list_backing;      // set for one std::initializer_list: the static variable it is the value
                            //   of, whose elements then last as long as it does, in a variable of their own
@@ -1965,9 +1966,23 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
 // A slot for a temporary of `size` bytes: its name. The slots are written at the function's
 // start once the body is done.
 Str temp_slot(Emit* e, u32 size, u32 align) {
-    if (e->slot_count == 4096) {
-        fail(e, "a function with this many temporaries");
-        return Str{};
+    if (e->slot_count == e->slot_capacity) {
+        // (Room for twice as many: an initializer of thousands of objects, fTetWild's table,
+        // has a temporary or more for each.)
+        if (e->slot_capacity >= (1u << 20)) {
+            fail(e, "a function with this many temporaries");
+            return Str{};
+        }
+        u32 capacity = e->slot_capacity != 0 ? e->slot_capacity * 2 : 256;
+        u32* sizes = static_cast<u32*>(arena_push(e->scratch, u64{capacity} * sizeof(u32), alignof(u32)));
+        u32* aligns = static_cast<u32*>(arena_push(e->scratch, u64{capacity} * sizeof(u32), alignof(u32)));
+        if (e->slot_count != 0) {
+            std::memcpy(sizes, e->slot_sizes, u64{e->slot_count} * sizeof(u32));
+            std::memcpy(aligns, e->slot_aligns, u64{e->slot_count} * sizeof(u32));
+        }
+        e->slot_sizes = sizes;
+        e->slot_aligns = aligns;
+        e->slot_capacity = capacity;
     }
     e->slot_sizes[e->slot_count] = size;
     e->slot_aligns[e->slot_count] = align;

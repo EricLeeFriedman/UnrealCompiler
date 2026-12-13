@@ -1,0 +1,11 @@
+// A class that brings in its base's operator= by a using-declaration, assigned a braced list: the base's operator= taking the list.
+struct IArr { virtual void w() const {} };
+struct V4 { union { struct { float X, Y, Z, W; }; float C[4]; }; V4(float x, float y, float z, float w) : X(x), Y(y), Z(z), W(w) {} };
+template<class B> struct JV : B, IArr {
+  JV(const B& o) : B(o) {}
+  JV& operator=(const B& o) { *static_cast<B*>(this) = o; return *this; }
+  virtual void w() const override {}
+};
+struct JV4 : JV<V4> { using JV::JV; using JV::operator=; };
+struct LM { JV4 s = V4(0, 0, 0, 0); };
+int run() { LM m; float a = 1; m.s = { a, 2.0f, 3.0f, 4.0f }; return (int)(m.s.X + m.s.W); }

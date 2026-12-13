@@ -1,0 +1,11 @@
+// &Nested::m in a class template's member, Nested a class written inside it: a pointer to a member of Nested, not of the template.
+template<class R, class P> int lb(R* arr, int n, int v, P proj) { for (int i = 0; i < n; ++i) if ((*arr[i]).*proj >= v) return i; return n; }
+template<class T> class Q {
+  struct In { In(int p) : Pri(p) {} T* head; int Pri; };
+  In a{1}, b{4}, c{9};
+public:
+  In* qs[3];
+  void fill() { qs[0] = &a; qs[1] = &b; qs[2] = &c; }
+  int find(int p) const { return lb(qs, 3, p, &In::Pri); }
+};
+int run() { Q<int> q; q.fill(); return q.find(0) + q.find(3) * 4 + q.find(10) * 16; }

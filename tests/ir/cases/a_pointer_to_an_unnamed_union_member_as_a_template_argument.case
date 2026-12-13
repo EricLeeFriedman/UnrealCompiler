@@ -1,0 +1,7 @@
+// A pointer to a data member of an unnamed union as a template argument: its place in the named class around it.
+struct FField { void* vt; int a; };
+struct FProp : FField { int x; FProp* Next; union { FProp* Ref; void* Other; }; union { FProp* Dtor; long long Z; }; };
+template<class E, E* E::* L> struct Link { static E** get(E& e) { return &(e.*L); } };
+using L1 = Link<FProp, &FProp::Ref>;
+using L2 = Link<FProp, &FProp::Dtor>;
+int run() { FProp p{}; FProp q{}; *L1::get(p) = &q; *L2::get(p) = &p; return (p.Ref == &q) + (p.Dtor == &p) * 2 + (int)((char*)L2::get(p) - (char*)&p); }

@@ -1,0 +1,10 @@
+// A member class template's instance as an operand: the class the template is a member of is associated, and its friend operator found.
+struct Ar { int n; };
+Ar& operator<<(Ar& a, int& v) { a.n += v; return a; }
+struct Base {
+  template<class T> struct Rw { T Value; void Ser(Ar& a) { a << Value; } };
+  struct Data { Rw<int> Off; Rw<int> Len; void Ser(Ar& a); };
+  template<class T> friend Ar& operator<<(Ar& a, Rw<T>& v) { v.Ser(a); return a; }
+};
+void Base::Data::Ser(Ar& a) { a << Off; a << Len; }
+int run() { Ar a{0}; Base::Data d{{3},{4}}; d.Ser(a); return a.n; }

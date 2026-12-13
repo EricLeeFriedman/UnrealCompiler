@@ -3962,12 +3962,18 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 chosen_template = 0;
     u32 scope = p->decls.data[found].scope;
     u32 steps = 0;
+    // (Each candidate there is taken away by substitution failing, in its deduction or its
+    // type: no call, as an answer, "EnIf<IsSer<T>(), A&>::Type" of an IsSer that is not there
+    // for T.)
+    u32 candidates = 0;
+    u32 substitution_failed = 0;
     for (u32 x = found; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl d = p->decls.data[x];
         if (d.scope != scope || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
         if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) continue;
         if (d.kind != DeclKind::FunctionTemplate && written.count != 0) continue;
+        ++candidates;
         u32 params = 0;
         bool pack = false;
         bool defaulted = true;  // each parameter past the arguments has a default argument
@@ -4020,10 +4026,17 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             }
             u32 made = 0;
             int deduced = all_typed ? deduce_call(s, x, inst, written.data, written.count, typed, argc, &made) : -1;
-            if (deduced == 0) continue;
+            if (deduced == 0) {
+                ++substitution_failed;
+                continue;
+            }
             candidate_inst = deduced == 1 ? made : function_template_inst(s, x, inst, written.data, written.count);
         }
         QualType type = decl_type(s, fn, candidate_inst);
+        if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) {
+            ++substitution_failed;
+            continue;
+        }
         const Type ft = type != 0 ? canonical_type(s, type) : Type{};
         if (ft.kind != TypeKind::Function || ft.c != (pack ? argc : params) || (ft.c < argc && !(ft.flags & kTypeVariadic))) continue;
         bool viable = true;
@@ -4141,6 +4154,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         fn_type = type;
     }
     temp_end(args_temp);
+    if (chosen == 0 && candidates != 0 && substitution_failed == candidates) return fail(e, Why::Substitution);
     if (chosen == 0 || ambiguous || !is_constexpr_function(s, chosen)) return fail(e, Why::Call);
     // The default arguments of the parameters past those given, each in the function's own
     // instance.

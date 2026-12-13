@@ -6438,6 +6438,9 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         Why own_why = Why::None;
         bool own = home != 0 && (tag_key(s, home) == tag_key(s, ca.a) ||
                                  (class_pattern(s, ca.a, ca.d, &own_def, &own_env, &own_why) && tag_key(s, home) == tag_key(s, own_def)));
+        // (Or a base's that the class brings in, "using TGLTFJsonVector::operator=;": "Scale =
+        // {X, Y, Z, W}" by the base's operator=(const FGLTFVector4&).)
+        if (!own && home != 0 && class_uses_base_assignment(s, canonical(s, operands[0].type) & ~kQualMask)) own = true;
         if (r.kind == Overload::Chosen && own && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
             judge_chosen(t, r.decl);
             want_body(s, r.decl, r.inst);

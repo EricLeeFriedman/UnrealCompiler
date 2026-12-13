@@ -824,10 +824,23 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     if (tt.kind == TypeKind::Array && ft.kind == TypeKind::Array && tt.b == ft.b && ((tt.flags ^ ft.flags) & kTypeIncomplete) == 0) {
         QualType target_element = canonical(s, tt.a);
         QualType from_element = canonical(s, ft.a);
+        u32 target_quals = qt_quals(target_element);
+        u32 from_quals = qt_quals(from_element);
+        // (Through arrays of arrays, whose qualifiers are their innermost elements': "const T&"
+        // with T a "const TCHAR* [][2]".)
+        for (u32 steps = 0; steps < 8 && (target_element & ~kQualMask) != (from_element & ~kQualMask); ++steps) {
+            const Type te = type_of(s, target_element);
+            const Type fe = type_of(s, from_element);
+            if (te.kind != TypeKind::Array || fe.kind != TypeKind::Array || te.b != fe.b || ((te.flags ^ fe.flags) & kTypeIncomplete) != 0) break;
+            target_element = canonical(s, te.a);
+            from_element = canonical(s, fe.a);
+            target_quals |= qt_quals(target_element);
+            from_quals |= qt_quals(from_element);
+        }
         if ((target_element & ~kQualMask) == (from_element & ~kQualMask)) {
             same_array = true;
-            tq |= qt_quals(target_element);
-            fq |= qt_quals(from_element);
+            tq |= target_quals;
+            fq |= from_quals;
         }
     }
     if ((target & ~kQualMask) == (from & ~kQualMask) || same_array) {
@@ -3463,7 +3476,21 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     if (other != 0 && canonical(s, other) == canonical(s, type)) again = true;
                 }
             }
-            if (!again) add_candidate(&set, x, base_env, nullptr, args, argc, false);
+            if (again) continue;
+            u32 before = set.list.count;
+            add_candidate(&set, x, base_env, nullptr, args, argc, false);
+            if (d.kind == DeclKind::FunctionTemplate && argc == 1 && set.list.count == before + 1) {
+                // (Nor one of its constructor templates whose instance takes a reference to the
+                // base ([over.match.funcs]/9): "TGLTFSharedArray<T> x = MakeShared<TArray<T>>()" of
+                // a TSharedRef's "TSharedRef(const TSharedRef<OtherType, Mode>&)".)
+                const Candidate& added = set.list.data[before];
+                QualType type = added.decl != 0 && added.inst != 0 ? decl_type(s, added.decl, added.inst) : 0;
+                const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                const Type first = ft.kind == TypeKind::Function && ft.c != 0 ? canonical_type(s, s->type_lists.data[ft.b]) : Type{};
+                if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == base_self) {
+                    --set.list.count;
+                }
+            }
         }
     }
     // The constructors the class is given.

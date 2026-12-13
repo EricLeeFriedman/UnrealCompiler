@@ -12861,6 +12861,8 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             p->nodes.data[written.first].kind != NodeKind::InitList) {
             init = written.first;
         }
+        // ("auto f = ([=] { ... });", Sequencer's DrawFrameMarkers: the lambda in parentheses.)
+        while (p->nodes.data[init].kind == NodeKind::Paren && p->nodes.data[init].first != 0) init = p->nodes.data[init].first;
         Val made = expr(e, init);
         if (e->why != nullptr) return;
         if (!made.is_lvalue || canonical(s, made.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {

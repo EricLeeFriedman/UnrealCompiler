@@ -677,7 +677,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
         if (one != 0) p->decls.data[one].init = value;
         if (!scoped) {
             // Also reachable as E::A.
-            u32* slot = p->names.find_or_add((u64{enum_scope} << 32) | enumerator_name, 0);
+            u32* slot = name_slot(p, enum_scope, enumerator_name);
             *slot = one;
         }
         if (!eat(p, Tok::Comma)) break;

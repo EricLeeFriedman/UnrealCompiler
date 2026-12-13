@@ -1794,6 +1794,13 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     }
     if (d.init != 0 && (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList)) {
         for (u32 arg = in.first; arg != 0; arg = p->nodes.data[arg].next) {
+            // (A list in braces in parentheses, "TArray Ids({A, B})": an argument as a list,
+            // which a guide's std::initializer_list parameter deduces from.)
+            if (p->nodes.data[arg].kind == NodeKind::InitList && in.kind == NodeKind::ParenInit && argc < kMaxCallArgs) {
+                args[argc] = list_argument(t, arg, depth);
+                if (args[argc++].type == 0) return 0;
+                continue;
+            }
             if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &argc, depth)) return 0;
         }
     } else if (d.init != 0) {
@@ -7640,6 +7647,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 Tok op = static_cast<Tok>(n.op);
                 if (operand.kind == TypeKind::Builtin && (builtin_is_integer(operand.builtin) || operand.builtin == Builtin::Float || operand.builtin == Builtin::Double) && op == Tok::Star) return 0;
                 if (operand.kind == TypeKind::Pointer && (op == Tok::Minus || op == Tok::Tilde)) return 0;
+                // (Nor "+x" of a pointer to member, UE's ResolveFuncPtrTypeIfPossible test of a
+                // functor: only "!x" takes one.)
+                if (operand.kind == TypeKind::MemberPointer && (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde || op == Tok::Star)) return 0;
             }
             if (e.type == 0 && n.kind == NodeKind::Subscript) {
                 // "a[i]" of two numbers: no operator takes them.

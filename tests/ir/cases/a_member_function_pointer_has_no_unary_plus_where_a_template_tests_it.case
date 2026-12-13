@@ -1,0 +1,19 @@
+// (UE's TFunction: ResolveFuncPtrTypeIfPossible takes "+f" where it is valid, a function
+// pointer of a lambda; for a pointer to member function it is not, and the functor is kept.)
+template<class T> T&& declval();
+template <typename F> auto resolve(F&&, int) -> decltype(+declval<F>());
+template <typename F> auto resolve(F&&, ...) -> F&&;
+template <typename F> using Resolved = decltype(resolve(declval<F>(), 0));
+struct W { int v; void add(const int& r) { v += r; } };
+using AddPtr = void (W::*)(const int&);
+struct Holder { AddPtr p; Holder(AddPtr x) : p(x) {} };
+template<class F> struct Bound : Holder { Bound(F&& f) : Holder(static_cast<Resolved<F>>(f)) {} };
+template<class F> int is_set(F&& f) { Resolved<F> x = static_cast<Resolved<F>>(f); return x != nullptr; }
+int twice(int x) { return x * 2; }
+int run() {
+  W w{1};
+  Bound<AddPtr> b(&W::add);
+  (w.*b.p)(4);
+  Resolved<int(&)(int)> fp = twice;
+  return w.v + is_set<AddPtr>(&W::add) * 10 + fp(50);
+}

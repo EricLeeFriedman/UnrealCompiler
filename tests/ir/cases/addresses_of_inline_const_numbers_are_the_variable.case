@@ -1,0 +1,11 @@
+// "&V" of an inline const number, "inline const int V = 16;", is the address of the variable,
+// which each object file that uses it defines (linkonce_odr) and the program keeps one of, as
+// clang makes it. Its value is still folded where only the value is wanted. The address was
+// not generated before ("the address of this"): the name was folded to its value first.
+inline const int V = 16;
+inline const bool B = true;
+const int* WhereV() { return &V; }
+const int& ReferV() { return V; }
+long long AsNumber() { return (long long)&(V); }
+const bool* WhereB() { return &B; }
+int run() { return V + *WhereV() + ReferV() + (WhereV() == &V) + (AsNumber() == (long long)&V) + *WhereB(); }

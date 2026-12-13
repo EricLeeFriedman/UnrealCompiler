@@ -18492,9 +18492,12 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
         return Str{};
     }
     // (A static member declared constexpr in its class, with its value there: inline, defined
-    // here with the first that names it.)
-    if (static_member && td.parent == p->scopes.data[td.scope].owner && td.init != 0 && has_specifier(s, target, Kw::constexpr_) &&
-        !made_at_start(m, target, 0, of)) {
+    // here with the first that names it. So is one declared inline there, with a value or none,
+    // "inline static const FVectorNetQuantizeNetSerializerConfig QuantizeSerializerConfig;",
+    // where its class is not another DLL's.)
+    bool inline_here = (td.init != 0 && has_specifier(s, target, Kw::constexpr_)) ||
+                       (has_specifier(s, target, Kw::inline_) && !sema_declspec(s, target, str_lit("dllimport")));
+    if (static_member && td.parent == p->scopes.data[td.scope].owner && inline_here && !made_at_start(m, target, 0, of)) {
         return Str{};
     }
     u64 at = arena_pos(m->scratch);

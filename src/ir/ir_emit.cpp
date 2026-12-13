@@ -9976,6 +9976,32 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 array_into(e, from, address, field_type);
                 return true;
             }
+            u32 literal_node = from;
+            while (p->nodes.data[literal_node].kind == NodeKind::Paren && p->nodes.data[literal_node].first != 0) literal_node = p->nodes.data[literal_node].first;
+            if (canonical_type(s, field_type).kind == TypeKind::Array && p->nodes.data[literal_node].kind == NodeKind::String) {
+                // An array of characters from a string literal, "{0, \"Ok\", nullptr}": the
+                // literal's characters, and zeros after them if the array is longer.
+                u64 size = 0;
+                u64 literal_size = 0;
+                u32 align = 0;
+                u32 literal_align = 0;
+                Why size_why = Why::None;
+                Val literal = string_literal(e, literal_node);
+                if (e->why != nullptr) return false;
+                if (!sema_size_align(s, field_type, &size, &align, &size_why) || !sema_size_align(s, literal.type, &literal_size, &literal_align, &size_why)) {
+                    fail(e, "a list of initializers for a member of this kind");
+                    return false;
+                }
+                ensure_block(e);
+                if (literal_size < size) {
+                    e->m->uses_memset = true;
+                    putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(address), static_cast<unsigned long long>(size));
+                }
+                e->m->uses_memcpy = true;
+                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(address), literal_align, S(literal.text),
+                     static_cast<unsigned long long>(literal_size < size ? literal_size : size));
+                return true;
+            }
             if (canonical_type(s, field_type).kind == TypeKind::Array && own) {
                 // An array member with its braces left out: its elements are the items from here
                 // on ("std::array<int, 2> a{1, 2}"). (Not a string, which an array of characters

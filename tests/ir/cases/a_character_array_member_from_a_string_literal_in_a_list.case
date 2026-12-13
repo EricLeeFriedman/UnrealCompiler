@@ -1,0 +1,14 @@
+typedef void (*Hook)(int);
+namespace { struct Status { int code; char message[16]; Hook hook; }; }
+struct Wide { wchar_t name[6]; short n; };
+struct Exact { char tag[3]; int after; };
+thread_local static Status current{0, "Ok", nullptr};
+static Status other{1, ("Hi"), nullptr};
+int sum(const char* m, int n) { int t = 0; for (int i = 0; i < n; ++i) t = t * 3 + m[i]; return t; }
+int local(int k) {
+  Status s{k, "local"};
+  Wide w{L"abc", 7};
+  Exact x{"ab", 9};
+  return sum(s.message, 16) + w.name[2] + w.name[4] + w.n + sum(x.tag, 3) + x.after;
+}
+int run() { current.code = 3; return current.code + sum(current.message, 16) + sum(other.message, 4) + local(2); }

@@ -4112,6 +4112,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_copysign", Builtin::Double},  {"__builtin_copysignf", Builtin::Float}, {"__builtin_copysignl", Builtin::LongDouble},
         {"__builtin_isnan", Builtin::Int},        {"__builtin_isinf", Builtin::Int},       {"__builtin_isfinite", Builtin::Int},
         {"__builtin_isnormal", Builtin::Int},     {"__builtin_signbit", Builtin::Int},     {"__builtin_fpclassify", Builtin::Int},
+        {"__builtin_prefetch", Builtin::Void},
         {"__rdtsc", Builtin::ULongLong},          {"__builtin_readcyclecounter", Builtin::ULongLong},
         {"__builtin_ia32_tpause", Builtin::UChar}, {"__builtin_ia32_umwait", Builtin::UChar}, {"__builtin_ia32_umonitor", Builtin::Void},
     };
@@ -5589,6 +5590,11 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             return same_result(s, r.value, builtin) ? r.value : unknown();
         default:
             note_operator(t, 0, 0, r.why);
+            // (Where it is judged whether the expression is well-formed, an operator no
+            // candidate is certainly the best for is not: abseil's "Detect<T>(int)", whose
+            // "std::declval<std::ostream&>() << std::declval<const T&>()" meets both
+            // basic_ostream's member and its own namespace's operator<< for a number.)
+            if (r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) t->invalid = true;
             return unknown();
     }
 }

@@ -2479,7 +2479,7 @@ OverloadResult choose(Set* set) {
             return out;
         }
     }
-    if (maybe == 0 && viable >= 2 && viable <= 8) {
+    if (maybe == 0 && viable >= 2 && viable <= 64) {
         // Two templates of a namespace, alike for these arguments, better than every other
         // candidate and certainly as specialized as each other: "CoerceToPointer<T>(Other)" of
         // two "(const U&)" ones (ObjectPtr.h).
@@ -2511,6 +2511,17 @@ OverloadResult choose(Set* set) {
             tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count)) out.surely_ambiguous = true;
+        // (Or two functions that are no templates, each argument converted alike, better than
+        // every other candidate: a stream's member "operator<<(unsigned long long)" and a
+        // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's
+        // detect_specialization means to be.)
+        bool plain_pair = two && !a.is_template && !b.is_template && a.tmpl == 0 && b.tmpl == 0 && !a.reversed && !b.reversed && !a.inherited && !b.inherited &&
+                          a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count && a.conv_count != 0;
+        for (u32 i = 0; i < a.conv_count && plain_pair; ++i) {
+            Rank rank = a.conv[i].rank;
+            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
+        }
+        if (plain_pair) out.surely_ambiguous = true;
     }
     if (maybe == 0 && viable > 1 && !out.surely_ambiguous) {
         out.surely_ambiguous = true;

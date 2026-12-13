@@ -7812,6 +7812,18 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             return v;
         }
     }
+    if (str_eq(name, str_lit("__builtin_prefetch")) && argc >= 1 && argc <= 3) {
+        // (address, whether for a write, how long to keep it): LLVM's prefetch of data, by
+        // default for a read and kept as long as can be.
+        Val address = rvalue(e, args[0]);
+        Str write = argc > 1 ? to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 32, true}, false) : str_lit("0");
+        Str keep = argc > 2 ? to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 32, true}, false) : str_lit("3");
+        if (e->why != nullptr) return Val{};
+        use_intrinsic(e, "void @llvm.prefetch.p0(ptr, i32, i32, i32)");
+        ensure_block(e);
+        putf(e->out, "  call void @llvm.prefetch.p0(ptr %.*s, i32 %.*s, i32 %.*s, i32 1)\n", S(address.text), S(write), S(keep));
+        return v;
+    }
     if (str_eq(name, str_lit("__builtin_launder")) && argc == 1) {
         Val pointer = rvalue(e, args[0]);
         if (e->why != nullptr) return Val{};
@@ -15763,14 +15775,18 @@ void prepare_lambdas(Emit* e, u32 node, u32 depth) {
 
 // Whether class `type` could not be laid out only for want of the closures of the lambdas
 // written in the function, "Proxy<T, (lambda)>" returned by a call the lambda is an argument
-// of: those laid out, true, and it may be asked again.
+// of, or is such a closure: those laid out, true, and it may be asked again.
 bool closures_wanted(Emit* e, QualType type) {
     Sema* s = e->s;
-    if (e->lambdas_prepared || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
+    if (e->lambdas_prepared || type == 0 || is_unresolved(s, type)) return false;
+    TypeKind kind = canonical_type(s, type).kind;
+    if (kind != TypeKind::Record && kind != TypeKind::Closure) return false;
+    // (Or a closure itself, "std::for_each(b, e, [&](...) {...});" giving back the lambda's
+    // closure before anything else has asked for it.)
     Why why = Why::None;
     u64 size = 0;
     u32 align = 0;
-    if (sema_size_align(s, type, &size, &align, &why) || why != Why::Closure) return false;
+    if (kind == TypeKind::Record && (sema_size_align(s, type, &size, &align, &why) || why != Why::Closure)) return false;
     e->lambdas_prepared = true;
     prepare_lambdas(e, e->body, 0);
     return e->why == nullptr;

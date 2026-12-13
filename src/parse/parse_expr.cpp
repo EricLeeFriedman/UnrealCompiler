@@ -286,6 +286,12 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 if (!ok) return false;
             }
             out->kind = NameKind::Value;
+            if (qualified && !dependent && ctx != 0 && p->scopes.data[ctx].kind == ScopeKind::Namespace && !(out->flags & kNameIsConversion) &&
+                !(mode & kNameDeclarator)) {
+                // "ds::operator<<(os, v)": the operator functions of that namespace.
+                out->decl = lookup_member(p, ctx, out->name);
+                p->tok_ref.data[out->name_tok] = out->decl;
+            }
             if (at(p, Tok::Less) && !(out->flags & kNameIsConversion)) {
                 // operator()<T>, or an operator template named with its arguments.
                 u32 found = qualified && !dependent && ctx != 0 ? lookup_member(p, ctx, out->name) : (qualified ? 0 : lookup_unqualified(p, out->name));

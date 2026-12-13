@@ -1028,9 +1028,10 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && c.d == 0;
             u32 own_name = by_typedef ? d.target : d.name;
             Str unnamed = {};
-            if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef && c.d == 0 && !(d.flags & (kDeclLocal | kDeclTemplated))) {
+            if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef && !(d.flags & kDeclLocal)) {
                 // An enum with no name, "enum { INDEX_NONE = -1 };": "<unnamed-enum-" and its
-                // first enumerator's name, as clang names it.
+                // first enumerator's name, as clang names it. (In a class template's instance,
+                // "Traits<T>::GameThreadOnly", that instance is its scope.)
                 u32 def = tag_definition(s, c.a);
                 u32 first = 0;
                 for (u32 e = def != 0 ? p->decls.data[def].first_child : 0; e != 0 && first == 0; e = p->decls.data[e].next) {
@@ -1046,7 +1047,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 unnamed = Str{text, 15 + enumerator.len};
                 put(m, str_lit("W4"));
                 put_name(m, unnamed);
-                return put_scope(m, c.a, 0);
+                return put_scope(m, c.a, c.d);
             }
             if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {
                 // A class with no name that a declaration after it is declared with.

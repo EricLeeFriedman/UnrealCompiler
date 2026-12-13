@@ -14381,7 +14381,10 @@ bool names_static_closure(Sema* s, u32 inst, u32 depth) {
                 if (static_namespace_function(s, fn)) return true;
                 if (c.d != 0 && names_static_closure(s, c.d, depth + 1)) return true;
             } else if (c.kind == TypeKind::Enum && s->p->decls.data[c.a].name == 0 && !(s->p->decls.data[c.a].flags & kDeclTypedefName)) {
-                return true;  // (an enum with no name, which another object file names alike for another: clang's too)
+                // (An enum with no name, which another object file names alike for another:
+                // clang's too. One that is a class's member is the class's, "Traits<T>::Flag".)
+                if (s->p->scopes.data[s->p->decls.data[c.a].scope].kind != ScopeKind::Class) return true;
+                if (c.d != 0 && names_static_closure(s, c.d, depth + 1)) return true;
             } else if (c.kind == TypeKind::Record && c.d != 0 && names_static_closure(s, c.d, depth + 1)) {
                 return true;
             }

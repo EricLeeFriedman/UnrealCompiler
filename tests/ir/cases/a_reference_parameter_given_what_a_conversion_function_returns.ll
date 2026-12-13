@@ -66,27 +66,10 @@ define linkonce_odr dso_local void @"??BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ"(p
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v35 = getelementptr inbounds i8, ptr @"?e@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4UEndpoint@@A", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v35, i8 0, i64 4, i1 false)
-  store i32 0, ptr %v35, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4HA")
-  br label %L3
-L3:
-  %t6 = load ptr, ptr %this.addr, align 8
-  %t7 = load i32, ptr %t6, align 4
-  store i32 %t7, ptr @"?e@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4UEndpoint@@A", align 4
-  %t8 = call ptr @"??0?$Ptr@UEndpoint@@@@QEAA@PEAUEndpoint@@@Z"(ptr %ret, ptr @"?e@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4UEndpoint@@A")
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load i32, ptr %t0, align 4
+  store i32 %t1, ptr @"?e@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4UEndpoint@@A", align 4
+  %t2 = call ptr @"??0?$Ptr@UEndpoint@@@@QEAA@PEAUEndpoint@@@Z"(ptr %ret, ptr @"?e@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4UEndpoint@@A")
   ret void
 }
 
@@ -133,21 +116,9 @@ L0:
 
 $"??0?$Ptr@UEndpoint@@@@QEAA@PEAUEndpoint@@@Z" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
 $"?e@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4UEndpoint@@A" = comdat any
 
-@"?e@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4UEndpoint@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4HA" = comdat any
-
-@"?$TSS0@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?e@?1???BBuilder@@QEBA?AU?$Ptr@UEndpoint@@@@XZ@4UEndpoint@@A" = linkonce_odr dso_local global [4 x i8] c"\00\00\00\00", comdat, align 4
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

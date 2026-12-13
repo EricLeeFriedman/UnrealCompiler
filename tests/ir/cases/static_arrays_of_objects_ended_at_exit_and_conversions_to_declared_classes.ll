@@ -9,85 +9,64 @@ L0:
   %v22 = alloca i32, align 4
   %t0 = zext i1 %a0 to i8
   store i8 %t0, ptr %v18, align 1
-  %t1 = load atomic i32, ptr @"static.20.0.guard" unordered, align 4
+  %t1 = load atomic i32, ptr @"static.21.0.guard" unordered, align 4
   %t2 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t3 = load i32, ptr %t2, align 4
   %t4 = icmp sgt i32 %t1, %t3
   br i1 %t4, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.20.0.guard")
-  %t5 = load atomic i32, ptr @"static.20.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.21.0.guard")
+  %t5 = load atomic i32, ptr @"static.21.0.guard" unordered, align 4
   %t6 = icmp eq i32 %t5, -1
   br i1 %t6, label %L2, label %L3
 L2:
-  %v20 = getelementptr inbounds i8, ptr @"static.20.0", i64 0
-  call void @llvm.memset.p0.i64(ptr align 1 %v20, i8 0, i64 2, i1 false)
-  %t7 = zext i1 false to i8
-  store i8 %t7, ptr %v20, align 1
-  %t8 = getelementptr inbounds i8, ptr %v20, i64 1
-  %t9 = zext i1 false to i8
-  store i8 %t9, ptr %t8, align 1
-  call void @_Init_thread_footer(ptr @"static.20.0.guard")
+  %v21 = getelementptr inbounds i8, ptr @"static.21.0", i64 0
+  %t7 = call ptr @"??0Str@@QEAA@XZ"(ptr %v21)
+  %t8 = getelementptr inbounds i8, ptr %v21, i64 16
+  %t9 = call ptr @"??0Str@@QEAA@XZ"(ptr %t8)
+  %t10 = call i32 @atexit(ptr @"static.end.0")
+  call void @_Init_thread_footer(ptr @"static.21.0.guard")
   br label %L3
 L3:
-  %t10 = load atomic i32, ptr @"static.21.0.guard" unordered, align 4
-  %t11 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t12 = load i32, ptr %t11, align 4
-  %t13 = icmp sgt i32 %t10, %t12
-  br i1 %t13, label %L4, label %L6
+  %t11 = load i8, ptr %v18, align 1
+  %t12 = trunc i8 %t11 to i1
+  br i1 %t12, label %L4, label %L5
 L4:
-  call void @_Init_thread_header(ptr @"static.21.0.guard")
-  %t14 = load atomic i32, ptr @"static.21.0.guard" unordered, align 4
-  %t15 = icmp eq i32 %t14, -1
-  br i1 %t15, label %L5, label %L6
+  br label %L6
 L5:
-  %v21 = getelementptr inbounds i8, ptr @"static.21.0", i64 0
-  %t16 = call ptr @"??0Str@@QEAA@XZ"(ptr %v21)
-  %t17 = getelementptr inbounds i8, ptr %v21, i64 16
-  %t18 = call ptr @"??0Str@@QEAA@XZ"(ptr %t17)
-  %t19 = call i32 @atexit(ptr @"static.end.0")
-  call void @_Init_thread_footer(ptr @"static.21.0.guard")
   br label %L6
 L6:
-  %t20 = load i8, ptr %v18, align 1
-  %t21 = trunc i8 %t20 to i1
-  br i1 %t21, label %L7, label %L8
+  %t13 = phi i32 [ 1, %L4 ], [ 0, %L5 ]
+  store i32 %t13, ptr %v22, align 4
+  %t14 = load i32, ptr %v22, align 4
+  %t15 = sext i32 %t14 to i64
+  %t16 = getelementptr inbounds i8, ptr @"static.20.0", i64 %t15
+  %t17 = load i8, ptr %t16, align 1
+  %t18 = trunc i8 %t17 to i1
+  %t19 = xor i1 %t18, true
+  br i1 %t19, label %L7, label %L8
 L7:
-  br label %L9
+  %t20 = load i32, ptr %v22, align 4
+  %t21 = sext i32 %t20 to i64
+  %t22 = getelementptr inbounds i8, ptr @"static.20.0", i64 %t21
+  %t23 = zext i1 true to i8
+  store i8 %t23, ptr %t22, align 1
+  %t24 = load i32, ptr %v22, align 4
+  %t25 = load i32, ptr %v22, align 4
+  %t26 = sext i32 %t25 to i64
+  %t27 = mul i64 %t26, 16
+  %t28 = getelementptr inbounds i8, ptr @"static.21.0", i64 %t27
+  %t29 = getelementptr inbounds i8, ptr %t28, i64 8
+  %t30 = load i32, ptr %t29, align 4
+  %t31 = add nsw i32 %t30, %t24
+  store i32 %t31, ptr %t29, align 4
+  br label %L8
 L8:
-  br label %L9
-L9:
-  %t22 = phi i32 [ 1, %L7 ], [ 0, %L8 ]
-  store i32 %t22, ptr %v22, align 4
-  %t23 = load i32, ptr %v22, align 4
-  %t24 = sext i32 %t23 to i64
-  %t25 = getelementptr inbounds i8, ptr @"static.20.0", i64 %t24
-  %t26 = load i8, ptr %t25, align 1
-  %t27 = trunc i8 %t26 to i1
-  %t28 = xor i1 %t27, true
-  br i1 %t28, label %L10, label %L11
-L10:
-  %t29 = load i32, ptr %v22, align 4
-  %t30 = sext i32 %t29 to i64
-  %t31 = getelementptr inbounds i8, ptr @"static.20.0", i64 %t30
-  %t32 = zext i1 true to i8
-  store i8 %t32, ptr %t31, align 1
-  %t33 = load i32, ptr %v22, align 4
-  %t34 = load i32, ptr %v22, align 4
-  %t35 = sext i32 %t34 to i64
-  %t36 = mul i64 %t35, 16
-  %t37 = getelementptr inbounds i8, ptr @"static.21.0", i64 %t36
-  %t38 = getelementptr inbounds i8, ptr %t37, i64 8
-  %t39 = load i32, ptr %t38, align 4
-  %t40 = add nsw i32 %t39, %t33
-  store i32 %t40, ptr %t38, align 4
-  br label %L11
-L11:
-  %t41 = load i32, ptr %v22, align 4
-  %t42 = sext i32 %t41 to i64
-  %t43 = mul i64 %t42, 16
-  %t44 = getelementptr inbounds i8, ptr @"static.21.0", i64 %t43
-  ret ptr %t44
+  %t32 = load i32, ptr %v22, align 4
+  %t33 = sext i32 %t32 to i64
+  %t34 = mul i64 %t33, 16
+  %t35 = getelementptr inbounds i8, ptr @"static.21.0", i64 %t34
+  ret ptr %t35
 }
 
 define dso_local i32 @"?static_names@@YAHXZ"() {
@@ -233,9 +212,7 @@ declare dso_local i32 @atexit(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-@"static.20.0" = internal global [2 x i8] zeroinitializer, align 1
-
-@"static.20.0.guard" = internal global i32 0, align 4
+@"static.20.0" = internal global [2 x i8] c"\00\00", align 1
 
 @"static.21.0" = internal global [32 x i8] zeroinitializer, align 8
 

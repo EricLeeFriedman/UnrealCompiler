@@ -63,23 +63,6 @@ L0:
 
 define linkonce_odr dso_local ptr @"?Get@FX@@SAPEAU1@XZ"() comdat {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1??Get@FX@@SAPEAU2@XZ@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1??Get@FX@@SAPEAU2@XZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1??Get@FX@@SAPEAU2@XZ@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v42 = getelementptr inbounds i8, ptr @"?x@?1??Get@FX@@SAPEAU2@XZ@4U2@A", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v42, i8 0, i64 4, i1 false)
-  store i32 3, ptr %v42, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1??Get@FX@@SAPEAU2@XZ@4HA")
-  br label %L3
-L3:
   ret ptr @"?x@?1??Get@FX@@SAPEAU2@XZ@4U2@A"
 }
 
@@ -195,23 +178,9 @@ L0:
 
 $"?end@?$initializer_list@PEAUFX@@@std@@QEBAPEBQEAUFX@@XZ" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
 $"?x@?1??Get@FX@@SAPEAU2@XZ@4U2@A" = comdat any
 
-@"?x@?1??Get@FX@@SAPEAU2@XZ@4U2@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-$"?$TSS0@?1??Get@FX@@SAPEAU2@XZ@4HA" = comdat any
-
-@"?$TSS0@?1??Get@FX@@SAPEAU2@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?x@?1??Get@FX@@SAPEAU2@XZ@4U2@A" = linkonce_odr dso_local global [4 x i8] c"\03\00\00\00", comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

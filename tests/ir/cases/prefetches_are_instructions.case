@@ -1,0 +1,2 @@
+extern "C" void _mm_prefetch(char const* p, int i);
+int run() { int a[64] = {1}; _mm_prefetch((const char*)&a[16], 1); _mm_prefetch((const char*)&a[32], 0); return a[0]; }

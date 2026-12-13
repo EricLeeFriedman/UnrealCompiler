@@ -335,6 +335,28 @@ TEST(ir_modules_are_the_ones_that_ran_as_clangs_do) {
     fixture_end(&f);
 }
 
+TEST(ir_imports_function_template_instances_an_extern_template_imports) {
+    // "extern template ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(const UObject*);"
+    // outside Engine: the instance is called through its import, as clang-cl has it; one no
+    // such declaration names is this module's to find elsewhere.
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "struct F {\n"
+                      "  template <bool B = true> static bool Is(const int* p);\n"
+                      "  template <bool B = true> static void Mark(const int* p);\n"
+                      "};\n"
+                      "extern template __declspec(dllimport) bool F::Is<true>(const int* p);\n"
+                      "int use() { F::Mark(nullptr); return F::Is(nullptr) ? 1 : 0; }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "declare dllimport zeroext i1 @\"??$Is@$00@F@@SA_NPEBH@Z\"(ptr)") != nullptr);
+    CHECK(std::strstr(text, "declare dso_local void @\"??$Mark@$00@F@@SAXPEBH@Z\"(ptr)") != nullptr);
+    fixture_end(&f);
+}
+
 TEST(ir_calls_what_another_dll_exports_through_its_import) {
     // What a class declared "__declspec(dllimport)" has, as clang-cl has it: its functions, even
     // inline ones, are declared dllimport and generated nowhere here (a copy of Inl would need

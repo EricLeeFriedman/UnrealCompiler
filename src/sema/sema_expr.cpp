@@ -492,6 +492,20 @@ static QualType type_to_specialize(Sema* s, u32 fn, u32 inst, bool void_result, 
 u32 function_definition(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
+    if (d.kind == DeclKind::Function && (d.flags & kDeclLocal) && !(d.flags & (kDeclLambda | kDeclHidden | kDeclTemplated)) && d.init == 0 && d.name != 0) {
+        // A function declared in a block, "extern void appDefragmentTexturePool();", is the
+        // namespace's: defined there, inline perhaps ("inline void appDefragmentTexturePool() {}").
+        u32 home = d.scope;
+        while (home > 1 && p->scopes.data[home].kind != ScopeKind::Namespace) home = p->scopes.data[home].parent;
+        QualType type = decl_type(s, fn, inst);
+        const u32* latest = home != 0 ? p->names.find((u64{home} << 32) | d.name) : nullptr;
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && type != 0 && !is_unresolved(s, type) && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.kind != DeclKind::Function || xd.scope != home || xd.init == 0 || p->nodes.data[xd.init].kind != NodeKind::Body) continue;
+            QualType other = decl_type(s, x, 0);
+            if (other != 0 && !is_unresolved(s, other) && canonical(s, other) == canonical(s, type)) return x;
+        }
+    }
     bool is_template = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate;
     if (is_template && inst != 0 && d.name != 0) {
         // A function template's instance that the program specializes itself
@@ -7794,7 +7808,18 @@ static u32 qualified_class_inst(Sema* s, u32 function, bool templated) {
     if (c.kind != TypeKind::Record || c.d == 0) return 0;
     u32 def = 0;
     u32 env = 0;
-    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || def != scope.owner) return 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return 0;
+    if (def != scope.owner) {
+        // (Or a member of an explicit specialization the qualifier names through an alias
+        // template, "TStaticGetTypeLayoutHelper<TIndexedPtr<FShaderType>>::Do()", which the
+        // parser could not tell from the template's own: written in its scope, the
+        // specialization's member all the same.)
+        const Decl& dd = p->decls.data[def];
+        const Decl& od = p->decls.data[scope.owner];
+        bool same_template = (dd.flags & kDeclSpecialization) && is_explicit_specialization(s, def) && (od.flags & kDeclTemplated) && dd.target != 0 &&
+                             p->decls.data[dd.target].target == scope.owner;
+        if (!same_template) return 0;
+    }
     return env;
 }
 

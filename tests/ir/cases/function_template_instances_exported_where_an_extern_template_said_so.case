@@ -1,0 +1,12 @@
+// "extern template ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(const UObject*);" in a
+// header, "template bool FTraceFilter::IsObjectTraceable<true>(const UObject*);" in the .cpp: the
+// instance is exported, as the declaration said (and imported where the header says dllimport).
+struct F {
+    template <bool B = true> static bool Is(const int* p);
+};
+extern template __declspec(dllexport) bool F::Is<true>(const int* p);
+extern template __declspec(dllexport) bool F::Is<false>(const int* p);
+template <bool B> bool F::Is(const int* p) { return B ? p == nullptr : p != nullptr; }
+template bool F::Is</* thread safe = */ false>(const int* p);
+template bool F::Is<true>(const int* p);
+int run() { return F::Is(nullptr) ? 1 : 0; }

@@ -1,0 +1,17 @@
+// Engine.dll: "extern void appDefragmentTexturePool();" in a function, defined inline by its
+// namespace; "uint8 FShiftBucketParameters::ShiftTagBuckets[] = {};" with its bound in the class;
+// and "inline static const Config Q;" whose address another inline static member holds.
+struct Cfg { int a = 3; };
+struct Ser {
+    inline static const Cfg Q;
+    inline static const Cfg* All[2] = {&Q, nullptr};
+};
+struct Bucket { static unsigned char Tags[4]; };
+unsigned char Bucket::Tags[] = {};
+inline void defrag() {}
+int run() {
+    extern void defrag();
+    defrag();
+    ++Bucket::Tags[2];
+    return Ser::All[0]->a + Bucket::Tags[2] * 10 + static_cast<int>(sizeof(Bucket::Tags)) * 100;
+}

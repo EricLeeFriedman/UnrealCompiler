@@ -1,0 +1,10 @@
+struct Beacon { private: int Driver = 7; float Name = 2.f; public: Beacon() {} };
+namespace Priv {
+template <typename ClassType, typename ClassType::MemberType Member>
+struct Shim { friend typename ClassType::MemberType GetMember(ClassType) { return Member; } };
+struct DriverTag { typedef int Beacon::*MemberType; friend MemberType GetMember(DriverTag); };
+template struct Shim<DriverTag, &Beacon::Driver>;
+struct NameTag { typedef float Beacon::*MemberType; friend MemberType GetMember(NameTag); };
+template struct Shim<NameTag, &Beacon::Name>;
+}
+int run() { Beacon b; int& d = b.*GetMember(Priv::DriverTag()); float& n = b.*GetMember(Priv::NameTag()); return d + (int)n; }

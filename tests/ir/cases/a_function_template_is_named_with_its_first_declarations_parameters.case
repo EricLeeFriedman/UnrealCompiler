@@ -1,0 +1,6 @@
+namespace N { template <class T> struct It { T* p; }; }
+template <class I> void Fill(I a, I b, bool v) noexcept;
+void use1() { Fill(N::It<int>{}, N::It<int>{}, true); }
+template <class I> void Fill(I a, const I b, const bool v) noexcept {}
+void use2() { Fill(N::It<int>{}, N::It<int>{}, true); }
+int run() { use1(); use2(); return 1; }

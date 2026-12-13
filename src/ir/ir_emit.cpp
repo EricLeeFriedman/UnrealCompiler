@@ -225,6 +225,11 @@ struct Module {
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
     HashMap<u64, u32> instantiated_names;  // the hash of each function template instance's name that the
                                            //   translation unit instantiates explicitly: 2 if it is exported, else 1
+    HashMap<u64, u32> declspec_instances;  // the hash of the name of each function template instance an explicit
+                                           //   instantiation, extern or not, writes with a __declspec, "extern template
+                                           //   ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(const UObject*);":
+                                           //   1 dllexport, 2 dllimport
+    bool declspec_instances_built;
     bool too_deep;                 // the function being generated was asked for by a chain of more than 1024
                                    //   others: not generated (a template that instantiates itself without end)
     Array<Entity> deferred;        // functions that needed the closure of a lambda in a function not generated
@@ -2578,6 +2583,41 @@ bool has_body(Sema* s, u32 fn) {
 
 bool function_is_imported(Sema* s, u32 decl);
 static bool class_has_declspec(Sema* s, u32 decl, Str spec);
+// Whether an explicit instantiation of the function template instance named `name`, extern or
+// not, says __declspec(dllexport) (`spec` 1) or __declspec(dllimport) (2): "extern template
+// ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(...);" in a header, which the definition,
+// "template bool FTraceFilter::IsObjectTraceable<true>(...);", does not repeat. Engine exports
+// that instance, and the modules that use it import it.
+static bool instance_declspec(Module* m, Str name, u32 spec) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (!m->declspec_instances_built) {
+        m->declspec_instances_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation)) continue;
+            u32 says = class_has_declspec(s, x, str_lit("dllexport")) ? 1u : class_has_declspec(s, x, str_lit("dllimport")) ? 2u : 0u;
+            if (says == 0) continue;
+            u32 made = 0;
+            u32 fn = specialized_template(s, x, &made);
+            if (fn == 0) {
+                u32 owner = specialized_member_inst(s, x);
+                fn = owner != 0 ? specialized_member_template(s, x, owner, &made) : 0;
+            }
+            if (fn == 0 || made == 0) continue;
+            // (By its name: each deduction of an instance makes another number for it.)
+            Temp temp = temp_begin(m->scratch);
+            u64 at = arena_pos(m->scratch);
+            if (sema_mangle(s, fn, made, m->scratch)) {
+                m->declspec_instances.put(hash_str(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at}), says);
+            }
+            temp_end(temp);
+        }
+    }
+    const u32* says = m->declspec_instances.find(hash_str(name));
+    return says != nullptr && *says == spec;
+}
+
 const Scope& home_scope(const Parser* p, u32 fn);
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     if (function_is_imported(s, definition)) return false;
@@ -8872,9 +8912,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         return v;
     }
     {
-        // The processor's fences: "_mm_sfence()" and the others.
+        // The processor's fences, "_mm_sfence()" and the others, and its spin-wait hint "_mm_pause()".
         static const char* const fences[][2] = {
-            {"_mm_sfence", "llvm.x86.sse.sfence"}, {"_mm_lfence", "llvm.x86.sse2.lfence"}, {"_mm_mfence", "llvm.x86.sse2.mfence"}};
+            {"_mm_sfence", "llvm.x86.sse.sfence"}, {"_mm_lfence", "llvm.x86.sse2.lfence"}, {"_mm_mfence", "llvm.x86.sse2.mfence"},
+            {"_mm_pause", "llvm.x86.sse2.pause"}};
         for (const auto& f : fences) {
             if (!str_eq(name, str_from_cstr(f[0])) || argc != 0) continue;
             char decl[64] = {};
@@ -10028,7 +10069,7 @@ Val call_expr(Emit* e, u32 node) {
         if (cd.kind == DeclKind::Function && cd.name != 0 && cd.name < kNameSpecial && home_scope(p, callee).kind != ScopeKind::Class) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
-                                                   "_mm_mfence", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
+                                                   "_mm_mfence", "_mm_pause", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
                                                    "_exception_info", "_exception_code", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
@@ -15995,7 +16036,9 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
             at = canonical_type(s, at).a;
             quals = qt_quals(canonical(s, at));
         }
-        if ((quals & kQualConst) && !(quals & kQualVolatile) && !variable_is_extern(s, decl)) return "internal ";
+        // (So is a constexpr one of a namespace, "constexpr FLazyName HLSLSourceID = ...;": const.)
+        bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+        if ((((quals & kQualConst) && !(quals & kQualVolatile)) || namespace_constexpr) && !variable_is_extern(s, decl)) return "internal ";
     }
     if (is_function && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;
@@ -16077,6 +16120,11 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     }
     if ((inst != 0 && !specialization) || plain[0] == 'i') return plain;
     bool exported = sema_declspec(s, decl, str_lit("dllexport"));
+    // (Or an explicit specialization's member, where its declaration in the specialization says so.)
+    if (!exported && specialization) {
+        u32 own = sema_specialization_member(s, decl, inst);
+        exported = own != 0 && sema_declspec(s, own, str_lit("dllexport"));
+    }
     if (!is_function && s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class && sema_declspec(s, decl, str_lit("selectany"))) {
         *comdat = true;
         return exported ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
@@ -18039,6 +18087,9 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     bool has_this = false;
     if (is_member) {
         u32 declared = member_declaration(s, fn, inst);
+        // (A definition of an explicit specialization's member read as the template's: the
+        // specialization's declaration says whether it is static.)
+        if (u32 own = sema_specialization_member(s, fn, inst); own != 0) declared = own;
         has_this = !(has_specifier(s, declared, Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
                      d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray);
         if (has_this && e->typer.cls != 0) {
@@ -18441,9 +18492,12 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
         return Str{};
     }
     // (A static member declared constexpr in its class, with its value there: inline, defined
-    // here with the first that names it.)
-    if (static_member && td.parent == p->scopes.data[td.scope].owner && td.init != 0 && has_specifier(s, target, Kw::constexpr_) &&
-        !made_at_start(m, target, 0, of)) {
+    // here with the first that names it. So is one declared inline there, with a value or none,
+    // "inline static const FVectorNetQuantizeNetSerializerConfig QuantizeSerializerConfig;",
+    // where its class is not another DLL's.)
+    bool inline_here = (td.init != 0 && has_specifier(s, target, Kw::constexpr_)) ||
+                       (has_specifier(s, target, Kw::inline_) && !sema_declspec(s, target, str_lit("dllimport")));
+    if (static_member && td.parent == p->scopes.data[td.scope].owner && inline_here && !made_at_start(m, target, 0, of)) {
         return Str{};
     }
     u64 at = arena_pos(m->scratch);
@@ -19560,6 +19614,9 @@ void declare_function(Module* m, const Used& used) {
     // "template <> API C<int>::C();": imported where that declaration says so.)
     u32 declared = used.inst != 0 && d.kind == DeclKind::Function ? definition_of(s, used.decl, used.inst) : 0;
     bool imported = function_is_imported(s, used.decl) || (declared != 0 && declared != used.decl && function_is_imported(s, declared));
+    // (Or a function template's instance an "extern template" imports, "extern template
+    // ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(const UObject*);" outside Engine.)
+    if (!imported && used.inst != 0 && (d.flags & kDeclTemplated)) imported = instance_declspec(m, used.name, 2);
     put(m->out, imported ? str_lit("declare dllimport ") : str_lit("declare dso_local "));
     if (d.name == kNameConstructor) {
         put(m->out, str_lit("ptr"));
@@ -21526,6 +21583,16 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
     u32 inst = layout->inst;
     for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& cd = p->decls.data[child];
+        if (cd.kind == DeclKind::Function && (cd.flags & kDeclFriend) && !(cd.flags & (kDeclTemplated | kDeclLocal)) && has_body(s, child)) {
+            // A friend defined in the class, which the instantiation defines too: inline, kept
+            // where it is used ("template struct TBeaconAccessShim<FTag, &A::Member>;" defines
+            // "UnitTestGetBeaconMember(FTag)", declared only in FTag). Ported from
+            // claude/project-thread-hm0r9d 8a13f6d.
+            bool added = false;
+            m->is_wanted.find_or_add((u64{inst} << 32) | child, 1, &added);
+            if (added) m->wanted.push(Entity{child, inst});
+            continue;
+        }
         if (cd.flags & (kDeclTemplated | kDeclFriend | kDeclLocal | kDeclLambda)) continue;
         if (cd.kind == DeclKind::Class) {
             // (Not a member template's specialization, "template <> struct Link<0> {...}" of
@@ -21789,13 +21856,46 @@ static Str joined_strings(const Parser* p, Arena* scratch, const PpToken* t, u32
     return Str{joined, len};
 }
 
-// What the translation unit's pragmas tell the linker, as clang writes it into the object file:
+// "/DEFAULTLIB:x.lib" for library x, as clang writes it: ".lib" added unless it ends in ".lib" or
+// ".a", the whole quoted if it has a space. Into `scratch`.
+static Str default_lib_option(Arena* scratch, Str text) {
+    bool quote = false;
+    for (u64 k = 0; k < text.len; ++k) quote |= text.data[k] == ' ';
+    bool has_lib = text.len >= 4 && (text.data[text.len - 4] == '.') && (text.data[text.len - 3] | 32) == 'l' &&
+                   (text.data[text.len - 2] | 32) == 'i' && (text.data[text.len - 1] | 32) == 'b';
+    bool has_a = text.len >= 2 && text.data[text.len - 2] == '.' && (text.data[text.len - 1] | 32) == 'a';
+    u64 mark = arena_pos(scratch);
+    putf(scratch, "/DEFAULTLIB:%s%.*s%s%s", quote ? "\"" : "", S(text), has_lib || has_a ? "" : ".lib", quote ? "\"" : "");
+    return Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
+}
+
+// The metadata node of linker option number `index`.
+static void put_linker_option(Arena* out, u32 index, Str option) {
+    putf(out, "%s!%u = !{!\"", index == 0 ? "\n" : "", kLinkerOptionIds + index);
+    for (u64 k = 0; k < option.len; ++k) {
+        unsigned char c = static_cast<unsigned char>(option.data[k]);
+        if (c == '\\' || c == '"' || c < 0x20 || c >= 0x7F) {
+            putf(out, "\\%02X", c);
+        } else {
+            putf(out, "%c", c);
+        }
+    }
+    put(out, str_lit("\"}\n"));
+}
+
+// What the translation unit tells the linker, as clang writes it into the object file: first the
+// libraries the compile's runtime flags name (`default_libs`), then its pragmas':
 // "#pragma comment(lib, "x")" is /DEFAULTLIB:x.lib, "#pragma comment(linker, "...")" the text,
 // and "#pragma detect_mismatch("n", "v")" /FAILIFMISMATCH:"n=v".
-static void emit_linker_options(Sema* s, Arena* out, Arena* scratch) {
+static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> default_libs) {
     const Parser* p = s->p;
     const u32* words = p->keywords->words;
     u32 count = 0;
+    for (u64 i = 0; i < default_libs.count; ++i) {
+        Temp temp = temp_begin(scratch);
+        put_linker_option(out, count++, default_lib_option(scratch, default_libs.data[i]));
+        temp_end(temp);
+    }
     for (u32 i = 0; i + 1 < p->linker_pragmas.count; i += 2) {
         Temp temp = temp_begin(scratch);
         const PpToken* t = p->pp->out.data + p->linker_pragmas.data[i];
@@ -21806,15 +21906,8 @@ static void emit_linker_options(Sema* s, Arena* out, Arena* scratch) {
             u32 kind = t[2].ident;
             at = 4;
             Str text = joined_strings(p, scratch, t, n, &at);
-            u64 mark = arena_pos(scratch);
             if (kind == words[kWord_lib] && text.len != 0) {
-                bool quote = false;
-                for (u64 k = 0; k < text.len; ++k) quote |= text.data[k] == ' ';
-                bool has_lib = text.len >= 4 && (text.data[text.len - 4] == '.') && (text.data[text.len - 3] | 32) == 'l' &&
-                               (text.data[text.len - 2] | 32) == 'i' && (text.data[text.len - 1] | 32) == 'b';
-                bool has_a = text.len >= 2 && text.data[text.len - 2] == '.' && (text.data[text.len - 1] | 32) == 'a';
-                putf(scratch, "/DEFAULTLIB:%s%.*s%s%s", quote ? "\"" : "", S(text), has_lib || has_a ? "" : ".lib", quote ? "\"" : "");
-                option = Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
+                option = default_lib_option(scratch, text);
             } else if (kind == words[kWord_linker]) {
                 option = text;
             }
@@ -21828,19 +21921,7 @@ static void emit_linker_options(Sema* s, Arena* out, Arena* scratch) {
                 option = Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
             }
         }
-        if (option.len != 0) {
-            putf(out, "%s!%u = !{!\"", count == 0 ? "\n" : "", kLinkerOptionIds + count);
-            for (u64 k = 0; k < option.len; ++k) {
-                unsigned char c = static_cast<unsigned char>(option.data[k]);
-                if (c == '\\' || c == '"' || c < 0x20 || c >= 0x7F) {
-                    putf(out, "\\%02X", c);
-                } else {
-                    putf(out, "%c", c);
-                }
-            }
-            put(out, str_lit("\"}\n"));
-            ++count;
-        }
+        if (option.len != 0) put_linker_option(out, count++, option);
         temp_end(temp);
     }
     if (count == 0) return;
@@ -22087,6 +22168,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
     m->instantiated_names.init(scratch, 16);
+    m->declspec_instances.init(scratch, 8);
     m->deferred.init(scratch, 16);
     m->strings.init(scratch, 64);
     m->string_units.init(scratch, 64);
@@ -22503,7 +22585,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         putf(out, ", align %u\n\n", align);
     }
     if (m->debug) debug_finish(m, start);
-    emit_linker_options(s, out, scratch);
+    emit_linker_options(s, out, scratch, options.default_libs);
     hash_long_names(out, start);
     if (options.share_index != nullptr) share_index(out, start, scratch, options.share_index);
     temp_end(temp);

@@ -5686,6 +5686,23 @@ Val assign_expr(Emit* e, u32 node) {
                 e->moving = false;
                 return left;
             }
+            u64 part_offset = 0;
+            bool part_down = false;
+            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Record &&
+                class_offset(s, given.type & ~kQualMask, to.type & ~kQualMask, &part_offset, &part_down) && !part_down &&
+                !in_virtual_base(s, given.type & ~kQualMask, to.type & ~kQualMask)) {
+                // (From an object of a class derived from it, "Path = FSoftClassPath(...)": its
+                // part of this class, moved from.)
+                Val from = expr(e, n.last);
+                Val left = expr(e, n.first);
+                if (e->why != nullptr) return Val{};
+                if (!from.is_lvalue || !left.is_lvalue) return fail(e, "an assignment of an object from something that is not one of its class");
+                Str part = offset_address(e, from.text, part_offset);
+                e->moving = true;
+                copy_bytes(e, left.text, part, layout, true);
+                e->moving = false;
+                return left;
+            }
             if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0) {
                 // (From something else the class is made from: a temporary of the class, moved from.)
                 Str converted = converted_for_reference(e, n.last, to.type);
@@ -15569,6 +15586,17 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         if (const u64* known = e->s->closure_sizes.find(closure_key(c.a, c.d, c.b)); known != nullptr && (*known & kClosureHasObjects) == 0) {
             *size = static_cast<u32>(*known);
             *align = static_cast<u32>((*known & ~kClosureHasObjects) >> 32);
+            return true;
+        }
+    }
+    if (c.kind == TypeKind::Closure && c.d == 0 && e->typer.body_inst != 0) {
+        // (One of a variable of a namespace or a class, "auto Get = [](int32 I) {...};", given by
+        // a template's default argument: empty, generated as where it is written.)
+        i32 index = namespace_lambda(e, c);
+        if (e->why != nullptr) return false;
+        if (index >= 0) {
+            *size = e->m->lambdas.data[index].size;
+            *align = e->m->lambdas.data[index].align;
             return true;
         }
     }

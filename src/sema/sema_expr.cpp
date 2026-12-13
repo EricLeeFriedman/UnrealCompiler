@@ -10912,7 +10912,16 @@ static QualType pack_element_local_type(Typer* t, u32 decl) {
             if (!have) params[param_count++] = named;
         }
     }
-    if (found == 0 && param_count == 0) return 0;
+    // (Those the expansion being generated binds already, to this element, are left as they are.)
+    u32 kept = 0;
+    for (u32 i = 0; i < found; ++i) {
+        bool bound = false;
+        for (u32 k = 0; k < s->pack_subs.count && !bound; ++k) bound = s->pack_subs.data[k].param == packs[i] && s->pack_subs.data[k].arg.kind != ArgKind::Pack;
+        if (!bound) packs[kept++] = packs[i];
+    }
+    bool any_bound = kept != found;
+    found = kept;
+    if (found == 0 && param_count == 0 && !any_bound) return 0;
     pack_begin(s, packs, found, t->env, t->pack_at - 1);
     u32 pushed = found;
     for (u32 i = 0; i < param_count; ++i) {

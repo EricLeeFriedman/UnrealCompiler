@@ -15924,7 +15924,14 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
             if (p->nodes.data[arg].kind != NodeKind::Pack) {
                 if (given_count == kMaxCallArgs) return fail(e, "a call with this many arguments");
-                given[given_count++] = body_expr(&e->typer, arg);
+                given[given_count] = body_expr(&e->typer, arg);
+                // ("&C::f" of several functions, given to "auto* (C::*Make)(int)": the one of
+                // that form.)
+                if (given[given_count].type == 0) {
+                    QualType picked = body_closure_overload_arg(&e->typer, object.type, arg, given_count);
+                    if (picked != 0) given[given_count] = Expr{picked, kPrvalue};
+                }
+                ++given_count;
                 // (A lambda written as the argument, "Copy(Normals, [&](int32 V) { ... })": its
                 // closure laid out first, which the function for these types takes by value.)
                 u32 written = arg;

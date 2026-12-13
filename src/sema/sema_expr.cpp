@@ -3860,6 +3860,45 @@ bool lambda_explicit_args(Typer* t, const Node& member, TArg* out, u32* count) {
 // an object with operator().
 // `object_node`: the object, where it is not `callee` itself ("f.operator()<T>(args)", whose
 // callee is the member).
+static bool member_overloads(Sema* s, u32 decl, u32 inst, u32* fns, QualType* pointers, u32* count);
+static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count);
+
+// The type of the pointer "&C::f" (or "&f"), the name of several functions, is where it is given
+// to a lambda's parameter `param` declared with "auto" inside, "auto* (C::*Make)(int)": that of
+// the one function whose pointer has the parameter's form. 0 if not one.
+static QualType overload_of_auto_form(Typer* t, u32 arg, u32 param) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 named = arg;
+    while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+    if (named == 0 || p->nodes.data[named].kind != NodeKind::Unary || p->nodes.data[named].op != static_cast<u32>(Tok::Amp)) return 0;
+    named = p->nodes.data[named].first;
+    while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return 0;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!resolve_name(t, p->nodes.data[named], &decl, &inst)) return 0;
+    u32 fns[8] = {};
+    QualType pointers[8] = {};
+    u32 count = 0;
+    if (!member_overloads(s, decl, inst, fns, pointers, &count)) {
+        if (!function_overloads(s, decl, fns, &count)) return 0;
+        for (u32 i = 0; i < count; ++i) pointers[i] = type_pointer(s, canonical(s, decl_type(s, fns[i], 0)) & ~kQualMask);
+    }
+    QualType declared = expr_decl_type(s, param, 0);
+    if (declared == 0) return 0;
+    const Type dc = canonical_type(s, declared);
+    if (dc.kind == TypeKind::LValueRef || dc.kind == TypeKind::RValueRef) declared = dc.a;
+    QualType picked = 0;
+    for (u32 i = 0; i < count; ++i) {
+        QualType found = 0;
+        if (!auto_form_matches(s, canonical(s, declared) & ~kQualMask, pointers[i], &found, 0)) continue;
+        if (picked != 0) return 0;
+        picked = pointers[i];
+    }
+    return picked;
+}
+
 Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object_node = 0) {
     Sema* s = t->s;
     Expr object = type_expr(t, object_node != 0 ? object_node : callee, depth + 1);
@@ -3931,11 +3970,19 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
                 for (u32 i = 0; i < expanded_count; ++i) args[i] = expanded[i];
                 at = expanded_count;
             }
+            u32 param_at = p->nodes.data[c.a].ref;
             for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < argc && !packs; arg = p->nodes.data[arg].next) {
                 // ("{}" has no type: left for a parameter whose type it does not tell.)
                 args[at] = p->nodes.data[arg].kind == NodeKind::InitList ? Expr{} : type_expr(t, arg, depth + 1);
-                if (args[at].type == 0 && p->nodes.data[arg].kind != NodeKind::InitList) return unknown();
+                if (args[at].type == 0 && p->nodes.data[arg].kind != NodeKind::InitList) {
+                    // ("&C::f" of several functions, given to "auto* (C::*Make)(int)": the one
+                    // of that form.)
+                    QualType picked = param_at != 0 ? overload_of_auto_form(t, arg, param_at) : 0;
+                    if (picked == 0) return unknown();
+                    args[at] = prvalue(picked);
+                }
                 ++at;
+                if (param_at != 0) param_at = p->decls.data[param_at].next;
             }
             QualType function = at == argc && depth < 48 ? body_closure_function(t, object.type, args, argc) : 0;
             if (function == 0) return unknown();
@@ -7527,6 +7574,16 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
 }
 
 }  // namespace
+
+QualType body_closure_overload_arg(Typer* t, QualType closure, u32 arg, u32 index) {
+    const Parser* p = t->s->p;
+    const Type c = canonical_type(t->s, closure);
+    if (c.kind != TypeKind::Closure) return 0;
+    u32 param = p->nodes.data[c.a].ref;
+    for (u32 i = 0; i < index && param != 0; ++i) param = p->decls.data[param].next;
+    return param != 0 ? overload_of_auto_form(t, arg, param) : 0;
+}
+
 
 // Whether class `inner` is declared inside class `outer`, at any depth.
 static bool encloses(const Parser* p, u32 outer, u32 inner) {

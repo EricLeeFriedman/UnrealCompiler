@@ -447,6 +447,10 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
 // body is for that call, its result and its parameters. For a lambda with "auto" parameters
 // each call with other types is another function. 0 if that is not known.
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc);
+// The type argument `arg`, "&C::f" of several functions, has given to parameter `index` of the
+// lambda of `closure` declared with "auto" inside, "auto* (C::*Make)(int)": the pointer to the one
+// of that form. 0 if not one.
+QualType body_closure_overload_arg(Typer* t, QualType closure, u32 arg, u32 index);
 // Whether call `call` is "f.operator()(args)" or "f.operator()<T>(args)" of a lambda's closure:
 // then *object_node is f, and the template arguments written (types, up to 4) are set.
 bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explicit_args, u32* explicit_count);

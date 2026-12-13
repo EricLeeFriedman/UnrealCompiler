@@ -1,0 +1,16 @@
+struct A { static int id() { return 1; } };
+struct B { static int id() { return 2; } };
+struct C { static int id() { return 4; } };
+struct P { int bits; template<typename T> bool Has() const { return (bits & T::id()) != 0; } };
+int run() {
+  bool out = true;
+  auto Check = [&out]<typename... T>(const P* p) {
+    if ((... || p->Has<T>())) { out = false; return true; }
+    return false;
+  };
+  P x{8}; P y{2};
+  int r = 0;
+  if (Check.operator()<A, B, C>(&x)) r += 1;
+  if (Check.operator()<A, B, C>(&y)) r += 10;
+  return r + (out ? 100 : 0);
+}

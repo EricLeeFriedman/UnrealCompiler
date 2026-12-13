@@ -1,0 +1,33 @@
+// "static constexpr FuncDef Funcs[] = { &TPropertyTraits<T, StorageType>::SetObjectPropertyValue... };"
+// (MovieScene's TVariantPropertyTraits), SetObjectPropertyValue being overloaded: each element
+// is the overload of the element's pointer type.
+struct Idx;
+struct IProp {};
+template <typename T> struct CallTraits { using ParamType = const T&; };
+struct Bind;
+template <typename Obj, typename S> struct PT {
+  static void Set(int* o, unsigned short off, const S& v) { *o += off + (int)v + (int)sizeof(Obj) * 1000; }
+  static void Set(int* o, Bind* b, const S& v) { *o += 100000; }
+};
+template <typename M, typename... Objs>
+struct VT : IProp {
+  static constexpr int CompileTimeNum = sizeof...(Objs);
+  using StorageType = M;
+  using StorageTypeParam = typename CallTraits<StorageType>::ParamType;
+  static void Set(int* o, Idx I, unsigned short Off, StorageTypeParam V);
+};
+struct Idx { Idx() : Index(255) {} unsigned char Index = 255; };
+template <typename M, typename... Objs>
+void VT<M, Objs...>::Set(int* o, Idx I, unsigned short Off, StorageTypeParam V) {
+  using FuncDef = void (*)(int*, unsigned short, StorageTypeParam);
+  static constexpr FuncDef Funcs[] = { &PT<Objs, M>::Set... };
+  if (I.Index >= 0 && I.Index < CompileTimeNum) Funcs[I.Index](o, Off, V);
+}
+struct A {}; struct B {};
+int run() {
+  int o = 0; Idx i; i.Index = 1;
+  VT<int, A, B>::Set(&o, i, 5, 7);
+  i.Index = 9;
+  VT<int, A, B>::Set(&o, i, 5, 7);
+  return o;
+}

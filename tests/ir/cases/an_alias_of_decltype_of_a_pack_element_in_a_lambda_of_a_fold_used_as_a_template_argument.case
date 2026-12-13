@@ -1,0 +1,18 @@
+// "using AttributeType = ...decltype(ExpectedValues)...; MetadataTypes<AttributeType>::Id" in
+// "([&ExpectedValues]() { ... }(), ...)" (PCG's VerifyAttributeValue test): the alias is read
+// for the element the lambda is made for.
+struct Base { int id; };
+template <typename T> struct Ids { static constexpr int Id = sizeof(T); };
+template <typename T> struct Decay { using Type = T; };
+template <typename T> struct Decay<T&&> { using Type = T; };
+template <typename T> struct Decay<T&> { using Type = T; };
+template <typename... Vs>
+int M(const Base* Attribute, Vs&&... Expected) {
+  bool ok = true;
+  ([Attribute, &ok, &Expected]() {
+    using AT = typename Decay<decltype(Expected)>::Type;
+    ok = Attribute->id == Ids<AT>::Id;
+  }(), ...);
+  return ok ? 1 : 0;
+}
+int run() { Base b = {4}; long long l = 8; return M(&b, 4) + M(&b, l) * 10; }

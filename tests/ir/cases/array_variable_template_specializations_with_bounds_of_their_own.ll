@@ -47,6 +47,10 @@ L0:
 
 $"??$at@_W@@YAHH@Z" = comdat any
 
+$"??$TABLE@H@@3QBHB" = comdat any
+
+@"??$TABLE@H@@3QBHB" = linkonce_odr dso_local constant [4 x i8] c"\00\00\00\00", comdat, align 4
+
 $"??$TABLE@D@@3QBDB" = comdat any
 
 @"??$TABLE@D@@3QBDB" = linkonce_odr dso_local constant [6 x i8] c"012345", comdat, align 1
@@ -54,8 +58,4 @@ $"??$TABLE@D@@3QBDB" = comdat any
 $"??$TABLE@_W@@3QB_WB" = comdat any
 
 @"??$TABLE@_W@@3QB_WB" = linkonce_odr dso_local constant [8 x i8] c"a\00b\00c\00d\00", comdat, align 2
-
-$"??$TABLE@H@@3QBHB" = comdat any
-
-@"??$TABLE@H@@3QBHB" = linkonce_odr dso_local global [1 x i32] zeroinitializer, comdat, align 4
 

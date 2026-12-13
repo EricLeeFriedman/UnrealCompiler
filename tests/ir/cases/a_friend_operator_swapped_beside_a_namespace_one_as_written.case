@@ -1,0 +1,29 @@
+template<bool B> concept BoolIdentityConcept = B;
+template<class T> struct W;
+template <typename L, typename R> requires (!!(requires { ((L*)nullptr == (R*)nullptr); })) && BoolIdentityConcept<true>
+bool operator==(const W<L>& a, const W<R>& b);
+template <typename L, typename R> requires (!!(requires { ((L*)nullptr == (const R*)nullptr); })) && BoolIdentityConcept<true>
+bool operator==(const W<L>& a, const R* b);
+template <typename L, typename R> requires (!!(requires { ((const L*)nullptr == (R*)nullptr); })) && BoolIdentityConcept<true>
+bool operator==(const L* a, const W<R>& b);
+template<class T> struct W {
+  template <typename> friend struct W;
+  template <typename L, typename R> requires (!!(requires { ((L*)nullptr == (R*)nullptr); })) && BoolIdentityConcept<true>
+  friend bool operator==(const W<L>& a, const W<R>& b);
+  template <typename L, typename R> requires (!!(requires { ((L*)nullptr == (const R*)nullptr); })) && BoolIdentityConcept<true>
+  friend bool operator==(const W<L>& a, const R* b);
+  template <typename L, typename R> requires (!!(requires { ((const L*)nullptr == (R*)nullptr); })) && BoolIdentityConcept<true>
+  friend bool operator==(const L* a, const W<R>& b);
+  W() : F(nullptr) {}
+  template <typename U> requires (!!(__is_convertible(U*, T*))) && BoolIdentityConcept<true>
+  W(U* f) : F(f) {}
+  T* F;
+};
+template <typename L, typename R> requires (!!(requires { ((L*)nullptr == (R*)nullptr); })) && BoolIdentityConcept<true>
+bool operator==(const W<L>& a, const W<R>& b) { return a.F == b.F; }
+template <typename L, typename R> requires (!!(requires { ((L*)nullptr == (const R*)nullptr); })) && BoolIdentityConcept<true>
+bool operator==(const W<L>& a, const R* b) { return a.F == b; }
+template <typename L, typename R> requires (!!(requires { ((const L*)nullptr == (R*)nullptr); })) && BoolIdentityConcept<true>
+bool operator==(const L* a, const W<R>& b) { return a == b.F; }
+struct P { int x; };
+int run() { W<const P> a, b; const P* q = nullptr; return (a == b) + (a == q) * 2 + !(a != b) * 4; }

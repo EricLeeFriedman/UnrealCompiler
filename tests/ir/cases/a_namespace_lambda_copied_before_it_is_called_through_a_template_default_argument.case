@@ -1,0 +1,20 @@
+// "GetIndexFunc CustomGetIndex = Private::DefaultIndexGetter" (PCG's SortKeyIndicesByAttribute),
+// the namespace's lambda copied by value somewhere first, then called inside a generic lambda
+// generated where another template calls it: its function is generated then.
+namespace Private {
+static inline auto DefaultIndexGetter = [](int Index) -> int { return Index * 2; };
+}
+template <typename Func> int CallbackWithRightType(int TypeId, Func Callback) {
+  if (TypeId == 0) return Callback(1.5);
+  return Callback(3);
+}
+template <typename GetIndexFunc = decltype(Private::DefaultIndexGetter)>
+int Sort(int TypeId, GetIndexFunc CustomGetIndex = Private::DefaultIndexGetter) {
+  auto SortIndexes = [&CustomGetIndex](auto Dummy) {
+    auto Compare = [&CustomGetIndex](int L) { return CustomGetIndex(L) + 1; };
+    return Compare(int(Dummy) + 10);
+  };
+  return CallbackWithRightType(TypeId, SortIndexes);
+}
+template <typename G> int Hold(G g) { G copy = g; (void)copy; return sizeof(G); }
+int run() { int h = Hold(Private::DefaultIndexGetter); return Sort(0) * 100 + Sort(1) + h * 0; }

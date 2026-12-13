@@ -1,0 +1,18 @@
+// "GetIndexFunc CustomGetIndex = Private::DefaultIndexGetter" (PCG's SortByAttribute): a
+// default argument naming a namespace variable that holds a lambda, generic or not, used in an
+// instance called from a function and from a lambda.
+namespace Priv {
+static inline auto DefaultIndex = [](int i) -> int { return i; };
+static inline auto DefaultLess = [](const auto& a, const auto& b) -> bool { return a < b; };
+}
+template <typename T, typename G = decltype(Priv::DefaultIndex), typename L = decltype(Priv::DefaultLess)>
+int pick(const T* values, int n, G get = Priv::DefaultIndex, L less = Priv::DefaultLess) {
+  int best = 0;
+  for (int i = 1; i < n; ++i) if (less(values[get(i)], values[get(best)])) best = i;
+  return best;
+}
+int run() {
+  int v[4] = {5, 3, 9, 1};
+  auto f = [&v]() { return pick(v, 4); };
+  return f() * 10 + pick(v, 3);
+}

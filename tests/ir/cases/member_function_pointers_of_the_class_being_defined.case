@@ -1,0 +1,11 @@
+struct Base { virtual ~Base() {} int b; };
+struct G : Base {
+    typedef int (G::*Fn)(int);
+    Fn Fns[2];
+    int k;
+    int A(int x) { return x + k; }
+    int B(int x) { return x * k; }
+    G() : k(3) { Fns[0] = &G::A; Fns[1] = &G::B; }
+    int Run(int i, int x) { return (this->*Fns[i])(x); }
+};
+int run() { G g; return g.Run(0, 1) + g.Run(1, 2) * 10 + (int)sizeof(G) * 100; }

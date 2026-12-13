@@ -1,0 +1,20 @@
+// "[WeakThis = AsWeak(), ...](...) { auto RunnerFunc = [WeakThis, ...](auto&& RunnerFunc) {...}; ... }"
+// (PCG's FPCGProxyForGPUDataCollection::GetCPUData): the inner lambda, generated where another
+// lambda calls it, captures the outer one's variable by the type its initializer gave it.
+struct Weak { int* p; bool IsValid() const { return p != nullptr; } };
+struct Obj {
+  int v;
+  Weak AsWeak() { return Weak{&v}; }
+  int Run() {
+    auto Outer = [WeakThis = AsWeak(), Size = 3]() {
+      auto Async = [](auto&& Fn) -> int { auto Call = [Fn]() { return Fn(Fn, 0); }; return Call(); };
+      auto Runner = [WeakThis, Size, Async](auto&& Self, int depth) -> int {
+        if (!WeakThis.IsValid()) return -1;
+        return depth >= Size ? *WeakThis.p : Self(Self, depth + 1) + 1;
+      };
+      return Async(Runner);
+    };
+    return Outer();
+  }
+};
+int run() { Obj o = {7}; return o.Run(); }

@@ -438,6 +438,7 @@ struct PackUse {
     u32 found;
     u32 count;     // the elements
     u32 param;     // the function parameter pack named, or 0
+    bool lambda;   // a lambda is written in the pattern
 };
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
@@ -647,6 +648,8 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
+// Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
+bool lambda_c_variadic(Sema* s, u32 lambda);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
@@ -836,6 +839,9 @@ u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // The one conversion function of class `cls` to a pointer that is not explicit, with the instance
 // it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
+// The same of those to what converts to a number (a scoped enumeration does not): for a cast to
+// a number.
+u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // The conversion function of class `from` (its own, or else a base's; an explicit one only with
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.

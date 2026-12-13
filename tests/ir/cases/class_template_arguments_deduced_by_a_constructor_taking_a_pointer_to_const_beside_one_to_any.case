@@ -1,0 +1,39 @@
+// "const FPCGAttributeAccessorKeysSingleObjectPtr Keys(Bag->GetMemory())" given a const pointer,
+// with constructors taking "ObjectType*" and "const ObjectType*" (PCG's user parameters): the
+// second is the more specialized, so ObjectType is the element without const. Used in a lambda
+// with template parameters called from a member template.
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> constexpr bool is_ptr = false;
+template <class T> constexpr bool is_ptr<T*> = true;
+struct IKeys { bool ro; int Num() const { return 1; } };
+template <typename O, typename = typename enable_if_t<!is_ptr<O>>>
+struct KeysPtr : IKeys {
+  explicit KeysPtr(O* p) : IKeys{false}, P(p) {}
+  explicit KeysPtr(const O* p) : IKeys{true}, P(const_cast<O*>(p)) {}
+  O* P;
+};
+struct Bag { unsigned char m[4]; const unsigned char* Mem() const { return m; } };
+struct Box {
+  int Type; long long I; double D;
+  template <typename Func> decltype(auto) Dispatch(Func Callback) const {
+    switch (Type) { case 0: return Callback(I); default: return Callback(D); }
+  }
+};
+bool assign(Box& b, const Bag* bag, int* out) {
+  auto F = [bag, out]<typename T>(const T& Value) {
+    T& Ref = const_cast<T&>(Value);
+    const KeysPtr Keys(bag->Mem());
+    *out += (int)Ref + Keys.P[0] + (Keys.ro ? 100 : 0);
+    return true;
+  };
+  return b.Dispatch(F);
+}
+int run() {
+  Box b{0, 4, 0.5}; int o = 0; Bag g{{7, 0, 0, 0}};
+  assign(b, &g, &o);
+  b.Type = 1; b.D = 2.0;
+  assign(b, &g, &o);
+  return o;
+}

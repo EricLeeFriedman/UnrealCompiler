@@ -1,0 +1,12 @@
+namespace std { template<unsigned long long... I> struct index_sequence {}; }
+template<int N, typename T> struct Vec { T v[N]; T operator[](int i) const { return v[i]; } };
+template <typename Fn, typename... Args, unsigned long long... I>
+auto map(std::index_sequence<I...>, Fn&& fn, const Args&... args) -> Vec<sizeof...(I), decltype(fn(args[0]...))> {
+    auto lane = [&](unsigned long long i) { return fn(args[static_cast<int>(i)]...); };
+    return { lane(I)... };
+}
+int run() {
+  Vec<4, float> a{{1, 2, 3, 4}}; Vec<4, float> b{{10, 20, 30, 40}};
+  auto r = map(std::index_sequence<0, 1, 2, 3>{}, [](float x, float y) { return x + y; }, a, b);
+  return (int)(r[0] + r[1] * 10 + r[3] * 100);
+}

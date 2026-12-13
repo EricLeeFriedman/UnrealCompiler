@@ -1,0 +1,19 @@
+// "Out = { Translation.X, ..., Scale.Z }" of nine doubles for a TMultiChannelValue<float, 9>,
+// whose constructor template takes "std::initializer_list<OtherType>" (ControlRig's parameter
+// template): the list is given whole, however many it holds.
+namespace std { template <class E> class initializer_list { const E* b; unsigned long long n; public: constexpr initializer_list() : b(nullptr), n(0) {} constexpr unsigned long long size() const { return n; } constexpr const E* begin() const { return b; } constexpr const E* end() const { return b + n; } }; }
+template <typename T, int N> struct MCV {
+  MCV() : Mask(0) {}
+  template <typename O> MCV(std::initializer_list<O> L) : Mask((1 << N) - 1) { T* c = &Ch[0]; for (auto v : L) (*c++) = v; }
+  T operator[](unsigned char i) const { return Ch[i]; }
+  T Ch[N]; unsigned Mask;
+};
+struct V { double X, Y, Z; };
+void From(const V& a, const V& b, const V& c, MCV<float, 9>& Out) { Out = { a.X, a.Y, a.Z, b.X, b.Y, b.Z, c.X, c.Y, c.Z }; }
+void From3(const V& a, MCV<float, 3>& Out) { Out = { a.X, a.Y, a.Z }; }
+int run() {
+  V a{1, 2, 3}, b{4, 5, 6}, c{7, 8, 9};
+  MCV<float, 9> m; From(a, b, c, m);
+  MCV<float, 3> t; From3(a, t);
+  return (int)(m[0] + m[4] * 10 + m[8] * 100 + t[2] * 1000);
+}

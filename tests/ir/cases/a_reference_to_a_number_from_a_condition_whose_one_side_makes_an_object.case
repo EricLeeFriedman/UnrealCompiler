@@ -1,0 +1,17 @@
+// "const FTypedHandleCombinedId& NewId = NewHitProxy ? NewHitProxy->GetElementHandle().GetId()
+// .GetCombinedId() : 0;" (ControlRig's edit mode): the reference is bound to the number, and the
+// handle made on one side ends with the expression, if it was made.
+int g_destroyed = 0;
+struct Handle { unsigned long long id; Handle(unsigned long long i) : id(i) {} ~Handle() { ++g_destroyed; } unsigned long long Get() const { return id; } };
+struct Proxy { unsigned long long v; Handle Make() const { return Handle(v); } };
+int pick(Proxy* p) {
+  const unsigned long long& Id = p ? p->Make().Get() : 0;
+  int before = g_destroyed;
+  return (int)Id * 10 + before;
+}
+int run() {
+  Proxy x{4};
+  int a = pick(&x);
+  int b = pick(nullptr);
+  return a * 100 + b + g_destroyed * 10000;
+}

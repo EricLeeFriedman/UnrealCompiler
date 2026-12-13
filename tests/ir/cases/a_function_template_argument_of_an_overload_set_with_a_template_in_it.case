@@ -1,0 +1,10 @@
+template <bool B> concept Id = B;
+struct M {
+  static float At(float y, float x) { return y - x; }
+  static double At(double y, double x) { return y * x; }
+  template <typename A1, typename A2> requires (!__is_same(A1, A2)) && Id<true>
+  static inline auto At(A1 X, A2 Y) -> decltype(X * Y) { return At((decltype(X * Y))X, (decltype(X * Y))Y); }
+  static float Sin(float v) { return v; }
+};
+template <typename F, F (*Func)(F, F)> F Call(F a, F b) { return Func(a, b); }
+int run() { return (int)Call<float, M::At>(5.0f, 2.0f) + (int)Call<double, M::At>(5.0, 2.0) * 10; }

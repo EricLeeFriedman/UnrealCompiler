@@ -331,6 +331,7 @@ def main() -> int:
     c.add_argument("--tests", nargs="*", default=["System.Core"])
     c.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
+    args.work = os.path.abspath(args.work)  # (the job files name it to clang-cl, run elsewhere)
     if args.command == "link-step":
         return incremental.link_step(Path(args.work), args.name)
     return {"plan": cmd_plan, "build": cmd_build, "check": cmd_check}[args.command](args)

@@ -68,8 +68,8 @@ def cmd_export(args) -> int:
     runner = bench.Runner(False, False)
     os.makedirs(args.work, exist_ok=True)
     actions = os.path.join(args.work, "actions.json")
-    cmd = bench.ubt_command(cfg, v, proj, "clang", "off", timing=False,
-                            extra=[f"-WriteOutdatedActions={actions}", f"-Log={os.path.join(args.work, 'ubt.log')}"])
+    cmd = bench.ubt_command(cfg, v, proj, "clang", "on" if getattr(args, "unity", False) else "off", timing=False,
+                            extra=[f"-WriteOutdatedActions={actions}", f"-Log={os.path.join(args.work, 'ubt.log')}"] + (["-NoDebugInfo"] if getattr(args, "no_debug_info", False) else []))
     bench.forget_makefiles(cfg, proj, v, runner)
     code, wall = runner.run(cmd, bench.Path(args.work) / "stdout.log", env=bench.toolchain_env(cfg, v, "clang"))
     if code != 0 or not os.path.exists(actions):
@@ -454,7 +454,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", default=os.path.join(REPO, "bench-results", "corpus"))
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("export").set_defaults(func=cmd_export)
+    sp = sub.add_parser("export")
+    sp.add_argument("--unity", action="store_true", help="the unity build's actions, not the non-unity one's")
+    sp.add_argument("--no-debug-info", action="store_true", help="UBT's -NoDebugInfo: compiles and links without debug information")
+    sp.set_defaults(func=cmd_export)
     sp = sub.add_parser("jobs")
     sp.add_argument("--per-module", type=int, default=10)
     sp.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")

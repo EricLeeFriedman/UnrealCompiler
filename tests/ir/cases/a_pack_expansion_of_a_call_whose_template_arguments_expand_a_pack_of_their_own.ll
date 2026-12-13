@@ -155,7 +155,7 @@ L0:
   %this.addr = alloca ptr, align 8
   %v55 = alloca ptr, align 8
   %v56 = alloca ptr, align 8
-  %v59 = alloca [4 x i8], align 4
+  %v59 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v55, align 8
   store ptr %a1, ptr %v56, align 8
@@ -190,7 +190,6 @@ L6:
   %t15 = phi i32 [ 1000, %L4 ], [ 0, %L5 ]
   %t16 = add nsw i32 %t7, %t15
   store i32 %t16, ptr %v59, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v59, i64 4, i1 false)
   ret void
 }
 
@@ -217,7 +216,7 @@ L0:
   %this.addr = alloca ptr, align 8
   %v55 = alloca ptr, align 8
   %v56 = alloca ptr, align 8
-  %v59 = alloca [4 x i8], align 4
+  %v59 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v55, align 8
   store ptr %a1, ptr %v56, align 8
@@ -252,7 +251,6 @@ L6:
   %t15 = phi i32 [ 1000, %L4 ], [ 0, %L5 ]
   %t16 = add nsw i32 %t7, %t15
   store i32 %t16, ptr %v59, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v59, i64 4, i1 false)
   ret void
 }
 

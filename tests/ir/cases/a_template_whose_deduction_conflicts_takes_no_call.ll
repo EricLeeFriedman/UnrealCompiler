@@ -20,14 +20,13 @@ L0:
   %m0 = alloca [16 x i8], align 8
   %v54 = alloca float, align 4
   %v55 = alloca ptr, align 8
-  %v57 = alloca [8 x i8], align 4
+  %v57 = getelementptr inbounds i8, ptr %ret, i64 0
   store float %a0, ptr %v54, align 4
   store ptr %a1, ptr %v55, align 8
   %t0 = load float, ptr %v54, align 4
   %t1 = load ptr, ptr %v55, align 8
   call void @"??$?DNM@@YA?AU?$V@N@@MAEBU0@@Z"(ptr sret([16 x i8]) align 8 %m0, float %t0, ptr %t1)
   %t2 = call ptr @"??0?$CV@M$02@@QEAA@AEBU?$V@N@@@Z"(ptr %v57, ptr %m0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v57, i64 8, i1 false)
   ret void
 }
 
@@ -145,7 +144,7 @@ define linkonce_odr dso_local void @"??$?DM@@YA?AU?$CV@M$02@@MAEBU0@@Z"(ptr sret
 L0:
   %v46 = alloca float, align 4
   %v47 = alloca ptr, align 8
-  %v50 = alloca [8 x i8], align 4
+  %v50 = getelementptr inbounds i8, ptr %ret, i64 0
   store float %a0, ptr %v46, align 4
   store ptr %a1, ptr %v47, align 8
   %t0 = load ptr, ptr %v47, align 8
@@ -164,7 +163,6 @@ L0:
   %t12 = fmul float %t10, %t11
   %t13 = getelementptr inbounds i8, ptr %v50, i64 4
   store float %t12, ptr %t13, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v50, i64 8, i1 false)
   ret void
 }
 

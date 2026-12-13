@@ -83,7 +83,7 @@ L0:
 define linkonce_odr dso_local void @"??$MakeFixed@W4Kind@@$02@@YA?AU?$Fixed@W4Kind@@$02@@AEAY02$$CBW4Kind@@@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %a0) comdat {
 L0:
   %v20 = alloca ptr, align 8
-  %v23 = alloca [12 x i8], align 4
+  %v23 = getelementptr inbounds i8, ptr %ret, i64 0
   %v24 = alloca i32, align 4
   store ptr %a0, ptr %v20, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v23, i8 0, i64 12, i1 false)
@@ -112,7 +112,6 @@ L3:
   store i32 %t13, ptr %v24, align 4
   br label %L1
 L4:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v23, i64 12, i1 false)
   ret void
 }
 
@@ -180,8 +179,6 @@ L4:
 }
 
 $"??$sum@H$02@@YAHAEAY02$$CBH@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

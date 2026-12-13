@@ -80,7 +80,7 @@ L8:
 define linkonce_odr dso_local void @"?begin@View@@QEBA?AUDIt@@XZ"(ptr %this, ptr sret([16 x i8]) align 8 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v32 = alloca [16 x i8], align 8
+  %v32 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
@@ -95,7 +95,6 @@ L0:
   %t9 = getelementptr inbounds i8, ptr %t3, i64 %t8
   %t10 = getelementptr inbounds i8, ptr %v32, i64 8
   store ptr %t9, ptr %t10, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v32, i64 16, i1 false)
   ret void
 }
 
@@ -104,7 +103,7 @@ $"?begin@View@@QEBA?AUDIt@@XZ" = comdat any
 define linkonce_odr dso_local void @"?end@View@@QEBA?AUDIt@@XZ"(ptr %this, ptr sret([16 x i8]) align 8 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v33 = alloca [16 x i8], align 8
+  %v33 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
@@ -125,7 +124,6 @@ L0:
   %t15 = getelementptr inbounds i8, ptr %t9, i64 %t14
   %t16 = getelementptr inbounds i8, ptr %v33, i64 8
   store ptr %t15, ptr %t16, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v33, i64 16, i1 false)
   ret void
 }
 
@@ -171,8 +169,6 @@ L0:
 }
 
 $"??EIt@@QEAAAEAU0@XZ" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

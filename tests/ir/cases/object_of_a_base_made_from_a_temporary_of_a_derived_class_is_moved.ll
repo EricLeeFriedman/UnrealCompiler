@@ -20,12 +20,10 @@ L0:
 define dso_local void @"?g@@YA?AUB@@XZ"(ptr sret([8 x i8]) align 8 %ret) {
 L0:
   %m0 = alloca [16 x i8], align 8
-  %v34 = alloca [8 x i8], align 8
+  %v34 = getelementptr inbounds i8, ptr %ret, i64 0
   call void @"?make@@YA?AUD@@XZ"(ptr sret([16 x i8]) align 8 %m0)
   %t0 = call ptr @"??0R@@QEAA@$$QEAU0@@Z"(ptr %v34, ptr %m0)
   call void @"??1R@@QEAA@XZ"(ptr %m0)
-  %t1 = call ptr @"??0R@@QEAA@$$QEAU0@@Z"(ptr %ret, ptr %v34)
-  call void @"??1R@@QEAA@XZ"(ptr %v34)
   ret void
 }
 

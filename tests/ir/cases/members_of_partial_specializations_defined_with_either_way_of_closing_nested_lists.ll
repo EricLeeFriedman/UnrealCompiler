@@ -116,7 +116,7 @@ L0:
   %this.addr = alloca ptr, align 8
   %v61 = alloca ptr, align 8
   %v62 = alloca ptr, align 8
-  %v64 = alloca [16 x i8], align 8
+  %v64 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v61, align 8
   store ptr %a1, ptr %v62, align 8
@@ -140,7 +140,6 @@ L0:
   %t16 = load double, ptr %t15, align 8
   %t17 = getelementptr inbounds i8, ptr %v64, i64 8
   store double %t16, ptr %t17, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v64, i64 16, i1 false)
   ret void
 }
 
@@ -151,7 +150,7 @@ L0:
   %this.addr = alloca ptr, align 8
   %v77 = alloca ptr, align 8
   %v78 = alloca ptr, align 8
-  %v80 = alloca [8 x i8], align 8
+  %v80 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v77, align 8
   store ptr %a1, ptr %v78, align 8
@@ -167,7 +166,6 @@ L0:
   %t9 = load double, ptr %t8, align 8
   %t10 = fadd double %t4, %t9
   store double %t10, ptr %v80, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v80, i64 8, i1 false)
   ret void
 }
 
@@ -178,7 +176,7 @@ L0:
   %this.addr = alloca ptr, align 8
   %v93 = alloca ptr, align 8
   %v94 = alloca ptr, align 8
-  %v96 = alloca [8 x i8], align 8
+  %v96 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v93, align 8
   store ptr %a1, ptr %v94, align 8
@@ -194,7 +192,6 @@ L0:
   %t9 = load double, ptr %t8, align 8
   %t10 = fmul double %t4, %t9
   store double %t10, ptr %v96, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v96, i64 8, i1 false)
   ret void
 }
 
@@ -273,8 +270,6 @@ L4:
 }
 
 $"?run@?$gmvp@_JM$00$0A@@@SAX_JPEAMM@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -90,7 +90,7 @@ L0:
   %this.addr = alloca ptr, align 8
   %v36 = alloca i32, align 4
   %v37 = alloca i32, align 4
-  %v24 = alloca [4 x i8], align 4
+  %v24 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v36, align 4
   store i32 %a1, ptr %v37, align 4
@@ -106,7 +106,6 @@ L0:
   %t5 = load i32, ptr %v37, align 4
   %t6 = call ptr @"?include@F@@QEAAAEAU1@H@Z"(ptr %v24, i32 %t5)
   store i32 0, ptr %t4, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v24, i64 4, i1 false)
   ret void
 }
 

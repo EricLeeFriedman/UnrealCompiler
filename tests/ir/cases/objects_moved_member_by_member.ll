@@ -473,12 +473,10 @@ $"?live@@YAAEAHXZ" = comdat any
 define linkonce_odr dso_local void @"?give@@YA?AUOnly@@H@Z"(ptr sret([8 x i8]) align 8 %ret, i32 %a0) comdat {
 L0:
   %v65 = alloca i32, align 4
-  %v67 = alloca [8 x i8], align 8
+  %v67 = getelementptr inbounds i8, ptr %ret, i64 0
   store i32 %a0, ptr %v65, align 4
   %t0 = load i32, ptr %v65, align 4
   %t1 = call ptr @"??0Only@@QEAA@H@Z"(ptr %v67, i32 %t0)
-  %t2 = call ptr @"??0Only@@QEAA@$$QEAU0@@Z"(ptr %ret, ptr %v67)
-  call void @"??1Only@@QEAA@XZ"(ptr %v67)
   ret void
 }
 

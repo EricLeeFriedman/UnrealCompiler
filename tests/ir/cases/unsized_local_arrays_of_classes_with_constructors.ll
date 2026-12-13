@@ -244,13 +244,12 @@ $"??0?$TV@D@@QEAA@PEBD@Z" = comdat any
 define linkonce_odr dso_local void @"?From@Declared@@SA?AU1@H@Z"(ptr sret([2 x i8]) align 2 %ret, i32 %a0) comdat {
 L0:
   %v35 = alloca i32, align 4
-  %v37 = alloca [2 x i8], align 2
+  %v37 = getelementptr inbounds i8, ptr %ret, i64 0
   store i32 %a0, ptr %v35, align 4
   %t0 = call ptr @"??0Declared@@QEAA@XZ"(ptr %v37)
   %t1 = load i32, ptr %v35, align 4
   %t2 = trunc i32 %t1 to i16
   store i16 %t2, ptr %v37, align 2
-  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %ret, ptr align 2 %v37, i64 2, i1 false)
   ret void
 }
 

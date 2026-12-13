@@ -1,0 +1,28 @@
+// A local variable every return statement in its scope returns by its name is made where the
+// caller wants the result (NRVO, which clang does at -O0 too): not copied, and not ended. One
+// returned only in some return statements is copied as before.
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct T { int v; T(int x) : v(x) { put(x); } T(const T& o) : v(o.v + 1000) { put(v); } T(T&& o) : v(o.v + 2000) { put(v); } ~T() { put(-v); } int get() const { return v; } };
+struct H { T a; T b; H(int x) : a(x), b(x + 1) {} };
+struct Self { Self* me; int v; Self(int x) : me(this), v(x) {} Self(const Self& o) : me(this), v(o.v) {} };
+template<typename U> static U build(int x) { U u(x); put(1); return u; }
+static T pick(bool c) { if (c) return T(5); T a(1); put(a.v); return (a); }
+static T either(bool c) { T a(1); T b(2); if (c) return a; return b; }
+static T nested(bool c) { { T a(1); if (c) return a; } T b(2); return b; }
+static T loop(int n) { for (int i = 0; ; ++i) { T a(i); if (i == n) return a; } }
+static Self keeps(int x) { Self s(x); return s; }
+struct R { T m{3}; T get() const { T x(m.v + 1); return x; } };
+int run() {
+  { T z = build<T>(4); put(z.v); }
+  put(pick(true).v); put(pick(false).v);
+  put(either(true).v); put(either(false).v);
+  put(nested(true).v); put(nested(false).v);
+  put(loop(2).v);
+  { R r; put(r.get().v); }
+  { auto l = [](int k) { T a(k); return a; }; put(l(4).v); }
+  { Self s = keeps(6); put(s.me == &s ? 61 : 62); }
+  put(999);
+  return digest();
+}

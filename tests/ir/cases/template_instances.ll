@@ -209,7 +209,7 @@ $"?set@?$Pair@N@@QEAAXNN@Z" = comdat any
 define linkonce_odr dso_local void @"?swapped@?$Pair@H@@QEBA?AU1@XZ"(ptr %this, ptr sret([8 x i8]) align 4 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v56 = alloca [8 x i8], align 4
+  %v56 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v56, i8 0, i64 8, i1 false)
   %t0 = load ptr, ptr %this.addr, align 8
@@ -220,7 +220,6 @@ L0:
   %t4 = load ptr, ptr %this.addr, align 8
   %t5 = load i32, ptr %t4, align 4
   store i32 %t5, ptr %t3, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v56, i64 8, i1 false)
   ret void
 }
 

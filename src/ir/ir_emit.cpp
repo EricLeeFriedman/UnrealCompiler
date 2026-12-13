@@ -323,6 +323,9 @@ struct Emit {
                            //   of, whose elements then last as long as it does, in a variable of their own
     bool list_lives;       // set for one std::initializer_list: a local variable it is the value of,
                            //   whose elements are then ended with the variable's block, not the expression
+    u32 nrvo[8];           // the local variables made where the function's result is ("%ret"), as
+    u32 nrvo_count;        //   clang makes them: each one every return statement in its scope returns
+    Str kept;              // set while a return statement leaves: the variable it returns, not ended
     bool direct;           // set for one call: the function is named with its class ("B::f()"), and is
                            //   the one called whatever the object's own class has in its table
     bool is_constructor;   // the function is a constructor: it returns "this"
@@ -3288,7 +3291,10 @@ void flush_temps(Emit* e) {
 // Destroys the variables made since `down_to` of them were alive, last made first. They stay
 // listed: this is one way out of their block, and there may be others.
 void destroy_down_to(Emit* e, u32 down_to) {
-    for (u32 i = e->clean_count; i-- > down_to && e->why == nullptr;) destroy_object(e, e->clean_at[i], e->clean_type[i], 0);
+    for (u32 i = e->clean_count; i-- > down_to && e->why == nullptr;) {
+        if (e->kept.len != 0 && str_eq(e->clean_at[i], e->kept)) continue;  // (it is the result)
+        destroy_object(e, e->clean_at[i], e->clean_type[i], 0);
+    }
 }
 
 // Before a return: everything alive is destroyed.
@@ -12698,6 +12704,7 @@ Val expr(Emit* e, u32 node) {
 void statement(Emit* e, u32 node);
 void switch_statement(Emit* e, const Node& n);
 bool decided_branch(Emit* e, u32 node, u32* taken, u32* init);
+bool made_in_result(const Emit* e, u32 decl);
 
 // ---- debug information ----------------------------------------------------------------------
 //
@@ -15458,7 +15465,19 @@ void statement_inner(Emit* e, u32 node) {
                 Passing pass = result_passing(s, e->result, e->this_class != 0);
                 // (A local variable returned by its name is moved from.)
                 e->typer.returned = n.first;
-                if (pass.how == kPassAddress) {
+                u32 named = n.first;
+                while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+                if (pass.how == kPassAddress && named != 0 && p->nodes.data[named].kind == NodeKind::Name && made_in_result(e, p->nodes.data[named].ref)) {
+                    // (A variable made where the result is: it is the result, not ended.)
+                    e->typer.returned = 0;
+                    char* kept = static_cast<char*>(arena_push(e->scratch, 16, 1));
+                    int kept_len = std::snprintf(kept, 16, "%%v%u", p->nodes.data[named].ref);
+                    e->kept = Str{kept, static_cast<u64>(kept_len)};
+                    leave(e);
+                    e->kept = Str{};
+                    ensure_block(e);
+                    put(e->out, str_lit("  ret void\n"));
+                } else if (pass.how == kPassAddress) {
                     object_into(e, n.first, str_lit("%ret"), e->result & ~kQualMask);
                     e->typer.returned = 0;
                     if (e->why != nullptr) return;
@@ -15832,6 +15851,120 @@ void switch_statement(Emit* e, const Node& n) {
     begin_block(e, end);
 }
 
+// Named return value: the local variables of a function that returns an object where its
+// caller says ("%ret") that are made there, as clang makes them. A variable of the type
+// returned is, if each return statement in its scope returns it by its name, "T r; ...; return
+// r;" ([class.copy.elision]; clang's NRVO, done at -O0 too). It is then not copied when returned.
+struct NamedReturns {
+    u32 in_scope[64];  // the variables of the type returned declared around where the walk is
+    u32 in_scope_count;
+    u32 returned[8];
+    u32 returned_count;
+    u32 lost[64];      // returned, but a return statement in its scope returns something else
+    u32 lost_count;
+    bool too_many;
+};
+UC_ASSERT_PLAIN_DATA(NamedReturns);
+
+bool made_in_result(const Emit* e, u32 decl) {
+    for (u32 i = 0; i < e->nrvo_count; ++i) {
+        if (e->nrvo[i] == decl) return true;
+    }
+    return false;
+}
+
+// The variable a return statement's expression names alone, "return r;" or "return (r);",
+// if it is one of those in scope.
+static u32 returned_variable(Emit* e, const NamedReturns* w, u32 node) {
+    const Parser* p = e->s->p;
+    for (u32 steps = 0; node != 0 && p->nodes.data[node].kind == NodeKind::Paren && steps < 16; ++steps) node = p->nodes.data[node].first;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Name) return 0;
+    for (u32 i = 0; i < w->in_scope_count; ++i) {
+        if (w->in_scope[i] == p->nodes.data[node].ref) return w->in_scope[i];
+    }
+    return 0;
+}
+
+static void walk_returns(Emit* e, NamedReturns* w, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || w->too_many) return;
+    if (depth > 400) {
+        w->too_many = true;
+        return;
+    }
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) return;  // (its return statements are its own function's)
+    if (n.kind == NodeKind::DeclStmt) {
+        for (u32 decl = n.ref; decl < n.extra; ++decl) {
+            const Decl& d = p->decls.data[decl];
+            if (d.kind != DeclKind::Var || d.parent != n.last) continue;
+            if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::extern_)) continue;
+            QualType type = declared_type(e, decl);
+            if (type == 0 || is_unresolved(s, type) || (qt_quals(canonical(s, type)) & kQualVolatile)) continue;
+            if ((canonical(s, type) & ~kQualMask) != (canonical(s, e->result) & ~kQualMask)) continue;
+            if (w->in_scope_count == 64) {
+                w->too_many = true;
+                return;
+            }
+            w->in_scope[w->in_scope_count++] = decl;
+        }
+        return;
+    }
+    if (n.kind == NodeKind::Return) {
+        u32 r = returned_variable(e, w, n.first);
+        for (u32 i = 0; i < w->in_scope_count; ++i) {
+            if (w->in_scope[i] == r) continue;
+            if (w->lost_count == 64) {
+                w->too_many = true;
+                return;
+            }
+            w->lost[w->lost_count++] = w->in_scope[i];
+        }
+        bool known = false;
+        for (u32 i = 0; i < w->returned_count; ++i) known = known || w->returned[i] == r;
+        if (r != 0 && !known) {
+            if (w->returned_count == 8) {
+                w->too_many = true;
+                return;
+            }
+            w->returned[w->returned_count++] = r;
+        }
+        return;
+    }
+    // (The variables a statement declares are in scope until it ends.)
+    u32 outer = w->in_scope_count;
+    if (n.kind == NodeKind::If && n.op != 0) {
+        u32 taken = 0;
+        u32 init = 0;
+        if (!decided_branch(e, node, &taken, &init)) {
+            w->too_many = true;
+            return;
+        }
+        walk_returns(e, w, init, depth + 1);
+        walk_returns(e, w, taken, depth + 1);
+    } else {
+        for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) walk_returns(e, w, child, depth + 1);
+    }
+    w->in_scope_count = outer;
+}
+
+// Sets e->nrvo to the variables of the function's body `body` made where its result is.
+void find_named_returns(Emit* e, u32 body) {
+    Sema* s = e->s;
+    e->nrvo_count = 0;
+    if (body == 0 || e->is_constructor || e->result == 0 || is_unresolved(s, e->result) || canonical_type(s, e->result).kind != TypeKind::Record) return;
+    if (result_passing(s, e->result, e->this_class != 0).how != kPassAddress) return;
+    NamedReturns w = {};
+    walk_returns(e, &w, body, 0);
+    if (w.too_many) return;
+    for (u32 i = 0; i < w.returned_count; ++i) {
+        bool lost = false;
+        for (u32 k = 0; k < w.lost_count; ++k) lost = lost || w.lost[k] == w.returned[i];
+        if (!lost) e->nrvo[e->nrvo_count++] = w.returned[i];
+    }
+}
+
 // The slots of the variables a body declares, however deep: all at the function's start,
 // where LLVM makes registers of them.
 void put_local_slots(Emit* e, u32 node, u32 depth) {
@@ -15867,6 +16000,11 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
             if (type == 0 || is_unresolved(s, type)) {
                 fail(e, "a local variable with no type");
                 return;
+            }
+            if (made_in_result(e, decl)) {
+                // (Made where the result is, which the return statements return.)
+                putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %%ret, i64 0\n", decl);
+                continue;
             }
             put(e->out, str_lit("  "));
             put_slot(e, decl);
@@ -17744,6 +17882,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             s->pack_subs.push(sub);
             ++own_values;
         }
+        find_named_returns(e, ln.last);
         put_local_slots(e, ln.last, 0);
         // What it captures: each slot is given the address of the variable, which the closure
         // holds or holds a copy at.
@@ -18453,6 +18592,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         // it: that body is not generated.)
         if (is_constructor && block != 0 && has_specifier(s, fn, Kw::consteval_) && consteval_body_inert(e, block, 0)) block = 0;
         e->body = block;
+        find_named_returns(e, block);
         put_local_slots(e, block, 0);
         e->escape_at = arena_pos(e->out);
         if (has_this && e->why == nullptr) {

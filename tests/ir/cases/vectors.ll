@@ -100,7 +100,7 @@ define dso_local void @"?make@@YA?AURegister@@NN@Z"(ptr sret([32 x i8]) align 16
 L0:
   %v41 = alloca double, align 8
   %v42 = alloca double, align 8
-  %v44 = alloca [32 x i8], align 16
+  %v44 = getelementptr inbounds i8, ptr %ret, i64 0
   %v45 = alloca <2 x double>, align 1
   %v46 = alloca <2 x double>, align 1
   store double %a0, ptr %v41, align 8
@@ -126,7 +126,6 @@ L0:
   %t11 = fmul <2 x double> %t9, %t10
   %t12 = getelementptr inbounds i8, ptr %v44, i64 16
   store <2 x double> %t11, ptr %t12, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 16 %ret, ptr align 16 %v44, i64 32, i1 false)
   ret void
 }
 
@@ -134,7 +133,7 @@ define dso_local void @"?sum@@YA?AURegister@@AEBU1@U1@@Z"(ptr sret([32 x i8]) al
 L0:
   %v47 = alloca ptr, align 8
   %v48 = alloca ptr, align 8
-  %v50 = alloca [32 x i8], align 16
+  %v50 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v47, align 8
   store ptr %a1, ptr %v48, align 8
   call void @llvm.memset.p0.i64(ptr align 16 %v50, i8 0, i64 32, i1 false)
@@ -153,7 +152,6 @@ L0:
   %t11 = load <2 x double>, ptr %t10, align 1
   %t12 = fsub <2 x double> %t8, %t11
   store <2 x double> %t12, ptr %t5, align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 16 %ret, ptr align 16 %v50, i64 32, i1 false)
   ret void
 }
 
@@ -195,7 +193,7 @@ L0:
 define dso_local void @"?mixed@@YA?AUMixed@@T__m128@@@Z"(ptr sret([48 x i8]) align 16 %ret, <4 x float> %a0) {
 L0:
   %v59 = alloca <4 x float>, align 1
-  %v61 = alloca [48 x i8], align 16
+  %v61 = getelementptr inbounds i8, ptr %ret, i64 0
   store <4 x float> %a0, ptr %v59, align 1
   call void @llvm.memset.p0.i64(ptr align 16 %v61, i8 0, i64 48, i1 false)
   store i32 7, ptr %v61, align 4
@@ -212,7 +210,6 @@ L0:
   %t8 = sitofp i32 1 to float
   %t9 = fadd float %t7, %t8
   store float %t9, ptr %t6, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 16 %ret, ptr align 16 %v61, i64 48, i1 false)
   ret void
 }
 

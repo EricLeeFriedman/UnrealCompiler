@@ -3,14 +3,8 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local void @"?make@@YA?AUIt@@XZ"(ptr sret([8 x i8]) align 4 %ret) {
 L0:
-  %v34 = alloca [8 x i8], align 4
+  %v34 = getelementptr inbounds i8, ptr %ret, i64 0
   %t0 = call ptr @"??0It@@QEAA@XZ"(ptr %v34)
-  %t1 = load i32, ptr %v34, align 4
-  store i32 %t1, ptr %ret, align 4
-  %t2 = getelementptr inbounds i8, ptr %ret, i64 4
-  %t3 = getelementptr inbounds i8, ptr %v34, i64 4
-  %t4 = load i32, ptr %t3, align 4
-  store i32 %t4, ptr %t2, align 4
   ret void
 }
 
@@ -98,19 +92,13 @@ $"?begin@It@@QEAA$$QEAU1@XZ" = comdat any
 define linkonce_odr dso_local void @"?end@It@@QEBA?AU1@XZ"(ptr %this, ptr sret([8 x i8]) align 4 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v32 = alloca [8 x i8], align 4
+  %v32 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   %t0 = call ptr @"??0It@@QEAA@XZ"(ptr %v32)
   %t1 = load ptr, ptr %this.addr, align 8
   %t2 = getelementptr inbounds i8, ptr %t1, i64 4
   %t3 = load i32, ptr %t2, align 4
   store i32 %t3, ptr %v32, align 4
-  %t4 = load i32, ptr %v32, align 4
-  store i32 %t4, ptr %ret, align 4
-  %t5 = getelementptr inbounds i8, ptr %ret, i64 4
-  %t6 = getelementptr inbounds i8, ptr %v32, i64 4
-  %t7 = load i32, ptr %t6, align 4
-  store i32 %t7, ptr %t5, align 4
   ret void
 }
 

@@ -61,11 +61,10 @@ L0:
 define dso_local void @"?f6@@YA?AUA6@@H@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %v93 = alloca i32, align 4
-  %v95 = alloca [4 x i8], align 4
+  %v95 = getelementptr inbounds i8, ptr %ret, i64 0
   store i32 %a0, ptr %v93, align 4
   %t0 = load i32, ptr %v93, align 4
   store i32 %t0, ptr %v95, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v95, i64 4, i1 false)
   ret void
 }
 

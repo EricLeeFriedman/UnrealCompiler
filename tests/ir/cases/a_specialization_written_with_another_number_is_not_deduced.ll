@@ -164,7 +164,7 @@ define linkonce_odr dso_local void @"??$join@$03M@@YA?AU?$Vec@$03M@@AEBU?$Vec@$0
 L0:
   %v29 = alloca ptr, align 8
   %v30 = alloca ptr, align 8
-  %v33 = alloca [16 x i8], align 4
+  %v33 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v29, align 8
   store ptr %a1, ptr %v30, align 8
   %t0 = getelementptr inbounds i8, ptr %v33, i64 4
@@ -175,7 +175,6 @@ L0:
   %t4 = load ptr, ptr %v30, align 8
   %t5 = getelementptr inbounds i8, ptr %v33, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t5, ptr align 4 %t4, i64 8, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v33, i64 16, i1 false)
   ret void
 }
 

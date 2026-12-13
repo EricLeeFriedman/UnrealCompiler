@@ -15,6 +15,13 @@
 
 namespace uc {
 
+bool closure_is_empty(Sema* s, QualType closure) {
+    const Type c = canonical_type(s, closure);
+    u32 open = s->p->nodes.data[c.a].tok;
+    return tok_is(s, open, Tok::LSquare) && tok_is(s, open + 1, Tok::RSquare);
+}
+
+
 namespace {
 
 struct FieldInfo {
@@ -123,6 +130,15 @@ bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, 
             }
             if (is_unresolved(s, type)) return fail(why, unresolved_why(s, type));
             const Type c = canonical_type(s, type);
+            if (c.kind == TypeKind::Closure && !is_virtual) {
+                // A lambda's closure, "template <class... Ts> struct TOverloaded : Ts... {}".
+                if (*count >= cap) return fail(why, Why::Syntax);
+                BaseSpec spec = {};
+                spec.inst = canonical(s, type) & ~kQualMask;
+                spec.access = access;
+                out[(*count)++] = spec;
+                continue;
+            }
             if (c.kind != TypeKind::Record) return fail(why, Why::Substitution);
             u32 base_def = 0;
             u32 base_env = 0;
@@ -648,6 +664,24 @@ bool in_specialization(const Sema* s, u32 decl) {
     return false;
 }
 
+// The layout of a lambda's closure `closure` as a base, on the scratch arena: none until the
+// generator has laid the closure out.
+const RecordLayout* closure_base_layout(Sema* s, QualType closure, Why* why) {
+    u64 size = 0;
+    u32 align = 0;
+    if (!sema_size_align(s, closure, &size, &align, why)) return nullptr;
+    bool empty = closure_is_empty(s, closure);
+    RecordLayout* made = push_struct_zero<RecordLayout>(&s->scratch);
+    made->size = static_cast<u32>(size);
+    made->align = align;
+    made->required_align = 1;
+    made->nv_size = empty ? 0 : static_cast<u32>(size);
+    made->data_size = made->nv_size;
+    made->vbptr_offset = ~0u;
+    if (empty) made->flags = kLayoutEmpty | kLayoutEndsWithZeroSized | kLayoutLeadsWithZeroSized;
+    return made;
+}
+
 bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* why) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[def];
@@ -669,6 +703,13 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     if (ok && facts->base_count > 64) ok = fail(why, Why::Syntax);
     const RecordLayout* base_layouts[64] = {};
     for (u32 i = 0; ok && i < facts->base_count; ++i) {
+        if (facts->bases[i].decl == 0) {
+            // A lambda's closure: as large as the generator lays it out, and empty where it
+            // captures nothing.
+            base_layouts[i] = closure_base_layout(s, facts->bases[i].inst, why);
+            if (base_layouts[i] == nullptr) ok = false;
+            continue;
+        }
         base_layouts[i] = layout_of(s, facts->bases[i].decl, facts->bases[i].inst, why);
         if (base_layouts[i] == nullptr) ok = false;
         if (ok && (base_layouts[i]->flags & kLayoutPolymorphic)) facts->polymorphic = true;

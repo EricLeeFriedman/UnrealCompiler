@@ -3271,6 +3271,18 @@ QualType declared_type(Emit* e, u32 decl) {
         // "auto f = [...] { ... };": the lambda's closure type, which is known where it is written.
         const Decl& d = e->s->p->decls.data[decl];
         if (d.kind == DeclKind::Var && d.init != 0 && e->s->p->nodes.data[d.init].kind == NodeKind::Lambda) {
+            // (Named inside "pattern...", one declared before it, "auto lane = [&](size_t i) {
+            // ... }; return { lane(I)... };": one class for every element, as auto_variable
+            // reads it.)
+            const Typer& t = e->typer;
+            if (t.pack_at != 0 && (t.lambda_count == 0 || d.tok < e->s->p->nodes.data[t.lambdas[t.lambda_count - 1]].tok)) {
+                Typer outside = t;
+                outside.pack_at = 0;
+                PacksAside kept = packs_aside_begin(e->s);
+                Expr made = body_expr(&outside, d.init);
+                packs_aside_end(e->s, kept);
+                if (made.type != 0) return made.type & ~kQualMask;
+            }
             Expr made = body_expr(&e->typer, d.init);
             if (made.type != 0) return made.type & ~kQualMask;
         }

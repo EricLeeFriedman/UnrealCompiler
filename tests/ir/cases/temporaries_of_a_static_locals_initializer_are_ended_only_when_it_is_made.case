@@ -1,0 +1,29 @@
+// "static bool bIsInternalBuild = FPaths::FileExists(FPaths::EngineDir() / TEXT("..."));"
+// (FEngineBuildSettings::IsInternalBuild): the initializer's temporaries are ended where they
+// are made, before the guard is marked. They were ended after the guard's test on every call,
+// so later calls freed strings never made, and the editor crashed loading its first package.
+struct S {
+  int* p;
+  S() { p = new int(7); }
+  S(S&& o) { p = o.p; o.p = nullptr; }
+  ~S() { if (p) { if (*p != 7) __builtin_trap(); *p = 0; delete p; } }
+  friend S operator/(S&& l, const char*) { return (S&&)l; }
+};
+int ended;
+struct T { int v; ~T() { ++ended; } };
+S dir() { return S(); }
+bool exists(const S& s) { return s.p != nullptr && *s.p == 7; }
+int length(const T& t) { return t.v; }
+bool internal() {
+  static bool b = exists(dir() / "x");
+  return b;
+}
+int size() {
+  thread_local int n = length(T{3});
+  return n;
+}
+int run() {
+  int r = 0;
+  for (int i = 0; i < 3; ++i) r += internal() + size();
+  return r * 10 + ended;
+}

@@ -13828,6 +13828,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
             u32 alive = e->clean_count;
             declare_local(e, decl, true);
+            flush_temps(e);  // (its initializer's temporaries are made only on this path)
             if (e->why != nullptr) return;
             e->clean_count = alive;  // it is ended when the thread is, not with the block
             ensure_block(e);
@@ -13878,6 +13879,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         if (is_initializer_list(s, declared_type(e, decl), &element)) e->list_backing = name;
         declare_local(e, decl, true);
         e->list_backing = Str{};
+        flush_temps(e);  // (its initializer's temporaries are made only on this path)
         if (e->why != nullptr) return;
         e->clean_count = alive;  // it is ended when the program is, not with the block
         QualType made = declared_type(e, decl);

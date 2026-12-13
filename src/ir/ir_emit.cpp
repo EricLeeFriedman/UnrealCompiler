@@ -3288,6 +3288,21 @@ void flush_temps(Emit* e) {
     e->temp_count = 0;
 }
 
+// The parameters a function destroys (those listed since `from`) go first to last, as MSVC
+// destroys them (clang's areArgsDestroyedLeftToRightInCallee): they are listed last to first,
+// as the last listed is destroyed first.
+void params_destroyed_first_to_last(Emit* e, u32 from) {
+    for (u32 lo = from, hi = e->clean_count; hi > lo + 1; ++lo) {
+        --hi;
+        Str at = e->clean_at[lo];
+        QualType type = e->clean_type[lo];
+        e->clean_at[lo] = e->clean_at[hi];
+        e->clean_type[lo] = e->clean_type[hi];
+        e->clean_at[hi] = at;
+        e->clean_type[hi] = type;
+    }
+}
+
 // Destroys the variables made since `down_to` of them were alive, last made first. They stay
 // listed: this is one way out of their block, and there may be others.
 void destroy_down_to(Emit* e, u32 down_to) {
@@ -8171,6 +8186,29 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         ensure_block(e);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = extractelement %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
+        return v;
+    }
+    if (ia32 && rest.len > 8 && std::memcmp(rest.data, "vec_set_", 8) == 0 && argc == 3) {
+        // The vector with one lane replaced (_mm_insert_epi8/16/32/64), the value made the lane's type.
+        u64 lane = 0;
+        if (!immediate(args[2], &lane)) return fail(e, "a lane that is not a constant");
+        Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        QualType vector_type = canonical(s, body_expr(&e->typer, args[0]).type);
+        const Type vc = canonical_type(s, vector_type);
+        u64 element_size = 0;
+        u32 element_align = 0;
+        Why size_why = Why::None;
+        if (a.scalar.kind != kVector || vc.kind != TypeKind::Vector || !sema_size_align(s, vc.a, &element_size, &element_align, &size_why) || element_size == 0) {
+            return fail(e, "an argument of this type to one of the compiler's own functions");
+        }
+        Val x = convert(e, rvalue(e, args[1]), vc.a, false);
+        if (e->why != nullptr) return Val{};
+        u64 lanes = vc.b / element_size;
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), reg_type(x.scalar), S(x.text),
+             static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
         return v;
     }
     // The rest are LLVM's intrinsics for the instruction, called with the arguments as they
@@ -17898,6 +17936,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             e->pack_type_at = info.pack_type_at;
             e->pack_captured = true;
         }
+        u32 params_from = e->clean_count;
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
@@ -17916,6 +17955,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 push_clean(e, Str{incoming, static_cast<u64>(incoming_len)}, s->type_lists.data[ft.b + i] & ~kQualMask);
             }
         }
+        params_destroyed_first_to_last(e, params_from);
         e->body = ln.last;
         // (Template parameters of values of its own, "[]<uint32... I>(TIntegerSequence<uint32,
         // I...>)", are what this call's types make them all through the body.)
@@ -18598,6 +18638,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
             debug_var(e, 0, type_pointer(s, e->this_class), 1, false);
         }
+        u32 params_from = e->clean_count;
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
@@ -18622,6 +18663,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 push_clean(e, Str{incoming, static_cast<u64>(incoming_len)}, s->type_lists.data[ft.b + i] & ~kQualMask);
             }
         }
+        params_destroyed_first_to_last(e, params_from);
         u32 block = 0;
         for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
             if (p->nodes.data[child].kind != NodeKind::MemInit) block = child;

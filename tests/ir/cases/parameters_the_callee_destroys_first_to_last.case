@@ -1,0 +1,18 @@
+// Objects passed by value are destroyed by the function they are passed to, first parameter
+// first, as MSVC does (they were destroyed last first). In a lambda's call operator too.
+static int Log[32]; static int N;
+static void put(int x) { if (N < 32) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct A { int v; ~A() { put(-1); } };
+struct B { long long a, b, c; ~B() { put(-2); } };
+struct C { double d; ~C() { put(-3); } };
+static int take(A a, int x, B b, C c) { put(a.v + x + static_cast<int>(b.c + c.d)); return 5; }
+static int early(A a, B b, int x) { if (x > 0) return a.v; B local{1, 2, 3}; put(static_cast<int>(local.a + b.b)); return 7; }
+int run() {
+    put(take(A{1}, 2, B{0, 0, 3}, C{4.0}));
+    put(early(A{8}, B{}, 1));
+    put(early(A{8}, B{0, 9, 0}, 0));
+    auto lambda = [](C c, A a, B b) { put(static_cast<int>(c.d) + a.v + static_cast<int>(b.a)); };
+    lambda(C{2.0}, A{3}, B{4, 0, 0});
+    return digest();
+}

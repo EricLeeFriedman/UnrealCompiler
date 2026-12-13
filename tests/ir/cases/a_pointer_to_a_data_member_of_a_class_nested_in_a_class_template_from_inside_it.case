@@ -1,0 +1,11 @@
+// "Algo::LowerBoundBy(InternalQueues, Priority, &TInternalQueue::Priority)" in TIoPriorityQueue<T>:
+// the pointer is to a member of the nested class, which shares the template's instance, not of
+// the template's own class (Core's IoPriorityQueue.h).
+template <class T> class Q {
+  struct In { In(int p) : Priority(p) {} int Pad; int Priority; T* Head; };
+  In* a[2];
+public:
+  template <class M> static int get(In* i, M m) { return i->*m; }
+  int f() { In x(5); a[0] = &x; return get(a[0], &In::Priority); }
+};
+int run() { Q<char> q; return q.f(); }

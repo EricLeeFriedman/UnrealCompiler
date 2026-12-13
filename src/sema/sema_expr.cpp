@@ -5966,7 +5966,9 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                     u32 first = p->decls.data[template_key(s, class_tmpl)].target;
                     if (first != 0) class_key = first;
                 }
-                if (class_inst != 0 && class_inst == t->cls_inst && t->this_type != 0) {
+                // (Not a class nested in it, which shares its instance: "&TInternalQueue::Priority"
+                // in TIoPriorityQueue<T>.)
+                if (class_inst != 0 && class_inst == t->cls_inst && t->cls == parent && t->this_type != 0) {
                     return prvalue(type_member_pointer(s, member_type.type, canonical(s, t->this_type) & ~kQualMask));
                 }
                 return prvalue(type_member_pointer(s, member_type.type, type_record(s, class_key, class_inst)));

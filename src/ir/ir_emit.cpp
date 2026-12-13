@@ -11518,50 +11518,6 @@ bool decided_branch(Emit* e, u32 node, u32* taken, u32* init);
 // function is generated, its text holds a line ";dbgfn <index>" before its definition and
 // "  ;loc <line>" lines where the line changes; debug_finish turns those into the metadata.
 
-// The operator a name of kNameOperatorTok stands for, as written after "operator".
-static const char* operator_spelling(Tok tok) {
-    switch (tok) {
-        case Tok::Plus: return "+";
-        case Tok::Minus: return "-";
-        case Tok::Star: return "*";
-        case Tok::Slash: return "/";
-        case Tok::Percent: return "%";
-        case Tok::Caret: return "^";
-        case Tok::Amp: return "&";
-        case Tok::Pipe: return "|";
-        case Tok::Tilde: return "~";
-        case Tok::Exclaim: return "!";
-        case Tok::Equal: return "=";
-        case Tok::Less: return "<";
-        case Tok::Greater: return ">";
-        case Tok::PlusEqual: return "+=";
-        case Tok::MinusEqual: return "-=";
-        case Tok::StarEqual: return "*=";
-        case Tok::SlashEqual: return "/=";
-        case Tok::PercentEqual: return "%=";
-        case Tok::CaretEqual: return "^=";
-        case Tok::AmpEqual: return "&=";
-        case Tok::PipeEqual: return "|=";
-        case Tok::LessLess: return "<<";
-        case Tok::GreaterGreater: return ">>";
-        case Tok::LessLessEqual: return "<<=";
-        case Tok::GreaterGreaterEqual: return ">>=";
-        case Tok::EqualEqual: return "==";
-        case Tok::ExclaimEqual: return "!=";
-        case Tok::LessEqual: return "<=";
-        case Tok::GreaterEqual: return ">=";
-        case Tok::Spaceship: return "<=>";
-        case Tok::AmpAmp: return "&&";
-        case Tok::PipePipe: return "||";
-        case Tok::PlusPlus: return "++";
-        case Tok::MinusMinus: return "--";
-        case Tok::Comma: return ",";
-        case Tok::ArrowStar: return "->*";
-        case Tok::Arrow: return "->";
-        case Tok::LSquare: return "[]";
-        default: return nullptr;
-    }
-}
 
 static void put_own_name(Sema* s, u32 fn, Arena* arena);
 

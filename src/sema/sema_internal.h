@@ -90,6 +90,9 @@ bool same_type_as_written(Sema* s, QualType a, QualType b, u32 depth);
 void templates_begin(Sema* s);
 // The first declaration of the template `decl` declares: what stands for the template.
 u32 template_key(Sema* s, u32 decl);
+// The operator a name of kNameOperatorTok stands for, as written after "operator": "+=", "[]"; nullptr
+// for one not followed.
+const char* operator_spelling(Tok tok);
 // The template a class (the class a template declares, its injected name, or a specialization)
 // belongs to, or 0.
 u32 template_of_class(Sema* s, u32 class_decl);

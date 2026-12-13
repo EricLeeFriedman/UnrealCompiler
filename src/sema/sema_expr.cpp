@@ -940,6 +940,16 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
     return lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
 }
 
+
+// What follows "operator" in an operator function's __FUNCTION__, "/" or "()"; nullptr for a
+// name that is not one of those.
+static const char* operator_name_text(u32 name) {
+    if (name == kNameOperatorCall) return "()";
+    if (name == kNameOperatorSubscript) return "[]";
+    if (name >= kNameOperatorTok && name < kNameOperatorTok + static_cast<u32>(Tok::Count)) return operator_spelling(static_cast<Tok>(name - kNameOperatorTok));
+    return nullptr;
+}
+
 // A class template's instance as clang-cl prints it in __FUNCTION__, "gte::Two<struct gte::Fit<int> *, 3>":
 // sema_print_type's text without the "struct " or "class " before it. 0 if it does not fit.
 static u32 class_instance_text(Sema* s, u32 cls, u32 inst, char* out, u32 cap) {
@@ -980,11 +990,15 @@ static Str instance_member_name(Typer* t, bool qualified, u32 owner, u32 owner_i
     const Decl& fn = p->decls.data[t->function];
     // "static gte::Fit<float>::st": the class's instance as clang-cl prints it.
     Str name = {};
+    const char* op = nullptr;
     if (fn.name != 0 && fn.name < kNameSpecial) {
         name = ident_text(s, fn.name);
     } else if (fn.name == kNameConstructor || fn.name == kNameDestructor) {
         name = p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial ? ident_text(s, p->decls.data[owner].name) : Str{};
+    } else {
+        op = operator_name_text(fn.name);  // ("operator/", as clang-cl writes it)
     }
+    if (op != nullptr) name = str_lit("operator");
     if (name.len == 0) return Str{};
     u64 start = arena->pos;
     if (qualified) {
@@ -1001,6 +1015,10 @@ static Str instance_member_name(Typer* t, bool qualified, u32 owner, u32 owner_i
     }
     if (fn.name == kNameDestructor) *static_cast<char*>(arena_push(arena, 1, 1)) = '~';
     std::memcpy(arena_push(arena, name.len, 1), name.data, name.len);
+    if (op != nullptr) {
+        u64 op_len = std::strlen(op);
+        std::memcpy(arena_push(arena, op_len, 1), op, op_len);
+    }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
@@ -1116,6 +1134,8 @@ Expr function_name_type(Typer* t, const Node& n) {
         const Decl& cls = p->decls.data[owner];
         if (cls.kind != DeclKind::Class || cls.name == 0 || cls.name >= kNameSpecial) return unknown();
         length += ident_text(s, cls.name).len + (fn.name == kNameDestructor ? 1 : 0);
+    } else if (const char* op = operator_name_text(fn.name)) {
+        length += 8 + std::strlen(op);  // "operator/"
     } else {
         return unknown();
     }
@@ -10769,6 +10789,51 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
+// The operator a name of kNameOperatorTok stands for, as written after "operator".
+const char* operator_spelling(Tok tok) {
+    switch (tok) {
+        case Tok::Plus: return "+";
+        case Tok::Minus: return "-";
+        case Tok::Star: return "*";
+        case Tok::Slash: return "/";
+        case Tok::Percent: return "%";
+        case Tok::Caret: return "^";
+        case Tok::Amp: return "&";
+        case Tok::Pipe: return "|";
+        case Tok::Tilde: return "~";
+        case Tok::Exclaim: return "!";
+        case Tok::Equal: return "=";
+        case Tok::Less: return "<";
+        case Tok::Greater: return ">";
+        case Tok::PlusEqual: return "+=";
+        case Tok::MinusEqual: return "-=";
+        case Tok::StarEqual: return "*=";
+        case Tok::SlashEqual: return "/=";
+        case Tok::PercentEqual: return "%=";
+        case Tok::CaretEqual: return "^=";
+        case Tok::AmpEqual: return "&=";
+        case Tok::PipeEqual: return "|=";
+        case Tok::LessLess: return "<<";
+        case Tok::GreaterGreater: return ">>";
+        case Tok::LessLessEqual: return "<<=";
+        case Tok::GreaterGreaterEqual: return ">>=";
+        case Tok::EqualEqual: return "==";
+        case Tok::ExclaimEqual: return "!=";
+        case Tok::LessEqual: return "<=";
+        case Tok::GreaterEqual: return ">=";
+        case Tok::Spaceship: return "<=>";
+        case Tok::AmpAmp: return "&&";
+        case Tok::PipePipe: return "||";
+        case Tok::PlusPlus: return "++";
+        case Tok::MinusMinus: return "--";
+        case Tok::Comma: return ",";
+        case Tok::ArrowStar: return "->*";
+        case Tok::Arrow: return "->";
+        case Tok::LSquare: return "[]";
+        default: return nullptr;
+    }
+}
+
 Str body_function_name(Typer* t, u32 node, Arena* arena) { return function_name_of(t, t->s->p->nodes.data[node], arena); }
 
 Str function_name_of(Typer* t, const Node& n, Arena* arena) {
@@ -10808,6 +10873,9 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     Str name = {};
     if (fn.name != 0 && fn.name < kNameSpecial) {
         name = ident_text(s, fn.name);
+    } else if (const char* op = operator_name_text(fn.name)) {
+        std::memcpy(arena_push(arena, 8, 1), "operator", 8);
+        name = str_from_cstr(op);
     } else {
         if (fn.name == kNameDestructor) *static_cast<char*>(arena_push(arena, 1, 1)) = '~';
         name = ident_text(s, p->decls.data[owner].name);

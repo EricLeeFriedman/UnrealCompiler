@@ -16,9 +16,12 @@ template <class A> struct Fwd;
 template <class A> struct Fwd { const char* g() { return __FUNCTION__; } };
 template <class A> struct T1 { const char* g() { return __FUNCTION__; } };
 template <bool B, class C = int> struct T3 { const char* g() { return __FUNCTION__; } };
+template <class T> struct Op { const char* last; Op operator/(Op const&) { last = __FUNCTION__; return *this; } bool operator==(Op const&) { last = __FUNCTION__; return true; } int operator()(int) { last = __FUNCTION__; return 0; } int operator[](int) { last = __func__; return 0; } };
+struct Plain { const char* last; Plain operator-(Plain const&) { last = __FUNCTION__; return *this; } };
+int ops() { Op<int> a = {}; int h = 0; a / a; h += hash(a.last); a == a; h += hash(a.last); a(1); h += hash(a.last); a[1]; h += hash(a.last); Plain p = {}; p - p; return h + hash(p.last); }
 int run() {
   gte::Fit<float> f(3);
   gte::Two<gte::Fit<int>*, 3> t;
   return hash(f.a) + hash(f.get()) + hash(f.st()) + hash(f.v()) + hash(f.tm(1)) + hash(f.fu()) + hash(t.get()) +
-         hash(T1<n::Q<n::Q<bool>>>().g()) + hash(T1<const n::P*>().g()) + hash(T1<n::F>().g()) + hash(T3<true>().g()) + hash(T1<unsigned long long>().g()) + hash(Fwd<n::P>().g());
+         hash(T1<n::Q<n::Q<bool>>>().g()) + hash(T1<const n::P*>().g()) + hash(T1<n::F>().g()) + hash(T3<true>().g()) + hash(T1<unsigned long long>().g()) + hash(Fwd<n::P>().g()) + ops();
 }

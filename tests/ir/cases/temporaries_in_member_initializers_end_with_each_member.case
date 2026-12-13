@@ -1,0 +1,17 @@
+// Each member initializer, and each base's, is a full expression: its temporaries end before
+// the next member is made, not when the constructor's body is done.
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct T { int v; T(int x) : v(x) { put(x); } T(const T& o) : v(o.v + 1000) { put(v); } T(T&& o) : v(o.v + 2000) { put(v); } ~T() { put(-v); } int get() const { return v; } };
+struct H { T a; T b; H(int x) : a(x), b(x + 1) {} };
+static int val(const T& t) { return t.v; }
+struct B { int b; B(int x) : b(x) {} };
+struct M : B { int k; int j; M(int x) : B(val(T(x))), k(val(T(x + 1))), j(val(T(x + 2))) { put(800); } };
+struct D { M m; D() : D(val(T(40))) { put(900); } D(int x) : m(x) {} };
+int run() {
+  { M m(7); put(m.k + m.j + m.b); }
+  { D d; put(d.m.k); }
+  put(999);
+  return digest();
+}

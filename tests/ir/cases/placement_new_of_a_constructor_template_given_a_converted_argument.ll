@@ -39,7 +39,7 @@ L0:
   %m3 = alloca [8 x i8], align 8
   %v149 = alloca ptr, align 8
   %v152 = alloca ptr, align 8
-  %v160 = alloca [64 x i8], align 1
+  %v160 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v149, align 8
   store ptr %a1, ptr %v152, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
@@ -52,7 +52,6 @@ L0:
   %t3 = call ptr @"??$?0USPick@@@?$TSharedPtr@USPick@@$00@@QEAA@AEBU?$TSharedRef@USPick@@$00@@@Z"(ptr %m1, ptr %m3)
   %t4 = load ptr, ptr %v152, align 8
   %t5 = call ptr @"??$?0$$V@?$TInst@$0A@USPick@@$00$$A6AHH@ZUFPolicy@@$$V@@QEAA@AEBU?$TSharedPtr@USPick@@$00@@P8SPick@@EAAHH@Z@Z"(ptr %t0, ptr %m1, ptr %t4)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %v160, i64 64, i1 false)
   ret void
 }
 
@@ -88,12 +87,11 @@ $"??2@YAPEAX_KAEBUFPriv@@@Z" = comdat any
 define linkonce_odr dso_local void @"?AsShared@?$TSharedFromThis@USWidget@@@@QEAA?AU?$TSharedRef@USWidget@@$00@@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v76 = alloca [8 x i8], align 8
+  %v76 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
   store ptr %t1, ptr %v76, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v76, i64 8, i1 false)
   ret void
 }
 

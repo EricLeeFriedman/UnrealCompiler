@@ -78,18 +78,15 @@ define linkonce_odr dso_local void @"??$CreateSP@U?$STableRow@H@@@?$TDelegate@$$
 L0:
   %v41 = alloca ptr, align 8
   %v42 = alloca ptr, align 8
-  %v45 = alloca [16 x i8], align 8
+  %v45 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v41, align 8
   store ptr %a1, ptr %v42, align 8
   %t0 = load ptr, ptr %v41, align 8
   store ptr %t0, ptr %v45, align 8
   %t1 = getelementptr inbounds i8, ptr %v45, i64 8
   store i32 1, ptr %t1, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v45, i64 16, i1 false)
   ret void
 }
 
 $"??$CreateSP@U?$STableRow@H@@@?$TDelegate@$$A6APEBUFBrush@@XZ@@SA?AV0@PEAU?$STableRow@H@@P81@EBAPEBUFBrush@@XZ@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

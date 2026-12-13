@@ -91,7 +91,7 @@ $"?begin@It@@QEAA$$QEAU1@XZ" = comdat any
 define linkonce_odr dso_local void @"?end@It@@QEBA?AU1@XZ"(ptr %this, ptr sret([8 x i8]) align 4 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v28 = alloca [8 x i8], align 4
+  %v28 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   %t0 = sub nsw i32 0, 7
   %t1 = call ptr @"??0It@@QEAA@H@Z"(ptr %v28, i32 %t0)
@@ -99,12 +99,6 @@ L0:
   %t3 = load i32, ptr %t2, align 4
   %t4 = getelementptr inbounds i8, ptr %v28, i64 4
   store i32 %t3, ptr %t4, align 4
-  %t5 = load i32, ptr %v28, align 4
-  store i32 %t5, ptr %ret, align 4
-  %t6 = getelementptr inbounds i8, ptr %ret, i64 4
-  %t7 = getelementptr inbounds i8, ptr %v28, i64 4
-  %t8 = load i32, ptr %t7, align 4
-  store i32 %t8, ptr %t6, align 4
   ret void
 }
 

@@ -198,7 +198,7 @@ define internal void @"?make@@YA?AUBig@@HAEBU1@@Z"(ptr sret([24 x i8]) align 8 %
 L0:
   %v50 = alloca i32, align 4
   %v51 = alloca ptr, align 8
-  %v53 = alloca [24 x i8], align 8
+  %v53 = getelementptr inbounds i8, ptr %ret, i64 0
   store i32 %a0, ptr %v50, align 4
   store ptr %a1, ptr %v51, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v53, i8 0, i64 24, i1 false)
@@ -214,7 +214,6 @@ L0:
   %t7 = getelementptr inbounds i8, ptr %v53, i64 16
   %t8 = sext i32 3 to i64
   store i64 %t8, ptr %t7, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v53, i64 24, i1 false)
   ret void
 }
 

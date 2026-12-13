@@ -260,14 +260,13 @@ L0:
 define dso_local void @"?make@@YA?AUMvHolder@@P8MvC@@EAAHXZ@Z"(ptr sret([24 x i8]) align 8 %ret, ptr %a0) {
 L0:
   %v77 = alloca ptr, align 8
-  %v79 = alloca [24 x i8], align 8
+  %v79 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v77, align 8
   %t0 = load ptr, ptr %v77, align 8
   %t1 = load { ptr, i32 }, ptr %t0, align 8
   store { ptr, i32 } %t1, ptr %v79, align 8
   %t2 = getelementptr inbounds i8, ptr %v79, i64 16
   store i32 5, ptr %t2, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v79, i64 24, i1 false)
   ret void
 }
 
@@ -635,8 +634,6 @@ L0:
   musttail call void (ptr, ...) %function(ptr %this, ...)
   ret void
 }
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

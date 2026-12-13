@@ -27,7 +27,7 @@ L0:
   %this.addr = alloca ptr, align 8
   %v39 = alloca ptr, align 8
   %v40 = alloca ptr, align 8
-  %v42 = alloca [16 x i8], align 8
+  %v42 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v39, align 8
   store ptr %a1, ptr %v40, align 8
@@ -40,13 +40,10 @@ L0:
   %t5 = getelementptr inbounds i8, ptr %v42, i64 8
   %t6 = sitofp i32 1 to double
   store double %t6, ptr %t5, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v42, i64 16, i1 false)
   ret void
 }
 
 $"??R?$Q@NU?$V@$02N@@U1@@@QEAA?AUResult@0@AEBU?$V@$02N@@0@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

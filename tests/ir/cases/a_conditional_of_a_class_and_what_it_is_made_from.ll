@@ -103,7 +103,7 @@ define dso_local void @"?f5@@YA?AU?$Ptr@H@@PEAUProp@@_N@Z"(ptr sret([8 x i8]) al
 L0:
   %v67 = alloca ptr, align 8
   %v68 = alloca i8, align 1
-  %v70 = alloca [8 x i8], align 8
+  %v70 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v67, align 8
   %t0 = zext i1 %a1 to i8
   store i8 %t0, ptr %v68, align 1
@@ -118,15 +118,13 @@ L2:
   call void @"?Pin@Prop@@QEAA?AU?$Ptr@H@@XZ"(ptr %t4, ptr sret([8 x i8]) align 8 %v70)
   br label %L3
 L3:
-  %t5 = call ptr @"??0?$Ptr@H@@QEAA@AEBU0@@Z"(ptr %ret, ptr %v70)
-  call void @"??1?$Ptr@H@@QEAA@XZ"(ptr %v70)
   ret void
 }
 
 define dso_local void @"?f6@@YA?AU?$Ptr@H@@PEAUProp@@@Z"(ptr sret([8 x i8]) align 8 %ret, ptr %a0) {
 L0:
   %v71 = alloca ptr, align 8
-  %v73 = alloca [8 x i8], align 8
+  %v73 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v71, align 8
   %t0 = load ptr, ptr %v71, align 8
   %t1 = icmp ne ptr %t0, null
@@ -139,8 +137,6 @@ L2:
   %t3 = call ptr @"??0?$Ptr@H@@QEAA@$$T@Z"(ptr %v73, ptr null)
   br label %L3
 L3:
-  %t4 = call ptr @"??0?$Ptr@H@@QEAA@AEBU0@@Z"(ptr %ret, ptr %v73)
-  call void @"??1?$Ptr@H@@QEAA@XZ"(ptr %v73)
   ret void
 }
 
@@ -394,35 +390,6 @@ L0:
 
 $"?Pin@Prop@@QEAA?AU?$Ptr@H@@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$Ptr@H@@QEAA@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v46 = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v46, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v46, align 8
-  %t3 = load ptr, ptr %t2, align 8
-  store ptr %t3, ptr %t1, align 8
-  %t4 = load ptr, ptr %this.addr, align 8
-  ret ptr %t4
-}
-
-$"??0?$Ptr@H@@QEAA@AEBU0@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??1?$Ptr@H@@QEAA@XZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  br label %L1
-L1:
-  %t0 = load ptr, ptr %this.addr, align 8
-  ret void
-}
-
-$"??1?$Ptr@H@@QEAA@XZ" = comdat any
-
 define linkonce_odr dso_local ptr @"??0FName@@QEAA@HH@Z"(ptr %this, i32 %a0, i32 %a1) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -442,6 +409,18 @@ L0:
 }
 
 $"??0FName@@QEAA@HH@Z" = comdat any
+
+define linkonce_odr dso_local void @"??1?$Ptr@H@@QEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  br label %L1
+L1:
+  %t0 = load ptr, ptr %this.addr, align 8
+  ret void
+}
+
+$"??1?$Ptr@H@@QEAA@XZ" = comdat any
 
 @.str.0 = private unnamed_addr constant [5 x i16] [i16 78, i16 85, i16 76, i16 76, i16 0], align 2
 

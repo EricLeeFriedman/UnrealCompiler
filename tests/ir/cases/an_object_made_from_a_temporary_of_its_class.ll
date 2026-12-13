@@ -196,7 +196,7 @@ define linkonce_odr dso_local void @"??$?BUBase@@@?$Ser@UDerived@@@@QEBA?AV?$Ser
 L0:
   %this.addr = alloca ptr, align 8
   %v36 = alloca ptr, align 8
-  %v37 = alloca [8 x i8], align 8
+  %v37 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
@@ -204,7 +204,6 @@ L0:
   %t2 = call ptr @"??0?$Ser@UBase@@@@QEAA@XZ"(ptr %v37)
   %t3 = load ptr, ptr %v36, align 8
   call void @"?Set@?$Ser@UBase@@@@QEAAXPEBUBase@@@Z"(ptr %v37, ptr %t3)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v37, i64 8, i1 false)
   ret void
 }
 

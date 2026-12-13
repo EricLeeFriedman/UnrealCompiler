@@ -4,7 +4,7 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local void @"?next@@YA?AUSlot@@AEAUPool@@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0) {
 L0:
   %v55 = alloca ptr, align 8
-  %v57 = alloca [16 x i8], align 8
+  %v57 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v55, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v57, i8 0, i64 16, i1 false)
   %t0 = load ptr, ptr %v55, align 8
@@ -13,7 +13,6 @@ L0:
   store ptr %t2, ptr %v57, align 8
   %t3 = getelementptr inbounds i8, ptr %v57, i64 8
   store i32 3, ptr %t3, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v57, i64 16, i1 false)
   ret void
 }
 
@@ -256,8 +255,6 @@ L0:
 }
 
 $"?take@Pool@@QEAAPEAX_K@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

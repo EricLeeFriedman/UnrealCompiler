@@ -4,7 +4,7 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local void @"?load@@YA?AUF@@PEBM@Z"(ptr sret([16 x i8]) align 4 %ret, ptr %a0) {
 L0:
   %v25 = alloca ptr, align 8
-  %v27 = alloca [16 x i8], align 4
+  %v27 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v25, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v27, i8 0, i64 16, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v27, i8 0, i64 16, i1 false)
@@ -35,14 +35,13 @@ L0:
   %t21 = getelementptr inbounds i8, ptr %t18, i64 %t20
   %t22 = load float, ptr %t21, align 4
   store float %t22, ptr %t17, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v27, i64 16, i1 false)
   ret void
 }
 
 define dso_local void @"?load@@YA?AUD@@PEBN@Z"(ptr sret([32 x i8]) align 8 %ret, ptr %a0) {
 L0:
   %v28 = alloca ptr, align 8
-  %v30 = alloca [32 x i8], align 8
+  %v30 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v28, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v30, i8 0, i64 32, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %v30, i8 0, i64 32, i1 false)
@@ -81,7 +80,6 @@ L0:
   %t29 = sitofp i32 2 to double
   %t30 = fmul double %t28, %t29
   store double %t30, ptr %t23, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v30, i64 32, i1 false)
   ret void
 }
 
@@ -157,7 +155,7 @@ L0:
 define linkonce_odr dso_local void @"??$load@N@@YA?AUD@@PEBU?$Q@N@@@Z"(ptr sret([32 x i8]) align 8 %ret, ptr %a0) comdat {
 L0:
   %v32 = alloca ptr, align 8
-  %v35 = alloca [32 x i8], align 8
+  %v35 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v32, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v35, i8 0, i64 32, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %v35, i8 0, i64 32, i1 false)
@@ -173,13 +171,10 @@ L0:
   %t6 = getelementptr inbounds i8, ptr %v35, i64 24
   %t7 = sitofp i32 0 to double
   store double %t7, ptr %t6, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v35, i64 32, i1 false)
   ret void
 }
 
 $"??$load@N@@YA?AUD@@PEBU?$Q@N@@@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -63,7 +63,7 @@ L0:
   %v18 = alloca i32, align 4
   %v19 = alloca ptr, align 8
   %v20 = alloca ptr, align 8
-  %v22 = alloca [24 x i8], align 8
+  %v22 = getelementptr inbounds i8, ptr %ret, i64 0
   store i32 %a0, ptr %v17, align 4
   store i32 %a1, ptr %v18, align 4
   store ptr %a2, ptr %v19, align 8
@@ -80,7 +80,6 @@ L0:
   %t5 = getelementptr inbounds i8, ptr %v22, i64 16
   %t6 = load ptr, ptr %v20, align 8
   store ptr %t6, ptr %t5, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v22, i64 24, i1 false)
   ret void
 }
 
@@ -109,8 +108,6 @@ $"?note@@YAHHUWhere@@@Z" = comdat any
 @.str.2 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
 @.str.3 = private unnamed_addr constant [4 x i8] c"run\00", align 1
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

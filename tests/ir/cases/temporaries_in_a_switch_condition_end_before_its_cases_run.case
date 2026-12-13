@@ -1,0 +1,14 @@
+// The temporaries of a switch's condition end with it, before the case it picks runs (they
+// were never destroyed, the branch to the cases being written first).
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct T { int v; T(int x) : v(x) { put(x); } T(const T& o) : v(o.v + 1000) { put(v); } T(T&& o) : v(o.v + 2000) { put(v); } ~T() { put(-v); } int get() const { return v; } };
+struct H { T a; T b; H(int x) : a(x), b(x + 1) {} };
+static int val(const T& t) { return t.v; }
+int run() {
+  switch (val(T(60))) { case 60: put(61); break; default: put(62); }
+  switch (int k = val(T(1)) + val(T(2)); k) { case 3: put(k); break; }
+  put(999);
+  return digest();
+}

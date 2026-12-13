@@ -134,7 +134,7 @@ define dso_local void @"??H@YA?AUBig@@AEBU0@0@Z"(ptr sret([24 x i8]) align 8 %re
 L0:
   %v35 = alloca ptr, align 8
   %v36 = alloca ptr, align 8
-  %v38 = alloca [24 x i8], align 8
+  %v38 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v35, align 8
   store ptr %a1, ptr %v36, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v38, i8 0, i64 24, i1 false)
@@ -177,7 +177,6 @@ L0:
   %t33 = load i64, ptr %t32, align 8
   %t34 = add nsw i64 %t28, %t33
   store i64 %t34, ptr %t23, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v38, i64 24, i1 false)
   ret void
 }
 
@@ -396,7 +395,7 @@ define linkonce_odr dso_local void @"??ENum@@QEAA?AU0@H@Z"(ptr %this, ptr sret([
 L0:
   %this.addr = alloca ptr, align 8
   %v46 = alloca i32, align 4
-  %v61 = alloca [4 x i8], align 4
+  %v61 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v46, align 4
   %t0 = load ptr, ptr %this.addr, align 8
@@ -405,7 +404,6 @@ L0:
   %t2 = load i32, ptr %t1, align 4
   %t3 = add nsw i32 %t2, 10
   store i32 %t3, ptr %t1, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v61, i64 4, i1 false)
   ret void
 }
 

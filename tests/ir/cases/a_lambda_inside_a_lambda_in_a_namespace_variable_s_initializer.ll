@@ -73,14 +73,13 @@ $"??$Register@V<lambda_2>@Measure@Net@@@Tool@@QEAAXV<lambda_2>@Measure@Net@@@Z" 
 define linkonce_odr dso_local void @"??$Create@V<lambda_1>@Measure@Net@@@Delegate@@SA?AU0@V<lambda_1>@Measure@Net@@@Z"(ptr sret([16 x i8]) align 8 %ret, i8 %a0) comdat {
 L0:
   %v17 = alloca [1 x i8], align 1
-  %v20 = alloca [16 x i8], align 8
+  %v20 = getelementptr inbounds i8, ptr %ret, i64 0
   store i8 %a0, ptr %v17, align 1
   call void @llvm.memset.p0.i64(ptr align 8 %v20, i8 0, i64 16, i1 false)
   store ptr null, ptr %v20, align 8
   %t0 = getelementptr inbounds i8, ptr %v20, i64 8
   %t1 = call i32 @"lambda.0"(ptr %v17, i32 1)
   store i32 %t1, ptr %t0, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v20, i64 16, i1 false)
   ret void
 }
 

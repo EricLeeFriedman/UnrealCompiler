@@ -38,7 +38,7 @@ define linkonce_odr dso_local void @"??G?$TVec@N@@QEBA?AU0@AEBU0@@Z"(ptr %this, 
 L0:
   %this.addr = alloca ptr, align 8
   %v16 = alloca ptr, align 8
-  %v22 = alloca [8 x i8], align 8
+  %v22 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v16, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v22, i8 0, i64 8, i1 false)
@@ -48,7 +48,6 @@ L0:
   %t3 = load double, ptr %t2, align 8
   %t4 = fsub double %t1, %t3
   store double %t4, ptr %v22, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v22, i64 8, i1 false)
   ret void
 }
 
@@ -58,7 +57,7 @@ define linkonce_odr dso_local void @"??$?DM@?$TVec@N@@QEBA?AU0@M@Z"(ptr %this, p
 L0:
   %this.addr = alloca ptr, align 8
   %v19 = alloca float, align 4
-  %v23 = alloca [8 x i8], align 8
+  %v23 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store float %a0, ptr %v19, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v23, i8 0, i64 8, i1 false)
@@ -68,7 +67,6 @@ L0:
   %t3 = fpext float %t2 to double
   %t4 = fmul double %t1, %t3
   store double %t4, ptr %v23, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v23, i64 8, i1 false)
   ret void
 }
 
@@ -77,8 +75,6 @@ $"??$?DM@?$TVec@N@@QEBA?AU0@M@Z" = comdat any
 $"?One@?$Consts@N@@2U?$TVec@N@@B" = comdat any
 
 @"?One@?$Consts@N@@2U?$TVec@N@@B" = linkonce_odr dso_local constant [8 x i8] c"\00\00\00\00\00\00\F8?", comdat, align 8
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

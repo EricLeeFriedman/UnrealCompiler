@@ -17,25 +17,23 @@ L0:
 define dso_local void @"?slice@@YA?AUV2@@AEBUBoth@@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0) {
 L0:
   %v49 = alloca ptr, align 8
-  %v51 = alloca [8 x i8], align 4
+  %v51 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v49, align 8
   %t0 = load ptr, ptr %v49, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v51, ptr align 4 %t1, i64 8, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v51, i64 8, i1 false)
   ret void
 }
 
 define dso_local void @"?slice_temp@@YA?AUV2@@XZ"(ptr sret([8 x i8]) align 4 %ret) {
 L0:
   %m0 = alloca [16 x i8], align 4
-  %v53 = alloca [8 x i8], align 4
+  %v53 = getelementptr inbounds i8, ptr %ret, i64 0
   %t0 = sitofp i32 5 to float
   %t1 = sitofp i32 6 to float
   %t2 = call ptr @"??0Both@@QEAA@MM@Z"(ptr %m0, float %t0, float %t1)
   %t3 = getelementptr inbounds i8, ptr %m0, i64 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v53, ptr align 4 %t3, i64 8, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v53, i64 8, i1 false)
   ret void
 }
 

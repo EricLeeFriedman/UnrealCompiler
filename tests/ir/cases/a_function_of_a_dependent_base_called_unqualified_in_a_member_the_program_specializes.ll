@@ -97,7 +97,7 @@ L6:
 define linkonce_odr dso_local void @"?GetPins@DigestBridge@@SA?AU?$Arr@PEBUPin@@@@PEBUNode@@@Z"(ptr sret([32 x i8]) align 8 %ret, ptr %a0) comdat {
 L0:
   %v29 = alloca ptr, align 8
-  %v31 = alloca [32 x i8], align 8
+  %v31 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v29, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v31, i8 0, i64 32, i1 false)
   %t0 = load ptr, ptr %v29, align 8
@@ -118,7 +118,6 @@ L0:
   store ptr %t10, ptr %t13, align 8
   %t14 = getelementptr inbounds i8, ptr %v31, i64 24
   store i32 2, ptr %t14, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v31, i64 32, i1 false)
   ret void
 }
 
@@ -160,8 +159,6 @@ L0:
 }
 
 $"?Validate@?$Translator@UOtherBridge@@@@QEAA_NPEBUNode@@@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

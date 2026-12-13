@@ -57,7 +57,7 @@ define linkonce_odr dso_local void @"??HSet@@QEBA?AU0@AEBU0@@Z"(ptr %this, ptr s
 L0:
   %this.addr = alloca ptr, align 8
   %v25 = alloca ptr, align 8
-  %v27 = alloca [4 x i8], align 4
+  %v27 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v25, align 8
   %t0 = load ptr, ptr %this.addr, align 8
@@ -66,7 +66,6 @@ L0:
   %t3 = load i32, ptr %t2, align 4
   %t4 = or i32 %t1, %t3
   store i32 %t4, ptr %v27, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v27, i64 4, i1 false)
   ret void
 }
 
@@ -94,7 +93,7 @@ define linkonce_odr dso_local void @"??H?$SetBase@USet@@@@QEBA?AUSet@@AEBUKind@@
 L0:
   %this.addr = alloca ptr, align 8
   %v19 = alloca ptr, align 8
-  %v21 = alloca [4 x i8], align 4
+  %v21 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v19, align 8
   %t0 = load ptr, ptr %this.addr, align 8
@@ -104,13 +103,10 @@ L0:
   %t4 = shl i32 1, %t3
   %t5 = or i32 %t1, %t4
   store i32 %t5, ptr %v21, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v21, i64 4, i1 false)
   ret void
 }
 
 $"??H?$SetBase@USet@@@@QEBA?AUSet@@AEBUKind@@@Z" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

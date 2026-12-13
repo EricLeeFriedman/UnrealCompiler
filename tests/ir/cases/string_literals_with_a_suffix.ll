@@ -99,7 +99,7 @@ define linkonce_odr dso_local void @"??__K_v@@YA?AUView@@PEBD_K@Z"(ptr sret([16 
 L0:
   %v19 = alloca ptr, align 8
   %v20 = alloca i64, align 8
-  %v22 = alloca [16 x i8], align 8
+  %v22 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v19, align 8
   store i64 %a1, ptr %v20, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v22, i8 0, i64 16, i1 false)
@@ -108,7 +108,6 @@ L0:
   %t1 = getelementptr inbounds i8, ptr %v22, i64 8
   %t2 = load i64, ptr %v20, align 8
   store i64 %t2, ptr %t1, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v22, i64 16, i1 false)
   ret void
 }
 

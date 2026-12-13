@@ -26,14 +26,13 @@ L0:
 define linkonce_odr dso_local void @"??BLazy@@QEBA?AUName@@XZ"(ptr %this, ptr sret([4 x i8]) align 4 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v18 = alloca [4 x i8], align 4
+  %v18 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v18, i8 0, i64 4, i1 false)
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %t0, align 4
   %t2 = mul nsw i32 %t1, 2
   store i32 %t2, ptr %v18, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v18, i64 4, i1 false)
   ret void
 }
 
@@ -42,8 +41,6 @@ $"??BLazy@@QEBA?AUName@@XZ" = comdat any
 $"?Event@Consts@@2ULazy@@B" = comdat any
 
 @"?Event@Consts@@2ULazy@@B" = linkonce_odr dso_local constant [4 x i8] c"\15\00\00\00", comdat, align 4
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

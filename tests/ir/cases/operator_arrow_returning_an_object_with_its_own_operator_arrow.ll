@@ -151,13 +151,12 @@ $"??1BoxPtr@@QEAA@XZ" = comdat any
 define linkonce_odr dso_local void @"??COuter@@QEBA?AUSmall@@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v47 = alloca [8 x i8], align 8
+  %v47 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v47, i8 0, i64 8, i1 false)
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
   store ptr %t1, ptr %v47, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v47, i64 8, i1 false)
   ret void
 }
 

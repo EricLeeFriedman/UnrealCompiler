@@ -23,7 +23,7 @@ L0:
 define dso_local void @"?load_four@@YA?AUFourFloats@@PEBM@Z"(ptr sret([16 x i8]) align 4 %ret, ptr %a0) {
 L0:
   %v64 = alloca ptr, align 8
-  %v66 = alloca [16 x i8], align 4
+  %v66 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v64, align 8
   %t0 = load ptr, ptr %v64, align 8
   %t1 = sext i32 0 to i64
@@ -61,7 +61,6 @@ L0:
   %t30 = mul i64 %t29, 4
   %t31 = getelementptr inbounds i8, ptr %v66, i64 %t30
   store float %t28, ptr %t31, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v66, i64 16, i1 false)
   ret void
 }
 
@@ -277,7 +276,7 @@ $"?clamp@Time@@SAMM@Z" = comdat any
 define linkonce_odr dso_local void @"?make@Source@@SA?AU1@H@Z"(ptr sret([8 x i8]) align 4 %ret, i32 %a0) comdat {
 L0:
   %v42 = alloca i32, align 4
-  %v48 = alloca [8 x i8], align 4
+  %v48 = getelementptr inbounds i8, ptr %ret, i64 0
   store i32 %a0, ptr %v42, align 4
   %t0 = call ptr @"??0Source@@QEAA@XZ"(ptr %v48)
   %t1 = load i32, ptr %v42, align 4
@@ -286,7 +285,6 @@ L0:
   %t3 = load i32, ptr %v42, align 4
   %t4 = getelementptr inbounds i8, ptr %v48, i64 4
   store i32 %t3, ptr %t4, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %v48, i64 8, i1 false)
   ret void
 }
 

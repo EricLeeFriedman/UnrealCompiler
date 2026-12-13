@@ -48,7 +48,7 @@ define linkonce_odr dso_local void @"??$Create@UEd@@$$V@Del@@SA?AU0@PEAUEd@@P81@
 L0:
   %v38 = alloca ptr, align 8
   %v40 = alloca ptr, align 8
-  %v52 = alloca [16 x i8], align 8
+  %v52 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v38, align 8
   store ptr %a1, ptr %v40, align 8
   %t0 = load ptr, ptr %v38, align 8
@@ -61,7 +61,6 @@ L0:
   %t5 = load ptr, ptr %v38, align 8
   %t6 = load ptr, ptr %v40, align 8
   call void %t6(ptr %t5)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v52, i64 16, i1 false)
   ret void
 }
 
@@ -117,7 +116,7 @@ L0:
   %v40 = alloca ptr, align 8
   %v80 = alloca i32, align 4
   %v81 = alloca i8, align 1
-  %v52 = alloca [16 x i8], align 8
+  %v52 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %a0, ptr %v38, align 8
   store ptr %a1, ptr %v40, align 8
   store i32 %a2, ptr %v80, align 4
@@ -136,7 +135,6 @@ L0:
   %t9 = load i8, ptr %v81, align 1
   %t10 = trunc i8 %t9 to i1
   call void %t7(ptr %t6, i32 %t8, i1 zeroext %t10)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v52, i64 16, i1 false)
   ret void
 }
 
@@ -191,6 +189,4 @@ L0:
   musttail call void (ptr, ...) %function(ptr %this, ...)
   ret void
 }
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

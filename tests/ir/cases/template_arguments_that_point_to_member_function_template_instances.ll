@@ -440,7 +440,7 @@ $"??$Steal@UFFew@@@Q@@QEAA?AUV@@XZ" = comdat any
 define linkonce_odr dso_local void @"??$PopImpl@$0EA@@Q@@QEAA?AUV@@XZ"(ptr %this, ptr sret([16 x i8]) align 8 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v39 = alloca [16 x i8], align 8
+  %v39 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v39, i8 0, i64 16, i1 false)
   store ptr null, ptr %v39, align 8
@@ -467,7 +467,6 @@ L4:
   store i32 %t10, ptr %t8, align 4
   br label %L5
 L5:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v39, i64 16, i1 false)
   ret void
 }
 
@@ -476,7 +475,7 @@ $"??$PopImpl@$0EA@@Q@@QEAA?AUV@@XZ" = comdat any
 define linkonce_odr dso_local void @"??$PopImpl@$0EB@@Q@@QEAA?AUV@@XZ"(ptr %this, ptr sret([16 x i8]) align 8 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v39 = alloca [16 x i8], align 8
+  %v39 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v39, i8 0, i64 16, i1 false)
   store ptr null, ptr %v39, align 8
@@ -503,7 +502,6 @@ L4:
   store i32 %t10, ptr %t8, align 4
   br label %L5
 L5:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v39, i64 16, i1 false)
   ret void
 }
 
@@ -512,7 +510,7 @@ $"??$PopImpl@$0EB@@Q@@QEAA?AUV@@XZ" = comdat any
 define linkonce_odr dso_local void @"??$PopImpl@$03@Q@@QEAA?AUV@@XZ"(ptr %this, ptr sret([16 x i8]) align 8 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v39 = alloca [16 x i8], align 8
+  %v39 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v39, i8 0, i64 16, i1 false)
   store ptr null, ptr %v39, align 8
@@ -539,7 +537,6 @@ L4:
   store i32 %t10, ptr %t8, align 4
   br label %L5
 L5:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v39, i64 16, i1 false)
   ret void
 }
 
@@ -548,7 +545,7 @@ $"??$PopImpl@$03@Q@@QEAA?AUV@@XZ" = comdat any
 define linkonce_odr dso_local void @"??$PopImpl@$04@Q@@QEAA?AUV@@XZ"(ptr %this, ptr sret([16 x i8]) align 8 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v39 = alloca [16 x i8], align 8
+  %v39 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v39, i8 0, i64 16, i1 false)
   store ptr null, ptr %v39, align 8
@@ -575,7 +572,6 @@ L4:
   store i32 %t10, ptr %t8, align 4
   br label %L5
 L5:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v39, i64 16, i1 false)
   ret void
 }
 

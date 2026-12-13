@@ -869,12 +869,11 @@ $"??1It@Count@@QEAA@XZ" = comdat any
 define linkonce_odr dso_local void @"?begin@Pairs@@QEBA?AUIt@1@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v69 = alloca [8 x i8], align 8
+  %v69 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v69, i8 0, i64 8, i1 false)
   %t0 = load ptr, ptr %this.addr, align 8
   store ptr %t0, ptr %v69, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v69, i64 8, i1 false)
   ret void
 }
 
@@ -883,7 +882,7 @@ $"?begin@Pairs@@QEBA?AUIt@1@XZ" = comdat any
 define linkonce_odr dso_local void @"?end@Pairs@@QEBA?AUIt@1@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v70 = alloca [8 x i8], align 8
+  %v70 = getelementptr inbounds i8, ptr %ret, i64 0
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v70, i8 0, i64 8, i1 false)
   %t0 = load ptr, ptr %this.addr, align 8
@@ -891,7 +890,6 @@ L0:
   %t2 = mul i64 %t1, 8
   %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
   store ptr %t3, ptr %v70, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %v70, i64 8, i1 false)
   ret void
 }
 

@@ -325,6 +325,7 @@ struct Expr {
     u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
     u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
                         // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])
+    u32 designated;     // a list whose first initializer is designated, "{.X = 1}": the name, X
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 
@@ -685,6 +686,9 @@ struct OverloadResult {
                             // each other, function_templates_surely_tied)
     u8 user_operands;  // Chosen: bit i if argument i (operand i, for an operator) goes through a
                        // constructor or a conversion function, or into an ellipsis
+    bool list_inner;   // Chosen with list_element: the one argument is a list in braces whose
+                       // elements fill the std::initializer_list, not the arguments themselves
+                       // ("T{{a, b}}" where no element is made from {a, b}, [over.match.list])
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;

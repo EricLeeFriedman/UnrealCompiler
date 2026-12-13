@@ -3976,6 +3976,10 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         }
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
+    u32 first = p->nodes.data[node].first;
+    if (first != 0 && p->nodes.data[first].kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {
+        list.designated = tok_at(s, p->nodes.data[first].tok).ident;
+    }
     list.list_uniform = uniform && items != 0 && canonical_type(s, list.type).builtin != Builtin::Void;
     if (items >= 2 && items <= 8 && recorded == items) {
         // (Each initializer's type, for judging a constructor of a parameter's class.)
@@ -8256,6 +8260,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                         }
                         if (argc != 1) continue;
                         r.list_element = element.type;
+                        r.list_inner = braces;
                         return r;
                     }
                 }

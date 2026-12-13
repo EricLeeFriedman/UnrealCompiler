@@ -1021,6 +1021,17 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         // "{}", it is a zero: no conversion at all, [over.ics.list]. "LockWrite({})" given a
         // pointer or a TArrayView.)
         TypeKind target_kind = type_of(s, target).kind;
+        if (arg.designated != 0) {
+            // "{.X = 1}" makes only an object of a class that has a member X, [dcl.init.aggr]/3.1:
+            // no number or pointer, and no class without one.
+            if (target_kind != TypeKind::Record) return conv_of(target_kind == TypeKind::Array ? Rank::Unknown : Rank::None);
+            const Type rc = type_of(s, target);
+            u32 member = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            Found found = lookup_in_class(s, rc.a, rc.d, arg.designated, &member, &member_inst, &why, 0);
+            if (found == Found::No || (found == Found::Yes && s->p->decls.data[member].kind != DeclKind::Field)) return conv_of(Rank::None);
+        }
         if (arg.list_count == 0 && (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
             Conv c = conv_of(Rank::Exact);
             c.is_ref = is_ref;

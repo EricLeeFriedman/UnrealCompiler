@@ -5342,7 +5342,21 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             bool plain_address = false;
             if (number && sc.kind == kPointer && d.init != 0 && plain_init) {
                 u32 inner = number_init;
-                for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+                // (Through casts too: "const LPSTR vsViewKindTextView = (char*) "{7651A703-...}";"
+                // of a type library's header.)
+                for (u32 steps = 0; steps < 8 && inner != 0; ++steps) {
+                    NodeKind kind = p->nodes.data[inner].kind;
+                    if (kind == NodeKind::Paren) {
+                        inner = p->nodes.data[inner].first;
+                    } else if ((kind == NodeKind::CStyleCast || kind == NodeKind::NamedCast) && p->nodes.data[inner].first != 0) {
+                        u32 operand = p->nodes.data[p->nodes.data[inner].first].next;
+                        for (u32 k = 0; k < 8 && operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren; ++k) operand = p->nodes.data[operand].first;
+                        if (operand == 0 || p->nodes.data[operand].kind != NodeKind::String) break;
+                        inner = operand;
+                    } else {
+                        break;
+                    }
+                }
                 u64 at = arena_pos(e->scratch);
                 plain_address = (inner != 0 && p->nodes.data[inner].kind == NodeKind::String) || address_constant(e->m, number_init, declared).len != 0;
                 arena_reset_to(e->scratch, at);

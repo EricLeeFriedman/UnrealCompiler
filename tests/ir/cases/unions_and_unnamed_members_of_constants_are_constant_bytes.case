@@ -1,0 +1,28 @@
+// DirectXMath's "XMGLOBALCONST XMVECTORF32 g_XMSinCoefficients0 = { { { ... } } };", a struct
+// whose unnamed union holds a float[4] and an __m128: the bytes of a constant, as clang has
+// it. It was made when the program started; another file's copy of it was the constant one
+// the linker kept, and ProxyLODMeshReduction.dll crashed writing it.
+typedef float V __attribute__((__vector_size__(16), __aligned__(16)));
+struct alignas(16) F32 {
+  union { float f[4]; V v; };
+  operator const float*() const { return f; }
+};
+extern const __declspec(selectany) F32 Sin0 = { { { -0.16666667f, +0.0083333310f, -0.00019840874f, +2.7525562e-06f } } };
+extern const __declspec(selectany) F32 One = { { { 1.0f, 2.0f, 3.0f, 4.0f } } };
+union U { int i; float f; };
+const U Named = { .f = 2.0f };
+const U First = { 5 };
+const U Empty = {};
+struct P { int tag; union { short s[2]; int whole; }; struct { char a, b; }; };
+const P Parts = { 7, { { 1, 2 } }, { 'x', 'y' } };
+const P Short = { 9 };
+int run() {
+  int r = 0;
+  if (Sin0.f[0] < -0.16f && Sin0[3] > 0.0f) r += 1;
+  if (One[1] == 2.0f && One.v[3] == 4.0f) r += 2;
+  if (Named.f == 2.0f) r += 4;
+  if (First.i == 5 && Empty.i == 0) r += 8;
+  if (Parts.tag == 7 && Parts.s[1] == 2 && Parts.b == 'y') r += 16;
+  if (Short.tag == 9 && Short.whole == 0 && Short.a == 0) r += 32;
+  return r;
+}

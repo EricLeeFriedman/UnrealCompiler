@@ -15779,6 +15779,8 @@ static bool member_declared_exported(Sema* s, u32 decl, u32 inst) {
     return false;
 }
 
+static bool member_of_explicit_specialization(Sema* s, u32 decl);
+
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
@@ -15792,6 +15794,11 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         // A function template's instance the program specializes itself, or a member of a
         // class template's instance that it defines for that instance, is a function like
         // any other: this object file's, unless it is inline.
+        return "dso_local ";
+    }
+    // (So is a static data member of a class template's explicit specialization defined
+    // outside it, "const TCHAR* ::Metasound::TDataReferenceTypeInfo<bool>::TypeName = ...;".)
+    if (inst != 0 && !is_function && !in_class && !declared_inline(s, decl) && !has_specifier(s, decl, Kw::constexpr_) && member_of_explicit_specialization(s, decl)) {
         return "dso_local ";
     }
     if (inst != 0) {
@@ -15814,7 +15821,9 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         }
         return "dso_local ";
     }
-    if (has_specifier(s, decl, Kw::static_)) return "internal ";
+    // (Or a function declared static before, "static bool IsTerminated(...)" in a namespace
+    // and defined after by a qualified name: internal still.)
+    if (has_specifier(s, decl, Kw::static_) || (is_function && static_namespace_function(s, decl))) return "internal ";
     // (An operator== declared "= default" in its class, a friend: inline, as one defined there is.)
     if (is_function && (d.flags & kDeclFriend) && defaulted_special(s, decl) != 0) {
         *comdat = true;

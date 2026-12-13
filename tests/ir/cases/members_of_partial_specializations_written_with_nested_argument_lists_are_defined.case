@@ -1,0 +1,31 @@
+// "template <typename T> bool FAttributeStorage::TAttributeHandle<T,
+// std::enable_if_t<TIsNonEnumType<T>>>::IsValid() const" and "template INTERCHANGECORE_API bool
+// FAttributeStorage::TAttributeHandle<X>::IsValid() const;" (AttributeStorage.cpp): a member of
+// a partial specialization whose arguments end in ">>" before "::" is that specialization's, so
+// it is defined where it is used and where it is instantiated explicitly.
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> constexpr bool IsNum = sizeof(T) <= 8;
+struct Storage {
+  template <class T, class E = void> class Handle;
+  template <class T> class Handle<T, enable_if_t<IsNum<T>>> {
+  public:
+    Handle();
+    bool IsValid() const;
+    T Get() const;
+    T V;
+  };
+};
+template <class T> Storage::Handle<T, enable_if_t<IsNum<T>>>::Handle() : V(3) {}
+template <class T> bool Storage::Handle<T, enable_if_t<IsNum<T>>>::IsValid() const { return V != 0; }
+template <class T> T Storage::Handle<T, enable_if_t<IsNum<T>>>::Get() const { return V; }
+template __declspec(dllexport) Storage::Handle<int>::Handle();
+template __declspec(dllexport) bool Storage::Handle<int>::IsValid() const;
+template __declspec(dllexport) int Storage::Handle<int>::Get() const;
+template __declspec(dllexport) bool Storage::Handle<double>::IsValid() const;
+int run() {
+  Storage::Handle<short> h;
+  Storage::Handle<int> i;
+  return h.IsValid() && h.Get() == 3 && i.Get() == 3 ? 0 : 1;
+}

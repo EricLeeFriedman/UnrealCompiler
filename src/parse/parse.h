@@ -372,6 +372,13 @@ inline constexpr u8 kClassInstantiation = 1 << 7;
 // token before the one it names is the last of the arguments, not the closer.
 inline constexpr u32 kCloserSplit = 0x80000000u;
 
+// How many template argument lists a token closes: 2 for ">>", and for a '>' that is what is
+// left of a ">>" whose first '>' closed a list (close_angle marks it kPpSplitGreater).
+inline u32 angles_closed(const PpToken& t) {
+    if (t.kind == Tok::GreaterGreater) return 2;
+    return t.kind == Tok::Greater ? 1u + ((t.flags & kPpSplitGreater) != 0) : 0;
+}
+
 // #pragma pack from token `tok` on: the maximum field alignment, 0 for the default.
 struct PackChange {
     u32 tok;

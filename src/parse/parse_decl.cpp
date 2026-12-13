@@ -121,8 +121,7 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
     u32 open = close;
     for (;; --open) {
         Tok kind = p->toks.data[open].kind;
-        if (kind == Tok::Greater) ++depth;
-        if (kind == Tok::GreaterGreater) depth += 2;
+        depth += angles_closed(p->toks.data[open]);
         if (kind == Tok::Less && --depth == 0) break;
         if (open == 0) return 0;
     }
@@ -140,8 +139,8 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
         for (; end < p->toks.count; ++end) {
             Tok kind = p->toks.data[end].kind;
             if (kind == Tok::Less) ++level;
-            if (kind == Tok::Greater || kind == Tok::GreaterGreater) {
-                level -= level < 2 || kind == Tok::Greater ? 1 : 2;
+            if (u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
+                level -= level < closed ? level : closed;
                 if (level == 0) break;
             }
         }
@@ -166,8 +165,7 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
     u32 open = close;
     for (;; --open) {
         Tok kind = p->toks.data[open].kind;
-        if (kind == Tok::Greater) ++depth;
-        if (kind == Tok::GreaterGreater) depth += 2;
+        depth += angles_closed(p->toks.data[open]);
         if (kind == Tok::Less && --depth == 0) break;
         if (open == 0) return 0;
     }
@@ -182,8 +180,8 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
         for (; end < p->toks.count; ++end) {
             Tok kind = p->toks.data[end].kind;
             if (kind == Tok::Less) ++level;
-            if (kind == Tok::Greater || kind == Tok::GreaterGreater) {
-                level -= level < 2 || kind == Tok::Greater ? 1 : 2;
+            if (u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
+                level -= level < closed ? level : closed;
                 if (level == 0) break;
             }
         }

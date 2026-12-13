@@ -365,8 +365,8 @@ static bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
     u32 depth = 0;
     for (u32 t = tok - 2, steps = 0; t > 0 && steps < 512; --t, ++steps) {
         Tok kind = tok_at(s, t).kind;
-        if (kind == Tok::Greater) ++depth;
-        if (kind == Tok::GreaterGreater) depth += 2;
+        // (A '>' left of a ">>" closes two lists: "Handle<T, enable_if_t<IsNum<T>>>::IsValid".)
+        depth += angles_closed(tok_at(s, t));
         if (kind == Tok::Less && --depth == 0) {
             *first = t + 1;
             *end = tok - 2;

@@ -345,6 +345,7 @@ void look_end(Parser* p, const Mark& mark) {
         u32 entry = p->split_log.pop();
         PpToken* t = &p->toks.data[entry >> 8];
         t->kind = static_cast<Tok>(entry & 0xFF);
+        t->flags &= static_cast<u16>(~kPpSplitGreater);
         t->loc -= 1;
         t->length += 1;
     }
@@ -400,6 +401,7 @@ bool close_angle(Parser* p) {
         default: return fail(p, "expected '>'");
     }
     if (p->tentative != 0) p->split_log.push((p->pos << 8) | static_cast<u32>(t->kind));
+    if (t->kind == Tok::GreaterGreater) t->flags |= kPpSplitGreater;  // (see angles_closed)
     t->kind = rest;
     t->loc += 1;
     t->length -= 1;

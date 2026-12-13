@@ -1,0 +1,11 @@
+// "delete[] DebugComponents;" of objects whose class has a virtual destructor (MovieScene's
+// FComponentHeader): each object is ended by its class's destructor, from the last, and the
+// memory freed.
+int g_log = 0;
+struct Base { virtual ~Base() { g_log = g_log * 10 + 1; } int k = 0; };
+struct Comp : Base { ~Comp() override { g_log = g_log * 10 + 2; } int v = 5; };
+struct Header { Comp* Debug = nullptr; ~Header() { if (Debug) delete[] Debug; } };
+int run() {
+  { Header h; h.Debug = new Comp[2]; }
+  return g_log;
+}

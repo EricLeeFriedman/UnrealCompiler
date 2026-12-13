@@ -1,0 +1,19 @@
+// "Key(InvalidKey), Index(InvalidIndex)" for "const FRigElementKey& Key; const int32& Index;"
+// with "inline static constexpr int32 InvalidIndex = INDEX_NONE;" (ControlRig's
+// FRigElementKeyAndIndex): the reference is bound to the variable itself, inline, and its
+// address is the same everywhere.
+struct K { int Name; int Type; K(int n, int t) : Name(n), Type(t) {} };
+struct KI {
+  inline static const K InvalidKey = K(7, 2);
+  inline static constexpr int InvalidIndex = -1;
+  KI() : Key(InvalidKey), Index(InvalidIndex) {}
+  KI(const K& k, const int& i) : Key(k), Index(i) {}
+  const K& Key;
+  const int& Index;
+};
+int run() {
+  KI a;
+  int i = 3; K k(1, 1);
+  KI b(k, i);
+  return a.Key.Name * 100 + a.Index * 10 + (&a.Index == &KI::InvalidIndex ? 5 : 0) + b.Index + (&a.Key == &KI::InvalidKey ? 1000 : 0);
+}

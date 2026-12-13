@@ -1,0 +1,12 @@
+// "CreateLambda([InTooltipText](...) { return InTooltipText; })" (Sequencer's FChannelGroupModel):
+// the lambda takes any arguments, objects among them, through its ellipsis.
+struct Guid { unsigned a, b, c, d; };
+struct SeqId { unsigned v; };
+template <typename F> int Invoke(F& f, void* p, Guid g, SeqId s) { return f(p, g, s); }
+int run() {
+  int captured = 9;
+  auto l = [captured](...) { return captured; };
+  Guid g = {1, 2, 3, 4};
+  SeqId s = {5};
+  return Invoke(l, nullptr, g, s) + l() * 10;
+}

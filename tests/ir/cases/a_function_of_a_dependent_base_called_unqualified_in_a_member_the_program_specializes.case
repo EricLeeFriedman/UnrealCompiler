@@ -1,0 +1,32 @@
+// "for (const FPin* Pin : GetPins(NodeToValidate))" in "template <> bool
+// TNiagaraHlslTranslator<FNiagaraCompilationDigestBridge>::ValidateTypePins(...)" (Niagara's HLSL
+// translator): GetPins is a static member of the instance's base GraphBridge, found there.
+template <class T> struct Arr { T d[3]; int n; T* begin() { return d; } T* end() { return d + n; } };
+struct Pin { int cat; };
+struct Node { Pin p[2]; };
+struct DigestBridge {
+  using FPin = Pin; using FNode = Node;
+  static Arr<const FPin*> GetPins(const FNode* N) { Arr<const FPin*> a{}; a.d[0] = &N->p[0]; a.d[1] = &N->p[1]; a.n = 2; return a; }
+};
+struct OtherBridge { using FPin = Pin; using FNode = Node; static Arr<const FPin*> GetPins(const FNode*) { return Arr<const FPin*>{}; } };
+struct Base { int errors = 0; };
+template <typename GraphBridge>
+class Translator : public Base, private GraphBridge {
+  using typename GraphBridge::FPin;
+  using typename GraphBridge::FNode;
+public:
+  bool Validate(const FNode* N);
+};
+template <typename GraphBridge> bool Translator<GraphBridge>::Validate(const FNode*) { return true; }
+template <>
+bool Translator<DigestBridge>::Validate(const FNode* N) {
+  bool ok = true;
+  for (const FPin* P : GetPins(N)) { if (P->cat == 0) { ok = false; ++errors; } }
+  return ok;
+}
+int run() {
+  Node n{{{1}, {0}}};
+  Translator<DigestBridge> t;
+  Translator<OtherBridge> o;
+  return (t.Validate(&n) ? 1 : 0) + t.errors * 10 + (o.Validate(&n) ? 100 : 0);
+}

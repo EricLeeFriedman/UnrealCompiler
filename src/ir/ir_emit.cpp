@@ -370,6 +370,10 @@ struct Emit {
     u32 pack_first_slot;         //   the number its first element's slot goes by ("%v<n>": past every declaration's),
     u32 pack_count;              //   how many parameters it is in this instance,
     u32 pack_type_at;            //   and where their types are in Sema::type_lists
+    u32 pack2_param;             // a second parameter pack after it, "TRead<M>... InMetaData,
+    u32 pack2_first_slot;        //   TRead<C>... Components": as the first's (its slots after
+    u32 pack2_count;             //   the first's), named alone, not captured
+    u32 pack2_type_at;
     bool lambdas_prepared;       // the closures of the lambdas written in the body are laid out
     bool pack_captured;          // a lambda's function: the pack is the enclosing function's, whose elements
                                  //   it captures; each slot holds the address of the element or its copy
@@ -3280,6 +3284,18 @@ QualType declared_type(Emit* e, u32 decl) {
         // "auto f = [...] { ... };": the lambda's closure type, which is known where it is written.
         const Decl& d = e->s->p->decls.data[decl];
         if (d.kind == DeclKind::Var && d.init != 0 && e->s->p->nodes.data[d.init].kind == NodeKind::Lambda) {
+            // (Named inside "pattern...", one declared before it, "auto lane = [&](size_t i) {
+            // ... }; return { lane(I)... };": one class for every element, as auto_variable
+            // reads it.)
+            const Typer& t = e->typer;
+            if (t.pack_at != 0 && (t.lambda_count == 0 || d.tok < e->s->p->nodes.data[t.lambdas[t.lambda_count - 1]].tok)) {
+                Typer outside = t;
+                outside.pack_at = 0;
+                PacksAside kept = packs_aside_begin(e->s);
+                Expr made = body_expr(&outside, d.init);
+                packs_aside_end(e->s, kept);
+                if (made.type != 0) return made.type & ~kQualMask;
+            }
             Expr made = body_expr(&e->typer, d.init);
             if (made.type != 0) return made.type & ~kQualMask;
         }
@@ -4767,6 +4783,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             }
         }
         bool object = canonical_type(s, var_type).kind == TypeKind::Record;
+        // (An array, "template <typename T> static constexpr TBinarySignature<T> BinaryCompare[] =
+        // {...}" of PCG's grammar selection: made as a variable of a namespace is.)
+        bool array = var_c.kind == TypeKind::Array && !(var_c.flags & kTypeIncomplete);
         if (object) {
             // An object that is all zeros and needs no ending: one with no table of virtual
             // functions and no destructor to run (std::atomic<uint8>, which "ensure" keeps).
@@ -4775,7 +4794,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0 || needs_destruction(s, var_type, 0)) {
                 return fail(e, "a variable template's specialization of this type");
             }
-        } else if (var_scalar.kind == kNone || var_scalar.kind == kVoid) {
+        } else if (!array && (var_scalar.kind == kNone || var_scalar.kind == kVoid)) {
             return fail(e, "a variable template's specialization of this type");
         }
         u32 init = p->decls.data[pattern].init;
@@ -4783,8 +4802,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             NodeKind init_kind = p->nodes.data[init].kind;
-            bool zero = init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0);
-            if (!zero && !object) return fail(e, "a variable template's specialization with an initializer that is not zero");
+            bool zero = !array && (init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0));
+            if (!zero && !object && !array) return fail(e, "a variable template's specialization with an initializer that is not zero");
             if (!zero && !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
         }
         Str name = mangled(e, pattern, var_inst);
@@ -4845,6 +4864,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // A parameter pack, named inside "pattern...": the parameter the element being
         // generated is.
         u32 at = e->typer.pack_at;
+        if (decl != 0 && decl == e->pack2_param) {
+            if (at == 0 || at > e->pack2_count) return fail(e, "a parameter pack named where its elements are not gone through");
+            QualType element = s->type_lists.data[e->pack2_type_at + at - 1];
+            return local_value(e, e->pack2_first_slot + at - 1, element);
+        }
         if (decl != e->pack_param || at == 0 || at > e->pack_count) return fail(e, "a parameter pack named where its elements are not gone through");
         QualType element = s->type_lists.data[e->pack_type_at + at - 1];
         if (e->pack_captured && is_reference(s, element)) element = canonical_type(s, element).a;
@@ -5000,6 +5024,38 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
             if (sc.kind != kNone && eval_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant(e, typed.type, value.bits);
+        }
+        if (node == e->place_of && p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner &&
+            (has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, decl, Kw::inline_)) && (qt_quals(canonical(s, declared)) & kQualConst) &&
+            !is_reference(s, declared) && !decl_is_dependent(s, decl)) {
+            // The object of a number that is a static member with its value in its class, wanted
+            // as an object, "Index(InvalidIndex)" for a "const int32&" member or "&C::Max": the
+            // variable itself, inline, which each object file that uses it defines.
+            Scalar sc = scalar_of(s, declared);
+            if (sc.kind == kInt || sc.kind == kBool || sc.kind == kFloat || sc.kind == kPointer) {
+                Str global = mangled(e, decl, 0);
+                if (global.len == 0) return fail(e, "a variable with no mangled name yet");
+                u64 at = arena_pos(e->m->out);
+                emit_variable(e->m, decl);
+                u64 len = arena_pos(e->m->out) - at;
+                if (len != 0) {
+                    char* text = static_cast<char*>(arena_push(e->m->scratch, len, 1));
+                    std::memcpy(text, e->m->out->base + at, len);
+                    arena_reset_to(e->m->out, at);
+                    e->m->static_definitions.push(Str{text, len});
+                }
+                note_used(e->m, global, decl, 0, false);
+                char* global_text = static_cast<char*>(arena_push(e->scratch, global.len + 3, 1));
+                global_text[0] = '@';
+                global_text[1] = '"';
+                std::memcpy(global_text + 2, global.data, global.len);
+                global_text[global.len + 2] = '"';
+                v.text = Str{global_text, global.len + 3};
+                v.type = declared;
+                v.scalar = sc;
+                v.is_lvalue = true;
+                return v;
+            }
         }
         // (A static member declared "inline" in its class with its value there, which is not a
         // constant known here, "inline static const FName GroupName = "Transform";": each object
@@ -5785,6 +5841,23 @@ Val assign_expr(Emit* e, u32 node) {
                 if (!from.is_lvalue || !left.is_lvalue) return fail(e, "an assignment of an object from something that is not one of its class");
                 e->moving = true;
                 copy_bytes(e, left.text, from.text, plain_layout(s, to.type), true);
+                e->moving = false;
+                return left;
+            }
+            u64 part_offset = 0;
+            bool part_down = false;
+            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Record &&
+                class_offset(s, given.type & ~kQualMask, to.type & ~kQualMask, &part_offset, &part_down) && !part_down &&
+                !in_virtual_base(s, given.type & ~kQualMask, to.type & ~kQualMask)) {
+                // (From an object of a class derived from it, "Path = FSoftClassPath(...)": its
+                // part of this class, moved from.)
+                Val from = expr(e, n.last);
+                Val left = expr(e, n.first);
+                if (e->why != nullptr) return Val{};
+                if (!from.is_lvalue || !left.is_lvalue) return fail(e, "an assignment of an object from something that is not one of its class");
+                Str part = offset_address(e, from.text, part_offset);
+                e->moving = true;
+                copy_bytes(e, left.text, part, layout, true);
                 e->moving = false;
                 return left;
             }
@@ -7108,6 +7181,12 @@ Val through_conversion_to(Emit* e, Val object, QualType to) {
         QualType type = exact != 0 ? decl_type(s, exact, inst) : 0;
         bool const_object = (qt_quals(canonical(s, object.type)) & kQualConst) != 0;
         if (type != 0 && !is_unresolved(s, type) && (!const_object || (canonical_type(s, type).flags & kTypeConst))) fn = exact;
+    }
+    // (To a number, of several: those to what converts to a number, not to a scoped enumeration.)
+    const Type tc = canonical_type(s, to);
+    if (fn == 0 && tc.kind == TypeKind::Builtin && scalar_of(s, to).kind != kBool) {
+        fn = class_number_function(s, object.type, false, &inst);
+        if (fn == 0) fn = class_number_function(s, object.type, true, &inst);
     }
     if (fn == 0) return through_conversion(e, object, true);
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
@@ -8942,7 +9021,9 @@ Val delete_expr(Emit* e, u32 node) {
                     table_at = tables.data[t].offset;
                 }
             }
-            if (by_table && is_array) return fail(e, "delete of an array of objects with virtual destructors");
+            // ("delete[]" of objects whose class is the one written, as it must be for an array:
+            // each is ended by that class's destructor and the memory freed here, as clang does.)
+            if (is_array) by_table = false;
         }
         if (!by_table && own_allocation(s, held, is_array ? kNameOperatorDeleteArray : kNameOperatorDelete)) {
             // The class's own operator delete: through the destructor "delete" calls, which
@@ -10061,7 +10142,13 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             return;
         }
     }
+    // (A name is wanted as its object, "Index(InvalidIndex)" of a constant static member.)
+    u32 named = init;
+    while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+    u32 outer_place = e->place_of;
+    e->place_of = p->nodes.data[named].kind == NodeKind::Name ? named : 0;
     Val object = expr(e, init);
+    e->place_of = outer_place;
     if (e->why != nullptr) return;
     if (!object.is_lvalue) {
         fail(e, "a member that is a reference bound to a temporary");
@@ -11293,6 +11380,7 @@ Val expr(Emit* e, u32 node) {
                 if (tok_at(s, tok).kind != Tok::Identifier) continue;
                 u32 named = p->tok_ref.data[tok];
                 if (named == e->pack_param) return constant(e, counted.type, e->pack_count);
+                if (named != 0 && named == e->pack2_param) return constant(e, counted.type, e->pack2_count);
                 // (Or of its own template parameter pack that pack's type expands, "sizeof...(TArgs)"
                 // of "TArgs&&... Args".)
                 if (named != 0 && p->decls.data[named].kind == DeclKind::TemplateTypeParam && (p->decls.data[named].flags & kDeclPack)) {
@@ -12877,6 +12965,8 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             p->nodes.data[written.first].kind != NodeKind::InitList) {
             init = written.first;
         }
+        // ("auto f = ([=] { ... });", Sequencer's DrawFrameMarkers: the lambda in parentheses.)
+        while (p->nodes.data[init].kind == NodeKind::Paren && p->nodes.data[init].first != 0) init = p->nodes.data[init].first;
         Val made = expr(e, init);
         if (e->why != nullptr) return;
         if (!made.is_lvalue || canonical(s, made.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
@@ -13196,6 +13286,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         }
         Val object = with_address(e, expr(e, init));
         if (e->why != nullptr) return;
+        bool number_held = false;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
             // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
             // type referred to made of it, which lives as long as the function, so as long as
@@ -13217,6 +13308,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             object.type = referred;
             object.scalar = held;
             object.is_lvalue = true;
+            number_held = true;
         }
         if (!object.is_lvalue) {
             fail(e, "a reference bound to a temporary");
@@ -13228,7 +13320,9 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
         // (Bound to an lvalue, "T& r = c ? *p : Make(Default());": no temporary is bound to it,
         // and the expression's temporaries end with it, [class.temporary].)
-        if (body_expr(&e->typer, init).category == kLvalue) {
+        // (Or to a number made here, "const uint64& Id = Hit ? Hit->GetHandle().GetId() : 0;":
+        // the objects made to compute it end with the expression, made or not.)
+        if (body_expr(&e->typer, init).category == kLvalue || number_held) {
             flush_temps(e);
             return;
         }
@@ -14954,6 +15048,12 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
             *comdat = true;
             return "linkonce_odr dso_local ";
         }
+        // (A static member with its value in its class, inline or constexpr: inline, each object
+        // file's, kept once by the program.)
+        if (!is_function && d.parent == scope.owner && d.init != 0 && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
+            *comdat = true;
+            return "linkonce_odr dso_local ";
+        }
         return "dso_local ";
     }
     if (has_specifier(s, decl, Kw::static_)) return "internal ";
@@ -15494,6 +15594,19 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
                 if (ours && outer.decl == decl && outer.is_init) declared = outer.type;
             }
             if (declared == 0) declared = declared_type(e, decl);
+            if ((declared == 0 || is_unresolved(s, declared)) && body_is_init_capture(s, decl)) {
+                // (Or one a lambda around this one made by its initializer, where this one, with
+                // "auto" parameters, is generated where it is called: "[WeakThis = AsWeak()] {
+                // auto Runner = [WeakThis](auto&& Self) { ... }; }", PCG's readback.)
+                for (u32 i = 0; i < e->m->lambdas.count && (declared == 0 || is_unresolved(s, declared)); ++i) {
+                    const LambdaInfo& around = e->m->lambdas.data[i];
+                    if (around.inst != e->typer.body_inst) continue;
+                    for (u32 k = 0; k < around.capture_count; ++k) {
+                        const Capture& outer = e->m->captures.data[around.first_capture + k];
+                        if (outer.decl == decl && outer.is_init && outer.element == 0) declared = outer.type;
+                    }
+                }
+            }
             if (declared == 0 || is_unresolved(s, declared)) {
                 fail(e, "a lambda that captures a variable with no type");
                 return;
@@ -15611,7 +15724,9 @@ i32 lambda_info(Emit* e, u32 lambda) {
     for (u32 tok = ln.tok + 1, steps = 0; steps < 256 && !tok_is(s, tok, Tok::RSquare); ++tok, ++steps) {
         Tok kind = tok_at(s, tok).kind;
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) break;
-        if (kind == Tok::Star && kw_at(s, tok + 1) == Kw::this_) {
+        // (Not "&Self = *this", an init-capture of a reference to it.)
+        bool first = tok == ln.tok + 1 || tok_is(s, tok - 1, Tok::Comma);
+        if (first && kind == Tok::Star && kw_at(s, tok + 1) == Kw::this_) {
             fail(e, "a lambda that captures a copy of *this");
             return -1;
         }
@@ -15723,7 +15838,8 @@ i32 lambda_info(Emit* e, u32 lambda) {
         fail(e, "a lambda whose result is not known");
         return -1;
     }
-    info.fn_type = type_function(s, result, params, count, 0);
+    // (One whose parameters end in "...", given more arguments, is called as such a function is.)
+    info.fn_type = type_function(s, result, params, count, lambda_c_variadic(s, lambda) ? kTypeVariadic : 0);
     info.number = m->lambdas.count;
     return static_cast<i32>(m->lambdas.push(info));
 }
@@ -15751,6 +15867,17 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         if (const u64* known = e->s->closure_sizes.find(closure_key(c.a, c.d, c.b)); known != nullptr && (*known & kClosureHasObjects) == 0) {
             *size = static_cast<u32>(*known);
             *align = static_cast<u32>((*known & ~kClosureHasObjects) >> 32);
+            return true;
+        }
+    }
+    if (c.kind == TypeKind::Closure && c.d == 0 && e->typer.body_inst != 0) {
+        // (One of a variable of a namespace or a class, "auto Get = [](int32 I) {...};", given by
+        // a template's default argument: empty, generated as where it is written.)
+        i32 index = namespace_lambda(e, c);
+        if (e->why != nullptr) return false;
+        if (index >= 0) {
+            *size = e->m->lambdas.data[index].size;
+            *align = e->m->lambdas.data[index].align;
             return true;
         }
     }
@@ -16031,14 +16158,18 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     bool in_class = p->scopes.data[vd.scope].kind == ScopeKind::Class && vd.parent == p->scopes.data[vd.scope].owner;
     if (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class)) return -1;
     if (!tok_is(s, p->nodes.data[c.a].tok + 1, Tok::RSquare)) return -1;
-    for (u32 i = 0; i < e->m->lambdas.count; ++i) {
-        if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == 0) return static_cast<i32>(i);
+    i32 known = -1;
+    for (u32 i = 0; i < e->m->lambdas.count && known < 0; ++i) {
+        if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == 0) known = static_cast<i32>(i);
     }
+    // (Laid out already where its closure was copied, "GetIndexFunc CustomGetIndex =
+    // Private::DefaultIndexGetter" of PCG's SortKeyIndicesByAttribute, and not generated yet.)
+    if (known >= 0 && (e->m->lambdas.data[known].emitted || e->m->lambdas.data[known].generic)) return known;
     Typer around = e->typer;
     u32 this_class = e->this_class;
     body_begin_variable(s, &e->typer, var);
     e->this_class = 0;
-    i32 index = lambda_info(e, c.a);
+    i32 index = known >= 0 ? known : lambda_info(e, c.a);
     if (index >= 0 && !e->m->lambdas.data[index].generic) {
         e->m->lambdas.data[index].emitted = true;
         const char* why = nullptr;
@@ -16093,7 +16224,9 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     for (u32 i = 0; i < e->m->lambdas.count && info == nullptr; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d && e->m->lambdas.data[i].bind == c.b) info = &e->m->lambdas.data[i];
     }
-    if (info == nullptr) {
+    // (Or one laid out and not generated yet, a namespace's lambda copied into a template's
+    // argument: generated now.)
+    if (info == nullptr || (!info->emitted && !info->generic && c.d == 0)) {
         i32 index = namespace_lambda(e, c);
         if (e->why != nullptr) return Val{};
         if (index >= 0) info = &e->m->lambdas.data[index];
@@ -16290,6 +16423,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
         }
         if (e->why == nullptr && count != ft.c) fail(e, "a function whose parameters are not all declared");
+        if (ft.flags & kTypeVariadic) put(e->out, str_lit(", ..."));
         put(e->out, str_lit(") {\nL0:\n"));
         e->labels = 1;
         e->slots_at = arena_pos(e->out);
@@ -16856,8 +16990,17 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 // VariadicComponents" with no metadata: no parameters, and nothing to expand.)
                 if (elements == 0 && e->pack_param != 0) continue;
                 if (e->pack_param != 0 && e->pack_count != 0) {
-                    fail(e, "a function whose parameters are not all declared");
-                    break;
+                    // (A second one with elements: slots of its own, after the first's.)
+                    if (e->pack2_param != 0) {
+                        fail(e, "a function whose parameters are not all declared");
+                        break;
+                    }
+                    e->pack2_param = child;
+                    e->pack2_first_slot = p->decls.count + 1 + kMaxCallArgs;
+                    e->pack2_count = elements;
+                    e->pack2_type_at = types + first;
+                    for (u32 k = 0; k < elements; ++k) params[count++] = e->pack2_first_slot + k;
+                    continue;
                 }
                 e->pack_param = child;
                 e->pack_first_slot = p->decls.count + 1;

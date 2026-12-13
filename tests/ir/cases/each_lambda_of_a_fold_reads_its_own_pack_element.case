@@ -1,0 +1,27 @@
+// "([&total, &values]() { ... }(), ...)": the lambda written in the pattern is a class of its
+// own for each element, and each reads its own element, not the first one.
+// "using AttributeType = typename std::decay_t<decltype(ExpectedValues)>; AttributeType Value = ...;"
+// in "([&ExpectedValues]() { ... }(), ...)" (PCG's VerifyAttributeValue test): in the lambda
+// generated for each element, the pack names that element, and the local has its type.
+template <typename T> struct Decay { using Type = T; };
+template <typename T> struct Decay<T&> { using Type = T; };
+template <typename T> struct Decay<T&&> { using Type = T; };
+
+template <typename... Vs>
+int Sum(int start, Vs&&... values) {
+  int total = start;
+  int index = 0;
+  ([&index, &total, &values]() {
+    using V = typename Decay<decltype(values)>::Type;
+    auto copy = values;
+    total += int(copy) * (index + 1);
+    ++index;
+  }(), ...);
+  return total;
+}
+
+int run() {
+  long long big = 3;
+  short small = 4;
+  return Sum(1, 2, big, small);
+}

@@ -1440,20 +1440,46 @@ QualType copied_specialization(Sema* s, u32 tmpl, QualType type) {
 // specialized over its first `argc` parameters, [temp.func.order]: a parameter that is a
 // class's parameter itself ("LockType&", "const T&") takes what any other form takes, so the
 // other form ("LockType*") is the more specialized there. 1 if `a` is, -1 if `b` is, else 0.
+// Of two parameters, which is the more specialized: -1 if `x`, 1 if `y`, 0 if neither is
+// seen to be. A bare template parameter is less so than anything else, and of two that are one
+// below a pointer, the less cv-qualified is ("O*" beside "const O*").
+static int param_order(Sema* s, QualType x, QualType y) {
+    x = canonical(s, x);
+    y = canonical(s, y);
+    const Type xr = type_of(s, x);
+    if (xr.kind == TypeKind::LValueRef || xr.kind == TypeKind::RValueRef) x = canonical(s, xr.a);
+    const Type yr = type_of(s, y);
+    if (yr.kind == TypeKind::LValueRef || yr.kind == TypeKind::RValueRef) y = canonical(s, yr.a);
+    for (u32 depth = 0; depth < 8; ++depth) {
+        const Type xt = type_of(s, x);
+        const Type yt = type_of(s, y);
+        bool x_bare = xt.kind == TypeKind::Param;
+        bool y_bare = yt.kind == TypeKind::Param;
+        if (x_bare && !y_bare) return 1;
+        if (y_bare && !x_bare) return -1;
+        if (x_bare && y_bare) {
+            if (depth == 0) return 0;
+            u32 xq = qt_quals(x);
+            u32 yq = qt_quals(y);
+            if (xq == yq) return 0;
+            if ((xq & yq) == yq) return -1;
+            if ((xq & yq) == xq) return 1;
+            return 0;
+        }
+        if (xt.kind != TypeKind::Pointer || yt.kind != TypeKind::Pointer) return 0;
+        x = canonical(s, xt.a);
+        y = canonical(s, yt.a);
+    }
+    return 0;
+}
+
 static int guide_order(Sema* s, Type a, Type b, u32 argc) {
     bool a_better = false;
     bool b_better = false;
     for (u32 i = 0; i < argc && i < a.c && i < b.c; ++i) {
-        bool bare[2] = {false, false};
-        QualType params[2] = {s->type_lists.data[a.b + i], s->type_lists.data[b.b + i]};
-        for (u32 k = 0; k < 2; ++k) {
-            QualType t = canonical(s, params[k]);
-            const Type rt = type_of(s, t);
-            if (rt.kind == TypeKind::LValueRef || rt.kind == TypeKind::RValueRef) t = canonical(s, rt.a);
-            bare[k] = type_of(s, t).kind == TypeKind::Param;
-        }
-        if (bare[0] && !bare[1]) b_better = true;
-        if (bare[1] && !bare[0]) a_better = true;
+        int order = param_order(s, s->type_lists.data[a.b + i], s->type_lists.data[b.b + i]);
+        if (order < 0) a_better = true;
+        if (order > 0) b_better = true;
     }
     if (a_better == b_better) return 0;
     return a_better ? 1 : -1;

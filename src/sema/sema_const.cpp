@@ -3511,6 +3511,10 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
             canonical_type(s, args[i].type).builtin == Builtin::NullPtr) {
             continue;
         }
+        // (Nor does a null pointer of a pointer type: "(T*)nullptr" for "T*".)
+        if (ct.kind == TypeKind::Pointer && args[i].object == 0 && args[i].bits == 0 && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Pointer) {
+            continue;
+        }
         bool ok = false;
         Value converted = convert_to(s, args[i], target, &ok);
         if (!ok) return fail(e, Why::Call);
@@ -3566,7 +3570,8 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
         QualType held = rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef ? rc.a : ft.a;
         // ("return nullptr;" for a pointer, or the null pointer another call gave: zero.)
         bool null = canonical_type(s, held).kind == TypeKind::Pointer && result.bits == 0 &&
-                    (result.type == 0 || (canonical_type(s, result.type).kind == TypeKind::Builtin && canonical_type(s, result.type).builtin == Builtin::NullPtr));
+                    (result.type == 0 || canonical_type(s, result.type).kind == TypeKind::Pointer ||
+                     (canonical_type(s, result.type).kind == TypeKind::Builtin && canonical_type(s, result.type).builtin == Builtin::NullPtr));
         bool ok = null;
         Value converted = null ? make_value(0, 64, true) : convert_to(s, result, held, &ok);
         if (!ok) return fail(e, Why::Call);
@@ -4004,6 +4009,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (ct.kind == TypeKind::Pointer && args[i].object == 0 && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Builtin &&
                 canonical_type(s, args[i].type).builtin == Builtin::NullPtr) {
                 continue;  // (nullptr, for a pointer: "TestHasDefaultConfig<T>(nullptr)")
+            }
+            if (ct.kind == TypeKind::Pointer && args[i].object == 0 && args[i].bits == 0 && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Pointer) {
+                // (A null pointer of a pointer type, for a parameter of that type or "void*":
+                // "IsCompositePropertyTraits((PropertyTraits*)nullptr)".)
+                QualType given = canonical(s, args[i].type) & ~kQualMask;
+                const Type pointee = canonical_type(s, ct.a);
+                viable = given == (pt & ~kQualMask) || (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void);
+                continue;
             }
             if (ct.kind == TypeKind::Closure) {
                 // (A lambda, for a parameter of its closure's type, "filter(X, [](L v) {...})".)
@@ -4767,6 +4780,9 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
     if (canonical_type(s, to).kind == TypeKind::Pointer && (v.object != 0 || v.bits == 0)) {
         // (A pointer into an array, or the null pointer, "T*(nullptr)": itself.)
         *out = v.object != 0 ? v : make_value(0, 64, true);
+        // (The null pointer has the type it is cast to: "IsComposite((PropertyTraits*)nullptr)"
+        // deduces T from it.)
+        if (v.object == 0) out->type = canonical(s, to) & ~kQualMask;
         return true;
     }
     bool ok = false;
@@ -5769,7 +5785,13 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         u64 size = 0;
         u32 align = 0;
         Why why = Why::None;
-        if (!sema_size_align(s, pointer, &size, &align, &why) || size != 8) return false;
+        if (!sema_size_align(s, pointer, &size, &align, &why)) return false;
+        if (size != 8) {
+            // (Of a class with more than one base and no virtual one: the function and a "this"
+            // adjustment, which the generator works out, "&T::Reset" of a class with two bases.)
+            const RecordLayout* layout = size == 16 ? sema_type_layout(s, cls, &why) : nullptr;
+            if (layout == nullptr || layout->vbase_count != 0) return false;
+        }
         *out = {};
         out->kind = ArgKind::Value;
         out->reserved = kArgFunction;

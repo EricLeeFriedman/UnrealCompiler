@@ -1,0 +1,151 @@
+// "PrevFunc = zzAppendMemberGetPrev;" of a shader parameter struct (Niagara's
+// FNiagaraSpriteUniformParameters, seventy members): of the seventy functions of that name, the
+// one of the pointer's type, though it was declared first of all.
+struct Params {
+  struct Id0 {};
+  static int Get(Id0) { return 0; }
+  struct Id1 {};
+  static int Get(Id1) { return 1; }
+  struct Id2 {};
+  static int Get(Id2) { return 2; }
+  struct Id3 {};
+  static int Get(Id3) { return 3; }
+  struct Id4 {};
+  static int Get(Id4) { return 4; }
+  struct Id5 {};
+  static int Get(Id5) { return 5; }
+  struct Id6 {};
+  static int Get(Id6) { return 6; }
+  struct Id7 {};
+  static int Get(Id7) { return 7; }
+  struct Id8 {};
+  static int Get(Id8) { return 8; }
+  struct Id9 {};
+  static int Get(Id9) { return 9; }
+  struct Id10 {};
+  static int Get(Id10) { return 10; }
+  struct Id11 {};
+  static int Get(Id11) { return 11; }
+  struct Id12 {};
+  static int Get(Id12) { return 12; }
+  struct Id13 {};
+  static int Get(Id13) { return 13; }
+  struct Id14 {};
+  static int Get(Id14) { return 14; }
+  struct Id15 {};
+  static int Get(Id15) { return 15; }
+  struct Id16 {};
+  static int Get(Id16) { return 16; }
+  struct Id17 {};
+  static int Get(Id17) { return 17; }
+  struct Id18 {};
+  static int Get(Id18) { return 18; }
+  struct Id19 {};
+  static int Get(Id19) { return 19; }
+  struct Id20 {};
+  static int Get(Id20) { return 20; }
+  struct Id21 {};
+  static int Get(Id21) { return 21; }
+  struct Id22 {};
+  static int Get(Id22) { return 22; }
+  struct Id23 {};
+  static int Get(Id23) { return 23; }
+  struct Id24 {};
+  static int Get(Id24) { return 24; }
+  struct Id25 {};
+  static int Get(Id25) { return 25; }
+  struct Id26 {};
+  static int Get(Id26) { return 26; }
+  struct Id27 {};
+  static int Get(Id27) { return 27; }
+  struct Id28 {};
+  static int Get(Id28) { return 28; }
+  struct Id29 {};
+  static int Get(Id29) { return 29; }
+  struct Id30 {};
+  static int Get(Id30) { return 30; }
+  struct Id31 {};
+  static int Get(Id31) { return 31; }
+  struct Id32 {};
+  static int Get(Id32) { return 32; }
+  struct Id33 {};
+  static int Get(Id33) { return 33; }
+  struct Id34 {};
+  static int Get(Id34) { return 34; }
+  struct Id35 {};
+  static int Get(Id35) { return 35; }
+  struct Id36 {};
+  static int Get(Id36) { return 36; }
+  struct Id37 {};
+  static int Get(Id37) { return 37; }
+  struct Id38 {};
+  static int Get(Id38) { return 38; }
+  struct Id39 {};
+  static int Get(Id39) { return 39; }
+  struct Id40 {};
+  static int Get(Id40) { return 40; }
+  struct Id41 {};
+  static int Get(Id41) { return 41; }
+  struct Id42 {};
+  static int Get(Id42) { return 42; }
+  struct Id43 {};
+  static int Get(Id43) { return 43; }
+  struct Id44 {};
+  static int Get(Id44) { return 44; }
+  struct Id45 {};
+  static int Get(Id45) { return 45; }
+  struct Id46 {};
+  static int Get(Id46) { return 46; }
+  struct Id47 {};
+  static int Get(Id47) { return 47; }
+  struct Id48 {};
+  static int Get(Id48) { return 48; }
+  struct Id49 {};
+  static int Get(Id49) { return 49; }
+  struct Id50 {};
+  static int Get(Id50) { return 50; }
+  struct Id51 {};
+  static int Get(Id51) { return 51; }
+  struct Id52 {};
+  static int Get(Id52) { return 52; }
+  struct Id53 {};
+  static int Get(Id53) { return 53; }
+  struct Id54 {};
+  static int Get(Id54) { return 54; }
+  struct Id55 {};
+  static int Get(Id55) { return 55; }
+  struct Id56 {};
+  static int Get(Id56) { return 56; }
+  struct Id57 {};
+  static int Get(Id57) { return 57; }
+  struct Id58 {};
+  static int Get(Id58) { return 58; }
+  struct Id59 {};
+  static int Get(Id59) { return 59; }
+  struct Id60 {};
+  static int Get(Id60) { return 60; }
+  struct Id61 {};
+  static int Get(Id61) { return 61; }
+  struct Id62 {};
+  static int Get(Id62) { return 62; }
+  struct Id63 {};
+  static int Get(Id63) { return 63; }
+  struct Id64 {};
+  static int Get(Id64) { return 64; }
+  struct Id65 {};
+  static int Get(Id65) { return 65; }
+  struct Id66 {};
+  static int Get(Id66) { return 66; }
+  struct Id67 {};
+  static int Get(Id67) { return 67; }
+  struct Id68 {};
+  static int Get(Id68) { return 68; }
+  struct Id69 {};
+  static int Get(Id69) { return 69; }
+};
+int run() {
+  int (*p)(Params::Id0) = 0;
+  p = Params::Get;
+  int (*q)(Params::Id5) = Params::Get;
+  return p(Params::Id0{}) + q(Params::Id5{}) * 100;
+}

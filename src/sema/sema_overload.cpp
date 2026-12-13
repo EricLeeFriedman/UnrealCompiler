@@ -2199,6 +2199,71 @@ bool function_ends_in_pack(Sema* s, u32 tmpl) {
     return false;
 }
 
+// The parameters of a function template's function, up to `cap`: how many.
+static u32 template_params_of(Sema* s, u32 tmpl, u32* out, u32 cap) {
+    const Parser* p = s->p;
+    u32 fn = p->decls.data[tmpl].kind == DeclKind::FunctionTemplate ? p->decls.data[tmpl].target : tmpl;
+    u32 count = 0;
+    for (u32 c = fn != 0 ? p->decls.data[fn].first_child : 0; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param) continue;
+        if (count == cap) return cap + 1;
+        out[count++] = c;
+    }
+    return count;
+}
+
+// Whether two parameters are written alike, their names aside.
+static bool params_written_alike(Sema* s, u32 x, u32 y) {
+    const DeclSyntax* sx = syntax_or_null(s, x);
+    const DeclSyntax* sy = syntax_or_null(s, y);
+    if (sx == nullptr || sy == nullptr || (s->p->decls.data[x].flags & kDeclPack) || (s->p->decls.data[y].flags & kDeclPack)) return false;
+    u32 tx[64] = {};
+    u32 ty[64] = {};
+    u32 nx = 0;
+    u32 ny = 0;
+    auto list = [&](const DeclSyntax* sd, u32 name_tok, u32* out, u32* n) {
+        for (u32 t = sd->spec_first; t < sd->spec_end && *n < 64; ++t) out[(*n)++] = t;
+        for (u32 t = sd->decl_first; t < sd->decl_end && *n < 64; ++t) {
+            if (t != name_tok) out[(*n)++] = t;
+        }
+        return *n < 64;
+    };
+    if (!list(sx, s->p->decls.data[x].name != 0 ? s->p->decls.data[x].tok : 0, tx, &nx) || !list(sy, s->p->decls.data[y].name != 0 ? s->p->decls.data[y].tok : 0, ty, &ny) || nx != ny || nx == 0) {
+        return false;
+    }
+    for (u32 i = 0; i < nx; ++i) {
+        const PpToken& a = tok_at(s, tx[i]);
+        const PpToken& b = tok_at(s, ty[i]);
+        if (a.kind != b.kind) return false;
+        if (a.kind == Tok::Identifier && a.ident != b.ident) return false;
+        if (a.kind != Tok::Identifier && is_ident(a) != is_ident(b)) return false;
+        if (a.kind == Tok::Number) return false;  // (a value written in the type: not compared)
+    }
+    return true;
+}
+
+// A member template of a class template's instance and a friend template defined in that class,
+// one taken with the operands swapped ("o == a" read as "a == o") and the other as written:
+// whether the friend's parameters are the member's, written alike, with the class itself after
+// them as the object ("friend bool operator==(Arr<T, A>&, const Obs&)" beside
+// "bool operator==(Arr<T, A>&) const"). Then neither is more specialized than the other
+// ([temp.func.order]/3), and the one as written is the better ([over.match.best]/2.8).
+static bool member_mirrors_friend(Sema* s, const Candidate& member, const Candidate& other) {
+    if (member.reversed == other.reversed || !member.has_object || other.has_object || !member.tmpl_of_instance || !other.tmpl_of_instance) return false;
+    if (member.tmpl_owner == 0 || member.tmpl_owner != other.tmpl_owner) return false;
+    u32 mp[2] = {};
+    u32 fp[3] = {};
+    if (template_params_of(s, member.tmpl, mp, 1) != 1 || template_params_of(s, other.tmpl, fp, 2) != 2) return false;
+    // (Swapped, the one or the other, the member's object is the friend's second operand.)
+    if (!params_written_alike(s, mp[0], fp[0])) return false;
+    QualType object = decl_type(s, fp[1], member.tmpl_owner);
+    if (object == 0 || is_unresolved(s, object)) return false;
+    const Type rt = canonical_type(s, object);
+    if (rt.kind != TypeKind::LValueRef || !(qt_quals(canonical(s, rt.a)) & kQualConst)) return false;
+    const Type cls = canonical_type(s, rt.a);
+    return cls.kind == TypeKind::Record && cls.d == member.tmpl_owner;
+}
+
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // One function, as written and with its operands swapped ("a == b" by a base's member
     // operator==, where each operand becomes the base once as the object and once as the
@@ -2236,6 +2301,7 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
             if (order != 0) return order;
             return a.reversed ? 1 : -1;
         }
+        if (member_mirrors_friend(s, a, b) || member_mirrors_friend(s, b, a)) return a.reversed ? 1 : -1;
         if (a.reversed || b.reversed) return 0;
         if (a.has_object != b.has_object) return 0;
         // (Members of a class template's instance: only two templates of the one class.)

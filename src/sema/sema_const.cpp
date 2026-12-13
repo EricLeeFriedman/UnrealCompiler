@@ -1312,6 +1312,16 @@ bool is_persistent_slot(const Sema* s, const Value* slot) {
 // How many slots an object of type `t` takes: one for a scalar, the elements' for an array, and
 // for a class its bases' and then its fields'. 0 if that is not known here (an incomplete class,
 // one with virtual bases, an anonymous member, a reference member).
+// The type of member `field` of a class laid out as `layout`: its declared type, or for an
+// unnamed struct or union in it ("union { struct { float R, G, B, A; }; float RGBA[4]; }" of
+// FLinearColor), that class. 0 for anything else.
+static QualType member_type(Sema* s, const RecordLayout* layout, u32 field) {
+    const Decl& d = s->p->decls.data[field];
+    if (d.kind == DeclKind::Field) return decl_type(s, field, layout->inst);
+    if (d.kind == DeclKind::Class && d.name == 0) return type_record(s, tag_key(s, field), layout->inst);
+    return 0;
+}
+
 u32 slot_count(Sema* s, QualType t, u32 depth) {
     if (t == 0 || depth > 16 || is_unresolved(s, t)) return 0;
     const Type c = canonical_type(s, t);
@@ -1334,9 +1344,8 @@ u32 slot_count(Sema* s, QualType t, u32 depth) {
                 // A union holds one member at a time: as many slots as its first, which is the
                 // one a constant gives a value. (An empty union: one slot.)
                 if (layout->field_count == 0) return 1;
-                u32 field = s->field_decls.data[layout->first_field];
-                if (s->p->decls.data[field].kind != DeclKind::Field) return 0;
-                return slot_count(s, decl_type(s, field, layout->inst), depth + 1);
+                QualType first = member_type(s, layout, s->field_decls.data[layout->first_field]);
+                return first != 0 ? slot_count(s, first, depth + 1) : 0;
             }
             u64 total = 0;
             for (u32 i = 0; i < layout->base_count; ++i) {
@@ -1346,9 +1355,8 @@ u32 slot_count(Sema* s, QualType t, u32 depth) {
                 total += n;
             }
             for (u32 i = 0; i < layout->field_count; ++i) {
-                u32 field = s->field_decls.data[layout->first_field + i];
-                if (s->p->decls.data[field].kind != DeclKind::Field) return 0;
-                u32 n = slot_count(s, decl_type(s, field, layout->inst), depth + 1);
+                QualType ft = member_type(s, layout, s->field_decls.data[layout->first_field + i]);
+                u32 n = ft != 0 ? slot_count(s, ft, depth + 1) : 0;
                 if (n == 0) return 0;
                 total += n;
             }
@@ -1367,11 +1375,17 @@ bool field_slot(Sema* s, QualType record, u32 field, u32* at, QualType* type, u3
     const RecordLayout* layout = c.kind == TypeKind::Record && depth < 16 ? layout_of(s, c.a, c.d, &why) : nullptr;
     if (layout == nullptr || layout->vbase_count != 0) return false;
     if (layout->flags & kLayoutUnion) {
-        // (Only a union's first member has slots: see slot_count.)
-        if (layout->field_count == 0 || s->field_decls.data[layout->first_field] != field) return false;
-        *at = 0;
-        *type = decl_type(s, field, layout->inst);
-        return true;
+        // (Only a union's first member has slots: see slot_count. Or, where that is an unnamed
+        // struct, its members'.)
+        if (layout->field_count == 0) return false;
+        u32 first = s->field_decls.data[layout->first_field];
+        if (first == field) {
+            *at = 0;
+            *type = decl_type(s, field, layout->inst);
+            return true;
+        }
+        QualType anonymous = s->p->decls.data[first].kind == DeclKind::Class ? member_type(s, layout, first) : 0;
+        return anonymous != 0 && field_slot(s, anonymous, field, at, type, depth + 1);
     }
     u32 offset = 0;
     u32 base_slots[16] = {};
@@ -1382,10 +1396,16 @@ bool field_slot(Sema* s, QualType record, u32 field, u32* at, QualType* type, u3
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 f = s->field_decls.data[layout->first_field + i];
-        QualType ft = decl_type(s, f, layout->inst);
+        QualType ft = member_type(s, layout, f);
         if (f == field) {
             *at = offset;
             *type = ft;
+            return true;
+        }
+        // (A member of an unnamed struct or union in it: in that one's slots.)
+        u32 inner = 0;
+        if (s->p->decls.data[f].kind == DeclKind::Class && ft != 0 && field_slot(s, ft, field, &inner, type, depth + 1)) {
+            *at = offset + inner;
             return true;
         }
         offset += slot_count(s, ft, depth + 1);
@@ -2762,6 +2782,32 @@ static bool default_made_constant(Sema* s, QualType record, u32 depth) {
     return true;
 }
 
+// The members of a class laid out as `layout` that hold values, in order: its fields, and in
+// the place of an unnamed struct or union in it, its members (a union's first only), each with
+// the instance it is declared in. False where there are more than `cap`.
+static bool member_leaves(Sema* s, const RecordLayout* layout, u32* out, u32* insts, u32 cap, u32* count, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 8) return false;
+    bool is_union = (layout->flags & kLayoutUnion) != 0;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        const Decl& fd = p->decls.data[field];
+        if (fd.kind == DeclKind::Class && fd.name == 0 && depth < 8) {
+            Why why = Why::None;
+            const Type ac = canonical_type(s, member_type(s, layout, field));
+            const RecordLayout* inner = ac.kind == TypeKind::Record ? layout_of(s, ac.a, ac.d, &why) : nullptr;
+            if (inner == nullptr || inner->base_count != 0 || inner->vbase_count != 0 || !member_leaves(s, inner, out, insts, cap, count, depth + 1)) return false;
+        } else {
+            if (*count == cap) return false;
+            out[*count] = field;
+            insts[*count] = layout->inst;
+            ++*count;
+        }
+        if (is_union) break;
+    }
+    return true;
+}
+
 bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -2798,8 +2844,14 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
         base_slot += slot_count(s, base_type, 0);
     }
     u32 used = 0;
-    for (u32 i = 0; i < layout->field_count; ++i) {
-        u32 field = s->field_decls.data[layout->first_field + i];
+    // Its members, and those of the unnamed structs and unions in it in their place (of a union,
+    // the first's: the one whose slots it has), each with the instance it is declared in.
+    u32 leaves[64] = {};
+    u32 leaf_insts[64] = {};
+    u32 leaf_count = 0;
+    if (!member_leaves(s, layout, leaves, leaf_insts, 64, &leaf_count, 0)) return fail(e, Why::Call);
+    for (u32 i = 0; i < leaf_count; ++i) {
+        u32 field = leaves[i];
         const Decl& fd = p->decls.data[field];
         if (fd.kind != DeclKind::Field) return fail(e, Why::Call);
         // The initializer written for it: by the declaration the parser found, or by its name
@@ -2819,7 +2871,7 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
         if (mi != 0 && p->nodes.data[mi].first != 0 && p->nodes.data[mi].first == p->nodes.data[mi].last && p->nodes.data[p->nodes.data[mi].first].kind == NodeKind::InitList) {
             init = p->nodes.data[mi].first;
         }
-        QualType type = decl_type(s, field, layout->inst);
+        QualType type = decl_type(s, field, leaf_insts[i]);
         if (type == 0 || is_unresolved(s, type)) return fail(e, Why::Call);
         TypeKind kind = canonical_type(s, type).kind;
         if (init != 0 ? kind == TypeKind::Vector || kind == TypeKind::Record : kind == TypeKind::Record && !(layout->flags & kLayoutUnion)) {
@@ -2832,7 +2884,7 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
             u32 value_node = listed && in.first != 0 && in.first == in.last ? in.first : init;
             Eval in_class = *e;
             if (mi == 0) {
-                in_class.env = Env{layout->inst, field};
+                in_class.env = Env{leaf_insts[i], field};
                 in_class.frame = nullptr;
             }
             Value v = {};
@@ -2880,7 +2932,7 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
                 QualType slot_type = 0;
                 Eval in_class = *e;
                 if (mi == 0) {
-                    in_class.env = Env{layout->inst, field};
+                    in_class.env = Env{leaf_insts[i], field};
                     in_class.frame = nullptr;
                 }
                 if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_array(&in_class, type, in, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, depth + 1)) {
@@ -2903,7 +2955,7 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
             // (A default member initializer is read in the class, not in the constructor.)
             Eval in_class = *e;
             if (mi == 0) {
-                in_class.env = Env{layout->inst, field};
+                in_class.env = Env{leaf_insts[i], field};
                 in_class.frame = nullptr;
             }
             if (!eval(&in_class, value_node, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
@@ -6587,8 +6639,8 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
                     ++*at;
                     return true;
                 }
-                u32 field = s->field_decls.data[layout->first_field];
-                return write_object(s, decl_type(s, field, layout->inst), slots, length, at, out, size, offset, depth + 1, sink);
+                QualType first = member_type(s, layout, s->field_decls.data[layout->first_field]);
+                return first != 0 && write_object(s, first, slots, length, at, out, size, offset, depth + 1, sink);
             }
             for (u32 i = 0; i < layout->base_count; ++i) {
                 const BasePlace b = s->bases.data[layout->first_base + i];
@@ -6601,8 +6653,9 @@ bool write_object(Sema* s, QualType t, const Value* slots, u32 length, u32* at, 
             for (u32 i = 0; i < layout->field_count; ++i) {
                 u32 field = s->field_decls.data[layout->first_field + i];
                 u64 bit = s->field_offsets.data[layout->first_field + i];
-                if (bit % 8 != 0) return false;
-                if (!write_object(s, decl_type(s, field, layout->inst), slots, length, at, out, size, offset + bit / 8, depth + 1, sink)) return false;
+                QualType ft = member_type(s, layout, field);
+                if (bit % 8 != 0 || ft == 0) return false;
+                if (!write_object(s, ft, slots, length, at, out, size, offset + bit / 8, depth + 1, sink)) return false;
             }
             return true;
         }

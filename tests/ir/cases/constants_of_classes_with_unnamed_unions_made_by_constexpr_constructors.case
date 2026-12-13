@@ -1,0 +1,12 @@
+struct LC {
+  union { struct { float R, G, B, A; }; float RGBA[4]; };
+  constexpr LC() : R(0), G(0), B(0), A(0) {}
+  constexpr LC(float r, float g, float b, float a = 1.0f) : R(r), G(g), B(b), A(a) {}
+  static const LC White;
+  constexpr float Sum() const { return R + G + B + A; }
+};
+const LC LC::White(1.f, 1.f, 1.f);
+struct Style { static constexpr LC Default = LC(0.5f, 0.25f, 1.0f); };
+constexpr LC Grey(0.5f, 0.5f, 0.5f, 0.5f);
+constexpr float GreySum = Grey.Sum();
+int run() { return LC::White.A == 1.f && Style::Default.G == 0.25f && GreySum == 2.0f ? 0 : 1; }

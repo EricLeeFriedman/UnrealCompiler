@@ -266,6 +266,16 @@ struct VSlot {
 };
 UC_ASSERT_PLAIN_DATA(VSlot);
 
+// A table of virtual functions worked out once (sema_vtable_at): its slots in Sema::vtable_slots.
+struct VTableKept {
+    u64 offset;  // where in the object the table's pointer is
+    u32 first;   // the first slot, in Sema::vtable_slots
+    u32 count;
+    u32 next;    // another table of the same class, + 1, or 0
+    u32 reserved;
+};
+UC_ASSERT_PLAIN_DATA(VTableKept);
+
 // ---- per declaration ------------------------------------------------------------------------
 
 enum : u16 {
@@ -427,6 +437,12 @@ struct Sema {
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
                                         //   as the generator lays the closure out (| kClosureHasObjects)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
+    HashMap<u64, u32> vtables_kept;     // a class definition | instance << 32 to its first table in
+                                        //   vtables_kept_list, + 1 (sema_vtable_at)
+    Array<VTableKept> vtables_kept_list;
+    Array<VSlot> vtable_slots;
+    HashMap<u64, u64> vtable_places;    // a virtual function | instance << 32 to sema_vtable_place's answer:
+                                        //   its table's offset << 21 | its index << 1 | 1 (only one that is found)
                                         //   (plain_class in ir_emit.cpp): asked again for every object made
     HashMap<u64, QualType> closure_results;  // a Lambda node | instance << 32 to what calling it returns;
                                              //   0 while that is worked out or if it is not known

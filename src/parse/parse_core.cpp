@@ -696,9 +696,11 @@ u32 lookup_unqualified(Parser* p, u32 name) {
     // function is of come before them.
     u32 deferred[16] = {};
     u32 deferred_count = 0;
+    bool in_body = false;  // past a block: in a function's body
     for (u32 scope = p->scope; scope != 0;) {
         Scope* here = &p->scopes.data[scope];
         if ((here->kind == ScopeKind::Block || here->kind == ScopeKind::Function) && here->stamp != p->stamp) {
+            in_body |= here->kind == ScopeKind::Block;
             here->stamp = p->stamp;
             if (u32 found = lookup_local(p, scope, name)) return found;
             for (u32 l = here->first_link; l != 0; l = p->links.data[l].next) {
@@ -731,8 +733,44 @@ u32 lookup_unqualified(Parser* p, u32 name) {
         }
         const Scope& s = p->scopes.data[scope];
         // A member defined outside its class: the template parameters written there come next.
-        for (u32 l = s.lexical; l != 0 && p->scopes.data[l].kind == ScopeKind::TemplateParams; l = p->scopes.data[l].parent) {
-            if (u32 found = lookup_local(p, l, name)) return found;
+        // (But a member of its class hides one that is its class's, [temp.local]/7: "P" in
+        // "template <class O, class P> int H<O, P>::F() { return Size<P>(); }" is H's member
+        // "using P = ...", Chaos's TBoundingVolumeHierarchy::TPayloadType. Not one of the
+        // member's own as a template: the first of them, where there are more than the classes
+        // around it that are templates. In its body: its declaration, matched to the one in the
+        // class, keeps the parameters.)
+        u32 heads = 0;
+        for (u32 l = s.lexical; l != 0 && p->scopes.data[l].kind == ScopeKind::TemplateParams; l = p->scopes.data[l].parent) ++heads;
+        u32 class_heads = 0;
+        u32 cls = s.kind == ScopeKind::Redirect && s.lexical != 0 ? s.parent : 0;
+        for (u32 c = cls; c != 0 && p->scopes.data[c].kind == ScopeKind::Class; c = p->scopes.data[c].parent) {
+            u32 owner = p->scopes.data[c].owner;
+            if (owner != 0 && (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization))) ++class_heads;
+        }
+        // (Only in a class template that has no partial specializations: "E<A, X>::" leads to
+        // the scope of one of them, which may not be the one the definition is for.)
+        if (cls != 0 && p->scopes.data[cls].kind == ScopeKind::Class) {
+            u32 owner = p->scopes.data[cls].owner;
+            if (owner == 0 || (p->decls.data[owner].flags & kDeclSpecialization)) cls = 0;
+            for (u32 l = cls != 0 ? p->scopes.data[cls].first_link : 0; l != 0; l = p->links.data[l].next) {
+                const Scope& to = p->scopes.data[p->links.data[l].scope];
+                if (to.kind == ScopeKind::Class && to.owner != 0 && (p->decls.data[to.owner].flags & kDeclSpecialization) &&
+                    p->decls.data[to.owner].name == p->decls.data[owner].name) {
+                    cls = 0;
+                }
+            }
+        }
+        u32 at_head = 0;
+        for (u32 l = s.lexical; l != 0 && p->scopes.data[l].kind == ScopeKind::TemplateParams; l = p->scopes.data[l].parent, ++at_head) {
+            u32 found = lookup_local(p, l, name);
+            if (found == 0) continue;
+            bool members_own = at_head == 0 && heads > class_heads;
+            if (!members_own && in_body && cls != 0 && p->scopes.data[cls].kind == ScopeKind::Class) {
+                u32 member = lookup_local(p, cls, name);
+                DeclKind mk = member != 0 ? p->decls.data[member].kind : DeclKind::None;
+                if (member != 0 && mk != DeclKind::TemplateTypeParam && mk != DeclKind::TemplateValueParam && mk != DeclKind::TemplateTemplateParam) return member;
+            }
+            return found;
         }
         if (s.lexical != 0 && written_in == 0) written_in = s.lexical;
         scope = s.parent;

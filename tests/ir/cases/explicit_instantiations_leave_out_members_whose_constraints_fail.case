@@ -1,0 +1,25 @@
+// "template struct TStateTreeStrongExecutionContext<false>;" whose members say "requires
+// bWithWriteAccess" (StateTreeAsyncExecutionContext.cpp), and INTERNAL_LAYOUT_FIELD's
+// "template <> struct InternalLinkType<N> { static void Initialize(...) {...} };" in a class
+// template (MemoryLayout.h): an explicit instantiation defines neither a member whose
+// requires-clause its arguments fail nor what a member template's specialization holds.
+struct Desc { int N; };
+template <bool Write> struct Context {
+  int Value;
+  int Read() const { return Value; }
+  int Change(int V) requires Write;
+  template <int C> struct Link;
+  template <> struct Link<0> { static void Init(Desc& D) { D.N += Write ? 2 : 1; } };
+  struct Inner { static void Go(Desc& D) { D.N += 10; } };
+};
+template <bool Write> int Context<Write>::Change(int V) requires Write { Value = V; return V; }
+template struct Context<false>;
+template struct Context<true>;
+int run() {
+  Context<true> W = {1};
+  Context<false> R = {2};
+  Desc D = {0};
+  Context<false>::Inner::Go(D);
+  Context<true>::Link<0>::Init(D);
+  return W.Change(5) == 5 && W.Read() == 5 && R.Read() == 2 && D.N == 12 ? 0 : 1;
+}

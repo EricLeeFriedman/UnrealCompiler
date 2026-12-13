@@ -1,0 +1,14 @@
+// "AttrAndKey->Get<0>()" of a "TOptional<TTuple<const FPCGMetadataAttributeBase*,
+// PCGMetadataEntryKey>> AttrAndKey" (SPCGEditorGraphAttributeListView.cpp): the object is no
+// pointer for the '*' in its class's arguments, so "<" begins TTuple's Get's arguments.
+template <class... T> struct TTuple { template <int I> int Get() const { return I + 5; } };
+template <class T> struct TOptional {
+  T V;
+  bool IsSet() const { return true; }
+  T* operator->() { return &V; }
+  int Get(int D) const { return D; }
+};
+int run() {
+  TOptional<TTuple<const int*, int>> A{};
+  return A.IsSet() && A->Get<0>() == 5 && A.Get(3) == 3 ? 0 : 1;
+}

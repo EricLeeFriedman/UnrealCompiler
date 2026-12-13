@@ -1,0 +1,26 @@
+// "static FDelayedAutoRegisterHelper Helper(EDelayedRegisterRunPhase::EndOfEngineInit, [] { ... });"
+// (EaseCurveToolModule.cpp): a static local whose constructor is chosen by what its lambda
+// argument can be called with. The lambda is typed before the object is tried as a constant.
+template <class F> struct TFunction;
+template <class R, class... A> struct TFunction<R(A...)> {
+  R (*Call)(A...);
+  template <class Fn> static Fn*& Held() { static Fn* Fun; return Fun; }
+  template <class Fn> static R Thunk(A... a) { return (*Held<Fn>())(a...); }
+  template <class Fn, class = decltype(((Fn*)nullptr)->operator()(((A(*)())nullptr)()...))>
+  TFunction(Fn&& F) : Call(&Thunk<Fn>) { Held<Fn>() = &F; }
+  R operator()(A... a) const { return Call(a...); }
+};
+enum class EPhase { Start, End };
+int Ran;
+struct FHelper {
+  FHelper(EPhase, TFunction<void()> F) { F(); Ran += 1; }
+  FHelper(EPhase P, TFunction<void(EPhase)> F) { F(P); Ran += 10; }
+};
+struct FModule { void Register(); };
+void FModule::Register() { static FHelper Helper(EPhase::End, [] { Ran += 100; }); }
+int run() {
+  FModule M;
+  M.Register();
+  M.Register();
+  return Ran == 101 ? 0 : 1;
+}

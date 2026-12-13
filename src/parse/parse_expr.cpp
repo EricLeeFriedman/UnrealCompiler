@@ -155,7 +155,15 @@ static bool member_surely_not_template(Parser* p, u32 member, u32 name) {
             if (tk == Tok::Equal || tk == Tok::LBrace || tk == Tok::LParen) break;  // (its initializer)
             stars += tk == Tok::Star;
         }
-        for (u32 t = sx.spec_first; t < sx.spec_end; ++t) stars += p->toks.data[t].kind == Tok::Star;
+        // (Not those inside template arguments: "TOptional<TTuple<const FX*, int>> AttrAndKey"
+        // is no pointer, and "AttrAndKey->Get<0>()" names TTuple's Get.)
+        for (u32 t = sx.spec_first, level = 0; t < sx.spec_end; ++t) {
+            Tok tk = p->toks.data[t].kind;
+            if (tk == Tok::Less) ++level;
+            else if (tk == Tok::Greater && level != 0) --level;
+            else if (tk == Tok::GreaterGreater) level = level >= 2 ? level - 2 : 0;
+            else if (tk == Tok::Star && level == 0) ++stars;
+        }
         if (stars > (arrow && hops == 0 ? 1u : 0u)) return false;
         if (arrow && hops == 0 && stars != 1) return false;
         // The last name outside template arguments: the class, or a typedef to follow.

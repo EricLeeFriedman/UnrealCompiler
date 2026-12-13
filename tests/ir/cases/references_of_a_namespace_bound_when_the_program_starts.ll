@@ -264,7 +264,7 @@ L0:
 
 $"?IsA@Node@@UEBA_NAEBUFName@@@Z" = comdat any
 
-@llvm.global_ctors = appending global [7 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__EH@@3AEBUFName@@EB@@YAXXZ", ptr @"?H@@3AEBUFName@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.2", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.3", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.4", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.5", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Type@Node@@2AEBUFName@@EB@@YAXXZ", ptr @"?Type@Node@@2AEBUFName@@EB" }]
+@llvm.global_ctors = appending global [7 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__EH@@3AEBUFName@@EB@@YAXXZ", ptr @"?H@@3AEBUFName@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Type@Node@@2AEBUFName@@EB@@YAXXZ", ptr @"?Type@Node@@2AEBUFName@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.2", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.3", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.4", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.5", ptr null }]
 
 declare dso_local i32 @atexit(ptr)
 

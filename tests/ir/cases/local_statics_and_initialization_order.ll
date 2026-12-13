@@ -263,7 +263,7 @@ declare dso_local void @_Init_thread_header(ptr)
 
 declare dso_local void @_Init_thread_footer(ptr)
 
-@llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.1", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__Er3@@3UR@@A@@YAXXZ", ptr @"?r3@@3UR@@A" }]
+@llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__Er3@@3UR@@A@@YAXXZ", ptr @"?r3@@3UR@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.1", ptr null }]
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 

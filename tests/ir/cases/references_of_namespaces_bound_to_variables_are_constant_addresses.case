@@ -1,0 +1,25 @@
+// A reference of a namespace bound to a variable or a string literal ("const FString& Name =
+// Private::Name;", "inline const TCHAR (&Marker)[5] = TEXT("...");") is that address, constant,
+// as clang has it: another variable's initializer, run when the program starts before this
+// one's would have been, reads it (it was stored when the program started, and read as null
+// before then).
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct Base { int b = 7; };
+struct Holder : Base { int v = 42; };
+namespace Private { Holder Value; const int Numbers[3] = {1, 2, 3}; }
+int first_read();
+static int Early = first_read();
+const Holder& Ref = Private::Value;
+inline const char (&Marker)[5] = "abcd";
+inline const int (&Nums)[3] = Private::Numbers;
+struct S { static const Holder& Member; };
+const Holder& S::Member = Private::Value;
+int first_read() { return Ref.v + Marker[1] + Nums[2] + S::Member.b; }
+int run() {
+    put(Early);
+    put(first_read());
+    put(&Ref == &Private::Value);
+    return digest();
+}

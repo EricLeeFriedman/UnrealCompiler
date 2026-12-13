@@ -5401,6 +5401,19 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             // promotion: better than a function that takes none so ("8 * E" with an operator*
             // of a float and a class made from E).
             if (!any_class && possible == 1 && r.far) return builtin;
+            // "a != b" by an operator!= that needs a conversion for an operand, beside an
+            // operator== that takes both exactly: that one, rewritten, is the better
+            // (nlohmann::json's "j != 0" by its "template <class S> operator==(S) const" beside
+            // its operator!=(const basic_json&)).
+            if (op == Tok::ExclaimEqual && rewritten != 0 && r.worst > 1) {
+                OverloadResult other = resolve_operator(s, t->function, rewritten, operands, count, true);
+                if (other.kind == Overload::Chosen && other.worst == 1) {
+                    judge_chosen(t, other.decl);
+                    want_body(s, other.decl, other.inst);
+                    note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
+                    return prvalue(type_builtin(s, Builtin::Bool));
+                }
+            }
             judge_chosen(t, r.decl);
             // Against the built-in operator: a function that takes the operands exactly wins,
             // and so does one that needs no constructor or conversion function where the

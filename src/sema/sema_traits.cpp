@@ -1045,6 +1045,40 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
     return result;
 }
 
+// Whether class `cls` (canonical, no qualifiers) declares a copy or move assignment operator (one
+// that takes the class by value or by reference) and no operator= that is defaulted: then it has no
+// other, and whichever assigns it is one the program provides, so not trivial
+// (nlohmann::json's "operator=(basic_json other)").
+static bool assignments_all_provided(Sema* s, QualType cls) {
+    const Parser* p = s->p;
+    const Type c = type_of(s, cls);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    u32 scope = p->decls.data[def].own_scope;
+    if (scope == 0) return false;
+    bool copies = false;
+    const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
+    for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 64) return false;
+        if (d.kind != DeclKind::Function) continue;  // (a template: provided too)
+        if (d.flags & kDeclTemplated) continue;
+        const DeclSyntax* fx = syntax_or_null(s, x);
+        if (fx == nullptr || (fx->extra & kSyntaxDefaulted)) return false;
+        QualType type = decl_type(s, x, env);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        const Type ft = canonical_type(s, type);
+        if (ft.kind != TypeKind::Function || ft.c != 1) continue;
+        const Type taken = canonical_type(s, s->type_lists.data[ft.b]);
+        QualType plain = taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef ? canonical(s, taken.a) : canonical(s, s->type_lists.data[ft.b]);
+        if ((plain & ~kQualMask) == cls) copies = true;
+    }
+    return copies;
+}
+
 // Whether class `cls` (definition `def` read in `env`) declares an operator= that copies it and
 // no other but ones that take an object of it, none a template: then it is given no other, and
 // those are all an assignment to it can choose from.
@@ -1697,6 +1731,10 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     }
                     break;
                 }
+                if (trait == Trait::IsTriviallyAssignable && assignments_all_provided(s, target & ~kQualMask)) {
+                    result = Answer::No;
+                    break;
+                }
                 u32 facts = 0;
                 if (!class_facts(s, tt.a, tt.d, &facts, why, 0)) break;
                 u32 other = kClassUnknown | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy;
@@ -1742,9 +1780,21 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 u32 def = 0;
                 u32 env = 0;
                 Why own = Why::None;
-                if (class_pattern(s, c.a, c.d, &def, &env, &own) && s->p->decls.data[def].own_scope != 0 &&
-                    s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) == nullptr) {
-                    result = Answer::No;
+                if (class_pattern(s, c.a, c.d, &def, &env, &own) && s->p->decls.data[def].own_scope != 0) {
+                    // (Nor one whose own operator== are none of them defaulted: the one
+                    // "a == a" chooses, if any, is not the comparison of the bytes.)
+                    u32 scope = s->p->decls.data[def].own_scope;
+                    const u32* equals = s->p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)));
+                    bool defaulted = false;
+                    bool declared = false;
+                    for (u32 x = equals != nullptr ? *equals : 0, steps = 0; x != 0 && steps < 64; x = s->p->decls.data[x].prev_named, ++steps) {
+                        const Decl& d = s->p->decls.data[x];
+                        if (d.scope != scope || d.kind != DeclKind::Function) continue;
+                        declared = true;
+                        const DeclSyntax* fx = syntax_or_null(s, x);
+                        if (fx == nullptr || (fx->extra & kSyntaxDefaulted)) defaulted = true;
+                    }
+                    if (equals == nullptr || (declared && !defaulted)) result = Answer::No;
                 }
             }
             break;

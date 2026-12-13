@@ -2651,6 +2651,12 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
     const Parser* p = s->p;
     *out = {};
     if (first >= end) return false;
+    // (A lambda written in it: a "[" that begins an operand, not a subscript.)
+    for (u32 tok = first; tok < end && !out->lambda; ++tok) {
+        if (!tok_is(s, tok, Tok::LSquare)) continue;
+        Tok before = tok > first ? tok_at(s, tok - 1).kind : Tok::LParen;
+        out->lambda = before == Tok::LParen || before == Tok::Comma || before == Tok::LBrace || before == Tok::Equal;
+    }
     // The ranges of tokens read: [first, end) without the inner expansions, in order.
     u32 from[9];  // plain-data-ok: `ranges` fills them
     u32 to[9];    // plain-data-ok: `ranges` fills them
@@ -2755,13 +2761,26 @@ u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
         sub.arg.kind = ArgKind::Type;
         sub.arg.type = index < t->auto_pack_count ? t->s->type_lists.data[t->auto_pack_types + index] : 0;
         t->s->pack_subs.push(sub);
+    } else if (use.param != 0 && use.lambda) {
+        // (A function parameter pack named in a lambda written in the pattern: the element's
+        // parameter type, for "using T = decltype(Values);" in its body.)
+        PackSub sub = {};
+        sub.param = use.param;
+        u32 first = 0;
+        u32 count = 0;
+        u32 types = 0;
+        if (param_pack_range(t->s, use.param, t->env.inst, &first, &count, &types) && index < count) {
+            sub.arg.kind = ArgKind::Type;
+            sub.arg.type = t->s->type_lists.data[types + first + index];
+        }
+        t->s->pack_subs.push(sub);
     }
     t->pack_at = index + 1;
     return before;
 }
 
 void body_pack_end(Typer* t, const PackUse& use, u32 before) {
-    pack_end(t->s, use.found + (use.param != 0 && use.param == t->auto_pack ? 1u : 0u));
+    pack_end(t->s, use.found + (use.param != 0 && (use.param == t->auto_pack || use.lambda) ? 1u : 0u));
     t->pack_at = before;
 }
 

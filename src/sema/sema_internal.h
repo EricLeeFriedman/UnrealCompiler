@@ -435,6 +435,7 @@ struct PackUse {
     u32 found;
     u32 count;     // the elements
     u32 param;     // the function parameter pack named, or 0
+    bool lambda;   // a lambda is written in the pattern
 };
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.

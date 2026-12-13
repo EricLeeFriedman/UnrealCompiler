@@ -4157,8 +4157,22 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
         std::snprintf(value, 32, "%.*s", S(zero));
     }
     // Its name, and how other object files see it.
+    // (The function it is declared in, which a member function of a class local to it may
+    // name it from: "static constexpr EPropertyFlags F = ...; class W { W() { Flags |= F; } };".
+    // Its name and linkage are that function's.)
+    u32 owner_fn = e->fn;
+    u32 owner_inst = e->inst;
+    for (u32 sc_at = p->decls.data[decl].scope, steps = 0; sc_at > 1 && steps < 64; sc_at = p->scopes.data[sc_at].parent, ++steps) {
+        const Scope& around = p->scopes.data[sc_at];
+        if (around.kind != ScopeKind::Function || around.owner == 0) continue;
+        if (around.owner != e->fn && p->decls.data[around.owner].kind == DeclKind::Function && !(p->decls.data[around.owner].flags & kDeclTemplated)) {
+            owner_fn = around.owner;
+            owner_inst = 0;
+        }
+        break;
+    }
     bool comdat = false;
-    const char* function_linkage = linkage_of(s, e->fn, e->inst, true, &comdat);
+    const char* function_linkage = linkage_of(s, owner_fn, owner_inst, true, &comdat);
     // linkonce_odr: the function may be in other object files. (A lambda's function is this
     // module's own, and so is its static variable: one for each object file, where the
     // language has one for the program. Unreal's ensure keeps "have I reported this" there.)
@@ -4166,12 +4180,12 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     u64 name_at = arena_pos(e->scratch);
     put(e->scratch, str_lit("@\""));
     if (shared) {
-        if (!sema_mangle_static_local(s, decl, e->fn, e->inst, declared_type(e, decl), e->scratch)) {
+        if (!sema_mangle_static_local(s, decl, owner_fn, owner_inst, declared_type(e, decl), e->scratch)) {
             fail(e, "a static local variable of an inline function with no mangled name yet");
             return Str{};
         }
     } else {
-        putf(e->scratch, "static.%u.%u", decl, e->inst);
+        putf(e->scratch, "static.%u.%u", decl, owner_inst);
     }
     put(e->scratch, str_lit("\""));
     Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};

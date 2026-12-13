@@ -18359,7 +18359,22 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
         image.address_of.count = 0;
         // An object a constexpr constructor makes, which the evaluator works out: its bytes.
         // (Only a const one: one that may be written could be written before it is made.)
-        if (!is_constant || !constant_variable_bytes(s, var, inst, type, image.bytes, size)) return false;
+        // (With pointers into string literals, "static inline const FAnsiStringView Null =
+        // ANSITEXTVIEW("null")": each a private constant of the characters, as clang has it.)
+        ConstString strings[16] = {};
+        u32 string_count = 0;
+        if (!is_constant || !constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, 16, &string_count)) return false;
+        for (u32 i = 0; i < string_count; ++i) {
+            const ConstString& str = strings[i];
+            u32 index = e->m->strings.push(str.bytes);
+            e->m->string_units.push(static_cast<u8>(str.unit));
+            char* text = static_cast<char*>(arena_push(e->scratch, 96, 1));
+            int len = str.element == 0 ? std::snprintf(text, 96, "@.str.%u", index)
+                                       : std::snprintf(text, 96, "getelementptr inbounds (i8, ptr @.str.%u, i64 %llu)", index,
+                                                       static_cast<unsigned long long>(str.element * str.unit));
+            image.address_at.push(str.at);
+            image.address_of.push(Str{text, static_cast<u64>(len)});
+        }
     }
     Arena* out = e->m->out;
     if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));

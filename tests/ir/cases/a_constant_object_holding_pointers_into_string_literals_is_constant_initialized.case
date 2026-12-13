@@ -1,0 +1,14 @@
+typedef unsigned long long size_t;
+struct SV { const char* p; int n; constexpr SV() : p(nullptr), n(0) {} constexpr SV(const char* d, int s) : p(d), n(s) {} };
+struct WV { const wchar_t* p; int n; constexpr WV(const wchar_t* d, int s) : p(d), n(s) {} };
+constexpr SV operator""_sv(const char* s, size_t n) { return SV(s, (int)n); }
+template<typename C> struct K;
+template<> struct K<char> { static inline const SV Null = ("null"_sv); static inline const SV Tail = SV("hello" + 2, 3); };
+static const SV G = "xyz"_sv;
+static const WV W = WV(L"wide", 4);
+struct Pair { SV a; SV b; int k; };
+static const Pair P = { "one"_sv, SV("two", 3), 7 };
+int run() {
+  return K<char>::Null.n * 100 + K<char>::Null.p[1] + G.n + G.p[2] + K<char>::Tail.p[0] + K<char>::Tail.n * 1000
+       + (int)W.p[1] + W.n * 10000 + P.a.p[0] + P.b.p[2] + P.k * 100000;
+}

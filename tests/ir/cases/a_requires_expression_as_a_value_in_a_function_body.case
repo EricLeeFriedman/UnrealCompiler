@@ -1,0 +1,8 @@
+// A requires-expression as a value: a constexpr bool in a function template's body, and one in a plain function.
+struct A { int v; void fetch_add(float x) { v += (int)x; } };
+struct B { int v; };
+template<class T> int add(T& t, float x) {
+  constexpr bool has = requires(T& a, float p) { a.fetch_add(p); };
+  if constexpr (has) { t.fetch_add(x); return 1; } else { t.v += 10; return 2; }
+}
+int run() { A a{0}; B b{0}; bool direct = requires(A& q) { q.v; }; return add(a, 3.0f) + add(b, 1.0f) * 10 + a.v * 100 + b.v * 1000 + direct; }

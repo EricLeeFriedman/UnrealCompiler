@@ -7311,6 +7311,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return unknown();
         }
         case NodeKind::Noexcept:
+        case NodeKind::Requires:
         case NodeKind::TypeTrait: return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Throw:
         case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));

@@ -11767,6 +11767,13 @@ Val expr(Emit* e, u32 node) {
             if (typed.type == 0) return fail(e, "a constant with no type");
             return constant_expr(e, node, typed.type);
         }
+        case NodeKind::Requires: {
+            // "requires(T& a) { a.f(); }" as a value: whether each requirement holds where it
+            // is written (GeometryCore's "constexpr bool bHas = requires(...) {...};").
+            int holds = body_requires(&e->typer, node);
+            if (holds < 0) return fail(e, "a requires-expression not judged");
+            return constant(e, type_builtin(s, Builtin::Bool), static_cast<u64>(holds));
+        }
         case NodeKind::Nullptr: {
             Val v = {};
             v.text = str_lit("null");

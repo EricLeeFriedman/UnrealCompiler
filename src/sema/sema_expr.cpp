@@ -27,24 +27,47 @@ namespace {
 
 Expr unknown() { return Expr{}; }
 
+// Whether the lambda at `node` names a pack (a template parameter pack or a function parameter
+// pack) anywhere from its "[" to the end of its body.
+static bool names_a_pack(Sema* s, u32 node) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.last == 0) return false;
+    u32 open = p->nodes.data[n.last].tok;
+    u32 end = open != 0 && tok_is(s, open, Tok::LBrace) ? skip_group(s, open, p->toks.count) : 0;
+    for (u32 tok = n.tok; tok < end; ++tok) {
+        u32 ref = p->tok_ref.data[tok];
+        if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack)) continue;
+        DeclKind kind = p->decls.data[ref].kind;
+        if (kind == DeclKind::Param || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+    }
+    return false;
+}
+
 // Of the lambda at `node`, written where `t` types: inside a lambda with "auto" parameters,
 // 1 + the ClosureBind of the types they have there, in Sema::closure_bind_list, which its class
 // is typed with wherever it is called (closure_site); 0 elsewhere.
 static u32 closure_bind(Typer* t, u32 node) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (t->auto_count == 0 || t->auto_pack != 0) return 0;
+    // (Written in "pattern...", a class for each element: "([&Values]() { ... }(), ...)" names
+    // a different element in each.)
+    if ((t->auto_count == 0 && t->pack_at == 0) || t->auto_pack != 0) return 0;
     // (Only the parameters of the lambdas it is written in, which come before it: not those of
     // one written after it that names it, "[&Get](auto X) { Get(0); }".)
     u32 count = 0;
     while (count < t->auto_count && p->decls.data[t->auto_params[count]].tok < p->nodes.data[node].tok) ++count;
-    if (count == 0) return 0;
+    // (Only one that names a pack: any other is the same class for every element, and may be
+    // written before the pattern, "auto Sep = [&B]() {...}; ((Sep() << V), ...)".)
+    u32 pack_at = t->pack_at != 0 && names_a_pack(s, node) ? t->pack_at : 0;
+    if (count == 0 && pack_at == 0) return 0;
     ClosureBind bind = {};
     bind.lambda = node;
     bind.inst = t->body_inst;
     bind.count = count;
-    bind.variant = t->auto_variants[count - 1];
-    u64 key = hash_u64((u64{t->body_inst} << 32) | node) ^ bind.variant;
+    bind.variant = count != 0 ? t->auto_variants[count - 1] : 0;
+    bind.pack_at = pack_at;
+    u64 key = hash_u64((u64{t->body_inst} << 32) | node) ^ bind.variant ^ (u64{pack_at} * 0xD6E8FEB86659FD93ull);
     for (u32 i = 0; i < count; ++i) {
         bind.params[i] = t->auto_params[i];
         bind.types[i] = canonical(s, t->auto_types[i]);
@@ -10325,6 +10348,7 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
             there->auto_variants[i] = bind.variants[i];
         }
         there->variant = bind.variant;
+        there->pack_at = bind.pack_at;
     }
     return true;
 }
@@ -10817,10 +10841,83 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
+// A local of a lambda written in "pattern..." whose type names the enclosing function's packs,
+// "decltype(ExpectedValues)" in "([&ExpectedValues]() { ... }(), ...)" (PCG's
+// VerifyAttributeValue): its type for the element the lambda is generated for, the packs its
+// declaration names (or that the type of a function parameter pack it names does) standing for
+// that element. 0 if it names none.
+static void add_template_packs(const Parser* p, u32 first, u32 end, u32* packs, u32* found) {
+    for (u32 tok = first; tok < end && *found < 8; ++tok) {
+        u32 ref = p->tok_ref.data[tok];
+        if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack)) continue;
+        const Decl& rd = p->decls.data[ref];
+        if (rd.kind != DeclKind::TemplateTypeParam && rd.kind != DeclKind::TemplateValueParam && rd.kind != DeclKind::TemplateTemplateParam) continue;
+        bool have = false;
+        for (u32 i = 0; i < *found; ++i) have = have || packs[i] == ref;
+        if (!have) packs[(*found)++] = ref;
+    }
+}
+
+static QualType pack_element_local_type(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || !(d.flags & kDeclLocal) || d.tok < p->nodes.data[t->lambdas[0]].tok) return 0;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr || sx->spec_first == 0) return 0;
+    u32 packs[8] = {};
+    u32 found = 0;
+    add_template_packs(p, sx->spec_first, sx->decl_end, packs, &found);
+    // The function parameter packs it names, itself or through an alias declared in the
+    // lambda ("using V = typename Decay<decltype(Values)>::Type;"): each the element's parameter.
+    u32 params[8] = {};
+    u32 param_count = 0;
+    for (u32 tok = sx->spec_first; tok < sx->decl_end; ++tok) {
+        u32 ref = p->tok_ref.data[tok];
+        if (ref == 0) continue;
+        const Decl& rd = p->decls.data[ref];
+        u32 from = tok;
+        u32 to = tok + 1;
+        if (rd.kind == DeclKind::Typedef && (rd.flags & kDeclLocal)) {
+            const DeclSyntax* rx = syntax_or_null(s, ref);
+            if (rx == nullptr || rx->spec_first == 0) continue;
+            add_template_packs(p, rx->spec_first, rx->decl_end, packs, &found);
+            from = rx->spec_first;
+            to = rx->decl_end;
+        }
+        for (u32 at = from; at < to && param_count < 8; ++at) {
+            u32 named = p->tok_ref.data[at];
+            if (named == 0 || p->decls.data[named].kind != DeclKind::Param || !(p->decls.data[named].flags & kDeclPack)) continue;
+            bool have = false;
+            for (u32 i = 0; i < param_count; ++i) have = have || params[i] == named;
+            if (!have) params[param_count++] = named;
+        }
+    }
+    if (found == 0 && param_count == 0) return 0;
+    pack_begin(s, packs, found, t->env, t->pack_at - 1);
+    u32 pushed = found;
+    for (u32 i = 0; i < param_count; ++i) {
+        u32 first = 0;
+        u32 count = 0;
+        u32 types = 0;
+        if (!param_pack_range(s, params[i], t->env.inst, &first, &count, &types) || t->pack_at > count) continue;
+        PackSub sub = {};
+        sub.param = params[i];
+        sub.arg.kind = ArgKind::Type;
+        sub.arg.type = s->type_lists.data[types + first + t->pack_at - 1];
+        s->pack_subs.push(sub);
+        ++pushed;
+    }
+    QualType type = decl_type_fresh(s, decl, t->body_inst != 0 ? t->env.inst : 0);
+    pack_end(s, pushed);
+    return type != 0 && !is_unresolved(s, type) ? type : 0;
+}
+
 QualType body_lambda_local_type(Typer* t, u32 decl) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if ((t->auto_count == 0 && t->auto_pack == 0 && t->own_value_count == 0) || t->lambda_count == 0) return 0;
+    if (t->lambda_count == 0) return 0;
+    if (t->auto_count == 0 && t->auto_pack == 0 && t->own_value_count == 0) return t->pack_at != 0 ? pack_element_local_type(t, decl) : 0;
     const Decl& d = p->decls.data[decl];
     // (Declared in any of the lambdas it is in: "AT Offset = Dummy;" in the one with "auto Dummy",
     // captured by one inside it, "[Offset](const AT& X) { ... }".)

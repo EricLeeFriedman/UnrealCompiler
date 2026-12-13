@@ -375,6 +375,7 @@ struct ClosureBind {
     QualType types[8];
     u64 variants[8];
     u64 variant;
+    u32 pack_at;  // written in "pattern...": the element it is made for, + 1 (each its own class)
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 

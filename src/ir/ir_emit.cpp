@@ -2568,6 +2568,29 @@ u32 defaulted_special(Sema* s, u32 fn) {
 static bool declared_inline(Sema* s, u32 decl);
 bool has_specifier(Sema* s, u32 decl, Kw kw);
 
+// Whether an object of `type` has a member declared mutable, in itself, a member, a base or an
+// element: it is written through a const one ("mutable uint64 PackedName" of a constexpr
+// FLazyName, which Resolve() caches in it), so a const variable of it is not a constant.
+bool has_mutable_member(Sema* s, QualType type, u32 depth) {
+    if (depth > 16 || type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return has_mutable_member(s, c.a, depth + 1);
+    if (c.kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        if (has_mutable_member(s, type_record(s, b.decl, b.inst), depth + 1)) return true;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        u32 field = s->field_decls.data[layout->first_field + i];
+        if (has_specifier(s, field, Kw::mutable_)) return true;
+        if (has_mutable_member(s, decl_type(s, field, layout->inst), depth + 1)) return true;
+    }
+    return false;
+}
+
 // defaulted_copy_outside of one declared inline, "inline X::X(const X&) = default;" in a
 // header: generated where it is used, linkonce_odr, as the class's own would be.
 // (`fn` may be the declaration in the class: the one outside is found among its redeclarations,
@@ -4388,7 +4411,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     if (!ok && !reference && d.init != 0 && (c.kind == TypeKind::Array || c.kind == TypeKind::Record) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && !needs_destruction(s, type, 0)) {
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
-        is_constant = ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_);
+        is_constant = (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);
         // (Its lambdas typed first, as for a global: the evaluator does not type them, and a
         // constructor chosen without their types is not chosen again, "static
         // FDelayedAutoRegisterHelper Helper(Phase, [] { ... });".)
@@ -18656,7 +18679,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
     // (A const one is a constant, as clang has it: in memory that is not written.)
-    const bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(canonical(s, c.a))) & kQualConst) != 0;
+    const bool is_constant = ((qt_quals(canonical(s, type)) | qt_quals(canonical(s, c.a))) & kQualConst) != 0 && !has_mutable_member(s, type, 0);
     if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
     putf(m->out, "@\"%.*s\" = %s%s [%u x %s] ", S(name), linkage, is_constant ? "constant" : "global", c.b, mem_type(sc));
     u32 listed = 0;
@@ -19492,7 +19515,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool destroyed = needs_destruction(s, held, 0);
         const Type hc = canonical_type(s, held);
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
-        bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0;
+        bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 && !has_mutable_member(s, held, 0);
         bool comdat = is_inline;
         const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member ? inst : 0, false, &comdat);
         if ((!destroyed || object) && constant_definition(e, name, linkage, comdat, is_constant, held, var, inst, size, align, destroyed)) {

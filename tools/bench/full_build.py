@@ -19,7 +19,7 @@ editor that comes out starts and runs tests.
          (-nullrhi -unattended -ExecCmds=Quit), then runs the automation tests named by --tests
          (default "System.Core"), each with a time limit. check.json.
 
-    python tools/bench/full_build.py plan  [--work bench-results/full-build] [--share-inline]
+    python tools/bench/full_build.py plan  [--work bench-results/full-build] [--share-inline] [--pch]
     python tools/bench/full_build.py build [--jobs N] [--fallback] [--incremental]
     python tools/bench/full_build.py check [--tests System.Core]
 
@@ -28,6 +28,15 @@ functions once. A share action per link, after its modules' frontends and before
 picks one module to own each inline function more than one of them defines; the others keep it
 only to inline it, or only declare it (share_inline.py). Modules of static libraries or of more
 than one link are left as they are.
+
+--pch (plan; off by default, being measured): the frontends start from shared images of their
+PCH headers, as clang-cl's start from UBT's PCHs. Compiles whose first forced include (the PCH
+header), predefined macros, packing, date and time match share an image key (as MSVC's /Yu checks
+a PCH); for each key with at least PCH_MIN_JOBS of them, an image action (sema_dump --pch-out
+--prefix-includes 1, from the key's first job) runs after that job's prerequisites, and those
+frontends wait on it and read it (--pch). The rest of each compile's forced includes (its module's
+Definitions.h) is read after the image, with the compile's own include directories. Images are
+about 350 MB each, in pch/.
 
 --incremental, for rounds after a frontend change: the frontend still runs on every file, but the
 LLVM step and the links run only where their inputs differ, byte for byte, from their last
@@ -128,9 +137,66 @@ def share_groups(actions: List[Dict[str, Any]], ours: List[Dict[str, Any]]) -> L
     return groups
 
 
+# A key's image is made when at least this many compiles share it: making one costs about as
+# much as two compiles' headers.
+PCH_MIN_JOBS = 8
+
+
+def image_key(job_file: Path) -> Any:
+    """What a shared image depends on (tests/sema/pch.h pch_key with prefix_includes 1): the
+    working directory, the predefines, the date and time, the packing and the first forced
+    include. None for a job with no forced include."""
+    fields: Dict[str, str] = {}
+    first = None
+    for line in job_file.read_text(encoding="utf-8").splitlines():
+        name, _, value = line.partition(" ")
+        if name == "FI" and first is None:
+            first = value
+        elif name in ("cwd", "predefines", "pack", "date", "time"):
+            fields[name] = value
+    if first is None:
+        return None
+    return (fields.get("cwd"), fields.get("predefines"), fields.get("pack"), fields.get("date"), fields.get("time"), first)
+
+
+def plan_images(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Path, sema_dump: str, next_id: int) -> List[Dict[str, Any]]:
+    """For --pch: an image action per key that at least PCH_MIN_JOBS of our compiles share, made
+    from the key's first job after that job's prerequisites; those compiles' frontends wait on it
+    and read it."""
+    by_id = {a["Id"]: a for a in out}
+    keys: Dict[Any, List[Dict[str, Any]]] = {}
+    for o in ours:
+        key = image_key(work / "jobs" / f"{o['name']}.job")
+        if key is not None:
+            keys.setdefault(key, []).append(o)
+    (work / "pch").mkdir(parents=True, exist_ok=True)
+    images = []
+    for members in keys.values():
+        if len(members) < PCH_MIN_JOBS:
+            continue
+        first = members[0]
+        image = work / "pch" / f"{first['name']}.pch"
+        listing = work / "pch" / f"{first['name']}.txt"
+        listing.write_text(f"{work / 'jobs' / (first['name'] + '.job')}\t{work / 'pch' / first['name']}\n", encoding="utf-8", newline="\n")
+        front = by_id[first["frontend"]]
+        out.append({"Id": next_id, "Type": "PchImage", "CommandPath": sema_dump,
+                    "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--pch-out", str(image), "--prefix-includes", "1"]),
+                    "WorkingDirectory": front.get("WorkingDirectory", str(work)), "PrerequisiteActions": list(front.get("PrerequisiteActions", [])),
+                    "PrerequisiteItems": list(front.get("PrerequisiteItems", [])), "ProducedItems": [str(image)],
+                    "StatusDescription": f"{first['name']} (PCH image for {len(members)})"})
+        for m in members:
+            a = by_id[m["frontend"]]
+            a["CommandArguments"] += " " + subprocess.list2cmdline(["--pch", str(image)])
+            a["PrerequisiteActions"] = [*a.get("PrerequisiteActions", []), next_id]
+            a["PrerequisiteItems"] = [*a.get("PrerequisiteItems", []), str(image)]
+        images.append({"action": next_id, "image": str(image), "jobs": len(members)})
+        next_id += 1
+    return images
+
+
 def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
                  debug_info: bool = False, write_job=corpus.write_job, share: bool = False,
-                 share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER) -> Dict[str, Any]:
+                 share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER, pch: bool = False) -> Dict[str, Any]:
     """UBT's actions with each of our compiles split into frontend and LLVM. The LLVM action keeps
     the compile's Id, so the actions that wait on it (a link) wait on the object as before; the
     frontend action takes a new Id and the compile's prerequisites (a PCH it waited on is then
@@ -139,7 +205,8 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
     Without `debug_info` the modules have none: with it they average about 32 MB of text a file
     (some 750 GB for the editor build's 23,080 files, all on disk at once under --fallback), without
     it about a sixth of that. With `share`, a share action per DLL or EXE link (share_groups)
-    waits on its modules' frontends, and their LLVM actions wait on it."""
+    waits on its modules' frontends, and their LLVM actions wait on it. With `pch`, shared
+    images of the PCH headers (plan_images)."""
     jobs_dir = work / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
     next_id = max((a["Id"] for a in actions), default=0) + 1
@@ -174,6 +241,8 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
         out += [front, back]
         ours.append({"name": name, "object": obj, "frontend": next_id, "backend": a["Id"], "original": a})
         next_id += 1
+    images = plan_images(out, ours, work, sema_dump, next_id) if pch else []
+    next_id += len(images)
     groups = share_groups(out, ours) if share else []
     if groups:
         by_name = {o["name"]: o for o in ours}
@@ -196,25 +265,27 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
             g["action"] = next_id
             g["declare_over"] = share_declare_over
             next_id += 1
-    return {"actions": out, "ours": ours, "kept_compiles": kept, "share": groups}
+    return {"actions": out, "ours": ours, "kept_compiles": kept, "share": groups, "pch": images}
 
 
 def cmd_plan(args) -> int:
     work = Path(args.work)
     exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
     planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl, args.debug_info,
-                           share=args.share_inline, share_declare_over=args.share_declare_over)
+                           share=args.share_inline, share_declare_over=args.share_declare_over, pch=args.pch)
     plan = dict(exported)
     plan["Actions"] = planned["actions"]
     (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
     summary = {"compiles_ours": len(planned["ours"]), "compiles_kept": planned["kept_compiles"],
                "links": sum(1 for a in planned["actions"] if a.get("Type") == "Link"),
-               "ours": [{k: v for k, v in o.items() if k != "original"} for o in planned["ours"]], "share": planned["share"]}
+               "ours": [{k: v for k, v in o.items() if k != "original"} for o in planned["ours"]], "share": planned["share"],
+               "pch": planned["pch"]}
     (work / "plan-summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     originals = {o["backend"]: o["original"] for o in planned["ours"]}
     (work / "originals.json").write_text(json.dumps(originals), encoding="utf-8")
     print(f"{summary['compiles_ours']} compiles ours, {summary['compiles_kept']} kept as UBT wrote them (PCHs, C files), {summary['links']} links"
-          + (f", {len(planned['share'])} links share inline functions" if args.share_inline else ""))
+          + (f", {len(planned['share'])} links share inline functions" if args.share_inline else "")
+          + (f", {len(planned['pch'])} PCH images for {sum(i['jobs'] for i in planned['pch'])} compiles" if args.pch else ""))
     return 0
 
 
@@ -290,9 +361,11 @@ def cmd_build(args) -> int:
             share_inline.share([work / "ll" / f"{n}.ll" for n in g["modules"] if n in ours_ll], declare_over=g["declare_over"])
         if shares:
             print(f"share inline: {len(shares)} links")
-        plan["Actions"] = [a for a in plan["Actions"] if a["Id"] not in fronts and a["Id"] not in shares]
+        # (The PCH images were made, and read, in the frontend pass.)
+        done = fronts | shares | {i["action"] for i in summary.get("pch", [])}
+        plan["Actions"] = [a for a in plan["Actions"] if a["Id"] not in done]
         for a in plan["Actions"]:
-            a["PrerequisiteActions"] = [p for p in a.get("PrerequisiteActions", []) if p not in fronts and p not in shares]
+            a["PrerequisiteActions"] = [p for p in a.get("PrerequisiteActions", []) if p not in done]
         prepared = None
         if args.incremental:
             prepared = incremental.prepare(plan["Actions"], backends, work, str(Path(__file__).resolve()))
@@ -362,6 +435,7 @@ def main() -> int:
     p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")
     p.add_argument("--debug-info", action="store_true", help="modules with debug info (six times the disk)")
     p.add_argument("--share-inline", action="store_true", help="each DLL compiles its shared inline functions once (share_inline.py)")
+    p.add_argument("--pch", action="store_true", help="the frontends start from shared images of their PCH headers (plan_images)")
     p.add_argument("--share-declare-over", type=int, default=share_inline.DEFAULT_DECLARE_OVER, metavar="N",
                    help="with --share-inline: outside its owner, a shared function of N or more lines is only declared (0: never)")
     b = sub.add_parser("build")

@@ -1,12 +1,22 @@
 # The frontend's precompiled headers, end to end (tests/sema/pch.h): sema_dump precompiles
 # prefix.h, then compiles main.cpp from it, and the module must be the one it makes without it.
 # With --pch-obj, the prefix's exported function is defined in the precompiled prefix's own
-# module and only declared in main.cpp's.
+# module and only declared in main.cpp's. A shared image (--prefix-includes 1: only the first
+# forced include, as a UBT shared PCH) made by one module's job serves another module's, with
+# its own definitions and include directories, and the same module as without it.
 #
 #   cmake -DSEMA_DUMP=<sema_dump> -DSOURCE=<this folder> -DWORK=<scratch folder> -P pch_test.cmake
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 file(WRITE "${WORK}/t.job" "cwd ${SOURCE}\nmain main.cpp\npredefines ${SOURCE}/predefines.h\npack 8\nFI ${SOURCE}/prefix.h\n")
+file(WRITE "${WORK}/a.job" "cwd ${SOURCE}\nmain main.cpp\npredefines ${SOURCE}/predefines.h\npack 8\nFI ${SOURCE}/prefix.h\nFI shared/definitions_a.h\n")
+file(WRITE "${WORK}/b.job" "cwd ${SOURCE}\nmain shared/main_b.cpp\npredefines ${SOURCE}/predefines.h\npack 8\nI shared/inc_b\nFI ${SOURCE}/prefix.h\nFI shared/definitions_b.h\n")
+file(WRITE "${WORK}/c.job" "cwd ${SOURCE}\nmain shared/main_b.cpp\npredefines ${SOURCE}/predefines.h\npack 4\nI shared/inc_b\nFI ${SOURCE}/prefix.h\nFI shared/definitions_b.h\n")
+file(WRITE "${WORK}/a.txt" "${WORK}/a.job\t${WORK}/a\n")
+foreach(name b_plain b_pch)
+    file(WRITE "${WORK}/${name}.txt" "${WORK}/b.job\t${WORK}/${name}\n")
+endforeach()
+file(WRITE "${WORK}/c.txt" "${WORK}/c.job\t${WORK}/c\n")
 foreach(name plain pch obj)
     file(WRITE "${WORK}/${name}.txt" "${WORK}/t.job\t${WORK}/${name}\n")
 endforeach()
@@ -61,5 +71,22 @@ if(NOT module MATCHES "DICompositeType[^\n]*name: \"Exported\"[^\n]*DIFlagFwdDec
 endif()
 if(NOT module MATCHES "DICompositeType[^\n]*name: \"Forward\"[^\n]*elements:")
     message(FATAL_ERROR "${WORK}/obj.ll does not describe Forward")
+endif()
+# The shared image: made by a's job, read by b's; refused (and the headers read) for c's, whose
+# packing differs.
+run(--jobs "${WORK}/a.txt" --pch-out "${WORK}/shared.pch" --prefix-includes 1)
+run(--jobs "${WORK}/b_plain.txt" --ir)
+run(--jobs "${WORK}/b_pch.txt" --ir --pch "${WORK}/shared.pch")
+file(READ "${WORK}/b_plain.ll" plain)
+file(READ "${WORK}/b_pch.ll" pch)
+if(NOT plain STREQUAL pch)
+    message(FATAL_ERROR "the module made from the shared image differs: compare ${WORK}/b_plain.ll and ${WORK}/b_pch.ll")
+endif()
+if(NOT pch MATCHES "ret i32 7" OR NOT pch MATCHES "use_b")
+    message(FATAL_ERROR "${WORK}/b_pch.ll does not have module_value() and use_b()")
+endif()
+execute_process(COMMAND "${SEMA_DUMP}" --jobs "${WORK}/c.txt" --ir --pch "${WORK}/shared.pch" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result STREQUAL "0" OR NOT output MATCHES "not for this job")
+    message(FATAL_ERROR "the shared image should be refused for c's job (${result}):\n${output}${error}")
 endif()
 message(STATUS "precompiled prefix: same module; Exported::get and Exported's description in the prefix's object")

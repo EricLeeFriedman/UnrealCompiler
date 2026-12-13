@@ -105,6 +105,43 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(listed, share["PrerequisiteItems"])
             json.dumps(planned["actions"])
 
+    def test_pch_plans_one_image_per_shared_key(self):
+        # Ten compiles share Engine's PCH header (one module's Definitions.h after it differs),
+        # two use Core's: only Engine's key has enough compiles for an image.
+        actions = [action(1, "Compile", CLANG_CL, "/c /YcSharedPCH.Engine.h E.cpp", ["X/SharedPCH.Engine.h.obj"])]
+        for i in range(12):
+            actions.append(action(2 + i, "Compile", CLANG_CL, f"/c F{i}.cpp /FoX/F{i}.cpp.obj", [f"X/F{i}.cpp.obj"], [1] if i < 10 else []))
+
+        def fake_job(clang, a, job_file, jobs_dir, predefines):
+            i = int(a["ProducedItems"][0][len("X/F"):-len(".cpp.obj")])
+            header = "SharedPCH.Engine.h" if i < 10 else "SharedPCH.Core.h"
+            Path(job_file).write_text(f"cwd D:/E/Engine/Source\nmain F{i}.cpp\npredefines p0.h\npack 8\nI M{i % 3}\n"
+                                      f"FI {header}\nFI Definitions.M{i % 3}.h\n")
+            return True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            planned = full_build.plan_actions(actions, Path(tmp), "sema_dump.exe", "clang.exe", write_job=fake_job, pch=True)
+            out = {a["Id"]: a for a in planned["actions"]}
+            self.assertEqual(len(planned["pch"]), 1)
+            image = planned["pch"][0]
+            self.assertEqual(image["jobs"], 10)
+            made = out[image["action"]]
+            self.assertIn("--pch-out", made["CommandArguments"])
+            self.assertIn("--prefix-includes 1", made["CommandArguments"])
+            self.assertEqual(made["PrerequisiteActions"], [1])  # (the first job's, so its generated headers are there)
+            for o in planned["ours"]:
+                front = out[o["frontend"]]
+                if o["name"].endswith(("F10.cpp", "F11.cpp")):
+                    self.assertNotIn("--pch", front["CommandArguments"])
+                else:
+                    self.assertIn("--pch " + image["image"], front["CommandArguments"])
+                    self.assertIn(image["action"], front["PrerequisiteActions"])
+            # The frontend pass makes the image before the frontends that read it.
+            fronts = {o["frontend"] for o in planned["ours"]}
+            passed = [a["Id"] for a in full_build.frontend_pass(planned["actions"], fronts)]
+            self.assertIn(image["action"], passed)
+            json.dumps(planned["actions"])
+
 
 # A fake LLVM step: the object is a COFF header with a time stamp that changes every run, then the
 # module's text. A fake linker: the output is its inputs' bytes after their headers.

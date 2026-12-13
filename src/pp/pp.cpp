@@ -184,7 +184,7 @@ bool find_include_node(Pp* pp, Str name, bool angled, u32 search_from, Found* ou
         for (u32 i = pp->context_count; i-- > 0;) {
             const PpContext* c = &pp->contexts[i];
             if (c->kind != kPpCtxFile) continue;
-            bool skip = c->tu_file == 0 && !innermost;  // the predefines count only for forced includes
+            bool skip = (c->tu_file == 0 || c->tu_file == pp->forced_tail_tu) && !innermost;  // the predefines count only for forced includes
             innermost = false;
             if (skip) continue;
             const PpTuFile& includer = pp->tu_files.data[c->tu_file];
@@ -1509,6 +1509,49 @@ void pp_destroy(Pp* pp) {
     *pp = {};
 }
 
+// The search directories of `options`, and an empty cache of what was found in them.
+static void set_search_dirs(Pp* pp, const PpOptions& options) {
+    FileTree* tree = &pp->session->tree;
+    pp->include_cache_index.init(&pp->misc, 4096);
+    pp->include_cache.init(&pp->misc, 4096);
+    pp->search_dirs.init(&pp->misc, static_cast<u32>(options.include_dirs.count + options.system_dirs.count) + 1);
+    for (u64 pass = 0; pass < 2; ++pass) {
+        Slice<Str> dirs = pass == 0 ? options.include_dirs : options.system_dirs;
+        if (pass == 1) pp->system_dirs_from = pp->search_dirs.count;
+        for (u64 i = 0; i < dirs.count; ++i) {
+            PpSearchDir dir = {};
+            dir.name = dirs.data[i];
+            dir.node = file_tree_lookup(tree, pp->cwd_node, dir.name);
+            if (dir.node != 0 && !file_tree_is_directory(tree, dir.node)) dir.node = 0;
+            pp->search_dirs.push(dir);
+        }
+    }
+}
+
+// `#include "x"` for each of `paths`, after `head` (followed by a newline if it has none),
+// with a zero byte after it.
+static Str include_lines(Arena* arena, Str head, const Str* paths, u64 count) {
+    u64 size = head.len + 2;
+    for (u64 i = 0; i < count; ++i) size += paths[i].len + 16;
+    char* text = push_array<char>(arena, size);
+    u64 at = 0;
+    if (head.len != 0) {
+        std::memcpy(text, head.data, head.len);
+        at = head.len;
+        if (text[at - 1] != '\n') text[at++] = '\n';
+    }
+    for (u64 i = 0; i < count; ++i) {
+        std::memcpy(text + at, "#include \"", 10);
+        at += 10;
+        std::memcpy(text + at, paths[i].data, paths[i].len);
+        at += paths[i].len;
+        text[at++] = '"';
+        text[at++] = '\n';
+    }
+    text[at] = 0;
+    return Str{text, at};
+}
+
 bool pp_begin(Pp* pp, const PpOptions& options) {
     PpSession* session = pp->session;
     arena_reset(&pp->misc);
@@ -1526,9 +1569,6 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
     pp->macro_of.init(&pp->macro_of_arena);
     pp->tu_files.init(&pp->tu_files_arena);
     pp->tu_file_of.init(&pp->misc, 4096);
-    pp->include_cache_index.init(&pp->misc, 4096);
-    pp->include_cache.init(&pp->misc, 4096);
-    pp->search_dirs.init(&pp->misc, static_cast<u32>(options.include_dirs.count + options.system_dirs.count) + 1);
     pp->saved_macros.init(&pp->misc, 64);
     pp->diags.init(&pp->misc, 64);
     pp->unknown_queries.init(&pp->misc, 16);
@@ -1543,17 +1583,8 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
 
     FileTree* tree = &session->tree;
     pp->cwd_node = file_tree_lookup(tree, FileTree::kRoot, options.cwd);
-    for (u64 pass = 0; pass < 2; ++pass) {
-        Slice<Str> dirs = pass == 0 ? options.include_dirs : options.system_dirs;
-        if (pass == 1) pp->system_dirs_from = pp->search_dirs.count;
-        for (u64 i = 0; i < dirs.count; ++i) {
-            PpSearchDir dir = {};
-            dir.name = dirs.data[i];
-            dir.node = file_tree_lookup(tree, pp->cwd_node, dir.name);
-            if (dir.node != 0 && !file_tree_is_directory(tree, dir.node)) dir.node = 0;
-            pp->search_dirs.push(dir);
-        }
-    }
+    pp->forced_tail_tu = 0;
+    set_search_dirs(pp, options);
 
     // Built-in macros.
     PpMacro none = {};
@@ -1565,27 +1596,14 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
         set_macro(pp, name, pp->macros.push(builtin));
     }
 
-    // The predefines: the caller's #define lines, then the forced includes.
-    u64 size = options.predefines.len + 2;
-    for (u64 i = 0; i < options.forced_includes.count; ++i) size += options.forced_includes.data[i].len + 16;
-    char* text = push_array<char>(&pp->misc, size);
-    u64 at = 0;
-    if (options.predefines.len != 0) {
-        std::memcpy(text, options.predefines.data, options.predefines.len);
-        at = options.predefines.len;
-        if (text[at - 1] != '\n') text[at++] = '\n';
-    }
-    for (u64 i = 0; i < options.forced_includes.count; ++i) {
-        Str path = options.forced_includes.data[i];
-        std::memcpy(text + at, "#include \"", 10);
-        at += 10;
-        std::memcpy(text + at, path.data, path.len);
-        at += path.len;
-        text[at++] = '"';
-        text[at++] = '\n';
-    }
-    text[at] = 0;
-    pp_prepare_text(session, &pp->misc, Str{text, at}, &pp->predefines);
+    // The predefines: the caller's #define lines, then the forced includes (a prefix's first
+    // prefix_includes of them).
+    u64 includes = options.forced_includes.count;
+    if (options.prefix_only && options.prefix_includes != 0 && options.prefix_includes < includes) includes = options.prefix_includes;
+    pp->prefix_includes = static_cast<u32>(includes);
+    Str text = include_lines(&pp->misc, options.predefines, options.forced_includes.data, includes);
+    u64 at = text.len;
+    pp_prepare_text(session, &pp->misc, text, &pp->predefines);
 
     PpTuFile predefines = {};
     predefines.loc_base = 16;
@@ -1619,20 +1637,39 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
     return true;
 }
 
-bool pp_enter_main(Pp* pp, Str main_file) {
+bool pp_enter_main(Pp* pp, const PpOptions& options) {
     PpSession* session = pp->session;
     FileTree* tree = &session->tree;
-    u32 main_node = file_tree_lookup(tree, pp->cwd_node, main_file);
+    pp->options = options;
+    set_search_dirs(pp, options);
+    u32 main_node = file_tree_lookup(tree, pp->cwd_node, options.main_file);
     u32 file = is_file_node(tree, main_node) ? pp_session_file(session, main_node) : 0;
     if (file == 0) {
-        pp_error(pp, 0, "cannot read the main file", main_file);
+        pp_error(pp, 0, "cannot read the main file", options.main_file);
         return false;
     }
     // (The predefines' level, at its end, gives way to the main file's.)
     while (pp->context_count != 0) pop_context(pp);
     Found found = {};
     found.node = main_node;
-    enter_file(pp, tu_file_for(pp, file, found, main_file), 0);
+    enter_file(pp, tu_file_for(pp, file, found, options.main_file), 0);
+    if (options.forced_includes.count > pp->prefix_includes) {
+        // The rest of the forced includes, read first: a text of their #include lines, kept
+        // with the session's files (as one that is in no directory) for as long as it is read.
+        PpFile tail = {};
+        Str text = include_lines(&session->text, Str{}, options.forced_includes.data + pp->prefix_includes,
+                                 options.forced_includes.count - pp->prefix_includes);
+        pp_prepare_text(session, &session->tables, text, &tail);
+        PpTuFile f = {};
+        f.file = session->files.push(tail);
+        f.loc_base = pp->next_loc_base;
+        f.dir_node = pp->cwd_node;
+        f.name = str_lit("<built-in>");
+        f.dir_name = str_lit(".");
+        pp->next_loc_base += static_cast<u32>(text.len) + 1;
+        pp->forced_tail_tu = pp->tu_files.push(f);
+        enter_file(pp, pp->forced_tail_tu, 0);
+    }
     return true;
 }
 

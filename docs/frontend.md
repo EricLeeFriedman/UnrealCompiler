@@ -155,10 +155,10 @@ preprocessor's and the parser's memory once they have read that prefix
   and writes the bytes of those arenas.
 - `sema_dump --pch FILE` makes the same arenas in the same order, so they land at the same
   addresses, and maps the file's bytes there, copy-on-write (`os_map_file_at`): every pointer
-  in them is right as it is, and only the pages a compile touches are read. It fixes the
-  two that point outside (the job's options and the search directories' names, whose text is
-  the same but in another arena), then enters the main file (`pp_enter_main`), and the parser
-  takes the new tokens (`parser_append`).
+  in them is right as it is, and only the pages a compile touches are read. `pp_enter_main`
+  then takes the job's own options (whose text is in another arena): its search directories,
+  with an empty cache of what was found in them, its main file and, before that, any forced
+  includes the image did not read. The parser takes the new tokens (`parser_append`).
 
 Nothing is serialised, so there is no format to keep in step with the data structures. The
 price is that the image is only good for the program that wrote it, loaded at the same address
@@ -166,6 +166,23 @@ price is that the image is only good for the program that wrote it, loaded at th
 literals), and for the same options but the main file. The header records both, and a file
 that does not match is ignored with a message, and the headers are read as before. Semantic
 analysis is not in the image yet: it starts from the parsed declarations each time.
+
+**Shared images.** UBT gives most modules a shared PCH (`SharedPCH.UnrealEd.Cpp20.h` serves
+about 15,900 of the editor build's 23,080 compiles), and each compile forces it, then its own
+module's `Definitions.h`. With `--pch-out FILE --prefix-includes 1`, the image is the predefines
+and the first forced include only, and its key is what MSVC's `/Yu` checks: the working
+directory, the predefines, the date and time, the packing and that header, but not the search
+directories (`pch_key`). Any compile that starts with the same header then reads it, whatever its
+module: `pp_enter_main` reads its other forced includes after the image, with its own include
+directories, as if they still came first. The prefix's headers were found through the include
+directories of the job that made the image, as MSVC's are through the PCH compile's. The editor
+build has 29 keys; the 23 with 8 or more compiles cover 23,058 of the 23,080
+(`tools/bench/full_build.py plan --pch` makes one image action per such key).
+
+On 314 compiles sampled across those 23 keys, each read from the image of another module's job,
+every module came out byte for byte the same as without it, and preprocessing and parsing went
+from 247 s to 22 s of CPU (sema the same, 84 s). On the 179 unity files of the unity gate, all
+179 modules are the same, and preprocessing and parsing went from 163 s to 39 s.
 
 On the 72-file benchmark (8 processes at once, `--ir`), the 72 modules come out byte for byte
 the same with and without it, and:

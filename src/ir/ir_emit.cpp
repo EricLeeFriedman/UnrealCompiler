@@ -15479,6 +15479,19 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
                 if (ours && outer.decl == decl && outer.is_init) declared = outer.type;
             }
             if (declared == 0) declared = declared_type(e, decl);
+            if ((declared == 0 || is_unresolved(s, declared)) && body_is_init_capture(s, decl)) {
+                // (Or one a lambda around this one made by its initializer, where this one, with
+                // "auto" parameters, is generated where it is called: "[WeakThis = AsWeak()] {
+                // auto Runner = [WeakThis](auto&& Self) { ... }; }", PCG's readback.)
+                for (u32 i = 0; i < e->m->lambdas.count && (declared == 0 || is_unresolved(s, declared)); ++i) {
+                    const LambdaInfo& around = e->m->lambdas.data[i];
+                    if (around.inst != e->typer.body_inst) continue;
+                    for (u32 k = 0; k < around.capture_count; ++k) {
+                        const Capture& outer = e->m->captures.data[around.first_capture + k];
+                        if (outer.decl == decl && outer.is_init && outer.element == 0) declared = outer.type;
+                    }
+                }
+            }
             if (declared == 0 || is_unresolved(s, declared)) {
                 fail(e, "a lambda that captures a variable with no type");
                 return;

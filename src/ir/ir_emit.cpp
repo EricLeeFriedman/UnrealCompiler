@@ -15850,6 +15850,12 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         return "dso_local ";
     }
     if (has_specifier(s, decl, Kw::static_)) return "internal ";
+    // (A variable of a lambda's class, "auto Sorted = [](...) {...};" in a namespace: its type
+    // has no linkage, so neither has it, as clang has it.)
+    if (!is_function && !declared_inline(s, decl)) {
+        QualType type = decl_type(s, decl, 0);
+        if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Closure) return "internal ";
+    }
     // (An operator== declared "= default" in its class, a friend: inline, as one defined there is.)
     if (is_function && (d.flags & kDeclFriend) && defaulted_special(s, decl) != 0) {
         *comdat = true;

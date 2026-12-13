@@ -1,0 +1,17 @@
+// "UE_DEPRECATED(5.8, "...") constexpr FLazyName HLSLSourceID = TEXT("HLSLSource");" in a
+// namespace (PCGEditor.h), and "static bool IsTerminated(const FTraceResult&);" in a namespace
+// defined after by "bool GeodesicSingleTriangleUtils::IsTerminated(...)" in a header
+// (MeshGeodesicSurfaceTracer.h): both internal, each object file's own, as clang has them. An
+// attribute before "constexpr" does not keep the object from being const.
+struct FLazyName { const wchar_t* N; constexpr FLazyName(const wchar_t* n) : N(n) {} };
+namespace Tabs {
+  constexpr FLazyName A = L"A";
+  [[deprecated("x")]] constexpr FLazyName B = L"B";
+  __declspec(deprecated("y")) constexpr FLazyName C = L"C";
+}
+namespace Utils { struct R { int C; }; static bool IsT(const R& r); }
+bool Utils::IsT(const R& r) { return r.C == 1; }
+int run() {
+  Utils::R r = {1};
+  return Tabs::A.N[0] == L'A' && Tabs::B.N[0] == L'B' && Tabs::C.N[0] == L'C' && Utils::IsT(r) ? 0 : 1;
+}

@@ -1,0 +1,48 @@
+// A function returning a reference to a constant static member of a class template's instance
+// returns the member's object, not a temporary holding its value: "if (on) return Buffer::sOn;
+// else return Buffer::sOff;" (OpenVDB's LeafNode<bool>::getValue).
+template <typename T, int L>
+struct LeafBuffer {
+    static const T sZero;
+    T v;
+};
+template <typename T, int L> const T LeafBuffer<T, L>::sZero = T();
+template <int L>
+struct LeafBuffer<bool, L> {
+    static const bool sOn;
+    static const bool sOff;
+    int bits;
+};
+template <int L> const bool LeafBuffer<bool, L>::sOn = true;
+template <int L> const bool LeafBuffer<bool, L>::sOff = false;
+
+template <typename T, int L>
+struct LeafNode {
+    using Buffer = LeafBuffer<T, L>;
+    const T& get(int) const;
+    Buffer b;
+};
+template <int L>
+struct LeafNode<bool, L> {
+    using Buffer = LeafBuffer<bool, L>;
+    const bool& get(int) const;
+    Buffer b;
+};
+template <int L>
+inline const bool& LeafNode<bool, L>::get(int i) const {
+    if (b.bits & (1 << i)) return Buffer::sOn;
+    else return (Buffer::sOff);
+}
+
+template <int L> struct Limits { static const int Max; };
+template <int L> const int Limits<L>::Max = L * 10;
+const int& max_of_three() { return Limits<3>::Max; }
+
+int run() {
+    LeafNode<bool, 3> n = {};
+    n.b.bits = 2;
+    if (!n.get(1) || n.get(0)) return 1;
+    if (&n.get(1) != &LeafBuffer<bool, 3>::sOn || &n.get(0) != &LeafBuffer<bool, 3>::sOff) return 2;
+    if (max_of_three() != 30 || &max_of_three() != &Limits<3>::Max) return 3;
+    return 0;
+}

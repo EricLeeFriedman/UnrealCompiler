@@ -5148,14 +5148,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 Why known_why = Why::None;
                 Scalar known_as = scalar_of(s, typed.type);
                 bool is_const = (qt_quals(canonical(s, declared)) & kQualConst) != 0;
-                if (is_const && (known_as.kind == kInt || known_as.kind == kBool) && eval_node(s, node, e->typer.env, &known, &known_why)) {
+                // (Not where its object is wanted: "return Buffer::sOn;" returning a reference.)
+                bool value_wanted = node != e->place_of;
+                if (value_wanted && is_const && (known_as.kind == kInt || known_as.kind == kBool) && eval_node(s, node, e->typer.env, &known, &known_why)) {
                     return constant(e, typed.type, known.bits);
                 }
                 // The instance of the class it is a member of, where it is named alone.
                 u32 named = 0;
                 u32 member_inst = 0;
                 bool placed = static_member_named(e, node, &named, &member_inst) && named == decl && member_inst != 0;
-                if (placed && is_const && d.init != 0 && (known_as.kind == kInt || known_as.kind == kBool) &&
+                if (value_wanted && placed && is_const && d.init != 0 && (known_as.kind == kInt || known_as.kind == kBool) &&
                     eval_node(s, d.init, Env{member_inst, decl}, &known, &known_why)) {
                     // Its initializer's value, in that instance.
                     return constant(e, typed.type, known.bits);
@@ -15091,7 +15093,14 @@ void statement_inner(Emit* e, u32 node) {
                 return;
             }
             if (is_reference(s, e->result)) {
+                // (A name of the type referred to: the object it names, a constant's too,
+                // "const bool& get() const { return Buffer::sOn; }".)
+                u32 outer_place = e->place_of;
+                u32 named_place = n.first;
+                while (p->nodes.data[named_place].kind == NodeKind::Paren && p->nodes.data[named_place].first != 0) named_place = p->nodes.data[named_place].first;
+                e->place_of = p->nodes.data[named_place].kind == NodeKind::Name && names_referred_type(e, named_place, canonical_type(s, e->result).a) ? named_place : 0;
                 Val object = with_address(e, expr(e, n.first));
+                e->place_of = outer_place;
                 if (e->why != nullptr) return;
                 // (A function, "F& pick() { return c ? f : g; }": its address, the value its name is.)
                 if (!object.is_lvalue && object.scalar.kind == kPointer && canonical_type(s, canonical_type(s, e->result).a).kind == TypeKind::Function) object.is_lvalue = true;
@@ -15782,6 +15791,8 @@ static bool member_declared_exported(Sema* s, u32 decl, u32 inst) {
     return false;
 }
 
+static bool member_of_explicit_specialization(Sema* s, u32 decl);
+
 // Whether `decl` is declared in an unnamed namespace, "namespace { T Instance; }", or in a class
 // inside one: nothing outside this translation unit can name it, so it is this object file's
 // alone, as clang makes it.
@@ -15814,6 +15825,11 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         // any other: this object file's, unless it is inline.
         return "dso_local ";
     }
+    // (So is a static data member of a class template's explicit specialization defined
+    // outside it, "const TCHAR* ::Metasound::TDataReferenceTypeInfo<bool>::TypeName = ...;".)
+    if (inst != 0 && !is_function && !in_class && !declared_inline(s, decl) && !has_specifier(s, decl, Kw::constexpr_) && member_of_explicit_specialization(s, decl)) {
+        return "dso_local ";
+    }
     if (inst != 0) {
         // In a template's instance: whichever object files make it, the program keeps one.
         *comdat = true;
@@ -15834,7 +15850,9 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         }
         return "dso_local ";
     }
-    if (has_specifier(s, decl, Kw::static_)) return "internal ";
+    // (Or a function declared static before, "static bool IsTerminated(...)" in a namespace
+    // and defined after by a qualified name: internal still.)
+    if (has_specifier(s, decl, Kw::static_) || (is_function && static_namespace_function(s, decl))) return "internal ";
     // (An operator== declared "= default" in its class, a friend: inline, as one defined there is.)
     if (is_function && (d.flags & kDeclFriend) && defaulted_special(s, decl) != 0) {
         *comdat = true;

@@ -1,0 +1,31 @@
+struct V { int* p; int n; int Num() const { return n; } };
+struct FMany {}; struct FFew {};
+class Q {
+public:
+    template <class T> static constexpr int NumPop = __is_same(T, FMany) ? 64 : 4;
+    template <class T> V Pop();
+    template <class T> V Steal();
+    int left = 2;
+    template <int N> V PopImpl() { V v = {nullptr, left > 0 ? N : 0}; if (left > 0) --left; return v; }
+    template <class T> static int Twice(int x) { return x * 2 + (int)sizeof(T); }
+};
+template <class T> V Q::Pop() { return PopImpl<NumPop<T>>(); }
+template <class T> V Q::Steal() { return PopImpl<NumPop<T> + 1>(); }
+struct S {
+    template <V (Q::*PopFunc)(), unsigned Limit>
+    static bool Use(Q* qs, int count, unsigned& calls) {
+        for (int i = 0; i < count; ++i)
+            for (V o = (qs[i].*PopFunc)(); o.Num(); o = (qs[i].*PopFunc)()) { calls += o.Num(); if (calls >= Limit) return true; }
+        return false;
+    }
+    template <class T> static bool Process(Q* qs, int count, unsigned& calls) {
+        static constexpr unsigned Limit = Q::NumPop<T>;
+        return Use<&Q::Pop<T>, Limit * 100>(qs, 1, calls) || Use<&Q::Steal<T>, Limit * 100>(qs + 1, count - 1, calls);
+    }
+};
+template <int (*F)(int)> int Call(int x) { return F(x); }
+int run() {
+    Q qs[2]; unsigned calls = 0; S::Process<FMany>(qs, 2, calls);
+    unsigned c2 = 0; Q q2[2]; S::Process<FFew>(q2, 2, c2);
+    return (int)calls + (int)c2 * 1000 + Call<&Q::Twice<char>>(5) * 100000;
+}

@@ -1272,6 +1272,26 @@ static bool find_outer_packs(Sema* s, u32 pattern, u32 first, u32 end, Env env, 
     return *found != 0;
 }
 
+// Whether the Call at `node` is of a function by name, not a template's, that returns an object
+// of type `object` (or a reference to one).
+static bool call_returns(Sema* s, u32 node, u32 inst, QualType object) {
+    const Parser* p = s->p;
+    u32 callee = p->nodes.data[node].first;
+    while (callee != 0 && p->nodes.data[callee].kind == NodeKind::Paren) callee = p->nodes.data[callee].first;
+    if (callee == 0) return false;
+    NodeKind k = p->nodes.data[callee].kind;
+    u32 fn = k == NodeKind::Name || k == NodeKind::Member ? p->nodes.data[callee].ref : 0;
+    if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function || (p->decls.data[fn].flags & kDeclTemplated)) return false;
+    QualType type = decl_type(s, fn, inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function || ft.a == 0 || is_unresolved(s, ft.a)) return false;
+    QualType result = ft.a;
+    const Type rc = canonical_type(s, result);
+    if (rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef) result = rc.a;
+    return (canonical(s, result) & ~kQualMask) == (canonical(s, object) & ~kQualMask);
+}
+
 // An array of unknown bound, `type`, given its bound by the initializer at `init`, read in `env`.
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
     const Parser* p = s->p;
@@ -1326,6 +1346,17 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 if (p->nodes.data[literal].kind == NodeKind::String && kind == TypeKind::Array) {
                     const Type row = canonical_type(s, element.a);
                     if (row.kind == TypeKind::Builtin && builtin_is_integer(row.builtin) && builtin_size(row.builtin) <= 4 && row.builtin != Builtin::Bool) continue;
+                }
+                // (A call of a function that returns the class, "FRange R[] = {Back(), Front()};".)
+                if (k == NodeKind::Call && call_returns(s, clause, inst, c.a)) continue;
+                // (Or of one of several overloads, chosen by the arguments: "MakeVectorRegister(+1.0f,
+                // ...)" beside those of uint32 and of double.)
+                if (k == NodeKind::Call) {
+                    bool invalid = false;
+                    QualType made = unevaluated_type(s, clause, env, &invalid);
+                    const Type mt = made != 0 ? canonical_type(s, made) : Type{};
+                    if (mt.kind == TypeKind::LValueRef || mt.kind == TypeKind::RValueRef) made = mt.a;
+                    if (made != 0 && !invalid && (canonical(s, made) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask)) continue;
                 }
                 if (k != NodeKind::InitList && k != NodeKind::Construct) return type;
             }
@@ -5931,7 +5962,12 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         // (A class that declares its copy or move assignment is given no
                         // other: what it declares is all there is to choose from, and the one
                         // chosen need not take the value exactly, "ObjectPtr = DerivedPointer".)
-                        if (r.kind == Overload::Chosen && (r.worst == 1 || declares) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+                        // (Or one that takes a value that is no object by standard conversions,
+                        // "Outer = DerivedPointer" by operator=(UObject*): the copy and the move it
+                        // is given would need a conversion of the class's own, which is worse.)
+                        const TypeKind right_kind = canonical_type(s, operands[1].type).kind;
+                        bool standard = r.kind == Overload::Chosen && r.worst == 2 && right_kind != TypeKind::Record && right_kind != TypeKind::Closure && r.user_operands == 0;
+                        if (r.kind == Overload::Chosen && (r.worst == 1 || declares || standard) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                             note = (u64{r.inst} << 32) | r.decl;
                         } else if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated) && r.decl != 0 &&
                                    (canonical(s, operands[1].type) & ~kQualMask) != self) {
@@ -7558,6 +7594,8 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 DeclKind kind = p->decls.data[named].kind;
                 QualType declared = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field ? expr_decl_type(s, named, named_inst) : 0;
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+                // ("-> decltype(T::NumPrealloc)" of an enumerator: its enumeration, the value's type.)
+                if (kind == DeclKind::Enumerator) out = e.type;
             } else if (n.kind == NodeKind::Member) {
                 // ("-> decltype(f->x)": the data member's declared type.)
                 u32 quals = 0;
@@ -7841,6 +7879,19 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     const Parser* p = s->p;
     if (node == 0 || env.of == 0 || s->unevaluated > 8) return false;
+    u32 around = env.of;
+    while (around != 0 && p->decls.data[around].kind != DeclKind::Function) around = p->decls.data[around].parent;
+    if (p->decls.data[env.of].kind == DeclKind::Field && around != 0) {
+        // A default member initializer of a class declared in a function: read in its class,
+        // "sizeof(Port)" of a member after it, not in the function around the class.
+        *t = {};
+        if (env.inst != 0) {
+            typer_begin_inst(s, t, env.of, env.inst);
+        } else {
+            typer_begin(s, t, env.of);
+        }
+        return true;
+    }
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
     *t = {};
@@ -8119,6 +8170,12 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
             QualType type = decl_type(s, named, 0);
             return type != 0 && !is_unresolved(s, type) ? type : 0;
         }
+        if (named != 0 && p->decls.data[named].kind == DeclKind::Enumerator) {
+            // An enumerator, "decltype(ECounters::NumPrealloc)": its enumeration.
+            u32 parent = p->decls.data[named].parent;
+            if (parent == 0 || p->decls.data[parent].kind != DeclKind::Enum || decl_is_dependent(s, parent)) return 0;
+            return type_enum(s, tag_key(s, parent), 0);
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
         const Decl& d = p->decls.data[named];
@@ -8208,7 +8265,10 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
         // In a function template's parameters, for its arguments being substituted,
         // "R(decltype(&C::template Requires<Ts...>)*)" (TModels_V): as before the declaration,
         // naming the template's parameters and what is declared around it.
-        return env.of == fn ? instance_decltype(s, *kept, env, invalid) : 0;
+        // (Or read for one of those parameters, "void Set(decltype(Hook) H)", whose type is
+        // asked for in the body.)
+        bool own_param = env.of != fn && p->decls.data[env.of].kind == DeclKind::Param && p->decls.data[env.of].parent == fn;
+        return env.of == fn || own_param ? instance_decltype(s, *kept, env, invalid) : 0;
     }
     Typer t = {};
     if (env.inst != 0) {

@@ -1827,7 +1827,7 @@ bool mangle_variable(Mangler* m, u32 var) {
     // no such variable, "template <class T> constexpr T Max = ...".)
     bool of_var_template = m->inst != 0 && s->insts.data[m->inst].tmpl != 0 && p->decls.data[s->insts.data[m->inst].tmpl].kind == DeclKind::VarTemplate;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var) && !inline_var && c.kind != TypeKind::Record &&
-        c.kind != TypeKind::Closure && !of_var_template) {
+        c.kind != TypeKind::Closure && c.kind != TypeKind::Vector && !of_var_template) {
         // (But one whose value is computed when the program starts, "const int32 Id =
         // Register(...)", is a variable the module defines, named as any other.)
         Value value = {};

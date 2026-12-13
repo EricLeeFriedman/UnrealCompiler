@@ -1,0 +1,8 @@
+// Arrays of characters from a string literal in a list: in braces of their own, protobuf's
+// "field_names" of std::array<char, N> written "{{ "..." }}", and with the braces left out
+// for a member array, "{"abc", 5}".
+template <class T, unsigned N> struct arr { T _Elems[N]; const T& operator[](unsigned i) const { return _Elems[i]; } };
+struct Tab { int n; arr<char, 12> names; };
+struct S { char c[4]; int k; };
+const Tab tab = {3, {{ "\40\0\1" "ab" "cd" }}};
+int run() { Tab t = {1, {{"xy"}}}; S s = {"abc", 5}; arr<char, 3> a = {"hi"}; char loc[5] = {"q"}; return tab.names[0] + tab.names[2] * 2 + tab.names[4] * 3 + t.names[1] + s.c[2] + s.k + a[1] + loc[0] + loc[3]; }

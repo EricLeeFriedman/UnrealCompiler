@@ -87,6 +87,7 @@ L0:
   %t3 = trunc i32 7 to i16
   store i16 %t3, ptr %t2, align 2
   call void @llvm.memset.p0.i64(ptr align 4 %v38, i8 0, i64 8, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 1 %v38, i8 0, i64 3, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v38, ptr align 1 @.str.4, i64 3, i1 false)
   %t4 = getelementptr inbounds i8, ptr %v38, i64 4
   store i32 9, ptr %t4, align 4

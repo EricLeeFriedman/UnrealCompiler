@@ -1165,10 +1165,11 @@ void skip_declarator_id(Reader* r) {
             } else if (op.kind == Tok::StringLiteral) {
                 r->pos = n + 1;
                 if (r->pos < r->end && is_name_token(tok_at(s, r->pos))) ++r->pos;
-            } else if (op.kind != Tok::Identifier) {
+            } else if (op.kind != Tok::Identifier && op.kind != Tok::ColonColon) {
                 r->pos = n + 1;
             } else {
-                // A conversion function: operator T*&.
+                // A conversion function: operator T*&. (Or "operator ::UINT()", which Unreal's
+                // "#define UINT ::UINT" writes.)
                 Reader sub = {s, n, r->end, 0, r->env, false};
                 read_specifiers(&sub);
                 while (sub.pos < sub.end) {

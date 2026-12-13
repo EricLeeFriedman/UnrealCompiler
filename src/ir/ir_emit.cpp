@@ -301,9 +301,10 @@ struct Emit {
     u32 indirect_count;
     u32 at_tok;            // the token of the expression or statement last come to (Module::fail_tok)
     u32 place_of;          // the name whose object is wanted, not its value ("&M" of "const int M = 5;"), or 0
-    u32 slot_sizes[4096];  // the temporary slots made so far: "%m<index>", written at the function's start
-    u32 slot_aligns[4096]; //   when the body is done
+    u32* slot_sizes;       // the temporary slots made so far: "%m<index>", written at the function's start
+    u32* slot_aligns;      //   when the body is done (on the scratch arena, slot_capacity of each)
     u32 slot_count;
+    u32 slot_capacity;
     Str into;              // set for one call: where its result, an object, is to be made
     Str list_backing;      // set for one std::initializer_list: the static variable it is the value
                            //   of, whose elements then last as long as it does, in a variable of their own
@@ -1981,9 +1982,23 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
 // A slot for a temporary of `size` bytes: its name. The slots are written at the function's
 // start once the body is done.
 Str temp_slot(Emit* e, u32 size, u32 align) {
-    if (e->slot_count == 4096) {
-        fail(e, "a function with this many temporaries");
-        return Str{};
+    if (e->slot_count == e->slot_capacity) {
+        // (Room for twice as many: an initializer of thousands of objects, fTetWild's table,
+        // has a temporary or more for each.)
+        if (e->slot_capacity >= (1u << 20)) {
+            fail(e, "a function with this many temporaries");
+            return Str{};
+        }
+        u32 capacity = e->slot_capacity != 0 ? e->slot_capacity * 2 : 256;
+        u32* sizes = static_cast<u32*>(arena_push(e->scratch, u64{capacity} * sizeof(u32), alignof(u32)));
+        u32* aligns = static_cast<u32*>(arena_push(e->scratch, u64{capacity} * sizeof(u32), alignof(u32)));
+        if (e->slot_count != 0) {
+            std::memcpy(sizes, e->slot_sizes, u64{e->slot_count} * sizeof(u32));
+            std::memcpy(aligns, e->slot_aligns, u64{e->slot_count} * sizeof(u32));
+        }
+        e->slot_sizes = sizes;
+        e->slot_aligns = aligns;
+        e->slot_capacity = capacity;
     }
     e->slot_sizes[e->slot_count] = size;
     e->slot_aligns[e->slot_count] = align;
@@ -5185,7 +5200,11 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 }
             }
             bool is_array = canonical_type(s, declared).kind == TypeKind::Array;
-            if (!number && (layout != nullptr || is_array) && (d.init != 0 || layout != nullptr) && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
+            // (A const vector from its elements in braces, "static const __m128 STBIR_ones = {1.0f,
+            // 1.0f, 1.0f, 1.0f};" in stb_image_resize2: the variable itself, as such an object is.)
+            bool vector_list = sc.kind == kVector && init_kind == NodeKind::InitList && p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+            if (((!number && (layout != nullptr || is_array) && (d.init != 0 || layout != nullptr) && has_specifier(s, decl, Kw::constexpr_)) || vector_list) &&
+                !decl_is_dependent(s, decl)) {
                 // An object or an array: the variable itself, which its address and references
                 // name (a constexpr static member is inline: each object file that uses it
                 // defines it). Made when the program starts, with the function that names it.
@@ -7819,7 +7838,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    u32 args[6] = {};  // (fpclassify's six)
+    u32 args[6] = {};
     u32 argc = 0;
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc < 6) args[argc] = arg;
@@ -7946,13 +7965,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             return v;
         }
         if (str_eq(rest, str_lit("fpclassify")) && argc == 6) {
-            // "__builtin_fpclassify(NaN, Infinite, Normal, Subnormal, Zero, x)" (the UCRT's
-            // fpclassify for clang): which of the first five x is.
+            // (nan, infinite, normal, subnormal, zero, x): which of the first five x is.
             Str kinds[5] = {};
-            for (u32 k = 0; k < 5; ++k) {
-                Val one = rvalue(e, args[k]);
-                if (e->why != nullptr) return Val{};
-                kinds[k] = to_scalar(e, one, Scalar{kInt, 32, true}, false);
+            for (u32 i = 0; i < 5; ++i) {
+                kinds[i] = to_scalar(e, rvalue(e, args[i]), Scalar{kInt, 32, true}, false);
                 if (e->why != nullptr) return Val{};
             }
             Val x = rvalue(e, args[5]);
@@ -7962,29 +7978,28 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             const char* ty = f32 ? "float" : "double";
             Str value = to_scalar(e, x, x.scalar, false);
             if (e->why != nullptr) return Val{};
+            ensure_block(e);
             char* declaration = static_cast<char*>(arena_push(e->scratch, 64, 1));
             std::snprintf(declaration, 64, "%s @llvm.fabs.%s(%s)", ty, f32 ? "f32" : "f64", ty);
             use_intrinsic(e, declaration);
-            ensure_block(e);
+            Str zero = temp_name(e);
+            Str nan = temp_name(e);
             Str magnitude = temp_name(e);
+            Str inf = temp_name(e);
+            Str normal = temp_name(e);
+            putf(e->out, "  %.*s = fcmp oeq %s %.*s, 0.000000e+00\n", S(zero), ty, S(value));
+            putf(e->out, "  %.*s = fcmp uno %s %.*s, %.*s\n", S(nan), ty, S(value), S(value));
             putf(e->out, "  %.*s = call %s @llvm.fabs.%s(%s %.*s)\n", S(magnitude), ty, f32 ? "f32" : "f64", ty, S(value));
-            Str is_zero = temp_name(e);
-            Str is_normal = temp_name(e);
-            Str is_inf = temp_name(e);
-            Str is_nan = temp_name(e);
-            putf(e->out, "  %.*s = fcmp oeq %s %.*s, 0.0\n", S(is_zero), ty, S(magnitude));
-            putf(e->out, "  %.*s = fcmp oge %s %.*s, %s\n", S(is_normal), ty, S(magnitude), f32 ? "0x3810000000000000" : "0x0010000000000000");
-            putf(e->out, "  %.*s = fcmp oeq %s %.*s, 0x7FF0000000000000\n", S(is_inf), ty, S(magnitude));
-            putf(e->out, "  %.*s = fcmp uno %s %.*s, %.*s\n", S(is_nan), ty, S(value), S(value));
-            // (From the least to the most particular: subnormal, zero, normal, infinite, NaN.)
-            Str a = temp_name(e);
-            Str b = temp_name(e);
-            Str c = temp_name(e);
-            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(a), S(is_zero), S(kinds[4]), S(kinds[3]));
-            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(b), S(is_normal), S(kinds[2]), S(a));
-            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(c), S(is_inf), S(kinds[1]), S(b));
+            putf(e->out, "  %.*s = fcmp oeq %s %.*s, 0x7FF0000000000000\n", S(inf), ty, S(magnitude));
+            putf(e->out, "  %.*s = fcmp uge %s %.*s, %s\n", S(normal), ty, S(magnitude), f32 ? "0x3810000000000000" : "0x0010000000000000");
+            Str by_size = temp_name(e);
+            Str by_inf = temp_name(e);
+            Str by_nan = temp_name(e);
             v.text = temp_name(e);
-            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(v.text), S(is_nan), S(kinds[0]), S(c));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(by_size), S(normal), S(kinds[2]), S(kinds[3]));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(by_inf), S(inf), S(kinds[1]), S(by_size));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(by_nan), S(nan), S(kinds[0]), S(by_inf));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(v.text), S(zero), S(kinds[4]), S(by_nan));
             return v;
         }
         // memcpy and memmove: LLVM's own, giving the destination.
@@ -8041,29 +8056,76 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             return v;
         }
     }
+    if (str_eq(name, str_lit("__builtin_prefetch")) && argc >= 1 && argc <= 3) {
+        // (address, whether for a write, how long to keep it): LLVM's prefetch of data, by
+        // default for a read and kept as long as can be.
+        Val address = rvalue(e, args[0]);
+        Str write = argc > 1 ? to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 32, true}, false) : str_lit("0");
+        Str keep = argc > 2 ? to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 32, true}, false) : str_lit("3");
+        if (e->why != nullptr) return Val{};
+        use_intrinsic(e, "void @llvm.prefetch.p0(ptr, i32, i32, i32)");
+        ensure_block(e);
+        putf(e->out, "  call void @llvm.prefetch.p0(ptr %.*s, i32 %.*s, i32 %.*s, i32 1)\n", S(address.text), S(write), S(keep));
+        return v;
+    }
     if (str_eq(name, str_lit("__builtin_launder")) && argc == 1) {
         Val pointer = rvalue(e, args[0]);
         if (e->why != nullptr) return Val{};
         return convert(e, pointer, type, false);
     }
-    if (name.len > 17 && std::memcmp(name.data, "__sync_fetch_and_", 17) == 0 && argc == 2) {
-        // GCC's older atomic operations, "__sync_fetch_and_sub(p, 1)": what was there, in the
-        // strictest order.
-        Str op = Str{name.data + 17, name.len - 17};
-        const char* operation = str_eq(op, str_lit("add")) ? "add" : str_eq(op, str_lit("sub")) ? "sub" : str_eq(op, str_lit("and")) ? "and"
-                                : str_eq(op, str_lit("or")) ? "or" : str_eq(op, str_lit("xor")) ? "xor" : str_eq(op, str_lit("nand")) ? "nand" : nullptr;
-        const Type pointer = canonical_type(s, body_expr(&e->typer, args[0]).type);
-        if (operation == nullptr || pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
+    if (name.len > 7 && std::memcmp(name.data, "__sync_", 7) == 0) {
+        // GCC's older atomic operations, always in the strictest order: "__sync_fetch_and_add(p,
+        // v)" gives what was there and "__sync_add_and_fetch(p, v)" that combined with v again;
+        // "__sync_val_compare_and_swap(p, expected, desired)" gives what was there and the
+        // "bool" one whether it exchanged.
+        Str rest = Str{name.data + 7, name.len - 7};
+        const Type pointer = argc != 0 ? canonical_type(s, body_expr(&e->typer, args[0]).type) : Type{};
+        if (pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
         QualType held = canonical(s, pointer.a) & ~kQualMask;
         Scalar sc = scalar_of(s, held);
         if (sc.kind != kInt) return fail(e, "an atomic operation on this");
-        Val place = rvalue(e, args[0]);
-        Val operand = convert(e, rvalue(e, args[1]), held, false);
-        if (e->why != nullptr) return Val{};
-        ensure_block(e);
-        v.text = temp_name(e);
-        putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(v.text), operation, S(place.text), reg_type(sc), S(operand.text), scalar_align(sc));
-        return v;
+        const char* ty = reg_type(sc);
+        u32 align = scalar_align(sc);
+        static const char* const operations[] = {"add", "sub", "and", "or", "xor"};
+        const char* operation = nullptr;
+        bool after = false;
+        for (const char* op : operations) {
+            Str o = str_from_cstr(op);
+            if (rest.len == 10 + o.len && std::memcmp(rest.data, "fetch_and_", 10) == 0 && std::memcmp(rest.data + 10, o.data, o.len) == 0) operation = op;
+            if (rest.len == 10 + o.len && std::memcmp(rest.data, o.data, o.len) == 0 && std::memcmp(rest.data + o.len, "_and_fetch", 10) == 0) {
+                operation = op;
+                after = true;
+            }
+        }
+        if (str_eq(rest, str_lit("lock_test_and_set"))) operation = "xchg";
+        if (operation != nullptr && argc == 2) {
+            Val place = rvalue(e, args[0]);
+            Val operand = convert(e, rvalue(e, args[1]), held, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(v.text), operation, S(place.text), ty, S(operand.text), align);
+            if (after) {
+                Str was = v.text;
+                v.text = temp_name(e);
+                putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(v.text), operation, ty, S(was), S(operand.text));
+            }
+            return v;
+        }
+        bool gives_value = str_eq(rest, str_lit("val_compare_and_swap"));
+        if ((gives_value || str_eq(rest, str_lit("bool_compare_and_swap"))) && argc == 3) {
+            Val place = rvalue(e, args[0]);
+            Val expected = convert(e, rvalue(e, args[1]), held, false);
+            Val desired = convert(e, rvalue(e, args[2]), held, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str pair = temp_name(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = cmpxchg ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), S(place.text), ty, S(expected.text), ty, S(desired.text), align);
+            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, %u\n", S(v.text), ty, S(pair), gives_value ? 0u : 1u);
+            return v;
+        }
+        return fail(e, "an atomic operation not generated yet");
     }
     bool c11 = name.len > 13 && std::memcmp(name.data, "__c11_atomic_", 13) == 0;
     if (c11 || (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0)) {
@@ -9396,8 +9458,8 @@ Val call_expr(Emit* e, u32 node) {
             Expr pointed = body_expr(&e->typer, through);
             const Type pc = pointed.type != 0 ? canonical_type(s, pointed.type) : Type{};
             // (Or through a reference to a function, whose value is the function's address.)
-            bool by_reference = pc.kind == TypeKind::Function && !(pc.flags & kTypeVariadic);
-            if (by_reference || (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function && !(canonical_type(s, pc.a).flags & kTypeVariadic))) {
+            bool by_reference = pc.kind == TypeKind::Function;
+            if (by_reference || (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function)) {
                 Val target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
                 if (e->why != nullptr) return Val{};
                 if (by_reference && !target.is_lvalue && target.scalar.kind != kPointer) return fail(e, "a call through something that is not a function");
@@ -9754,6 +9816,38 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
 // The same from the items of a list from `first_item` on. `elided`: the array is a member of
 // an aggregate written without its own braces ("std::array<int, 2> a{1, 2}"), and takes as
 // many items as it has elements; the item after those is returned, 0 if none is left.
+bool takes_elided(Emit* e, u32 item, QualType type);
+u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
+
+// The node of the string literal `item` is (through parentheses) where it fills an array of
+// characters of type `type`, 0 if it is not that.
+u32 literal_for_array(Emit* e, u32 item, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (item == 0 || c.kind != TypeKind::Array || scalar_of(s, c.a).kind != kInt) return 0;
+    while (p->nodes.data[item].kind == NodeKind::Paren && p->nodes.data[item].first != 0) item = p->nodes.data[item].first;
+    return p->nodes.data[item].kind == NodeKind::String ? item : 0;
+}
+
+// An array of characters of `size` bytes at `to`, already zero, from string literal `literal`:
+// its characters, as many as fit.
+void literal_into_array(Emit* e, u32 literal, Str to, u64 size, u32 align) {
+    Val text = string_literal(e, literal);
+    if (e->why != nullptr) return;
+    u64 literal_size = 0;
+    u32 literal_align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(e->s, text.type, &literal_size, &literal_align, &why)) {
+        fail(e, "an array from a string literal of this kind");
+        return;
+    }
+    ensure_block(e);
+    e->m->uses_memcpy = true;
+    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(to), literal_align, S(text.text),
+         static_cast<unsigned long long>(literal_size < size ? literal_size : size));
+}
+
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -9771,6 +9865,14 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     ensure_block(e);
     e->m->uses_memset = true;
     putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(to), static_cast<unsigned long long>(size));
+    // ("{"name"}" for an array of characters, protobuf's "field_names" of std::array<char, N>
+    // written "{{ "..." }}": the literal's characters. So the literal alone where the array's
+    // braces are left out.)
+    u32 literal = literal_for_array(e, first_item, type);
+    if (literal != 0 && (elided || p->nodes.data[first_item].next == 0)) {
+        literal_into_array(e, literal, to, size, align);
+        return p->nodes.data[first_item].next;
+    }
     u64 index = 0;
     auto element_from = [&](u32 item) {
         if (index >= c.b || p->nodes.data[item].kind == NodeKind::Designator) {
@@ -9831,21 +9933,14 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
         ++index;
     };
     u32 item = first_item;
-    for (; item != 0 && e->why == nullptr && !(elided && index == c.b); item = p->nodes.data[item].next) {
-        if (p->nodes.data[item].kind != NodeKind::Pack && index < c.b && canonical_type(s, c.a).kind == TypeKind::Record &&
-            takes_elided(e, item, c.a & ~kQualMask)) {
-            // An element of a class with its braces left out, "real_list v[3] = { 0 };": its
-            // members are the items from here on.
-            u32 after = list_items_into(e, item, offset_address(e, to, index * element_size), c.a & ~kQualMask, true);
+    bool class_elements = canonical_type(s, c.a).kind == TypeKind::Record;
+    for (u32 next = 0; item != 0 && e->why == nullptr && !(elided && index == c.b); item = next) {
+        next = p->nodes.data[item].next;
+        if (class_elements && index < c.b && p->nodes.data[item].kind != NodeKind::Pack && takes_elided(e, item, c.a & ~kQualMask)) {
+            // An element of a class with its braces left out: its members are the items from
+            // here on ("ufbx_real_list v[3] = { 0 }").
+            next = list_items_into(e, item, offset_address(e, to, index * element_size), c.a & ~kQualMask, true);
             ++index;
-            if (after == 0) {
-                item = 0;
-                break;
-            }
-            // (The loop's step goes past the item before `after`.)
-            u32 before_after = item;
-            while (p->nodes.data[before_after].next != after && p->nodes.data[before_after].next != 0) before_after = p->nodes.data[before_after].next;
-            item = before_after;
             continue;
         }
         if (p->nodes.data[item].kind != NodeKind::Pack) {
@@ -9876,7 +9971,9 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
     // (A union takes one initializer, for its first member.)
     const RecordLayout* layout = plain_layout(e->s, type);
     if (layout != nullptr && (layout->flags & kLayoutUnion) && items.first != items.last) {
-        fail(e, "a list of several initializers for a union");
+        // (Unless its first member takes them all, its braces left out: "{ 1, 2 }" for
+        // "union { struct { float x, y; }; float v[2]; }".)
+        if (list_items_into(e, items.first, to, type, true) != 0 && e->why == nullptr) fail(e, "a list of several initializers for a union");
         return;
     }
     // ("{}" for a class with virtual functions, which is no aggregate: zeros, then what the
@@ -9896,9 +9993,10 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     const Parser* p = s->p;
     if (p->nodes.data[item].kind == NodeKind::InitList || p->nodes.data[item].kind == NodeKind::Designator) return false;
     const RecordLayout* layout = plain_layout(s, type);
-    // (A union too, its first member taking them, "{ 0, 0 }" of ufbx_vec2's "union { struct { x, y; };
-    // v[2]; }".)
     if (layout == nullptr || (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic)) || layout->vbase_count != 0) return false;
+    // (A union takes one of them, for its first member: "{ 5, 6 }" for "struct { union { float
+    // a; int b; }; float c; }".)
+    if ((layout->flags & kLayoutUnion) && layout->field_count == 0) return false;
     if (p->nodes.data[item].kind == NodeKind::Pack) return true;
     Expr written = body_expr(&e->typer, item);
     if (written.type == 0) return false;
@@ -10082,38 +10180,12 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 array_into(e, from, address, field_type);
                 return true;
             }
-            u32 literal_node = from;
-            while (p->nodes.data[literal_node].kind == NodeKind::Paren && p->nodes.data[literal_node].first != 0) literal_node = p->nodes.data[literal_node].first;
-            if (canonical_type(s, field_type).kind == TypeKind::Array && p->nodes.data[literal_node].kind == NodeKind::String) {
-                // An array of characters from a string literal, "{0, \"Ok\", nullptr}": the
-                // literal's characters, and zeros after them if the array is longer.
-                u64 size = 0;
-                u64 literal_size = 0;
-                u32 align = 0;
-                u32 literal_align = 0;
-                Why size_why = Why::None;
-                Val literal = string_literal(e, literal_node);
-                if (e->why != nullptr) return false;
-                if (!sema_size_align(s, field_type, &size, &align, &size_why) || !sema_size_align(s, literal.type, &literal_size, &literal_align, &size_why)) {
-                    fail(e, "a list of initializers for a member of this kind");
-                    return false;
-                }
-                ensure_block(e);
-                if (literal_size < size) {
-                    e->m->uses_memset = true;
-                    putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(address), static_cast<unsigned long long>(size));
-                }
-                e->m->uses_memcpy = true;
-                putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(address), literal_align, S(literal.text),
-                     static_cast<unsigned long long>(literal_size < size ? literal_size : size));
-                return true;
-            }
             if (canonical_type(s, field_type).kind == TypeKind::Array && own) {
                 // An array member with its braces left out: its elements are the items from here
                 // on ("std::array<int, 2> a{1, 2}"). (Not a string, which an array of characters
                 // is made from as a whole.)
                 Expr given = p->nodes.data[from].kind == NodeKind::Pack ? Expr{} : body_expr(&e->typer, from);
-                if (given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Array) {
+                if (given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Array && literal_for_array(e, from, field_type) == 0) {
                     fail(e, "a list of initializers for an array member from an array");
                     return false;
                 }
@@ -16114,14 +16186,18 @@ void prepare_lambdas(Emit* e, u32 node, u32 depth) {
 
 // Whether class `type` could not be laid out only for want of the closures of the lambdas
 // written in the function, "Proxy<T, (lambda)>" returned by a call the lambda is an argument
-// of: those laid out, true, and it may be asked again.
+// of, or is such a closure: those laid out, true, and it may be asked again.
 bool closures_wanted(Emit* e, QualType type) {
     Sema* s = e->s;
-    if (e->lambdas_prepared || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
+    if (e->lambdas_prepared || type == 0 || is_unresolved(s, type)) return false;
+    TypeKind kind = canonical_type(s, type).kind;
+    if (kind != TypeKind::Record && kind != TypeKind::Closure) return false;
+    // (Or a closure itself, "std::for_each(b, e, [&](...) {...});" giving back the lambda's
+    // closure before anything else has asked for it.)
     Why why = Why::None;
     u64 size = 0;
     u32 align = 0;
-    if (sema_size_align(s, type, &size, &align, &why) || why != Why::Closure) return false;
+    if (kind == TypeKind::Record && (sema_size_align(s, type, &size, &align, &why) || why != Why::Closure)) return false;
     e->lambdas_prepared = true;
     // (Or in a variable's initializer, "static Pair G[] = {MakeTuple(a, [](...) {...})};".)
     u32 function = e->typer.function;

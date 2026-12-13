@@ -1,0 +1,28 @@
+// Whether two pointers compare where their pointees differ in qualifiers too, "A* == const B*"
+// (their composite pointer type is const A*): in a requires-expression, as Unreal's
+// TWeakObjectPtr::HasSameIndexAndSerialNumber asks for a TWeakObjectPtr<const UClass>.
+struct A { int a; };
+struct B : A { int b; };
+struct C { int c; };
+template <class T, class O> constexpr bool cmp = requires { ((T*)nullptr == (O*)nullptr); };
+int f1() { if constexpr (cmp<A, const B>) return 1; else return 2; }
+int f2() { if constexpr (cmp<A, B>) return 1; else return 2; }
+int f3() { if constexpr (cmp<A, C>) return 1; else return 2; }
+int f4() { if constexpr (cmp<const A, B>) return 1; else return 2; }
+
+template <bool B> concept BoolId = B;
+
+
+template <class T> struct W {
+  int idx;
+  W() : idx(0) {}
+  template <class O> requires (!!(__is_convertible_to(O*, T*))) && BoolId<true>
+  W(const W<O>& o) : idx(o.idx) {}
+  bool Same(const W& o) const { return idx == o.idx; }
+  template <class O> requires (!!(requires { ((T*)nullptr == (O*)nullptr); })) && BoolId<true>
+  bool Same(const W<O>& o) const { return idx + 1 == o.idx + 1; }
+};
+struct FR { W<A> Original; };
+template <class T> bool same(FR* r, const W<T>& o) { return !r->Original.Same(o); }
+
+int run() { FR r; W<const B> c; W<B> d; W<A> e; return f1() + f2() * 10 + f3() * 100 + f4() * 1000 + (same(&r, c) + same(&r, d) * 2 + same(&r, e) * 4) * 10000; }

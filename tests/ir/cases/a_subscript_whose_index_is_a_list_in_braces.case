@@ -1,0 +1,18 @@
+// A subscript whose index is a list in braces, "m[{{a, b}}]" (fTetWild's map of edges): the
+// operator[] the list makes an argument for.
+struct K { int v[2]; };
+struct M {
+  int store[8];
+  int& operator[](const K& k) { return store[k.v[0] * 2 + k.v[1]]; }
+  int& operator[](K&& k) { return store[k.v[0] * 2 + k.v[1] + 1]; }
+};
+struct P { int x, y; };
+struct N { int s[4]; int& operator[](P p) { return s[p.x + p.y]; } };
+int run() {
+  M m = {};
+  int a = 1, b = 2;
+  m[{{a, b}}] = 5;
+  N n = {};
+  n[{1, 2}] = 7;
+  return m.store[5] + n.s[3] * 10;
+}

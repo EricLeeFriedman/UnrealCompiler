@@ -4379,6 +4379,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_copysign", Builtin::Double},  {"__builtin_copysignf", Builtin::Float}, {"__builtin_copysignl", Builtin::LongDouble},
         {"__builtin_isnan", Builtin::Int},        {"__builtin_isinf", Builtin::Int},       {"__builtin_isfinite", Builtin::Int},
         {"__builtin_isnormal", Builtin::Int},     {"__builtin_signbit", Builtin::Int},     {"__builtin_fpclassify", Builtin::Int},
+        {"__builtin_prefetch", Builtin::Void},
         {"__rdtsc", Builtin::ULongLong},          {"__builtin_readcyclecounter", Builtin::ULongLong},
         {"__builtin_ia32_tpause", Builtin::UChar}, {"__builtin_ia32_umwait", Builtin::UChar}, {"__builtin_ia32_umonitor", Builtin::Void},
     };
@@ -4455,18 +4456,29 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         if (operand.type == 0 || s->p->nodes.data[first_arg].next != 0 || canonical_type(s, operand.type).kind != TypeKind::Pointer) return unknown();
         return prvalue(canonical(s, operand.type) & ~kQualMask);
     }
+    if (text.len > 7 && std::memcmp(text.data, "__sync_", 7) == 0) {
+        // GCC's older atomic operations on what a pointer to a whole number points to:
+        // "__sync_fetch_and_add(p, v)" gives what was there, "__sync_add_and_fetch(p, v)" what
+        // is there after, "__sync_val_compare_and_swap(p, expected, desired)" what was there and
+        // "__sync_bool_compare_and_swap" whether it exchanged.
+        Str rest = Str{text.data + 7, text.len - 7};
+        Expr first = type_expr(t, first_arg, depth + 1);
+        if (first.type == 0) return unknown();
+        const Type pointer = canonical_type(s, first.type);
+        if (pointer.kind != TypeKind::Pointer) return unknown();
+        QualType pointee = canonical(s, pointer.a) & ~kQualMask;
+        const Type pc = canonical_type(s, pointee);
+        if (pc.kind != TypeKind::Builtin || !builtin_is_integer(pc.builtin) || pc.builtin == Builtin::Bool) return unknown();
+        static const char* const gives_value[] = {"fetch_and_add", "fetch_and_sub", "fetch_and_and", "fetch_and_or", "fetch_and_xor", "add_and_fetch",
+                                                  "sub_and_fetch", "and_and_fetch", "or_and_fetch", "xor_and_fetch", "val_compare_and_swap", "lock_test_and_set"};
+        for (const char* known : gives_value) {
+            if (str_eq(rest, str_from_cstr(known))) return prvalue(pointee);
+        }
+        if (str_eq(rest, str_lit("bool_compare_and_swap"))) return prvalue(type_builtin(s, Builtin::Bool));
+        return unknown();
+    }
     // (C11's, "__c11_atomic_store(p, v, order)" on what an "_Atomic T*" points to, are the same.)
     bool c11 = text.len > 13 && std::memcmp(text.data, "__c11_atomic_", 13) == 0;
-    if (text.len > 17 && std::memcmp(text.data, "__sync_fetch_and_", 17) == 0) {
-        // GCC's older ones, "__sync_fetch_and_sub(p, 1)": what was there.
-        Expr place = type_expr(t, first_arg, depth + 1);
-        const Type pt = place.type != 0 ? canonical_type(s, place.type) : Type{};
-        if (pt.kind != TypeKind::Pointer) return unknown();
-        QualType held = canonical(s, pt.a) & ~kQualMask;
-        const Type hc = canonical_type(s, held);
-        if (!(hc.kind == TypeKind::Builtin && builtin_is_integer(hc.builtin) && hc.builtin != Builtin::Bool) && hc.kind != TypeKind::Pointer) return unknown();
-        return prvalue(held);
-    }
     if (!c11 && (text.len < 10 || std::memcmp(text.data, "__atomic_", 9) != 0)) return unknown();
     Str rest = c11 ? Str{text.data + 13, text.len - 13} : Str{text.data + 9, text.len - 9};
     if (c11 && (str_eq(rest, str_lit("load")) || str_eq(rest, str_lit("store")) || str_eq(rest, str_lit("exchange")))) rest = str_eq(rest, str_lit("load")) ? str_lit("load_n") : str_eq(rest, str_lit("store")) ? str_lit("store_n") : str_lit("exchange_n");
@@ -5885,6 +5897,11 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
             return same_result(s, r.value, builtin) ? r.value : unknown();
         default:
             note_operator(t, 0, 0, r.why);
+            // (Where it is judged whether the expression is well-formed, an operator no
+            // candidate is certainly the best for is not: abseil's "Detect<T>(int)", whose
+            // "std::declval<std::ostream&>() << std::declval<const T&>()" meets both
+            // basic_ostream's member and its own namespace's operator<< for a number.)
+            if (r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) t->invalid = true;
             return unknown();
     }
 }
@@ -7055,6 +7072,17 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr index = type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
+            if (oc.kind == TypeKind::Record && index.type == 0 && !t->in_template && p->nodes.data[index_node].kind == NodeKind::InitList) {
+                // "m[{a, b}]": the operator[] the list makes an argument for (fTetWild's
+                // "map_edge_to_intersecting_point[{{v1_id, v2_id}}]").
+                Expr list = list_argument(t, index_node, depth + 1);
+                if (!list.is_list) return unknown();
+                Expr operands[2] = {object, list};
+                OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
+                if (r.kind != Overload::Chosen) return unknown();
+                note_callee(s, node_key(t, node), r.decl, r.inst);
+                return r.value;
+            }
             if (oc.kind == TypeKind::Record) {
                 if (t->in_template && index.type == 0) return unknown();
                 // (The function chosen is kept by the node, for whoever generates the call.)
@@ -7721,10 +7749,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     bool plain = la != ra && lp.kind != TypeKind::Pointer && rp.kind != TypeKind::Pointer && lp.kind != TypeKind::MemberPointer &&
                                  rp.kind != TypeKind::MemberPointer && !(lp.kind == TypeKind::Builtin && lp.builtin == Builtin::Void) &&
                                  !(rp.kind == TypeKind::Builtin && rp.builtin == Builtin::Void);
-                    // (Each judged with the cv of both pointees, as the composite pointer type has
-                    // them: "UStruct*" and "const UScriptStruct*" meet in "const UStruct*".)
-                    u32 quals = qt_quals(canonical(s, lc.a)) | qt_quals(canonical(s, rc.a));
-                    if (plain && expr_converts(s, left, type_pointer(s, ra | quals)) == 0 && expr_converts(s, right, type_pointer(s, la | quals)) == 0) return 0;
+                    // (To pointers to the pointees with the qualifiers of both: "A* == const B*",
+                    // whose composite pointer type is const A*.)
+                    u32 both = qt_quals(canonical(s, lc.a)) | qt_quals(canonical(s, rc.a));
+                    if (plain && expr_converts(s, left, type_pointer(s, ra | both)) == 0 && expr_converts(s, right, type_pointer(s, la | both)) == 0) return 0;
                 }
             }
             if (e.type == 0 && n.kind == NodeKind::Unary && left.type != 0) {
@@ -9038,6 +9066,8 @@ static bool construct_has_list(const Parser* p, u32 node) {
     return false;
 }
 
+static bool static_member_functions(Typer* t, const Node& nn, u32* fns, QualType* pointers, u32* count, u32* inst_out);
+
 // The constructor that initializes an object of class type `type` from what is written at Node
 // `init`: nothing (0), "(a, b)", "{a, b}", or an expression after "=". `direct` for "T x(a)"
 // and "T(a)", not for "T x = a". Overload::None where no constructor is called: an aggregate's
@@ -9080,6 +9110,17 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
         *count = plain_count;
         *named_out = named;
         return true;
+    } else if (static_member_functions(t, nn, plain, member_pointers, &plain_count, &member_inst)) {
+        // (Or "C::f" of static member functions of C, beside templates of that name:
+        // protobuf's "{::_pbi::TcParser::MiniParse, {}}".)
+        for (u32 i = 0; i < plain_count; ++i) {
+            fns[i] = plain[i];
+            insts[i] = member_inst;
+            pointers[i] = member_pointers[i];
+        }
+        *count = plain_count;
+        *named_out = named;
+        return true;
     } else {
         u32 tmpl = 0;
         u32 tmpl_inst = 0;
@@ -9093,6 +9134,48 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
     }
     *named_out = named;
     return true;
+}
+
+// The static member functions "C::f" (qualified, no template arguments) stands for, beside
+// function templates of that name, which a pointer to one of the plain functions passes over
+// ([over.over]/4): each once, with the type of a pointer to it. False if the name is not that:
+// one function and no template, or a member function that is not static.
+static bool static_member_functions(Typer* t, const Node& nn, u32* fns, QualType* pointers, u32* count, u32* inst_out) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    *count = 0;
+    if (nn.extra == 0 || nn.extra == nn.tok || tok_is(s, nn.tok + 1, Tok::Less)) return false;
+    u32 found = 0;
+    u32 inst = 0;
+    if (!resolve_name(t, nn, &found, &inst) || found == 0 || p->decls.data[found].name == 0) return false;
+    u32 scope = p->decls.data[found].scope;
+    if (p->scopes.data[scope].kind != ScopeKind::Class) return false;
+    const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[found].name);
+    u32 steps = 0;
+    bool templates = false;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 64) return false;
+        if (d.kind == DeclKind::FunctionTemplate) {
+            templates = true;
+            continue;
+        }
+        if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend))) return false;
+        const DeclSyntax* sx = syntax_or_null(s, member_declaration(s, x, inst));
+        if (sx == nullptr || !(sx->extra & kSyntaxStatic)) return false;
+        QualType type = decl_type(s, x, inst);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        QualType pointer = type_pointer(s, canonical(s, type) & ~kQualMask);
+        bool again = false;
+        for (u32 i = 0; i < *count; ++i) again = again || pointers[i] == pointer;
+        if (again) continue;
+        if (*count == 4) return false;
+        pointers[*count] = pointer;
+        fns[(*count)++] = x;
+    }
+    *inst_out = inst;
+    return *count != 0 && (templates || *count > 1);
 }
 
 // Whether the list in braces at `list` makes an array of type `array` (a known bound): no more
@@ -9296,7 +9379,6 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         if (set_total != 0) {
             // Each choice of one function from each in turn, as pointers to them: the one whose
             // pointers are exactly what the constructor chosen for them takes.
-            if (any_list) return unknown_result;
             u32 combos = 1;
             for (u32 k = 0; k < set_total; ++k) combos *= sets[k].count;
             OverloadResult picked_result = {};
@@ -9330,8 +9412,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 picked /= sets[k].count;
                 note_callee(s, node_key(t, sets[k].name), sets[k].fns[i], sets[k].insts[i]);
                 judge_chosen(t, sets[k].fns[i]);
+                args[sets[k].at] = prvalue(sets[k].pointers[i]);
             }
-            return picked_result;
+            // (With lists among the arguments, "{MiniParse, {}}": each must make its parameter,
+            // as below, the functions now chosen.)
+            if (!any_list) return picked_result;
         }
         if (any_list && (braces || (!copy_init && argc >= 2)) && plain_aggregate(s, self)) {
             // "T{a, b, {c, d}}" for an aggregate: each initializer makes the member in its place,

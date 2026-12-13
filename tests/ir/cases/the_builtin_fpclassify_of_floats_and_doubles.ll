@@ -6,15 +6,15 @@ L0:
   %v11 = alloca double, align 8
   store double %a0, ptr %v11, align 8
   %t0 = load double, ptr %v11, align 8
-  %t1 = call double @llvm.fabs.f64(double %t0)
-  %t2 = fcmp oeq double %t1, 0.0
-  %t3 = fcmp oge double %t1, 0x0010000000000000
-  %t4 = fcmp oeq double %t1, 0x7FF0000000000000
-  %t5 = fcmp uno double %t0, %t0
-  %t6 = select i1 %t2, i32 2, i32 3
-  %t7 = select i1 %t3, i32 4, i32 %t6
-  %t8 = select i1 %t4, i32 1, i32 %t7
-  %t9 = select i1 %t5, i32 0, i32 %t8
+  %t1 = fcmp oeq double %t0, 0.000000e+00
+  %t2 = fcmp uno double %t0, %t0
+  %t3 = call double @llvm.fabs.f64(double %t0)
+  %t4 = fcmp oeq double %t3, 0x7FF0000000000000
+  %t5 = fcmp uge double %t3, 0x0010000000000000
+  %t6 = select i1 %t5, i32 4, i32 3
+  %t7 = select i1 %t4, i32 1, i32 %t6
+  %t8 = select i1 %t2, i32 0, i32 %t7
+  %t9 = select i1 %t1, i32 2, i32 %t8
   ret i32 %t9
 }
 
@@ -23,15 +23,15 @@ L0:
   %v13 = alloca float, align 4
   store float %a0, ptr %v13, align 4
   %t0 = load float, ptr %v13, align 4
-  %t1 = call float @llvm.fabs.f32(float %t0)
-  %t2 = fcmp oeq float %t1, 0.0
-  %t3 = fcmp oge float %t1, 0x3810000000000000
-  %t4 = fcmp oeq float %t1, 0x7FF0000000000000
-  %t5 = fcmp uno float %t0, %t0
-  %t6 = select i1 %t2, i32 14, i32 13
-  %t7 = select i1 %t3, i32 12, i32 %t6
-  %t8 = select i1 %t4, i32 11, i32 %t7
-  %t9 = select i1 %t5, i32 10, i32 %t8
+  %t1 = fcmp oeq float %t0, 0.000000e+00
+  %t2 = fcmp uno float %t0, %t0
+  %t3 = call float @llvm.fabs.f32(float %t0)
+  %t4 = fcmp oeq float %t3, 0x7FF0000000000000
+  %t5 = fcmp uge float %t3, 0x3810000000000000
+  %t6 = select i1 %t5, i32 12, i32 13
+  %t7 = select i1 %t4, i32 11, i32 %t6
+  %t8 = select i1 %t2, i32 10, i32 %t7
+  %t9 = select i1 %t1, i32 14, i32 %t8
   ret i32 %t9
 }
 

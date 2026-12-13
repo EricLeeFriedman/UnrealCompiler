@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v39 = alloca [64 x i8], align 1
+  %v39 = alloca [64 x i8], align 8
   %v40 = alloca ptr, align 8
   %v41 = alloca ptr, align 8
   %v42 = alloca ptr, align 8

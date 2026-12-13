@@ -595,9 +595,9 @@ $"??1D@@UEAA@XZ" = comdat any
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
-@"static.52.0" = internal global [88 x i8] zeroinitializer, align 1
+@"static.52.0" = internal global [88 x i8] zeroinitializer, align 16
 
-@"static.55.0" = internal global [24 x i8] zeroinitializer, align 1
+@"static.55.0" = internal global [24 x i8] zeroinitializer, align 16
 
 $"??_8C4@@7B@" = comdat any
 

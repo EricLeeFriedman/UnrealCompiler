@@ -19,7 +19,7 @@ L0:
   store i32 2, ptr %v18, align 4
   %t0 = load ptr, ptr @"?Ref@@3AEAUHolder@@EA", align 8
   store i32 5, ptr %t0, align 4
-  %t1 = load i32, ptr %v18, align 4
+  %t1 = load atomic volatile i32, ptr %v18 acquire, align 4
   %t2 = sext i32 %t1 to i64
   %t3 = mul i64 %t2, 4
   %t4 = getelementptr inbounds i8, ptr @"?Table@@3QBHB", i64 %t3

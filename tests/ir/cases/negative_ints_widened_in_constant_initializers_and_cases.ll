@@ -19,7 +19,7 @@ L0:
   store i64 %t0, ptr %v25, align 8
   store i32 0, ptr %v26, align 4
   %t1 = load i64, ptr @"?g@@3_JA", align 8
-  %t2 = load i64, ptr %v25, align 8
+  %t2 = load atomic volatile i64, ptr %v25 acquire, align 8
   %t3 = add nsw i64 %t1, %t2
   %t4 = sext i32 0 to i64
   %t5 = icmp eq i64 %t3, %t4
@@ -43,7 +43,7 @@ L3:
   br label %L4
 L4:
   %t15 = load i64, ptr @"?so@@3US@@B", align 8
-  %t16 = load i64, ptr %v25, align 8
+  %t16 = load atomic volatile i64, ptr %v25 acquire, align 8
   %t17 = add nsw i64 %t15, %t16
   %t18 = sext i32 0 to i64
   %t19 = icmp eq i64 %t17, %t18
@@ -58,7 +58,7 @@ L6:
   %t23 = mul i64 %t22, 8
   %t24 = getelementptr inbounds i8, ptr @"?arr@@3PA_JA", i64 %t23
   %t25 = load i64, ptr %t24, align 8
-  %t26 = load i64, ptr %v25, align 8
+  %t26 = load atomic volatile i64, ptr %v25 acquire, align 8
   %t27 = add nsw i64 %t25, %t26
   %t28 = sext i32 0 to i64
   %t29 = icmp eq i64 %t27, %t28
@@ -90,7 +90,7 @@ L11:
   br label %L12
 L12:
   %t42 = load i64, ptr @"?Off@NS@@3_JB", align 8
-  %t43 = load i64, ptr %v25, align 8
+  %t43 = load atomic volatile i64, ptr %v25 acquire, align 8
   %t44 = sext i32 3 to i64
   %t45 = mul nsw i64 %t44, %t43
   %t46 = add nsw i64 %t42, %t45

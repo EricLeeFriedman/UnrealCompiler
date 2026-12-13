@@ -406,7 +406,7 @@ L0:
 
 $"??6@YAAEAUAr@N@@AEAU01@AEAULeaf@@@Z" = comdat any
 
-@"static.37.0" = internal global [16 x i8] zeroinitializer, align 1
+@"static.37.0" = internal global [16 x i8] zeroinitializer, align 8
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -34,7 +34,7 @@ L0:
   %v33 = alloca [260 x i8], align 4
   %v34 = alloca ptr, align 8
   %v35 = alloca ptr, align 8
-  %v36 = alloca [64 x i8], align 1
+  %v36 = alloca [64 x i8], align 8
   %v37 = alloca ptr, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v33, i8 0, i64 260, i1 false)
   %t0 = sext i32 3 to i64

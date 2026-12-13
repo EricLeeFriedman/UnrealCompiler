@@ -354,6 +354,7 @@ struct Builder {
     bool has_vbptr;
     bool ends_zero;
     bool leads_zero;
+    bool uses_ebo;       // "class __declspec(empty_bases) X": its empty bases take no room
     u64* field_offsets;  // bits
     u32 field_count;
     BasePlace* places;   // non-virtual bases, then virtual
@@ -366,6 +367,21 @@ struct Element {
     u64 size;
     u64 align;
 };
+
+// Whether the class `def` says "__declspec(<word>)" between its class-key and its name,
+// "struct __declspec(empty_bases) X : A, B" (before the class-key it says nothing of the class).
+bool says_after_class_key(const Sema* s, u32 def, Str word) {
+    u32 name_tok = s->p->decls.data[def].tok;
+    for (u32 tok = name_tok, steps = 0; tok > 0 && steps < 64; ++steps) {
+        --tok;
+        Kw k = kw_at(s, tok);
+        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) return false;
+        const PpToken& at = tok_at(s, tok);
+        if (at.kind == Tok::Semi || at.kind == Tok::LBrace || at.kind == Tok::RBrace) return false;
+        if (at.kind == Tok::Identifier && str_eq(ident_text(s, at.ident), word)) return true;
+    }
+    return false;
+}
 
 Element base_element(Builder* b, const RecordLayout* layout) {
     Element e = {layout->nv_size, layout->align};
@@ -396,9 +412,10 @@ Element field_element(Builder* b, const FieldInfo& f) {
 }
 
 void place_base(Builder* b, Entity base, const RecordLayout* layout, const RecordLayout** previous) {
-    if (*previous != nullptr && ((*previous)->flags & kLayoutEndsWithZeroSized) && (layout->flags & kLayoutLeadsWithZeroSized)) ++b->size;
+    if (*previous != nullptr && ((*previous)->flags & kLayoutEndsWithZeroSized) && (layout->flags & kLayoutLeadsWithZeroSized) && !b->uses_ebo) ++b->size;
     Element e = base_element(b, layout);
-    u64 offset = b->size = align_to(b->size, e.align);
+    // (An empty base of a class declared with empty_bases is at its start.)
+    u64 offset = b->uses_ebo && (layout->flags & kLayoutEmpty) && layout->nv_size == 0 ? 0 : (b->size = align_to(b->size, e.align));
     b->places[b->place_count++] = BasePlace{base.decl, base.inst, static_cast<u32>(offset), 0, 0, 0};
     b->size += layout->nv_size;
     b->data_size = b->size;
@@ -609,6 +626,8 @@ bool requires_vtordisp(Sema* s, Entity base, const Array<Entity>& marked, u32 de
     return false;
 }
 
+}  // namespace
+
 // The first of the attributes and specifier keywords written just before the class-key at
 // `key`: "MS_ALIGN(16) struct X" puts __declspec(align(16)) there, and it applies to X.
 u32 leading_attributes(const Sema* s, u32 key) {
@@ -653,6 +672,8 @@ u32 leading_attributes(const Sema* s, u32 key) {
     }
     return t;
 }
+
+namespace {
 
 // Inside an explicit specialization of a class template.
 bool in_specialization(const Sema* s, u32 decl) {
@@ -835,6 +856,7 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     b.field_offsets = push_array_zero<u64>(&s->scratch, fields.count + 1);
     b.field_count = fields.count;
     b.places = push_array_zero<BasePlace>(&s->scratch, facts->base_count + vbases.count + 1);
+    b.uses_ebo = says_after_class_key(s, def, str_lit("empty_bases"));
 
     // layoutNonVirtualBases
     const RecordLayout* previous = nullptr;
@@ -1021,7 +1043,7 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
             const RecordLayout* bl = layout_of(s, vb.decl, vb.inst, &w);
             bool vtordisp = false;
             for (Entity x : with_vtordisp) vtordisp = vtordisp || same_entity(x, vb);
-            if ((prev != nullptr && (prev->flags & kLayoutEndsWithZeroSized) && (bl->flags & kLayoutLeadsWithZeroSized)) || vtordisp) {
+            if ((prev != nullptr && (prev->flags & kLayoutEndsWithZeroSized) && (bl->flags & kLayoutLeadsWithZeroSized) && !b.uses_ebo) || vtordisp) {
                 b.size = align_to(b.size, vtordisp_align) + vtordisp_size;
                 b.alignment = max_of(vtordisp_align, b.alignment);
             }

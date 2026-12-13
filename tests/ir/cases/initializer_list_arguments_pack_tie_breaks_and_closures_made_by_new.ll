@@ -77,7 +77,7 @@ L0:
 define dso_local i32 @"?closure_new@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %v67 = alloca [16 x i8], align 1
+  %v67 = alloca [16 x i8], align 8
   %v68 = alloca i32, align 4
   %v69 = alloca [4 x i8], align 4
   %v72 = alloca ptr, align 8

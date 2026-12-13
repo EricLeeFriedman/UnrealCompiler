@@ -1,0 +1,20 @@
+// A variable declared with an alignment, "alignas(16)" or "__declspec(align(16))" (Unreal's
+// MS_ALIGN), has it: a global, a static member, a static local and a local. They had their
+// type's alignment, so a table of floats read with aligned SSE loads (movaps) could fault.
+struct S { long long x; };
+__declspec(align(16)) long long Pair[2];
+alignas(32) long long Aligned[2];
+__declspec(align(64)) S Wide;
+static __declspec(align(16)) const float Table[4] = {1, 2, 3, 4};
+struct C { static __declspec(align(32)) float M[4]; alignas(16) static inline float N[3] = {1, 2, 3}; };
+__declspec(align(32)) float C::M[4] = {1, 2, 3, 4};
+const float* Local() { __declspec(align(64)) static float kept[4] = {5, 6, 7, 8}; return kept; }
+int Misaligned(const void* p, unsigned long long a) { return (int)((unsigned long long)p & (a - 1)); }
+int run() {
+    __declspec(align(32)) float here[3] = {1, 2, 3};
+    alignas(64) int one = 4;
+    int h = Misaligned(Pair, 16) + Misaligned(Aligned, 32) + Misaligned(&Wide, 64) + Misaligned(Table, 16);
+    h = h * 31 + Misaligned(C::M, 32) + Misaligned(C::N, 16) + Misaligned(Local(), 64);
+    h = h * 31 + Misaligned(here, 32) + Misaligned(&one, 64);
+    return h * 31 + (int)(Table[2] + C::M[3] + C::N[1] + Local()[0] + here[2]) + one;
+}

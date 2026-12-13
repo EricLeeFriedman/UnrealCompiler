@@ -1242,6 +1242,15 @@ Val constant(Emit* e, QualType type, u64 bits) {
     return v;
 }
 
+// Whether the object `lvalue` is volatile.
+static bool is_volatile(Emit* e, Val lvalue) { return lvalue.type != 0 && (qt_quals(canonical(e->s, lvalue.type)) & kQualVolatile) != 0; }
+
+// Whether a volatile object of this kind is read and written as an atomic acquire and release,
+// as clang-cl does by Microsoft's meaning of volatile: what fits in a register, 8 bytes or fewer.
+static bool ms_volatile_atomic(Scalar sc) {
+    return (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat) && sc.bits <= 64;
+}
+
 Val load(Emit* e, Val lvalue) {
     if (e->why != nullptr) return Val{};
     Val v = lvalue;
@@ -1301,7 +1310,15 @@ Val load(Emit* e, Val lvalue) {
         return v;
     }
     Str loaded = temp_name(e);
-    putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(loaded), mem_type(lvalue.scalar), S(lvalue.text), scalar_align(lvalue.scalar));
+    if (is_volatile(e, lvalue)) {
+        // A volatile object is read each time as written, and with Microsoft's meaning (clang-cl's
+        // /volatile:ms) as an acquire: nothing after it moves before it.
+        bool atomic = ms_volatile_atomic(lvalue.scalar);
+        putf(e->out, "  %.*s = load %s %s, ptr %.*s%s, align %u\n", S(loaded), atomic ? "atomic volatile" : "volatile", mem_type(lvalue.scalar), S(lvalue.text),
+             atomic ? " acquire" : "", scalar_align(lvalue.scalar));
+    } else {
+        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(loaded), mem_type(lvalue.scalar), S(lvalue.text), scalar_align(lvalue.scalar));
+    }
     if (lvalue.scalar.kind == kBool) {
         Str bit = temp_name(e);
         putf(e->out, "  %.*s = trunc i8 %.*s to i1\n", S(bit), S(loaded));
@@ -1328,6 +1345,20 @@ void store(Emit* e, Val v, Str address) {
 // the bytes that hold it are read, its bits replaced, and the bytes written back.
 void store_in(Emit* e, Val v, Val to) {
     if (e->why != nullptr) return;
+    if (to.bit_width == 0 && is_volatile(e, to)) {
+        // (In a volatile object, written each time as written, and as a release: nothing before
+        // it moves after it.)
+        ensure_block(e);
+        Str text = v.text;
+        if (v.scalar.kind == kBool) {
+            text = temp_name(e);
+            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(text), S(v.text));
+        }
+        bool atomic = ms_volatile_atomic(v.scalar);
+        putf(e->out, "  store %s %s %.*s, ptr %.*s%s, align %u\n", atomic ? "atomic volatile" : "volatile", mem_type(v.scalar), S(text), S(to.text), atomic ? " release" : "",
+             scalar_align(v.scalar));
+        return;
+    }
     if (to.bit_width == 0) {
         store(e, v, to.text);
         return;
@@ -4596,6 +4627,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr) {
     } else {
         putf(e->scratch, "[%llu x i8] zeroinitializer", static_cast<unsigned long long>(size));
     }
+    align = max_of(align, sema_decl_align(s, decl, e->typer.body_inst));  // (or as declared, "alignas(64) static float T[4]")
     putf(e->scratch, "%s, align %u\n\n", shared ? ", comdat" : "", align);
     if (new_thread_guard) {
         putf(e->scratch, "%.*s = %s thread_local global i32 0%s, align 4\n\n", S(guard_name), shared ? "linkonce_odr" : "internal", shared ? ", comdat" : "");
@@ -8777,6 +8809,44 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = %s %s %.*s, 1\n", S(v.text), up ? "add" : "sub", ty, S(was));
             return v;
         }
+        if (str_eq(name, str_lit("_InterlockedCompareExchange128")) && argc == 4 && sc.kind == kInt) {
+            // (dest, high, low, comparand): 16 bytes exchanged for high:low if they are what
+            // comparand points to, which then holds what was there; whether they were. As
+            // clang-cl makes it, with the cmpxchg16b instruction (Emit::features).
+            Val place = rvalue(e, args[0]);
+            Val high = rvalue(e, args[1]);
+            Val low = rvalue(e, args[2]);
+            Val comparand = rvalue(e, args[3]);
+            if (e->why != nullptr) return Val{};
+            if (place.scalar.kind != kPointer || comparand.scalar.kind != kPointer) return fail(e, "an atomic operation on this");
+            Str high_text = to_scalar(e, high, Scalar{kInt, 64, true}, false);
+            Str low_text = to_scalar(e, low, Scalar{kInt, 64, true}, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str wide_high = temp_name(e);
+            Str shifted = temp_name(e);
+            Str wide_low = temp_name(e);
+            Str exchange = temp_name(e);
+            Str expected = temp_name(e);
+            Str pair = temp_name(e);
+            Str was = temp_name(e);
+            Str equal = temp_name(e);
+            putf(e->out, "  %.*s = zext i64 %.*s to i128\n", S(wide_high), S(high_text));
+            putf(e->out, "  %.*s = shl nuw i128 %.*s, 64\n", S(shifted), S(wide_high));
+            putf(e->out, "  %.*s = zext i64 %.*s to i128\n", S(wide_low), S(low_text));
+            putf(e->out, "  %.*s = or i128 %.*s, %.*s\n", S(exchange), S(shifted), S(wide_low));
+            putf(e->out, "  %.*s = load i128, ptr %.*s, align 16\n", S(expected), S(comparand.text));
+            putf(e->out, "  %.*s = cmpxchg volatile ptr %.*s, i128 %.*s, i128 %.*s seq_cst seq_cst, align 16\n", S(pair), S(place.text), S(expected), S(exchange));
+            putf(e->out, "  %.*s = extractvalue { i128, i1 } %.*s, 0\n", S(was), S(pair));
+            putf(e->out, "  store i128 %.*s, ptr %.*s, align 16\n", S(was), S(comparand.text));
+            putf(e->out, "  %.*s = extractvalue { i128, i1 } %.*s, 1\n", S(equal), S(pair));
+            e->features |= 1u << 4;
+            Val made = {};
+            made.scalar = Scalar{kInt, 8, false};
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(made.text), S(equal));
+            return convert(e, made, type, false);
+        }
         if (str_eq(rest, str_lit("CompareExchange")) && argc == 3) {
             Val place = rvalue(e, args[0]);
             Val desired = convert(e, rvalue(e, args[1]), type, false);
@@ -8839,6 +8909,44 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         ensure_block(e);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = call ptr @llvm.%s(i32 0)\n", S(v.text), frame ? "frameaddress.p0" : "returnaddress");
+        return v;
+    }
+    if (str_eq(name, str_lit("_AddressOfReturnAddress")) && argc == 0) {
+        // Where this function's return address is kept: there is no function of the name.
+        use_intrinsic(e, "ptr @llvm.addressofreturnaddress.p0()");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.addressofreturnaddress.p0()\n", S(v.text));
+        return v;
+    }
+    if ((str_eq(name, str_lit("__emulu")) || str_eq(name, str_lit("__emul"))) && argc == 2) {
+        // Two 32-bit numbers multiplied to 64 bits, unsigned or signed: there is no function
+        // of the name.
+        bool is_signed = str_eq(name, str_lit("__emul"));
+        Scalar narrow = {kInt, 32, is_signed};
+        Str a = to_scalar(e, rvalue(e, args[0]), narrow, false);
+        Str b = to_scalar(e, rvalue(e, args[1]), narrow, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Str wide_a = temp_name(e);
+        Str wide_b = temp_name(e);
+        Val made = {};
+        made.scalar = Scalar{kInt, 64, is_signed};
+        made.text = temp_name(e);
+        const char* extend = is_signed ? "sext" : "zext";
+        putf(e->out, "  %.*s = %s i32 %.*s to i64\n", S(wide_a), extend, S(a));
+        putf(e->out, "  %.*s = %s i32 %.*s to i64\n", S(wide_b), extend, S(b));
+        putf(e->out, "  %.*s = mul %s i64 %.*s, %.*s\n", S(made.text), is_signed ? "nsw" : "nuw", S(wide_a), S(wide_b));
+        return convert(e, made, type, false);
+    }
+    if (str_eq(name, str_lit("__fastfail")) && argc == 1) {
+        // The process ends at once, with the code in ecx: "int 0x29", as clang-cl makes it.
+        Str code = to_scalar(e, rvalue(e, args[0]), Scalar{kInt, 32, false}, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        putf(e->out, "  call void asm sideeffect \"int $$0x29\", \"{cx}\"(i32 %.*s)\n", S(code));
+        put(e->out, str_lit("  unreachable\n"));
+        e->terminated = true;
         return v;
     }
     if ((str_eq(name, str_lit("__builtin_ia32_tpause")) || str_eq(name, str_lit("__builtin_ia32_umwait"))) && argc == 3) {
@@ -9391,6 +9499,16 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         {"__lzcnt64", 64, "ctlz", 5},
         {"__builtin_ia32_tzcnt_u16", 16, "cttz", 5}, {"__builtin_ia32_tzcnt_u32", 32, "cttz", 5},
         {"__builtin_ia32_tzcnt_u64", 64, "cttz", 5},
+        // (MSVC's, which clang-cl makes the same way: there is no function of these names to
+        // call in the runtime for most of them.)
+        {"__popcnt16", 16, "ctpop", 1},
+        {"_byteswap_ushort", 16, "bswap", 4},       {"_byteswap_ulong", 32, "bswap", 4},
+        {"_byteswap_uint64", 64, "bswap", 4},
+        {"_rotl8", 8, "fshl", 2},                   {"_rotr8", 8, "fshr", 2},
+        {"_rotl16", 16, "fshl", 2},                 {"_rotr16", 16, "fshr", 2},
+        {"_rotl", 32, "fshl", 2},                   {"_rotr", 32, "fshr", 2},
+        {"_lrotl", 32, "fshl", 2},                  {"_lrotr", 32, "fshr", 2},
+        {"_rotl64", 64, "fshl", 2},                 {"_rotr64", 64, "fshr", 2},
     };
     for (const Bits& b : bits) {
         if (!str_eq(name, str_from_cstr(b.name))) continue;
@@ -9408,13 +9526,15 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Val made = {};
         made.scalar = wide;
         made.text = temp_name(e);
-        const char* ty = b.bits == 16 ? "i16" : b.bits == 32 ? "i32" : "i64";
-        // (The declarations are spelled out: there are few.)
+        const char* ty = b.bits == 8 ? "i8" : b.bits == 16 ? "i16" : b.bits == 32 ? "i32" : "i64";
+        char declared[64];
         if (b.operands == 4) {
-            use_intrinsic(e, b.bits == 16 ? "i16 @llvm.bswap.i16(i16)" : b.bits == 32 ? "i32 @llvm.bswap.i32(i32)" : "i64 @llvm.bswap.i64(i64)");
+            std::snprintf(declared, sizeof(declared), "%s @llvm.bswap.%s(%s)", ty, ty, ty);
+            use_intrinsic(e, declared);
             putf(e->out, "  %.*s = call %s @llvm.bswap.%s(%s %.*s)\n", S(made.text), ty, ty, ty, S(value));
         } else if (b.operands == 1) {
-            use_intrinsic(e, b.bits == 32 ? "i32 @llvm.ctpop.i32(i32)" : "i64 @llvm.ctpop.i64(i64)");
+            std::snprintf(declared, sizeof(declared), "%s @llvm.ctpop.%s(%s)", ty, ty, ty);
+            use_intrinsic(e, declared);
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value));
         } else if (b.operands == 5) {
             // (MSVC's "__lzcnt" and the tzcnt builtins: the lzcnt and tzcnt instructions, which
@@ -9429,9 +9549,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                                      : (b.bits == 32 ? "i32 @llvm.cttz.i32(i32, i1)" : "i64 @llvm.cttz.i64(i64, i1)"));
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, i1 true)\n", S(made.text), ty, b.op, ty, ty, S(value));
         } else {
-            bool left = b.op[3] == 'l';
-            use_intrinsic(e, left ? (b.bits == 32 ? "i32 @llvm.fshl.i32(i32, i32, i32)" : "i64 @llvm.fshl.i64(i64, i64, i64)")
-                                  : (b.bits == 32 ? "i32 @llvm.fshr.i32(i32, i32, i32)" : "i64 @llvm.fshr.i64(i64, i64, i64)"));
+            std::snprintf(declared, sizeof(declared), "%s @llvm.%s.%s(%s, %s, %s)", ty, b.op, ty, ty, ty, ty);
+            use_intrinsic(e, declared);
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, %s %.*s, %s %.*s)\n", S(made.text), ty, b.op, ty, ty, S(value), ty, S(value), ty, S(count));
         }
         return convert(e, made, type, false);
@@ -10274,7 +10393,11 @@ Val call_expr(Emit* e, u32 node) {
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
                                                    "_exception_info", "_exception_code", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
-                                                   "__shiftright128", "__shiftleft128", "_mm_getcsr", "_mm_setcsr", "_mm_prefetch"};
+                                                   "__shiftright128", "__shiftleft128", "_mm_getcsr", "_mm_setcsr", "_mm_prefetch",
+                                                   // (clang-cl's too, for most of which the runtime has no function.)
+                                                   "_AddressOfReturnAddress", "__emulu", "__emul", "__fastfail", "__popcnt16",
+                                                   "_byteswap_ushort", "_byteswap_ulong", "_byteswap_uint64", "_rotl8", "_rotr8",
+                                                   "_rotl16", "_rotr16", "_rotl", "_rotr", "_lrotl", "_lrotr", "_rotl64", "_rotr64"};
             bool is_declared = false;
             for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));
             if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0) ||
@@ -16114,6 +16237,8 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
             put(e->out, str_lit(" = alloca "));
             u32 align = 8;
             u32 closure_bytes = 0;
+            // (Or as declared, "alignas(16) float v[4];", "__declspec(align(16)) ...".)
+            u32 declared_align = d.kind == DeclKind::Var ? sema_decl_align(s, decl, e->typer.body_inst) : 0;
             if (is_reference(s, type)) {
                 put(e->out, str_lit("ptr"));
             } else if (canonical_type(s, type).kind == TypeKind::Closure) {
@@ -16128,7 +16253,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
                 Why why = Why::None;
                 u64 size = 0;
                 if (canonical_type(s, type).kind == TypeKind::Record && sema_size_align(s, type, &size, &align, &why)) {
-                    putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), align);
+                    putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), max_of(align, declared_align));
                     debug_var(e, decl, type, 0, false);
                     continue;
                 }
@@ -16137,7 +16262,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
                     prepare_lambdas(e, e->body, 0);
                     if (e->why != nullptr) return;
                     if (sema_size_align(s, type, &size, &align, &why)) {
-                        putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), align);
+                        putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), max_of(align, declared_align));
                         debug_var(e, decl, type, 0, false);
                         continue;
                     }
@@ -16145,7 +16270,7 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
                 fail(e, "a local variable of this type");
                 return;
             }
-            putf(e->out, ", align %u\n", align);
+            putf(e->out, ", align %u\n", max_of(align, declared_align));
             debug_var(e, decl, type, 0, false);
         }
         return;
@@ -18357,6 +18482,11 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
 // The instruction sets a function asks for with "__attribute__((__target__("f16c")))", as
 // clang's headers declare their intrinsics: written after its parameters as LLVM's
 // "target-features" ("+f16c"), without which its instructions are not selected.
+// What the build's backend is given for every function (-msse4.2): a function's own
+// "target-features" replace those rather than add to them, so they are written first, as clang
+// writes every function's, and the function's own after them.
+constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
+
 static bool put_target_features(Emit* e, u32 fn) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -18370,8 +18500,7 @@ static bool put_target_features(Emit* e, u32 fn) {
         if (!tok_is(s, tok + 1, Tok::LParen) || tok_at(s, tok + 2).kind != Tok::StringLiteral) continue;
         Temp temp = temp_begin(&s->scratch);
         Str spelled = pp_spelling(p->pp, &s->scratch, tok_at(s, tok + 2));
-        put(e->out, str_lit(" \"target-features\"=\""));
-        bool first = true;
+        putf(e->out, " \"target-features\"=\"%s", kBuildFeatures);
         u64 start = 1;
         // (Between the quotes, separated by commas.)
         for (u64 i = 1; i < spelled.len; ++i) {
@@ -18387,8 +18516,7 @@ static bool put_target_features(Emit* e, u32 fn) {
             }
             if (plain) {
                 bool off = item.len > 3 && std::memcmp(item.data, "no-", 3) == 0;
-                putf(e->out, "%s%c%.*s", first ? "" : ",", off ? '-' : '+', static_cast<int>(off ? item.len - 3 : item.len), off ? item.data + 3 : item.data);
-                first = false;
+                putf(e->out, ",%c%.*s", off ? '-' : '+', static_cast<int>(off ? item.len - 3 : item.len), off ? item.data + 3 : item.data);
             }
             if (at_end) break;
         }
@@ -18819,15 +18947,13 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (e->why == nullptr && e->features != 0 && e->features_at != 0) {
             // The instruction sets its calls of the compiler's own functions need ("sha1rnds4"
             // through a macro, "_mm_sha1rnds4_epu32"), which a function may use anywhere with
-            // MSVC: without them LLVM selects no instruction for the call.
+            // MSVC: without them LLVM selects no instruction for the call. (After the build's
+            // own, kBuildFeatures.)
             u64 mark = arena_pos(e->scratch);
-            put(e->scratch, str_lit(" \"target-features\"=\""));
-            const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c"};
-            bool first = true;
-            for (u32 i = 0; i < 4; ++i) {
-                if (!(e->features & (1u << i))) continue;
-                putf(e->scratch, "%s%s", first ? "" : ",", names[i]);
-                first = false;
+            putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
+            const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+cx16"};
+            for (u32 i = 0; i < 5; ++i) {
+                if (e->features & (1u << i)) putf(e->scratch, ",%s", names[i]);
             }
             put(e->scratch, str_lit("\""));
             u64 len = arena_pos(e->scratch) - mark;
@@ -18963,7 +19089,8 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             bool comdat = false;
             const char* linkage = linkage_of(s, var, 0, false, &comdat);
             if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
-            putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "", align);
+            putf(m->out, "@\"%.*s\" = %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, static_cast<unsigned long long>(size), comdat ? ", comdat" : "",
+                 max_of(align, sema_decl_align(s, var, 0)));
             m->used.data[index].defined = true;
             return;
         }
@@ -19034,7 +19161,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         emit_global_made(m, var, type, 0);
         return;
     }
-    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", scalar_align(sc));
+    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
 
@@ -19144,7 +19271,8 @@ static void emit_variable_here(Module* m, u32 var) {
             return;
         }
         const RecordLayout* layout = plain_layout(s, type);
-        putf(m->out, "@\"%.*s\" = %sglobal [%u x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, layout->size, comdat ? ", comdat" : "", layout->align);
+        putf(m->out, "@\"%.*s\" = %sglobal [%u x i8] zeroinitializer%s, align %u\n\n", S(name), linkage, layout->size, comdat ? ", comdat" : "",
+             max_of(layout->align, sema_decl_align(s, var, 0)));
         return;
     }
     // (A static member's definition outside its class too, "const T C::Member = {...};".)
@@ -19253,7 +19381,7 @@ static void emit_variable_here(Module* m, u32 var) {
     } else {
         putf(m->out, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits));
     }
-    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", scalar_align(sc));
+    putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", max_of(scalar_align(sc), sema_decl_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
 
@@ -19719,6 +19847,7 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     if (!constant_value_text(e, is_constant, type, var, inst, size, evaluated_only, &value)) return false;
     Arena* out = e->m->out;
     if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
+    align = max_of(align, sema_decl_align(e->s, var, inst));  // (as declared, "alignas(16) static const float T[4]")
     putf(out, "@\"%.*s\" = %s%s %.*s%s, align %u\n\n", S(name), linkage, is_constant ? "constant" : "global", S(value), comdat ? ", comdat" : "", align);
     return true;
 }
@@ -19876,6 +20005,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->failed_globals.push(var);
         return;
     }
+    align = max_of(align, sema_decl_align(s, var, inst));  // (or as declared, "alignas(16) T x;")
     u64 start = arena_pos(m->out);
     Emit emit = {};
     Emit* e = &emit;

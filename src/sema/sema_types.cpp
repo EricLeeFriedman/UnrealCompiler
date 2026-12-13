@@ -346,6 +346,18 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
 
 }  // namespace
 
+u32 sema_decl_align(Sema* s, u32 var, u32 inst) {
+    if (decl_type(s, var, inst) == 0) return 0;  // (which reads the attributes among its specifiers)
+    u32 align = info_of(s, var, inst)->align;
+    // (And those before them: a local's, "__declspec(align(16)) float v[4];", are.)
+    const DeclSyntax* sx = syntax_or_null(s, var);
+    if (sx != nullptr && sx->spec_first != 0) {
+        Why why = Why::None;
+        align = max_of(align, read_align_attributes(s, leading_attributes(s, sx->spec_first), sx->spec_first, Env{inst, var}, nullptr, &why));
+    }
+    return align;
+}
+
 bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why) {
     const Type& ty = canonical_type(s, t);
     switch (ty.kind) {

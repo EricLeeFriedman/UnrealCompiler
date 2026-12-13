@@ -62,7 +62,7 @@ L0:
 define linkonce_odr dso_local i32 @"??$bind@A6AHH@Z@@YAHA6AHH@Z@Z"(ptr %a0) comdat {
 L0:
   %v39 = alloca ptr, align 8
-  %v42 = alloca [16 x i8], align 1
+  %v42 = alloca [16 x i8], align 8
   %v43 = alloca ptr, align 8
   store ptr %a0, ptr %v39, align 8
   %t0 = load ptr, ptr %v39, align 8
@@ -80,7 +80,7 @@ $"??$bind@A6AHH@Z@@YAHA6AHH@Z@Z" = comdat any
 define linkonce_odr dso_local i32 @"??$bind@P6AHH@Z@@YAH$$QEAP6AHH@Z@Z"(ptr %a0) comdat {
 L0:
   %v39 = alloca ptr, align 8
-  %v42 = alloca [16 x i8], align 1
+  %v42 = alloca [16 x i8], align 8
   %v43 = alloca ptr, align 8
   store ptr %a0, ptr %v39, align 8
   %t0 = load ptr, ptr %v39, align 8

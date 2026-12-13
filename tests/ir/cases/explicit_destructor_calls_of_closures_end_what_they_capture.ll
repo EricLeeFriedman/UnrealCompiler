@@ -58,7 +58,7 @@ L0:
   %v108 = alloca [64 x i8], align 16
   %v109 = alloca [4 x i8], align 4
   %v110 = alloca [4 x i8], align 4
-  %v111 = alloca [4 x i8], align 1
+  %v111 = alloca [4 x i8], align 16
   %v112 = alloca ptr, align 8
   %t0 = call ptr @"??0Func@@QEAA@XZ"(ptr %v102)
   %t1 = getelementptr inbounds i8, ptr %v102, i64 64

@@ -8,12 +8,12 @@ L0:
   %m2 = alloca [4 x i8], align 4
   %m3 = alloca [4 x i8], align 4
   %m4 = alloca [4 x i8], align 4
-  %v36 = alloca [32 x i8], align 1
+  %v36 = alloca [32 x i8], align 8
   %v37 = alloca ptr, align 8
   %v38 = alloca ptr, align 8
   %v39 = alloca ptr, align 8
   %v40 = alloca ptr, align 8
-  %v41 = alloca [64 x i8], align 1
+  %v41 = alloca [64 x i8], align 4
   %v42 = alloca ptr, align 8
   %v43 = alloca ptr, align 8
   store ptr %v36, ptr %m0, align 8

@@ -29,7 +29,7 @@ L0:
   %t0 = load i32, ptr %v17, align 4
   %t1 = sext i32 %t0 to i64
   %t2 = inttoptr i64 %t1 to ptr
-  store i32 1, ptr %t2, align 4
+  store atomic volatile i32 1, ptr %t2 release, align 4
   ret void
 }
 

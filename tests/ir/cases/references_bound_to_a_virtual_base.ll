@@ -121,7 +121,7 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v54 = alloca [64 x i8], align 1
+  %v54 = alloca [64 x i8], align 8
   %v55 = alloca ptr, align 8
   %v56 = alloca i32, align 4
   %v57 = alloca i32, align 4

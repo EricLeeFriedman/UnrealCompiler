@@ -27,7 +27,7 @@ L2:
   ret i32 %t11
 }
 
-define internal i8 @"?pause_until@@YAEI_K@Z"(i32 %a0, i64 %a1) "target-features"="+waitpkg" {
+define internal i8 @"?pause_until@@YAEI_K@Z"(i32 %a0, i64 %a1) "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+waitpkg" {
 L0:
   %v11 = alloca i32, align 4
   %v12 = alloca i64, align 8
@@ -44,7 +44,7 @@ L0:
   ret i8 %t7
 }
 
-define internal i8 @"?wait_on@@YAEPEAX_K@Z"(ptr %a0, i64 %a1) "target-features"="+waitpkg" {
+define internal i8 @"?wait_on@@YAEPEAX_K@Z"(ptr %a0, i64 %a1) "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+waitpkg" {
 L0:
   %v14 = alloca ptr, align 8
   %v15 = alloca i64, align 8

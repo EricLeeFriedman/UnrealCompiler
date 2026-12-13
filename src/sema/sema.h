@@ -578,6 +578,9 @@ const Type& type_of(const Sema* s, QualType t);
 inline QualType canonical(const Sema* s, QualType t) { return type_of(s, t).canonical | qt_quals(t); }
 // Size and alignment in bytes. False if not known (an Unresolved type, an incomplete class).
 bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why);
+// The alignment a variable is declared with, "alignas(16) float T[4];" or
+// "__declspec(align(16)) ...", in bytes: 0 if none (its type's then).
+u32 sema_decl_align(Sema* s, u32 var, u32 inst);
 
 // Writes a type as clang prints it in -fdump-record-layouts (C printing rules: "_Bool",
 // "(void)", records with their keyword).

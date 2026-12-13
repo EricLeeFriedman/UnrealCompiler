@@ -1,0 +1,46 @@
+// MSVC's intrinsics that clang-cl makes into instructions, declared as MSVC's headers declare
+// them. Most have no function of that name in any library, so a call of one did not link
+// (_AddressOfReturnAddress, __emulu, __emul, __popcnt16, _rotl8/16), or was not generated at
+// all (__fastfail, _InterlockedCompareExchange128, which also needs cmpxchg16b: the function
+// gets "+cx16" after the features the build has). The byte swaps and rotations are calls the
+// runtime has, made instructions as clang-cl makes them.
+extern "C" {
+unsigned __int64 __emulu(unsigned int, unsigned int);
+__int64 __emul(int, int);
+void* _AddressOfReturnAddress(void);
+void __fastfail(unsigned int);
+unsigned short __popcnt16(unsigned short);
+unsigned char _InterlockedCompareExchange128(__int64 volatile*, __int64, __int64, __int64*);
+unsigned short _byteswap_ushort(unsigned short);
+unsigned long _byteswap_ulong(unsigned long);
+unsigned __int64 _byteswap_uint64(unsigned __int64);
+unsigned int _rotl(unsigned int, int);
+unsigned int _rotr(unsigned int, int);
+unsigned __int64 _rotl64(unsigned __int64, int);
+unsigned long _lrotl(unsigned long, int);
+unsigned char _rotl8(unsigned char, unsigned char);
+unsigned short _rotr16(unsigned short, unsigned char);
+}
+unsigned __int64 Wide(unsigned int a, int b) { return __emulu(a, a + 1) + (unsigned __int64)__emul(b, -3); }
+void* Slot() { return _AddressOfReturnAddress(); }
+void Stop(unsigned int code) { if (code != 0) __fastfail(code); }
+unsigned Bits(unsigned short s, unsigned long v, unsigned __int64 w) {
+    return __popcnt16(s) + _byteswap_ushort(s) + _byteswap_ulong(v) + (unsigned)(_byteswap_uint64(w) >> 7);
+}
+unsigned __int64 Turn(unsigned int v, unsigned __int64 w, int n) {
+    return _rotl(v, n) + _rotr(v, 3) + _rotl64(w, n) + _lrotl(v, 2) + _rotl8((unsigned char)v, 3) + _rotr16((unsigned short)v, 5);
+}
+__declspec(align(16)) __int64 Pair[2];
+__attribute__((target("cx16"))) bool Swap(__int64 high, __int64 low, __int64* comparand) { return _InterlockedCompareExchange128(Pair, high, low, comparand) == 1; }
+bool (*volatile Swapping)(__int64, __int64, __int64*) = Swap;  // (not inlined where cmpxchg16b is not)
+int run() {
+    __declspec(align(16)) __int64 comparand[2] = {0, 0};
+    int h = (int)(Wide(0xFFFFFFF0u, 7) >> 5) + (Slot() != nullptr);
+    Stop(0);
+    h = h * 31 + (int)Bits(0x1234, 0x89ABCDEFul, 0x0102030405060708ull);
+    h = h * 31 + (int)(Turn(0x80000001u, 0x8000000000000003ull, 4) >> 3);
+    h = h * 31 + Swapping(7, 9, comparand) + (int)Pair[0] + (int)Pair[1] * 3;
+    comparand[0] = 1;
+    h = h * 31 + Swapping(5, 6, comparand) + (int)comparand[0] * 5 + (int)comparand[1] * 7;
+    return h;
+}

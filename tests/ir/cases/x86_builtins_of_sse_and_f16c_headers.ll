@@ -209,7 +209,7 @@ L0:
   ret i32 %t137
 }
 
-define internal <8 x i16> @"?cvtps@@YA?AT?$__vector@F$07@__clang@@T__m128@@@Z"(<4 x float> %a0) "target-features"="+f16c" {
+define internal <8 x i16> @"?cvtps@@YA?AT?$__vector@F$07@__clang@@T__m128@@@Z"(<4 x float> %a0) "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+f16c" {
 L0:
   %v18 = alloca <4 x float>, align 1
   store <4 x float> %a0, ptr %v18, align 1
@@ -218,7 +218,7 @@ L0:
   ret <8 x i16> %t1
 }
 
-define internal <4 x float> @"?cvtph@@YA?AT__m128@@T?$__vector@F$07@__clang@@@Z"(<8 x i16> %a0) "target-features"="+f16c" {
+define internal <4 x float> @"?cvtph@@YA?AT__m128@@T?$__vector@F$07@__clang@@@Z"(<8 x i16> %a0) "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+f16c" {
 L0:
   %v16 = alloca <8 x i16>, align 1
   store <8 x i16> %a0, ptr %v16, align 1
@@ -229,7 +229,7 @@ L0:
   ret <4 x float> %t3
 }
 
-define internal <4 x i32> @"?sha@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %a0, <4 x i32> %a1) "target-features"="+sha" {
+define internal <4 x i32> @"?sha@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %a0, <4 x i32> %a1) "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sha" {
 L0:
   %v26 = alloca <4 x i32>, align 1
   %v27 = alloca <4 x i32>, align 1
@@ -241,7 +241,7 @@ L0:
   ret <4 x i32> %t2
 }
 
-define internal i32 @"?cmpc@@YAHT?$__vector@D$0BA@@__clang@@0@Z"(<16 x i8> %a0, <16 x i8> %a1) "target-features"="+sse4.2" {
+define internal i32 @"?cmpc@@YAHT?$__vector@D$0BA@@__clang@@0@Z"(<16 x i8> %a0, <16 x i8> %a1) "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sse4.2" {
 L0:
   %v20 = alloca <16 x i8>, align 1
   %v21 = alloca <16 x i8>, align 1
@@ -253,7 +253,7 @@ L0:
   ret i32 %t2
 }
 
-define internal i32 @"?testz@@YAHT__m128i@@0@Z"(<2 x i64> %a0, <2 x i64> %a1) "target-features"="+sse4.1" {
+define internal i32 @"?testz@@YAHT__m128i@@0@Z"(<2 x i64> %a0, <2 x i64> %a1) "target-features"="+cmov,+crc32,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sse4.1" {
 L0:
   %v23 = alloca <2 x i64>, align 1
   %v24 = alloca <2 x i64>, align 1

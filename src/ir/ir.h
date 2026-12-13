@@ -37,6 +37,9 @@ struct IrOptions {
     // linkage padded to the width of "available_externally", and this arena gets the index of
     // them. Nothing else in the module changes.
     Arena* share_index;
+    // The libraries clang-cl's runtime flags name for the linker (/MD: msvcrt and oldnames),
+    // written as /DEFAULTLIB before those of #pragma comment(lib).
+    Slice<Str> default_libs;
 };
 UC_ASSERT_PLAIN_DATA(IrOptions);
 

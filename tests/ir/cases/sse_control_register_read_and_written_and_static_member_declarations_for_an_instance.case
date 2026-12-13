@@ -1,0 +1,14 @@
+extern "C" unsigned int _mm_getcsr(void);
+extern "C" void _mm_setcsr(unsigned int);
+template <class T> struct V2 { T x, y; V2(T a, T b) : x(a), y(b) {} static const V2<T> Zero; };
+template<> const V2<double> V2<double>::Zero;
+template<> const V2<double> V2<double>::Zero(0.0, 3.0);
+struct LazyName { int k; constexpr LazyName(int a) : k(a) {} };
+namespace Tabs { constexpr LazyName SourceID = 7; }
+int run() {
+    unsigned old = _mm_getcsr();
+    _mm_setcsr(old | 0x8040u);
+    unsigned now = _mm_getcsr();
+    _mm_setcsr(old);
+    return static_cast<int>(V2<double>::Zero.y) + ((now & 0x8040u) == 0x8040u ? 10 : 0) + Tabs::SourceID.k * 100;
+}

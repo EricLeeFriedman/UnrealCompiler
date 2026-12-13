@@ -35,6 +35,7 @@ $"??0?$SP@UF@@@@QEAA@PEAUF@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?Add@Coll@@QEAAHAEBU?$SP@UF@@@@@Z"(ptr %this, ptr %a0) comdat {
 L0:
+  %m0 = alloca [8 x i8], align 8
   %this.addr = alloca ptr, align 8
   %v41 = alloca ptr, align 8
   %v43 = alloca ptr, align 8
@@ -44,14 +45,15 @@ L0:
   store ptr %t0, ptr %v43, align 8
   %t1 = load ptr, ptr %this.addr, align 8
   %t2 = load ptr, ptr %v41, align 8
-  %t3 = call i32 @"?Add@?$TColl@AEBUItem@@@@QEAAHAEBU?$SP@U?$IFilter@AEBUItem@@@@@@@Z"(ptr %t1, ptr %t2)
-  %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = add nsw i32 %t3, %t5
-  %t7 = load ptr, ptr %v43, align 8
-  %t8 = load i32, ptr %t7, align 4
-  %t9 = add nsw i32 %t6, %t8
-  ret i32 %t9
+  %t3 = call ptr @"??$?0UF@@@?$SP@U?$IFilter@AEBUItem@@@@@@QEAA@AEBU?$SP@UF@@@@@Z"(ptr %m0, ptr %t2)
+  %t4 = call i32 @"?Add@?$TColl@AEBUItem@@@@QEAAHAEBU?$SP@U?$IFilter@AEBUItem@@@@@@@Z"(ptr %t1, ptr %m0)
+  %t5 = load ptr, ptr %this.addr, align 8
+  %t6 = load i32, ptr %t5, align 4
+  %t7 = add nsw i32 %t4, %t6
+  %t8 = load ptr, ptr %v43, align 8
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = add nsw i32 %t7, %t9
+  ret i32 %t10
 }
 
 $"?Add@Coll@@QEAAHAEBU?$SP@UF@@@@@Z" = comdat any
@@ -69,6 +71,23 @@ L1:
 }
 
 $"??1?$IFilter@AEBUItem@@@@UEAA@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??$?0UF@@@?$SP@U?$IFilter@AEBUItem@@@@@@QEAA@AEBU?$SP@UF@@@@@Z"(ptr %this, ptr %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v19 = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  store ptr %a0, ptr %v19, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load ptr, ptr %v19, align 8
+  %t3 = load ptr, ptr %t2, align 8
+  store ptr %t3, ptr %t1, align 8
+  %t4 = load ptr, ptr %this.addr, align 8
+  ret ptr %t4
+}
+
+$"??$?0UF@@@?$SP@U?$IFilter@AEBUItem@@@@@@QEAA@AEBU?$SP@UF@@@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?Add@?$TColl@AEBUItem@@@@QEAAHAEBU?$SP@U?$IFilter@AEBUItem@@@@@@@Z"(ptr %this, ptr %a0) comdat {
 L0:

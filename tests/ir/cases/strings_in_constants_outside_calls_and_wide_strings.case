@@ -1,0 +1,14 @@
+// Strings in constants outside any call: "constexpr auto DLLName = ... ? TEXT(\"x.dll\") : nullptr;"
+// compared to nullptr in an if constexpr (FabDownloader.cpp), and wide strings, with characters
+// spelled in UTF-8 and universal character names, as UTF-16 units.
+int fab() {
+  constexpr auto A = L"lib.dll";
+  constexpr auto B = L"lib.so";
+  constexpr auto Name = 1 ? A : 0 ? B : nullptr;
+  if constexpr (Name == nullptr) { return 1; }
+  return 2 + (Name[0] == L'l');
+}
+constexpr const wchar_t* W = L"h\x00e9llo é\U0001F600";
+constexpr int len(const wchar_t* s) { int n = 0; while (s[n]) ++n; return n; }
+int arr[len(L"abc" L"de")];
+int run() { int f = fab(); constexpr int n = len(W); int a[n] = {}; return sizeof(arr) / 4 * 100 + n * 10 + (W[1] == 0xe9) + sizeof(a) * 0 + f * 1000; }

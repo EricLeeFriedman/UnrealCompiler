@@ -1475,6 +1475,22 @@ bool class_offset(Sema* s, QualType from, QualType to, u64* offset, bool* down) 
         *down = true;
         return true;
     }
+    // (Not two instances of one template with other arguments, "TWeakObjectPtr<UObject>" and
+    // "TWeakObjectPtr<const UObject>": neither is the other's base.)
+    if (a->decl == b->decl && a->inst != b->inst && a->inst != 0 && b->inst != 0) {
+        const Inst& x = s->insts.data[a->inst];
+        const Inst& y = s->insts.data[b->inst];
+        // (Told apart by a type argument alone: other arguments may be held in other ways
+        // by two instances that are one.)
+        bool other = false;
+        for (u32 i = 0; x.tmpl == y.tmpl && x.bind_count == y.bind_count && i < x.bind_count && !other; ++i) {
+            const TArg& p = s->targs.data[x.first_bind + i];
+            const TArg& q = s->targs.data[y.first_bind + i];
+            other = p.kind == ArgKind::Type && q.kind == ArgKind::Type && p.type != 0 && q.type != 0 && !is_unresolved(s, p.type) &&
+                    !is_unresolved(s, q.type) && canonical(s, p.type) != canonical(s, q.type);
+        }
+        if (other) return false;
+    }
     if (base_place(s, a, b->decl, offset, 0)) return true;
     *down = true;
     return base_place(s, b, a->decl, offset, 0);
@@ -4825,6 +4841,19 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 return address;
             }
         }
+        if (var_c.kind == TypeKind::MemberPointer && canonical_type(s, var_c.a).kind == TypeKind::Function && (qt_quals(canonical(s, var_type)) & kQualConst) &&
+            p->decls.data[pattern].init != 0 && p->nodes.data[p->decls.data[pattern].init].kind != NodeKind::InitList) {
+            // A constant that is a member function's address, "template <typename T> inline
+            // constexpr auto CacheStoreFunctionFor = TCacheStoreFunctionFor<T>::Function;": that
+            // member function's pointer (DerivedDataCacheReplay.cpp).
+            TArg given = {};
+            if (function_address_to(s, p->decls.data[pattern].init, Env{var_inst, pattern}, canonical(s, var_c.a) & ~kQualMask, &given, 0) && given.reserved == kArgFunction &&
+                canonical_type(s, given.type).kind == TypeKind::MemberPointer) {
+                Val address = member_function_value(e, static_cast<u32>(given.value), static_cast<u32>(given.value >> 32), var_type);
+                address.is_lvalue = false;
+                return address;
+            }
+        }
         if ((qt_quals(canonical(s, var_type)) & kQualConst) && (var_scalar.kind == kInt || var_scalar.kind == kBool)) {
             // A constant whose value is known where it is named is that value ("TIsX_V<T>").
             Value known = {};
@@ -4860,7 +4889,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             NodeKind init_kind = p->nodes.data[init].kind;
-            bool zero = !array && (init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0));
+            bool zero = !array && (init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0 && value.object == 0));
             if (!zero && !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
         }
         Str name = mangled(e, pattern, var_inst);
@@ -11745,6 +11774,7 @@ Val expr(Emit* e, u32 node) {
         case NodeKind::Bool:
         case NodeKind::Alignof:
         case NodeKind::TypeTrait:
+        case NodeKind::Requires:  // (a requires-expression: whether its requirements are met)
         case NodeKind::Noexcept: {
             Expr typed = body_expr(&e->typer, node);
             if (typed.type == 0) return fail(e, "a constant with no type");
@@ -17368,7 +17398,15 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             if (!first_param) put(e->out, str_lit(", "));
             first_param = false;
             passed[i] = param_passing(e->m, s, s->type_lists.data[ft.b + i]);
-            if (passed[i].how == kPassBad) {
+            if (passed[i].how == kPassBad && !is_unresolved(s, s->type_lists.data[ft.b + i]) && canonical_type(s, s->type_lists.data[ft.b + i]).kind == TypeKind::Closure) {
+                // A closure of a lambda the module has not come to, "Projection(A, B, C)" given to
+                // Algo::TransformAccumulate: the function it is written in is wanted, and this one
+                // is tried again after it (TargetReceiptBuildWorker.cpp).
+                u32 size = 0;
+                u32 align = 0;
+                if (closure_size(e, s->type_lists.data[ft.b + i], &size, &align)) passed[i] = param_passing(e->m, s, s->type_lists.data[ft.b + i]);
+            }
+            if (passed[i].how == kPassBad && e->why == nullptr) {
                 fail(e, "a parameter of this type");
             } else if (passed[i].how == kPassScalar) {
                 put_signature_type(e, s->type_lists.data[ft.b + i], false);
@@ -17708,7 +17746,9 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             ok = listed < c.b && kind != NodeKind::Designator && kind != NodeKind::InitList &&
                  (address.len != 0 || kind == NodeKind::Nullptr || eval_node(s, item, Env{0, var}, &value, &why));
             u64 bits = constant_bits(value, sc);
-            if (ok && sc.kind == kPointer && bits != 0) ok = false;
+            // (An address the evaluator keeps into an object of its own, a string literal's: not
+            // a null pointer.)
+            if (ok && sc.kind == kPointer && (bits != 0 || value.object != 0)) ok = false;
             if (!ok) break;
             if (listed != 0) put(m->out, str_lit(", "));
             if (address.len != 0) {
@@ -20514,7 +20554,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 Why value_why = Why::None;
                 bool zero = init == 0 ? zero_object(s, type, 0) || scalar_of(s, type).kind != kNone
                                       : p->nodes.data[init].kind == NodeKind::Nullptr ||
-                                            (scalar_of(s, type).kind != kNone && eval_node(s, init, Env{base.inst, child}, &value, &value_why) && value.bits == 0);
+                                            (scalar_of(s, type).kind != kNone && eval_node(s, init, Env{base.inst, child}, &value, &value_why) && value.bits == 0 && value.object == 0);
                 if (!zero) continue;
                 u64 at = arena_pos(m->scratch);
                 if (!sema_mangle(s, child, base.inst, m->scratch)) continue;

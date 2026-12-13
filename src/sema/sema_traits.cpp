@@ -541,9 +541,26 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
     if (copyable != Answer::Yes) return -2;
     const RecordLayout* layout = layout_of(s, c.a, c.d, why);
     if (layout == nullptr) return -2;
-    if (layout->flags & kLayoutUnion) return -2;
     if (layout->vbase_count != 0) return -1;
     const Parser* p = s->p;
+    if (layout->flags & kLayoutUnion) {
+        // (A union: when each member's bits are all of it, [meta.unary.prop]'s rule as clang
+        // has it.)
+        if (layout->field_count == 0) return -1;
+        for (u32 i = 0; i < layout->field_count; ++i) {
+            u32 field = s->field_decls.data[layout->first_field + i];
+            bool is_bit_field = false;
+            if (p->decls.data[field].kind == DeclKind::Field) {
+                field_bit_width(s, field, layout->inst, &is_bit_field);
+                if (is_bit_field) return -2;
+            }
+            QualType member = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : type_record(s, tag_key(s, field), layout->inst);
+            i64 bits = unique_bits(s, member, why, depth + 1);
+            if (bits < 0) return bits;
+            if (bits != static_cast<i64>(layout->size) * 8) return -1;
+        }
+        return static_cast<i64>(layout->size) * 8;
+    }
     i64 total = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
@@ -1172,6 +1189,49 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
 // constructible traits (`trait` which of them).
 static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth);
 
+static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why, bool outside);
+
+// What the implicit default constructor of a class (`decl` in `inst`) that declares none says
+// of making it: no where a field with no initializer is a reference or of a class that no
+// constructor makes from no arguments; yes where each base and each such field of a class is
+// made from no arguments, and every other field is a number, pointer or enum, or is given an
+// initializer. (Unknown otherwise.)
+static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, decl, inst, &def, &env, why)) return Answer::Unknown;
+    Answer result = Answer::Yes;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, why)) result = Answer::Unknown;
+    for (u32 i = 0; i < base_count && result == Answer::Yes; ++i) {
+        QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
+        if (bases[i].is_virtual || base == 0 || class_value_init(s, base, canonical_type(s, base), Trait::IsConstructible, why, false) != Answer::Yes) result = Answer::Unknown;
+    }
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        if (member.kind == DeclKind::Class && member.reserved == kClassAnonymousMember) result = Answer::Unknown;
+        if (member.kind != DeclKind::Field || member.init != 0) continue;
+        QualType type = decl_type(s, c, env);
+        if (type == 0 || is_unresolved(s, type)) {
+            result = Answer::Unknown;
+            continue;
+        }
+        const Type ct = canonical_type(s, type);
+        if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) return Answer::No;
+        if (ct.kind == TypeKind::Record) {
+            Answer made = class_value_init(s, canonical(s, type), ct, Trait::IsConstructible, why, false);
+            if (made == Answer::No) return Answer::No;
+            if (made != Answer::Yes) result = Answer::Unknown;
+        } else if ((qt_quals(canonical(s, type)) & kQualConst) ||
+                   (ct.kind != TypeKind::Builtin && ct.kind != TypeKind::Pointer && ct.kind != TypeKind::MemberPointer && ct.kind != TypeKind::Enum)) {
+            result = Answer::Unknown;
+        }
+    }
+    return result;
+}
+
 static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why, bool outside) {
     Answer result = Answer::Unknown;
     u32 facts = 0;
@@ -1226,6 +1286,14 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
                 if (no_throw >= 0) result = answer(no_throw == 1);
             }
         }
+    }
+    if (result == Answer::Unknown && (facts & kClassDeletedDefault) && !(facts & (kClassUnknown | kClassUserCtor | kClassDefaultCtor))) {
+        // The implicit one, which a member with no initializer whose class cannot be made from
+        // no arguments deletes: "struct FCachePutRequest { FCacheRecord Record; };" whose
+        // FCacheRecord takes a key (DerivedDataCacheReplay.cpp).
+        // (Or made, where every base and member is.)
+        Answer by_members = implicit_default_by_members(s, element.a, element.d, why);
+        if (by_members == Answer::No || (by_members == Answer::Yes && !(facts & (kClassDeletedDtor | kClassReferenceOrConst)) && trait == Trait::IsConstructible)) result = by_members;
     }
     if (result == Answer::Unknown && trait == Trait::IsConstructible && !(facts & (kClassUnknown | kClassDeletedDtor))) {
         // One chosen for no arguments that the class declares: a template's, "template <class...

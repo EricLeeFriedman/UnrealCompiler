@@ -5687,7 +5687,11 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             } else if (ca.kind == TypeKind::MemberPointer || cb.kind == TypeKind::MemberPointer) {
                 if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return unknown();
             } else if (!(is_arithmetic(ca) && is_arithmetic(cb))) {
-                bool nulls = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && (ca.builtin == Builtin::NullPtr || cb.builtin == Builtin::NullPtr);
+                // (nullptr with nullptr, or with a null pointer constant, "nullptr == 0"; not with
+                // a bool, "FieldVariant == nullptr" through operator bool.)
+                bool np_a = ca.kind == TypeKind::Builtin && ca.builtin == Builtin::NullPtr;
+                bool np_b = cb.kind == TypeKind::Builtin && cb.builtin == Builtin::NullPtr;
+                bool nulls = ca.kind == TypeKind::Builtin && cb.kind == TypeKind::Builtin && (np_a || np_b) && (np_a || a.is_null) && (np_b || b.is_null);
                 if (!nulls) return unknown();
             }
             return prvalue(type_builtin(s, Builtin::Bool));
@@ -5805,6 +5809,23 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
         if (builtin.type == 0) possible = 0;
     } else if (possible == -1 && (to_bool || compares)) {
         builtin = prvalue(type_builtin(s, Builtin::Bool));  // whichever conversion it is
+    }
+    if (!any_class && !any_enum && builtin.type == 0 && t->judging && count == 2 && op != Tok::Plus) {
+        // (Where it is judged whether the expression is well-formed, a number and a pointer
+        // with an operator that takes no such pair, "__s - __i" and "__t == __u" of a long long
+        // and a const char* in std::sized_sentinel_for: it is not.)
+        const Type c0 = canonical_type(s, operands[0].type);
+        const Type c1 = canonical_type(s, operands[1].type);
+        auto number = [&](const Type& c, const Expr& x) {
+            return c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double ||
+                                                   c.builtin == Builtin::LongDouble) &&
+                   (x.category != kPrvalue || !compares);  // (not a null pointer constant)
+        };
+        bool mixed = (c0.kind == TypeKind::Pointer && number(c1, operands[1])) || (c1.kind == TypeKind::Pointer && number(c0, operands[0]));
+        bool no_pair = compares || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Pipe || op == Tok::Caret ||
+                       op == Tok::LessLess || op == Tok::GreaterGreater || (op == Tok::Amp && count == 2) ||
+                       (op == Tok::Minus && c0.kind != TypeKind::Pointer);
+        if (mixed && no_pair) t->invalid = true;
     }
     if (!any_class && !any_enum) return builtin;
     s->operator_tok = t->op_tok;
@@ -6040,7 +6061,8 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                     u32 first = p->decls.data[template_key(s, class_tmpl)].target;
                     if (first != 0) class_key = first;
                 }
-                if (class_inst != 0 && class_inst == t->cls_inst && t->this_type != 0) {
+                // (Not of a class nested in it, "&In::Priority" in Q<T>, which shares its instance.)
+                if (class_inst != 0 && class_inst == t->cls_inst && t->cls != 0 && tag_key(s, t->cls) == tag_key(s, parent) && t->this_type != 0) {
                     return prvalue(type_member_pointer(s, member_type.type, canonical(s, t->this_type) & ~kQualMask));
                 }
                 return prvalue(type_member_pointer(s, member_type.type, type_record(s, class_key, class_inst)));
@@ -7303,6 +7325,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return unknown();
         }
         case NodeKind::Noexcept:
+        case NodeKind::Requires:  // (a requires-expression, "requires(T& t) { t.fetch_add(p); }")
         case NodeKind::TypeTrait: return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Throw:
         case NodeKind::Delete: return prvalue(type_builtin(s, Builtin::Void));

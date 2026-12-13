@@ -1,0 +1,18 @@
+// "Acc<FProperty, &FProperty::NextRef>" of a member of an unnamed union (UnrealType.h's linked
+// list builders): the argument is the member's place in the named class around the union.
+template<typename E, E* E::* Link>
+struct Acc { static E** get(E& e) { return &(e.*Link); } };
+struct FField { virtual ~FField() {} int x; };
+class FProperty : public FField {
+public:
+  FProperty* LinkNext = nullptr;
+  union { FProperty* NextRef = nullptr; int other; };
+};
+int FProperty::* pm() { return &FProperty::other; }
+int run() {
+  FProperty p;
+  p.LinkNext = &p;
+  *Acc<FProperty, &FProperty::NextRef>::get(p) = &p;
+  int o = p.*pm();
+  return (*Acc<FProperty, &FProperty::LinkNext>::get(p) == &p) + (p.NextRef == &p) * 2 + (o != 0) * 4;
+}

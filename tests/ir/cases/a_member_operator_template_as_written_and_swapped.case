@@ -1,0 +1,14 @@
+// "a == b" of two objects of a class whose base has "template <bool O> bool operator==(const TV<O>&) const"
+// (MVVMFieldVariant.h): the member template deduced alike as written and swapped is one
+// function, and the one as written is taken.
+template<bool C> struct TV {
+  int k;
+  template<bool O> bool operator==(const TV<O>& b) const { return k == b.k; }
+  template<bool O> bool operator!=(const TV<O>& b) const { return !(*this == b); }
+};
+struct FV : TV<false> { using TV<false>::operator==; };
+struct CV : TV<true> { using TV<true>::operator==; CV(int x) { k = x; } };
+struct Path { CV get() const { return CV(3); } };
+template<class P> bool any(P p) { Path x; return p(x); }
+bool contains(CV field) { return any([field](const Path& fp) { return fp.get() == field; }); }
+int run() { return contains(CV(3)) + contains(CV(4)) * 2; }

@@ -769,6 +769,11 @@ Named read_name(Reader* r, bool* single_param) {
                     if (cls_inst == 0 && parsed != 0) {
                         member = resolve_decl(s, parsed, 0, name_tok, less != 0);
                         resolved = !member.late;
+                        // ("C::TA" of a base's name injected into a template, "Ort::Session::Base"
+                        // of detail::Base<OrtSession>: what it is is the base's instance, which
+                        // the lookup in C finds.)
+                        const Decl& pd = s->p->decls.data[parsed];
+                        if (member.kind == NamedKind::None && pd.kind == DeclKind::Class && (pd.flags & kDeclHidden) && pd.target != 0) resolved = false;
                     }
                     if (!resolved) {
                         u32 found = 0;

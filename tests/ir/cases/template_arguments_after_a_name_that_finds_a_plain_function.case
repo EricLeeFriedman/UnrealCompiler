@@ -1,0 +1,13 @@
+// "NewObject<UPackage>(nullptr, Name, RF_Public | RF_Transient)" in namespace PyUtil, whose own
+// NewObject (no template) hides the global template: a template's name with arguments, as C++20
+// reads it, and the template found by the arguments' namespaces (PyUtil.cpp).
+struct UClass { int k; };
+struct UPackage { int v; };
+enum EFlags { RF_A = 1, RF_B = 2 };
+inline EFlags operator|(EFlags a, EFlags b) { return (EFlags)((int)a | (int)b); }
+template<class T> T* NewObject(void* outer, const char* name, EFlags flags) { static T t; t.v = flags; return &t; }
+namespace PyUtil {
+  void* NewObject(UClass* c, void* outer, const char* name);
+  int run2() { UPackage* p = NewObject<UPackage>(nullptr, "x", RF_A | RF_B); return p->v; }
+}
+int run() { return PyUtil::run2(); }

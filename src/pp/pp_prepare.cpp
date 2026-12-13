@@ -4,6 +4,8 @@
 #include "pp/os_files.h"
 #include "pp/pp.h"
 
+#include <cstring>
+
 namespace uc {
 
 namespace {
@@ -334,24 +336,38 @@ u32 pp_file_line(PpSession* session, PpFile* file, u32 offset) {
     if (file->line_starts == nullptr) {
         const char* text = file->text.data;
         u64 len = file->text.len;
+        const char* end = text + len;
+        // (Lines ended by '\n' alone, as nearly every file's are: found by memchr, which reads
+        // many bytes at a time. With a '\r' anywhere, byte by byte.)
+        bool newlines_only = std::memchr(text, '\r', len) == nullptr;
         u32 lines = 1;
-        for (u64 i = 0; i < len; ++i) {
-            if (text[i] == '\n') {
-                ++lines;
-            } else if (text[i] == '\r') {
-                ++lines;
-                if (text[i + 1] == '\n') ++i;  // text[len] is the terminating zero
+        if (newlines_only) {
+            for (const char* at = text; (at = static_cast<const char*>(std::memchr(at, '\n', static_cast<u64>(end - at)))) != nullptr; ++at) ++lines;
+        } else {
+            for (u64 i = 0; i < len; ++i) {
+                if (text[i] == '\n') {
+                    ++lines;
+                } else if (text[i] == '\r') {
+                    ++lines;
+                    if (text[i + 1] == '\n') ++i;  // text[len] is the terminating zero
+                }
             }
         }
         u32* starts = push_array<u32>(&session->tables, lines);
         u32 line = 0;
         starts[line++] = 0;
-        for (u64 i = 0; i < len; ++i) {
-            if (text[i] == '\n') {
-                starts[line++] = static_cast<u32>(i + 1);
-            } else if (text[i] == '\r') {
-                if (text[i + 1] == '\n') ++i;
-                starts[line++] = static_cast<u32>(i + 1);
+        if (newlines_only) {
+            for (const char* at = text; (at = static_cast<const char*>(std::memchr(at, '\n', static_cast<u64>(end - at)))) != nullptr; ++at) {
+                starts[line++] = static_cast<u32>(at - text + 1);
+            }
+        } else {
+            for (u64 i = 0; i < len; ++i) {
+                if (text[i] == '\n') {
+                    starts[line++] = static_cast<u32>(i + 1);
+                } else if (text[i] == '\r') {
+                    if (text[i + 1] == '\n') ++i;
+                    starts[line++] = static_cast<u32>(i + 1);
+                }
             }
         }
         file->line_starts = starts;

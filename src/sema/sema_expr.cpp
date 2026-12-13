@@ -5822,6 +5822,20 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                     assignment_members(s, whole, &only_declares, &only_move, &only_templates) && !only_declares && only_templates) {
                     quick = lvalue(whole);
                 }
+                // (Or an object of another class that none of the templates takes, which a
+                // constructor converts to the class: that copy or move, of the temporary it
+                // makes. "Perm = Other.inverse()" by PermutationMatrix(const InverseImpl<O, S>&).)
+                only_declares = false;
+                only_templates = false;
+                if (quick.type == 0 && operands[1].type != 0 && canonical_type(s, operands[1].type).kind == TypeKind::Record &&
+                    (canonical(s, operands[1].type) & ~kQualMask) != whole && assignment_members(s, whole, &only_declares, &only_move, &only_templates) &&
+                    !only_declares && only_templates && resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false).kind == Overload::None) {
+                    OverloadResult made = resolve_constructor(s, whole, &operands[1], 1, true, false);
+                    if (made.kind == Overload::Chosen) {
+                        if (t->op_key != 0) s->callees.put(t->op_key, (u64{only_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(whole));
+                        return lvalue(whole);
+                    }
+                }
             }
             if (quick.type == 0 && operands[1].type != 0 && canonical_type(s, operands[1].type).kind == TypeKind::Record) {
                 // "using Base::operator=;" and an object of that base assigned: the base's own

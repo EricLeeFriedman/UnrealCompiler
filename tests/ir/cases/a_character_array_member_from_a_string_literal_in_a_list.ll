@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?current@@3UStatus@?A0x7FC3D3CA@@A" = internal global [32 x i8] c"\00\00\00\00Ok\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
+@"?current@@3UStatus@?A0x7FC3D3CA@@A" = internal thread_local global [32 x i8] c"\00\00\00\00Ok\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
 @"?other@@3UStatus@?A0x7FC3D3CA@@A" = internal global [32 x i8] c"\01\00\00\00Hi\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 

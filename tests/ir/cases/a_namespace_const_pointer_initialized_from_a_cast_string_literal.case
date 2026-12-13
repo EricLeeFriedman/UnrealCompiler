@@ -1,0 +1,12 @@
+// A const pointer of a namespace initialized from a cast of a string literal, "const LPSTR k = (char*) "{...}";" as a type library's header has it, read in a function.
+typedef char* LPSTR;
+namespace EnvDTE {
+const LPSTR vsViewKindTextView = (char*) "{7651A703-06E5-11D1-8EBD-00A0C90F26EA}";
+const char* const other = (const char*)("xyz");
+const char* const third = static_cast<const char*>("q");
+}
+struct B { const char* s; B(const char* x) : s(x) {} };
+int run() {
+    B k(EnvDTE::vsViewKindTextView);
+    return (k.s[1] == '7' ? 1 : 0) + (EnvDTE::other[2] == 'z' ? 2 : 0) + (EnvDTE::third[0] == 'q' ? 4 : 0);
+}

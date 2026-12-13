@@ -1,0 +1,24 @@
+// A class declared in a generic lambda's body, used as a class template's argument: its member functions are named with the lambda's call operator, one name for all of the lambda's instances.
+template <typename T> struct Arr {
+    T items[4]; int n;
+    void Add(const T& t) { items[n++] = t; }
+    template <typename P> void Sort(P p) { if (n > 1 && p(items[1], items[0])) { T t = items[0]; items[0] = items[1]; items[1] = t; } }
+};
+struct Reg {
+    int base;
+    int Go() {
+        int total = 0;
+        auto process = [this, &total](const auto& data, int scale) {
+            struct Sortable { int key; int depth; };
+            Arr<Sortable> list = {};
+            list.Add({data, base});
+            list.Add({data * 2, base + 1});
+            list.Sort([](const Sortable& a, const Sortable& b) { return a.key > b.key; });
+            for (int i = 0; i < list.n; ++i) total += list.items[i].key * scale + list.items[i].depth;
+        };
+        process(3, 10);
+        process(5L, 100);
+        return total;
+    }
+};
+int run() { Reg r = {}; r.base = 1; return r.Go(); }

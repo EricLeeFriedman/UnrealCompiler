@@ -13102,6 +13102,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         }
         Val object = with_address(e, expr(e, init));
         if (e->why != nullptr) return;
+        bool number_held = false;
         if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid && object.scalar.kind != kVector) {
             // A number or a pointer, "auto&& v = Invoke(Projection, x);": a temporary of the
             // type referred to made of it, which lives as long as the function, so as long as
@@ -13123,6 +13124,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
             object.type = referred;
             object.scalar = held;
             object.is_lvalue = true;
+            number_held = true;
         }
         if (!object.is_lvalue) {
             fail(e, "a reference bound to a temporary");
@@ -13134,7 +13136,9 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
         // (Bound to an lvalue, "T& r = c ? *p : Make(Default());": no temporary is bound to it,
         // and the expression's temporaries end with it, [class.temporary].)
-        if (body_expr(&e->typer, init).category == kLvalue) {
+        // (Or to a number made here, "const uint64& Id = Hit ? Hit->GetHandle().GetId() : 0;":
+        // the objects made to compute it end with the expression, made or not.)
+        if (body_expr(&e->typer, init).category == kLvalue || number_held) {
             flush_temps(e);
             return;
         }

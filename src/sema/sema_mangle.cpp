@@ -734,8 +734,9 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
         QualType written_result = canonical(s, ft.a) == result ? ft.a : result;
         // A class or an enum returned by value is written with its qualifiers before it.
         // So is any other type returned with qualifiers: "const int f()" is "?BH".
+        // (Not a pointer: its own qualifiers are its code, "int* const f()" is "QEAH".)
         if (rc.kind == TypeKind::Record || rc.kind == TypeKind::Enum || rc.kind == TypeKind::Vector ||
-            (qt_quals(result) & (kQualConst | kQualVolatile)) != 0) {
+            (rc.kind != TypeKind::Pointer && (qt_quals(result) & (kQualConst | kQualVolatile)) != 0)) {
             put(m, '?');
             put(m, qualifier_code(qt_quals(result)));
         }
@@ -1461,6 +1462,27 @@ u32 first_declaration(Sema* s, u32 fn) {
     return first;
 }
 
+// For the function `fn` of a function template that has its body, read in `inst`: the function
+// of the template's first declaration that this defines, whose parameters the name is written
+// with ("template <class It> void F(It, It);" and its definition "template <class It> void F(It
+// f, const It l) {...}" are one function, named "U?$A@H@@0" as the first is written). `fn` if
+// none is declared before it.
+static u32 first_template_declaration(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return fn;
+    const Decl& td = p->decls.data[d.parent];
+    u32 first = fn;
+    const u32* latest = p->names.find((u64{td.scope} << 32) | td.name);
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (x >= d.parent || xd.kind != DeclKind::FunctionTemplate || xd.scope != td.scope || xd.target == 0) continue;
+        if (definition_of(s, xd.target, inst) == fn) first = xd.target;
+    }
+    return first;
+}
+
 // An operator function's code, after "?": "?8" is operator==.
 const char* operator_code(u32 name) {
     if (name == kNameConstructor) return "0";
@@ -1640,7 +1662,7 @@ bool mangle_function(Mangler* m, u32 fn) {
     bool special = d.name == kNameConstructor || d.name == kNameDestructor;
     if (!is_member) {
         put(m, 'Y');
-        return put_function(m, ft, false, tmpl != 0 ? fn : first_declaration(s, fn), tmpl != 0);
+        return put_function(m, ft, false, tmpl != 0 ? first_template_declaration(s, fn, m->inst) : first_declaration(s, fn), tmpl != 0);
     }
     // A member: by its access, and whether it is static or virtual.
     u32 declared = 0;

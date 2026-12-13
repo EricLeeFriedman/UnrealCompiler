@@ -3,7 +3,6 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [16 x i8], align 8
   %v57 = alloca i32, align 4
   %v58 = alloca [4 x i8], align 4
   %v59 = alloca ptr, align 8
@@ -49,18 +48,17 @@ L9:
   %t11 = getelementptr inbounds i8, ptr %v60, i64 8
   store i32 3, ptr %t11, align 4
   %t12 = call ptr @"??$?BUObjPtr@@$0A@@?$Arr@UObjPtr@@@@QEBAAEBU?$Arr@PEAUObj@@@@XZ"(ptr %v60)
-  %t13 = call ptr @"??0?$Arr@PEAUObj@@@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t12)
-  %t14 = call ptr @"??0?$Arr@PEAUObj@@@@QEAA@AEBU0@@Z"(ptr %v61, ptr %m0)
-  %t15 = load i32, ptr %v57, align 4
-  %t16 = load ptr, ptr %v59, align 8
-  %t17 = load i32, ptr %t16, align 4
-  %t18 = mul nsw i32 %t17, 100
-  %t19 = add nsw i32 %t15, %t18
-  %t20 = getelementptr inbounds i8, ptr %v61, i64 8
-  %t21 = load i32, ptr %t20, align 4
-  %t22 = mul nsw i32 %t21, 1000
-  %t23 = add nsw i32 %t19, %t22
-  ret i32 %t23
+  %t13 = call ptr @"??0?$Arr@PEAUObj@@@@QEAA@AEBU0@@Z"(ptr %v61, ptr %t12)
+  %t14 = load i32, ptr %v57, align 4
+  %t15 = load ptr, ptr %v59, align 8
+  %t16 = load i32, ptr %t15, align 4
+  %t17 = mul nsw i32 %t16, 100
+  %t18 = add nsw i32 %t14, %t17
+  %t19 = getelementptr inbounds i8, ptr %v61, i64 8
+  %t20 = load i32, ptr %t19, align 4
+  %t21 = mul nsw i32 %t20, 1000
+  %t22 = add nsw i32 %t18, %t21
+  ret i32 %t22
 }
 
 define linkonce_odr dso_local ptr @"??$?BUX@@@Box@@QEAAAEAUX@@XZ"(ptr %this) comdat {

@@ -1,0 +1,5 @@
+int g;
+int* const f() { return &g; }
+int* volatile h() { return &g; }
+const int i() { return 1; }
+int run() { return f() == h() && i() == 1 ? 0 : 1; }

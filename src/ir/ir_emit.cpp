@@ -6233,7 +6233,11 @@ Val assign_expr(Emit* e, u32 node) {
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
                 if (part_at != 0) target.text = offset_address(e, target.text, part_at);
+                // (Moved from, by the members' own functions that move, where the class's
+                // operator= that moves is the one chosen.)
+                e->moving = body_assignment_moves(&e->typer, node);
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
+                e->moving = false;
                 return target;
             }
             // (From something else its class can be made from, "Type = Name": a temporary of
@@ -6875,6 +6879,21 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
             Str place = object.is_lvalue ? virtual_base_part(e, object.text, from, target) : Str{};
             if (place.len == 0 && e->why == nullptr) fail(e, "a reference bound to a base whose place is not known");
             return place;
+        }
+    }
+    if (canonical_type(s, from).kind == TypeKind::Record) {
+        // An object of another class whose conversion function returns a reference to one of
+        // this class ("GenericObject<true, V>" as a "const V&", by "operator const V&()"): what
+        // that returns is referred to, not a copy of it, which the class may not allow.
+        u32 converter_inst = 0;
+        u32 converter = class_conversion_to(s, from, target, &converter_inst, false);
+        QualType returned = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+        if (returned != 0 && is_reference(s, returned) && (canonical(s, canonical_type(s, returned).a) & ~kQualMask) == target) {
+            Val object = with_address(e, expr(e, arg));
+            if (e->why != nullptr) return Str{};
+            Val made = call_given(e, 0, converter, converter_inst, returned, &object, 1, Str{});
+            if (e->why != nullptr) return Str{};
+            return made.text;
         }
     }
     const RecordLayout* layout = plain_layout(s, target);
@@ -9013,6 +9032,33 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         nothing.scalar = Scalar{kVoid, 0, false};
         return nothing;
     }
+    if ((str_eq(name, str_lit("_mm_getcsr")) && argc == 0) || (str_eq(name, str_lit("_mm_setcsr")) && argc == 1)) {
+        // The SSE control and status register, through a slot of four bytes: stmxcsr writes
+        // it there, ldmxcsr reads it from there (clang's lowering).
+        bool get = argc == 0;
+        Str value = {};
+        if (!get) {
+            value = to_scalar(e, rvalue(e, args[0]), Scalar{kInt, 32, false, 0, false}, false);
+            if (e->why != nullptr) return Val{};
+        }
+        Str slot = temp_slot(e, 4, 4);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        if (get) {
+            putf(e->out, "  call void @llvm.x86.sse.stmxcsr(ptr %.*s)\n", S(slot));
+            Val made = {};
+            made.scalar = Scalar{kInt, 32, false, 0, false};
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(made.text), S(slot));
+            return convert(e, made, type, false);
+        }
+        putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(value), S(slot));
+        putf(e->out, "  call void @llvm.x86.sse.ldmxcsr(ptr %.*s)\n", S(slot));
+        Val nothing = {};
+        nothing.type = type_builtin(s, Builtin::Void);
+        nothing.scalar = Scalar{kVoid, 0, false};
+        return nothing;
+    }
     if (str_eq(name, str_lit("_xgetbv")) && argc == 1) {
         // An extended control register, "_xgetbv(0)": edx:eax.
         Scalar word = {kInt, 32, false, 0, false};
@@ -9973,7 +10019,7 @@ Val call_expr(Emit* e, u32 node) {
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
                                                    "_exception_info", "_exception_code", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
-                                                   "__shiftright128", "__shiftleft128"};
+                                                   "__shiftright128", "__shiftleft128", "_mm_getcsr", "_mm_setcsr", "_mm_prefetch"};
             bool is_declared = false;
             for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));
             if ((text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) || (text.len > 19 && std::memcmp(text.data, "__iso_volatile_", 15) == 0) ||
@@ -18527,6 +18573,21 @@ static void emit_variable_here(Module* m, u32 var) {
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclHidden)) || decl_is_dependent(s, var)) return;
     QualType type = decl_type(s, var, 0);
     if (type == 0 || is_unresolved(s, type)) return;
+    if (canonical_type(s, type).kind == TypeKind::Array && (canonical_type(s, type).flags & kTypeIncomplete) && p->scopes.data[d.scope].kind == ScopeKind::Class &&
+        d.parent != p->scopes.data[d.scope].owner) {
+        // A static member array defined outside its class with no bound, "uint8
+        // FShiftBucketParameters::ShiftTagBuckets[] = {};": the bound its declaration in the
+        // class gives.
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (x == var || p->decls.data[x].kind != DeclKind::Var || p->decls.data[x].scope != d.scope) continue;
+            QualType declared = decl_type(s, x, 0);
+            if (declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Array && !(canonical_type(s, declared).flags & kTypeIncomplete)) {
+                type = declared;
+                break;
+            }
+        }
+    }
     if (canonical_type(s, type).kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete)) {
         emit_array_variable(m, var, type);
         return;
@@ -18703,6 +18764,21 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
         return v.text;
     }
     Str named = address_constant(e->m, node, pointer);
+    if (named.len != 0) {
+        // (The address of a static member declared inline in its class, "{&QuantizeSerializerConfig,
+        // ...}": defined here with the first that names it, as where a function names it.)
+        u32 operand = inner;
+        if (operand != 0 && p->nodes.data[operand].kind == NodeKind::Unary && p->nodes.data[operand].op == static_cast<u16>(Tok::Amp)) operand = p->nodes.data[operand].first;
+        for (u32 steps = 0; steps < 8 && operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren; ++steps) operand = p->nodes.data[operand].first;
+        u32 target = operand != 0 && p->nodes.data[operand].kind == NodeKind::Name ? p->nodes.data[operand].ref : 0;
+        const Decl* td = target != 0 ? &p->decls.data[target] : nullptr;
+        if (td != nullptr && td->kind == DeclKind::Var && !(td->flags & kDeclTemplated) && p->scopes.data[td->scope].kind == ScopeKind::Class &&
+            td->parent == p->scopes.data[td->scope].owner && !(p->decls.data[td->parent].flags & (kDeclTemplated | kDeclSpecialization)) &&
+            !decl_is_dependent(s, td->parent) && (has_specifier(s, target, Kw::inline_) || has_specifier(s, target, Kw::constexpr_))) {
+            QualType of = decl_type(s, target, 0);
+            if (of == 0 || is_unresolved(s, of) || !made_at_start(e->m, target, 0, of)) return Str{};
+        }
+    }
     if (named.len == 0 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Name) {
         // An array of a namespace or a static member, named where a pointer is wanted.
         u32 target = p->nodes.data[inner].ref;
@@ -21473,6 +21549,27 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
             if (!sema_mangle(s, fn, made, m->scratch)) continue;
             Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
             bool exported = sema_declspec(s, fn, str_lit("dllexport")) || class_is_exported(s, here.decl);
+            // (Or the "extern template" before it says so: "extern template ENGINE_API bool
+            // FTraceFilter::IsObjectTraceable<true>(const UObject*);" in the header, "template
+            // bool FTraceFilter::IsObjectTraceable<true>(const UObject*);" in the .cpp.)
+            for (u32 y = 1; y < p->decls.count && !exported; ++y) {
+                const Decl& yd = p->decls.data[y];
+                if (y == here.decl || yd.kind != DeclKind::Function || !(yd.reserved & kFunctionInstantiation) || yd.name != p->decls.data[here.decl].name) continue;
+                if (!sema_declspec(s, y, str_lit("dllexport")) && !class_is_exported(s, y)) continue;
+                u32 other_made = 0;
+                u32 other = specialized_template(s, y, &other_made);
+                if (other == 0) {
+                    u32 owner = specialized_member_inst(s, y);
+                    other = owner != 0 ? specialized_member_template(s, y, owner, &other_made) : 0;
+                }
+                // (Each names its instance afresh: the same one if it is named the same.)
+                if (other != fn || other_made == 0) continue;
+                u64 other_at = arena_pos(m->scratch);
+                if (sema_mangle(s, other, other_made, m->scratch)) {
+                    Str other_name = Str{reinterpret_cast<const char*>(m->scratch->base) + other_at, arena_pos(m->scratch) - other_at};
+                    exported = str_eq(other_name, name);
+                }
+            }
             m->instantiated_names.put(hash_str(name), exported ? 2 : 1);
             bool added = false;
             m->is_wanted.find_or_add((u64{made} << 32) | definition, 1, &added);

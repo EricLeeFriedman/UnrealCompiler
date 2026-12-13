@@ -12201,4 +12201,12 @@ Str sema_dump_expression_types(Sema* s, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
+// The type of the string literal at `node`, an array of its characters ("const char[3]" of
+// "ab"); 0 for one with a suffix or one not read here.
+QualType string_literal_type(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind != NodeKind::String) return 0;
+    return string_type(s, n).type;
+}
+
 }  // namespace uc

@@ -67,6 +67,21 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
   `--share-declare-over N` also turns shared functions of N or more lines into declarations outside
   their owner (-22.6% at 100), but the line count, taken before optimization, does not say what
   LLVM would inline: at 100 lines, 2,141 call sites in 40 ControlRig files stopped being inlined.
+- **plan --share-profile** (implies `--share-inline`; off by default). The build that has no
+  profile yet records what LLVM inlined (`tools/bench/llvm_step.py`, `-Rpass=inline`) and then
+  writes a profile per DLL. Builds after it declare, outside their owners, the shared functions
+  no module of the DLL inlined, so they are neither optimized nor generated there, and no
+  inlining is lost. LLVM CPU against main, best of 2:
+
+  | | clean `--share-inline` | build that records | rebuild with the profile |
+  |---|---|---|---|
+  | ControlRig (193 files) | -11.9% | +3.9% | -23.5% |
+  | Core (645 files) | -7.2% | +10.0% | -16.1% |
+
+  Quote the clean number for a clean build, and the profile number only for a rebuild with a
+  profile. A missing or stale profile entry falls back to `available_externally`: a stale profile
+  can cost inlining, never a link. Delete `share/*.profile.json` under the work folder to record
+  again.
 - **check.** The editor starts with no window and quits, then runs the automation tests named
   by `--tests` (by default `System.Core`).
 

@@ -1,0 +1,10 @@
+int Count;
+struct Reg { Reg() { ++Count; } int x = 1; };
+struct E { E() { ++Count; } };
+struct D1 : Reg {}; D1 d1;
+struct D2 : Reg { int y = 2; }; D2 d2;
+struct M { Reg r; }; M m1;
+struct T { inline T() : n(2) {} int n; }; struct D3 : T {}; D3 d3;
+struct D4 : E { int z = 5; }; D4 d4;
+template<class X> struct TT { TT() { ++Count; } }; struct D5 : TT<int> { int w = 6; }; D5 d5;
+int run() { return Count == 5 && d1.x == 1 && d2.y == 2 && d3.n == 2 && d4.z == 5 && d5.w == 6 ? 0 : 1; }

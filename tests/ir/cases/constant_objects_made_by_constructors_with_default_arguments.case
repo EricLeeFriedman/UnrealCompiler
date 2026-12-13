@@ -1,0 +1,14 @@
+// "static constexpr FCsvWaitStatName GDefaultWaitStatName("EventWait");": a constexpr
+// constructor given fewer arguments than it has parameters, the rest from their defaults.
+struct WaitName {
+  explicit constexpr WaitName(const char* InName, const char* InFormatted = nullptr, int InDepth = 3) : Name(InName), Formatted(InFormatted), Depth(InDepth) {}
+  const char* Name = nullptr;
+  const char* Formatted = nullptr;
+  int Depth = 0;
+};
+int ReadEarly();
+int Early = ReadEarly();  // made when the program starts, before the objects below if they were not constant
+WaitName Default("EventWait");
+WaitName Both("x", "y");
+int ReadEarly() { return (Default.Name != nullptr && Default.Name[0] == 'E' ? 1 : 0) + Default.Depth * 10 + (Both.Formatted != nullptr ? 100 : 0); }
+int run() { return Early == 1 + 30 + 100 ? 0 : 1; }

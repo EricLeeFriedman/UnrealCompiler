@@ -4356,8 +4356,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             u32 member = 0;
             u32 member_inst = 0;
             QualType pointers[8] = {};
-            if (!tok_is(s, nn.tok + 1, Tok::Less) && resolve_name(t, nn, &member, &member_inst) && p->decls.data[member].kind == DeclKind::Function &&
-                member_overloads(s, member, member_inst, fns, pointers, &count)) {
+            if (!tok_is(s, nn.tok + 1, Tok::Less) && resolve_name(t, nn, &member, &member_inst) && using_base_function(s, &member, &member_inst) &&
+                p->decls.data[member].kind == DeclKind::Function && member_overloads(s, member, member_inst, fns, pointers, &count)) {
                 // (Unqualified, "&f" in a member function of C: of static ones alone.)
                 bool qualified = nn.extra != 0 && nn.extra != nn.tok;
                 bool statics = true;
@@ -4771,7 +4771,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             bool qualified = nn.extra != 0 && nn.extra != nn.tok;
             // (And "&F" unqualified, in a member function of the class, of static ones alone:
             // "CreateStatic(&ExtendContextMenu)".)
-            if (!resolve_name(t, nn, &member, &set_inst) || !member_overloads(s, member, set_inst, set_fns, set_pointers, &set_count)) {
+            if (!resolve_name(t, nn, &member, &set_inst) || !using_base_function(s, &member, &set_inst) ||
+                !member_overloads(s, member, set_inst, set_fns, set_pointers, &set_count)) {
                 return by_count;
             }
             if (!address || !qualified) {
@@ -5294,6 +5295,10 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             }
         }
         if (operand.kind == NodeKind::Name && operand.extra != 0 && operand.extra != operand.tok && resolve_name(t, operand, &decl, &inst)) {
+            // (A member a using-declaration names, "&FProxy::GetPickerMenu" of "using
+            // FPicker::GetPickerMenu;": a pointer to the base's member, [namespace.udecl]/1.)
+            through_using(s, &decl, &inst);
+            if (!using_member_function(s, &decl, &inst)) return unknown();
             const Decl& d = p->decls.data[decl];
             // (Of a member function template, "&C::f<A>": its specialization the name chooses.
             // The name may be found as a function that is not a template beside it,
@@ -8363,7 +8368,7 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
         if (plain_count > 4) return false;
         *count = plain_count;
     } else if (address && nn.extra != 0 && nn.extra != nn.tok && !tok_is(s, nn.tok + 1, Tok::Less) && resolve_name(t, nn, &member, &member_inst) &&
-               member_overloads(s, member, member_inst, plain, member_pointers, &plain_count)) {
+               using_base_function(s, &member, &member_inst) && member_overloads(s, member, member_inst, plain, member_pointers, &plain_count)) {
         // (Or "&C::f" of several members of C, "FFieldClass(..., &FField::Construct)".)
         if (plain_count > 4) return false;
         for (u32 i = 0; i < plain_count; ++i) {
@@ -10872,7 +10877,7 @@ bool body_member_function_for(Typer* t, u32 node, QualType target, u32* decl, u3
     u32 fns[8] = {};
     QualType pointers[8] = {};
     u32 count = 0;
-    if (!resolve_name(t, n, &found, &found_inst)) return false;
+    if (!resolve_name(t, n, &found, &found_inst) || !using_base_function(s, &found, &found_inst)) return false;
     if (!member_overloads(s, found, found_inst, fns, pointers, &count)) {
         // ("&C::f" of member function templates: the instance the pointer's type deduces.)
         if (p->decls.data[found].kind != DeclKind::FunctionTemplate) return false;

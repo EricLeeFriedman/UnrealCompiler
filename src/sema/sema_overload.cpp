@@ -2560,6 +2560,45 @@ void through_using(Sema* s, u32* decl, u32* inst) {
     }
 }
 
+bool using_base_function(Sema* s, u32* decl, u32* inst) {
+    const Parser* p = s->p;
+    const Decl& u = p->decls.data[*decl];
+    if (u.kind != DeclKind::UsingDecl || p->scopes.data[u.scope].kind != ScopeKind::Class || p->scopes.data[u.scope].owner == 0) return true;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, p->scopes.data[u.scope].owner, *inst, &bases, &count, &why)) return false;
+    u32 found = 0;
+    u32 found_inst = 0;
+    Found in_base = Found::No;
+    for (u32 i = 0; i < count && in_base == Found::No; ++i) in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, u.name, &found, &found_inst, &why, 0);
+    if (in_base != Found::Yes || p->decls.data[found].kind != DeclKind::Function) return false;
+    *decl = found;
+    *inst = found_inst;
+    return true;
+}
+
+bool using_member_function(Sema* s, u32* decl, u32* inst) {
+    const Parser* p = s->p;
+    if (p->decls.data[*decl].kind != DeclKind::UsingDecl) return true;
+    u32 found = *decl;
+    u32 found_inst = *inst;
+    if (!using_base_function(s, &found, &found_inst)) return false;
+    // (One function of that name in the base: of several, which is meant is not chosen here.)
+    const Decl& fd = p->decls.data[found];
+    if (fd.kind != DeclKind::Function) return false;
+    const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
+    u32 same_name = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        DeclKind kind = p->decls.data[x].kind;
+        if (p->decls.data[x].scope == fd.scope && (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate)) ++same_name;
+    }
+    if (same_name != 1) return false;
+    *decl = found;
+    *inst = found_inst;
+    return true;
+}
+
 const char* overload_why_name(u8 why) {
     switch (why) {
         case kWhyArgument: return "argument";

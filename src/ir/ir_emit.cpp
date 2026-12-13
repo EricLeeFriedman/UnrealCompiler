@@ -727,6 +727,11 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
     }
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
+        if (base.decl == 0) {
+            // (A lambda's closure: as plain as its captures.)
+            if (!plain_type(s, base.inst, depth + 1)) return false;
+            continue;
+        }
         Why why = Why::None;
         const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
         if (inner == nullptr || !plain_class(s, inner, depth + 1)) return false;
@@ -776,6 +781,10 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
+        if (base.decl == 0) {
+            if (!bytes_type(s, base.inst, depth + 1)) return false;
+            continue;
+        }
         Why why = Why::None;
         const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
         if (inner == nullptr || !bytes_class(s, inner, depth + 1)) return false;
@@ -9450,6 +9459,12 @@ Val call_expr(Emit* e, u32 node) {
             e->into = into;
             return closure_call(e, node);
         }
+        if (called.type != 0 && canonical_type(s, called.type).kind == TypeKind::Record && body_called_closure(&e->typer, node) != 0) {
+            // An object of a class derived from lambdas' closures called: the function of the
+            // closure the call chose, on that base of the object.
+            e->into = into;
+            return closure_call(e, node);
+        }
         {
             // "f.operator()<T>(args)" of a lambda's closure.
             u32 object_node = 0;
@@ -10124,6 +10139,23 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     // members with the braces left out. Each base the list leaves out is made as with nothing.
     for (u32 b = 0; b < layout->base_count && e->why == nullptr; ++b) {
         const BasePlace base = s->bases.data[layout->first_base + b];
+        if (base.decl == 0) {
+            // A lambda's closure, "TOverloaded{[](int) {...}, [](float) {...}}": made from its
+            // item, the lambda or a closure of its type.
+            if (first_item == 0 || p->nodes.data[first_item].kind == NodeKind::Designator) {
+                fail(e, "a list of initializers that leaves out a lambda base");
+                return 0;
+            }
+            if (closure_is_empty(s, base.inst)) {
+                // (One that holds nothing: its lambda written, and no bytes copied, which may be
+                // past the end of the object.)
+                expr(e, first_item);
+            } else {
+                closure_into(e, first_item, offset_address(e, to, base.offset), base.inst);
+            }
+            first_item = p->nodes.data[first_item].next;
+            continue;
+        }
         Why base_why = Why::None;
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
         if (bl == nullptr) {
@@ -11975,6 +12007,13 @@ Val expr(Emit* e, u32 node) {
                 return v;
             }
             const RecordLayout* layout = plain_layout(s, typed.type);
+            if (layout == nullptr && n.first != 0) {
+                // (Of a class derived from the closures of lambdas written in its arguments,
+                // "Overloaded{[](int) {}, [](float) {}}": those laid out first.)
+                for (u32 arg = p->nodes.data[n.first].next; arg != 0 && e->why == nullptr; arg = p->nodes.data[arg].next) prepare_lambdas(e, arg, 0);
+                if (e->why != nullptr) return Val{};
+                layout = plain_layout(s, typed.type);
+            }
             if (layout == nullptr) return fail(e, "a temporary object of a class that is not plain");
             Val v = {};
             v.text = temp_slot(e, layout->size, layout->align);
@@ -16631,6 +16670,23 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         object.text = pointer.text;
         object.type = pointee;
         object.scalar = scalar_of(s, pointee);
+        object.is_lvalue = true;
+    }
+    if (object_node == 0 && canonical_type(s, object.type).kind == TypeKind::Record) {
+        // (Of a class derived from closures: the base whose function the call chose.)
+        QualType chosen = body_called_closure(&e->typer, node);
+        // (A class's object is at an address, whether or not it is an lvalue.)
+        const RecordLayout* layout = chosen != 0 ? plain_layout(s, object.type) : nullptr;
+        if (layout == nullptr) return fail(e, "a call of an object of a class derived from closures");
+        const BasePlace* place = nullptr;
+        for (u32 i = 0; i < layout->base_count && place == nullptr; ++i) {
+            const BasePlace& base = s->bases.data[layout->first_base + i];
+            if (base.decl == 0 && base.inst == chosen) place = &base;
+        }
+        if (place == nullptr) return fail(e, "a call of a closure that is not a base of the object");
+        object.text = offset_address(e, object.text, place->offset);
+        object.type = chosen;
+        object.scalar = scalar_of(s, chosen);
         object.is_lvalue = true;
     }
     const Type c = canonical_type(s, object.type);

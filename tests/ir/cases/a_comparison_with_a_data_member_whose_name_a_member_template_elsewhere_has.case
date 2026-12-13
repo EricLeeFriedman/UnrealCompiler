@@ -1,0 +1,12 @@
+// "MousePosition.Y > (Value - H.Y) && MousePosition.Y < (Value + H.Y) && ..." of an FVector2D, with
+// SLATE_ATTRIBUTE's member templates X and Y declared in another class (SVectorInputBox.h, in the
+// EaseCurveTool unity file): Y in the vector's class is a data member, so "<" is less-than.
+template <class T> struct V2 { union { struct { T X; T Y; }; T XY[2]; }; };
+template <class N, class VT, int C = 3> struct SBox { struct FArguments {
+  template <typename... A> FArguments& Y(A... a) { return *this; }
+  template <typename... A> FArguments& X(A... a) { return *this; } }; };
+namespace E { static const V2<double> H = {4, 5};
+struct Ed { bool Hit(const V2<double>& P) const; };
+bool Ed::Hit(const V2<double>& In) const { const V2<double> M = {In.X, In.Y}; const float T = 1.f, Val = 2.f;
+  return M.Y > (Val - H.Y) && M.Y < (Val + H.Y) && M.X > (T - H.X) && M.X < (T + H.X); } }
+int run() { E::Ed e; return e.Hit({1, 2}) ? 1 : 2; }

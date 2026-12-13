@@ -2842,7 +2842,7 @@ static bool template_takes_list(Sema* s, u32 tmpl) {
 static OverloadResult list_template_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
-    if (argc > 8 || s->list_whole) return out;
+    if (argc > 254 || s->list_whole) return out;
     Expr list = {};
     list.type = canonical(s, args[0].type) & ~kQualMask;
     list.category = kPrvalue;
@@ -2855,7 +2855,9 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
         uniform = uniform && (canonical(s, args[i].type) & ~kQualMask) == list.type;
     }
     list.list_uniform = uniform && canonical_type(s, list.type).builtin != Builtin::Void;
-    if (argc >= 2) {
+    // (Each one's type for no more than 8, as list_argument records them: "Out = {X, Y, Z, ...}"
+    // of nine numbers is given whole too.)
+    if (argc >= 2 && argc <= 8) {
         list.list_elems = s->type_lists.count + 1;
         for (u32 i = 0; i < argc; ++i) {
             QualType held = canonical(s, args[i].type);

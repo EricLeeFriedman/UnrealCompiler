@@ -6710,7 +6710,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         // definition, "bool f(int a, bool b = false);" then "bool f(int a, bool b) {...}".)
         // (All of them: a unity file can declare a function again in each file it takes in,
         // and the defaults are on the first.)
-        enum : u32 { kMaxDeclarations = 4096 };
+        const u32 kMaxDeclarations = 4096;
         u64 declarations_mark = arena_pos(e->scratch);
         u32* declarations = push_array<u32>(e->scratch, 3 + (callee_inst == 0 ? kMaxDeclarations : 0));  // plain-data-ok: filled below up to `declaration_count`
         declarations[0] = callee;

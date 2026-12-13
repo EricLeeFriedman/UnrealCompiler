@@ -225,6 +225,11 @@ struct Module {
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
     HashMap<u64, u32> instantiated_names;  // the hash of each function template instance's name that the
                                            //   translation unit instantiates explicitly: 2 if it is exported, else 1
+    HashMap<u64, u32> declspec_instances;  // the hash of the name of each function template instance an explicit
+                                           //   instantiation, extern or not, writes with a __declspec, "extern template
+                                           //   ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(const UObject*);":
+                                           //   1 dllexport, 2 dllimport
+    bool declspec_instances_built;
     bool too_deep;                 // the function being generated was asked for by a chain of more than 1024
                                    //   others: not generated (a template that instantiates itself without end)
     Array<Entity> deferred;        // functions that needed the closure of a lambda in a function not generated
@@ -2578,6 +2583,41 @@ bool has_body(Sema* s, u32 fn) {
 
 bool function_is_imported(Sema* s, u32 decl);
 static bool class_has_declspec(Sema* s, u32 decl, Str spec);
+// Whether an explicit instantiation of the function template instance named `name`, extern or
+// not, says __declspec(dllexport) (`spec` 1) or __declspec(dllimport) (2): "extern template
+// ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(...);" in a header, which the definition,
+// "template bool FTraceFilter::IsObjectTraceable<true>(...);", does not repeat. Engine exports
+// that instance, and the modules that use it import it.
+static bool instance_declspec(Module* m, Str name, u32 spec) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (!m->declspec_instances_built) {
+        m->declspec_instances_built = true;
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& d = p->decls.data[x];
+            if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation)) continue;
+            u32 says = class_has_declspec(s, x, str_lit("dllexport")) ? 1u : class_has_declspec(s, x, str_lit("dllimport")) ? 2u : 0u;
+            if (says == 0) continue;
+            u32 made = 0;
+            u32 fn = specialized_template(s, x, &made);
+            if (fn == 0) {
+                u32 owner = specialized_member_inst(s, x);
+                fn = owner != 0 ? specialized_member_template(s, x, owner, &made) : 0;
+            }
+            if (fn == 0 || made == 0) continue;
+            // (By its name: each deduction of an instance makes another number for it.)
+            Temp temp = temp_begin(m->scratch);
+            u64 at = arena_pos(m->scratch);
+            if (sema_mangle(s, fn, made, m->scratch)) {
+                m->declspec_instances.put(hash_str(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at}), says);
+            }
+            temp_end(temp);
+        }
+    }
+    const u32* says = m->declspec_instances.find(hash_str(name));
+    return says != nullptr && *says == spec;
+}
+
 const Scope& home_scope(const Parser* p, u32 fn);
 bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
     if (function_is_imported(s, definition)) return false;
@@ -19571,6 +19611,9 @@ void declare_function(Module* m, const Used& used) {
     // "template <> API C<int>::C();": imported where that declaration says so.)
     u32 declared = used.inst != 0 && d.kind == DeclKind::Function ? definition_of(s, used.decl, used.inst) : 0;
     bool imported = function_is_imported(s, used.decl) || (declared != 0 && declared != used.decl && function_is_imported(s, declared));
+    // (Or a function template's instance an "extern template" imports, "extern template
+    // ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(const UObject*);" outside Engine.)
+    if (!imported && used.inst != 0 && (d.flags & kDeclTemplated)) imported = instance_declspec(m, used.name, 2);
     put(m->out, imported ? str_lit("declare dllimport ") : str_lit("declare dso_local "));
     if (d.name == kNameConstructor) {
         put(m->out, str_lit("ptr"));
@@ -22112,6 +22155,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->wanted.init(scratch, 64);
     m->is_wanted.init(scratch, 64);
     m->instantiated_names.init(scratch, 16);
+    m->declspec_instances.init(scratch, 8);
     m->deferred.init(scratch, 16);
     m->strings.init(scratch, 64);
     m->string_units.init(scratch, 64);

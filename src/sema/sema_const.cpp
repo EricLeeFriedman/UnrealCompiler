@@ -5764,7 +5764,13 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         u64 size = 0;
         u32 align = 0;
         Why why = Why::None;
-        if (!sema_size_align(s, pointer, &size, &align, &why) || size != 8) return false;
+        if (!sema_size_align(s, pointer, &size, &align, &why)) return false;
+        if (size != 8) {
+            // (Of a class with more than one base and no virtual one: the function and a "this"
+            // adjustment, which the generator works out, "&T::Reset" of a class with two bases.)
+            const RecordLayout* layout = size == 16 ? sema_type_layout(s, cls, &why) : nullptr;
+            if (layout == nullptr || layout->vbase_count != 0) return false;
+        }
         *out = {};
         out->kind = ArgKind::Value;
         out->reserved = kArgFunction;

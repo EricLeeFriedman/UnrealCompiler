@@ -1,0 +1,25 @@
+template <class T> class SFT {
+public:
+  int Live() const { return R != nullptr; }
+protected:
+  SFT() : R(nullptr) {}
+  SFT(SFT const&) : R(nullptr) {}
+  SFT& operator=(SFT const&) { return *this; }
+  ~SFT() { R = nullptr; }
+private:
+  int* R;
+};
+struct Inner { int v; Inner() : v(1) {} Inner(const Inner&) = delete; };
+struct Attr { Inner i; int w; Attr() : i(), w(2) {} Attr(const Attr& o) : i(), w(o.w + 1) {} };
+struct Args : public SFT<Args> { Attr L; int n; explicit Args() : n(5) {} };
+template <class... Ts> struct Tup;
+template <class A, class B> struct Tup<A, B> {
+  A a; B b;
+  template <class X, class Y> requires (__is_constructible(A, const X&) && __is_constructible(B, const Y&))
+  Tup(const X& x, const Y& y) : a(x), b(y) {}
+};
+int run() {
+  Args one;
+  Tup<int, Args> t(3, one);
+  return __is_constructible(Args, const Args&) * 1000 + t.b.L.w * 10 + t.b.n + t.a * 100 + t.b.Live();
+}

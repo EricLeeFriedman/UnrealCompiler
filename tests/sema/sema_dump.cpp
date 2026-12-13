@@ -23,6 +23,10 @@
 //       their class) are defined once, in <file>.ll, which --pch-out then writes too, as
 //       clang-cl does in a /Yc PCH's object; the modules made with --pch only declare them.
 //
+//   --share-index, with --ir: each module's inline functions are made ready to be shared
+//       across its DLL (IrOptions::share_index), and <output file>.share gets their index,
+//       for tools/bench/share_inline.py.
+//
 //   --windows-root <dir>: off Windows, read the jobs' paths by Windows rules, with drive X: at
 //       <dir>/X (the corpus inputs unpacked on Linux; docs/cloud-swarm.md).
 //   --deps <file>: when done, <file> gets the path of every file the jobs read or an #include
@@ -55,6 +59,7 @@ int main(int argc, char** argv) {
     const char* pch_out = nullptr;  // precompile the first job's prefix into this file
     const char* pch_in = nullptr;   // start the first job from this precompiled prefix
     bool pch_obj = false;           // the prefix's exported functions are in its own object
+    bool share = false;             // with --ir, write <output file>.share (--share-index)
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
             list_path = argv[++i];
@@ -74,6 +79,8 @@ int main(int argc, char** argv) {
             pch_out = argv[++i];
         } else if (strcmp(argv[i], "--pch") == 0 && i + 1 < argc) {
             pch_in = argv[++i];
+        } else if (strcmp(argv[i], "--share-index") == 0) {
+            share = true;
         } else if (strcmp(argv[i], "--pch-obj") == 0) {
             pch_obj = true;
         } else if (strcmp(argv[i], "--windows-root") == 0 && i + 1 < argc) {
@@ -125,11 +132,13 @@ int main(int argc, char** argv) {
     Arena job_arena = {};
     Arena out_arena = {};
     Arena trace_arena = {};
+    Arena share_arena = {};
     Sema sema = {};
     if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "sema_dump"}) ||
         !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "sema_dump jobs"}) ||
         !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "sema_dump output"}) ||
-        !arena_init(&trace_arena, {.reserve_size = gigabytes(4), .name = "sema_dump trace"}) || !sema_init(&sema)) {
+        !arena_init(&trace_arena, {.reserve_size = gigabytes(4), .name = "sema_dump trace"}) ||
+        (share && !arena_init(&share_arena, {.reserve_size = gigabytes(1), .name = "sema_dump share index"})) || !sema_init(&sema)) {
         fprintf(stderr, "sema_dump: cannot reserve memory\n");
         return 2;
     }
@@ -219,6 +228,10 @@ int main(int argc, char** argv) {
             // main file's tokens after it, and those parsed.
             bool from_pch = false;
             IrOptions job_ir_options = ir_options;
+            if (share && ir) {
+                arena_reset(&share_arena);
+                job_ir_options.share_index = &share_arena;
+            }
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;
                 from_pch = pch_read(pch_in, pch_key(job), &torn);
@@ -330,6 +343,17 @@ int main(int argc, char** argv) {
             }
             fwrite(text.data, 1, text.len, out);
             fclose(out);
+            if (job_ir_options.share_index != nullptr) {
+                char share_path[1024] = {};
+                snprintf(share_path, sizeof(share_path), "%s.share", job.out_path.data);
+                FILE* share_out = fopen(share_path, "wb");
+                if (!share_out) {
+                    fprintf(stderr, "sema_dump: cannot write %s\n", share_path);
+                    return 2;
+                }
+                fwrite(share_arena.base, 1, arena_pos(&share_arena), share_out);
+                fclose(share_out);
+            }
         }
         printf("pass %d parse %.4f sema %.4f records %llu laid_out %llu instances %llu laid_out %llu\n", pass, total_parse, total_sema,
                static_cast<unsigned long long>(total_records), static_cast<unsigned long long>(total_laid_out),

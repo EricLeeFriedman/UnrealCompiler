@@ -1,0 +1,24 @@
+typedef unsigned long long uint64; typedef unsigned int uint32; typedef unsigned char uint8;
+template<typename C> struct TChar { static constexpr uint32 ToUnsigned(C c) { return (uint32)(unsigned char)c; } };
+class AS {
+public:
+  template<typename C, int N> constexpr AS(const C(&Chars)[N]) : AS(StringToBitset(Chars)) {}
+  constexpr bool Contains(char c) const { return !!TestImpl(TChar<char>::ToUnsigned(c)); }
+  constexpr AS operator|(AS o) const { return AS(Lo | o.Lo, Hi | o.Hi); }
+private:
+  struct InitData { uint64 Lo, Hi; };
+  static constexpr void SetImpl(InitData& B, uint32 Char) {
+    uint64 IsLo = uint64(0) - (Char >> 6 == 0); uint64 IsHi = uint64(0) - (Char >> 6 == 1);
+    uint64 Bit = uint64(1) << uint8(Char & 0x3f); B.Lo |= Bit & IsLo; B.Hi |= Bit & IsHi; }
+  constexpr uint64 TestImpl(uint32 Char) const {
+    uint64 IsLo = uint64(0) - (Char >> 6 == 0); uint64 IsHi = uint64(0) - (Char >> 6 == 1);
+    uint64 Bit = uint64(1) << (Char & 0x3f); return (Bit & IsLo & Lo) | (Bit & IsHi & Hi); }
+  template<typename C, int N> static constexpr InitData StringToBitset(const C(&Chars)[N]) {
+    InitData B = { 0, 0 }; for (int I = 0; I < N - 1; ++I) SetImpl(B, TChar<C>::ToUnsigned(Chars[I])); return B; }
+  constexpr AS(InitData B) : Lo(B.Lo), Hi(B.Hi) {}
+  constexpr AS(uint64 L, uint64 H) : Lo(L), Hi(H) {}
+  uint64 Lo, Hi;
+};
+static constexpr AS Name("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_");
+static constexpr AS Path = Name | AS({'.', '[', ']', '\0'});
+int run() { return Name.Contains('a') + Name.Contains('_') * 2 + Name.Contains('.') * 4 + Path.Contains('.') * 8 + Path.Contains('[') * 16 + Path.Contains('-') * 32; }

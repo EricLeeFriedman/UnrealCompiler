@@ -19,9 +19,15 @@ editor that comes out starts and runs tests.
          (-nullrhi -unattended -ExecCmds=Quit), then runs the automation tests named by --tests
          (default "System.Core"), each with a time limit. check.json.
 
-    python tools/bench/full_build.py plan  [--work bench-results/full-build]
+    python tools/bench/full_build.py plan  [--work bench-results/full-build] [--share-inline]
     python tools/bench/full_build.py build [--jobs N] [--fallback] [--incremental]
     python tools/bench/full_build.py check [--tests System.Core]
+
+--share-inline (plan; off by default, being measured): each DLL or EXE compiles its shared inline
+functions once. A share action per link, after its modules' frontends and before their LLVM steps,
+picks one module to own each inline function more than one of them defines; the others keep it
+only to inline it, or only declare it (share_inline.py). Modules of static libraries or of more
+than one link are left as they are.
 
 --incremental, for rounds after a frontend change: the frontend still runs on every file, but the
 LLVM step and the links run only where their inputs differ, byte for byte, from their last
@@ -54,6 +60,7 @@ sys.path.insert(0, str(REPO / "tools" / "pp"))
 import clang_args  # noqa: E402
 import corpus  # noqa: E402
 import incremental  # noqa: E402
+import share_inline  # noqa: E402
 
 # How LLVM makes the object from our module: the build's /Ox /Gy /Gw (frontend_vs_compilers.py).
 # -mno-incremental-linker-compatible leaves the COFF header's time stamp 0, so the same module
@@ -74,8 +81,56 @@ def is_our_compile(a: Dict[str, Any]) -> bool:
     return not any(arg.startswith(("/Yc", "-Yc")) for arg in flat)
 
 
+def norm_path(path: str, cwd: str = "") -> str:
+    return ntpath.normcase(ntpath.normpath(ntpath.join(cwd, path)))
+
+
+def link_objects(a: Dict[str, Any]) -> set:
+    """The object files a link reads: its prerequisite items and the arguments of its response
+    file (UBT's ResponseFileContents, or else the file itself), normalized."""
+    cwd = a.get("WorkingDirectory") or ""
+    lines = a.get("ResponseFileContents")
+    if lines:
+        args = [arg for line in lines for arg in clang_args.split_command_line(line)]
+    else:
+        try:
+            args = clang_args.expand_response_files(clang_args.split_command_line(a.get("CommandArguments", "")), cwd)
+        except OSError:
+            args = []
+    return {norm_path(item, cwd) for item in [*a.get("PrerequisiteItems", []), *args] if item.lower().endswith(".obj")}
+
+
+def share_groups(actions: List[Dict[str, Any]], ours: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """For --share-inline: each DLL or EXE link's modules of ours that only it reads. A module
+    also in a static library, or in another link, is left out: a library's object is only linked
+    where something else needs it, so it cannot be the one that keeps a function. (A link that
+    makes a DLL's import library from its objects, with an .exp, only reads their exports.)"""
+    by_object = {norm_path(o["object"], o["original"].get("WorkingDirectory") or ""): o for o in ours}
+    links_of: Dict[str, int] = {}
+    finals = []
+    for a in actions:
+        if a.get("Type") != "Link":
+            continue
+        produced = [p.lower() for p in a.get("ProducedItems", [])]
+        final = any(p.endswith((".dll", ".exe")) for p in produced)
+        if not final and any(p.endswith(".exp") for p in produced):
+            continue
+        objects = link_objects(a)
+        for o in objects:
+            links_of[o] = links_of.get(o, 0) + 1
+        if final:
+            finals.append((a, objects))
+    groups = []
+    for a, objects in finals:
+        members = [by_object[o] for o in sorted(objects) if o in by_object and links_of[o] == 1]
+        if len(members) > 1:
+            groups.append({"link": a["Id"], "name": ntpath.basename(a["ProducedItems"][0]), "modules": [m["name"] for m in members]})
+    return groups
+
+
 def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
-                 debug_info: bool = False, write_job=corpus.write_job) -> Dict[str, Any]:
+                 debug_info: bool = False, write_job=corpus.write_job, share: bool = False,
+                 share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER) -> Dict[str, Any]:
     """UBT's actions with each of our compiles split into frontend and LLVM. The LLVM action keeps
     the compile's Id, so the actions that wait on it (a link) wait on the object as before; the
     frontend action takes a new Id and the compile's prerequisites (a PCH it waited on is then
@@ -83,7 +138,8 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
     LLVM step; `clang_cl` lists the predefined macros for each compile's own clang-cl flags.
     Without `debug_info` the modules have none: with it they average about 32 MB of text a file
     (some 750 GB for the editor build's 23,080 files, all on disk at once under --fallback), without
-    it about a sixth of that."""
+    it about a sixth of that. With `share`, a share action per DLL or EXE link (share_groups)
+    waits on its modules' frontends, and their LLVM actions wait on it."""
     jobs_dir = work / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
     next_id = max((a["Id"] for a in actions), default=0) + 1
@@ -108,7 +164,8 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
         listing = jobs_dir / f"{name}.txt"
         listing.write_text(f"{job_file}\t{str(ll)[:-3]}\n", encoding="utf-8", newline="\n")
         front = dict(a)
-        front.update({"Id": next_id, "CommandPath": sema_dump, "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--ir", *([] if debug_info else ["--no-debug-info"])]),
+        front.update({"Id": next_id, "CommandPath": sema_dump, "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--ir", *([] if debug_info else ["--no-debug-info"]),
+                                                                                                    *(["--share-index"] if share else [])]),
                       "ProducedItems": [str(ll)], "StatusDescription": a.get("StatusDescription", name) + " (frontend)",
                       "bIsClangCompiler": False, "bProducesImportLibrary": False})
         back = dict(a)
@@ -117,23 +174,47 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, sema_dump: str, clan
         out += [front, back]
         ours.append({"name": name, "object": obj, "frontend": next_id, "backend": a["Id"], "original": a})
         next_id += 1
-    return {"actions": out, "ours": ours, "kept_compiles": kept}
+    groups = share_groups(out, ours) if share else []
+    if groups:
+        by_name = {o["name"]: o for o in ours}
+        by_id = {a["Id"]: a for a in out}
+        (work / "share").mkdir(parents=True, exist_ok=True)
+        for g in groups:
+            members = [by_name[n] for n in g["modules"]]
+            lls = [str(work / "ll" / f"{m['name']}.ll") for m in members]
+            listing = work / "share" / f"{g['link']}.txt"
+            listing.write_text("".join(f"{ll}\n" for ll in lls), encoding="utf-8", newline="\n")
+            summary = work / "share" / f"{g['link']}.json"
+            out.append({"Id": next_id, "Type": "ShareInline", "CommandPath": sys.executable,
+                        "CommandArguments": subprocess.list2cmdline([str(HERE / "share_inline.py"), "--declare-over", str(share_declare_over),
+                                                                     "--out", str(summary), f"@{listing}"]),
+                        "WorkingDirectory": str(work), "PrerequisiteActions": [m["frontend"] for m in members], "PrerequisiteItems": lls,
+                        "ProducedItems": [str(summary)], "StatusDescription": f"{g['name']} (share inline)"})
+            for m in members:
+                back = by_id[m["backend"]]
+                back["PrerequisiteActions"] = [*back["PrerequisiteActions"], next_id]
+            g["action"] = next_id
+            g["declare_over"] = share_declare_over
+            next_id += 1
+    return {"actions": out, "ours": ours, "kept_compiles": kept, "share": groups}
 
 
 def cmd_plan(args) -> int:
     work = Path(args.work)
     exported = json.loads(Path(args.actions).read_text(encoding="utf-8-sig"))
-    planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl, args.debug_info)
+    planned = plan_actions(exported["Actions"], work, str(Path(args.sema_dump).resolve()), args.clang, args.clang_cl, args.debug_info,
+                           share=args.share_inline, share_declare_over=args.share_declare_over)
     plan = dict(exported)
     plan["Actions"] = planned["actions"]
     (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
     summary = {"compiles_ours": len(planned["ours"]), "compiles_kept": planned["kept_compiles"],
                "links": sum(1 for a in planned["actions"] if a.get("Type") == "Link"),
-               "ours": [{k: v for k, v in o.items() if k != "original"} for o in planned["ours"]]}
+               "ours": [{k: v for k, v in o.items() if k != "original"} for o in planned["ours"]], "share": planned["share"]}
     (work / "plan-summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     originals = {o["backend"]: o["original"] for o in planned["ours"]}
     (work / "originals.json").write_text(json.dumps(originals), encoding="utf-8")
-    print(f"{summary['compiles_ours']} compiles ours, {summary['compiles_kept']} kept as UBT wrote them (PCHs, C files), {summary['links']} links")
+    print(f"{summary['compiles_ours']} compiles ours, {summary['compiles_kept']} kept as UBT wrote them (PCHs, C files), {summary['links']} links"
+          + (f", {len(planned['share'])} links share inline functions" if args.share_inline else ""))
     return 0
 
 
@@ -201,9 +282,17 @@ def cmd_build(args) -> int:
                 swapped += 1
             else:
                 backends[o["backend"]] = {"object": o["object"], "ll": str(ll)}
-        plan["Actions"] = [a for a in plan["Actions"] if a["Id"] not in fronts]
+        # Shared inline functions, here rather than as actions, among the modules that stay ours
+        # (one that went back to clang-cl can't own a function), and before --incremental reads them.
+        shares = {g["action"] for g in summary.get("share", [])}
+        ours_ll = {o["name"] for o in summary["ours"] if o["backend"] in backends}
+        for g in summary.get("share", []):
+            share_inline.share([work / "ll" / f"{n}.ll" for n in g["modules"] if n in ours_ll], declare_over=g["declare_over"])
+        if shares:
+            print(f"share inline: {len(shares)} links")
+        plan["Actions"] = [a for a in plan["Actions"] if a["Id"] not in fronts and a["Id"] not in shares]
         for a in plan["Actions"]:
-            a["PrerequisiteActions"] = [p for p in a.get("PrerequisiteActions", []) if p not in fronts]
+            a["PrerequisiteActions"] = [p for p in a.get("PrerequisiteActions", []) if p not in fronts and p not in shares]
         prepared = None
         if args.incremental:
             prepared = incremental.prepare(plan["Actions"], backends, work, str(Path(__file__).resolve()))
@@ -272,6 +361,9 @@ def main() -> int:
     p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe", help="the LLVM step (our module to an object)")
     p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")
     p.add_argument("--debug-info", action="store_true", help="modules with debug info (six times the disk)")
+    p.add_argument("--share-inline", action="store_true", help="each DLL compiles its shared inline functions once (share_inline.py)")
+    p.add_argument("--share-declare-over", type=int, default=share_inline.DEFAULT_DECLARE_OVER, metavar="N",
+                   help="with --share-inline: outside its owner, a shared function of N or more lines is only declared (0: never)")
     b = sub.add_parser("build")
     b.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
     b.add_argument("--jobs", type=int, default=os.cpu_count() or 8)

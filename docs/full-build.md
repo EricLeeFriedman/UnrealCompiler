@@ -54,6 +54,15 @@ python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.upr
   rest can still be linked and run. The frontend pass also runs the actions that make headers
   the files include (ISPC headers, `.tlh` files). `plan-summary.json` and the log say how many files are ours.
 - **build --incremental.** For rounds after a frontend change (below).
+- **plan --share-inline** (off by default while it is measured). Each DLL or EXE compiles its
+  shared inline functions once. After the frontends of a link's modules, a share action
+  (`tools/bench/share_inline.py`) gives each inline function that more than one of them defines
+  an owner, picked by a hash so rebuilds agree. The owner keeps it (`weak_odr`); the other modules
+  keep it only to inline it (`available_externally`), or, for one of `--share-declare-over` lines
+  or more (default 100, about where LLVM stops inlining), only declare it. Functions under 10
+  lines are left alone. Modules in a static library or in more than one link take no part. On
+  the cloud corpus's 193 ControlRig modules, LLVM's CPU time went from 96.5 s to 75.6 s (and to
+  54.4 s with `--share-declare-over 30`), and every symbol still resolved within the group.
 - **check.** The editor starts with no window and quits, then runs the automation tests named
   by `--tests` (by default `System.Core`).
 

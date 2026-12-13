@@ -1,0 +1,10 @@
+typedef unsigned long long u64;
+struct AS {
+  template<typename C, int N> constexpr AS(const C(&Chars)[N]) : Lo(N * 100 + Chars[0]), Hi(0) {}
+  struct D { u64 Lo, Hi; };
+  constexpr AS(D d) : Lo(d.Lo + 7), Hi(d.Hi) {}
+  u64 Lo, Hi;
+};
+static constexpr AS P2 = AS({'a', 'b'});
+static constexpr AS P3 = AS({'a', 'b', 'c'});
+int run() { return (int)(P2.Lo + P3.Lo * 1000); }

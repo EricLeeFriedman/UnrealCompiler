@@ -321,6 +321,8 @@ struct Emit {
     Str into;              // set for one call: where its result, an object, is to be made
     Str list_backing;      // set for one std::initializer_list: the static variable it is the value
                            //   of, whose elements then last as long as it does, in a variable of their own
+    bool list_lives;       // set for one std::initializer_list: a local variable it is the value of,
+                           //   whose elements are then ended with the variable's block, not the expression
     bool direct;           // set for one call: the function is named with its class ("B::f()"), and is
                            //   the one called whatever the object's own class has in its table
     bool is_constructor;   // the function is a constructor: it returns "this"
@@ -11695,6 +11697,8 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     // long as it does, "?$RT1@" and the variable's name without its "?", as clang names it.)
     Str backing = e->list_backing;
     e->list_backing = Str{};
+    bool lives = e->list_lives;
+    e->list_lives = false;
     Str array = {};
     if (backing.len != 0) {
         bool named = backing.len > 3 && backing.data[2] == '?';  // ("@\"?v@...\"", not "@\"static.<n>.<n>\"")
@@ -11731,7 +11735,11 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
             Str place = at == 0 ? array : offset_address(e, array, size * at);
             if (is_class) {
                 construct_into(e, element, node, false, place);
-                if (backing.len == 0) push_temp(e, place, element);
+                if (lives) {
+                    push_clean(e, place, element);
+                } else if (backing.len == 0) {
+                    push_temp(e, place, element);
+                }
             } else {
                 Val value = convert(e, rvalue_for(e, node, element), element, false);
                 store(e, value, place);
@@ -13745,6 +13753,27 @@ bool names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
     return false;
 }
 
+// Whether `node` is a cast to a reference of a temporary, "static_cast<const T&>(T(1))": the
+// reference it is bound to keeps the temporary alive as one bound to it directly does
+// ([class.temporary]).
+static bool cast_of_temporary(Emit* e, u32 node) {
+    const Parser* p = e->s->p;
+    bool cast = false;
+    for (u32 steps = 0; node != 0 && steps < 16; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Paren) {
+            node = n.first;
+            continue;
+        }
+        if (n.kind != NodeKind::NamedCast) return cast && body_expr(&e->typer, node).category == kPrvalue;
+        Kw kw = kw_at(e->s, n.tok);
+        if (kw != Kw::static_cast_ && kw != Kw::const_cast_) return false;
+        cast = true;
+        node = n.last;
+    }
+    return false;
+}
+
 void declare_local(Emit* e, u32 decl, bool made_now = false) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -13912,7 +13941,11 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
         bool was = e->variable_members;
         e->variable_members = true;
+        // ("std::initializer_list<T> il = {T(1), T(2)};": its elements last as long as it does.)
+        QualType list_element = 0;
+        e->list_lives = e->list_backing.len == 0 && is_initializer_list(s, type, &list_element);
         construct_into(e, type & ~kQualMask, d.init, direct, Str{slot_text, static_cast<u64>(slot_len)});
+        e->list_lives = false;
         e->variable_members = was;
         flush_temps(e);
         push_clean(e, Str{slot_text, static_cast<u64>(slot_len)}, type & ~kQualMask);
@@ -14236,7 +14269,7 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
         // and the expression's temporaries end with it, [class.temporary].)
         // (Or to a number made here, "const uint64& Id = Hit ? Hit->GetHandle().GetId() : 0;":
         // the objects made to compute it end with the expression, made or not.)
-        if (body_expr(&e->typer, init).category == kLvalue || number_held) {
+        if ((body_expr(&e->typer, init).category == kLvalue && !cast_of_temporary(e, init)) || number_held) {
             flush_temps(e);
             return;
         }
@@ -14573,13 +14606,14 @@ void range_for_statement(Emit* e, u32 node) {
             } else {
                 store(e, convert(e, rvalue_for(e, item, element), element, false), place);
             }
-            flush_temps(e);
             if (is_pack) body_pack_end(&e->typer, use, before);
             if (!is_pack || ++k == use.count) {
                 k = 0;
                 c = s->p->nodes.data[c].next;
             }
         }
+        // (What the elements were made from ends with the whole list, "{make(1).v, make(2).v}".)
+        flush_temps(e);
         over.text = array;
         over.type = element;
         over.is_lvalue = true;
@@ -15768,6 +15802,8 @@ void switch_statement(Emit* e, const Node& n) {
     }
     Str operand = to_scalar(e, value, sc, false);
     if (e->why != nullptr) return;
+    // (The condition's temporaries end with it, before any case runs: "switch (val(T(60)))".)
+    flush_temps(e);
     ensure_block(e);
     // "switch iN %x, label %default [ cases ]": the default's label is known only after the
     // cases are, so the list is written first and the line that begins it put before.
@@ -15785,7 +15821,6 @@ void switch_statement(Emit* e, const Node& n) {
     put(e->out, Str{list, list_len});
     put(e->out, str_lit("  ]\n"));
     e->terminated = true;
-    flush_temps(e);
     e->loop_clean[e->loop_depth] = e->clean_count;
     e->continue_clean[e->loop_depth] = e->loop_depth != 0 ? e->continue_clean[e->loop_depth - 1] : 0;
     e->break_to[e->loop_depth] = end;
@@ -16336,7 +16371,9 @@ void init_members(Emit* e, u32 body, const RecordLayout* layout, u64 base, u32* 
         // ("m{a, b}" is the list; "m({a, b})" is one argument, a list, given to m's constructor.)
         return first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 && !tok_is(s, p->nodes.data[first].tok - 1, Tok::LParen) ? first : mi;
     };
-    for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i) {
+    // (Each member's initializer is a full expression: its temporaries end before the next
+    // member is made, "k(val(T(x)))".)
+    for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i, flush_temps(e)) {
         u32 field = s->field_decls.data[layout->first_field + i];
         const Decl& fd = p->decls.data[field];
         if (fd.kind == DeclKind::Class) {
@@ -16546,6 +16583,7 @@ void member_initializers(Emit* e, u32 fn) {
         // this one was, and makes them or not.)
         e->delegate = layout->vbase_count != 0;
         construct_into(e, e->this_class & ~kQualMask, list_of(child), true, self);
+        flush_temps(e);
         return;
     }
     u32 used = 0;
@@ -16576,6 +16614,7 @@ void member_initializers(Emit* e, u32 fn) {
             if (abstract) continue;
             e->part = true;
             construct_into(e, layout_type(s, order[k]), list_of(mi), true, offset_address(e, self, base->offset));
+            flush_temps(e);
             layout = plain_layout(s, e->this_class);
         }
         if (!abstract && e->why == nullptr) {
@@ -16604,6 +16643,7 @@ void member_initializers(Emit* e, u32 fn) {
         u32 pack_before = one_of_many ? body_pack_begin(&e->typer, use, element) : 0;
         e->part = true;
         construct_into(e, layout_type(s, bl), list_of(mi), true, offset_address(e, self, base.offset));
+        flush_temps(e);
         if (one_of_many) body_pack_end(&e->typer, use, pack_before);
         layout = plain_layout(s, e->this_class);
     }

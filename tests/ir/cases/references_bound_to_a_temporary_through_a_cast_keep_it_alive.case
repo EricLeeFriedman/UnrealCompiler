@@ -1,0 +1,16 @@
+// A reference bound to "static_cast<const T&>(T(1))" or "static_cast<T&&>(...)" keeps the
+// temporary alive as one bound to it directly does ([class.temporary]).
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct T { int v; T(int x) : v(x) { put(x); } T(const T& o) : v(o.v + 1000) { put(v); } T(T&& o) : v(o.v + 2000) { put(v); } ~T() { put(-v); } int get() const { return v; } };
+struct H { T a; T b; H(int x) : a(x), b(x + 1) {} };
+static T make(int x) { return T(x); }
+int run() {
+  { const T& r = static_cast<const T&>(T(11)); put(100 + r.v); }
+  { T&& r = static_cast<T&&>(make(12)); put(100 + r.v); }
+  { const T& r = (static_cast<const T&>((T(13)))); put(100 + r.v); }
+  { T x(14); const T& r = static_cast<const T&>(x); put(100 + r.v); }
+  put(999);
+  return digest();
+}

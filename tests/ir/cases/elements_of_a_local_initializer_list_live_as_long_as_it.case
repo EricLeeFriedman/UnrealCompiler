@@ -1,0 +1,18 @@
+// A local std::initializer_list's elements last as long as the variable, not the expression;
+// the temporaries elements of a range-based for's list are made from end with the whole list.
+namespace std { template<class E> class initializer_list { const E* b; unsigned long long n; public: constexpr initializer_list() noexcept : b(nullptr), n(0) {} constexpr initializer_list(const E* p, unsigned long long c) noexcept : b(p), n(c) {} const E* begin() const { return b; } const E* end() const { return b + n; } unsigned long long size() const { return n; } }; }
+static int Log[64]; static int N;
+static void put(int x) { if (N < 64) Log[N++] = x; }
+static int digest() { int h = 0; for (int i = 0; i < N; ++i) h = h * 31 + Log[i]; return h ^ N; }
+struct T { int v; T(int x) : v(x) { put(x); } T(const T& o) : v(o.v + 1000) { put(v); } T(T&& o) : v(o.v + 2000) { put(v); } ~T() { put(-v); } int get() const { return v; } };
+struct H { T a; T b; H(int x) : a(x), b(x + 1) {} };
+static T make(int x) { return T(x); }
+static int sum(std::initializer_list<T> il) { int s = 0; for (const T& t : il) s += t.v; return s; }
+int run() {
+  { std::initializer_list<T> il = {T(30), make(31)}; put(100 + (int)il.size()); for (const T& t : il) put(t.v); }
+  put(sum({T(20), T(21)}));
+  for (int x : {make(40).v, make(41).v}) put(x);
+  for (const T& t : {T(50), T(51)}) put(t.v);
+  put(999);
+  return digest();
+}

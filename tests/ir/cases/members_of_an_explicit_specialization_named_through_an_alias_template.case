@@ -1,0 +1,11 @@
+template <class T, class P> struct PtrBase { P p; };
+template <class T> using Ptr = PtrBase<T, T*>;
+struct Shader {};
+template <class T> struct Helper {
+    static int Call(int a) { return a; }
+    static const int& Do() { static int x = 1; return x; }
+};
+template<> struct Helper<Ptr<Shader>> { static int Call(int a); __declspec(dllexport) static const int& Do(); };
+int Helper<Ptr<Shader>>::Call(int a) { return a + 1; }
+const int& Helper<Ptr<Shader>>::Do() { static int x = 5; return x; }
+int run() { return Helper<Ptr<Shader>>::Call(2) * 10 + Helper<Ptr<Shader>>::Do() + Helper<int>::Do() * 100; }

@@ -4952,7 +4952,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     }
     u64 text_at = arena_pos(e->scratch);
     putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
-    putf(e->scratch, "define linkonce_odr dso_local void %.*s(ptr %%this, ...) comdat {\nL0:\n", S(name));
+    putf(e->scratch, "define linkonce_odr dso_local void %.*s(ptr %%this, ...) \"thunk\" comdat {\nL0:\n", S(name));
     put(e->scratch, str_lit("  %table = load ptr, ptr %this, align 8\n"));
     putf(e->scratch, "  %%place = getelementptr inbounds ptr, ptr %%table, i64 %u\n", slot);
     put(e->scratch, str_lit("  %function = load ptr, ptr %place, align 8\n"));
@@ -7200,7 +7200,31 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             }
             object = offset_address(e, object, offset);
             // (And of that part, where the function takes "this": the table its slot is in.)
-            object = offset_address(e, object, is_virtual ? table_at : this_shift(s, callee, callee_inst));
+            const RecordLayout* home_layout = nullptr;
+            if (is_virtual) {
+                Why home_why = Why::None;
+                home_layout = owner_layout != nullptr ? owner_layout : sema_type_layout(s, type_record(s, tag_key(s, home.owner), owner_instance), &home_why);
+            }
+            if (home_layout != nullptr && home_layout->vbase_count != 0 && table_at >= home_layout->nv_size) {
+                // A table in one of the class's virtual bases (an override of that base's
+                // function): where that base is is read from the vbtable, as the part may be
+                // one of an object of a class derived from it, which has the base elsewhere.
+                const RecordLayout copy = *home_layout;
+                bool found = false;
+                for (u32 i = copy.base_count - copy.vbase_count; i < copy.base_count && !found; ++i) {
+                    const BasePlace base = s->bases.data[copy.first_base + i];
+                    Why vb_why = Why::None;
+                    const RecordLayout* bl = layout_of(s, base.decl, base.inst, &vb_why);
+                    u32 index = 0;
+                    if (bl == nullptr || base.offset > table_at || table_at - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
+                    if (!(copy.flags & kLayoutVbptr) || !vbtable_index(s, &copy, bl, &index, 0)) break;
+                    object = offset_address(e, virtual_base_address(e, object, copy.vbptr_offset, index), table_at - base.offset);
+                    found = true;
+                }
+                if (!found) return fail(e, "a call of a virtual function whose table's place is not known");
+            } else {
+                object = offset_address(e, object, is_virtual ? table_at : this_shift(s, callee, callee_inst));
+            }
             has_object = true;
         }
     } else if (home.kind != ScopeKind::Namespace && !(home.kind == ScopeKind::Block || home.kind == ScopeKind::Function)) {
@@ -14869,6 +14893,23 @@ void range_for_statement(Emit* e, u32 node) {
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(address), S(slot));
+                // (An object "*it" returns by value, "for (const FTmp& t : Range)": the
+                // temporary the reference is bound to lives as long as it, for the one pass;
+                // the expression's others end with it.)
+                for (u32 i = 0; is_class && rf.element.category == kPrvalue && i < e->temp_count; ++i) {
+                    if (!str_eq(e->temp_at[i], element.text) || e->temp_flag[i].len != 0) continue;
+                    Str kept_at = e->temp_at[i];
+                    QualType kept_type = e->temp_type[i];
+                    for (u32 k = i + 1; k < e->temp_count; ++k) {
+                        e->temp_at[k - 1] = e->temp_at[k];
+                        e->temp_type[k - 1] = e->temp_type[k];
+                        e->temp_flag[k - 1] = e->temp_flag[k];
+                    }
+                    --e->temp_count;
+                    flush_temps(e);
+                    push_clean(e, kept_at, kept_type);
+                    break;
+                }
             } else if (element.scalar.kind != kNone && element.scalar.kind != kVoid && canonical_type(s, element.type).kind != TypeKind::Record &&
                        (canonical_type(s, var_type).kind == TypeKind::RValueRef || (qt_quals(canonical(s, held)) & kQualConst))) {
                 // A number or a pointer "*it" returns, "for (const auto& Index : Indices)": the
@@ -20315,12 +20356,80 @@ static Str emit_deleter_thunk(Module* m, QualType type, i64 offset, i32 vtordisp
     return name;
 }
 
+// How a covariant result is moved to the part of the class a slot's function returns
+// (emit_adjustor_thunk): by `offset` bytes, or into virtual base `index` of the vbtable whose
+// pointer is `vbptr` bytes in, and `offset` bytes into that; a pointer that is null stays null.
+struct ResultMove {
+    bool moved;     // not only returned as it is
+    bool pointer;   // a pointer (else a reference: never null)
+    bool virtual_base;
+    u32 index;
+    u64 vbptr;
+    u64 offset;
+};
+UC_ASSERT_PLAIN_DATA(ResultMove);
+
+static bool result_move(Sema* s, u32 fn, u32 inst, u32 sig, u32 sig_inst, ResultMove* move) {
+    QualType tf = decl_type(s, fn, inst);
+    QualType to = decl_type(s, sig, sig_inst);
+    if (tf == 0 || to == 0 || is_unresolved(s, tf) || is_unresolved(s, to)) return false;
+    const Type ff = canonical_type(s, tf);
+    const Type fo = canonical_type(s, to);
+    if (ff.kind != TypeKind::Function || fo.kind != TypeKind::Function) return false;
+    const Type rf = canonical_type(s, ff.a);
+    const Type ro = canonical_type(s, fo.a);
+    bool indirect = rf.kind == TypeKind::Pointer || rf.kind == TypeKind::LValueRef || rf.kind == TypeKind::RValueRef;
+    if (!indirect || rf.kind != ro.kind) return false;
+    move->pointer = rf.kind == TypeKind::Pointer;
+    QualType cf = canonical(s, rf.a) & ~kQualMask;
+    QualType co = canonical(s, ro.a) & ~kQualMask;
+    if (cf == co) return true;
+    Why why = Why::None;
+    const RecordLayout* lf = sema_type_layout(s, cf, &why);
+    const RecordLayout* lo = lf != nullptr ? sema_type_layout(s, co, &why) : nullptr;
+    if (lf == nullptr || lo == nullptr) return false;
+    if (base_layout_place(s, lf, lo, &move->offset, 0)) {
+        move->moved = move->offset != 0;
+        return true;
+    }
+    const RecordLayout* vbase = nullptr;
+    if (!vbase_place(s, lf, 0, lo, &vbase, &move->index, &move->offset)) return false;
+    move->moved = true;
+    move->virtual_base = true;
+    move->vbptr = lf->vbptr_offset;
+    return true;
+}
+
+// The end of a thunk whose call's result is %t1: that result moved as `move` says, returned.
+static void put_result_move(Arena* out, const ResultMove& move) {
+    if (!move.moved) {
+        put(out, str_lit("  ret ptr %t1\n}\n\n"));
+        return;
+    }
+    if (move.pointer) put(out, str_lit("  %r0 = icmp eq ptr %t1, null\n  br i1 %r0, label %L2, label %L1\nL1:\n"));
+    Str from = str_lit("%t1");
+    if (move.virtual_base) {
+        putf(out, "  %%r1 = getelementptr inbounds i8, ptr %%t1, i64 %llu\n", static_cast<unsigned long long>(move.vbptr));
+        putf(out, "  %%r2 = load ptr, ptr %%r1, align 8\n  %%r3 = getelementptr inbounds i8, ptr %%r2, i64 %u\n", move.index * 4);
+        put(out, str_lit("  %r4 = load i32, ptr %r3, align 4\n  %r5 = sext i32 %r4 to i64\n  %r6 = getelementptr inbounds i8, ptr %r1, i64 %r5\n"));
+        from = str_lit("%r6");
+    }
+    putf(out, "  %%r7 = getelementptr inbounds i8, ptr %.*s, i64 %llu\n  ret ptr %%r7\n", S(from), static_cast<unsigned long long>(move.offset));
+    if (move.pointer) put(out, str_lit("L2:\n  ret ptr null\n"));
+    put(out, str_lit("}\n\n"));
+}
+
 // A virtual function's adjustor thunk, for a table `adjust` bytes past where the function
 // takes "this" (an override of functions of two bases, "_getUObject" of each interface): it
 // moves "this" back and calls the function. Named as the function is, with its access letter
 // replaced by the adjustor's and the adjustment ("U" -> "W8"). Its name, on the scratch arena;
 // empty if the function is not one a thunk is made for.
-static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtordisp) {
+//
+// With `sig` (the function whose slot it is in, in `sig_inst`), it is the thunk of a slot whose
+// function returns a pointer or reference to a base of the class `fn` returns one to (a
+// covariant result): it also moves the result to that base's part, and is named with `sig`'s
+// type, as clang-cl does ("?Clone@D@@QEAAPEAUB@@XZ"). Then `adjust` may be 0.
+static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtordisp, u32 sig = 0, u32 sig_inst = 0) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u64 at = arena_pos(m->scratch);
@@ -20343,12 +20452,31 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic)) return Str{};
     Passing result = result_passing(m, s, ft.a, true);
     if (result.how == kPassBad) return Str{};
+    // A covariant result: how it is moved, from the class `fn` returns to `sig`'s.
+    ResultMove move = {};
+    if (sig != 0 && !result_move(s, fn, inst, sig, sig_inst, &move)) return Str{};
     u64 name_at = arena_pos(m->scratch);
-    put(m->scratch, Str{target.data, access_at});
-    if (!put_thunk_adjustment(m->scratch, access, adjust, vtordisp)) return Str{};
-    put(m->scratch, Str{target.data + access_at + 1, target.len - access_at - 1});
+    if (sig != 0) {
+        // (The access letter of the thunk of a result that is moved is public's, as MSVC has it;
+        // with none moved, the function's own.)
+        char letter = move.moved ? 'U' : access;
+        u64 adjust_at = arena_pos(m->scratch);
+        if (adjust == 0 && vtordisp == 0) {
+            put(m->scratch, str_from_cstr(letter == 'U' ? "Q" : letter == 'M' ? "I" : "A"));
+        } else if (!put_thunk_adjustment(m->scratch, letter, adjust, vtordisp)) {
+            return Str{};
+        }
+        Str adjustment = push_str(m->scratch, Str{reinterpret_cast<const char*>(m->scratch->base) + adjust_at, arena_pos(m->scratch) - adjust_at});
+        name_at = arena_pos(m->scratch);
+        if (!sema_mangle_thunk(s, fn, inst, sig, sig_inst, adjustment, m->scratch)) return Str{};
+    } else {
+        put(m->scratch, Str{target.data, access_at});
+        if (!put_thunk_adjustment(m->scratch, access, adjust, vtordisp)) return Str{};
+        put(m->scratch, Str{target.data + access_at + 1, target.len - access_at - 1});
+    }
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
-    u64 key = ((u64{fn} << 32) ^ (u64{inst} << 16) ^ static_cast<u64>(adjust)) ^ (u64{static_cast<u32>(vtordisp)} * 0x9E3779B97F4A7C15ull);
+    u64 key = ((u64{fn} << 32) ^ (u64{inst} << 16) ^ static_cast<u64>(adjust)) ^ (u64{static_cast<u32>(vtordisp)} * 0x9E3779B97F4A7C15ull) ^
+              (u64{sig} * 0xC2B2AE3D27D4EB4Full) ^ (u64{sig_inst} * 0x165667B19E3779F9ull);
     for (u32 i = 0; i < m->thunks.count; ++i) {
         if (m->thunks.data[i] == key) return name;
     }
@@ -20382,11 +20510,13 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%s%.*s) comdat {\nL0:\n", S(returned), S(name), sret ? ", ptr %ret" : "", S(params));
     put_thunk_this(m->out, adjust, vtordisp);
     bool value = !str_eq(returned, str_lit("void"));
-    putf(m->out, "  %stail call %.*s @\"%.*s\"(ptr %%t0%s", value ? "%t1 = " : "", S(returned), S(target), sret ? ", ptr %ret" : "");
+    putf(m->out, "  %s%scall %.*s @\"%.*s\"(ptr %%t0%s", value ? "%t1 = " : "", sig != 0 ? "" : "tail ", S(returned), S(target), sret ? ", ptr %ret" : "");
     // (The arguments as the parameters were written, names and all.)
     put(m->out, params);
     put(m->out, str_lit(")\n"));
-    if (value) {
+    if (sig != 0) {
+        put_result_move(m->out, move);
+    } else if (value) {
         // (Returned as its type alone: "zeroext i1" is said of the function, not of the ret.)
         Str plain = returned;
         for (bool more = true; more;) {
@@ -20478,11 +20608,15 @@ static void emit_table(Module* m, QualType type) {
                 if (!listed) m->deleters.push(of);
                 continue;
             }
+            // (A slot of a function whose result its overrider moves: through a thunk that
+            // moves it back.)
+            u32 sig = slot.kind == kSlotFunction && (slot.flags & kSlotShadowed) ? slot.sig_decl : 0;
+            u32 sig_inst = sig != 0 ? slot.sig_inst : 0;
             if (slot.kind == kSlotFunction && offset != 0) {
                 i32 vtordisp = 0;
                 i64 adjust = 0;
                 if (slot_vtordisp(s, found, offset, slot, &vtordisp, &adjust) == kVtordisp) {
-                    entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, adjust, vtordisp));
+                    entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, adjust, vtordisp, sig, sig_inst));
                     continue;
                 }
             }
@@ -20499,10 +20633,14 @@ static void emit_table(Module* m, QualType type) {
                     !base_layout_at(s, self, ol, offset - place, 0)) {
                     u64 owner_at = 0;
                     if (base_layout_place(s, self, ol, &owner_at, 0) && owner_at + place < offset) {
-                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset - owner_at - place), 0));
+                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset - owner_at - place), 0, sig, sig_inst));
                         continue;
                     }
                 }
+            }
+            if (sig != 0) {
+                entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, 0, 0, sig, sig_inst));
+                continue;
             }
             u64 at = arena_pos(m->scratch);
             if (slot.kind != kSlotFunction || !sema_mangle(s, slot.decl, slot.inst, m->scratch)) {

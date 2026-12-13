@@ -306,18 +306,22 @@ L0:
   %t14 = getelementptr i8, ptr %t13, i64 -4
   store i32 %t12, ptr %t14, align 4
   %t15 = load ptr, ptr %this.addr, align 8
-  %t16 = getelementptr inbounds i8, ptr %t15, i64 24
-  %t17 = load ptr, ptr %t16, align 8
-  %t18 = getelementptr inbounds ptr, ptr %t17, i64 1
-  %t19 = load ptr, ptr %t18, align 8
-  %t20 = call i32 %t19(ptr %t16)
-  %t21 = load ptr, ptr %this.addr, align 8
-  %t22 = getelementptr inbounds i8, ptr %t21, i64 8
+  %t16 = load ptr, ptr %t15, align 8
+  %t17 = getelementptr inbounds i8, ptr %t16, i64 4
+  %t18 = load i32, ptr %t17, align 4
+  %t19 = sext i32 %t18 to i64
+  %t20 = getelementptr inbounds i8, ptr %t15, i64 %t19
+  %t21 = load ptr, ptr %t20, align 8
+  %t22 = getelementptr inbounds ptr, ptr %t21, i64 1
   %t23 = load ptr, ptr %t22, align 8
-  store i32 %t20, ptr %t23, align 4
+  %t24 = call i32 %t23(ptr %t20)
+  %t25 = load ptr, ptr %this.addr, align 8
+  %t26 = getelementptr inbounds i8, ptr %t25, i64 8
+  %t27 = load ptr, ptr %t26, align 8
+  store i32 %t24, ptr %t27, align 4
   br label %L1
 L1:
-  %t24 = load ptr, ptr %this.addr, align 8
+  %t28 = load ptr, ptr %this.addr, align 8
   ret void
 }
 

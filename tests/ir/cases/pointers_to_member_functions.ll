@@ -322,7 +322,7 @@ $"?second@Loud@@UEAAHH@Z" = comdat any
 
 $"??_9State@@$BA@AA" = comdat any
 
-define linkonce_odr dso_local void @"??_9State@@$BA@AA"(ptr %this, ...) comdat {
+define linkonce_odr dso_local void @"??_9State@@$BA@AA"(ptr %this, ...) "thunk" comdat {
 L0:
   %table = load ptr, ptr %this, align 8
   %place = getelementptr inbounds ptr, ptr %table, i64 0
@@ -333,7 +333,7 @@ L0:
 
 $"??_9Loud@@$B7AA" = comdat any
 
-define linkonce_odr dso_local void @"??_9Loud@@$B7AA"(ptr %this, ...) comdat {
+define linkonce_odr dso_local void @"??_9Loud@@$B7AA"(ptr %this, ...) "thunk" comdat {
 L0:
   %table = load ptr, ptr %this, align 8
   %place = getelementptr inbounds ptr, ptr %table, i64 1

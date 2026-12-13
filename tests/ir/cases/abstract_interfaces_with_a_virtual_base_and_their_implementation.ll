@@ -97,36 +97,41 @@ L2:
   store i32 %t62, ptr %v65, align 4
   %t63 = load ptr, ptr %v66, align 8
   %t64 = call ptr @"??0Impl@@QEAA@AEBU0@@Z"(ptr %v70, ptr %t63, i32 1)
-  %t65 = getelementptr inbounds i8, ptr %v70, i64 40
+  %t65 = getelementptr inbounds i8, ptr %v70, i64 8
   %t66 = load ptr, ptr %t65, align 8
-  %t67 = getelementptr inbounds ptr, ptr %t66, i64 1
-  %t68 = load ptr, ptr %t67, align 8
-  %t69 = call i32 %t68(ptr %t65)
-  %t70 = load i32, ptr %v65, align 4
-  %t71 = add nsw i32 %t70, %t69
-  store i32 %t71, ptr %v65, align 4
-  %t72 = load ptr, ptr %v66, align 8
-  %t73 = icmp ne ptr %t72, null
-  br i1 %t73, label %L3, label %L4
+  %t67 = getelementptr inbounds i8, ptr %t66, i64 4
+  %t68 = load i32, ptr %t67, align 4
+  %t69 = sext i32 %t68 to i64
+  %t70 = getelementptr inbounds i8, ptr %t65, i64 %t69
+  %t71 = load ptr, ptr %t70, align 8
+  %t72 = getelementptr inbounds ptr, ptr %t71, i64 1
+  %t73 = load ptr, ptr %t72, align 8
+  %t74 = call i32 %t73(ptr %t70)
+  %t75 = load i32, ptr %v65, align 4
+  %t76 = add nsw i32 %t75, %t74
+  store i32 %t76, ptr %v65, align 4
+  %t77 = load ptr, ptr %v66, align 8
+  %t78 = icmp ne ptr %t77, null
+  br i1 %t78, label %L3, label %L4
 L3:
-  %t74 = getelementptr inbounds i8, ptr %t72, i64 8
-  %t75 = load ptr, ptr %t74, align 8
-  %t76 = getelementptr inbounds i8, ptr %t75, i64 4
-  %t77 = load i32, ptr %t76, align 4
-  %t78 = sext i32 %t77 to i64
-  %t79 = getelementptr inbounds i8, ptr %t74, i64 %t78
+  %t79 = getelementptr inbounds i8, ptr %t77, i64 8
   %t80 = load ptr, ptr %t79, align 8
-  %t81 = getelementptr inbounds ptr, ptr %t80, i64 0
-  %t82 = load ptr, ptr %t81, align 8
-  %t83 = call ptr %t82(ptr %t79, i32 1)
+  %t81 = getelementptr inbounds i8, ptr %t80, i64 4
+  %t82 = load i32, ptr %t81, align 4
+  %t83 = sext i32 %t82 to i64
+  %t84 = getelementptr inbounds i8, ptr %t79, i64 %t83
+  %t85 = load ptr, ptr %t84, align 8
+  %t86 = getelementptr inbounds ptr, ptr %t85, i64 0
+  %t87 = load ptr, ptr %t86, align 8
+  %t88 = call ptr %t87(ptr %t84, i32 1)
   br label %L4
 L4:
-  %t84 = load i32, ptr %v65, align 4
-  %t85 = getelementptr inbounds i8, ptr %v70, i64 16
-  %t86 = getelementptr inbounds i8, ptr %v70, i64 40
-  call void @"??1Header@@MEAA@XZ"(ptr %t86)
+  %t89 = load i32, ptr %v65, align 4
+  %t90 = getelementptr inbounds i8, ptr %v70, i64 16
+  %t91 = getelementptr inbounds i8, ptr %v70, i64 40
+  call void @"??1Header@@MEAA@XZ"(ptr %t91)
   call void @"??1Stream@@UEAA@XZ"(ptr %v63)
-  ret i32 %t84
+  ret i32 %t89
 }
 
 define linkonce_odr dso_local ptr @"??0Impl@@QEAA@XZ"(ptr %this, i32 %is_most_derived) comdat {

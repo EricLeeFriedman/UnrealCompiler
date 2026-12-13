@@ -396,6 +396,8 @@ struct Parser {
     u32 head_first;                 // the ones not yet claimed by a declaration:
     u32 head_count;                 //   heads[head_first .. head_first + head_count)
     Array<u32> split_log;           // tokens split by a closing '>' during a tentative parse
+    Array<u32> closer_log;          // template argument lists' "<" first given a closer during a
+                                    //   tentative parse (dropped from `closers` when it is ended)
     Array<ParseDiag> diags;
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:

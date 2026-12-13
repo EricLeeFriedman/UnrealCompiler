@@ -1,0 +1,5 @@
+int g;
+struct B { int* p; virtual ~B() { g += 1; } };
+struct D : B { void Clear() { B::~B(); p = nullptr; } ~D() override { g += 10; } };
+struct E { ~E() { g += 100; } void Reset() { E::~E(); this->~E(); } };
+int run() { D d; d.Clear(); E e; e.Reset(); return g; }

@@ -1,0 +1,8 @@
+namespace L { struct Channel { enum Enum { A, B, COUNT }; }; }
+namespace { static volatile int g_lvl[L::Channel::COUNT] = {}; }
+volatile long g_open[3];
+const volatile short g_cv[2] = {1, 2};
+struct S { static volatile char flags[4]; };
+volatile char S::flags[4] = {1, 2, 3, 4};
+int Count() { static volatile int seen[2] = {}; return ++seen[1]; }
+int run() { g_lvl[1] = 4; g_open[2] = 5; return g_lvl[1] + g_cv[1] * 10 + S::flags[2] * 100 + (int)g_open[2] * 1000 + Count() * 10000; }

@@ -1,0 +1,18 @@
+// "+lambda" of a lambda with "auto" parameters (or its own template parameters) is not valid:
+// the decltype(+declval<F>()) overload drops out and the other one is picked, as in UE's
+// TFuncPtrTypeIfPossible_T, which TUniqueFunction's constructor casts its functor to.
+template <class T> T&& declval();
+template <typename F> auto resolve(F&&, int) -> decltype(+declval<F>());
+template <typename F> auto resolve(F&&, ...) -> F&&;
+template <typename F> using PtrIfPossible = decltype(resolve(declval<F&&>(), 0));
+template <class F> int kind(F&&) { return 1; }
+template <class R, class... A> int kind(R (*)(A...)) { return 2; }
+template <class F> int pick(F&& f) { return kind(static_cast<PtrIfPossible<F>>(f)); }
+int run() {
+    int a = pick([](auto&&) {});
+    int b = pick([](int) {});
+    int c = pick([]<class T>(T) {});
+    int k = 4;
+    int d = pick([k](int) { return k; });
+    return a * 1000 + b * 100 + c * 10 + d;
+}

@@ -1,0 +1,27 @@
+// "T{{a, b, c}}" where no element is made from {a, b, c}: the constructor from a
+// std::initializer_list is given the inner list, [over.match.list] (UnifiedErrorTests'
+// ".StringArrayParam{{ TEXT(\"One\"), TEXT(\"Two\") }}").
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+struct Str { Str(const char* s) : p(s) {} const char* p; };
+struct Arr { Arr() {} Arr(std::initializer_list<Str> l) : n(static_cast<int>(l.size())) {} int n = 0; };
+struct Ints { Ints(std::initializer_list<int> l) : n(static_cast<int>(l.size())) {} int n; };
+struct Pair { Pair(int a, int b) : s(a + b) {} int s; };
+struct Pairs { Pairs(std::initializer_list<Pair> l) : n(static_cast<int>(l.size())) {} int n; };
+struct Ctx { Arr A; };
+int run() {
+    Arr a{{"One", "Two", "Three"}};
+    Ints i{{1, 2, 3, 4}};
+    Pairs p{{1, 2}};
+    Ctx c{.A{{"One", "Two"}}};
+    Ctx d{{{"One", "Two", "Three", "Four", "Five"}}};
+    return a.n * 10000 + i.n * 1000 + p.n * 100 + c.A.n * 10 + d.A.n;
+}

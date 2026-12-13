@@ -1,0 +1,10 @@
+struct FN { FN(const char* s) : v(s[0]) {} int v; };
+struct O { int x; };
+template <class T> struct NN {
+    T Val;
+    template <class... U> requires (__is_constructible(T, U...)) NN(U&&... a) : Val((U&&)a...) {}
+};
+struct FS { static int Make(const FN N) { return N.v; } static int Make(NN<O*> P) { return 2; } };
+static_assert(!__is_constructible(O*, const char(&)[4]));
+static_assert(__is_constructible(const char*, const char(&)[4]));
+int run() { O o = {}; return FS::Make("abc") + FS::Make(&o) * 1000; }

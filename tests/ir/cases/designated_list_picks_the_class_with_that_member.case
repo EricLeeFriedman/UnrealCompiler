@@ -1,0 +1,20 @@
+// A list with designators, "{.X = 1}", converts only to a class that has a member of that name:
+// not to a number, nor to a class without one. UE_DECLARE_ERROR's two operator() overloads.
+struct Vec { int X, Y, Z; };
+struct WithStructPayload { Vec Param; };
+struct WithUintPayload { unsigned UintParam; };
+struct WithStruct {
+    int operator()(Vec Param) const { return (*this)(WithStructPayload{Param}); }
+    int operator()(WithStructPayload&& c) const { return c.Param.X * 100 + c.Param.Y * 10 + c.Param.Z; }
+};
+struct WithUint {
+    int operator()(unsigned U = 0) const { return (*this)(WithUintPayload{U}); }
+    int operator()(WithUintPayload&& c) const { return static_cast<int>(c.UintParam) + 1000; }
+};
+int pick(Vec v) { return v.Z; }
+int pick(WithStructPayload p) { return p.Param.Y + 50; }
+int run() {
+    WithStruct ws;
+    WithUint wu;
+    return ws({.X = 1, .Y = 2, .Z = 3}) + wu({.UintParam = 81}) + pick({.X = 4, .Z = 7}) + pick({.Param = {1, 2, 3}});
+}

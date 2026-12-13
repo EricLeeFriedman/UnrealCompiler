@@ -143,7 +143,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
 // args, args[0].type is the function type the address is given to, which deduces too.
 enum : u32 { kDeduceAddress = 0xFFFFFFFFu };
 // The most arguments a call or an initializer may have and still be resolved.
-enum : u32 { kMaxCallArgs = 80 };
+enum : u32 { kMaxCallArgs = 96 };
 enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as deep as a body is typed
 // Which of two function templates is the more specialized for a call with `argc` arguments, by
 // whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`
@@ -338,6 +338,7 @@ struct Expr {
     u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
     u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
                         // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])
+    u32 designated;     // a list whose first initializer is designated, "{.X = 1}": the name, X
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 

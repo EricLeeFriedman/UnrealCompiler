@@ -1,0 +1,11 @@
+template <class A, class B> struct Tup { A a; B b; };
+template <class A, class B> Tup<A, B> Make(A a, B b) { return Tup<A, B>{a, b}; }
+struct Fn { int (*p)(int); template <class F> Fn(F f) : p(+f) {} };
+struct Holder { const char* n; Fn f; template <class B> Holder(const Tup<const char*, B>& t) : n(t.a), f(t.b) {} };
+namespace N {
+static Holder G[] = {
+    Make("a", [](int x) { return x + 1; }),
+    Make("b", [](int x) { return x * 3; }),
+};
+}
+int run() { return N::G[0].f.p(1) + N::G[1].f.p(2) * 10; }

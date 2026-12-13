@@ -1051,9 +1051,10 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             bool by_typedef = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0 && c.d == 0;
             u32 own_name = by_typedef ? d.target : d.name;
             Str unnamed = {};
-            if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef && c.d == 0 && !(d.flags & (kDeclLocal | kDeclTemplated))) {
+            if (own_name == 0 && c.kind == TypeKind::Enum && !by_typedef && !(d.flags & kDeclLocal)) {
                 // An enum with no name, "enum { INDEX_NONE = -1 };": "<unnamed-enum-" and its
-                // first enumerator's name, as clang names it.
+                // first enumerator's name, as clang names it. (In a class template's instance,
+                // "Traits<T>::GameThreadOnly", that instance is its scope.)
                 u32 def = tag_definition(s, c.a);
                 u32 first = 0;
                 for (u32 e = def != 0 ? p->decls.data[def].first_child : 0; e != 0 && first == 0; e = p->decls.data[e].next) {
@@ -1069,7 +1070,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 unnamed = Str{text, 15 + enumerator.len};
                 put(m, str_lit("W4"));
                 put_name(m, unnamed);
-                return put_scope(m, c.a, 0);
+                return put_scope(m, c.a, c.d);
             }
             if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {
                 // A class with no name that a declaration after it is declared with.
@@ -1451,6 +1452,14 @@ const char* operator_code(u32 name) {
         case Tok::Spaceship: return "__M";
         default: return nullptr;
     }
+}
+
+// A variable that is an array of elements with qualifiers `quals`, as a pointer to its element
+// would be: "PA", to a const one "QB", a volatile one "RC", a const volatile one "SD".
+void put_array_pointer(Mangler* m, u32 quals) {
+    u32 cv = (quals & kQualConst ? 1u : 0u) | (quals & kQualVolatile ? 2u : 0u);
+    put(m, "PQRS"[cv]);
+    put(m, "ABCD"[cv]);
 }
 
 // The type of a variable that is an array of arrays, `q`: "PA" (of const elements, "QA"), "Y",
@@ -1871,8 +1880,8 @@ bool mangle_variable(Mangler* m, u32 var) {
         QualType element = canonical(s, c.a);
         u32 quals = qt_quals(element) | qt_quals(q);
         if (type_of(s, element).kind == TypeKind::Array) return put_array_of_arrays(m, q);
-        if (type_of(s, element).kind == TypeKind::Function || (quals & kQualVolatile)) return false;
-        put(m, (quals & kQualConst) ? str_lit("QB") : str_lit("PA"));
+        if (type_of(s, element).kind == TypeKind::Function) return false;
+        put_array_pointer(m, quals);
         if (!put_type(m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false)) return false;
         put(m, qualifier_code(quals));
         return true;
@@ -2020,8 +2029,8 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type,
             if (type_of(s, element).kind == TypeKind::Array) {
                 ok = put_array_of_arrays(&m, q);
             } else {
-                ok = type_of(s, element).kind != TypeKind::Function && !(quals & kQualVolatile);
-                if (ok) put(&m, (quals & kQualConst) ? str_lit("QB") : str_lit("PA"));
+                ok = type_of(s, element).kind != TypeKind::Function;
+                if (ok) put_array_pointer(&m, quals);
                 // (An element that is a const pointer is written as one, "Q".)
                 ok = ok && put_type(&m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false);
                 if (ok) put(&m, qualifier_code(quals));

@@ -70,6 +70,15 @@ class PlanTests(unittest.TestCase):
         self.assertEqual([a["Id"] for a in out], [2, 3, 5])
         self.assertEqual([a["PrerequisiteActions"] for a in out], [[], [2], [3]])
 
+    def test_backend_or_clang_cl(self):
+        back = action(2, "Compile", "C:/LLVM/clang.exe", "-c -x ir ll/A.ll -o X/A.cpp.obj", ["X/A.cpp.obj"], [])
+        original = action(2, "Compile", CLANG_CL, "@X/A.cpp.obj.rsp", ["X/A.cpp.obj"], [1])
+        out = full_build.backend_or_clang_cl(back, original)
+        self.assertTrue(out["CommandPath"].lower().endswith("cmd.exe"))
+        self.assertEqual(out["CommandArguments"],
+                         '/C ""C:/LLVM/clang.exe" -c -x ir ll/A.ll -o X/A.cpp.obj || (echo ' + full_build.LLVM_REJECTED
+                         + ' A.cpp.obj & "' + CLANG_CL + '" @X/A.cpp.obj.rsp)"')
+        self.assertEqual(out["PrerequisiteActions"], [1])
 
     def test_share_inline_plans_one_share_action_per_dll(self):
         def compile_(id_, name):
@@ -77,7 +86,8 @@ class PlanTests(unittest.TestCase):
 
         dll = action(10, "Link", "lld-link.exe", "@X/Mod.dll.rsp", ["X/Mod.dll", "X/Mod.lib"], [1, 2, 3])
         dll["ResponseFileContents"] = ['"X/A.cpp.obj"', '"X/B.cpp.obj"', '"X/C.cpp.obj"', '/OUT:"X/Mod.dll"']
-        imports = action(11, "Link", "lld-link.exe", "/lib @X/Mod.lib.rsp", ["X/Mod.lib", "X/Mod.exp"], [1, 2, 3])
+        # (UBA's import-library step, as a unity build has it: the .lib alone, no .exp.)
+        imports = action(11, "Link", "UbaObjTool.exe", "/LIB @X/Mod.lib.rsp", ["X/Mod.lib"], [1, 2, 3])
         imports["ResponseFileContents"] = ['"X/A.cpp.obj"', '"X/B.cpp.obj"', '"X/C.cpp.obj"', "/DEF"]
         static = action(12, "Link", "lld-link.exe", "/lib @X/S.lib.rsp", ["X/S.lib"], [3])
         static["ResponseFileContents"] = ['"X/C.cpp.obj"']

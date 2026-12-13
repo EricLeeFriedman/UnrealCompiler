@@ -1,0 +1,20 @@
+// "-270.0_fdeg" and "4_KiB": a call of the literal operator with the number as a long double or
+// an unsigned long long, found through a using-directive in the block (RigLogic's TestAng.cpp).
+template<typename T, typename TUnit>
+struct ang {
+    T value;
+    explicit constexpr ang(T val) : value{val} {}
+    ang operator-() const { return ang{-value}; }
+};
+struct degrees {};
+using fdeg = ang<float, degrees>;
+namespace ang_literals {
+constexpr fdeg operator""_fdeg(long double angle) { return fdeg{static_cast<float>(angle)}; }
+constexpr unsigned long long operator""_KiB(unsigned long long n) { return n * 1024; }
+}
+int run() {
+    using namespace ang_literals;
+    const auto d = -270.5_fdeg;
+    const auto e = 1.5e1_fdeg;
+    return static_cast<int>(d.value * 10) + static_cast<int>(e.value) * 10000 + static_cast<int>(4_KiB + 0x10_KiB) * 100;
+}

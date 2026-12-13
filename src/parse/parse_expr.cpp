@@ -340,6 +340,26 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     decl = lookup_unqualified(p, name);
                 }
                 p->scope = saved_scope;
+                if (decl == 0) {
+                    // (Or a namespace a using-directive in a block around names, which the
+                    // lookup from outside the function no longer sees: "FlushState::Everything"
+                    // after "using namespace UE::MovieScene;" in a member function of a class
+                    // with a member FlushState.)
+                    for (u32 sc = p->scope; sc != 0 && decl == 0; sc = p->scopes.data[sc].parent) {
+                        ScopeKind sk = p->scopes.data[sc].kind;
+                        if (sk != ScopeKind::Block && sk != ScopeKind::Function) break;
+                        for (u32 l = p->scopes.data[sc].first_link; l != 0 && decl == 0; l = p->links.data[l].next) {
+                            u32 to = p->links.data[l].scope;
+                            if (p->scopes.data[to].kind != ScopeKind::Namespace) continue;
+                            u32 found = lookup_member(p, to, name);
+                            DeclKind fk = found != 0 ? p->decls.data[found].kind : DeclKind::None;
+                            if (fk == DeclKind::Namespace || fk == DeclKind::NamespaceAlias || fk == DeclKind::Class || fk == DeclKind::Typedef || fk == DeclKind::Enum ||
+                                fk == DeclKind::ClassTemplate || fk == DeclKind::AliasTemplate) {
+                                decl = found;
+                            }
+                        }
+                    }
+                }
             }
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;

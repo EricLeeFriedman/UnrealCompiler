@@ -1,0 +1,13 @@
+// "FlushState = FlushState::Everything;" in a member function of FMovieSceneEntitySystemRunner,
+// which has a member FlushState, after "using namespace UE::MovieScene;" in the function's body
+// (MovieSceneEntitySystemRunner.cpp): before "::" only a namespace or a type is meant, so the
+// member is passed over, and the namespace UE::MovieScene::FlushState is found through the
+// block's using-directive.
+namespace UE::M { enum class E { A = 1, B = 2, C = 4 }; constexpr E operator|(E a, E b) { return (E)((int)a | (int)b); } constexpr E operator&(E a, E b) { return (E)((int)a & (int)b); } constexpr E operator~(E a) { return (E)(~(int)a); } }
+struct Runner {
+  UE::M::E FlushState;
+  int Go();
+};
+namespace UE::M::FlushState { E Everything = E::A | E::B | E::C; }
+int Runner::Go() { using namespace UE::M; const E mask = FlushState::Everything & ~(E::A | E::C); FlushState = FlushState::Everything; return (int)mask + (int)FlushState * 10; }
+int run() { Runner r; r.FlushState = UE::M::E::B; return r.Go(); }

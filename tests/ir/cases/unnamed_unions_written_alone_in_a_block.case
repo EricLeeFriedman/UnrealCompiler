@@ -1,0 +1,32 @@
+// "union { const void* as_void; T as_T; }; as_void = anyPointer; return as_T;" (LiveCoding's
+// LC_PointerUtil.h): an unnamed union alone in a block is a local object whose members are named
+// alone. Here in a function template's instance, in a plain function, and with an unnamed struct
+// inside it whose second member is past the first.
+typedef unsigned long long uptr;
+template <typename T> T As(const void* p) {
+  union { const void* as_void; T as_T; };
+  as_void = p;
+  return as_T;
+}
+template <typename T> T AlignTop(const void* p, uptr alignment) {
+  union { const void* as_void; uptr as_uptr; };
+  as_void = p;
+  const uptr mask = alignment - 1u;
+  as_uptr += mask;
+  as_uptr &= ~mask;
+  return As<T>(as_void);
+}
+int run() {
+  union { int i; float f; };
+  f = 1.0f;
+  union { long long whole; struct { int low; int high; }; };
+  whole = 0;
+  high = 3;
+  low = 4;
+  int x = 5;
+  const int* q = As<const int*>(&x);
+  char buffer[64] = {};
+  const char* aligned = AlignTop<const char*>(buffer + 1, 16);
+  int ok = aligned > buffer && (reinterpret_cast<uptr>(aligned) & 15) == 0 ? 1 : 0;
+  return (i == 0x3f800000 ? 1 : 0) + *q * 10 + ok * 100 + static_cast<int>(whole >> 32) * 1000 + static_cast<int>(whole & 0xff) * 10000;
+}

@@ -1,0 +1,20 @@
+// "const float Log10Scale = 1.0f / FMath::Loge(10.f);" and "const float MaxSquaredDistance =
+// FMath::Square(5000.0f);" of a namespace (LoudnessAnalyzer.cpp, VertexSnapping.cpp): constants
+// the evaluator does not follow, for being floating numbers, whose initializers compute the
+// same wherever they are computed: computed where they are read.
+namespace M {
+inline float Loge(float x) { return x > 1.0f ? 2.302585f : 0.0f; }
+template<class T> constexpr T Square(T a) { return a * a; }
+enum { Ten = 10 };
+}
+const float W = 12.f;
+namespace K {
+const float Max = M::Square(5000.0f);
+const float L = 1.0f / M::Loge(10.f);
+const double D = static_cast<double>(M::Ten) * (W > 1.0f ? 2.0 : 3.0);
+}
+struct V2 { double x, y; V2(double a, double b) : x(a), y(b) {} };
+int run() {
+    V2 v(W, K::Max);
+    return static_cast<int>(v.x + v.y / 1e6) + static_cast<int>(K::L * 1000.0f) + static_cast<int>(K::D);
+}

@@ -1,0 +1,23 @@
+// "auto TransferAll = []<typename ProxyType>(const TArray<const ProxyType*> Proxies) { return
+// Proxies.ContainsByPredicate([](const ProxyType* Proxy) { ... }); };" called for several proxy
+// types (DataflowMeshAttributesTransferNodes.cpp): the inner lambda's closure in each call takes
+// that call's ProxyType, also where a template deducing from it ("::Invoke(Pred, *Data)") asks
+// whether it can be called.
+template <class F, class A> auto Invoke(F&& f, A&& a) -> decltype(f(a)) { return f(a); }
+template <class T> struct Arr {
+  T* d; int n;
+  template <class P> T* Find(P pred) { for (T* x = d, *e = d + n; x != e; ++x) if (Invoke(pred, *x)) return x; return nullptr; }
+  template <class P> bool Contains(P pred) const { return const_cast<Arr*>(this)->Find(pred) != nullptr; }
+};
+struct Px { int kind; };
+struct Py { int kind; };
+int run() {
+  auto all = []<typename PT>(const Arr<const PT*> ps) { return ps.Contains([](const PT* p) { return p->kind == 2; }); };
+  Px a{1}, b{2};
+  Py c{2};
+  const Px* list[2] = {&a, &b};
+  const Py* list2[1] = {&c};
+  Arr<const Px*> arr{list, 2};
+  Arr<const Py*> arr2{list2, 1};
+  return (all(arr) ? 7 : 3) + (all(arr2) ? 10 : 20);
+}

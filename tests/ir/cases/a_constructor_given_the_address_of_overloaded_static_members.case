@@ -1,0 +1,23 @@
+// "static FFieldClass StaticFieldClass(TEXT("FField"), ..., &FField::Construct)" (Field.cpp):
+// "&C::f" of several static members of C, given to a constructor; the parameter of the
+// constructor chosen picks the one, [over.over]. (A consteval constructor beside it takes an
+// enum first.)
+struct V { int v; }; struct N { int n; };
+enum EConstEval { ConstEval };
+struct Fld;
+struct FC {
+    using FCF = int(const V&, const N&);
+    FCF* fn;
+    explicit FC(const char*, unsigned long long, int, FC*, FCF* f) : fn(f) {}
+    consteval explicit FC(EConstEval, unsigned long long, int, FC*, FCF* f) : fn(f) {}
+};
+struct Fld {
+    static int Construct(const V& a, const N& b) { return a.v * 10 + b.n; }
+    static int Construct(const V& a, const N& b, int c) { return a.v + b.n + c; }
+    static int Construct(const N& b, const V& a, const N& c) { return b.n + a.v + c.n; }
+};
+int run() {
+    static FC C("x", 1, 0, nullptr, &Fld::Construct);
+    FC D("y", 2, 0, nullptr, &Fld::Construct);
+    return C.fn(V{4}, N{2}) + D.fn(V{1}, N{1});
+}

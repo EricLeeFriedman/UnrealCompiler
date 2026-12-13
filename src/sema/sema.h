@@ -472,11 +472,13 @@ struct Sema {
     QualType deducing_type;             //   parameters' types are there
     u32 deducing_depth;                 // how many such are being worked out, one inside another
                                         //   whole, as for a call in a template's instance
+    bool list_whole;                    // braces being given whole, as one list, to a class's constructors
+                                        //   (list_template_constructor): not again inside that
     u32 models_cut;                     // how many times a concept was asked about inside its own
                                         // question, and whatever asked was left out for it
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
                                         //   began (an address), 0 outside one: how deep its calls go
-    QualType explicit_own[4];           // the template arguments written for a call of a lambda with template parameters
+    TArg explicit_own[4];               // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)

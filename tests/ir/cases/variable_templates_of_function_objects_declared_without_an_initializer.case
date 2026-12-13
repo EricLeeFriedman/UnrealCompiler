@@ -1,0 +1,33 @@
+template <typename T> struct Decay { using Type = T; };
+template <typename T> struct Decay<T&> { using Type = T; };
+template <typename T> struct Decay<T&&> { using Type = T; };
+template <typename T> struct IsTuple { static constexpr bool Value = false; };
+template <typename A, typename B> struct Tuple;
+template <typename A, typename B> struct IsTuple<Tuple<A, B>> { static constexpr bool Value = true; };
+template <typename A, typename B> struct Tuple {
+  A a; B b;
+  template <int I> auto&& Get() & { if constexpr (I == 0) return a; else return b; }
+  template <int I> auto&& Get() && { if constexpr (I == 0) return static_cast<A&&>(a); else return static_cast<B&&>(b); }
+};
+template <int Index>
+struct GetByIndex {
+  template <typename TupleType>
+    requires (IsTuple<typename Decay<TupleType>::Type>::Value)
+  constexpr auto operator()(TupleType&& t) const -> decltype(((TupleType&&)t).template Get<Index>()) {
+    return ((TupleType&&)t).template Get<Index>();
+  }
+};
+template <int Index> inline constexpr GetByIndex<Index> GetElementByIndex;
+template <int Index> struct Getter { int operator()(int v) const { return v + Index; } };
+template <int Index> inline constexpr Getter<Index> GetIt;
+template <int Index> struct Getter2 { template <typename T> T operator()(T v) const { return v + Index; } };
+template <int Index> inline constexpr Getter2<Index> GetIt2;
+template <int Index> int Plain;
+int run() {
+  int x = 3;
+  long y = 40;
+  Tuple<int&, long&> t = {x, y};
+  long& r = GetElementByIndex<1>(Tuple<int&, long&>{x, y});
+  int& q = GetElementByIndex<0>(t);
+  return static_cast<int>(r) + q + GetIt<1>(3) + GetIt2<2>(4) + Plain<5>;
+}

@@ -1,0 +1,18 @@
+// "Algo::SortBy(MakeArrayView(ParticleOrder, ParticleCount), &FParticleOrder::Z, TGreater<>())"
+// of "struct FParticleOrder { int32 ParticleIndex; union { float Z; uint32 C; }; };"
+// (ParticleSystemRender.cpp): a pointer to a member of an unnamed union or struct is a pointer
+// into the named class around it, the member's offset counted from that class.
+struct PO { int Idx; union { float Z; unsigned C; }; };
+struct Deep { char tag; struct { short pad; union { int a; float b; }; }; };
+template <class T, class P> auto proj(const T& t, P p) -> decltype(t.*p) { return t.*p; }
+int run() {
+  PO o[2] = {};
+  o[0].Z = 2.5f;
+  o[1].C = 7;
+  float PO::* m = &PO::Z;
+  unsigned PO::* c = &PO::C;
+  Deep d = {};
+  d.a = 9;
+  int Deep::* da = &Deep::a;
+  return (int)(proj(o[0], &PO::Z) * 2) * 1000 + (int)(o[0].*m) * 100 + (int)(o[1].*c) * 10 + d.*da - 9 + (int)proj(d, &Deep::pad);
+}

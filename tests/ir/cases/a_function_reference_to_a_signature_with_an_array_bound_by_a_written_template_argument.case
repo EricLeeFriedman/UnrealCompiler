@@ -1,0 +1,18 @@
+template <typename F> struct FunctionRef;
+template <typename R, typename... P> struct FunctionRef<R(P...)> {
+  void* obj;
+  R (*call)(void*, P...);
+  template <typename F> FunctionRef(F& f) : obj(&f), call([](void* o, P... p) -> R { return (*static_cast<F*>(o))(p...); }) {}
+  R operator()(P... p) const { return call(obj, p...); }
+};
+template <int N> using PixelProc = FunctionRef<void(unsigned char*, float[N])>;
+struct White { void operator()(unsigned char* p, float v[1]) const { *p = static_cast<unsigned char>(v[0]); } };
+template <int N, typename I = long long>
+void Triangle(unsigned char* buf, int w, PixelProc<N> proc, bool cull = true) { float v[N] = {}; v[0] = 9.0f; proc(buf + w, v); }
+int run() {
+  unsigned char b[4] = {};
+  White white;
+  constexpr int Num = 1;
+  Triangle<Num>(b, 1, white, false);
+  return b[1];
+}

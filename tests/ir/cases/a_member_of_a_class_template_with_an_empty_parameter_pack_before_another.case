@@ -1,0 +1,18 @@
+template<class T> struct R { const T* p; T operator[](int i) const { return p[i]; } };
+struct A3 { int k; }; struct A2 { int k; };
+template<class... M> struct Meta {};
+template<class Tr, class MetaT, class... C> struct Impl;
+template<class Tr, class... M, class... C> struct Impl<Tr, Meta<M...>, C...> {
+  int ForEach(int n, A3 a, R<M>... meta, R<C>... comps) const;
+  int ForEach(int n, A2 a, R<M>... meta, R<C>... comps) const;
+};
+template<class Tr, class... M, class... C>
+int Impl<Tr, Meta<M...>, C...>::ForEach(int n, A3 a, R<M>... meta, R<C>... comps) const { return n + a.k + (0 + ... + (int)comps[0]); }
+template<class Tr, class... M, class... C>
+int Impl<Tr, Meta<M...>, C...>::ForEach(int n, A2 a, R<M>... meta, R<C>... comps) const { return n * a.k + (0 + ... + (int)comps[1]); }
+int run() {
+  double d[2] = {1.0, 2.0};
+  R<double> r{d};
+  Impl<int, Meta<>, double, double> i;
+  return i.ForEach(1, A3{2}, r, r) * 100 + i.ForEach(3, A2{4}, r, r);
+}

@@ -1,0 +1,19 @@
+struct Base { virtual ~Base() {} int k; };
+class Info : public Base {
+public:
+  Info(int a, int b) : bFirst(a != 0), bSecond(b != 0), bThird(true), bFourth(false), count(a + b) {}
+  bool bFirst : 1;
+  bool bSecond : 1;
+  bool : 0;
+  bool bThird : 1;
+  bool bFourth : 1;
+  unsigned char : 0;
+  int count;
+};
+int run() {
+  Info* i = new Info(1, 0);
+  Info copy = *i;
+  int r = (i->bFirst ? 1000 : 0) + (i->bSecond ? 100 : 0) + (copy.bThird ? 10 : 0) + (copy.bFourth ? 5 : 0) + copy.count + (int)sizeof(Info);
+  delete i;
+  return r;
+}

@@ -465,9 +465,32 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 } else {
                     put(m, str_lit("$1"));
                 }
+                u32 fn = static_cast<u32>(arg.value);
+                u32 fn_inst = static_cast<u32>(arg.value >> 32);
+                const Decl& fd = s->p->decls.data[fn];
+                if (vt.kind == TypeKind::MemberPointer && fd.kind == DeclKind::Function && s->p->scopes.data[fd.scope].kind == ScopeKind::Class) {
+                    // (A virtual member function's: the function that calls what the object's
+                    // table has at its slot, "??_9C@@$B", the slot's place in the table, "AA".)
+                    bool outside = false;
+                    u32 owner_instance = owner_inst(s, fn, fn_inst, &outside);
+                    bool unknown = false;
+                    bool is_virtual = !outside && (function_facts(s, fn, owner_instance, &unknown) & kFactVirtual) != 0;
+                    if (is_virtual || unknown) {
+                        u64 table = 0;
+                        u32 slot = 0;
+                        u32 owner = s->p->scopes.data[fd.scope].owner;
+                        if (unknown || !sema_vtable_place(s, member_declaration(s, fn, owner_instance), owner_instance, &table, &slot) || table != 0) return false;
+                        put(m, str_lit("??_9"));
+                        if (!sema_mangle_class(s, type_record(s, tag_key(s, owner), owner_instance), m->out)) return false;
+                        put(m, str_lit("$B"));
+                        put_number(m, static_cast<i64>(slot) * 8);
+                        put(m, str_lit("AA"));
+                        return true;
+                    }
+                }
                 u32 around = m->inst;
-                m->inst = static_cast<u32>(arg.value >> 32);
-                bool ok = mangle_function(m, static_cast<u32>(arg.value));
+                m->inst = fn_inst;
+                bool ok = mangle_function(m, fn);
                 m->inst = around;
                 return ok;
             }

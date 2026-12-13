@@ -1,0 +1,12 @@
+// "return GetTypeHash(*this) == GetTypeHash(Other);" in a member function of a class whose
+// "friend uint32 GetTypeHash(const FMassArchetypeSharedFragmentValues&)" is written further down
+// (MassEntityTypes.h): the class is complete in its member function bodies, so argument-dependent
+// lookup finds the friend there.
+unsigned GetTypeHash(int x) { return x; }
+template<class T> unsigned GetTypeHash(const T* p) { return 1; }
+struct V {
+    int h;
+    bool Eq(const V& o) const { return GetTypeHash(*this) == GetTypeHash(o); }
+    friend inline unsigned GetTypeHash(const V& v) { return v.h * 2; }
+};
+int run() { V a{3}, b{3}; return a.Eq(b) ? 1 : 2; }

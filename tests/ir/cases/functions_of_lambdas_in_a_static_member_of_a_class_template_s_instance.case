@@ -1,0 +1,20 @@
+// "inline static const FExternImpl Instance = { .ByteSize = ..., .GetInfo = +[] (const FExtern*
+// Extern) -> MIR::FExternInfo { ... }, ... };" (MaterialIREmitter.h): a static member of a class
+// template's instance, made when the program starts, whose designated initializers are
+// pointers to lambdas' functions ("+lambda"). Its address is taken in a function with a pack.
+struct Impl { unsigned size; int (*get)(const void*); void (*act)(void*, int); };
+template <class T, int N> struct Iface {
+  inline static const Impl Instance = {
+    .size = (unsigned)sizeof(T) * N,
+    .get = +[](const void* p) -> int { if constexpr (N > 0) { return static_cast<const T*>(p)->v * N; } else { return 0; } },
+    .act = +[](void* p, int k) { static_cast<T*>(p)->v += k; },
+  };
+};
+struct D { int v; };
+template <class T, class... A> const Impl* Make(A... a) { return &Iface<T, sizeof...(A)>::Instance; }
+int run() {
+  D d = {5};
+  const Impl* i = Make<D>(1, 2);
+  i->act(&d, 3);
+  return i->get(&d) * 100 + (int)i->size;
+}

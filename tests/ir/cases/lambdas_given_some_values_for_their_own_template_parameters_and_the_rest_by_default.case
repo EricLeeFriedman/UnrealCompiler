@@ -1,0 +1,12 @@
+template <unsigned A, unsigned B> struct Table { unsigned Sum() const { return A * 1000 + B; } };
+int run() {
+  unsigned total = 0;
+  auto test = [&total]<unsigned Size, unsigned HashSize = Size>() {
+    using T = Table<Size, HashSize>;
+    T t;
+    total += t.Sum();
+  };
+  test.operator()<16>();
+  test.operator()<16, 32>();
+  return static_cast<int>(total);
+}

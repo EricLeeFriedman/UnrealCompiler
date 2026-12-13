@@ -1,0 +1,22 @@
+struct Domain {
+  int base;
+  bool Change(int n, const int& d) { base = n + d; return true; }
+  bool Change(int n, short d) { base = n - d; return false; }
+};
+
+int Twice(int v) { return v * 2; }
+int Twice(long v) { return static_cast<int>(v * 3); }
+
+template <typename Func, typename... Args>
+bool Apply(Domain& d, Func f, Args... args) {
+  return (d.*f)(args...);
+}
+
+int run() {
+  Domain d = {1};
+  auto f = static_cast<bool (Domain::*)(int, const int&)>(&Domain::Change);
+  int total = (d.*f)(3, 4) ? d.base : 0;
+  total += Apply(d, static_cast<bool (Domain::*)(int, short)>(&Domain::Change), 10, static_cast<short>(2)) ? 100 : d.base;
+  int (*g)(long) = static_cast<int (*)(long)>(&Twice);
+  return total + g(5) + static_cast<int (*)(int)>(Twice)(1);
+}

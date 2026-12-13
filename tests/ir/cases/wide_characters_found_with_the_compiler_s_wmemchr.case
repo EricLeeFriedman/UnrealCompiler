@@ -1,0 +1,7 @@
+int run() {
+  const wchar_t s[] = L"abcabc";
+  const wchar_t* c = __builtin_wmemchr(s, L'c', 6);
+  const wchar_t* none = __builtin_wmemchr(s, L'z', 6);
+  const wchar_t* empty = __builtin_wmemchr(s, L'a', 0);
+  return (int)(c - s) + (none == nullptr ? 10 : 0) + (empty == nullptr ? 100 : 0);
+}

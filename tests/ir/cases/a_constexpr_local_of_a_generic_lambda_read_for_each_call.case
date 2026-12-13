@@ -1,0 +1,24 @@
+// "constexpr bool bUsePointers = !std::is_trivially_copyable_v<T>;" in PCG's "[&]<typename T>(T)
+// {...}", then "std::conditional_t<bUsePointers, const T*, T>": the local's value is read for each
+// call's types, with the lambda's parameters bound, and is not kept for the next call.
+template<bool B, class A, class C> struct cond { using type = A; };
+template<class A, class C> struct cond<false, A, C> { using type = C; };
+template<int N> struct I { static constexpr int v = N; };
+struct Big { char c[200]; int v; };
+template <typename Func>
+int Call(Func Callback) { return Callback(int{3}) + Callback(Big{{}, 5}) * 10; }
+int run() {
+    int sum = 0;
+    auto Callback = [&sum]<typename T>(T x) {
+        constexpr bool bUsePointers = sizeof(T) > 100;
+        using AttributeType = typename cond<bUsePointers, const T*, T>::type;
+        AttributeType Values[2] = {};
+        int got = 0;
+        if constexpr (bUsePointers) { Values[0] = &x; got = Values[0]->v; } else { Values[0] = x; got = Values[0]; }
+        sum += got;
+        return got;
+    };
+    auto f = []<typename T>(T) { constexpr int n = sizeof(T); return I<n>::v; };
+    auto g = [](auto x) { constexpr int n = sizeof(x); return I<n>::v; };
+    return Call(Callback) + sum * 100 + f(1) * 1000 + f(Big{}) * 10000 + g('a') * 100000 + g(Big{}) * 1000000;
+}

@@ -1,0 +1,15 @@
+// "return TRangeTuple{ TTuple<Ranges...>(...) };" (UE::Zip): a class template with no
+// constructors is deduced as an aggregate, each field's type against the element given for
+// it, [over.match.class.deduct]/1.5. Fields left out take their initializers.
+template<class... T> struct Tup { int n; Tup(int x) : n(x) {} };
+template<class TupleType> struct RT { TupleType Ranges; int get() const { return Ranges.n; } };
+template<class R0, class... Rs> auto Zip(R0&& r, Rs&&... rs) { return RT{ Tup<R0, Rs...>(r) }; }
+template<class A, class B> struct Pair { A first; B second; int extra = 9; };
+int run() {
+    int a = 4;
+    auto z = Zip(a);
+    RT q{ Tup<int>(3) };
+    Pair p{ 2, 1.5 };
+    Pair r = { 'a', 7 };
+    return z.get() + q.get() + p.first + static_cast<int>(p.second * 2) + p.extra + r.first + r.second;
+}

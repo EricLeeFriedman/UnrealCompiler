@@ -1,0 +1,19 @@
+template<class T> struct Opt {
+  T v; bool set;
+  Opt(const T& x) : v(x), set(true) {}
+  Opt(T&& x) : v(static_cast<T&&>(x)), set(true) {}
+  Opt() : v(), set(false) {}
+};
+struct S { int k; };
+template<class F> int call(F f, S* p) { auto o = f(p); return o.set ? o.v->k : -1; }
+int run() {
+  S a{5};
+  S* arr[1] = {&a};
+  S* const* found = arr;
+  S* const* none = nullptr;
+  auto o = Opt(*found);
+  auto p = Opt(arr[0]);
+  int x = call([found](S* q) { return found ? Opt(*found) : Opt<S*>(); }, &a);
+  int y = call([none](S* q) { return none ? Opt(*none) : Opt<S*>(); }, &a);
+  return o.v->k + p.set * 10 + x * 100 + (y + 2) * 1000;
+}

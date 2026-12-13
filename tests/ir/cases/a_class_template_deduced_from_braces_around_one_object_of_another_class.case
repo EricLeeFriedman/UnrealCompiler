@@ -1,0 +1,29 @@
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() noexcept : b(nullptr), n(0) {}
+  constexpr initializer_list(const E* f, unsigned long long c) noexcept : b(f), n(c) {}
+  constexpr unsigned long long size() const noexcept { return n; }
+  constexpr const E* begin() const noexcept { return b; }
+};
+}
+struct DefaultAlloc {};
+template <class T, class A = DefaultAlloc> struct Arr {
+  int n; int sum;
+  Arr() : n(0), sum(0) {}
+  Arr(std::initializer_list<T> l) : n((int)l.size()), sum(0) { for (unsigned long long i = 0; i < l.size(); ++i) sum += l.begin()[i].x; }
+  Arr(const Arr& o) : n(o.n), sum(o.sum) {}
+};
+struct Item { int x; };
+struct Holder : Arr<Item> { Holder() { n = 7; sum = 5; } };
+static int count_of(const Arr<Item>& a) { return a.n * 100 + a.sum; }
+int run() {
+  Item i = {3};
+  Item j = {4};
+  Holder h;
+  int one = count_of(Arr{i});
+  int two = count_of(Arr{i, j});
+  int copied = count_of(Arr{h});
+  return one * 1000000 + two * 1000 + copied;
+}

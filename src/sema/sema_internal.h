@@ -61,6 +61,8 @@ u32 tag_definition(Sema* s, u32 decl);
 bool decl_is_dependent(const Sema* s, u32 decl);
 // The type written as a type-id in tokens [first, end): decl-specifiers and an abstract declarator.
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
+// The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
+QualType closure_function_type(Sema* s, QualType closure);
 // Whether the tokens [first, end) are exactly the name of a class template, with no arguments
 // ("TStringView" in "TStringView(Range)", whose arguments are deduced): its key, and the instance
 // it is a member of.
@@ -322,6 +324,8 @@ struct Expr {
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
                         // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
+    QualType list_inner;  // its only initializer is a list of one initializer that is not a list,
+                          // "{{i}}": that one's type, a reference for one that is not a prvalue; 0 if not
     u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
     u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
                         // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])
@@ -442,7 +446,7 @@ int invocable_with(Sema* s, QualType callable, const QualType* args, u32 argc, Q
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc);
 // Whether call `call` is "f.operator()(args)" or "f.operator()<T>(args)" of a lambda's closure:
 // then *object_node is f, and the template arguments written (types, up to 4) are set.
-bool body_closure_member_call(Typer* t, u32 call, u32* object_node, QualType* explicit_types, u32* explicit_count);
+bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explicit_args, u32* explicit_count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.
@@ -451,6 +455,8 @@ bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.
 bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, QualType* array);
+bool body_number_literal_operator(Typer* t, u32 node, u32* fn, u32* inst);
+u64 number_user_suffix(Str text, bool* floating);
 bool body_uuidof(Typer* t, u32 node, u8* guid);
 // A constructor's initializer "Base<Ts>(args)...", which is one for each element of the packs
 // it names, each for the base that element makes: the packs, as body_pack_use gives them.
@@ -517,6 +523,7 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
 // (also for a class with constructor templates only, or with deduction guides of its own,
 // which are not followed). `tok` is where the name is written.
 QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok);
+QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
 // The template parameters `params` of a lambda's own ("[]<typename C>(Base<C>& Line)"),
 // deduced from a parameter of type `pattern` given `arg` (or, with arg null, given a parameter
 // of type `given`), as a function template's are: into `slots`, which keep what other
@@ -534,6 +541,7 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth);
 bool declares_comma_operator(Sema* s);
 // Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
 // has none), 0, or -1 if it is not evaluated.
+bool has_trailing_requires(const Sema* s, u32 fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
@@ -625,6 +633,9 @@ bool body_is_init_capture(Sema* s, u32 decl);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// The unnamed struct or union written alone in a block whose member `field` is, directly or
+// through unnamed ones inside it: the local object it is a member of. 0 if it is not one.
+u32 local_anonymous_class(const Parser* p, u32 field);
 // Whether the assignment at `node`, of an object of a class that declares no operator=, moves
 // what is assigned (it is not an lvalue, and the class is given an operator= that moves).
 bool body_assignment_moves(Typer* t, u32 node);
@@ -690,8 +701,15 @@ struct OverloadResult {
     u32 inst;
     QualType list_element;  // Chosen, by resolve_constructor for braces: not 0 if it is the constructor
                             // that takes a std::initializer_list of this type, which the arguments fill
+    bool list_inner;  // with list_element, of "T{{a, b}}": the inner list fills it, not one element made
+                      // of it ([over.match.list]: its elements make no E, so T's constructors are
+                      // given {a, b} itself)
 };
 UC_ASSERT_PLAIN_DATA(OverloadResult);
+
+// The constructors of class `cls` that make it of `arg` in copy-initialization, its argument by
+// standard conversions only (as in the second step of a conversion, [over.best.ics]/4).
+OverloadResult constructors_by_standard(Sema* s, QualType cls, const Expr& arg);
 
 // The constructors a class has without declaring them. kImplicitAggregate is no constructor at
 // all: "T(a, b)" of an aggregate makes its members from the arguments in order, as "T{a, b}"
@@ -756,13 +774,16 @@ int constructor_usable(Sema* s, const OverloadResult& r);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
 // lookup: `args` are what the literal passes, a string's first character and its length.
-OverloadResult resolve_literal_operator(Sema* s, u32 function, Str suffix, const Expr* args, u32 argc);
+OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffix, const Expr* args, u32 argc);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.
 bool names_deducible(Sema* s, QualType t, u32 depth);
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
+// Whether an object of class `cls` can be made into `to` by one of its conversion functions,
+// its bases' included: 1 if so, 0 if not, -1 if that is not known.
+int converts_by_function(Sema* s, QualType cls, QualType to);
 // Whether class `record` is an aggregate with no bases, virtuals or user constructors, whose
 // members are all fields.
 bool plain_aggregate(Sema* s, QualType record);
@@ -795,6 +816,9 @@ int requires_member_models(Sema* s, QualType concept_type, const TArg* args, u32
 // they have none, -1 if there are several or it cannot be told.
 int class_scalar_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out);
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
+// The one conversion function of class `cls` to a pointer that is not explicit, with the instance
+// it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
+u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
 // The conversion function of class `from` (its own, or else a base's; an explicit one only with
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.

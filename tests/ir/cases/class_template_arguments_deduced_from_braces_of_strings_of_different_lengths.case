@@ -1,0 +1,20 @@
+// "static TArr S = {"bytes", "KiB", "MiB"}": arrays of different bounds, each decayed to a
+// pointer, deduce the element type of the constructor's std::initializer_list.
+namespace std {
+template <class E> class initializer_list {
+  const E* b; unsigned long long n;
+public:
+  constexpr initializer_list() : b(nullptr), n(0) {}
+  constexpr const E* begin() const { return b; }
+  constexpr unsigned long long size() const { return n; }
+};
+}
+template <typename T> struct TArr {
+  T Data[8]; int Num;
+  TArr(std::initializer_list<T> L) : Num(0) { for (const T* p = L.begin(); p != L.begin() + L.size(); ++p) Data[Num++] = *p; }
+  T& operator[](long long i) { return Data[i]; }
+};
+int run() {
+  static TArr S = { "bytes", "KiB", "MiB" };
+  return S.Num + S[1][0];
+}

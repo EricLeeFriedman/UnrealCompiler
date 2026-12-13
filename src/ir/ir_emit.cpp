@@ -9087,8 +9087,8 @@ Val call_expr(Emit* e, u32 node) {
             Expr pointed = body_expr(&e->typer, through);
             const Type pc = pointed.type != 0 ? canonical_type(s, pointed.type) : Type{};
             // (Or through a reference to a function, whose value is the function's address.)
-            bool by_reference = pc.kind == TypeKind::Function && !(pc.flags & kTypeVariadic);
-            if (by_reference || (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function && !(canonical_type(s, pc.a).flags & kTypeVariadic))) {
+            bool by_reference = pc.kind == TypeKind::Function;
+            if (by_reference || (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function)) {
                 Val target = by_reference ? with_address(e, expr(e, through)) : rvalue(e, through);
                 if (e->why != nullptr) return Val{};
                 if (by_reference && !target.is_lvalue && target.scalar.kind != kPointer) return fail(e, "a call through something that is not a function");

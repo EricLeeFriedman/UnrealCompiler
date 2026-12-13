@@ -1,0 +1,16 @@
+// "TRingBuffer<Counter>({ Counter(32) })" of Core's RingBufferTest: the explicit constructor
+// from a number takes the list's one Counter by its "operator uint32", a user-defined
+// conversion; the std::initializer_list<Counter> constructor takes it with none, and is chosen.
+namespace std { template <class E> class initializer_list { const E* b; unsigned long long n; public:
+  constexpr initializer_list() : b(nullptr), n(0) {}
+  constexpr unsigned long long size() const { return n; } constexpr const E* begin() const { return b; } }; }
+struct Counter { unsigned Value; Counter(unsigned v = 5) : Value(v) {} Counter(const Counter& o) : Value(o.Value) {} Counter(Counter&& o) : Value(o.Value) {} Counter& operator=(const Counter& o) { Value = o.Value; return *this; }
+  ~Counter() {} operator unsigned() const { return Value; } bool operator==(const Counter& o) const { return Value == o.Value; } };
+template <class T> struct RB { unsigned n; T first;
+  RB() : n(0), first() {}
+  explicit RB(unsigned c) : RB() { n = c * 100; }
+  RB(std::initializer_list<T> l) : RB() { n = (unsigned)l.size(); first = *l.begin(); }
+  RB(RB&& o) : RB() { n = o.n + 1000; first = o.first; }
+  RB(const RB& o) : RB() { n = o.n + 2000; first = o.first; }
+  ~RB() {} };
+int run() { RB<Counter> a = RB<Counter>({ Counter(32) }); RB<Counter> b = RB<Counter>({ 32, 33 }); return a.n + a.first.Value * 10 + b.n * 100000; }

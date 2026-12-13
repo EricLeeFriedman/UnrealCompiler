@@ -48,6 +48,70 @@ u32 find_tag(const Parser* p, u32 decl, bool want_enum) {
     return 0;
 }
 
+// Whether the tokens [a, a_end) and [b, b_end) are the same: the same kinds, names and spellings.
+static bool same_tokens(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
+    if (a_end - a != b_end - b) return false;
+    for (u32 i = 0; a + i < a_end; ++i) {
+        const PpToken& x = p->toks.data[a + i];
+        const PpToken& y = p->toks.data[b + i];
+        if (x.kind != y.kind) return false;
+        if (x.kind == Tok::Identifier) {
+            if (x.ident != y.ident) return false;
+            continue;
+        }
+        Temp temp = temp_begin(&p->arena);
+        bool same = str_eq(pp_spelling(p->pp, &p->arena, x), pp_spelling(p->pp, &p->arena, y));
+        temp_end(temp);
+        if (!same) return false;
+    }
+    return true;
+}
+
+// "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of
+// one partial specialization of E, which links to the others: the class It declared in the
+// specialization whose arguments are written with these tokens, and the scope it is in. 0 if
+// none is (or the name is not written so).
+static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32* scope) {
+    u32 t = n.name_tok;
+    if (t < 3 || p->toks.data[t - 1].kind != Tok::ColonColon || p->toks.data[t - 2].kind != Tok::Greater) return 0;
+    u32 close = t - 2;
+    u32 depth = 0;
+    u32 open = close;
+    for (;; --open) {
+        Tok kind = p->toks.data[open].kind;
+        if (kind == Tok::Greater) ++depth;
+        if (kind == Tok::GreaterGreater) depth += 2;
+        if (kind == Tok::Less && --depth == 0) break;
+        if (open == 0) return 0;
+    }
+    u32 candidates[65] = {};
+    u32 count = 0;
+    candidates[count++] = n.scope;
+    for (u32 l = p->scopes.data[n.scope].first_link; l != 0 && count < 65; l = p->links.data[l].next) candidates[count++] = p->links.data[l].scope;
+    for (u32 i = 0; i < count; ++i) {
+        const Scope& sc = p->scopes.data[candidates[i]];
+        if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
+        const Decl& spec = p->decls.data[sc.owner];
+        if (!(spec.flags & kDeclSpecialization) || spec.tok + 1 >= p->toks.count || p->toks.data[spec.tok + 1].kind != Tok::Less) continue;
+        u32 end = spec.tok + 1;
+        u32 level = 0;
+        for (; end < p->toks.count; ++end) {
+            Tok kind = p->toks.data[end].kind;
+            if (kind == Tok::Less) ++level;
+            if (kind == Tok::Greater || kind == Tok::GreaterGreater) {
+                level -= level < 2 || kind == Tok::Greater ? 1 : 2;
+                if (level == 0) break;
+            }
+        }
+        if (end >= p->toks.count || !same_tokens(p, spec.tok + 2, end, open + 1, close)) continue;
+        u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), false);
+        if (found == 0) return 0;
+        *scope = candidates[i];
+        return found;
+    }
+    return 0;
+}
+
 // ---- template heads -------------------------------------------------------------------------
 
 struct Claim {
@@ -364,19 +428,32 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     }
     u32 outer_scope = p->scope;
     u32 scope = scope_for_declaration(p, p->scope);
+    u32 found = find_tag(p, n.decl, false);
     if (qualified && n.scope != 0) {
         scope = n.scope;
-        // The body is looked up as if written inside the qualifying scope.
+        // The class is declared, and its body looked up as if written, inside the qualifying
+        // scope: the class that declares the class defined here, if that is another one the
+        // scope leads to (one of the partial specializations of a template that only they
+        // define, which "A<T>::" finds through the first of them).
+        u32 inside = n.scope;
+        if (!has_args && n.template_qualifiers != 0) {
+            u32 declared_in = 0;
+            u32 declared = declared_in_written_specialization(p, n, &declared_in);
+            if (declared != 0) {
+                found = declared;
+                inside = declared_in;
+            }
+        }
+        scope = inside;
         u32 redirect = scope_push(p, ScopeKind::Redirect, 0);
         Scope* r = &p->scopes.data[redirect];
-        r->parent = n.scope;
+        r->parent = inside;
         r->lexical = outer_scope;
         if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
     }
     p->parent = outer.parent;
     p->orphans = outer.orphans;
     Claim c = claim_heads(p, n.template_qualifiers, n.fixed_qualifiers, has_args);
-    u32 found = find_tag(p, n.decl, false);
     u32 cls = 0;
     u32 name = named ? n.name : 0;
     if (c.is_template) {

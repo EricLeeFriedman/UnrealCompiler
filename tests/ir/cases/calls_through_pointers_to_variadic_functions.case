@@ -1,0 +1,18 @@
+// Calls through a pointer to a variadic function held by a namespace's variable (xatlas's
+// "xatlas::internal::s_print(...)"), and through a reference to one: the arguments past the
+// parameters promoted, the call of the function type the pointer points to.
+typedef int (*PrintFunc)(const char*, ...);
+static int count_args(const char* f, ...) { int n = 0; for (const char* c = f; *c; ++c) n += *c == '%'; return n; }
+namespace xa { namespace internal { static PrintFunc s_print = count_args; static int (*s_plain)(int) = nullptr; } }
+static int twice(int x) { return x * 2; }
+int run() {
+  int r = 0;
+  float f = 2.5f;
+  char ch = 3;
+  if (xa::internal::s_print) r += xa::internal::s_print("%d %f %c", 1, f, ch);
+  PrintFunc& ref = xa::internal::s_print;
+  r += ref("%d", 4) * 100;
+  xa::internal::s_plain = twice;
+  r += xa::internal::s_plain(20) * 1000;
+  return r;
+}

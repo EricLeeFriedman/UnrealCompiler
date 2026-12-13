@@ -11,6 +11,8 @@ L0:
 
 @"?bias@@3T__m128i@@B" = internal global [16 x i8] zeroinitializer, align 16
 
+@"?plain@@3T__m128i@@B" = internal constant [16 x i8] c"\01\00\00\00\00\00\00\00\02\00\00\00\00\00\00\00", align 16
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v20 = alloca <2 x i64>, align 1
@@ -71,12 +73,9 @@ L0:
   %t3 = bitcast <2 x i64> %t2 to <8 x i16>
   %t4 = add <8 x i16> %t1, %t3
   %t5 = bitcast <8 x i16> %t4 to <2 x i64>
-  %t6 = sext i32 1 to i64
-  %t7 = insertelement <2 x i64> zeroinitializer, i64 %t6, i32 0
-  %t8 = sext i32 2 to i64
-  %t9 = insertelement <2 x i64> %t7, i64 %t8, i32 1
-  %t10 = add <2 x i64> %t5, %t9
-  ret <2 x i64> %t10
+  %t6 = load <2 x i64>, ptr @"?plain@@3T__m128i@@B", align 1
+  %t7 = add <2 x i64> %t5, %t6
+  ret <2 x i64> %t7
 }
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }]

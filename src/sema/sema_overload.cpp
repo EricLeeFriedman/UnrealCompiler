@@ -1155,6 +1155,9 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             Expr element = expr_of_declared(s, arg.type, false);
             if (target_kind == TypeKind::Builtin) {
                 if ((canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) return conv_of(Rank::Exact);
+                // (A pointer makes no number but a bool: "uint64" given {StaticStruct()}.)
+                TypeKind from_kind = canonical_type(s, arg.type).kind;
+                if ((from_kind == TypeKind::Pointer || from_kind == TypeKind::MemberPointer) && type_of(s, target).builtin != Builtin::Bool) return conv_of(Rank::None);
                 // (An object of a class with no conversion function to a number or a pointer
                 // makes none, "bool" given {FName}.)
                 if (canonical_type(s, arg.type).kind == TypeKind::Record) {
@@ -1274,6 +1277,24 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             }
             OverloadResult made = constructors_in(s, target & ~kQualMask, elems, arg.list_count, true, true, true, false);
             if (made.kind == Overload::None) return conv_of(Rank::None);
+            if (arg.designated == 0 && plain_aggregate(s, target & ~kQualMask)) {
+                // (An aggregate, member by member: not where an initializer does not convert to
+                // its member, "SendMessage({FGenericMessage::EType::X, Guid})" beside
+                // SendMessage(FChunkSourceEvent), whose first member is another enum; nor from
+                // more initializers than it has members. Up to a member that is an array or an
+                // aggregate, which may take several without braces of their own.)
+                Why why = Why::None;
+                const RecordLayout* layout = layout_of(s, rc.a, rc.d, &why);
+                for (u32 i = 0; layout != nullptr && !(layout->flags & kLayoutUnion) && i < arg.list_count; ++i) {
+                    if (i >= layout->field_count) return conv_of(Rank::None);
+                    QualType member = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+                    if (member == 0 || is_unresolved(s, member)) break;
+                    const Type mc = canonical_type(s, member);
+                    if (mc.kind == TypeKind::Array || (mc.kind == TypeKind::Record && plain_aggregate(s, member))) break;
+                    if (elems[i].is_list) continue;
+                    if (convert(s, elems[i], member, true, false, 0).rank == Rank::None) return conv_of(Rank::None);
+                }
+            }
         }
         if (!to_list && arg.list_count == 1 && arg.list_nested >= 3 && arg.list_nested < 255 && !list_in_list_may_make(s, target, arg.list_nested - 1u, arg.list_inner_first)) return conv_of(Rank::None);
         if (!to_list && arg.list_count > 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
@@ -2659,7 +2680,7 @@ OverloadResult choose(Set* set) {
             return out;
         }
     }
-    if (maybe == 0 && viable >= 2 && viable <= 8) {
+    if (maybe == 0 && viable >= 2 && viable <= 64) {
         // Two templates of a namespace, alike for these arguments, better than every other
         // candidate and certainly as specialized as each other: "CoerceToPointer<T>(Other)" of
         // two "(const U&)" ones (ObjectPtr.h).
@@ -2691,6 +2712,17 @@ OverloadResult choose(Set* set) {
             tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
         }
         if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count)) out.surely_ambiguous = true;
+        // (Or two functions that are no templates, each argument converted alike, better than
+        // every other candidate: a stream's member "operator<<(unsigned long long)" and a
+        // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's
+        // detect_specialization means to be.)
+        bool plain_pair = two && !a.is_template && !b.is_template && a.tmpl == 0 && b.tmpl == 0 && !a.reversed && !b.reversed && !a.inherited && !b.inherited &&
+                          a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count && a.conv_count != 0;
+        for (u32 i = 0; i < a.conv_count && plain_pair; ++i) {
+            Rank rank = a.conv[i].rank;
+            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && compare_conv(a.conv[i], b.conv[i]) == 0;
+        }
+        if (plain_pair) out.surely_ambiguous = true;
     }
     if (maybe == 0 && viable > 1 && !out.surely_ambiguous) {
         out.surely_ambiguous = true;
@@ -3094,6 +3126,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     QualType list_element = 0;
     u32 list_constructors = 0;
     u32 list_alone = 0;           // how many of them take the list alone, the others' defaults left
+    u32 list_any_alone = 0;       // the same, of any element type, known or not
     QualType any_element = 0;     // the element type every constructor from a list takes, or kAnyElements if they differ
     const QualType kAnyElements = ~QualType{0};
     bool default_ctor = false;  // one that takes no arguments, or a template that may
@@ -3145,6 +3178,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 ++list_constructors;
                 QualType element_type = element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) ? canonical(s, element.type) : kAnyElements;
                 any_element = any_element == 0 || any_element == element_type ? element_type : kAnyElements;
+                if (needed <= 1) ++list_any_alone;
                 if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed <= 1) {
                     ++list_alone;
                     list_constructor = x;
@@ -3209,7 +3243,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 any_element = any_element == 0 || any_element == element_type ? element_type : kAnyElements;
                 u32 count = 0;
                 bool pack = false;
-                if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && required_params(s, x, &count, &pack) <= 1) {
+                u32 needed = required_params(s, x, &count, &pack);
+                if (needed <= 1) ++list_any_alone;
+                if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed <= 1) {
                     ++list_alone;
                     list_constructor = x;
                     list_element = element.type;
@@ -3234,7 +3270,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             out.list_element = list_element;
             return out;
         }
-        if (takes_list && argc != 0) {
+        if (takes_list && argc != 0 && (list_any_alone != 0 || template_lists)) {
+            // (Where every constructor from a list takes more than it, "RView(std::initializer_list<u64>,
+            // EFlags)", none takes the braces alone ([over.match.list]): the others are looked at.)
             // The one constructor from a list, if every argument is something an element is
             // made from: braces mean it before any other. (With an argument that certainly is
             // not, the others are looked at as for parentheses; which of several constructors

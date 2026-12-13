@@ -1,0 +1,16 @@
+// "static constexpr G (F::*AsType)(const G&) = &F::As;" of a class template's explicit
+// specialization, As overloaded: the one of the member's type (Core's CompactBinaryTest).
+struct G { int a = 0; };
+struct F {
+  int k = 5;
+  G As() { return G{k}; }
+  G As(const G& d) { return G{k + d.a}; }
+  bool Is() const { return k > 0; }
+};
+template <int N> struct Acc;
+template <> struct Acc<1> {
+  static constexpr bool (F::*IsType)() const = &F::Is;
+  static constexpr G (F::*AsType)(const G&) = &F::As;
+};
+template <class A> int test(F& f, const A& acc = A()) { G d{2}; return (f.*acc.AsType)(d).a + ((f.*acc.IsType)() ? 100 : 0); }
+int run() { F f; return test<Acc<1>>(f); }

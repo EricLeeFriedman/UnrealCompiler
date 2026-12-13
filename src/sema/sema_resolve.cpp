@@ -540,7 +540,9 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                 return named_type(s, type_typedef(s, decl, under, owner), tok);
             }
             case DeclKind::UsingDecl:
-                if (d.target != 0 && !decl_is_dependent(s, decl)) {
+                // ("using typename B<false>::Rt;" in a class that is not a template: the parser
+                // found Rt in the template B, which only the instance B<false> gives a type.)
+                if (d.target != 0 && !decl_is_dependent(s, decl) && !decl_is_dependent(s, d.target)) {
                     decl = d.target;
                     continue;
                 }
@@ -1163,10 +1165,11 @@ void skip_declarator_id(Reader* r) {
             } else if (op.kind == Tok::StringLiteral) {
                 r->pos = n + 1;
                 if (r->pos < r->end && is_name_token(tok_at(s, r->pos))) ++r->pos;
-            } else if (op.kind != Tok::Identifier) {
+            } else if (op.kind != Tok::Identifier && op.kind != Tok::ColonColon) {
                 r->pos = n + 1;
             } else {
-                // A conversion function: operator T*&.
+                // A conversion function: operator T*&. (Or "operator ::UINT()", which Unreal's
+                // "#define UINT ::UINT" writes.)
                 Reader sub = {s, n, r->end, 0, r->env, false};
                 read_specifiers(&sub);
                 while (sub.pos < sub.end) {

@@ -91,6 +91,20 @@ u32 param_depth(Sema* s, u32 param) {
         if (cls == 0 || !(p->decls.data[cls].flags & kDeclSpecialization) || has_own_params(s, cls)) break;
         ++depth;
     }
+    // (So is each "template <>" written before the head, for the classes around a member
+    // template the program specializes for one of their instances, "template <> template <int
+    // N> int TA<S>::init()": such a head has no scope.)
+    if (!through_home && depth == 0) {
+        u32 t = p->decls.data[param].tok;
+        u32 nested = 0;
+        for (u32 steps = 0; t > 0 && steps < 4096; --t, ++steps) {
+            if (tok_is(s, t, Tok::Greater)) ++nested;
+            if (tok_is(s, t, Tok::GreaterGreater)) nested += 2;
+            if (tok_is(s, t, Tok::Less) && nested-- == 0) break;
+        }
+        // (t is at the head's '<'.)
+        for (; t >= 4 && kw_at(s, t - 1) == Kw::template_ && tok_is(s, t - 2, Tok::Greater) && tok_is(s, t - 3, Tok::Less) && kw_at(s, t - 4) == Kw::template_; t -= 3) ++depth;
+    }
     s->param_pos.data[param] = (pos & 0xFFFF) | ((depth + 1) << 16);
     return depth;
 }
@@ -1190,6 +1204,18 @@ static QualType base_of_template(Sema* s, Entity cls, u32 decl) {
 // One parameter type of the function against one argument of the call. What the language
 // allows beyond an exact match is tried in turn: a reference or a pointer to a more qualified
 // type than the argument's, and a specialization "TFoo<T>" for an argument derived from one.
+// An argument's pointer type `from` with the qualifiers the pattern's pointee has added to its
+// own pointee, "const B*" for "B*" given to "const Cs*... cs": a qualification conversion, as
+// [temp.deduct.call]/4.2 allows, for an element of a pack deduced from several arguments.
+static QualType with_pattern_pointee_quals(Sema* s, QualType pattern, QualType from) {
+    const Type pt = type_of(s, canonical(s, pattern));
+    const Type ft = type_of(s, from);
+    if (pt.kind != TypeKind::Pointer || ft.kind != TypeKind::Pointer) return from;
+    u32 more = qt_quals(canonical(s, pt.a));
+    if (more == 0) return from;
+    return type_pointer(s, canonical(s, ft.a) | more) | qt_quals(from);
+}
+
 bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     Sema* s = d->s;
     // ("&f" of function templates: the parameter is not deduced from it, [temp.deduct.call]/6.)
@@ -1672,6 +1698,7 @@ QualType deduce_class_arguments(Sema* s, u32 tmpl, u32 parent, const Expr* args,
                     if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
                     if (at.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
                     from &= ~kQualMask;
+                    from = with_pattern_pointee_quals(s, pattern, from);
                 }
                 list[k] = type_arg(from);
             }
@@ -1887,6 +1914,13 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
             continue;
         }
         if (type_of(s, pattern).kind == TypeKind::Unresolved && pattern != from) non_deduced = true;
+        // (A parameter of the class the templates are members of is not deduced: it is one type,
+        // taken only by itself. So "template <class Tag> Op(T&, Tag)" is the more specialized
+        // beside "template <class Ts, class Tag> Op(Ts&, Tag)".)
+        if (type_of(s, pattern).kind == TypeKind::Param && slot_of(&d, type_of(s, pattern).a) < 0) {
+            if (pattern != from) return false;
+            continue;
+        }
         if (!deduce_type(&d, pattern, from, 0)) return false;
     }
     // (A parameter named only where nothing is deduced, "typename TI::FValueType", left without a
@@ -2535,6 +2569,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
                 if (at.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
                 from &= ~kQualMask;
+                from = with_pattern_pointee_quals(s, pattern, from);
             }
             list[k] = type_arg(from);
         }
@@ -2766,6 +2801,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 // (Nor one written out down to something the given member's type is not:
                 // "TArray<R> T::*" given a "UObject* C::*".)
                 if (member != 0 && given_member != 0 && is_unresolved(s, member) && certainly_differs(s, member, given_member, 0)) return 0;
+                // (Nor a member function of another type, "R (C::*)() const" given an "int
+                // (C::*)(int) const": no conversion makes one of the other.)
+                if (member != 0 && given_member != 0 && canonical_type(s, member).kind == TypeKind::Function && certainly_differs(s, member, given_member, 0)) return 0;
             }
             // (Nor an array's element and bound from what is not an array: "T (&)[N]" given an object.)
             if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind != TypeKind::Array) return 0;
@@ -2913,8 +2951,8 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         TypeKind wanted_kind = canonical_type(s, wanted.type).kind;
         if (written.kind == TypeKind::Record) return 0;
         if (written.kind == TypeKind::Pointer && wanted_kind != TypeKind::Pointer && !(wanted_kind == TypeKind::Builtin && canonical_type(s, wanted.type).builtin == Builtin::Bool)) return 0;
-        // ("template <class T> operator T()" to a number: T is that type.)
-        if (written.kind != TypeKind::Param || (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum)) return -1;
+        // ("template <class T> operator T()" to a number or a pointer: T is that type.)
+        if (written.kind != TypeKind::Param || (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer)) return -1;
     }
     if (!deduce_from_argument(&d, pattern, wanted)) return 0;
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)
@@ -3961,6 +3999,21 @@ static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, boo
         case TypeKind::Pointer:
             if (gc.kind != TypeKind::Pointer) return true;
             return differs_in(s, pc.a, gc.a, depth + 1, exact);
+        case TypeKind::Function: {
+            // (A member function's type, "R (C::*)() const" given an "int (C::*)(int) const":
+            // as many parameters, each and the result not certainly another type.)
+            if (gc.kind != TypeKind::Function) return true;
+            if ((pc.flags & kTypeVariadic) != (gc.flags & kTypeVariadic)) return false;
+            for (u32 i = 0; i < pc.c; ++i) {
+                if (type_of(s, canonical(s, s->type_lists.data[pc.b + i])).kind == TypeKind::PackExpansion) return false;
+            }
+            if (pc.c != gc.c) return true;
+            if (differs_in(s, pc.a, gc.a, depth + 1, false)) return true;
+            for (u32 i = 0; i < pc.c; ++i) {
+                if (differs_in(s, s->type_lists.data[pc.b + i], s->type_lists.data[gc.b + i], depth + 1, false)) return true;
+            }
+            return false;
+        }
         case TypeKind::Builtin:
             return gc.kind != TypeKind::Builtin || gc.builtin != pc.builtin;
         case TypeKind::Enum:

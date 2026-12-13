@@ -4131,11 +4131,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
 // A string's characters, put in the cells at `base` (its length first): kept among the
 // constants' objects, as a string lives as long as the program (a pointer to it outlives the
 // call that named it), and *out a pointer to its first.
-static bool string_out(Eval* e, u32 base, Value* out) {
+static bool string_out(Eval* e, u32 base, Value* out, Builtin element = Builtin::Char) {
     Sema* s = e->s;
     Cells* cells = e->cells;
     u32 length = static_cast<u32>(cells->data[base].bits);
-    QualType array = type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length, false);
+    QualType array = type_array(s, type_builtin(s, element) | kQualConst, length, false);
     u32 kept = persist_block(s, array, cells->data + base + 1, length);
     cells->count = base;
     if (kept == 0) return fail(e, Why::Constant);
@@ -4170,9 +4170,14 @@ bool eval_string(Eval* e, const Node& n, Value* out) {
     }
     u32 base = cells->count++;
     u64 length = 0;
+    // (A wide string, L"...", if any of its literals is one: of wchar_t, 16 bits and unsigned.
+    // Only its characters of one byte are read.)
+    bool wide = false;
+    for (u32 t = n.tok; t < n.extra; ++t) wide = wide || tok_at(s, t).kind == Tok::WideStringLiteral;
+    if (wide) char_type = type_builtin(s, Builtin::WChar);
     auto push = [&](u64 unit) -> bool {
         if (cells->count >= cells->cap) return false;
-        Value v = make_value(static_cast<u64>(static_cast<i64>(static_cast<i8>(unit))), 32, false);
+        Value v = make_value(wide ? unit : static_cast<u64>(static_cast<i64>(static_cast<i8>(unit))), 32, false);
         v.type = char_type;
         cells->data[cells->count++] = v;
         ++length;
@@ -4181,17 +4186,18 @@ bool eval_string(Eval* e, const Node& n, Value* out) {
     bool ok = true;
     for (u32 t = n.tok; t < n.extra && ok; ++t) {
         const PpToken& tok = tok_at(s, t);
-        if (tok.kind != Tok::StringLiteral || (tok.flags & kTokHasUdSuffix)) {
+        if ((tok.kind != Tok::StringLiteral && tok.kind != Tok::WideStringLiteral) || (tok.flags & kTokHasUdSuffix)) {
             ok = false;
             break;
         }
         Temp temp = temp_begin(&s->scratch);
         Str text = pp_spelling(s->p->pp, &s->scratch, tok);
-        ok = text.len >= 2 && text.data[0] == '"' && text.data[text.len - 1] == '"';
-        for (u64 at = 1; ok && at + 1 < text.len;) {
+        u64 open = tok.kind == Tok::WideStringLiteral ? 1 : 0;
+        ok = text.len >= open + 2 && (open == 0 || text.data[0] == 'L') && text.data[open] == '"' && text.data[text.len - 1] == '"';
+        for (u64 at = open + 1; ok && at + 1 < text.len;) {
             u8 c = static_cast<u8>(text.data[at++]);
             if (c != '\\') {
-                ok = push(c);
+                ok = (!wide || c < 0x80) && push(c);
                 continue;
             }
             if (at + 1 >= text.len) {
@@ -4227,7 +4233,7 @@ bool eval_string(Eval* e, const Node& n, Value* out) {
                     }
                     break;
             }
-            ok = ok && value <= 255 && push(value);
+            ok = ok && value <= (wide ? 0xFFFFu : 255u) && push(value);
         }
         temp_end(temp);
     }
@@ -4237,7 +4243,7 @@ bool eval_string(Eval* e, const Node& n, Value* out) {
         return fail(e, Why::Constant);
     }
     cells->data[base] = make_value(length, 64, true);
-    return string_out(e, base, out);
+    return string_out(e, base, out, wide ? Builtin::WChar : Builtin::Char);
 }
 
 // "a[i]" of an array of arrays held flat in an object's slots, as a member is
@@ -5928,7 +5934,18 @@ bool string_arg(Sema* s, u32 node, TArg* out) {
     bool ok = eval_string(&e, n, &v) && (v.object & kValuePersist);
     u64 length = 0;
     ok = ok && block_slots(&e, v.object, &length) != nullptr;
-    QualType type = ok ? type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length, false) : 0;
+    // (Of the element its prefix says, as string_type has it: L"..." of wchar_t.)
+    Builtin element = Builtin::Char;
+    for (u32 t = n.tok; t < n.extra; ++t) {
+        switch (tok_at(s, t).kind) {
+            case Tok::WideStringLiteral: element = Builtin::WChar; break;
+            case Tok::Utf8StringLiteral: element = Builtin::Char8; break;
+            case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
+            case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
+            default: break;
+        }
+    }
+    QualType type = ok ? type_array(s, type_builtin(s, element) | kQualConst, length, false) : 0;
     u32 at = ok ? v.object : 0;
     temp_end(temp);
     if (at == 0) return false;

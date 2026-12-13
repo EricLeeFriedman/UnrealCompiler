@@ -1,0 +1,8 @@
+// A constant variable template's specialization of a floating type: a variable of the program's,
+// named as one (MaterialX's "template<typename T> constexpr T DefaultMaxValue = ...").
+template <class T> struct limits { static constexpr T max() noexcept { return T(3.5); } };
+namespace {
+template <typename T> constexpr T DefaultMax = limits<T>::max();
+}
+float g(float x) { return x * 2; }
+int run() { return (int)(g(DefaultMax<float>) * 10) + (int)DefaultMax<double>; }

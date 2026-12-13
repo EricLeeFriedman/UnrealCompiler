@@ -1,0 +1,30 @@
+// __is_trivially_assignable of a class whose copy assignment is its own (nlohmann::json's
+// "operator=(basic_json other)"), and __is_trivially_equality_comparable of one whose operator==
+// is its own: neither is trivial, and MSVC's std::move and std::equal ask.
+struct ByValue {
+  int v;
+  ByValue& operator=(ByValue other) { v = other.v + 1; return *this; }
+  bool operator==(const ByValue& o) const { return v == o.v; }
+};
+struct MoveOnly {
+  int v;
+  MoveOnly& operator=(MoveOnly&& o) { v = o.v; return *this; }
+};
+struct Plain {
+  int v;
+  bool operator==(const Plain&) const = default;
+};
+struct Mixed {
+  int v;
+  Mixed& operator=(const Mixed&) = default;
+  Mixed& operator=(int x) { v = x; return *this; }
+};
+int run() {
+  int a = __is_trivially_assignable(ByValue&, ByValue&&);
+  int b = __is_trivially_assignable(ByValue&, const ByValue&);
+  int c = __is_trivially_assignable(MoveOnly&, MoveOnly&&);
+  int d = __is_trivially_equality_comparable(ByValue);
+  int f = __is_trivially_assignable(Mixed&, const Mixed&);
+  int g = __is_trivially_assignable(Plain&, Plain&&);
+  return a + b * 10 + c * 100 + d * 1000 + f * 100000 + g * 1000000;
+}

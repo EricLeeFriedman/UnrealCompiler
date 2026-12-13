@@ -1,0 +1,38 @@
+// The built-in "a <=> b" of two bools (a std::strong_ordering) and of floating numbers (a
+// std::partial_ordering, unordered for a NaN), as MSVC's <compare> declares them: one signed
+// byte, unordered -128 (nlohmann::json's operator<=>).
+namespace std {
+struct strong_ordering {
+  signed char value;
+  static const strong_ordering less;
+  static const strong_ordering equal;
+  static const strong_ordering equivalent;
+  static const strong_ordering greater;
+};
+inline constexpr strong_ordering strong_ordering::less{-1};
+inline constexpr strong_ordering strong_ordering::equal{0};
+inline constexpr strong_ordering strong_ordering::equivalent{0};
+inline constexpr strong_ordering strong_ordering::greater{1};
+struct partial_ordering {
+  signed char value;
+  static const partial_ordering less;
+  static const partial_ordering equivalent;
+  static const partial_ordering greater;
+  static const partial_ordering unordered;
+};
+inline constexpr partial_ordering partial_ordering::less{-1};
+inline constexpr partial_ordering partial_ordering::equivalent{0};
+inline constexpr partial_ordering partial_ordering::greater{1};
+inline constexpr partial_ordering partial_ordering::unordered{-128};
+}
+std::strong_ordering by_bool(bool a, bool b) { return (a) <=> (b); }
+std::partial_ordering by_double(double a, double b) { return a <=> b; }
+std::partial_ordering by_mixed(int a, float b) { return a <=> b; }
+int code(signed char v) { return v == -128 ? 4 : v + 2; }
+int run() {
+  double zero = 0.0;
+  double nan = zero / zero;
+  return code(by_bool(true, false).value) + code(by_bool(false, true).value) * 10 + code(by_bool(true, true).value) * 100 +
+         code(by_double(1.5, 2.5).value) * 1000 + code(by_double(nan, 1.0).value) * 10000 + code(by_mixed(3, 3.0f).value) * 100000 +
+         code(by_mixed(4, 3.5f).value) * 1000000;
+}

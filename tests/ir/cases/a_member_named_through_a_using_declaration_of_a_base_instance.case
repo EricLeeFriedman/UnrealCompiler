@@ -1,0 +1,14 @@
+// "using TStepExecuterBase<MapQueryStep>::Step;" in a class template, the member named in a class
+// derived from one of its instances (Metasound FMapStepExecuter).
+template<class S> struct Base { S* Step; int k; Base(S* s) : Step(s), k(3) {} };
+template<class S> struct Mid : public Base<S> {
+  using Base<S>::Base;
+  using Base<S>::Step;
+  int twice() const { return Step->v * 2; }
+};
+struct Q { int v; };
+struct Leaf : Mid<Q> {
+  using Mid<Q>::Mid;
+  int go() const { return Step->v + twice(); }
+};
+int run() { Q q{7}; Leaf l(&q); return l.go(); }

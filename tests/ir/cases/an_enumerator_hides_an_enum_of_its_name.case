@@ -1,0 +1,4 @@
+namespace C { enum Idx { Info0 = 2, Status = 3 }; enum Status { Ok = 0, Bad = 7 }; }
+template <class I> int f(I* stats) { stats[C::Status] = C::Bad; stats[C::Info0] = C::Ok; return stats[3] * 10 + stats[2]; }
+int g() { long s[5] = {}; s[C::Status] = C::Bad; return (int)s[3]; }
+int run() { int s[5] = {}; return f(s) + g() * 100; }

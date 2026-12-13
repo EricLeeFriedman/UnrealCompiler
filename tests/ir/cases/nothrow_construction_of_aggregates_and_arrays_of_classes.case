@@ -1,0 +1,39 @@
+// Whether an aggregate is made without throwing from values in parentheses, member by member
+// (std::vector<VfsEntry>::emplace_back(p, p) of two std::wstring), and whether one whose implicit
+// default constructor is not trivial, or an array of a class, is value-initialized without
+// throwing (std::array<std::vector<int>, 4>).
+int h();
+struct S { S(); S(const S&); S(const wchar_t*); ~S(); int* p; };
+struct V { V() noexcept; V(const V&); V(V&&) noexcept; V(int) noexcept; ~V(); int* p; };
+V::V() noexcept : p(nullptr) {}
+V::V(const V& o) : p(o.p) {}
+V::V(V&& o) noexcept : p(o.p) {}
+V::V(int) noexcept : p(nullptr) {}
+V::~V() {}
+struct E { S a; S b; };
+struct W { V a; V b; int n; };
+struct A4 { V e[4]; };
+struct A4i { V e[4]; int n = 3; };
+struct HasS { S s; };
+// (A default constructor of its own, beside a member that has none: std::vector's.)
+struct NoDef { NoDef(int) noexcept; int v; };
+NoDef::NoDef(int x) noexcept : v(x) {}
+struct Own { NoDef n; Own() noexcept : n(1) {} };
+struct OwnThrows { NoDef n; OwnThrows() : n(1) {} };
+struct Arr { Own o[2]; };
+struct ArrThrows { OwnThrows o[2]; };
+int f1() { if constexpr (__is_nothrow_constructible(E, const wchar_t*&, const wchar_t*&)) return 1; else return 2; }
+int f2() { if constexpr (__is_constructible(E, const wchar_t*&, const wchar_t*&)) return 1; else return 2; }
+int f3() { if constexpr (__is_nothrow_constructible(A4)) return 1; else return 2; }
+int f4() { if constexpr (__is_nothrow_constructible(V[4])) return 1; else return 2; }
+int f5() { if constexpr (__is_nothrow_constructible(W, V&&, int)) return 1; else return 2; }
+int f6() { if constexpr (__is_nothrow_constructible(W, const V&, int)) return 1; else return 2; }
+int f7() { if constexpr (__is_nothrow_constructible(A4i)) return 1; else return 2; }
+int f8() { if constexpr (__is_nothrow_constructible(HasS)) return 1; else return 2; }
+int f9() { if constexpr (__is_nothrow_constructible(W, int, V&&)) return 1; else return 2; }
+int g1() { if constexpr (__is_constructible(Own)) return 1; else return 2; }
+int g2() { if constexpr (__is_nothrow_constructible(Arr)) return 1; else return 2; }
+int g3() { if constexpr (__is_nothrow_constructible(ArrThrows)) return 1; else return 2; }
+int g4() { if constexpr (__is_constructible(ArrThrows)) return 1; else return 2; }
+int run() { return g1() + g2() * 10 + g3() * 100 + g4() * 1000 + 7 * h(); }
+int h() { return f1() + f2() * 10 + f3() * 100 + f4() * 1000 + f5() * 10000 + f6() * 100000 + f7() * 1000000 + f8() * 10000000 + f9() * 100000000; }

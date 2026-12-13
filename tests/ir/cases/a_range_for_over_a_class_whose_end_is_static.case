@@ -1,0 +1,11 @@
+struct It {
+  int i, n, hold;
+  It(int k) : i(0), n(k), hold(0) {}
+  It& begin(unsigned long long h = 0) { hold = (int)h; return *this; }
+  static const It& end() { static It e(-1); return e; }
+  bool operator==(const It& o) const { return o.n == -1 ? i >= n : i == o.i; }
+  bool operator!=(const It& o) const { return !(*this == o); }
+  It& operator++() { ++i; return *this; }
+  int operator*() const { return i; }
+};
+int run() { int s = 0; for (int v : It(4)) s += v; return s; }

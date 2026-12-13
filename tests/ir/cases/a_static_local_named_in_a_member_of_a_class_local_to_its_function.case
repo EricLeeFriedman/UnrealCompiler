@@ -1,0 +1,15 @@
+// A static local constant named in a member function of a class local to the function it is
+// declared in: the variable is that function's, not the member's, which is inline (Concert's
+// ResetObjectPropertiesToTemplateValues).
+enum EF : unsigned long long { F_None = 0, F_A = 1, F_B = 2, F_C = 4 };
+struct Base { unsigned long long skip = 0; bool dup = false; virtual ~Base() {} virtual int go() = 0; };
+int outer(int x) {
+  static constexpr EF Mask = (EF)(F_B | F_C);
+  struct W final : Base {
+    W(bool d) { dup = d; skip |= (dup ? F_A : F_None); skip |= Mask; }
+    int go() override { return (int)skip; }
+  };
+  W w(x > 1);
+  return w.go() + x * 100;
+}
+int run() { return outer(1) + outer(2) * 1000; }

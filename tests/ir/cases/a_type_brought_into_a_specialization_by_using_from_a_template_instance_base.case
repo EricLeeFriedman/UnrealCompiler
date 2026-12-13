@@ -1,0 +1,7 @@
+struct Resp { int v; };
+template <bool C> struct Base { using Ref = Resp&; using Num = int; };
+template <class T> struct Query : Base<false> { using typename Base<false>::Ref; };
+template <> struct Query<void> : Base<false> { using typename Base<false>::Ref; using Base<false>::Num; Num twice(Ref r) { return r.v * 2; } };
+struct Plain : Base<true> { using typename Base<true>::Ref; };
+template <class R> int take(typename Query<R>::Ref r) { return r.v; }
+int run() { Resp x = {21}; Query<void>::Ref a = x; Plain::Ref b = x; Query<void>::Num n = 3; Query<void> q = {}; return take<void>(a) + b.v * 10 + n * 1000 + q.twice(x) * 100000; }

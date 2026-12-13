@@ -1,0 +1,6 @@
+// Conversion functions to a type named from the global namespace, "operator ::UINT()", which
+// Unreal's "#define UINT ::UINT" makes of d3dx12's DefaultSampleMask.
+typedef unsigned int UINT;
+namespace N { struct P { int v; }; }
+struct M { operator ::UINT() noexcept { return 7u; } operator ::N::P() const { return ::N::P{5}; } };
+int run() { M m; ::UINT u = m; N::P p = m; return (int)u + p.v * 10; }

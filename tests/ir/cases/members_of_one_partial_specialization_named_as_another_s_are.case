@@ -1,0 +1,29 @@
+template <bool RowMajor, typename Real, int... Dimensions> class Lex {};
+template <typename Real> class Lex<true, Real> {
+public:
+  Lex(int r, int c, Real* m);
+  Real& operator()(int r, int c);
+  int cols() const;
+private:
+  int mR, mC;
+  Real* mM;
+};
+template <typename Real, int R, int C> class Lex<true, Real, R, C> {
+public:
+  Lex(Real* m);
+  Real& operator()(int r, int c);
+private:
+  Real* mM;
+  int mC;
+};
+template <typename Real> Lex<true, Real>::Lex(int r, int c, Real* m) : mR(r), mC(c), mM(m) {}
+template <typename Real> Real& Lex<true, Real>::operator()(int r, int c) { return mM[c + mC * r]; }
+template <typename Real> int Lex<true, Real>::cols() const { return mC + mR * 10; }
+template <typename Real, int R, int C> Lex<true, Real, R, C>::Lex(Real* m) : mM(m), mC(C) {}
+template <typename Real, int R, int C> Real& Lex<true, Real, R, C>::operator()(int r, int c) { return mM[c + C * r]; }
+int run() {
+  float a[6] = {1, 2, 3, 4, 5, 6};
+  Lex<true, float> l(2, 3, a);
+  Lex<true, float, 2, 3> f(a);
+  return (int)l(1, 2) + (int)f(1, 1) * 10 + l.cols() * 100;
+}

@@ -1,0 +1,15 @@
+// Character literals with universal character names, L'\u066B', and wide ones the source spells
+// in UTF-8: their code points, not the letter after the backslash or the first byte.
+static int separator(wchar_t c) {
+    switch (c) {
+        case L'\u066B': return 1;  // Arabic decimal separator
+        case L'\u066C': return 2;  // Arabic group separator
+        case U'\U0001F600' - 0x1F000: return 3;
+        default: return 0;
+    }
+}
+int run() {
+    if (separator(wchar_t(0x66B)) != 1 || separator(wchar_t(0x66C)) != 2 || separator(wchar_t(0x600)) != 3) return 1;
+    if (L'é' != 0xE9 || u'€' != 0x20AC || U'\u20AC' != 0x20AC) return 2;
+    return separator(L'u') == 0 ? 0 : 3;
+}

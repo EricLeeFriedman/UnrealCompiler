@@ -8618,8 +8618,9 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             }
             return picked_result;
         }
-        if (any_list && braces && plain_aggregate(s, self)) {
+        if (any_list && (braces || (!copy_init && argc >= 2)) && plain_aggregate(s, self)) {
             // "T{a, b, {c, d}}" for an aggregate: each initializer makes the member in its place,
+            // as in parentheses, "T(a, {}, b)" (C++20, [dcl.init]/17.6.2.2),
             // a list an object of that member's class by a constructor that is chosen or member by
             // member. (Braces left out around a member that is an aggregate or an array, or a list
             // for a member that is not a class: not followed.)

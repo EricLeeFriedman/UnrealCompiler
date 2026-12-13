@@ -67,6 +67,24 @@ static bool same_tokens(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
     return true;
 }
 
+// Like same_tokens, but the lists may close with ">>" in one and "> >" in the other.
+static bool same_written(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
+    u32 as[256] = {};
+    u32 bs[256] = {};
+    u32 count = written_tokens(p->toks.data, a, a_end, as, 256);
+    if (count > 256 || count != written_tokens(p->toks.data, b, b_end, bs, 256)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        u32 x = as[i] & ~kWrittenSplit;
+        u32 y = bs[i] & ~kWrittenSplit;
+        if (!(as[i] & kWrittenSplit) && !(bs[i] & kWrittenSplit)) {
+            if (!same_tokens(p, x, x + 1, y, y + 1)) return false;
+            continue;
+        }
+        if (p->toks.data[x].kind != Tok::Greater || p->toks.data[y].kind != Tok::Greater) return false;
+    }
+    return true;
+}
+
 // The one token argument `t` (in [t, end)) names, through aliases of one token, "using FReal =
 // FRealDouble;" and "using FRealDouble = double;": the token "double". `t` itself if it is no
 // such name.
@@ -144,7 +162,7 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
                 if (level == 0) break;
             }
         }
-        if (end >= p->toks.count || !same_tokens(p, spec.tok + 2, end, open + 1, close)) continue;
+        if (end >= p->toks.count || !same_written(p, spec.tok + 2, end, open + 1, close)) continue;
         u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), false);
         if (found == 0) return 0;
         *scope = candidates[i];
@@ -192,6 +210,46 @@ static u32 written_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_s
         bool same = end < p->toks.count && same_arguments(p, spec.tok + 2, end, open + 1, close);
         p->scope = saved;
         if (same) return candidate;
+    }
+    return 0;
+}
+
+// "template <int N, class R> R D<R, V<N, R>>::f() { ... }": a member of the specialization of D
+// written with these arguments (">>" or "> >"), which "D<...>::" leads to through the template's
+// scope. That specialization's scope, where the rest of the definition is looked up: the
+// template's own members of the same names, "Result", are not the specialization's. 0 if none is
+// written so.
+static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qualifier_scope) {
+    u32 t = name_tok;
+    if (t < 3 || qualifier_scope == 0 || p->toks.data[t - 1].kind != Tok::ColonColon || p->toks.data[t - 2].kind != Tok::Greater) return 0;
+    u32 close = t - 2;
+    u32 depth = 0;
+    u32 open = close;
+    for (;; --open) {
+        Tok kind = p->toks.data[open].kind;
+        depth += angles_closed(p->toks.data[open]);
+        if (kind == Tok::Less && --depth == 0) break;
+        if (open == 0) return 0;
+    }
+    for (u32 l = p->scopes.data[qualifier_scope].first_link; l != 0; l = p->links.data[l].next) {
+        u32 candidate = p->links.data[l].scope;
+        const Scope& sc = p->scopes.data[candidate];
+        if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
+        const Decl& spec = p->decls.data[sc.owner];
+        if (!(spec.flags & kDeclSpecialization) || spec.tok + 1 >= p->toks.count ||
+            p->toks.data[spec.tok + 1].kind != Tok::Less)
+            continue;
+        u32 end = spec.tok + 1;
+        u32 level = 0;
+        for (; end < p->toks.count; ++end) {
+            Tok kind = p->toks.data[end].kind;
+            if (kind == Tok::Less) ++level;
+            if (u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
+                level -= level < closed ? level : closed;
+                if (level == 0) break;
+            }
+        }
+        if (end < p->toks.count && same_written(p, spec.tok + 2, end, open + 1, close)) return candidate;
     }
     return 0;
 }
@@ -288,8 +346,7 @@ static bool qualified_name_then_name(Parser* p) {
                 continue;
             }
             if (kind == Tok::Less) ++depth;
-            if (kind == Tok::Greater) --depth;
-            if (kind == Tok::GreaterGreater) depth = depth >= 2 ? depth - 2 : 0;
+            if (u32 closed = angles_closed(p->toks.data[p->pos]); closed != 0) depth -= depth < closed ? depth : closed;
             bump(p);
             if (depth == 0) break;
         }
@@ -953,6 +1010,9 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 // specialization, whose bases' names the rest may use.)
                 if (p->head_count == 0 && n.template_qualifiers != 0 && n.fixed_qualifiers == n.template_qualifiers && !d->has_template_args) {
                     u32 specialization = written_specialization_scope(p, n.name_tok, n.scope);
+                    if (specialization != 0) p->scopes.data[redirect].parent = specialization;
+                } else if (p->head_count != 0 && n.template_qualifiers != 0 && !d->has_template_args) {
+                    u32 specialization = written_partial_specialization_scope(p, n.name_tok, n.scope);
                     if (specialization != 0) p->scopes.data[redirect].parent = specialization;
                 }
             }

@@ -416,15 +416,22 @@ static bool qualifier_is_spec(Sema* s, u32 member, u32 spec) {
         DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
         return kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam;
     };
-    u32 a = first;
-    u32 b = less + 1;
-    for (; a < end && b < spec_end; ++a, ++b) {
-        const PpToken& x = tok_at(s, a);
-        const PpToken& y = tok_at(s, b);
-        if (is_param(a) && is_param(b)) continue;
-        if (x.kind != y.kind || (x.kind == Tok::Identifier && x.ident != y.ident)) return false;
+    // (Either may close a list with ">>" where the other has "> >".)
+    u32 as[256] = {};
+    u32 bs[256] = {};
+    u32 a_count = written_tokens(p->toks.data, first, end, as, 256);
+    u32 b_count = written_tokens(p->toks.data, less + 1, spec_end, bs, 256);
+    if (a_count != b_count || a_count > 256) return false;
+    for (u32 i = 0; i < a_count; ++i) {
+        u32 a = as[i] & ~kWrittenSplit;
+        u32 b = bs[i] & ~kWrittenSplit;
+        Tok x = (as[i] & kWrittenSplit) ? Tok::Greater : tok_at(s, a).kind;
+        Tok y = (bs[i] & kWrittenSplit) ? Tok::Greater : tok_at(s, b).kind;
+        if (x != y) return false;
+        if (x != Tok::Identifier || (is_param(a) && is_param(b))) continue;
+        if (tok_at(s, a).ident != tok_at(s, b).ident) return false;
     }
-    return a == end && b == spec_end;
+    return true;
 }
 
 // Whether function template explicit specialization `spec` is the template's instance `inst`:
@@ -2221,8 +2228,7 @@ u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap) {
         Tok kind = tok_at(s, tok).kind;
         if (kind == Tok::LParen) tok = skip_group(s, tok, limit) - 1;
         if (kind == Tok::Less) ++depth;
-        if (kind == Tok::Greater || kind == Tok::GreaterGreater) {
-            u32 closed = kind == Tok::Greater ? 1u : 2u;
+        if (u32 closed = angles_closed(tok_at(s, tok)); closed != 0) {
             if (depth <= closed) after = tok + 1;
             depth -= closed < depth ? closed : depth;
         }
@@ -2938,7 +2944,7 @@ static void template_argument_expansions(Sema* s, u32 first, u32 end, InnerExpan
             arg_start[depth - 1] = tok + 1;
         } else if (depth != 0 && open_kind[depth - 1] == 1 && (kind == Tok::Greater || kind == Tok::GreaterGreater)) {
             --depth;
-            if (kind == Tok::GreaterGreater && depth != 0 && open_kind[depth - 1] == 1) --depth;
+            if (angles_closed(tok_at(s, tok)) == 2 && depth != 0 && open_kind[depth - 1] == 1) --depth;
         } else if (depth != 0 && open_kind[depth - 1] == 1 && kind == Tok::Ellipsis && tok + 1 < end) {
             Tok after = tok_at(s, tok + 1).kind;
             if (after != Tok::Comma && after != Tok::Greater && after != Tok::GreaterGreater) continue;
@@ -4066,8 +4072,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             u32 at = start - 1;
             int depth_angle = 0;
             for (u32 limit = 0; at > 0 && limit < 256; --at, ++limit) {
-                if (tok_is(s, at, Tok::Greater)) ++depth_angle;
-                if (tok_is(s, at, Tok::GreaterGreater)) depth_angle += 2;
+                depth_angle += static_cast<int>(angles_closed(tok_at(s, at)));
                 if (tok_is(s, at, Tok::Less) && --depth_angle == 0) break;
             }
             if (depth_angle != 0 || at < 2 || tok_at(s, at - 1).kind != Tok::Identifier || skip_template_args(s, at) != start) break;

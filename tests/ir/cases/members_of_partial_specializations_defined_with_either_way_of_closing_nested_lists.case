@@ -1,0 +1,75 @@
+// Members of a partial specialization defined outside it, whose qualifier closes nested
+// argument lists with ">>" where the specialization has "> >", or the other way round, are
+// that specialization's: defined, and the names in them ("Result", which the template has too)
+// are the specialization's own.
+namespace gte {
+template <typename Real, typename T0, typename T1>
+class DCPQuery {
+public:
+    struct Result { int x; };
+    Result operator()(T0 const& a, T1 const& b);
+};
+template <int N, typename Real> struct Vector { Real v[N]; };
+template <int N, typename Real> struct Line { Vector<N, Real> origin; };
+template <int N, typename Real> struct Ray { Vector<N, Real> origin; };
+template <typename Real> using Vector3 = Vector<3, Real>;
+template <typename Real> using Line3 = Line<3, Real>;
+
+template <int N, typename Real>
+class DCPQuery<Real, Vector<N, Real>, Line<N, Real>> {
+public:
+    struct Result { Real d; Real e; };
+    Result operator()(Vector<N, Real> const& p, Line<N, Real> const& l);
+};
+template <int N, typename Real>
+typename DCPQuery<Real, Vector<N, Real>, Line<N, Real>>::Result
+DCPQuery<Real, Vector<N, Real>, Line<N, Real>>::operator()(Vector<N, Real> const& point, Line<N, Real> const& line) {
+    Result result;
+    result.d = point.v[0] - line.origin.v[0];
+    result.e = point.v[N - 1];
+    return result;
+}
+
+template <int N, typename Real>
+class DCPQuery<Real, Vector<N, Real>, Ray<N, Real> > {
+public:
+    struct Result { Real d; };
+    Result operator()(Vector<N, Real> const& p, Ray<N, Real> const& r);
+};
+template <int N, typename Real>
+typename DCPQuery<Real, Vector<N, Real>, Ray<N, Real>>::Result
+DCPQuery<Real, Vector<N, Real>, Ray<N, Real>>::operator()(Vector<N, Real> const& point, Ray<N, Real> const& ray) {
+    Result result;
+    result.d = point.v[1] + ray.origin.v[1];
+    return result;
+}
+
+template <int N, typename Real>
+class DCPQuery<Real, Line<N, Real>, Line<N, Real>> {
+public:
+    struct Result { Real d; };
+    Result operator()(Line<N, Real> const& a, Line<N, Real> const& b);
+};
+template <int N, typename Real>
+typename DCPQuery<Real, Line<N, Real>, Line<N, Real> >::Result
+DCPQuery<Real, Line<N, Real>, Line<N, Real> >::operator()(Line<N, Real> const& a, Line<N, Real> const& b) {
+    Result result;
+    result.d = a.origin.v[0] * b.origin.v[0];
+    return result;
+}
+}  // namespace gte
+
+int run() {
+    using namespace gte;
+    Vector3<double> p = {{3, 1, 7}};
+    Line3<double> l = {{{1, 0, 0}}};
+    Ray<3, double> r = {{{0, 4, 0}}};
+    DCPQuery<double, Vector3<double>, Line3<double>> q1;
+    DCPQuery<double, Vector3<double>, Ray<3, double>> q2;
+    DCPQuery<double, Line3<double>, Line3<double>> q3;
+    DCPQuery<double, Vector3<double>, Line3<double>>::Result a = q1(p, l);
+    if (a.d != 2 || a.e != 7) return 1;
+    if (q2(p, r).d != 5) return 2;
+    if (q3(l, l).d != 1) return 3;
+    return 0;
+}

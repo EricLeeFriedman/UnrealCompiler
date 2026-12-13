@@ -1726,8 +1726,7 @@ static bool lambda_own_param(Sema* s, u32 param) {
     i32 depth = 0;
     for (u32 tok = s->p->decls.data[param].tok, steps = 0; tok > 1 && steps < 256; --tok, ++steps) {
         Tok kind = tok_at(s, tok - 1).kind;
-        if (kind == Tok::Greater) ++depth;
-        if (kind == Tok::GreaterGreater) depth += 2;
+        depth += static_cast<i32>(angles_closed(tok_at(s, tok - 1)));
         if (kind == Tok::Less) {
             if (depth == 0) return tok >= 2 && tok_is(s, tok - 2, Tok::RSquare);
             --depth;

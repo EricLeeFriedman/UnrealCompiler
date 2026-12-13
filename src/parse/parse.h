@@ -379,6 +379,25 @@ inline u32 angles_closed(const PpToken& t) {
     return t.kind == Tok::Greater ? 1u + ((t.flags & kPpSplitGreater) != 0) : 0;
 }
 
+// The tokens of [first, end) as written, into `out` (at most `cap`), for comparing two ways of
+// writing the same arguments, "C<V<N>>" and "C<V<N> >": a '>' split off a ">>" has no token of
+// its own, so it is listed as kWrittenSplit | the index of the '>' left of it (`end` may be such
+// a token, whose split '>' is the last of the range). The count, or cap + 1 if there are more.
+inline constexpr u32 kWrittenSplit = 0x80000000u;
+inline u32 written_tokens(const PpToken* toks, u32 first, u32 end, u32* out, u32 cap) {
+    u32 n = 0;
+    for (u32 t = first; t <= end; ++t) {
+        if (toks[t].kind == Tok::Greater && (toks[t].flags & kPpSplitGreater)) {
+            if (n == cap) return cap + 1;
+            out[n++] = kWrittenSplit | t;
+        }
+        if (t == end) break;
+        if (n == cap) return cap + 1;
+        out[n++] = t;
+    }
+    return n;
+}
+
 // #pragma pack from token `tok` on: the maximum field alignment, 0 for the default.
 struct PackChange {
     u32 tok;

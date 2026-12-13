@@ -5792,7 +5792,12 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         // (A class that declares its copy or move assignment is given no
                         // other: what it declares is all there is to choose from, and the one
                         // chosen need not take the value exactly, "ObjectPtr = DerivedPointer".)
-                        if (r.kind == Overload::Chosen && (r.worst == 1 || declares) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+                        // (Or one that takes a value that is no object by standard conversions,
+                        // "Outer = DerivedPointer" by operator=(UObject*): the copy and the move it
+                        // is given would need a conversion of the class's own, which is worse.)
+                        const TypeKind right_kind = canonical_type(s, operands[1].type).kind;
+                        bool standard = r.kind == Overload::Chosen && r.worst == 2 && right_kind != TypeKind::Record && right_kind != TypeKind::Closure && r.user_operands == 0;
+                        if (r.kind == Overload::Chosen && (r.worst == 1 || declares || standard) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                             note = (u64{r.inst} << 32) | r.decl;
                         } else if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated) && r.decl != 0 &&
                                    (canonical_type(s, operands[1].type).kind == TypeKind::Record || canonical_type(s, operands[1].type).kind == TypeKind::Closure) &&

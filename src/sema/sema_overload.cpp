@@ -3424,6 +3424,10 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, bool p
     u32 own_inst = 0;
     QualType own_type = 0;
     bool own_several = false;
+    u32 implicit = 0;  // the one that is not explicit, if one alone is
+    u32 implicit_inst = 0;
+    QualType implicit_type = 0;
+    bool implicit_several = false;
     QualType bool_type = type_builtin(s, Builtin::Bool);
     for (u32 next = 0; next < count; ++next) {
         u32 def = 0;
@@ -3485,6 +3489,14 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, bool p
                 }
             }
             if (chosen != 0 && plain != chosen_type) several = true;
+            if (!has_keyword(s, x, Kw::explicit_)) {
+                if (implicit != 0 && plain != implicit_type) implicit_several = true;
+                if (implicit == 0) {
+                    implicit = x;
+                    implicit_inst = env;
+                    implicit_type = plain;
+                }
+            }
             // (Of "operator T() const&" and "operator T() &&", the first: what an object that
             // is named converts by.)
             if (chosen == 0 || (plain == chosen_type && chosen_rvalue && !(ft.flags & kTypeRefRValue))) {
@@ -3511,6 +3523,13 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, bool p
     if (several && !templates && own != 0 && !own_several) {
         *fn = own;
         *inst = own_inst;
+        return 1;
+    }
+    if (several && !templates && explicit_too && implicit != 0 && !implicit_several) {
+        // (A condition: an explicit one to a type that is not bool is no candidate, [over.match.conv],
+        // "explicit operator UPTRINT()" beside "operator T*()".)
+        *fn = implicit;
+        *inst = implicit_inst;
         return 1;
     }
     if (several || templates) return -1;

@@ -14,32 +14,34 @@ L0:
   store ptr @"??_7FProperty@@6B@", ptr %v30, align 8
   %t0 = getelementptr inbounds i8, ptr %v30, i64 16
   store ptr null, ptr %t0, align 8
-  %t1 = getelementptr inbounds i8, ptr %v30, i64 16
-  store ptr %v30, ptr %t1, align 8
-  %t2 = call ptr @"?get@?$Acc@VFProperty@@$0BI@@@SAPEAPEAVFProperty@@AEAV2@@Z"(ptr %v30)
+  %t1 = getelementptr inbounds i8, ptr %v30, i64 24
+  store ptr null, ptr %t1, align 8
+  %t2 = getelementptr inbounds i8, ptr %v30, i64 16
   store ptr %v30, ptr %t2, align 8
-  %t3 = call i32 @"?pm@@YAPEQFProperty@@HXZ"()
-  %t4 = sext i32 %t3 to i64
-  %t5 = getelementptr inbounds i8, ptr %v30, i64 %t4
-  %t6 = load i32, ptr %t5, align 4
-  store i32 %t6, ptr %v31, align 4
-  %t7 = call ptr @"?get@?$Acc@VFProperty@@$0BA@@@SAPEAPEAVFProperty@@AEAV2@@Z"(ptr %v30)
-  %t8 = load ptr, ptr %t7, align 8
-  %t9 = icmp eq ptr %t8, %v30
-  %t10 = getelementptr inbounds i8, ptr %v30, i64 24
-  %t11 = load ptr, ptr %t10, align 8
-  %t12 = icmp eq ptr %t11, %v30
-  %t13 = zext i1 %t12 to i32
-  %t14 = mul nsw i32 %t13, 2
-  %t15 = zext i1 %t9 to i32
-  %t16 = add nsw i32 %t15, %t14
-  %t17 = load i32, ptr %v31, align 4
-  %t18 = icmp ne i32 %t17, 0
-  %t19 = zext i1 %t18 to i32
-  %t20 = mul nsw i32 %t19, 4
-  %t21 = add nsw i32 %t16, %t20
+  %t3 = call ptr @"?get@?$Acc@VFProperty@@$0BI@@@SAPEAPEAVFProperty@@AEAV2@@Z"(ptr %v30)
+  store ptr %v30, ptr %t3, align 8
+  %t4 = call i32 @"?pm@@YAPEQFProperty@@HXZ"()
+  %t5 = sext i32 %t4 to i64
+  %t6 = getelementptr inbounds i8, ptr %v30, i64 %t5
+  %t7 = load i32, ptr %t6, align 4
+  store i32 %t7, ptr %v31, align 4
+  %t8 = call ptr @"?get@?$Acc@VFProperty@@$0BA@@@SAPEAPEAVFProperty@@AEAV2@@Z"(ptr %v30)
+  %t9 = load ptr, ptr %t8, align 8
+  %t10 = icmp eq ptr %t9, %v30
+  %t11 = getelementptr inbounds i8, ptr %v30, i64 24
+  %t12 = load ptr, ptr %t11, align 8
+  %t13 = icmp eq ptr %t12, %v30
+  %t14 = zext i1 %t13 to i32
+  %t15 = mul nsw i32 %t14, 2
+  %t16 = zext i1 %t10 to i32
+  %t17 = add nsw i32 %t16, %t15
+  %t18 = load i32, ptr %v31, align 4
+  %t19 = icmp ne i32 %t18, 0
+  %t20 = zext i1 %t19 to i32
+  %t21 = mul nsw i32 %t20, 4
+  %t22 = add nsw i32 %t17, %t21
   call void @"??1FField@@UEAA@XZ"(ptr %v30)
-  ret i32 %t21
+  ret i32 %t22
 }
 
 define linkonce_odr dso_local ptr @"?get@?$Acc@VFProperty@@$0BI@@@SAPEAPEAVFProperty@@AEAV2@@Z"(ptr %a0) comdat {

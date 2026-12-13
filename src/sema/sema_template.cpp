@@ -4370,8 +4370,20 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
     if (!class_pattern(s, class_decl, inst, &def, &env, why)) return *why == Why::Incomplete ? Found::No : Found::Unknown;
     u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
-    if (found != nullptr && *found != 0) {
-        *decl = *found;
+    u32 member = found != nullptr ? *found : 0;
+    for (u32 i = 0; i < s->incomplete_count && member != 0; ++i) {
+        // (Inside a class, where a type alias is written, "using InternalBaseType = typename
+        // TGetBaseTypeHelper<T>::Type;": only the members declared before it are its own yet, and
+        // a name declared after it is a base's, "T::DerivedType" the base's DerivedType.)
+        const IncompleteClass& open = s->incomplete[i];
+        if (def != open.decl || env != open.inst) continue;
+        for (u32 steps = 0; member != 0 && steps < 256 && (p->decls.data[member].scope != scope || p->decls.data[member].tok >= open.before); ++steps) {
+            member = p->decls.data[member].prev_named;
+        }
+        if (member != 0 && (p->decls.data[member].scope != scope || p->decls.data[member].tok >= open.before)) member = 0;
+    }
+    if (member != 0) {
+        *decl = member;
         *member_inst = env;
         return Found::Yes;
     }

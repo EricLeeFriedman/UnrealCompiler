@@ -1,0 +1,18 @@
+template <class T> struct Helper {
+  template <class I> static typename I::DerivedType Test(const typename I::DerivedType*);
+  template <class I> static void Test(...);
+  using Type = decltype(Test<T>(nullptr));
+};
+template <class T, class B> struct Init { static int Do() { return B::Id(); } };
+template <class T> struct Init<T, void> { static int Do() { return 0; } };
+struct Root {
+  using Base = typename Helper<Root>::Type;
+  using DerivedType = Root;
+  static int Id() { return 1 + Init<Root, Base>::Do(); }
+};
+struct Mid : Root {
+  using Base = typename Helper<Mid>::Type;
+  using DerivedType = Mid;
+  static int Id() { return 10 + Init<Mid, Base>::Do(); }
+};
+int run() { return Mid::Id(); }

@@ -6712,6 +6712,17 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr index = type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
+            if (oc.kind == TypeKind::Record && index.type == 0 && !t->in_template && p->nodes.data[index_node].kind == NodeKind::InitList) {
+                // "m[{a, b}]": the operator[] the list makes an argument for (fTetWild's
+                // "map_edge_to_intersecting_point[{{v1_id, v2_id}}]").
+                Expr list = list_argument(t, index_node, depth + 1);
+                if (!list.is_list) return unknown();
+                Expr operands[2] = {object, list};
+                OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
+                if (r.kind != Overload::Chosen) return unknown();
+                note_callee(s, node_key(t, node), r.decl, r.inst);
+                return r.value;
+            }
             if (oc.kind == TypeKind::Record) {
                 if (t->in_template && index.type == 0) return unknown();
                 // (The function chosen is kept by the node, for whoever generates the call.)

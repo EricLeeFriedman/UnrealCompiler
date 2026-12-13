@@ -4111,7 +4111,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_round", Builtin::Double},     {"__builtin_roundf", Builtin::Float},    {"__builtin_roundl", Builtin::LongDouble},
         {"__builtin_copysign", Builtin::Double},  {"__builtin_copysignf", Builtin::Float}, {"__builtin_copysignl", Builtin::LongDouble},
         {"__builtin_isnan", Builtin::Int},        {"__builtin_isinf", Builtin::Int},       {"__builtin_isfinite", Builtin::Int},
-        {"__builtin_isnormal", Builtin::Int},     {"__builtin_signbit", Builtin::Int},
+        {"__builtin_isnormal", Builtin::Int},     {"__builtin_signbit", Builtin::Int},     {"__builtin_fpclassify", Builtin::Int},
         {"__rdtsc", Builtin::ULongLong},          {"__builtin_readcyclecounter", Builtin::ULongLong},
         {"__builtin_ia32_tpause", Builtin::UChar}, {"__builtin_ia32_umwait", Builtin::UChar}, {"__builtin_ia32_umonitor", Builtin::Void},
     };
@@ -4187,6 +4187,27 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         Expr operand = type_expr(t, first_arg, depth + 1);
         if (operand.type == 0 || s->p->nodes.data[first_arg].next != 0 || canonical_type(s, operand.type).kind != TypeKind::Pointer) return unknown();
         return prvalue(canonical(s, operand.type) & ~kQualMask);
+    }
+    if (text.len > 7 && std::memcmp(text.data, "__sync_", 7) == 0) {
+        // GCC's older atomic operations on what a pointer to a whole number points to:
+        // "__sync_fetch_and_add(p, v)" gives what was there, "__sync_add_and_fetch(p, v)" what
+        // is there after, "__sync_val_compare_and_swap(p, expected, desired)" what was there and
+        // "__sync_bool_compare_and_swap" whether it exchanged.
+        Str rest = Str{text.data + 7, text.len - 7};
+        Expr first = type_expr(t, first_arg, depth + 1);
+        if (first.type == 0) return unknown();
+        const Type pointer = canonical_type(s, first.type);
+        if (pointer.kind != TypeKind::Pointer) return unknown();
+        QualType pointee = canonical(s, pointer.a) & ~kQualMask;
+        const Type pc = canonical_type(s, pointee);
+        if (pc.kind != TypeKind::Builtin || !builtin_is_integer(pc.builtin) || pc.builtin == Builtin::Bool) return unknown();
+        static const char* const gives_value[] = {"fetch_and_add", "fetch_and_sub", "fetch_and_and", "fetch_and_or", "fetch_and_xor", "add_and_fetch",
+                                                  "sub_and_fetch", "and_and_fetch", "or_and_fetch", "xor_and_fetch", "val_compare_and_swap", "lock_test_and_set"};
+        for (const char* known : gives_value) {
+            if (str_eq(rest, str_from_cstr(known))) return prvalue(pointee);
+        }
+        if (str_eq(rest, str_lit("bool_compare_and_swap"))) return prvalue(type_builtin(s, Builtin::Bool));
+        return unknown();
     }
     // (C11's, "__c11_atomic_store(p, v, order)" on what an "_Atomic T*" points to, are the same.)
     bool c11 = text.len > 13 && std::memcmp(text.data, "__c11_atomic_", 13) == 0;

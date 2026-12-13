@@ -1,0 +1,21 @@
+// Braces left out around a class's unnamed union, which takes one initializer for its first
+// member, and around the anonymous struct that is a union's first member (uFBX's
+// "ufbx_vec2 v = { 0, 0 }" of "union { struct { ufbx_real x, y; }; ufbx_real v[2]; }"), and
+// around each element of an array of a class ("ufbx_real_list v[3] = { 0 }").
+typedef unsigned long long size_t_;
+struct vec2 { union { struct { double x, y; }; double v[2]; }; };
+struct vec3 { union { struct { double x, y, z; }; double v[3]; }; };
+struct mat { union { struct { double m00, m10, m20; double m01, m11, m21; }; vec3 cols[2]; double v[6]; }; };
+struct tagged { union { double a; int b; }; double c; };
+struct list { double* data; size_t_ count; double& operator[](size_t_ i) const { return data[i]; } };
+int run() {
+  vec2 a = {1, 2};
+  vec2 b = {{3, 4}};
+  mat m = {1, 0, 0, 0, 5, 0};
+  tagged t = {6, 7};
+  tagged u = {8};
+  list l[3] = {0};
+  list k[2] = {nullptr, 2, nullptr, 3};
+  bool flags[3] = {0};
+  return (int)(a.y + b.x * 10 + m.m11 * 100 + m.cols[1].y + t.c * 1000 + t.a + u.a * 10000 + u.c + l[1].count + k[1].count * 100000 + flags[2]);
+}

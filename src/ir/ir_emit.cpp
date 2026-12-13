@@ -7594,10 +7594,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    u32 args[4] = {};
+    u32 args[6] = {};
     u32 argc = 0;
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
-        if (argc < 4) args[argc] = arg;
+        if (argc < 6) args[argc] = arg;
         ++argc;
     }
     *handled = true;
@@ -7720,6 +7720,44 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = zext i1 %.*s to i32\n", S(v.text), S(truth));
             return v;
         }
+        if (str_eq(rest, str_lit("fpclassify")) && argc == 6) {
+            // (nan, infinite, normal, subnormal, zero, x): which of the first five x is.
+            Str kinds[5] = {};
+            for (u32 i = 0; i < 5; ++i) {
+                kinds[i] = to_scalar(e, rvalue(e, args[i]), Scalar{kInt, 32, true}, false);
+                if (e->why != nullptr) return Val{};
+            }
+            Val x = rvalue(e, args[5]);
+            if (e->why != nullptr) return Val{};
+            if (x.scalar.kind != kFloat) return fail(e, "a classification of a number that is not floating");
+            bool f32 = x.scalar.bits == 32;
+            const char* ty = f32 ? "float" : "double";
+            Str value = to_scalar(e, x, x.scalar, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            char* declaration = static_cast<char*>(arena_push(e->scratch, 64, 1));
+            std::snprintf(declaration, 64, "%s @llvm.fabs.%s(%s)", ty, f32 ? "f32" : "f64", ty);
+            use_intrinsic(e, declaration);
+            Str zero = temp_name(e);
+            Str nan = temp_name(e);
+            Str magnitude = temp_name(e);
+            Str inf = temp_name(e);
+            Str normal = temp_name(e);
+            putf(e->out, "  %.*s = fcmp oeq %s %.*s, 0.000000e+00\n", S(zero), ty, S(value));
+            putf(e->out, "  %.*s = fcmp uno %s %.*s, %.*s\n", S(nan), ty, S(value), S(value));
+            putf(e->out, "  %.*s = call %s @llvm.fabs.%s(%s %.*s)\n", S(magnitude), ty, f32 ? "f32" : "f64", ty, S(value));
+            putf(e->out, "  %.*s = fcmp oeq %s %.*s, 0x7FF0000000000000\n", S(inf), ty, S(magnitude));
+            putf(e->out, "  %.*s = fcmp uge %s %.*s, %s\n", S(normal), ty, S(magnitude), f32 ? "0x3810000000000000" : "0x0010000000000000");
+            Str by_size = temp_name(e);
+            Str by_inf = temp_name(e);
+            Str by_nan = temp_name(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(by_size), S(normal), S(kinds[2]), S(kinds[3]));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(by_inf), S(inf), S(kinds[1]), S(by_size));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(by_nan), S(nan), S(kinds[0]), S(by_inf));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(v.text), S(zero), S(kinds[4]), S(by_nan));
+            return v;
+        }
         // memcpy and memmove: LLVM's own, giving the destination.
         bool memcpy = str_eq(rest, str_lit("memcpy"));
         if ((memcpy || str_eq(rest, str_lit("memmove"))) && argc == 3) {
@@ -7778,6 +7816,60 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Val pointer = rvalue(e, args[0]);
         if (e->why != nullptr) return Val{};
         return convert(e, pointer, type, false);
+    }
+    if (name.len > 7 && std::memcmp(name.data, "__sync_", 7) == 0) {
+        // GCC's older atomic operations, always in the strictest order: "__sync_fetch_and_add(p,
+        // v)" gives what was there and "__sync_add_and_fetch(p, v)" that combined with v again;
+        // "__sync_val_compare_and_swap(p, expected, desired)" gives what was there and the
+        // "bool" one whether it exchanged.
+        Str rest = Str{name.data + 7, name.len - 7};
+        const Type pointer = argc != 0 ? canonical_type(s, body_expr(&e->typer, args[0]).type) : Type{};
+        if (pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
+        QualType held = canonical(s, pointer.a) & ~kQualMask;
+        Scalar sc = scalar_of(s, held);
+        if (sc.kind != kInt) return fail(e, "an atomic operation on this");
+        const char* ty = reg_type(sc);
+        u32 align = scalar_align(sc);
+        static const char* const operations[] = {"add", "sub", "and", "or", "xor"};
+        const char* operation = nullptr;
+        bool after = false;
+        for (const char* op : operations) {
+            Str o = str_from_cstr(op);
+            if (rest.len == 10 + o.len && std::memcmp(rest.data, "fetch_and_", 10) == 0 && std::memcmp(rest.data + 10, o.data, o.len) == 0) operation = op;
+            if (rest.len == 10 + o.len && std::memcmp(rest.data, o.data, o.len) == 0 && std::memcmp(rest.data + o.len, "_and_fetch", 10) == 0) {
+                operation = op;
+                after = true;
+            }
+        }
+        if (str_eq(rest, str_lit("lock_test_and_set"))) operation = "xchg";
+        if (operation != nullptr && argc == 2) {
+            Val place = rvalue(e, args[0]);
+            Val operand = convert(e, rvalue(e, args[1]), held, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(v.text), operation, S(place.text), ty, S(operand.text), align);
+            if (after) {
+                Str was = v.text;
+                v.text = temp_name(e);
+                putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(v.text), operation, ty, S(was), S(operand.text));
+            }
+            return v;
+        }
+        bool gives_value = str_eq(rest, str_lit("val_compare_and_swap"));
+        if ((gives_value || str_eq(rest, str_lit("bool_compare_and_swap"))) && argc == 3) {
+            Val place = rvalue(e, args[0]);
+            Val expected = convert(e, rvalue(e, args[1]), held, false);
+            Val desired = convert(e, rvalue(e, args[2]), held, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            Str pair = temp_name(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = cmpxchg ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), S(place.text), ty, S(expected.text), ty, S(desired.text), align);
+            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, %u\n", S(v.text), ty, S(pair), gives_value ? 0u : 1u);
+            return v;
+        }
+        return fail(e, "an atomic operation not generated yet");
     }
     bool c11 = name.len > 13 && std::memcmp(name.data, "__c11_atomic_", 13) == 0;
     if (c11 || (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0)) {
@@ -9446,6 +9538,8 @@ void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, 
 // The same from the items of a list from `first_item` on. `elided`: the array is a member of
 // an aggregate written without its own braces ("std::array<int, 2> a{1, 2}"), and takes as
 // many items as it has elements; the item after those is returned, 0 if none is left.
+bool takes_elided(Emit* e, u32 item, QualType type);
+u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -9522,7 +9616,16 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
         ++index;
     };
     u32 item = first_item;
-    for (; item != 0 && e->why == nullptr && !(elided && index == c.b); item = p->nodes.data[item].next) {
+    bool class_elements = canonical_type(s, c.a).kind == TypeKind::Record;
+    for (u32 next = 0; item != 0 && e->why == nullptr && !(elided && index == c.b); item = next) {
+        next = p->nodes.data[item].next;
+        if (class_elements && index < c.b && p->nodes.data[item].kind != NodeKind::Pack && takes_elided(e, item, c.a & ~kQualMask)) {
+            // An element of a class with its braces left out: its members are the items from
+            // here on ("ufbx_real_list v[3] = { 0 }").
+            next = list_items_into(e, item, offset_address(e, to, index * element_size), c.a & ~kQualMask, true);
+            ++index;
+            continue;
+        }
         if (p->nodes.data[item].kind != NodeKind::Pack) {
             element_from(item);
             continue;
@@ -9551,7 +9654,9 @@ void list_into(Emit* e, u32 list, Str to, QualType type) {
     // (A union takes one initializer, for its first member.)
     const RecordLayout* layout = plain_layout(e->s, type);
     if (layout != nullptr && (layout->flags & kLayoutUnion) && items.first != items.last) {
-        fail(e, "a list of several initializers for a union");
+        // (Unless its first member takes them all, its braces left out: "{ 1, 2 }" for
+        // "union { struct { float x, y; }; float v[2]; }".)
+        if (list_items_into(e, items.first, to, type, true) != 0 && e->why == nullptr) fail(e, "a list of several initializers for a union");
         return;
     }
     // ("{}" for a class with virtual functions, which is no aggregate: zeros, then what the
@@ -9571,7 +9676,10 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     const Parser* p = s->p;
     if (p->nodes.data[item].kind == NodeKind::InitList || p->nodes.data[item].kind == NodeKind::Designator) return false;
     const RecordLayout* layout = plain_layout(s, type);
-    if (layout == nullptr || (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic | kLayoutUnion)) || layout->vbase_count != 0) return false;
+    if (layout == nullptr || (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic)) || layout->vbase_count != 0) return false;
+    // (A union takes one of them, for its first member: "{ 5, 6 }" for "struct { union { float
+    // a; int b; }; float c; }".)
+    if ((layout->flags & kLayoutUnion) && layout->field_count == 0) return false;
     if (p->nodes.data[item].kind == NodeKind::Pack) return true;
     Expr written = body_expr(&e->typer, item);
     if (written.type == 0) return false;

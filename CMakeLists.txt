@@ -35,6 +35,26 @@ if(UC_LTO)
     endif()
 endif()
 
+# Profile-guided optimization of the Release config, on top of UC_LTO (tools/bench/pgo.py runs the
+# whole sequence): "generate" builds the instrumented compiler that writes a profile while it
+# compiles the training files; "use" builds the shipping one from that profile.
+# - clang and clang-cl: UC_PGO_PROFILE is the merged .profdata (llvm-profdata merge).
+# - MSVC: the profile is the .pgd and .pgc files beside each executable, as /GENPROFILE writes
+#   them; "use" relinks in the same build directory, so the compiled code matches the .pgd.
+# - gcc: the .gcda files beside the objects; "use" rebuilds in the same build directory.
+set(UC_PGO "" CACHE STRING "Profile-guided optimization of the Release config: empty, 'generate' or 'use'")
+set_property(CACHE UC_PGO PROPERTY STRINGS "" generate use)
+set(UC_PGO_PROFILE "" CACHE FILEPATH "clang/clang-cl: the merged .profdata UC_PGO=use reads (MSVC and gcc: not used)")
+if(NOT UC_PGO STREQUAL "" AND NOT UC_PGO STREQUAL "generate" AND NOT UC_PGO STREQUAL "use")
+    message(FATAL_ERROR "UC_PGO must be empty, 'generate' or 'use'")
+endif()
+if(NOT UC_PGO STREQUAL "" AND NOT UC_LTO)
+    message(FATAL_ERROR "UC_PGO needs UC_LTO=ON (MSVC's profile-guided optimization is part of /LTCG)")
+endif()
+if(UC_PGO STREQUAL "use" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT EXISTS "${UC_PGO_PROFILE}")
+    message(FATAL_ERROR "UC_PGO=use: UC_PGO_PROFILE '${UC_PGO_PROFILE}' does not exist")
+endif()
+
 # ---- uc_build_flags: compile options every target in this repo links -----------------------
 
 add_library(uc_build_flags INTERFACE)
@@ -74,6 +94,39 @@ else()
     elseif(NOT UC_SANITIZE STREQUAL "")
         message(FATAL_ERROR "UC_SANITIZE must be empty, 'address' or 'thread'")
     endif()
+endif()
+
+set(uc_release "$<CONFIG:Release>")
+if(UC_PGO STREQUAL "generate" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(uc_build_flags INTERFACE "$<${uc_release}:-fprofile-instr-generate>")
+    if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        # clang-cl compiles, link.exe or lld-link links: the profile runtime by name, from
+        # clang's own library directory.
+        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" /clang:-print-resource-dir
+                        OUTPUT_VARIABLE uc_clang_resource_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
+        target_link_directories(uc_build_flags INTERFACE "${uc_clang_resource_dir}/lib/windows")
+        target_link_libraries(uc_build_flags INTERFACE "$<${uc_release}:clang_rt.profile-x86_64.lib>")
+    else()
+        target_link_options(uc_build_flags INTERFACE "$<${uc_release}:-fprofile-instr-generate>")
+    endif()
+elseif(UC_PGO STREQUAL "use" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # (Code the training never ran, and code changed since, is optimized as without a profile.)
+    target_compile_options(uc_build_flags INTERFACE "$<${uc_release}:-fprofile-instr-use=${UC_PGO_PROFILE}>"
+        "$<${uc_release}:-Wno-profile-instr-unprofiled>" "$<${uc_release}:-Wno-profile-instr-out-of-date>"
+        "$<${uc_release}:-Wno-profile-instr-missing>" "$<${uc_release}:-Wno-backend-plugin>")
+elseif(UC_PGO STREQUAL "generate" AND MSVC)
+    target_link_options(uc_build_flags INTERFACE "$<${uc_release}:/GENPROFILE>")
+elseif(UC_PGO STREQUAL "use" AND MSVC)
+    target_link_options(uc_build_flags INTERFACE "$<${uc_release}:/USEPROFILE>")
+elseif(UC_PGO STREQUAL "generate" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(uc_build_flags INTERFACE "$<${uc_release}:-fprofile-generate>" "$<${uc_release}:-fprofile-update=atomic>")
+    target_link_options(uc_build_flags INTERFACE "$<${uc_release}:-fprofile-generate>")
+elseif(UC_PGO STREQUAL "use" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(uc_build_flags INTERFACE "$<${uc_release}:-fprofile-use>" "$<${uc_release}:-fprofile-partial-training>"
+        "$<${uc_release}:-Wno-missing-profile>" "$<${uc_release}:-Wno-coverage-mismatch>")
+    target_link_options(uc_build_flags INTERFACE "$<${uc_release}:-fprofile-use>")
+elseif(NOT UC_PGO STREQUAL "")
+    message(FATAL_ERROR "UC_PGO: profile-guided optimization is set up for clang, clang-cl, MSVC and gcc only")
 endif()
 
 find_package(Threads REQUIRED)

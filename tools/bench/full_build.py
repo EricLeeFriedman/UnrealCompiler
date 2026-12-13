@@ -428,9 +428,9 @@ def cmd_build(args) -> int:
                 swapped += 1
             else:
                 backends[o["backend"]] = {"object": o["object"], "ll": str(ll)}
-                if not args.incremental:
-                    # A module LLVM rejects goes to clang-cl too, when LLVM says so.
-                    plan["Actions"][by_id[o["backend"]]] = backend_or_clang_cl(plan["Actions"][by_id[o["backend"]]], originals[str(o["backend"])])
+                # A module LLVM rejects goes to clang-cl too, when LLVM says so. (Under
+                # --incremental as well: the step is skipped by its whole command, this one.)
+                plan["Actions"][by_id[o["backend"]]] = backend_or_clang_cl(plan["Actions"][by_id[o["backend"]]], originals[str(o["backend"])])
         # Shared inline functions, here rather than as actions, among the modules that stay ours
         # (one that went back to clang-cl can't own a function), and before --incremental reads them.
         shares = {g["action"] for g in summary.get("share", [])}

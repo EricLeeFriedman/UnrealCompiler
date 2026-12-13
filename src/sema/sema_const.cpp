@@ -4146,11 +4146,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
 // A string's characters, put in the cells at `base` (its length first): kept among the
 // constants' objects, as a string lives as long as the program (a pointer to it outlives the
 // call that named it), and *out a pointer to its first.
-static bool string_out(Eval* e, u32 base, Value* out) {
+static bool string_out(Eval* e, u32 base, Value* out, Builtin element = Builtin::Char) {
     Sema* s = e->s;
     Cells* cells = e->cells;
     u32 length = static_cast<u32>(cells->data[base].bits);
-    QualType array = type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length, false);
+    QualType array = type_array(s, type_builtin(s, element) | kQualConst, length, false);
     u32 kept = persist_block(s, array, cells->data + base + 1, length);
     cells->count = base;
     if (kept == 0) return fail(e, Why::Constant);
@@ -4162,7 +4162,21 @@ static bool string_out(Eval* e, u32 base, Value* out) {
 bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     Cells* cells = e->cells;
-    if (cells == nullptr || cells->count >= cells->cap) return fail(e, Why::Constant);
+    if (cells == nullptr) {
+        // (Outside a call, "constexpr auto Name = TEXT(\"x.dll\");": its characters are put in
+        // cells of their own first. They are kept as a string's always are.)
+        Temp temp = temp_begin(&s->scratch);
+        Cells own = {};
+        own.cap = 1024;
+        own.data = push_array<Value>(&s->scratch, own.cap);
+        e->cells = &own;
+        bool ok = eval_string(e, n, out, depth);
+        if (ok && is_record_value(s, *out) && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+        e->cells = nullptr;
+        temp_end(temp);
+        return ok;
+    }
+    if (cells->count >= cells->cap) return fail(e, Why::Constant);
     QualType char_type = type_builtin(s, Builtin::Char);
     if (n.extra == n.tok + 1 && kw_at(s, n.tok) == Kw::func_name) {
         // "__PRETTY_FUNCTION__" in the function being run: its name, as clang has it.
@@ -4183,11 +4197,17 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         if (!fits) return fail(e, Why::Constant);
         return string_out(e, base, out);
     }
+    // (A wide string, L"x.dll", if any of its pieces is one: UTF-16 units, as wchar_t is on
+    // Windows.)
+    bool wide = false;
+    for (u32 t = n.tok; t < n.extra; ++t) wide = wide || tok_at(s, t).kind == Tok::WideStringLiteral;
+    Builtin element = wide ? Builtin::WChar : Builtin::Char;
+    if (wide) char_type = type_builtin(s, element);
     u32 base = cells->count++;
     u64 length = 0;
     auto push = [&](u64 unit) -> bool {
         if (cells->count >= cells->cap) return false;
-        Value v = make_value(static_cast<u64>(static_cast<i64>(static_cast<i8>(unit))), 32, false);
+        Value v = make_value(wide ? unit : static_cast<u64>(static_cast<i64>(static_cast<i8>(unit))), 32, false);
         v.type = char_type;
         cells->data[cells->count++] = v;
         ++length;
@@ -4197,12 +4217,16 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 suffixed = 0;
     for (u32 t = n.tok; t < n.extra && ok; ++t) {
         const PpToken& tok = tok_at(s, t);
-        if (tok.kind != Tok::StringLiteral || ((tok.flags & kTokHasUdSuffix) && suffixed != 0)) {
+        if ((tok.kind != Tok::StringLiteral && tok.kind != Tok::WideStringLiteral) || ((tok.flags & kTokHasUdSuffix) && suffixed != 0)) {
             ok = false;
             break;
         }
         Temp temp = temp_begin(&s->scratch);
         Str text = pp_spelling(s->p->pp, &s->scratch, tok);
+        if (tok.kind == Tok::WideStringLiteral && text.len != 0 && text.data[0] == 'L') {
+            ++text.data;
+            --text.len;
+        }
         if (tok.flags & kTokHasUdSuffix) {
             // ("abc"_x: the characters before the suffix.)
             suffixed = t;
@@ -4211,6 +4235,20 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         ok = text.len >= 2 && text.data[0] == '"' && text.data[text.len - 1] == '"';
         for (u64 at = 1; ok && at + 1 < text.len;) {
             u8 c = static_cast<u8>(text.data[at++]);
+            if (c != '\\' && wide && c >= 0x80) {
+                // (A character the source spells in UTF-8: its code point, in one or two units.)
+                u32 extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+                u32 point = c & (0x3F >> extra);
+                for (u32 k = 0; k < extra && at + 1 < text.len; ++k) point = (point << 6) | (static_cast<u8>(text.data[at++]) & 0x3F);
+                if (extra == 0) {
+                    ok = false;
+                } else if (point >= 0x10000) {
+                    ok = push(0xD800 + ((point - 0x10000) >> 10)) && push(0xDC00 + ((point - 0x10000) & 0x3FF));
+                } else {
+                    ok = push(point);
+                }
+                continue;
+            }
             if (c != '\\') {
                 ok = push(c);
                 continue;
@@ -4239,6 +4277,23 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                         value = value * 16 + digit;
                     }
                     break;
+                case 'u':
+                case 'U':
+                    // (A universal character name in a wide string: its code point, in one or
+                    // two units.)
+                    for (u32 k = 0; ok && k < (escape == 'u' ? 4u : 8u); ++k, ++at) {
+                        char h = at + 1 < text.len ? text.data[at] : 'g';
+                        u32 digit = h >= '0' && h <= '9' ? static_cast<u32>(h - '0') : h >= 'a' && h <= 'f' ? static_cast<u32>(h - 'a' + 10)
+                                    : h >= 'A' && h <= 'F' ? static_cast<u32>(h - 'A' + 10) : 99u;
+                        ok = digit != 99;
+                        value = value * 16 + digit;
+                    }
+                    if (ok && wide && value >= 0x10000 && value <= 0x10FFFF) {
+                        ok = push(0xD800 + ((value - 0x10000) >> 10));
+                        value = 0xDC00 + ((value - 0x10000) & 0x3FF);
+                    }
+                    ok = ok && wide;
+                    break;
                 default:
                     if (escape >= '0' && escape <= '7') {
                         value = static_cast<u64>(escape - '0');
@@ -4248,7 +4303,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                     }
                     break;
             }
-            ok = ok && value <= 255 && push(value);
+            ok = ok && value <= (wide ? 0xFFFFu : 255u) && push(value);
         }
         temp_end(temp);
     }
@@ -4258,11 +4313,11 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         return fail(e, Why::Constant);
     }
     cells->data[base] = make_value(length, 64, true);
-    if (suffixed == 0) return string_out(e, base, out);
+    if (suffixed == 0) return string_out(e, base, out, element);
     // "abc"_PrivateASV: what the literal operator returns for the first character and the
     // number of characters, without the zero that ends them.
     Value args[2] = {};
-    if (!string_out(e, base, &args[0])) return false;
+    if (!string_out(e, base, &args[0], element)) return false;
     args[0].type = type_pointer(s, char_type | kQualConst);
     args[1] = make_value(length - 1, 64, true);
     args[1].type = type_builtin(s, Builtin::ULongLong);
@@ -4908,6 +4963,13 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (static_cast<Tok>(n.op) == Tok::Amp && referred_place(e, n.first, out)) return true;
             Value v = {};
             if (!eval(e, n.first, &v, depth + 1)) return false;
+            if (static_cast<Tok>(n.op) == Tok::Exclaim && is_record_value(s, v)) {
+                // ("!std::is_same<V, ESkip>()": of the bool its conversion function gives.)
+                Value b = {};
+                if (!cast_by_conversion(e, v, type_builtin(s, Builtin::Bool), &b, depth + 1)) return false;
+                *out = bool_value(s, b.bits == 0);
+                return true;
+            }
             if (static_cast<Tok>(n.op) == Tok::Exclaim && v.object != 0 && !is_record_value(s, v)) {
                 *out = bool_value(s, false);  // ("!p" of a pointer into an array: it is not null)
                 return true;
@@ -5091,6 +5153,20 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (n.kind == NodeKind::Construct && e->cells != nullptr && (made == TypeKind::Record || made == TypeKind::Vector)) {
                 // An object of a class, made in the call's cells.
                 return local_object(e, type, node, out, depth);
+            }
+            if (n.kind == NodeKind::Construct && made == TypeKind::Record) {
+                // (Outside a call, "!std::is_same<V, ESkip>()" in an if constexpr: made in cells of
+                // its own, and kept, as a call's result is.)
+                Temp temp = temp_begin(&s->scratch);
+                Cells own = {};
+                own.cap = 1024;
+                own.data = push_array<Value>(&s->scratch, own.cap);
+                e->cells = &own;
+                bool ok = local_object(e, type, node, out, depth);
+                if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+                e->cells = nullptr;
+                temp_end(temp);
+                return ok;
             }
             Value v = {};
             if (operand == 0) {

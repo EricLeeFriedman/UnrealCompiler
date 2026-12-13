@@ -1,0 +1,15 @@
+// __has_unique_object_representations of unions, and of classes holding an unnamed one
+// (MaterialIREmitter.h's if constexpr on FScreenTextureExtern): known when each member is all of
+// the union's bits.
+enum class K : unsigned char { A, B };
+enum class E1 : int { X };
+enum class E2 : int { Y };
+struct N { int a; int b; };
+struct S1 { K kind; union { E1 e1; E2 e2; }; N name; };
+union U1 { int a; unsigned b; };
+union U2 { int a; char c; };
+struct S2 { int k; union { int a; unsigned b; }; };
+int run() {
+  return __has_unique_object_representations(S1) * 1 + __has_unique_object_representations(U1) * 2 +
+         __has_unique_object_representations(U2) * 4 + __has_unique_object_representations(S2) * 8;
+}

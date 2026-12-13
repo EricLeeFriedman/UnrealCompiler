@@ -541,9 +541,26 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth) {
     if (copyable != Answer::Yes) return -2;
     const RecordLayout* layout = layout_of(s, c.a, c.d, why);
     if (layout == nullptr) return -2;
-    if (layout->flags & kLayoutUnion) return -2;
     if (layout->vbase_count != 0) return -1;
     const Parser* p = s->p;
+    if (layout->flags & kLayoutUnion) {
+        // (A union: when each member's bits are all of it, [meta.unary.prop]'s rule as clang
+        // has it.)
+        if (layout->field_count == 0) return -1;
+        for (u32 i = 0; i < layout->field_count; ++i) {
+            u32 field = s->field_decls.data[layout->first_field + i];
+            bool is_bit_field = false;
+            if (p->decls.data[field].kind == DeclKind::Field) {
+                field_bit_width(s, field, layout->inst, &is_bit_field);
+                if (is_bit_field) return -2;
+            }
+            QualType member = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : type_record(s, tag_key(s, field), layout->inst);
+            i64 bits = unique_bits(s, member, why, depth + 1);
+            if (bits < 0) return bits;
+            if (bits != static_cast<i64>(layout->size) * 8) return -1;
+        }
+        return static_cast<i64>(layout->size) * 8;
+    }
     i64 total = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];

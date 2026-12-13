@@ -18363,10 +18363,10 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst) {
         u64 count = 1;
         QualType element = canonical(s, held) & ~kQualMask;
         for (u32 depth = 0; depth < 16 && canonical_type(s, element).kind == TypeKind::Array; ++depth) {
-            const Type at = canonical_type(s, element);
-            if (at.b == 0 || (at.flags & kTypeIncomplete)) break;
-            count *= at.b;
-            element = canonical(s, at.a) & ~kQualMask;
+            const Type level = canonical_type(s, element);
+            if (level.b == 0 || (level.flags & kTypeIncomplete)) break;
+            count *= level.b;
+            element = canonical(s, level.a) & ~kQualMask;
         }
         u64 element_size = 0;
         u32 element_align = 0;

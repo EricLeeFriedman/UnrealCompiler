@@ -6340,6 +6340,14 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         result.scalar = Scalar{kPointer, 64, false};
     }
     if (result.how == kPassBad && closures_wanted(e, ft.a)) result = result_passing(e->m, s, ft.a, closure != nullptr ? closure->with_this : has_object);
+    if (result.how == kPassBad && canonical_type(s, ft.a).kind == TypeKind::Closure) {
+        // (A closure of a lambda written in another function, "Make()(1)": laid out where that
+        // one is generated, which is waited for.)
+        u32 closure_bytes = 0;
+        u32 closure_align = 1;
+        if (!closure_size(e, ft.a, &closure_bytes, &closure_align)) return Val{};
+        result = result_passing(e->m, s, ft.a, closure != nullptr ? closure->with_this : has_object);
+    }
     if (result.how == kPassBad) return fail(e, "a call of a function that returns this type");
     // The arguments, each as its parameter's type.
     Val args[kMaxCallArgs] = {};
@@ -15203,11 +15211,24 @@ i32 lambda_info(Emit* e, u32 lambda) {
     return static_cast<i32>(m->lambdas.push(info));
 }
 
+// The function other than the one being generated whose body the lambda of closure `c` is
+// written in, "auto Make() { return [x](int) {...}; }" called from another: 0 if it is this one,
+// or is not a function of no template's.
+u32 closure_function_elsewhere(Emit* e, const Type& c) {
+    if (c.kind != TypeKind::Closure || c.d != 0 || e->typer.body_inst != 0) return 0;
+    const u64* site = e->s->lambda_functions.find(c.a);
+    if (site == nullptr) return 0;
+    u32 function = static_cast<u32>(*site & 0xFFFFFFFFu);
+    if (e->s->p->decls.data[function].kind != DeclKind::Function || function == e->typer.function) return 0;
+    return function;
+}
+
 // How large the closure of the lambda that `type` (a Closure) is the type of is. False, with
 // the function failed, if the lambda is not one generated here.
 bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
     const Type c = canonical_type(e->s, type);
-    if (c.kind == TypeKind::Closure && c.d != e->typer.body_inst) {
+    u32 elsewhere = closure_function_elsewhere(e, c);
+    if (c.kind == TypeKind::Closure && (c.d != e->typer.body_inst || elsewhere != 0)) {
         // (A closure passed to another function, "TPass(InLambda)": as large as where its
         // lambda was generated found, if it was, and if it holds no objects.)
         if (const u64* known = e->s->closure_sizes.find(closure_key(c.a, c.d, c.b)); known != nullptr && (*known & kClosureHasObjects) == 0) {
@@ -15216,7 +15237,7 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
             return true;
         }
     }
-    if (c.kind == TypeKind::Closure && c.d != e->typer.body_inst) {
+    if (c.kind == TypeKind::Closure && (c.d != e->typer.body_inst || elsewhere != 0)) {
         // (One the module has come to where it is written, holding objects or not: as large
         // as that found.)
         for (u32 i = 0; i < e->m->lambdas.count; ++i) {
@@ -15227,7 +15248,19 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
             return true;
         }
     }
-    if (c.kind != TypeKind::Closure || c.d != e->typer.body_inst) {
+    if (c.kind != TypeKind::Closure || c.d != e->typer.body_inst || elsewhere != 0) {
+        if (elsewhere != 0) {
+            // (Written in another function: that one is generated first, laying the closure
+            // out, and this function is tried again after it.)
+            e->m->closure_elsewhere = true;
+            u32 definition = definition_of(e->s, elsewhere, 0);
+            bool comdat = false;
+            if (has_body(e->s, definition) && on_demand(e->s, definition, 0, &comdat)) {
+                bool added = false;
+                e->m->is_wanted.find_or_add(definition, 1, &added);
+                if (added) e->m->wanted.push(Entity{definition, 0});
+            }
+        }
         if (c.kind == TypeKind::Closure && c.d != 0) {
             // (Written in a function template's instance, that instance is wanted: generated,
             // it lays the closure out, and this function is tried again after it.)
@@ -15286,7 +15319,10 @@ bool closures_wanted(Emit* e, QualType type) {
     u32 align = 0;
     if (sema_size_align(s, type, &size, &align, &why) || why != Why::Closure) return false;
     e->lambdas_prepared = true;
-    prepare_lambdas(e, e->body, 0);
+    // (Or in a variable's initializer, "static Pair G[] = {MakeTuple(a, [](...) {...})};".)
+    u32 function = e->typer.function;
+    bool variable = e->body == 0 && function != 0 && s->p->decls.data[function].kind == DeclKind::Var;
+    prepare_lambdas(e, variable ? s->p->decls.data[function].init : e->body, 0);
     return e->why == nullptr;
 }
 
@@ -15560,7 +15596,11 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const QualType* explicit_ty
         if (found < 0) return Val{};
         info = &e->m->lambdas.data[found];
     }
-    if (info == nullptr || !info->emitted) return fail(e, "a call of a closure of a lambda written elsewhere");
+    if (info == nullptr || !info->emitted) {
+        // (Its function may be among those still to be generated: this one is tried again then.)
+        if (closure_function_elsewhere(e, c) != 0) e->m->closure_elsewhere = true;
+        return fail(e, "a call of a closure of a lambda written elsewhere");
+    }
     char* name = static_cast<char*>(arena_push(e->scratch, 24, 1));
     int len = std::snprintf(name, 24, "lambda.%u", info->number);
     ClosureCall call = {};
@@ -15639,6 +15679,13 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->typer.lambdas[e->typer.lambda_count++] = info.node;
         e->this_class = info.this_offset != kNoThis ? info.this_class : 0;
         e->result = ft.a;
+        if (ft.a != 0 && !is_unresolved(s, ft.a)) {
+            // (A lambda written in its body returned, "[](int k) { return [k](...) {...}; }": its
+            // closure laid out now, for how it is returned.)
+            const Type rc = canonical_type(s, ft.a);
+            const u64* site = rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst ? s->lambda_functions.find(rc.a) : nullptr;
+            if (site != nullptr && (*site >> 32) == info.node) lambda_info(e, rc.a);
+        }
         Passing result = result_passing(m, s, ft.a, e->this_class != 0);
         if (m->debug) {
             char* lambda_name = static_cast<char*>(arena_push(m->scratch, 24, 1));
@@ -16131,6 +16178,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             // for how it is returned.)
             const Type rc = canonical_type(s, returned);
             if (rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst && rc.d != 0) lambda_info(e, rc.a);
+            // (Or of a function of no template's, "static auto Make() { ...; return [x](...) {...}; }".)
+            if (rc.kind == TypeKind::Closure && rc.d == 0 && e->typer.body_inst == 0) {
+                const u64* site = s->lambda_functions.find(rc.a);
+                if (site != nullptr && static_cast<u32>(*site & 0xFFFFFFFFu) == e->typer.function && (*site >> 32) == 0) lambda_info(e, rc.a);
+            }
         }
         Passing result = result_passing(e->m, s, returned, has_this);
         bool is_constructor = d.name == kNameConstructor;
@@ -19302,7 +19354,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u32 generated_before = stats->generated;
         u32 end = m->deferred.count;
         for (; deferred_done < end; ++deferred_done) emit_one(m, m->deferred.data[deferred_done].decl, m->deferred.data[deferred_done].inst, stats);
-        if (stats->generated == generated_before) {
+        // (One that asked for the function its closure is written in, not generated yet, waits
+        // for that one.)
+        if (stats->generated == generated_before && wanted_done == m->wanted.count) {
             m->no_deferring = true;
             for (u32 i = deferred_done; i < m->deferred.count; ++i) emit_one(m, m->deferred.data[i].decl, m->deferred.data[i].inst, stats);
             deferred_done = m->deferred.count;

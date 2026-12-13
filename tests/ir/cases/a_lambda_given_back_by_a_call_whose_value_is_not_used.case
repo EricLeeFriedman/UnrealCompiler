@@ -1,0 +1,16 @@
+// A call that gives back the lambda it is given, its value not used: protobuf's
+// "std::for_each(begin, end, [&](const Element& e) { e.~Element(); });", whose closure is
+// laid out before the call is generated.
+template <class It, class F> F for_each_(It b, It e, F f) { for (; b != e; ++b) f(*b); return f; }
+struct U { int x; };
+template <class E> struct RF { static void Destroy(const E* b, const E* e) { for_each_(b, e, [&](const E& v) { v.~E(); }); } };
+int run() {
+  float f[2] = {1, 2};
+  RF<float>::Destroy(f, f + 2);
+  U u[2] = {};
+  RF<U>::Destroy(u, u + 2);
+  int n = 0;
+  for_each_(f, f + 2, [&n](float) { ++n; });
+  for_each_(f, f + 2, [&](float) {});
+  return n;
+}

@@ -1,0 +1,22 @@
+// is_constructible of a class from a const lvalue of it, where its implicit copy calls a base's
+// protected copy constructor (TSharedFromThis's) and a member's own copy constructor whose base's
+// is deleted (a multicast delegate's): copyable, so TOptional<FNamePermissionList>::Emplace(x),
+// constrained on it, is the one called.
+template <class T> struct SFT { protected: SFT() {} SFT(SFT const&) {} SFT& operator=(SFT const&) { return *this; } ~SFT() {} private: int* rc = nullptr; };
+template <class P> struct MBase { protected: MBase() {} MBase(const MBase&) = delete; MBase(MBase&& o) { *this = (MBase&&)o; } MBase& operator=(MBase&&) { return *this; } ~MBase() {} int n = 0; };
+template <class S> struct MD : MBase<S> { MD() = default; MD(const MD& o) { (void)o; } MD& operator=(const MD&) { return *this; } MD(MD&&) = default; MD& operator=(MD&&) = default; ~MD() = default; };
+struct F1 : SFT<F1> { MD<void()> X; int v = 7; };
+struct F2 : SFT<F2> { int X; };
+template <class T> struct Opt {
+  alignas(T) unsigned char bytes[sizeof(T)];
+  bool set = false;
+  template <class... A> requires __is_constructible(T, A...) T& Emplace(A&&... a) { set = true; return *new (bytes) T(static_cast<A&&>(a)...); }
+};
+inline void* operator new(decltype(sizeof(0)), void* p) noexcept { return p; }
+template <class T> int c() { if constexpr (__is_constructible(T, const T&)) return 1; else return 2; }
+int run() {
+  F1 f;
+  Opt<F1> o;
+  int got = o.Emplace(static_cast<const F1&>(f)).v;
+  return c<F1>() * 100 + c<F2>() * 10 + got;
+}

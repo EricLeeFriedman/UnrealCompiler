@@ -1,0 +1,18 @@
+// A static local variable in the body of a lambda written in an inline function (or a function
+// template's instance) is one for the program, as clang makes it: linkonce_odr, named in the
+// lambda's call operator ("?inner@?1???R<lambda_1>@?0??Counter@@YAHXZ@QEBA?A?<auto>@@XZ@4HA"),
+// with its guard named after it. It was each object file's own (Unreal's ensure keeps "have I
+// reported this" there, and a lambda that makes a singleton keeps it there).
+inline int slow(int x) { return x * 3 + 1; }
+inline int Counter() { static auto f = [] { static int inner = slow(9); return ++inner; }; return f(); }
+template <class T> int PerType() { auto f = [] { static int n = sizeof(T); return ++n; }; return f(); }
+struct Holder { int z = 3; int Bump() { return [this] { static int w = 50; return w += z; }(); } };
+static int Own() { return [] { static int mine = 7; return ++mine; }(); }  // (this file's own)
+int run() {
+    int h = Counter();
+    h = h * 31 + Counter();
+    h = h * 31 + PerType<int>() + PerType<char>() * 7 + PerType<int>();
+    Holder holder;
+    h = h * 31 + holder.Bump() + holder.Bump();
+    return h * 31 + Own() + Own();
+}

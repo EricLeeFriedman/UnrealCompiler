@@ -74,5 +74,11 @@ L0:
 
 $"??0Name@@QEAA@H@Z" = comdat any
 
-@llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__ENAME_B@@3UName@@A@@YAXXZ", ptr @"?NAME_B@@3UName@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__Ecomputed@@3HA@@YAXXZ", ptr @"?computed@@3HA" }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"global.init.0"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__ENAME_B@@3UName@@A@@YAXXZ", ptr @"?NAME_B@@3UName@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__Ecomputed@@3HA@@YAXXZ", ptr @"?computed@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 

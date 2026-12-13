@@ -143,7 +143,13 @@ L0:
 
 $"??0FIndex3i@@QEAA@HHH@Z" = comdat any
 
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr null }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"global.init.0"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

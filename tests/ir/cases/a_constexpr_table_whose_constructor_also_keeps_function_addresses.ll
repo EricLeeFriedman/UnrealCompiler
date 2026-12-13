@@ -261,7 +261,15 @@ L0:
 
 $"??$Convert@HM@@YA_NPEBXPEAX@Z" = comdat any
 
-@llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__ETable@@3UBroad@@B@@YAXXZ", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__EOneFn@@3UScalar@@B@@YAXXZ", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__EManyFns@@3UGrid@@B@@YAXXZ", ptr null }]
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"??__ETable@@3UBroad@@B@@YAXXZ"()
+  call void @"??__EOneFn@@3UScalar@@B@@YAXXZ"()
+  call void @"??__EManyFns@@3UGrid@@B@@YAXXZ"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

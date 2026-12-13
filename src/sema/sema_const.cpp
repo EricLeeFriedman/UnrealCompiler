@@ -5470,8 +5470,20 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         case NodeKind::Comma:
             // (What stands before the last must be valid too: "(static_cast<void>(T::query(P{})),
             // true)" in an enable_if is no constant where that call is no call.)
+            // (And a constant itself: "(put(3), 5)" has a call to make before it is 5. One cast
+            // to void is only checked, as above: asio's "(static_cast<void>(T::query(P{})),
+            // true)" asks whether the call is valid, of a value the evaluator may not follow.)
             for (u32 c = n.first; c != 0 && c != n.last; c = s->p->nodes.data[c].next) {
                 if (unevaluated_invalid(s, c, e->env)) return fail(e, Why::Substitution);
+                const Node& cn = s->p->nodes.data[c];
+                if ((cn.kind == NodeKind::NamedCast || cn.kind == NodeKind::CStyleCast) && cn.first != 0 && s->p->nodes.data[cn.first].kind == NodeKind::Type) {
+                    const Node tn = s->p->nodes.data[cn.first];
+                    QualType to = read_type_id(s, tn.tok, tn.extra, e->env);
+                    const Type tc = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
+                    if (tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Void) continue;
+                }
+                Value ignored = {};
+                if (!eval(e, c, &ignored, depth + 1)) return false;
             }
             return eval(e, n.last, out, depth + 1);
         case NodeKind::Name:

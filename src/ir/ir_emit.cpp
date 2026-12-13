@@ -380,6 +380,12 @@ struct Emit {
     bool seh_filter;             // a "__except (filter)"'s function: _exception_info() is its first parameter
     u32 seh_filters;             // how many filters the function's "__except"s have been given
     u32 seh_leave;               // inside a "__try" block: the label "__leave" goes to (0 outside one)
+    u32 seh_escaped[8];          // the variables of the function its filters name, by their declarations,
+    u32 seh_escaped_count;       //   given to llvm.localescape in order (a filter's index into them),
+    u64 escape_at;               //   which goes where its variables' slots end, in the first block
+    Emit* seh_parent;            // a filter's function: the function its "__except" is in,
+    Str seh_parent_name;         //   by its mangled name,
+    Str seh_frame;               //   and that one's frame, recovered (empty until a variable is named)
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
 };
 
@@ -3058,6 +3064,7 @@ Val constant_expr(Emit* e, u32 node, QualType type);
 void object_into(Emit* e, u32 node, Str to, QualType type);
 Val declared_expr(Emit* e, u32 node, u32 decl);
 Val local_value(Emit* e, u32 decl, QualType declared);
+Val seh_recovered(Emit* e, u32 decl, QualType declared);
 void value_into(Emit* e, u32 node, Str to, QualType type);
 Val call_given(Emit* e, u32 node, u32 fn, u32 inst, QualType type, const Val* operands, u32 count, Str into);
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to);
@@ -4851,7 +4858,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     Val v = {};
     v.is_lvalue = true;
     bool local = d.kind == DeclKind::Param || (d.flags & kDeclLocal) != 0;
-    if (local && e->seh_filter) return fail(e, "a filter that names a variable of the function it is in");
+    if (local && e->seh_filter) return seh_recovered(e, decl, declared);
     if (local && d.kind == DeclKind::Var && e->typer.lambda_count != 0 && d.tok < p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok &&
         has_specifier(s, decl, Kw::constexpr_)) {
         // A constexpr number of the function a lambda is written in, which the lambda does not
@@ -5219,6 +5226,51 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
 }
 
 // The local variable or parameter `decl`, of the declared type `declared`, in its slot.
+// A variable of the function a "__except" filter is in, named in the filter: its slot, recovered
+// from that function's frame (llvm.localrecover), as clang does. The function hands it over with
+// llvm.localescape.
+Val seh_recovered(Emit* e, u32 decl, QualType declared) {
+    Sema* s = e->s;
+    Emit* parent = e->seh_parent;
+    if (parent == nullptr || parent->seh_parent != nullptr || parent->typer.lambda_count != 0 || parent->escape_at == 0) {
+        return fail(e, "a filter that names a variable of the function it is in");
+    }
+    for (u32 i = 0; i < parent->captured_count; ++i) {
+        if (parent->captured[i] == decl) return fail(e, "a filter that names a variable a lambda captures");
+    }
+    if (decl == parent->pack_param && decl != 0) return fail(e, "a filter that names a parameter pack");
+    u32 index = 0;
+    while (index < parent->seh_escaped_count && parent->seh_escaped[index] != decl) ++index;
+    if (index == parent->seh_escaped_count) {
+        if (index == 8) return fail(e, "a filter that names this many variables of the function it is in");
+        parent->seh_escaped[parent->seh_escaped_count++] = decl;
+    }
+    ensure_block(e);
+    if (e->seh_frame.len == 0) {
+        use_intrinsic(e, "ptr @llvm.eh.recoverfp(ptr, ptr)");
+        e->seh_frame = temp_name(e);
+        putf(e->out, "  %.*s = call ptr @llvm.eh.recoverfp(ptr @\"%.*s\", ptr %%seh.frame)\n", S(e->seh_frame), S(e->seh_parent_name));
+    }
+    use_intrinsic(e, "ptr @llvm.localrecover(ptr, ptr, i32 immarg)");
+    Str slot = temp_name(e);
+    putf(e->out, "  %.*s = call ptr @llvm.localrecover(ptr @\"%.*s\", ptr %.*s, i32 %u)\n", S(slot), S(e->seh_parent_name), S(e->seh_frame), index);
+    Val v = {};
+    v.is_lvalue = true;
+    v.text = slot;
+    bool indirect = false;
+    for (u32 i = 0; i < parent->indirect_count; ++i) indirect = indirect || parent->indirect[i] == decl;
+    if (indirect || is_reference(s, declared)) {
+        Str address = temp_name(e);
+        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(slot));
+        v.text = address;
+        v.type = indirect ? declared : canonical_type(s, declared).a;
+    } else {
+        v.type = declared;
+    }
+    v.scalar = scalar_of(s, v.type);
+    return v;
+}
+
 Val local_value(Emit* e, u32 decl, QualType declared) {
     Sema* s = e->s;
     Val v = {};
@@ -16331,6 +16383,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     std::memcpy(arena_push(m->out, kept, 1), saved, kept);
     outer->fn_start += added;
     outer->slots_at += added;
+    outer->escape_at += added;
     return ok;
 }
 
@@ -16859,6 +16912,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (p->nodes.data[d.init].op != 0) fail(e, "a function-try-block");
         e->body = block;
         put_local_slots(e, block, 0);
+        e->escape_at = arena_pos(e->out);
         if (has_this && e->why == nullptr) {
             // (An override of a function of a base that is not at the object's start is given
             // "this" where that base's table is: moved back to the object's start.)
@@ -16933,6 +16987,20 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             Str self = this_pointer(e);
             putf(e->out, "  ret ptr %.*s\n", S(self));
             e->terminated = true;
+        }
+        if (e->why == nullptr && e->seh_escaped_count != 0) {
+            // The variables its filters name, handed to them: at the end of the first block's
+            // slots, which the temporaries' go before.
+            use_intrinsic(e, "void @llvm.localescape(...)");
+            u64 mark = arena_pos(e->scratch);
+            put(e->scratch, str_lit("  call void (...) @llvm.localescape("));
+            for (u32 i = 0; i < e->seh_escaped_count; ++i) putf(e->scratch, "%sptr %%v%u", i == 0 ? "" : ", ", e->seh_escaped[i]);
+            put(e->scratch, str_lit(")\n"));
+            u64 len = arena_pos(e->scratch) - mark;
+            u64 tail = arena_pos(e->out) - e->escape_at;
+            arena_push(e->out, len, 1);
+            std::memmove(e->out->base + e->escape_at + len, e->out->base + e->escape_at, tail);
+            std::memcpy(e->out->base + e->escape_at, e->scratch->base + mark, len);
         }
         if (e->why == nullptr && e->slot_count != 0) {
             // The temporaries' slots, put in before everything after the block's label.
@@ -19010,6 +19078,7 @@ static bool put_personality(Emit* e, bool seh) {
     std::memmove(e->out->base + at + text.len, e->out->base + at, tail_len);
     std::memcpy(e->out->base + at, text.data, text.len);
     e->slots_at += text.len;
+    e->escape_at += text.len;
     if (seh) {
         e->seh_personality = true;
     } else {
@@ -19342,6 +19411,8 @@ static bool emit_seh_filter(Emit* outer, u32 filter, Str name) {
     e->typer = outer->typer;
     e->initializers = outer->initializers;
     e->seh_filter = true;
+    e->seh_parent = outer;
+    e->seh_parent_name = mangled(outer, outer->fn, outer->inst);
     putf(e->out, "define internal noundef i32 @\"%.*s\"(ptr noundef %%seh.info, ptr noundef %%seh.frame) {\nL0:\n", S(name));
     e->labels = 1;
     e->slots_at = arena_pos(e->out);
@@ -19363,6 +19434,7 @@ static bool emit_seh_filter(Emit* outer, u32 filter, Str name) {
     std::memcpy(arena_push(m->out, kept, 1), saved, kept);
     outer->fn_start += added;
     outer->slots_at += added;
+    outer->escape_at += added;
     return ok;
 }
 
@@ -19390,6 +19462,8 @@ void seh_try_statement(Emit* e, u32 node) {
     Why known_why = Why::None;
     bool catch_all = eval_node(s, filter, e->typer.env, &known, &known_why) && known.bits == 1;
     Str filter_name = {};
+    u64 filter_from = 0;  // where the filter's function was written, and how long it is
+    u64 filter_len = 0;
     if (!catch_all) {
         if (e->typer.lambda_count != 0) {
             fail(e, "a __try with a filter in a lambda");
@@ -19410,7 +19484,9 @@ void seh_try_statement(Emit* e, u32 node) {
         char* text = static_cast<char*>(arena_push(e->scratch, end + 32, 1));
         int len = std::snprintf(text, end + 32, "?filt$%u@0@%.*s", e->seh_filters++, static_cast<int>(end - 1), parent.data + 1);
         filter_name = Str{text, static_cast<u64>(len)};
+        filter_from = e->fn_start;
         if (!emit_seh_filter(e, filter, filter_name)) return;
+        filter_len = e->fn_start - filter_from;
     }
     if (!put_personality(e, true)) return;
     ensure_block(e);
@@ -19426,7 +19502,20 @@ void seh_try_statement(Emit* e, u32 node) {
     e->seh_leave = outer_leave;
     if (e->why != nullptr) return;
     if (!e->terminated) branch(e, after);
+    u32 labels_before = e->labels;
     eh_invokes(e, body_from, start_block, dispatch);
+    if (e->labels == labels_before && filter_len != 0) {
+        // (No call in the block, so nothing can reach the filter: its function is taken back out,
+        // as a filter that recovers the function's variables from a frame with no funclet has
+        // no frame to recover them from.)
+        u64 tail = arena_pos(e->out) - (filter_from + filter_len);
+        std::memmove(e->out->base + filter_from, e->out->base + filter_from + filter_len, tail);
+        arena_reset_to(e->out, filter_from + tail);
+        e->fn_start -= filter_len;
+        e->slots_at -= filter_len;
+        if (e->escape_at != 0) e->escape_at -= filter_len;
+        catch_all = true;
+    }
     u32 pad = e->labels++;
     u32 handler_block = e->labels++;
     putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [label %%L%u] unwind to caller\nL%u:\n  %%cp%u = catchpad within %%cs%u [ptr ", dispatch, dispatch, pad, pad, pad,

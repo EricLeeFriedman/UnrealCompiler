@@ -7979,6 +7979,14 @@ static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
     return true;
 }
 
+// Whether the Construct at `node`, "T(...)", makes an object of class `self` (or its type is
+// not known, which is read as it).
+static bool constructs_self(Typer* t, u32 node, QualType self, u32 depth) {
+    Sema* s = t->s;
+    Expr made = type_expr(t, node, depth + 1);
+    return made.type == 0 || is_unresolved(s, made.type) || (canonical(s, made.type) & ~kQualMask) == self;
+}
+
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -8000,9 +8008,10 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // (A constructor's "m(a, b)": the arguments are the initializer's children.)
             braces = n.kind == NodeKind::InitList;
             first_arg = n.first;
-        } else if (n.kind == NodeKind::Construct && !direct && construct_has_list(p, init)) {
+        } else if (n.kind == NodeKind::Construct && !direct && construct_has_list(p, init) && constructs_self(t, init, self, depth)) {
             // "T(a, {b, c})": the arguments are the Construct's own children after the type,
-            // a list among them; made as "T x(a, {b, c})" is.
+            // a list among them; made as "T x(a, {b, c})" is. (Not "View v = Array({b});",
+            // which makes an Array, converted.)
             first_arg = p->nodes.data[n.first].next;
         } else if (n.kind == NodeKind::Construct && !direct) {
             // "T x = T(a, b);": the object is what the inner expression makes.

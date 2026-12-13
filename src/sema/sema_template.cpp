@@ -2726,10 +2726,14 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (wanted_kind == TypeKind::MemberPointer && given_kind == TypeKind::MemberPointer) {
                 QualType member = type_of(s, wanted).a;
                 QualType given_member = canonical_type(s, args[i].type).a;
-                if (member != 0 && given_member != 0 && !is_unresolved(s, member) && !names_deducible(s, member, 0) &&
+                // (A member's type that names no parameter at all: "int T::*" given a "UObject* C::*".)
+                if (member != 0 && given_member != 0 && !is_unresolved(s, member) &&
                     canonical_type(s, member).kind != TypeKind::Function && (canonical(s, member) & ~kQualMask) != (canonical(s, given_member) & ~kQualMask)) {
                     return 0;
                 }
+                // (Nor one written out down to something the given member's type is not:
+                // "TArray<R> T::*" given a "UObject* C::*".)
+                if (member != 0 && given_member != 0 && is_unresolved(s, member) && certainly_differs(s, member, given_member, 0)) return 0;
             }
             // (Nor an array's element and bound from what is not an array: "T (&)[N]" given an object.)
             if ((wanted_kind == TypeKind::Array || wanted_kind == TypeKind::DependentArray) && given_kind != TypeKind::Array) return 0;

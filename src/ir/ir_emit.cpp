@@ -4180,7 +4180,11 @@ bool zero_object(Sema* s, QualType type, u32 depth) {
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
         const Decl& fd = p->decls.data[field];
-        if (fd.kind == DeclKind::Class) return false;  // (an unnamed struct or union: not looked into)
+        if (fd.kind == DeclKind::Class) {
+            // (An unnamed struct or union: its members.)
+            if (fd.reserved != kClassAnonymousMember || !zero_object(s, type_record(s, tag_key(s, field), layout->inst), depth + 1)) return false;
+            continue;
+        }
         if (fd.init != 0) return false;
         QualType ft = decl_type(s, field, layout->inst);
         if (ft == 0 || is_unresolved(s, ft) || !zero_object(s, ft, depth + 1)) return false;
@@ -19363,13 +19367,45 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
     const Parser* p = s->p;
     node = braced_list_of_construct(e, node, type);
     const RecordLayout* found = plain_layout(s, type);
-    if (found == nullptr || (found->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic | kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0) return false;
+    if (found == nullptr || (found->flags & (kLayoutUserCtorDtor | kLayoutPolymorphic | kLayoutVbptr)) || found->vbase_count != 0) return false;
     if (needs_destruction(s, type, 0) || offset + found->size > image->size) return false;
     const RecordLayout layout = *found;
     u32 scope = p->decls.data[layout.decl].own_scope;
     if (scope == 0 || p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr) return false;
     if (p->nodes.data[node].kind != NodeKind::InitList) return false;
     u32 item = p->nodes.data[node].first;
+    if (layout.flags & kLayoutUnion) {
+        // A union: the list's one value is the member it names, or the first one's; the rest
+        // of its bytes are zero. ("union { float f[4]; XMVECTOR v; }" of DirectXMath's
+        // XMVECTORF32 constants.)
+        if (item == 0) return zero_object(s, type, 0);
+        u32 value_node = item;
+        u32 wanted = 0;
+        if (p->nodes.data[item].kind == NodeKind::Designator) {
+            const Node& dn = p->nodes.data[item];
+            if (tok_at(s, dn.tok).kind != Tok::Identifier || dn.last == 0) return false;
+            wanted = tok_at(s, dn.tok).ident;
+            value_node = dn.last;
+        }
+        if (p->nodes.data[item].next != 0) return false;
+        for (u32 i = 0; i < layout.field_count; ++i) {
+            u32 field = s->field_decls.data[layout.first_field + i];
+            const Decl& fd = p->decls.data[field];
+            if (fd.kind != DeclKind::Field) return false;  // (an unnamed struct in a union)
+            if (fd.name == 0 || (wanted != 0 && fd.name != wanted)) continue;
+            bool bit_field = false;
+            (void)field_bit_width(s, field, layout.inst, &bit_field);
+            QualType field_type = decl_type(s, field, layout.inst);
+            if (bit_field || field_type == 0 || is_unresolved(s, field_type)) return false;
+            NodeKind kind = p->nodes.data[value_node].kind;
+            if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
+            Type fc = canonical_type(s, field_type);
+            if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
+            if ((fc.kind == TypeKind::Record || fc.kind == TypeKind::Array) && kind != NodeKind::InitList) return false;
+            return image_value(e, image, field_type, value_node, offset + s->field_offsets.data[layout.first_field + i] / 8, depth + 1);
+        }
+        return false;
+    }
     // Bases first, each from a list of its own; then the members in order. What the list leaves
     // out is zero, where nothing else is said of it.
     for (u32 b = 0; b < layout.base_count; ++b) {
@@ -19388,7 +19424,21 @@ static bool image_record(Emit* e, ConstImage* image, QualType type, u32 node, u6
     for (u32 i = 0; i < layout.field_count; ++i) {
         u32 field = s->field_decls.data[layout.first_field + i];
         const Decl& fd = p->decls.data[field];
-        if (fd.kind != DeclKind::Field) return false;  // (an unnamed struct or union)
+        if (fd.kind == DeclKind::Class && fd.reserved == kClassAnonymousMember) {
+            // An unnamed struct or union: its members from a list of their own, "{ { { 1.0f, ...
+            // } } }" (or zero, where the list leaves it out).
+            QualType inner = type_record(s, tag_key(s, field), layout.inst);
+            u64 at = s->field_offsets.data[layout.first_field + i];
+            if (at % 8 != 0) return false;
+            if (item == 0) {
+                if (!zero_object(s, inner, 0)) return false;
+                continue;
+            }
+            if (p->nodes.data[item].kind != NodeKind::InitList || !image_record(e, image, inner, item, offset + at / 8, depth + 1)) return false;
+            item = p->nodes.data[item].next;
+            continue;
+        }
+        if (fd.kind != DeclKind::Field) return false;
         bool bit_field = false;
         u32 width = field_bit_width(s, field, layout.inst, &bit_field);
         u64 bits = s->field_offsets.data[layout.first_field + i];

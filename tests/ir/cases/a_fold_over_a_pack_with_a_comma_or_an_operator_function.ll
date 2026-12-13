@@ -44,7 +44,6 @@ L0:
   %t2 = getelementptr inbounds i8, ptr %v53, i64 4
   store i32 9, ptr %t2, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v54, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %m4, i8 0, i64 1, i1 false)
   %t3 = load i8, ptr %m4, align 1
   call void @"??$take@$0A@$00@@YAXAEAUParms@@U?$Seq@$0A@$00@@PEAH@Z"(ptr %v53, i8 %t3, ptr %v54)
   %t4 = getelementptr inbounds i8, ptr %v52, i64 4

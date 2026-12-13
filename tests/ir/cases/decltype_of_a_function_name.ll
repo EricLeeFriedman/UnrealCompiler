@@ -11,7 +11,6 @@ L0:
   %m3 = alloca [8 x i8], align 4
   %v30 = alloca [1 x i8], align 1
   %v31 = alloca ptr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %v30, i8 0, i64 1, i1 false)
   store ptr @"?byX@@YA?AUQ@@AEBU1@@Z", ptr %v31, align 8
   %t0 = call i32 @"?calc@?$Ev@H@@QEBAHH@Z"(ptr %v30, i32 0)
   %t1 = mul nsw i32 %t0, 100

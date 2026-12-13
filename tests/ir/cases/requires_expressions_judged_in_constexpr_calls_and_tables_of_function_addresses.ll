@@ -140,7 +140,6 @@ L0:
   %t2 = load ptr, ptr %v109, align 8
   store ptr %t2, ptr %t1, align 8
   %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  call void @llvm.memset.p0.i64(ptr align 1 %t3, i8 0, i64 1, i1 false)
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }

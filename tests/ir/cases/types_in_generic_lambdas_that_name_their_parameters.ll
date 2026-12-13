@@ -43,7 +43,6 @@ L0:
   %m2 = alloca [32 x i8], align 8
   %v60 = alloca i32, align 4
   store i32 %a0, ptr %v60, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   call void @"lambda.1"(ptr %m0, ptr sret([32 x i8]) align 8 %m2, ptr %m1, ptr %v60)
   %t0 = call i32 @"??$use@U?$Tup@PEBU?$Desc@$02UTag@@H@@U?$Tup@UTag@@H@@H@@@@YAH$$QEAU?$Tup@PEBU?$Desc@$02UTag@@H@@U?$Tup@UTag@@H@@H@@@Z"(ptr %m2)
   ret i32 %t0
@@ -142,7 +141,6 @@ L0:
   %v35 = alloca ptr, align 8
   store ptr %a0, ptr %v35, align 8
   %t0 = load ptr, ptr %v35, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %t0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   ret i8 %t1
 }
@@ -170,7 +168,6 @@ L0:
   store i32 %a1, ptr %v73, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t1, ptr align 1 %v22, i64 1, i1 false)
   %t2 = getelementptr inbounds i8, ptr %t1, i64 4
   %t3 = load i32, ptr %v73, align 4
   %t4 = call ptr @"??0?$Tup@H@@QEAA@H@Z"(ptr %t2, i32 %t3)
@@ -291,7 +288,6 @@ L0:
   %t2 = load i32, ptr %v22, align 4
   store i32 %t2, ptr %t1, align 4
   %t3 = getelementptr inbounds i8, ptr %t1, i64 4
-  call void @llvm.memset.p0.i64(ptr align 1 %t3, i8 0, i64 1, i1 false)
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }
@@ -332,6 +328,4 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 @"static.63.0.guard" = internal global i32 0, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

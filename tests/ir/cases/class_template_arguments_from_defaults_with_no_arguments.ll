@@ -14,7 +14,6 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v48, i8 0, i64 12, i1 false)
   %t0 = call ptr @"??0?$Counted@J@@QEAA@XZ"(ptr %v49)
   %t1 = call ptr @"??0?$Counted@H@@QEAA@H@Z"(ptr %v50, i32 7)
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t2 = load i8, ptr %m0, align 1
   %t3 = call i32 @"??$sort_pair@U?$Less@X@@@@YAHHHU?$Less@X@@@Z"(i32 4, i32 2, i8 %t2)
   store double 0x3FF8000000000000, ptr %m1, align 8

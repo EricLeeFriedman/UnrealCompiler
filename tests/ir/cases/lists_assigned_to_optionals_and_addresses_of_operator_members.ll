@@ -36,7 +36,6 @@ L0:
   store ptr @"??RPlain@@QEBAHAEAUOp@@@Z", ptr %v113, align 8
   store ptr @"??APlain@@QEBAHH@Z", ptr %v114, align 8
   store ptr @"??8Plain@@QEBA_NAEBU0@@Z", ptr %v115, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %v116, i8 0, i64 1, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v117, i8 0, i64 4, i1 false)
   store i32 7, ptr %v117, align 4
   %t8 = load i32, ptr %v111, align 4

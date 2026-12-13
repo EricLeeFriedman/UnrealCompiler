@@ -11,7 +11,6 @@ L0:
 define dso_local i32 @"?b@@YAHXZ"() {
 L0:
   %v39 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %v39, i8 0, i64 1, i1 false)
   ret i32 2
 }
 
@@ -29,7 +28,6 @@ L0:
 
 define linkonce_odr dso_local void @"??$fat@$$V@@YA?AU?$tup@$$V@@XZ"(ptr sret([1 x i8]) align 1 %ret) comdat {
 L0:
-  call void @llvm.memset.p0.i64(ptr align 1 %ret, i8 0, i64 1, i1 false)
   ret void
 }
 
@@ -38,11 +36,8 @@ $"??$fat@$$V@@YA?AU?$tup@$$V@@XZ" = comdat any
 define linkonce_odr dso_local i32 @"??$g@$$V@@YAHXZ"() comdat {
 L0:
   %v36 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %v36, i8 0, i64 1, i1 false)
   ret i32 3
 }
 
 $"??$g@$$V@@YAHXZ" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

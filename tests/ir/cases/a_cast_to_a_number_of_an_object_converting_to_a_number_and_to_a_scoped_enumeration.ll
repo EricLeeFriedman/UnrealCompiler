@@ -6,7 +6,6 @@ L0:
   %m0 = alloca [4 x i8], align 4
   %v23 = alloca [1 x i8], align 1
   %v24 = alloca ptr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %v23, i8 0, i64 1, i1 false)
   store ptr %v23, ptr %v24, align 8
   %t0 = load ptr, ptr %v24, align 8
   call void @"?Get@S@@QEBA?AUId@@XZ"(ptr %t0, ptr sret([4 x i8]) align 4 %m0)

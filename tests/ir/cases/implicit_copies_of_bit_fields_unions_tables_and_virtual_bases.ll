@@ -237,12 +237,10 @@ L17:
   br label %L18
 L18:
   call void @llvm.memset.p0.i64(ptr align 4 %v81, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %v81, i8 0, i64 1, i1 false)
   %t158 = call ptr @"??0C@@QEAA@H@Z"(ptr %v81, i32 0)
   store i32 8, ptr %v81, align 4
   %t159 = getelementptr inbounds i8, ptr %v81, i64 4
   store i32 9, ptr %t159, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v82, ptr align 1 %v81, i64 1, i1 false)
   %t160 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %v82, ptr %v81)
   %t161 = getelementptr inbounds i8, ptr %v82, i64 4
   %t162 = getelementptr inbounds i8, ptr %v81, i64 4

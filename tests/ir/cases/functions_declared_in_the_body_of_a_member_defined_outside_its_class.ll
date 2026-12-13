@@ -35,14 +35,10 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = call i32 @"?g@L@@QEAAHXZ"(ptr %m0)
   %t1 = mul nsw i32 %t0, 10
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t2 = call i32 @"?k@M@N@@QEAAHXZ"(ptr %m1)
   %t3 = add nsw i32 %t1, %t2
   ret i32 %t3
 }
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

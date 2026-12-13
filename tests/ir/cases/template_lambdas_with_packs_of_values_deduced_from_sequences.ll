@@ -99,10 +99,8 @@ L0:
   %m2 = alloca [1 x i8], align 1
   %v34 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v34, ptr align 1 %m0, i64 1, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t0 = load i8, ptr %m1, align 1
   %t1 = call i32 @"lambda.1"(ptr %v34, i8 %t0)
-  call void @llvm.memset.p0.i64(ptr align 1 %m2, i8 0, i64 1, i1 false)
   %t2 = load i8, ptr %m2, align 1
   %t3 = call i32 @"lambda.2"(ptr %v34, i8 %t2)
   %t4 = mul nsw i32 %t3, 1000
@@ -151,7 +149,6 @@ L0:
   %v24 = alloca ptr, align 8
   store ptr %a0, ptr %v24, align 8
   %t0 = load ptr, ptr %v24, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m1, align 1
   call void @"lambda.4"(ptr %m0, ptr sret([12 x i8]) align 4 %ret, ptr %t0, i8 %t1)
   ret void

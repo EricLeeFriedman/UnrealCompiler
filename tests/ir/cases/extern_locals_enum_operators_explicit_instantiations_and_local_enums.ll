@@ -82,7 +82,6 @@ L0:
   %v81 = alloca [1 x i8], align 1
   call void @llvm.memset.p0.i64(ptr align 4 %v80, i8 0, i64 4, i1 false)
   store i32 1, ptr %v80, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %v81, i8 0, i64 1, i1 false)
   %t0 = call i32 @"?versions@@YAHAEAUAr@@@Z"(ptr %v80)
   %t1 = call i32 @"?f@S@NS@@QEAAHXZ"(ptr %v81)
   %t2 = add nsw i32 %t0, %t1

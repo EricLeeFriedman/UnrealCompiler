@@ -260,7 +260,6 @@ L0:
   %t30 = call i32 @"?tc@@YAHUConsts@@@Z"(i64 %t29)
   %t31 = add nsw i32 %t27, %t30
   store i32 %t31, ptr %v160, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m9, i8 0, i64 1, i1 false)
   %t32 = load i8, ptr %m9, align 1
   %t33 = call i32 @"?te@@YAHUEmpty@@H@Z"(i8 %t32, i32 4)
   %t34 = call ptr @"??0Big@@QEAA@H@Z"(ptr %m10, i32 3)

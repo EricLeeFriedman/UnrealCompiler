@@ -8,7 +8,6 @@ L0:
   %v45 = alloca [4 x i8], align 4
   %v46 = alloca [8 x i8], align 4
   %t0 = call ptr @"??0F128@sse@trimd@@QEAA@H@Z"(ptr %v45, i32 6)
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   call void @"??R?$Relu@UF128@sse@trimd@@@@QEAAXAEAUF128@sse@trimd@@@Z"(ptr %m0, ptr %v45)
   call void @llvm.memset.p0.i64(ptr align 4 %v46, i8 0, i64 8, i1 false)
   %t1 = call ptr @"??0F128@sse@trimd@@QEAA@H@Z"(ptr %v46, i32 3)

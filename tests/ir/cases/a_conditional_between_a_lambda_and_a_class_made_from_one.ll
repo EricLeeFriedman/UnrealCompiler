@@ -44,7 +44,6 @@ L1:
   %t2 = call ptr @"??$?0V<lambda_1>@?0??run@@YAHXZ@@Box@@QEAA@V<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %m1, i32 %t1)
   br label %L3
 L2:
-  call void @llvm.memset.p0.i64(ptr align 1 %m3, i8 0, i64 1, i1 false)
   %t3 = load i8, ptr %m3, align 1
   %t4 = call ptr @"??$?0UOne@@@Box@@QEAA@UOne@@@Z"(ptr %m1, i8 %t3)
   br label %L3
@@ -59,7 +58,6 @@ L4:
   %t8 = call ptr @"??$?0V<lambda_1>@?0??run@@YAHXZ@@Box@@QEAA@V<lambda_1>@?0??run@@YAHXZ@@Z"(ptr %m4, i32 %t7)
   br label %L6
 L5:
-  call void @llvm.memset.p0.i64(ptr align 1 %m6, i8 0, i64 1, i1 false)
   %t9 = load i8, ptr %m6, align 1
   %t10 = call ptr @"??$?0UOne@@@Box@@QEAA@UOne@@@Z"(ptr %m4, i8 %t9)
   br label %L6
@@ -116,6 +114,4 @@ L0:
 $"??ROne@@QEBAHXZ" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

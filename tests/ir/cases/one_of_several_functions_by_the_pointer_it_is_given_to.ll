@@ -56,7 +56,6 @@ L0:
   br label %L1
 L1:
   %t1 = load ptr, ptr %v49, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t2 = load i8, ptr %m0, align 1
   %t3 = call ptr %t1(i8 %t2, ptr %v45)
   store ptr %t3, ptr %v49, align 8
@@ -122,6 +121,4 @@ L0:
 }
 
 $"?prev@S@@SAPEAXUFirst@@PEAH@Z" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

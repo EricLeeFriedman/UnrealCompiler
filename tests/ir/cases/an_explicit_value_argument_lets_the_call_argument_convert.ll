@@ -35,7 +35,6 @@ L0:
   store ptr %t2, ptr %v47, align 8
   %t3 = getelementptr inbounds i8, ptr %v47, i64 8
   store i32 5, ptr %t3, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %v48, i8 0, i64 1, i1 false)
   %t4 = call ptr @"??0?$ConstRef@M$02@@QEAA@AEBU?$Ref@M$02@@@Z"(ptr %m0, ptr %v46)
   %t5 = call i32 @"??$edges@$02@@YAHAEBU?$ConstRef@M$02@@@Z"(ptr %m0)
   %t6 = call ptr @"??0?$ConstRef@M$02@@QEAA@AEBU?$Ref@M$02@@@Z"(ptr %m1, ptr %v46)

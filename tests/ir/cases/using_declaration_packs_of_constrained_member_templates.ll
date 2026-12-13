@@ -10,7 +10,6 @@ L0:
   %v55 = alloca i32, align 4
   store i32 1, ptr %v52, align 4
   store i32 2, ptr %v53, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
   call void @"??$call@$0A@$00HH@@YAXU?$Seq@$0A@$00@@AEAH1@Z"(i8 %t0, ptr %v52, ptr %v53)
   %t1 = getelementptr inbounds i8, ptr %v54, i64 4

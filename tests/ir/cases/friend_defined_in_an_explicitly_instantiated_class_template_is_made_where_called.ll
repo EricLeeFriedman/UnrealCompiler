@@ -7,7 +7,6 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %v36 = alloca [8 x i8], align 4
   %t0 = call ptr @"??0A@@QEAA@XZ"(ptr %v36)
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   %t2 = call i32 @"?GetMember@@YAPEQA@@HUFXTag@@@Z"(i8 %t1)
   %t3 = sext i32 %t2 to i64
@@ -16,7 +15,6 @@ L0:
   %t6 = icmp eq i32 %t5, 5
   br i1 %t6, label %L1, label %L2
 L1:
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t7 = load i8, ptr %m1, align 1
   %t8 = call i32 @"?GetMember@@YAPEQA@@HUFYTag@@@Z"(i8 %t7)
   %t9 = sext i32 %t8 to i64
@@ -68,6 +66,4 @@ L0:
 }
 
 $"?GetMember@@YAPEQA@@HUFYTag@@@Z" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

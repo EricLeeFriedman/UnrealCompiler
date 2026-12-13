@@ -38,7 +38,6 @@ L2:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v41 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %v41, i8 0, i64 1, i1 false)
   %t0 = call i32 @"?request@Encoder@@QEBAHW4Chroma@@W4Material@@@Z"(ptr %v41, i8 1, i32 1)
   ret i32 %t0
 }
@@ -100,6 +99,4 @@ L0:
 }
 
 $"?components@Media@@YAHJ@Z" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

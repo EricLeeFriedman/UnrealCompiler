@@ -10,10 +10,8 @@ L0:
   %v80 = alloca [2 x float], align 4
   %v81 = alloca i32, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v80, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = call i32 @"??R?$pack@MN$07$00$00@@QEBAHPEAM@Z"(ptr %m0, ptr %v80)
   store i32 %t0, ptr %v81, align 4
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t1 = sext i32 1 to i64
   %t2 = mul i64 %t1, 4
   %t3 = getelementptr inbounds i8, ptr %v80, i64 %t2
@@ -37,11 +35,9 @@ L0:
   %t20 = add nsw i32 %t13, %t19
   %t21 = load i32, ptr %v81, align 4
   %t22 = add nsw i32 %t20, %t21
-  call void @llvm.memset.p0.i64(ptr align 1 %m2, i8 0, i64 1, i1 false)
   %t23 = call i32 @"?get@?$defined@N$00@@QEBAHXZ"(ptr %m2)
   %t24 = mul nsw i32 %t23, 100000
   %t25 = add nsw i32 %t22, %t24
-  call void @llvm.memset.p0.i64(ptr align 1 %m3, i8 0, i64 1, i1 false)
   %t26 = call i32 @"?get@?$defined@H$0A@@@QEBAHXZ"(ptr %m3)
   %t27 = add nsw i32 %t25, %t26
   ret i32 %t27

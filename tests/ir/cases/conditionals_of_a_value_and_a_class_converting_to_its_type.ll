@@ -69,7 +69,6 @@ L3:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v41 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %v41, i8 0, i64 1, i1 false)
   %t0 = call i32 @"?pick@@YAH_NAEBUW@@@Z"(i1 zeroext true, ptr %v41)
   %t1 = call i32 @"?pick@@YAH_NAEBUW@@@Z"(i1 zeroext false, ptr %v41)
   %t2 = mul nsw i32 %t1, 100
@@ -109,7 +108,6 @@ $"?get@W@@QEBA?AT__m128@@XZ" = comdat any
 define linkonce_odr dso_local i8 @"?ident@@YA?AUIdent@@XZ"() comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
   ret i8 %t0
 }

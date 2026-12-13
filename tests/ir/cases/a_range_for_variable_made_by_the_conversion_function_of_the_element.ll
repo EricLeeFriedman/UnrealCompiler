@@ -104,7 +104,6 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %ret, i8 0, i64 16, i1 false)
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %t0, i64 1, i1 false)
   %t1 = call ptr @"??0?$SP@UM@@@@QEAA@AEBU0@@Z"(ptr %ret, ptr %t0)
   %t2 = getelementptr inbounds i8, ptr %ret, i64 8
   store i32 0, ptr %t2, align 4
@@ -119,7 +118,6 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %ret, i8 0, i64 16, i1 false)
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %t0, i64 1, i1 false)
   %t1 = call ptr @"??0?$SP@UM@@@@QEAA@AEBU0@@Z"(ptr %ret, ptr %t0)
   %t2 = getelementptr inbounds i8, ptr %ret, i64 8
   store i32 3, ptr %t2, align 4
@@ -169,8 +167,6 @@ L0:
 }
 
 $"??EIt@@QEAAXXZ" = comdat any
-
-declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -48,7 +48,6 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v24, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %t0, i8 0, i64 1, i1 false)
   %t1 = load ptr, ptr %this.addr, align 8
   store ptr null, ptr %t1, align 8
   %t2 = load ptr, ptr %this.addr, align 8
@@ -64,7 +63,6 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v24, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %t0, i8 0, i64 1, i1 false)
   %t1 = load ptr, ptr %this.addr, align 8
   store i32 0, ptr %t1, align 4
   %t2 = load ptr, ptr %this.addr, align 8
@@ -82,7 +80,6 @@ L0:
   store i32 %a0, ptr %v24, align 4
   store ptr %a1, ptr %v35, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %t0, i8 0, i64 1, i1 false)
   %t1 = load ptr, ptr %this.addr, align 8
   %t2 = load ptr, ptr %v35, align 8
   %t3 = call ptr @"??$fwd@AEAH@@YAAEAHAEAH@Z"(ptr %t2)
@@ -101,7 +98,6 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v24, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %t0, i8 0, i64 1, i1 false)
   %t1 = load ptr, ptr %this.addr, align 8
   store double 0.0, ptr %t1, align 8
   %t2 = load ptr, ptr %this.addr, align 8
@@ -119,6 +115,4 @@ L0:
 }
 
 $"??$fwd@AEAH@@YAAEAHAEAH@Z" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

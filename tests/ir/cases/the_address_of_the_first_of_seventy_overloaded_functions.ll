@@ -11,11 +11,9 @@ L0:
   store ptr @"?Get@Params@@SAHUId0@1@@Z", ptr %v295, align 8
   store ptr @"?Get@Params@@SAHUId5@1@@Z", ptr %v297, align 8
   %t0 = load ptr, ptr %v295, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   %t2 = call i32 %t0(i8 %t1)
   %t3 = load ptr, ptr %v297, align 8
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t4 = load i8, ptr %m1, align 1
   %t5 = call i32 %t3(i8 %t4)
   %t6 = mul nsw i32 %t5, 100
@@ -40,6 +38,4 @@ L0:
 }
 
 $"?Get@Params@@SAHUId5@1@@Z" = comdat any
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

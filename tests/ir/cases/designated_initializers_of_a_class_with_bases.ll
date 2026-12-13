@@ -16,26 +16,22 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v31, i8 0, i64 8, i1 false)
   store i32 7, ptr %v31, align 4
   %t0 = getelementptr inbounds i8, ptr %v31, i64 8
-  call void @llvm.memset.p0.i64(ptr align 1 %t0, i8 0, i64 1, i1 false)
   %t1 = getelementptr inbounds i8, ptr %v31, i64 8
   store i32 2, ptr %t1, align 4
   %t2 = getelementptr inbounds i8, ptr %v31, i64 12
   store i32 9, ptr %t2, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v32, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %v32, i8 0, i64 1, i1 false)
   %t3 = call float @"?Size@@YAMXZ"()
   store float %t3, ptr %v32, align 4
   %t4 = getelementptr inbounds i8, ptr %v32, i64 4
   store i32 3, ptr %t4, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 1, i1 false)
   %t5 = call float @"?Size@@YAMXZ"()
   store float %t5, ptr %m0, align 4
   %t6 = getelementptr inbounds i8, ptr %m0, i64 4
   store i32 3, ptr %t6, align 4
   %t7 = call i32 @"??$take@UCol@@@@YAH$$QEAUCol@@@Z"(ptr %m0)
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 1, i1 false)
   %t8 = sitofp i32 0 to float
   store float %t8, ptr %m1, align 4
   %t9 = getelementptr inbounds i8, ptr %m1, i64 4

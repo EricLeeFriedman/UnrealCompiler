@@ -35,7 +35,6 @@ L0:
   %v62 = alloca i64, align 8
   %v63 = alloca i32, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v59, i8 0, i64 4, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 1 %v60, i8 0, i64 1, i1 false)
   store i32 0, ptr %v61, align 4
   %t0 = sext i32 0 to i64
   store i64 %t0, ptr %v62, align 8

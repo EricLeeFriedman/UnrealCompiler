@@ -1,0 +1,7 @@
+// "(const T&)(uint8)x": a temporary of T made from the value, which the reference names
+// (Core's AtomicTest GetRandomFilledElement).
+typedef signed char int8; typedef unsigned char uint8;
+int rnd() { return 0x1F3; }
+template <class T> T get() { return (const T&)(uint8)rnd(); }
+template <class T> T get2() { return static_cast<T&&>((uint8)rnd()); }
+int run() { return get<int8>() + get<uint8>() * 2 + (get<bool>() ? 1000 : 0) + get2<int>() * 10000; }

@@ -1,0 +1,15 @@
+// Overloads that each take an aggregate, given a list in braces: one whose first member is
+// another enum, or that has fewer members than the list has values, cannot be made of it
+// (BuildPatchServices' SendMessage({FGenericMessage::EType::X, Guid})).
+struct G { int a; };
+struct S { int n = 0; S() {} S(const char* p) : n(p[0]) {} };
+struct M1 { enum class E : unsigned { X, Y }; E t; G g; S p1, p2; };
+struct M2 { enum class E : unsigned { A, B }; E t; S loc; };
+struct M3 { enum class E : unsigned { A }; E t; S f; };
+struct P {
+  int got = 0;
+  void Send(M2 m) { got = 2; }
+  void Send(M1 m) { got = 1 + m.p2.n + m.g.a; }
+  void Send(M3 m) { got = 3; }
+};
+int run() { P p; G g{5}; p.Send({M1::E::Y, g}); int r = p.got; p.Send({M1::E::X, g, "a", "b"}); return r * 10 + p.got; }

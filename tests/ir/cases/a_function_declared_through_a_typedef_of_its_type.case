@@ -1,0 +1,18 @@
+// "typedef void AesFunc(const uint8*, uint8*, uint64); static AesFunc AesEncryptSW;" declares a
+// function (AES.cpp): its address taken, and assigned, before its definition.
+typedef void AesFunc(const unsigned char* Key, unsigned char* Contents, unsigned long long N);
+static AesFunc EncSW;
+static AesFunc Dispatch;
+static AesFunc* Enc = &Dispatch;
+static void Pick() { Enc = EncSW; }
+static void Dispatch(const unsigned char* Key, unsigned char* Contents, unsigned long long N) { Pick(); Enc(Key, Contents, N); }
+static inline void EncSW(const unsigned char* Key, unsigned char* Contents, unsigned long long N) {
+  for (unsigned long long i = 0; i < N; ++i) Contents[i] ^= Key[i];
+}
+int run() {
+  unsigned char k[4] = {1, 2, 3, 4};
+  unsigned char c[4] = {8, 8, 8, 8};
+  Enc(k, c, 4);
+  Enc(k, c, 2);
+  return c[0] * 1000 + c[1] * 100 + c[2] * 10 + c[3] + (Enc == &EncSW);
+}

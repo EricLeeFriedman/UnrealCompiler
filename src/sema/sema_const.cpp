@@ -4250,7 +4250,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                 continue;
             }
             if (c != '\\') {
-                ok = push(c);
+                ok = (!wide || c < 0x80) && push(c);
                 continue;
             }
             if (at + 1 >= text.len) {
@@ -6087,7 +6087,18 @@ bool string_arg(Sema* s, u32 node, TArg* out) {
     bool ok = eval_string(&e, n, &v, 0) && (v.object & kValuePersist);
     u64 length = 0;
     ok = ok && block_slots(&e, v.object, &length) != nullptr;
-    QualType type = ok ? type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length, false) : 0;
+    // (Of the element its prefix says, as string_type has it: L"..." of wchar_t.)
+    Builtin element = Builtin::Char;
+    for (u32 t = n.tok; t < n.extra; ++t) {
+        switch (tok_at(s, t).kind) {
+            case Tok::WideStringLiteral: element = Builtin::WChar; break;
+            case Tok::Utf8StringLiteral: element = Builtin::Char8; break;
+            case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
+            case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
+            default: break;
+        }
+    }
+    QualType type = ok ? type_array(s, type_builtin(s, element) | kQualConst, length, false) : 0;
     u32 at = ok ? v.object : 0;
     temp_end(temp);
     if (at == 0) return false;

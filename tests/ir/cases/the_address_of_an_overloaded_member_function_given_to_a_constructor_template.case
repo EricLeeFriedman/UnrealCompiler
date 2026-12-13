@@ -1,0 +1,18 @@
+// "TAttribute<FText>(this, &S::GetTypeTooltip)" where GetTypeTooltip is overloaded: the
+// constructor template deduces its class from the object, its other parameter, named through
+// a member alias of another class, is a non-deduced context, and picks the overload.
+template <class R> struct Getter {
+  template <class C> using TConstMethodPtr = R (C::*)() const;
+};
+template <class T> struct TAttribute {
+  using FGetter = Getter<T>;
+  T v;
+  template <class S> TAttribute(S* obj, typename FGetter::template TConstMethodPtr<S> m) : v((obj->*m)()) {}
+};
+struct Sel {
+  int k = 7;
+  int Tip(int x) const { return x; }
+  int Tip() const { return k; }
+  int make() { TAttribute<int> a(this, &Sel::Tip); return a.v + TAttribute<int>(this, &Sel::Tip).v * 10; }
+};
+int run() { Sel s; return s.make(); }

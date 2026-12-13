@@ -1,0 +1,8 @@
+struct S { int v; S() : v(0) {} S(const char* p) : v(p[0]) {} };
+template<typename T> struct TA {
+  template<int N> int init() { T x = static_cast<T>(N); return (int)x; }
+  template<int N> void fill(T* p) { for (int i = 0; i < N; ++i) p[i] = static_cast<T>(i); }
+};
+template<> template<int N> int TA<S>::init() { S x("A"); return x.v + N; }
+template<> template<int N> void TA<S>::fill(S* p) { for (int i = 0; i < N; ++i) p[i] = S("B"); }
+int run() { TA<int> a; TA<S> b; S arr[2]; b.fill<2>(arr); return a.init<3>() + b.init<4>() * 10 + arr[1].v * 1000; }

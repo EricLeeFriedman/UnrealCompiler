@@ -2542,6 +2542,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
                 if (at.kind == TypeKind::Function) from = type_pointer(s, from & ~kQualMask);
                 from &= ~kQualMask;
+                // ("const Cs*... cs" given an "X*": "const X*", as for one parameter.)
+                const Type pp = type_of(s, pattern);
+                const Type fp = type_of(s, from);
+                if (pp.kind == TypeKind::Pointer && fp.kind == TypeKind::Pointer && qt_quals(canonical(s, pp.a)) != 0) {
+                    from = type_pointer(s, canonical(s, fp.a) | qt_quals(canonical(s, pp.a)));
+                }
             }
             list[k] = type_arg(from);
         }

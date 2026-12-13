@@ -2814,6 +2814,13 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
         }
         bool ok = false;
         Value converted = convert_to(s, v, type, &ok);
+        if (!ok && kind == TypeKind::Pointer && (v.object != 0 || (v.width != 0 && v.bits == 0))) {
+            // A pointer member given a pointer the evaluator holds (a string literal's, an
+            // array's) or a null one, "TStringView(const CharType* InData, int32 InSize) :
+            // DataPtr(InData)": held as it is, as a pointer variable holds it.
+            converted = v.object != 0 ? v : make_value(0, 64, true);
+            ok = true;
+        }
         u32 at = 0;
         QualType slot_type = 0;
         u64 have = 0;
@@ -3211,6 +3218,17 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         if (argc >= kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
         if (!eval(e, arg, &args[argc], depth + 1)) return false;
         typed[argc] = value_expr(s, args[argc]);
+        if (typed[argc].type == 0 && p->nodes.data[arg].kind == NodeKind::String && args[argc].object != 0) {
+            // (A string literal: a pointer to its first character, as it decays, for a
+            // constructor that takes one, "constexpr TStringView V(TEXT(\"x\"), 1)".)
+            u64 length = 0;
+            const Value* chars = block_slots(e, args[argc].object, &length);
+            QualType element = chars != nullptr && args[argc].bits < length ? chars[args[argc].bits].type : 0;
+            if (element != 0) {
+                typed[argc].type = type_pointer(s, canonical(s, element) | kQualConst);
+                typed[argc].category = kPrvalue;
+            }
+        }
         if (typed[argc].type == 0) {
             typed[argc].type = expression_type(e, arg, depth + 1);
             typed[argc].category = kLvalue;

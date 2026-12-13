@@ -1,0 +1,13 @@
+// constexpr objects whose constructors store a pointer, a string literal's or null, read in a
+// constant expression: the length of a buffer member, as FPreprocessConstants sizes its builder.
+struct View { const char* d; int n; constexpr View(const char* s, int c) : d(s), n(c) {} constexpr int Len() const { return n; } };
+template<int N> struct SB { char b[N]; int len; };
+constexpr View G("abcd", 4);
+constexpr View Z(nullptr, 2);
+struct Consts {
+  static constexpr View A = View("// ", 3);
+  static constexpr View B = View("DebugHash_", 10);
+  static constexpr int HeaderLen = A.Len() + B.Len() + G.n + Z.n + 1;
+  SB<HeaderLen> Builder;
+};
+int run() { Consts c{}; return (int)sizeof(c.Builder.b) + (G.d[1] == 'b') * 100; }

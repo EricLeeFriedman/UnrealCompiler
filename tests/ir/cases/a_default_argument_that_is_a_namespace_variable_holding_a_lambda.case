@@ -1,0 +1,10 @@
+namespace Helpers {
+  namespace Private { static inline auto DefaultIndexGetter = [](int Index) -> int { return Index * 2; }; }
+  template <typename T, typename GetIndexFunc = decltype(Private::DefaultIndexGetter)>
+  T Sum(const T* values, int n, GetIndexFunc GetIndex = Private::DefaultIndexGetter) {
+    T total = 0;
+    for (int i = 0; i < n; ++i) total += values[GetIndex(i) % n];
+    return total;
+  }
+}
+int run() { int v[3] = {1, 2, 3}; return Helpers::Sum(v, 3) + Helpers::Sum(v, 3, [](int i) { return i; }) * 100; }

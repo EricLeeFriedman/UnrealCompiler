@@ -1,0 +1,10 @@
+// A two-dimensional array bound to a const T& of a deduced T: the elements' qualifiers compared through every dimension.
+template<class T> T&& declval();
+template<class T> struct is_ptr { static constexpr bool value = false; };
+template<class T> struct is_ptr<T*> { static constexpr bool value = true; };
+template<bool B, class T = void> struct en {};
+template<class T> struct en<true, T> { using type = T; };
+template<class T, typename en<is_ptr<decltype(+declval<T>())>::value, int>::type = 0> constexpr auto impl(const T& c) -> unsigned long long { return sizeof(c) / sizeof(*c); }
+template<class T> constexpr unsigned long long impl2(const T& c) { return sizeof(c) / sizeof(*c); }
+template<class T> constexpr bool P = is_ptr<decltype(+declval<T>())>::value;
+int run() { int a[3][2] = {}; return (int)impl2(a) + (P<int[3][2]> ? 100 : 0) + (int)impl(a) * 1000; }

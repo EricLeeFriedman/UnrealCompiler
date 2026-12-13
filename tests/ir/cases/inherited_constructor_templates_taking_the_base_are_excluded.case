@@ -1,0 +1,16 @@
+// Inherited constructor templates that would copy or move the base are not candidates: the class's own converting one is chosen.
+template<class T> struct Ref {
+  T* p;
+  explicit Ref(T* x) : p(x) {}
+  Ref(const Ref& o) : p(o.p) {}
+  Ref(Ref&& o) : p(o.p) {}
+  template<class O> Ref(const Ref<O>& o) : p(o.p) {}
+  template<class O> Ref(Ref<O>&& o) : p(o.p) {}
+};
+template<class T> Ref<T> make(T* x) { return Ref<T>(x); }
+struct Arr { int n; };
+template<class A> struct Shared : Ref<A> {
+  template<class O> Shared(const Ref<O>& r) : Ref<A>(r) {}
+  using Ref<A>::Ref;
+};
+int run() { Arr a{7}; Shared<Arr> s = make(&a); Ref<Arr> r = make(&a); Shared<Arr> t = r; return s.p->n + t.p->n; }

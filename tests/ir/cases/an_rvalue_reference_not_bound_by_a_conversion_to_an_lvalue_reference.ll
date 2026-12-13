@@ -20,6 +20,7 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [16 x i8], align 8
+  %m1 = alloca [16 x i8], align 8
   %v53 = alloca [16 x i8], align 8
   %v54 = alloca [4 x i8], align 4
   %v55 = alloca ptr, align 8
@@ -37,7 +38,8 @@ L0:
   %t9 = mul nsw i32 %t8, 10
   %t10 = add nsw i32 %t5, %t9
   %t11 = call ptr @"??B?$Arr@U?$Ptr@UO@@@@@@QEAAAEAU?$Arr@PEAUO@@@@XZ"(ptr %v53)
-  %t12 = call ptr @"?take@@YAPEAPEAUO@@AEBU?$Arr@PEAUO@@@@@Z"(ptr %t11)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %t11, i64 16, i1 false)
+  %t12 = call ptr @"?take@@YAPEAPEAUO@@AEBU?$Arr@PEAUO@@@@@Z"(ptr %m1)
   %t13 = icmp eq ptr %t12, null
   %t14 = zext i1 %t13 to i32
   %t15 = mul nsw i32 %t14, 100
@@ -108,4 +110,6 @@ L0:
 }
 
 $"??B?$Arr@U?$Ptr@UO@@@@@@QEAAAEAU?$Arr@PEAUO@@@@XZ" = comdat any
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

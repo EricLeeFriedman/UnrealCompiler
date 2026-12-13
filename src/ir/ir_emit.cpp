@@ -6233,10 +6233,7 @@ Val assign_expr(Emit* e, u32 node) {
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
                 if (part_at != 0) target.text = offset_address(e, target.text, part_at);
-                // (A temporary: each member is moved from it where its class moves.)
-                e->moving = true;
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
-                e->moving = false;
                 return target;
             }
             // (From something else its class can be made from, "Type = Name": a temporary of
@@ -6878,21 +6875,6 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
             Str place = object.is_lvalue ? virtual_base_part(e, object.text, from, target) : Str{};
             if (place.len == 0 && e->why == nullptr) fail(e, "a reference bound to a base whose place is not known");
             return place;
-        }
-    }
-    if (canonical_type(s, from).kind == TypeKind::Record && written.category != kPrvalue) {
-        // A conversion function that returns a reference to a `to`, "operator ValueType&()" of
-        // rapidjson's GenericObject: the reference binds to what it returns, nothing copied.
-        u32 converter_inst = 0;
-        u32 converter = class_conversion_to(s, from, to, &converter_inst, false);
-        QualType returned = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
-        if (returned != 0 && canonical_type(s, returned).kind == TypeKind::LValueRef &&
-            (canonical(s, canonical_type(s, returned).a) & ~kQualMask) == target) {
-            Val object = expr(e, arg);
-            if (e->why != nullptr) return Str{};
-            Val referred = call_given(e, arg, converter, converter_inst, returned, &object, 1, Str{});
-            if (e->why != nullptr) return Str{};
-            return referred.text;
         }
     }
     const RecordLayout* layout = plain_layout(s, target);
@@ -8785,28 +8767,6 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  call void @llvm.prefetch.p0(ptr %.*s, i32 %u, i32 %u, i32 1)\n", S(where.text), static_cast<u32>((hint.bits >> 2) & 1), static_cast<u32>(hint.bits & 3));
         return v;
     }
-    if ((str_eq(name, str_lit("_mm_getcsr")) && argc == 0) || (str_eq(name, str_lit("_mm_setcsr")) && argc == 1)) {
-        // The SSE control and status register, through memory as the instructions have it.
-        bool get = argc == 0;
-        Str bits = {};
-        if (!get) {
-            Val value = rvalue(e, args[0]);
-            if (e->why != nullptr) return Val{};
-            bits = to_scalar(e, value, Scalar{kInt, 32, false, 0, false}, false);
-            if (e->why != nullptr) return Val{};
-        }
-        Str at = temp_slot(e, 4, 4);
-        use_intrinsic(e, get ? "void @llvm.x86.sse.stmxcsr(ptr)" : "void @llvm.x86.sse.ldmxcsr(ptr)");
-        ensure_block(e);
-        if (get) {
-            putf(e->out, "  call void @llvm.x86.sse.stmxcsr(ptr %.*s)\n", S(at));
-            v.text = temp_name(e);
-            putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(v.text), S(at));
-        } else {
-            putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n  call void @llvm.x86.sse.ldmxcsr(ptr %.*s)\n", S(bits), S(at), S(at));
-        }
-        return v;
-    }
     if ((str_eq(name, str_lit("__va_start")) || str_eq(name, str_lit("__builtin_va_start"))) && argc >= 1) {
         // "va_start(ap, last)": ap (given by its address to __va_start, by itself to the
         // other) points past the parameters written, at those the call gave beyond them.
@@ -8880,10 +8840,9 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         return v;
     }
     {
-        // The processor's fences, "_mm_sfence()" and the others, and its spin-wait hint "_mm_pause()".
+        // The processor's fences: "_mm_sfence()" and the others.
         static const char* const fences[][2] = {
-            {"_mm_sfence", "llvm.x86.sse.sfence"}, {"_mm_lfence", "llvm.x86.sse2.lfence"}, {"_mm_mfence", "llvm.x86.sse2.mfence"},
-            {"_mm_pause", "llvm.x86.sse2.pause"}};
+            {"_mm_sfence", "llvm.x86.sse.sfence"}, {"_mm_lfence", "llvm.x86.sse2.lfence"}, {"_mm_mfence", "llvm.x86.sse2.mfence"}};
         for (const auto& f : fences) {
             if (!str_eq(name, str_from_cstr(f[0])) || argc != 0) continue;
             char decl[64] = {};
@@ -10010,7 +9969,7 @@ Val call_expr(Emit* e, u32 node) {
         if (cd.kind == DeclKind::Function && cd.name != 0 && cd.name < kNameSpecial && home_scope(p, callee).kind != ScopeKind::Class) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
-                                                   "_mm_mfence", "_mm_pause", "_mm_getcsr", "_mm_setcsr", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
+                                                   "_mm_mfence", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
                                                    "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh",
                                                    "_exception_info", "_exception_code", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
@@ -15964,9 +15923,7 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
             at = canonical_type(s, at).a;
             quals = qt_quals(canonical(s, at));
         }
-        // (So is a constexpr one of a namespace, "constexpr FLazyName HLSLSourceID = ...;": const.)
-        bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace;
-        if ((((quals & kQualConst) && !(quals & kQualVolatile)) || namespace_constexpr) && !variable_is_extern(s, decl)) return "internal ";
+        if ((quals & kQualConst) && !(quals & kQualVolatile) && !variable_is_extern(s, decl)) return "internal ";
     }
     if (is_function && (declared_inline(s, decl) || has_specifier(s, decl, Kw::constexpr_))) {
         *comdat = true;
@@ -16048,11 +16005,6 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
     }
     if ((inst != 0 && !specialization) || plain[0] == 'i') return plain;
     bool exported = sema_declspec(s, decl, str_lit("dllexport"));
-    // (Or an explicit specialization's member, where its declaration in the specialization says so.)
-    if (!exported && specialization) {
-        u32 own = sema_specialization_member(s, decl, inst);
-        exported = own != 0 && sema_declspec(s, own, str_lit("dllexport"));
-    }
     if (!is_function && s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class && sema_declspec(s, decl, str_lit("selectany"))) {
         *comdat = true;
         return exported ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
@@ -18015,9 +17967,6 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
     bool has_this = false;
     if (is_member) {
         u32 declared = member_declaration(s, fn, inst);
-        // (A definition of an explicit specialization's member read as the template's: the
-        // specialization's declaration says whether it is static.)
-        if (u32 own = sema_specialization_member(s, fn, inst); own != 0) declared = own;
         has_this = !(has_specifier(s, declared, Kw::static_) || d.name == kNameOperatorNew || d.name == kNameOperatorDelete ||
                      d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray);
         if (has_this && e->typer.cls != 0) {
@@ -21717,46 +21666,13 @@ static Str joined_strings(const Parser* p, Arena* scratch, const PpToken* t, u32
     return Str{joined, len};
 }
 
-// "/DEFAULTLIB:x.lib" for library x, as clang writes it: ".lib" added unless it ends in ".lib" or
-// ".a", the whole quoted if it has a space. Into `scratch`.
-static Str default_lib_option(Arena* scratch, Str text) {
-    bool quote = false;
-    for (u64 k = 0; k < text.len; ++k) quote |= text.data[k] == ' ';
-    bool has_lib = text.len >= 4 && (text.data[text.len - 4] == '.') && (text.data[text.len - 3] | 32) == 'l' &&
-                   (text.data[text.len - 2] | 32) == 'i' && (text.data[text.len - 1] | 32) == 'b';
-    bool has_a = text.len >= 2 && text.data[text.len - 2] == '.' && (text.data[text.len - 1] | 32) == 'a';
-    u64 mark = arena_pos(scratch);
-    putf(scratch, "/DEFAULTLIB:%s%.*s%s%s", quote ? "\"" : "", S(text), has_lib || has_a ? "" : ".lib", quote ? "\"" : "");
-    return Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
-}
-
-// The metadata node of linker option number `index`.
-static void put_linker_option(Arena* out, u32 index, Str option) {
-    putf(out, "%s!%u = !{!\"", index == 0 ? "\n" : "", kLinkerOptionIds + index);
-    for (u64 k = 0; k < option.len; ++k) {
-        unsigned char c = static_cast<unsigned char>(option.data[k]);
-        if (c == '\\' || c == '"' || c < 0x20 || c >= 0x7F) {
-            putf(out, "\\%02X", c);
-        } else {
-            putf(out, "%c", c);
-        }
-    }
-    put(out, str_lit("\"}\n"));
-}
-
-// What the translation unit tells the linker, as clang writes it into the object file: first the
-// libraries the compile's runtime flags name (`default_libs`), then its pragmas':
+// What the translation unit's pragmas tell the linker, as clang writes it into the object file:
 // "#pragma comment(lib, "x")" is /DEFAULTLIB:x.lib, "#pragma comment(linker, "...")" the text,
 // and "#pragma detect_mismatch("n", "v")" /FAILIFMISMATCH:"n=v".
-static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> default_libs) {
+static void emit_linker_options(Sema* s, Arena* out, Arena* scratch) {
     const Parser* p = s->p;
     const u32* words = p->keywords->words;
     u32 count = 0;
-    for (u64 i = 0; i < default_libs.count; ++i) {
-        Temp temp = temp_begin(scratch);
-        put_linker_option(out, count++, default_lib_option(scratch, default_libs.data[i]));
-        temp_end(temp);
-    }
     for (u32 i = 0; i + 1 < p->linker_pragmas.count; i += 2) {
         Temp temp = temp_begin(scratch);
         const PpToken* t = p->pp->out.data + p->linker_pragmas.data[i];
@@ -21767,8 +21683,15 @@ static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> 
             u32 kind = t[2].ident;
             at = 4;
             Str text = joined_strings(p, scratch, t, n, &at);
+            u64 mark = arena_pos(scratch);
             if (kind == words[kWord_lib] && text.len != 0) {
-                option = default_lib_option(scratch, text);
+                bool quote = false;
+                for (u64 k = 0; k < text.len; ++k) quote |= text.data[k] == ' ';
+                bool has_lib = text.len >= 4 && (text.data[text.len - 4] == '.') && (text.data[text.len - 3] | 32) == 'l' &&
+                               (text.data[text.len - 2] | 32) == 'i' && (text.data[text.len - 1] | 32) == 'b';
+                bool has_a = text.len >= 2 && text.data[text.len - 2] == '.' && (text.data[text.len - 1] | 32) == 'a';
+                putf(scratch, "/DEFAULTLIB:%s%.*s%s%s", quote ? "\"" : "", S(text), has_lib || has_a ? "" : ".lib", quote ? "\"" : "");
+                option = Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
             } else if (kind == words[kWord_linker]) {
                 option = text;
             }
@@ -21782,7 +21705,19 @@ static void emit_linker_options(Sema* s, Arena* out, Arena* scratch, Slice<Str> 
                 option = Str{reinterpret_cast<const char*>(scratch->base) + mark, arena_pos(scratch) - mark};
             }
         }
-        if (option.len != 0) put_linker_option(out, count++, option);
+        if (option.len != 0) {
+            putf(out, "%s!%u = !{!\"", count == 0 ? "\n" : "", kLinkerOptionIds + count);
+            for (u64 k = 0; k < option.len; ++k) {
+                unsigned char c = static_cast<unsigned char>(option.data[k]);
+                if (c == '\\' || c == '"' || c < 0x20 || c >= 0x7F) {
+                    putf(out, "\\%02X", c);
+                } else {
+                    putf(out, "%c", c);
+                }
+            }
+            put(out, str_lit("\"}\n"));
+            ++count;
+        }
         temp_end(temp);
     }
     if (count == 0) return;
@@ -22445,7 +22380,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         putf(out, ", align %u\n\n", align);
     }
     if (m->debug) debug_finish(m, start);
-    emit_linker_options(s, out, scratch, options.default_libs);
+    emit_linker_options(s, out, scratch);
     hash_long_names(out, start);
     if (options.share_index != nullptr) share_index(out, start, scratch, options.share_index);
     temp_end(temp);

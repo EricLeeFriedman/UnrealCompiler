@@ -1,0 +1,15 @@
+// A variable template's specialization whose initializer is not zero: a number, or an object made
+// when the program starts (MaterialX's "template <typename T> inline const T NeutralOne = T{ 1 };").
+struct V2 { float x, y; V2() : x(0), y(0) {} V2(float a) : x(a), y(a + 1) {} bool operator==(const V2& o) const { return x == o.x && y == o.y; } };
+namespace M {
+template <typename T> inline const T NeutralZero = T{0};
+template <typename T> inline const T NeutralOne = T{1};
+template <typename T> T scale = T(3);
+}
+int run() {
+  float f = M::NeutralOne<float> + M::NeutralZero<float> * 2;
+  V2 v = M::NeutralOne<V2>;
+  int i = M::scale<int>;
+  M::scale<int> += 2;
+  return (int)(f * 10) + (int)(v.y * 100) + i * 1000 + M::scale<int> * 10000 + (M::NeutralOne<V2> == V2(1.0f)) * 100000;
+}

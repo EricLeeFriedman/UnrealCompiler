@@ -4687,8 +4687,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     }
     if (d.kind == DeclKind::VarTemplate) {
         // "v<args>": the variable template's specialization, a variable every object file
-        // that names it defines and the program keeps one of. Defined here only where its
-        // initializer is nothing or zero.
+        // that names it defines and the program keeps one of: as zero where its initializer is
+        // nothing or zero, else as made when the program starts (or its constant bytes).
         u32 pattern = 0;
         u32 var_inst = 0;
         if (!body_variable_instance(&e->typer, node, &pattern, &var_inst)) return fail(e, "a variable template's specialization that is not known");
@@ -4731,11 +4731,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         }
         bool object = canonical_type(s, var_type).kind == TypeKind::Record;
         if (object) {
-            // An object that is all zeros and needs no ending: one with no table of virtual
-            // functions and no destructor to run (std::atomic<uint8>, which "ensure" keeps).
+            // An object with no table of virtual functions (std::atomic<uint8>, which "ensure"
+            // keeps; a std::string made when the program starts, and ended when it ends).
             Why layout_why = Why::None;
             const RecordLayout* var_layout = sema_type_layout(s, var_type, &layout_why);
-            if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0 || needs_destruction(s, var_type, 0)) {
+            if (var_layout == nullptr || (var_layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || var_layout->vbase_count != 0 ||
+                (needs_destruction(s, var_type, 0) && p->decls.data[pattern].init == 0)) {
                 return fail(e, "a variable template's specialization of this type");
             }
         } else if (var_scalar.kind == kNone || var_scalar.kind == kVoid) {
@@ -4747,7 +4748,6 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Why why = Why::None;
             NodeKind init_kind = p->nodes.data[init].kind;
             bool zero = init_kind == NodeKind::Nullptr || (eval_node(s, init, Env{var_inst, pattern}, &value, &why) && value.bits == 0);
-            if (!zero && !object) return fail(e, "a variable template's specialization with an initializer that is not zero");
             if (!zero && !made_at_start(e, pattern, var_inst, var_type)) return fail(e, "a variable template's specialization that is not made when the program starts");
         }
         Str name = mangled(e, pattern, var_inst);

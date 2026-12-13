@@ -1486,7 +1486,9 @@ bool literal_arithmetic(const Parser* p, u32 node, u32 depth) {
         case NodeKind::Unary: return (n.op == static_cast<u32>(Tok::Minus) || n.op == static_cast<u32>(Tok::Plus)) && literal_arithmetic(p, n.first, depth + 1);
         case NodeKind::Binary: {
             Tok op = static_cast<Tok>(n.op);
-            bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash;
+            // (And of integers, "100 / (1 << 5)".)
+            bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::LessLess ||
+                              op == Tok::GreaterGreater || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret;
             return arithmetic && literal_arithmetic(p, n.first, depth + 1) && literal_arithmetic(p, n.last, depth + 1);
         }
         default: return false;
@@ -1526,7 +1528,8 @@ static bool computed_alike(Sema* s, u32 node, u32 depth, bool callee) {
         case NodeKind::Binary: {
             Tok op = static_cast<Tok>(n.op);
             bool pure = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Less || op == Tok::Greater ||
-                        op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::AmpAmp || op == Tok::PipePipe;
+                        op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::AmpAmp || op == Tok::PipePipe ||
+                        op == Tok::LessLess || op == Tok::GreaterGreater || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret;
             return pure && computed_alike(s, n.first, depth + 1, false) && computed_alike(s, n.last, depth + 1, false);
         }
         case NodeKind::Paren:

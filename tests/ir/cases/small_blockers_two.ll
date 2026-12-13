@@ -91,30 +91,30 @@ L0:
   %v20 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v20, align 8
-  %t0 = load atomic i32, ptr @"static.24.0.guard" unordered, align 4
+  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.24.0.guard")
-  %t4 = load atomic i32, ptr @"static.24.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA")
+  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v24 = getelementptr inbounds i8, ptr @"static.24.0", i64 0
+  %v24 = getelementptr inbounds i8, ptr @"?first@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA", i64 0
   %t6 = load ptr, ptr %v20, align 8
   %t7 = load i32, ptr %t6, align 4
   %t8 = mul nsw i32 %t7, 2
   store i32 %t8, ptr %v24, align 4
-  call void @_Init_thread_footer(ptr @"static.24.0.guard")
+  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"static.23.0", align 4
+  %t9 = load i32, ptr @"?calls@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA", align 4
   %t10 = add nsw i32 %t9, 1
-  store i32 %t10, ptr @"static.23.0", align 4
-  %t11 = load i32, ptr @"static.23.0", align 4
-  %t12 = load i32, ptr @"static.24.0", align 4
+  store i32 %t10, ptr @"?calls@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA", align 4
+  %t11 = load i32, ptr @"?calls@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA", align 4
+  %t12 = load i32, ptr @"?first@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA", align 4
   %t13 = add nsw i32 %t11, %t12
   ret i32 %t13
 }
@@ -144,11 +144,17 @@ declare dso_local void @_Init_thread_footer(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-@"static.23.0" = internal global i32 0, align 4
+$"?calls@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA" = comdat any
 
-@"static.24.0" = internal global i32 0, align 4
+@"?calls@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-@"static.24.0.guard" = internal global i32 0, align 4
+$"?first@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA" = comdat any
+
+@"?first@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+
+$"?$TSS0@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA" = comdat any
+
+@"?$TSS0@?1???R<lambda_1>@?0??once@@YAHH@Z@QEBA?A?<auto>@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

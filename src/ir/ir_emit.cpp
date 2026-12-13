@@ -4939,6 +4939,13 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
     }
     put(e->scratch, str_lit("AA\""));
     Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    // (Another function at the same slot of the same class, an override named through it or
+    // the same function reached by another declaration, has the same thunk: written once.)
+    for (u32 i = 0; i < m->static_names.count; ++i) {
+        if (!str_eq(m->static_names.data[i], name)) continue;
+        made.text = m->static_names.data[i];
+        return held.kind == kPair ? member_pair(e, made, adjust, type) : made;
+    }
     u64 text_at = arena_pos(e->scratch);
     putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
     putf(e->scratch, "define linkonce_odr dso_local void %.*s(ptr %%this, ...) comdat {\nL0:\n", S(name));
@@ -10079,28 +10086,39 @@ Val call_expr(Emit* e, u32 node) {
                     // (Not named with its class, a virtual destructor is the object's own class's.)
                     bool by_table = false;
                     u32 table_slot = 0;
+                    u64 table_at = 0;
                     if (!qualified && (layout->flags & kLayoutPolymorphic)) {
-                        Array<VSlot> slots = {};
-                        slots.init(e->scratch);
-                        if (!sema_vtable(s, layout->decl, layout->inst, &slots)) return fail(e, "a destructor called through a table of virtual functions that is not known");
-                        for (u32 i = 0; i < slots.count && !by_table; ++i) {
-                            if (slots.data[i].kind != kSlotDestructor) continue;
-                            by_table = true;
-                            table_slot = i;
+                        // (Its slot is in the first table that has one: the one at the start, but
+                        // for a class whose destructor overrides a virtual base's.)
+                        Array<VTableAt> tables = {};
+                        tables.init(e->scratch);
+                        if (!sema_vtables(s, layout->decl, layout->inst, &tables)) return fail(e, "a destructor called through a table of virtual functions that is not known");
+                        for (u32 t = 0; t < tables.count && !by_table; ++t) {
+                            Array<VSlot> slots = {};
+                            slots.init(e->scratch);
+                            if (!sema_vtable_at(s, layout->decl, layout->inst, tables.data[t].offset, &slots)) return fail(e, "a destructor called through a table of virtual functions that is not known");
+                            for (u32 i = 0; i < slots.count && !by_table; ++i) {
+                                if (slots.data[i].kind != kSlotDestructor) continue;
+                                by_table = true;
+                                table_slot = i;
+                                table_at = tables.data[t].offset;
+                            }
                         }
                     }
                     if (by_table) {
                         // The function in the table's destructor slot ends the object as its
                         // own class does, and frees nothing when it is given 0.
                         ensure_block(e);
+                        Str at = table_at != 0 ? table_address(e, object.text, layout, table_at) : object.text;
+                        if (e->why != nullptr) return Val{};
                         Str table = temp_name(e);
                         Str place = temp_name(e);
                         Str ender = temp_name(e);
                         Str ignored = temp_name(e);
-                        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(table), S(object.text));
+                        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(table), S(at));
                         putf(e->out, "  %.*s = getelementptr inbounds ptr, ptr %.*s, i64 %u\n", S(place), S(table), table_slot);
                         putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(ender), S(place));
-                        putf(e->out, "  %.*s = call ptr %.*s(ptr %.*s, i32 0)\n", S(ignored), S(ender), S(object.text));
+                        putf(e->out, "  %.*s = call ptr %.*s(ptr %.*s, i32 0)\n", S(ignored), S(ender), S(at));
                     } else if (qualified) {
                         // "x.Base::~Base()": the part of the object that is the class named,
                         // the object's own or one of its bases', found by its name.

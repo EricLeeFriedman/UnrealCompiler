@@ -618,3 +618,14 @@ void take(Plain);
 template <bool B> struct Sz { char c[B ? 8 : 2]; };
 bool operator==(const Plain& a, const Plain& b);
 struct All { Sz<CHasSize<Ptr>> a; Sz<CHasSize<Plain>> b; Sz<CHasSize<int>> c; Sz<CAddable<int>> d; Sz<CAddable<Plain>> e; Sz<CCallable<Plain>> g; Sz<CCallable<Ptr>> h; Sz<CWithEq<IntEq, IntEq>> i; Sz<CWithEq<Ptr, Ptr>> j; Sz<CWithEq<Ptr, int*>> k; Sz<CWithEq<int*, Ptr>> l; Sz<CWithEq<E, E>> m; };
+
+==== vfptr_padded_to_an_overaligned_member
+struct C0 { int d0_0; virtual ~C0() {} };
+struct C1 { int d1_0; virtual ~C1() {} };
+struct C2 : C1 { int d2_0; int d2_1; virtual ~C2() {} };
+struct C4 { int d4_0; alignas(16) long long big4; virtual ~C4() {} };
+struct C5 : C4, C2, C0 { int d5_0; virtual ~C5() {} };
+struct D1 { alignas(16) int a; virtual void f() {} };
+struct D2 : D1 { int b; };
+struct D3 { int x; };
+struct D4 : D3, D1 { int c; };

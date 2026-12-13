@@ -242,6 +242,9 @@ struct Module {
     bool uses_delete_array;
     bool uses_delete_array_sized;
     bool uses_new_aligned;         // the forms told the alignment, for a type aligned more than 16
+    bool uses_new_array_aligned;
+    bool uses_delete_array_aligned;
+    bool uses_delete_array_sized_aligned;
     bool uses_delete_aligned;
     bool uses_memcpy;
     bool uses_memset;
@@ -8713,7 +8716,6 @@ Val new_expr(Emit* e, u32 node) {
             return fail(e, "new with these placement arguments");
         }
     } else {
-        if (align > 16 && bound != 0) return fail(e, "new of an array of a type aligned more than the allocator aligns");
         u32 allocator = 0;
         u32 allocator_inst = 0;
         if (own_allocation(s, made, bound != 0 ? kNameOperatorNewArray : kNameOperatorNew)) {
@@ -8759,8 +8761,9 @@ Val new_expr(Emit* e, u32 node) {
             v.text = memory.text;
         } else if (bound != 0) {
             // Objects of a class are each made by its default constructor, unless that does
-            // nothing. An array of objects with destructors keeps its length in 8 bytes before
-            // it, for delete[].
+            // nothing. An array of objects with destructors keeps its length before it, for
+            // delete[], in 8 bytes or as many as the type aligns to. (A type aligned more than
+            // the allocator aligns takes the forms told the alignment.)
             bool made_each = false;
             bool counted = false;
             if (is_class) {
@@ -8775,18 +8778,25 @@ Val new_expr(Emit* e, u32 node) {
             ensure_block(e);
             Str bytes = temp_name(e);
             putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(elements), static_cast<unsigned long long>(size));
+            u32 cookie = align > 8 ? align : 8;
+            Str asked = bytes;
             if (counted) {
-                Str with_count = temp_name(e);
-                putf(e->out, "  %.*s = add i64 %.*s, 8\n", S(with_count), S(bytes));
-                Str memory = temp_name(e);
-                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(memory), S(with_count));
-                putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(elements), S(memory));
-                v.text = offset_address(e, memory, 8);
-            } else {
-                v.text = temp_name(e);
-                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(v.text), S(bytes));
+                asked = temp_name(e);
+                putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(asked), S(bytes), cookie);
             }
-            e->m->uses_new_array = true;
+            Str memory = temp_name(e);
+            if (align > 16) {
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %.*s, i64 %u)\n", S(memory), S(asked), align);
+                e->m->uses_new_array_aligned = true;
+            } else {
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64 %.*s)\n", S(memory), S(asked));
+                e->m->uses_new_array = true;
+            }
+            v.text = memory;
+            if (counted) {
+                putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(elements), S(memory));
+                v.text = offset_address(e, memory, cookie);
+            }
             if (made_each) construct_each(e, made, has_init ? init : 0, v.text, elements, size);
             if (e->why != nullptr) return Val{};
             if (has_init && !made_each) {
@@ -8899,7 +8909,6 @@ Val delete_expr(Emit* e, u32 node) {
     u64 table_at = 0;
     if (canonical_type(s, held).kind == TypeKind::Builtin && canonical_type(s, held).builtin == Builtin::Void) return fail(e, "delete of a pointer to void");
     if (canonical_type(s, held).kind == TypeKind::Array || !sema_size_align(s, held, &size, &align, &why) || size == 0) return fail(e, "delete of this type");
-    if (align > 16 && is_array) return fail(e, "delete of an array of a type aligned more than the allocator aligns");
     if (is_class) {
         const RecordLayout* layout = plain_layout(s, held);
         if (layout == nullptr) return fail(e, "delete of a class that is not plain");
@@ -8962,10 +8971,11 @@ Val delete_expr(Emit* e, u32 node) {
     branch_if(e, there, yes, end);
     begin_block(e, yes);
     if (is_array && is_class && needs_destruction(s, held, 0)) {
-        // Its length is in the 8 bytes before it: each object is ended, from the last, and
-        // the memory freed from there.
+        // Its length is in the 8 bytes before it (or as many as the type aligns to): each
+        // object is ended, from the last, and the memory freed from there.
+        u32 cookie = align > 8 ? align : 8;
         Str memory = temp_name(e);
-        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -8\n", S(memory), S(pointer.text));
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -%u\n", S(memory), S(pointer.text), cookie);
         Str length = temp_name(e);
         putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(length), S(memory));
         Str index = temp_slot(e, 8, 8);
@@ -8995,12 +9005,22 @@ Val delete_expr(Emit* e, u32 node) {
         Str bytes = temp_name(e);
         Str total = temp_name(e);
         putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
-        putf(e->out, "  %.*s = add i64 %.*s, 8\n", S(total), S(bytes));
-        putf(e->out, "  call void @\"??_V@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)\n", S(memory), S(total));
-        e->m->uses_delete_array_sized = true;
+        putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
+        if (align > 16) {
+            putf(e->out, "  call void @\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %.*s, i64 %u)\n", S(memory), S(total), align);
+            e->m->uses_delete_array_sized_aligned = true;
+        } else {
+            putf(e->out, "  call void @\"??_V@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)\n", S(memory), S(total));
+            e->m->uses_delete_array_sized = true;
+        }
     } else if (is_array) {
-        putf(e->out, "  call void @\"??_V@YAXPEAX@Z\"(ptr %.*s)\n", S(pointer.text));
-        e->m->uses_delete_array = true;
+        if (align > 16) {
+            putf(e->out, "  call void @\"??_V@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)\n", S(pointer.text), align);
+            e->m->uses_delete_array_aligned = true;
+        } else {
+            putf(e->out, "  call void @\"??_V@YAXPEAX@Z\"(ptr %.*s)\n", S(pointer.text));
+            e->m->uses_delete_array = true;
+        }
     } else if (by_table) {
         Str object = table_at != 0 ? table_address(e, pointer.text, plain_layout(s, held), table_at) : pointer.text;
         if (e->why != nullptr) return Val{};
@@ -20042,6 +20062,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     if (m->uses_new_array) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_K@Z\"(i64)\n\n"));
     if (m->uses_delete_array) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX@Z\"(ptr)\n\n"));
     if (m->uses_delete_array_sized) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX_K@Z\"(ptr, i64)\n\n"));
+    if (m->uses_new_array_aligned) put(out, str_lit("declare dso_local noundef nonnull ptr @\"??_U@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)\n\n"));
+    if (m->uses_delete_array_aligned) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAXW4align_val_t@std@@@Z\"(ptr, i64)\n\n"));
+    if (m->uses_delete_array_sized_aligned) put(out, str_lit("declare dso_local void @\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)\n\n"));
     // The string literals: bytes that are not plain characters are written as two hexadecimal digits.
     for (u32 i = 0; i < m->strings.count; ++i) {
         Str bytes = m->strings.data[i];

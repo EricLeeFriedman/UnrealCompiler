@@ -1,0 +1,23 @@
+// "template <class A> B& T::Find(unsigned, A&&)" defined outside its class, beside a static
+// "Find" of two parameters too: the member template is not static (Core's ParkingLot).
+namespace U::P {
+struct B { int v; };
+class T final {
+public:
+  static int Go(unsigned i);
+  static B& Find(const void* p, int& out);
+private:
+  T() = default;
+  template <typename A> B& Find(unsigned i, A&& alloc);
+  unsigned Count = 0;
+  B* Buckets[0];
+  static T& Make();
+};
+static B gb{7};
+static unsigned char storage[64];
+T& T::Make() { T* t = (T*)storage; t->Count = 4; for (int i = 0; i < 4; ++i) t->Buckets[i] = nullptr; return *t; }
+template <typename A> B& T::Find(unsigned i, A&& alloc) { B*& p = Buckets[i]; if (!p) p = alloc(); return *p; }
+B& T::Find(const void* p, int& out) { out = 1; return Make().Find(3u, [] { return &gb; }); }
+int T::Go(unsigned i) { T& t = Make(); return t.Find(i % t.Count, [] { return &gb; }).v + (int)sizeof(T) + [] { int o = 0; B& b = Find(nullptr, o); return b.v * 100 + o; }(); }
+}
+int run() { return U::P::T::Go(5); }

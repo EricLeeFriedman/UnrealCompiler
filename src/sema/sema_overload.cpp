@@ -1163,7 +1163,20 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (canonical_type(s, arg.type).kind == TypeKind::Record) {
                     u32 fn = 0;
                     u32 fn_inst = 0;
-                    if (scalar_conversion(s, canonical(s, arg.type) & ~kQualMask, false, kConvertAny, &fn, &fn_inst) == 0) return conv_of(Rank::None);
+                    int converts = scalar_conversion(s, canonical(s, arg.type) & ~kQualMask, false, kConvertAny, &fn, &fn_inst);
+                    if (converts == 0) return conv_of(Rank::None);
+                    // (One whose one conversion function makes that very type: that conversion,
+                    // which does not narrow, "unsigned" given {Counter} of a class with an
+                    // "operator uint32", beside a std::initializer_list<Counter>.)
+                    if (converts == 1 && fn != 0) {
+                        QualType made = conversion_target(s, fn, fn_inst);
+                        const Type mc = made != 0 && !is_unresolved(s, made) ? type_of(s, made) : Type{};
+                        QualType plain = mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef ? canonical(s, mc.a) : made != 0 ? canonical(s, made) : 0;
+                        if (plain != 0 && (plain & ~kQualMask) == (target & ~kQualMask)) {
+                            Conv c = convert(s, element, target, true, false, 0);
+                            if (c.rank == Rank::User) return c;
+                        }
+                    }
                 }
                 return conv_of(Rank::Unknown);
             }
@@ -1799,8 +1812,11 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             r = static_cast<int>(*known & 3) - 1;
             made = static_cast<u32>(*known >> 2);
         } else {
+            // (Not one that failed because a concept it asks about was being worked out further
+            // out, the same as resolve_operator's answers: outside that question it may hold.)
+            u32 cut_before = s->models_cut;
             r = deduce_call(s, decl, inst, set->written, set->written_count, args, argc, &made);
-            if (set->written_count == 0) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
+            if (set->written_count == 0 && s->models_cut == cut_before) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
         }
         if (r == 0) return;
         if (r == 1) {

@@ -2192,8 +2192,11 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
 }
 
 // The scopes of `scope` and of the namespaces its using-directives and inline namespaces
-// bring into it, appended to `out`.
-void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap) {
+// bring into it, appended to `out`. With `inline_only`, of its inline namespaces alone: an
+// associated namespace's using-directives, an unnamed namespace's among them, are not followed
+// by argument-dependent lookup ([basic.lookup.argdep]/4: "DoesBufferHasZeroVector" of an
+// unnamed namespace in another file of the unity file is not found for a TArray argument).
+void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap, bool inline_only) {
     for (u32 i = 0; i < *count; ++i) {
         if (out[i] == scope) return;
     }
@@ -2201,7 +2204,10 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap) {
     out[(*count)++] = scope;
     for (u32 l = p->scopes.data[scope].first_link; l != 0; l = p->links.data[l].next) {
         u32 linked = p->links.data[l].scope;
-        if (p->scopes.data[linked].kind == ScopeKind::Namespace) linked_scopes(p, linked, out, count, cap);
+        if (p->scopes.data[linked].kind != ScopeKind::Namespace) continue;
+        u32 owner = p->scopes.data[linked].owner;
+        if (inline_only && (owner == 0 || !(p->decls.data[owner].flags & kDeclInline))) continue;
+        linked_scopes(p, linked, out, count, cap, inline_only);
     }
 }
 
@@ -2247,7 +2253,7 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
                 associate_class(s, a, Entity{tag_key(s, p->scopes.data[sc].owner), 0}, depth + 1, false);
             }
             while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
-            if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64);
+            if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
             break;
         }
         case TypeKind::Builtin: break;
@@ -2259,7 +2265,7 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
             if (written_in == 0) break;
             u32 sc = p->decls.data[written_in].scope;
             while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
-            if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64);
+            if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
             break;
         }
         default: a->unknown = true; break;
@@ -2309,13 +2315,13 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     u32 sc = p->decls.data[cls.decl].scope;
     while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
     if (sc != 0) {
-        linked_scopes(p, sc, a->scopes, &a->scope_count, 64);
+        linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
         // A namespace that is inline in its parent: the parent too.
         for (u32 at = sc; at > 1;) {
             u32 owner = p->scopes.data[at].owner;
             if (owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) break;
             at = p->scopes.data[at].parent;
-            if (at != 0) linked_scopes(p, at, a->scopes, &a->scope_count, 64);
+            if (at != 0) linked_scopes(p, at, a->scopes, &a->scope_count, 64, true);
         }
     }
     // The arguments of a template's specialization.
@@ -2412,13 +2418,13 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
         u32 level_count = 0;
-        linked_scopes(p, sc, level, &level_count, 32);
+        linked_scopes(p, sc, level, &level_count, 32, false);
         // (A using-directive in the function's body: the namespace's names are as if declared
         // in the nearest namespace around both the function and it.)
         for (u32 i = 0; i < local_count; ++i) {
             u32 around = local[i];
             while (around != 0 && around != sc) around = p->scopes.data[around].parent;
-            if (around == sc) linked_scopes(p, local[i], level, &level_count, 32);
+            if (around == sc) linked_scopes(p, local[i], level, &level_count, 32, false);
         }
         bool any = false;
         for (u32 i = 0; i < level_count; ++i) {

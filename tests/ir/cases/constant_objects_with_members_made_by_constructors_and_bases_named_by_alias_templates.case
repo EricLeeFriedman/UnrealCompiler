@@ -1,0 +1,42 @@
+template <class T> struct Atom {
+  T v;
+  constexpr Atom(T x) : v(x) {}
+};
+namespace Impl { namespace Atomic {
+template <class T> struct Basic {
+  constexpr Basic(T x) : Element(x) {}
+  Atom<T> Element;
+};
+template <class T> struct Counted {
+  constexpr Counted(T x, int n) : Element(x), Pair(n, n + 1) {}
+  Atom<T> Element;
+  struct Two { int a, b; constexpr Two(int x, int y) : a(x), b(y) {} } Pair;
+};
+template <class T, bool IsEnum> struct BaseType { using Type = Basic<T>; };
+template <class T, bool IsEnum = __is_enum(T)> using BaseType_T = typename BaseType<T, IsEnum>::Type;
+}}
+template <class T> class TAtomic final : public Impl::Atomic::BaseType_T<T> {
+public:
+  constexpr TAtomic(T a) : Impl::Atomic::BaseType_T<T>(a) {}
+  T Load() const { return this->Element.v; }
+};
+namespace Threads { enum Type { Game = 1, Render = 2, Local = 256 }; }
+struct Statics { static TAtomic<Threads::Type> RenderThread; static TAtomic<Threads::Type> RenderThread_Local; };
+
+int ReadEarly();
+int Early = ReadEarly();  // made when the program starts, before the objects below if they were not constant
+
+TAtomic<Threads::Type> Statics::RenderThread(Threads::Game);
+TAtomic<Threads::Type> Statics::RenderThread_Local(Threads::Type(Threads::Game | Threads::Local));
+Impl::Atomic::Basic<int> Plain(7);
+Impl::Atomic::Counted<long long> Both(3, 40);
+
+int ReadEarly() {
+  return Statics::RenderThread.Load() + Statics::RenderThread_Local.Load() * 10 + Plain.Element.v * 10000 +
+         static_cast<int>(Both.Element.v) * 100000 + Both.Pair.a * 1000000 + Both.Pair.b * 10000000;
+}
+
+int run() {
+  int expected = 1 + 2570 + 70000 + 300000 + 40000000 + 410000000;
+  return Early == expected ? 0 : 1;
+}

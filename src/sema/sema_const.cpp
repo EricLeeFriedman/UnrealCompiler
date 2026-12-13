@@ -2638,7 +2638,8 @@ static bool fill_array(Eval* e, QualType array, const Node& in, u32 object, u32 
 }
 
 // The member initializer in constructor body `body` that names base class `base`, or 0.
-static u32 base_mem_init(Sema* s, u32 body, u32 base) {
+static u32 base_mem_init(Sema* s, u32 body, u32 base, u32 base_inst, Env env) {
+    u32 inst = env.inst;
     const Parser* p = s->p;
     u32 key = tag_key(s, base);
     u32 name = p->decls.data[base].name;
@@ -2649,15 +2650,33 @@ static u32 base_mem_init(Sema* s, u32 body, u32 base) {
             DeclKind kind = p->decls.data[written.ref].kind;
             if (kind == DeclKind::Field) continue;
             if ((kind == DeclKind::Class || kind == DeclKind::ClassTemplate) && tag_key(s, kind == DeclKind::ClassTemplate ? p->decls.data[written.ref].target : written.ref) == key) return child;
+            if (kind == DeclKind::Typedef) {
+                // (By an alias of it, "using _Base = _Choose_atomic_base_t<_Ty>;" ... "_Base(_Value)",
+                // in the constructor's instance.)
+                QualType named = decl_type(s, written.ref, inst);
+                if (named != 0 && !is_unresolved(s, named)) {
+                    const Type c = canonical_type(s, named);
+                    if (c.kind == TypeKind::Record && (base_inst != 0 ? c.d == base_inst : tag_key(s, c.a) == key)) return child;
+                }
+            }
         }
         // (By its name, "Base<T>(x)" of a class template's instance.)
         const PpToken& word = tok_at(s, written.tok);
         if (word.kind == Tok::Identifier && word.ident == name) return child;
+        // (By any other name that means it here: an alias template with its arguments,
+        // "UE::Core::Private::Atomic::TAtomicBaseType_T<T>(Arg)".)
+        QualType meant = written.extra > written.tok ? read_type_id(s, written.tok, written.extra, env) : 0;
+        if (meant != 0 && !is_unresolved(s, meant)) {
+            const Type c = canonical_type(s, meant);
+            if (c.kind == TypeKind::Record && (base_inst != 0 ? c.d == base_inst : tag_key(s, c.a) == key)) return child;
+        }
     }
     return 0;
 }
 
 bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth);
+
+static bool construct_base_from(Eval* e, QualType base_type, const Value* args, const Expr* typed, u32 argc, u32 base_slot, u32 depth);
 
 // Base `base_type` of the object a constructor makes (`e->this_value`), whose slots begin at
 // `base_slot` of it: made from member initializer `mi` ("Base(args)", "Base{args}"; 0 for
@@ -2676,6 +2695,13 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
         typed[argc] = value_expr(s, args[argc]);
         ++argc;
     }
+    return construct_base_from(e, base_type, args, typed, argc, base_slot, depth);
+}
+
+// Base `base_type` of the object a constructor makes, at `base_slot` of it: made by the
+// constructor that takes `args`, and copied into place.
+static bool construct_base_from(Eval* e, QualType base_type, const Value* args, const Expr* typed, u32 argc, u32 base_slot, u32 depth) {
+    Sema* s = e->s;
     Value made = {};
     if (!construct(e, base_type, args, typed, argc, &made, depth + 1)) return false;
     u32 length = slot_count(s, base_type, 0);
@@ -2707,7 +2733,7 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
             // default initializers; under a constructor, made as its member initializer says
             // ("_Base128{_That}"), or by its default constructor.
             if (body != 0) {
-                u32 mi = base_mem_init(s, body, b.decl);
+                u32 mi = base_mem_init(s, body, b.decl, b.inst, e->env);
                 if (mi != 0) ++used_bases;
                 if (!construct_base(e, base_type, mi, base_slot, depth + 1)) return false;
                 base_slot += slot_count(s, base_type, 0);
@@ -2748,18 +2774,26 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
         if ((kind == TypeKind::Vector || kind == TypeKind::Record) && init != 0) {
             // A vector or an object given one of its type: "XY(InXY)". Its slots, copied.
             const Node in = p->nodes.data[init];
-            u32 value_node = init;
-            if (in.kind == NodeKind::MemInit || in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
-                if (in.first == 0 || in.first != in.last) return fail(e, Why::Call);
-                value_node = in.first;
-            }
+            bool listed = in.kind == NodeKind::MemInit || in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit;
+            if (listed && in.first == 0) return fail(e, Why::Call);
+            u32 value_node = listed && in.first == in.last ? in.first : init;
             Eval in_class = *e;
             if (mi == 0) {
                 in_class.env = Env{layout->inst, field};
                 in_class.frame = nullptr;
             }
             Value v = {};
-            if (!eval(&in_class, value_node, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+            // (Arguments that are not one object of its type initialize it as an aggregate, or
+            // by its constructor: "_Storage{_Value}" of an _Atomic_padded<bool>, "Element(Value)"
+            // of a std::atomic<T>.)
+            bool whole = !listed;
+            if (value_node != init) {
+                QualType one = expression_type(&in_class, value_node, depth + 1);
+                whole = one != 0 && !is_unresolved(s, one) && (canonical(s, one) & ~kQualMask) == (canonical(s, type) & ~kQualMask);
+            }
+            if (whole ? !eval(&in_class, value_node, &v, depth + 1) : !local_object(&in_class, type, init, &v, depth + 1)) {
+                return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+            }
             u32 length = slot_count(s, type, 0);
             u32 at = 0;
             QualType slot_type = 0;
@@ -2919,6 +2953,33 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
         return init_fields(&inner, record, 0, depth + 1) || fail(e, inner.why == Why::None ? Why::Call : inner.why);
     }
     u32 ctor = r.decl;
+    u32 own_def = 0;
+    u32 own_env = 0;
+    Why own_why = Why::None;
+    bool own_known = class_pattern(s, canonical_type(s, record).a, canonical_type(s, record).d, &own_def, &own_env, &own_why);
+    if (r.kind == Overload::Chosen && ctor != 0 && own_known && p->scopes.data[p->decls.data[ctor].scope].owner != own_def) {
+        // A constructor its class inherits ("using _Base::_Base;"): the base that has it made
+        // by it, the other bases by their default constructors. (A member of its own would be
+        // made by its default initializer: not followed.)
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, canonical_type(s, record).a, canonical_type(s, record).d, &why);
+        if (layout == nullptr || layout->field_count != 0 || layout->vbase_count != 0) return fail(e, Why::Call);
+        Eval inner = *e;
+        inner.this_value = *out;
+        u32 base_slot = 0;
+        bool given = false;
+        for (u32 i = 0; i < layout->base_count; ++i) {
+            const BasePlace b = s->bases.data[layout->first_base + i];
+            QualType base_type = type_record(s, b.decl, b.inst);
+            bool takes = !given && resolve_constructor(s, base_type, typed, argc, false, false).decl == ctor;
+            if (!construct_base_from(&inner, base_type, takes ? args : nullptr, takes ? typed : nullptr, takes ? argc : 0, base_slot, depth + 1)) {
+                return fail(e, inner.why == Why::None ? Why::Call : inner.why);
+            }
+            given = given || takes;
+            base_slot += slot_count(s, base_type, 0);
+        }
+        return given || fail(e, Why::Call);
+    }
     const Decl fd = p->decls.data[ctor];
     if (fd.init == 0 || !is_constexpr_function(s, ctor)) return fail(e, Why::Call);
     {
@@ -3213,6 +3274,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     const Parser* p = s->p;
     u32 argc = 0;
     Node in = init != 0 ? p->nodes.data[init] : Node{};
+    if (in.kind == NodeKind::MemInit) in.kind = NodeKind::ParenInit;  // (a member's "m(args)")
     if (in.kind == NodeKind::Construct && in.first != 0 && p->nodes.data[in.first].kind == NodeKind::Type) {
         // "T(args)" or "T{args}" of this class: made from those, as "(args)" would be.
         const Node tn = p->nodes.data[in.first];

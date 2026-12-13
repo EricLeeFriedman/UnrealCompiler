@@ -1,0 +1,15 @@
+template <typename T> T&& MoveTemp(T& x) { return static_cast<T&&>(x); }
+struct It {
+  int i = 0; int n = 3;
+  int operator*() const { return i; }
+  bool operator!=(const It& o) const { return i != o.i; }
+  It& operator++() { ++i; return *this; }
+  It&& begin() { return MoveTemp(*this); }
+  It end() const { It e; e.i = n; return e; }
+  It() {}
+  It(It&&) = default;
+  It& operator=(const It&) = delete;
+  It(const It&) = delete;
+};
+It make() { It x; return x; }
+int run() { int s = 0; for (int v : make()) s += v; return s == 3 ? 0 : 1; }

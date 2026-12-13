@@ -7390,11 +7390,10 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (!is_virtual && closure == nullptr) {
         // A function only this module can define is generated only if it is called: now it is.
         u32 definition = definition_of(s, callee, callee_inst);
-        const Decl& dd = p->decls.data[definition];
         bool comdat = false;
-        // (Or one "= default" gives a body: see defaulted_special.)
-        bool has_body = (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body) || defaulted_special(s, definition) != 0;
-        if (has_body && on_demand(s, definition, callee_inst, &comdat)) {
+        // (Or one "= default" gives a body: see defaulted_special. Or one "= default" outside
+        // its class, "List::List() = default;" of a class in an unnamed namespace.)
+        if (has_body(s, definition) && on_demand(s, definition, callee_inst, &comdat)) {
             bool added = false;
             e->m->is_wanted.find_or_add((u64{callee_inst} << 32) | definition, 1, &added);
             if (added) e->m->wanted.push(Entity{definition, callee_inst});
@@ -14435,18 +14434,27 @@ void range_for_statement(Emit* e, u32 node) {
             return home_scope(s->p, fn).kind == ScopeKind::Class && is_static_member(s, member_declaration(s, fn, fn_inst)) ? 0 : 1;
         };
         // (One that returns a reference, "It& begin()", gives an object the slot's is copied from.)
-        auto copied = [&](Val made, Str slot, QualType type) {
+        // (Moved from where it returns one by "&&", "FEntityIterator&& begin()".)
+        auto copied = [&](Val made, Str slot, QualType type, u32 fn, u32 fn_inst) {
             if (pointers || !made.is_lvalue || str_eq(made.text, slot) || e->why != nullptr) return;
+            QualType returns = decl_type(s, fn, fn_inst);
+            bool moved = returns != 0 && !is_unresolved(s, returns) && canonical_type(s, returns).kind == TypeKind::Function &&
+                         canonical_type(s, canonical_type(s, returns).a).kind == TypeKind::RValueRef;
             Expr from = {};
             from.type = type;
-            from.category = kLvalue;
+            from.category = moved ? kXvalue : kLvalue;
             OverloadResult r = resolve_constructor(s, canonical(s, type) & ~kQualMask, &from, 1, true, false);
+            if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone) {
+                // (One declared "= default" is the class's own copy or move.)
+                const DeclSyntax* rx = syntax_or_null(s, r.decl);
+                if (rx != nullptr && (rx->extra & kSyntaxDefaulted)) r.implicit = moved ? kImplicitMove : kImplicitCopy;
+            }
             if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone) {
                 e->call_given = &made;
                 e->call_given_count = 1;
                 emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, slot);
-            } else if (r.kind == Overload::Chosen && r.implicit == kImplicitCopy) {
-                call_special(e, canonical(s, type) & ~kQualMask, kSpecialCopy, slot, made.text, false);
+            } else if (r.kind == Overload::Chosen && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove)) {
+                call_special(e, canonical(s, type) & ~kQualMask, r.implicit == kImplicitMove ? kSpecialMove : kSpecialCopy, slot, made.text, false);
             } else {
                 fail(e, "a range-based for's begin or end that returns a reference to an object not copied");
             }
@@ -14454,12 +14462,12 @@ void range_for_statement(Emit* e, u32 node) {
         Val first = call_given(e, node, rf.begin_fn, rf.begin_inst, rf.iterator, &over, given(rf.begin_fn, rf.begin_inst), pointers ? Str{} : it.text);
         if (e->why != nullptr) return;
         if (pointers) store(e, first.is_lvalue ? load(e, first) : first, it.text);
-        copied(first, it.text, rf.iterator);
+        copied(first, it.text, rf.iterator, rf.begin_fn, rf.begin_inst);
         if (e->why != nullptr) return;
         Val last = call_given(e, node, rf.end_fn, rf.end_inst, rf.sentinel, &over, given(rf.end_fn, rf.end_inst), pointers ? Str{} : end.text);
         if (e->why != nullptr) return;
         if (pointers) store(e, last.is_lvalue ? load(e, last) : last, end.text);
-        copied(last, end.text, rf.sentinel);
+        copied(last, end.text, rf.sentinel, rf.end_fn, rf.end_inst);
         if (!pointers) {
             push_clean(e, it.text, rf.iterator);
             push_clean(e, end.text, rf.sentinel);

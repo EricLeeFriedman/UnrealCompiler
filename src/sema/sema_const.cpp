@@ -3163,6 +3163,13 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
             Value* cells = block_slots(e, object, &have);
             if (!ok || cells == nullptr || at + offset >= have) return fail(e, Why::Call);
             cells[at + offset] = converted;
+        } else {
+            // A member the list leaves out, with no default initializer: a class (or an array of
+            // them) is made as from "{}", by its default constructor if it has constructors.
+            QualType element = ft;
+            while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+            u32 none = 0;
+            if (canonical_type(s, element).kind == TypeKind::Record && !fill_slots(e, ft, object, at + offset, &none, false, depth + 1)) return false;
         }
         if (is_union) break;  // (only the first member of a union is given a value)
         offset += slots;
@@ -3179,6 +3186,28 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
     const Parser* p = s->p;
     if (depth > 64) return fail(e, Why::Call);
     const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Record && !own_list) {
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+        if (layout == nullptr) return fail(e, Why::Call);
+        if (layout->flags & kLayoutUserCtor) {
+            // A member (or element) of a class with constructors: made by one, from its
+            // initializer, or by its default constructor where the list leaves it out ("{7}" of
+            // "struct { int A; FReg R; }"), which must be constexpr.
+            u32 node = *item;
+            if (node != 0) *item = p->nodes.data[node].next;
+            Value v = {};
+            if (!local_object(e, type, node, &v, depth + 1)) return false;
+            u32 length = slot_count(s, type, 0);
+            u64 have = 0;
+            u64 have_to = 0;
+            const Value* from = block_slots(e, v.object, &have);
+            Value* to = block_slots(e, object, &have_to);
+            if (!is_record_value(s, v) || length == 0 || from == nullptr || to == nullptr || v.bits + length > have || at + length > have_to) return fail(e, Why::Call);
+            for (u32 i = 0; i < length; ++i) to[at + i] = from[v.bits + i];
+            return true;
+        }
+    }
     if (c.kind == TypeKind::Array || c.kind == TypeKind::Record || c.kind == TypeKind::Vector) {
         if (!own_list && *item != 0 && p->nodes.data[*item].kind == NodeKind::InitList) {
             // Its own braces.
@@ -3236,7 +3265,9 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
             *item = p->nodes.data[*item].next;
             return true;
         }
-        for (u32 i = 0; i < count && *item != 0; ++i) {
+        // (Elements of class type it leaves out are made too, as from "{}".)
+        bool made_each = canonical_type(s, c.a).kind == TypeKind::Record || canonical_type(s, c.a).kind == TypeKind::Array;
+        for (u32 i = 0; i < count && (*item != 0 || made_each); ++i) {
             if (!fill_slots(e, c.a, object, at + i * each, item, false, depth + 1)) return false;
         }
         return true;

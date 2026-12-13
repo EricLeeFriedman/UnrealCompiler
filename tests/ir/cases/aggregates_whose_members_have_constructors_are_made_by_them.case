@@ -1,0 +1,23 @@
+// An aggregate's member of a class with constructors is made by one: from its initializer in
+// the list, or by its default constructor where the list leaves it out. A constructor that is
+// not constexpr runs when the program starts; a constexpr one gives a constant.
+int Count;
+struct Reg { Reg() { ++Count; } Reg(int v) : x(v) { ++Count; } int x = 1; };
+struct Bare { Bare() { ++Count; } int x; };
+struct Fixed { constexpr Fixed() : x(5) {} int x; };
+struct Ag { Reg r; int k; };
+struct Tail { int a; Reg r; };
+struct TailBare { int a; Bare r; };
+struct TailFixed { int a; Fixed r; };
+struct TailArray { int a; Reg rs[2]; };
+Ag ag = {Reg(1), 2};
+Ag ag2 = {{}, 3};
+Reg arr[2] = {Reg(), 4};
+Tail tail{7};
+TailBare tailBare{8};
+TailFixed tailFixed{9};
+TailArray tailArray{10};
+int run() {
+  bool ok = Count == 8 && ag.r.x == 1 && ag2.r.x == 1 && arr[1].x == 4 && tail.r.x == 1 && tailBare.a == 8 && tailFixed.r.x == 5 && tailArray.rs[1].x == 1;
+  return ok ? 0 : 1;
+}

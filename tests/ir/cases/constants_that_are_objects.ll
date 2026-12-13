@@ -1,21 +1,13 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"??__EOne@Constants@@3UWide@@B@@YAXXZ"() {
-L0:
-  call void @"?make@@YA?AUWide@@NNNN@Z"(ptr sret([32 x i8]) align 16 @"?One@Constants@@3UWide@@B", double 0x3FF0000000000000, double 0x3FF0000000000000, double 0x3FF0000000000000, double 0x3FF0000000000000)
-  ret void
-}
+$"?One@Constants@@3UWide@@B" = comdat any
 
-@"?One@Constants@@3UWide@@B" = internal global [32 x i8] zeroinitializer, align 16
+@"?One@Constants@@3UWide@@B" = linkonce_odr dso_local constant [32 x i8] c"\00\00\00\00\00\00\F0?\00\00\00\00\00\00\F0?\00\00\00\00\00\00\F0?\00\00\00\00\00\00\F0?", comdat, align 16
 
-define internal void @"??__ERamp@Constants@@3UWide@@B@@YAXXZ"() {
-L0:
-  call void @"?make@@YA?AUWide@@NNNN@Z"(ptr sret([32 x i8]) align 16 @"?Ramp@Constants@@3UWide@@B", double 0x3FF0000000000000, double 0x4000000000000000, double 0x4008000000000000, double 0x4010000000000000)
-  ret void
-}
+$"?Ramp@Constants@@3UWide@@B" = comdat any
 
-@"?Ramp@Constants@@3UWide@@B" = internal global [32 x i8] zeroinitializer, align 16
+@"?Ramp@Constants@@3UWide@@B" = linkonce_odr dso_local constant [32 x i8] c"\00\00\00\00\00\00\F0?\00\00\00\00\00\00\00@\00\00\00\00\00\00\08@\00\00\00\00\00\00\10@", comdat, align 16
 
 $"?Origin@Constants@@3UPoint@@B" = comdat any
 
@@ -201,8 +193,6 @@ L0:
 }
 
 $"??0Wide@@QEAA@NNNN@Z" = comdat any
-
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__EOne@Constants@@3UWide@@B@@YAXXZ", ptr null }, { i32, ptr, ptr } { i32 65535, ptr @"??__ERamp@Constants@@3UWide@@B@@YAXXZ", ptr null }]
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

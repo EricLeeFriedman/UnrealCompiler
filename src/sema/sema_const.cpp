@@ -3251,8 +3251,19 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         typed[argc] = value_expr(s, args[argc]);
         if (typed[argc].type == 0 && p->nodes.data[arg].kind == NodeKind::String && args[argc].object != 0) {
             // (A string literal, held as a pointer to its first character: chosen for as that
-            // pointer, "View(const C* s, int len)" given "// ".)
-            typed[argc].type = type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst);
+            // pointer, "View(const C* s, int len)" given "// ". Of the character its prefix
+            // says: u8"x" of char8_t.)
+            Builtin element = Builtin::Char;
+            for (u32 t = p->nodes.data[arg].tok; t < p->nodes.data[arg].extra; ++t) {
+                switch (tok_at(s, t).kind) {
+                    case Tok::WideStringLiteral: element = Builtin::WChar; break;
+                    case Tok::Utf8StringLiteral: element = Builtin::Char8; break;
+                    case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
+                    case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
+                    default: break;
+                }
+            }
+            typed[argc].type = type_pointer(s, type_builtin(s, element) | kQualConst);
         } else if (typed[argc].type == 0) {
             typed[argc].type = expression_type(e, arg, depth + 1);
             typed[argc].category = kLvalue;
@@ -4272,15 +4283,28 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
     }
     // (A wide string, L"x.dll", if any of its pieces is one: UTF-16 units, as wchar_t is on
     // Windows.)
+    // (Or u8"x", of char8_t, its UTF-8 bytes as they are; u"x" of char16_t, UTF-16 units as L"x";
+    // U"x" of char32_t, a unit for each code point.)
     bool wide = false;
-    for (u32 t = n.tok; t < n.extra; ++t) wide = wide || tok_at(s, t).kind == Tok::WideStringLiteral;
-    Builtin element = wide ? Builtin::WChar : Builtin::Char;
-    if (wide) char_type = type_builtin(s, element);
+    Builtin element = Builtin::Char;
+    for (u32 t = n.tok; t < n.extra; ++t) {
+        switch (tok_at(s, t).kind) {
+            case Tok::WideStringLiteral: element = Builtin::WChar; break;
+            case Tok::Utf8StringLiteral: element = Builtin::Char8; break;
+            case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
+            case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
+            default: break;
+        }
+    }
+    wide = element == Builtin::WChar || element == Builtin::Char16 || element == Builtin::Char32;
+    bool whole_points = element == Builtin::Char32;
+    bool bytes_as_they_are = element == Builtin::Char8;
+    if (element != Builtin::Char) char_type = type_builtin(s, element);
     u32 base = cells->count++;
     u64 length = 0;
     auto push = [&](u64 unit) -> bool {
         if (cells->count >= cells->cap) return false;
-        Value v = make_value(wide ? unit : static_cast<u64>(static_cast<i64>(static_cast<i8>(unit))), 32, false);
+        Value v = make_value(wide || bytes_as_they_are ? unit : static_cast<u64>(static_cast<i64>(static_cast<i8>(unit))), 32, false);
         v.type = char_type;
         cells->data[cells->count++] = v;
         ++length;
@@ -4290,13 +4314,16 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 suffixed = 0;
     for (u32 t = n.tok; t < n.extra && ok; ++t) {
         const PpToken& tok = tok_at(s, t);
-        if ((tok.kind != Tok::StringLiteral && tok.kind != Tok::WideStringLiteral) || ((tok.flags & kTokHasUdSuffix) && suffixed != 0)) {
+        bool literal = tok.kind == Tok::StringLiteral || tok.kind == Tok::WideStringLiteral || tok.kind == Tok::Utf8StringLiteral ||
+                       tok.kind == Tok::Utf16StringLiteral || tok.kind == Tok::Utf32StringLiteral;
+        if (!literal || ((tok.flags & kTokHasUdSuffix) && suffixed != 0)) {
             ok = false;
             break;
         }
         Temp temp = temp_begin(&s->scratch);
         Str text = pp_spelling(s->p->pp, &s->scratch, tok);
-        if (tok.kind == Tok::WideStringLiteral && text.len != 0 && text.data[0] == 'L') {
+        // (Its prefix, "L", "u8", "u" or "U", left off.)
+        for (u32 k = 0; k < 2 && text.len != 0 && text.data[0] != '"'; ++k) {
             ++text.data;
             --text.len;
         }
@@ -4315,7 +4342,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                 for (u32 k = 0; k < extra && at + 1 < text.len; ++k) point = (point << 6) | (static_cast<u8>(text.data[at++]) & 0x3F);
                 if (extra == 0) {
                     ok = false;
-                } else if (point >= 0x10000) {
+                } else if (point >= 0x10000 && !whole_points) {
                     ok = push(0xD800 + ((point - 0x10000) >> 10)) && push(0xDC00 + ((point - 0x10000) & 0x3FF));
                 } else {
                     ok = push(point);
@@ -4361,7 +4388,18 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                         ok = digit != 99;
                         value = value * 16 + digit;
                     }
-                    if (ok && wide && value >= 0x10000 && value <= 0x10FFFF) {
+                    if (ok && bytes_as_they_are && value <= 0x10FFFF) {
+                        // (In u8"...": its UTF-8 bytes, the last pushed below.)
+                        u32 extra = value >= 0x10000 ? 3 : value >= 0x800 ? 2 : value >= 0x80 ? 1 : 0;
+                        if (extra != 0) {
+                            const u32 lead[4] = {0, 0xC0, 0xE0, 0xF0};
+                            ok = push(lead[extra] | (value >> (6 * extra)));
+                            for (u32 k = extra - 1; ok && k > 0; --k) ok = push(0x80 | ((value >> (6 * k)) & 0x3F));
+                            value = 0x80 | (value & 0x3F);
+                        }
+                        break;
+                    }
+                    if (ok && wide && !whole_points && value >= 0x10000 && value <= 0x10FFFF) {
                         ok = push(0xD800 + ((value - 0x10000) >> 10));
                         value = 0xDC00 + ((value - 0x10000) & 0x3FF);
                     }
@@ -4376,7 +4414,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                     }
                     break;
             }
-            ok = ok && value <= (wide ? 0xFFFFu : 255u) && push(value);
+            ok = ok && value <= (whole_points ? 0x10FFFFu : wide ? 0xFFFFu : 255u) && push(value);
         }
         temp_end(temp);
     }

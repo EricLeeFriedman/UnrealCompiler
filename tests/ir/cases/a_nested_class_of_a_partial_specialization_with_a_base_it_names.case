@@ -1,0 +1,36 @@
+// A nested class of a partial specialization defined outside it, with a base the
+// specialization names and another partial specialization declared first.
+struct IteratorBased {};
+template <class X, class Tag = IteratorBased> struct Eval;
+template <class A> struct Plain { A a; };
+template <class A> struct Twice { A a; };
+struct BaseIt {
+  int i;
+  BaseIt(int v) : i(v) {}
+  int index() const { return i; }
+  explicit operator bool() const { return i != 0; }
+};
+template <class Q>
+struct Eval<Plain<Q>, IteratorBased> { int z; };
+template <class A>
+struct Eval<Twice<A>, IteratorBased> {
+  class InnerIt;
+  explicit Eval(const Twice<A>& n) : base(n.a) {}
+  A base;
+protected:
+  typedef BaseIt EvalIterator;
+};
+template <class A>
+class Eval<Twice<A>, IteratorBased>::InnerIt : public EvalIterator {
+  int m_end;
+public:
+  InnerIt(const Eval& e) : EvalIterator(e.base), m_end(10) {}
+  int index() const { return EvalIterator::index() - 1; }
+  explicit operator bool() const { return EvalIterator::operator bool() && EvalIterator::index() < m_end; }
+};
+int run() {
+  Twice<int> t = {7};
+  Eval<Twice<int>> et(t);
+  Eval<Twice<int>>::InnerIt b(et);
+  return b.index() + (b ? 100 : 0);
+}

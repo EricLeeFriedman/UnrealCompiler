@@ -18314,7 +18314,9 @@ static void emit_variable_here(Module* m, u32 var) {
         emit_global_made(m, var, type);
         return;
     }
-    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && !says_extern(s, var) &&
+    // (One that says extern with an initializer is defined here too, "extern const FName
+    // NAME_UniqueObjectNameForCooking(TEXT(...));": [dcl.init]/1, a definition.)
+    bool made_at_start = canonical_type(s, type).kind == TypeKind::Record && (!says_extern(s, var) || d.init != 0) &&
                          (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member);
     if (made_at_start) {
         emit_global_made(m, var, type);

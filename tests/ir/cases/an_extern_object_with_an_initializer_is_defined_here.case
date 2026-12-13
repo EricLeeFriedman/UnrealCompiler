@@ -1,0 +1,17 @@
+// "extern const FName NAME_UniqueObjectNameForCooking(TEXT("..."));" in UObjectGlobals.cpp: a
+// declaration that says extern but has an initializer is a definition ([dcl.init]/1), made
+// when the program starts like any other, and other object files link to it.
+struct Name {
+  int v;
+  Name(const char* s) : v(s[0] * 100 + s[1]) {}
+};
+extern const Name NAME_Parens("UniqueObjectNameForCooking");
+extern const Name NAME_Equals = Name("eq");
+extern const Name NAME_Braces{"br"};
+extern Name NAME_Mutable("mu");
+extern const Name NAME_Later;
+const Name NAME_Later("la");
+int run() {
+  return NAME_Parens.v - 'U' * 100 - 'n' + NAME_Equals.v - 'e' * 100 - 'q' + NAME_Braces.v - 'b' * 100 - 'r' +
+         NAME_Mutable.v - 'm' * 100 - 'u' + NAME_Later.v - 'l' * 100 - 'a' + 7;
+}

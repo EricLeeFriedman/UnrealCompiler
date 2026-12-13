@@ -375,6 +375,8 @@ struct Emit {
     u32 call_given_count;        //   is a member that takes one, then the arguments
     Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
     u32 try_depth;               // how many try blocks and handlers deep what is generated is
+    u32 eh_pad;                  // in a handler: 1 + the label of its catchpad, which a try in it is within
+    u32 eh_dispatch;             // in a try block: 1 + the label of its catchswitch, where a try in it unwinds to
     bool personality;            // the function has been given __CxxFrameHandler3 as its personality
     bool seh_personality;        //   or __C_specific_handler, for "__try"
     bool seh_filter;             // a "__except (filter)"'s function: _exception_info() is its first parameter
@@ -18874,7 +18876,8 @@ Val throw_expr(Emit* e, u32 node) {
 // handler (T's TypeDescriptor, flags, and the slot the exception goes in). A handler is a funclet:
 // each call in it carries the pad's "funclet" bundle, and it leaves by catchret, to where the
 // try statement ends or to wherever it jumps or returns. The blocks are written as any others
-// are, then their text is changed: a try in a try or in a handler is not generated yet.
+// are, then their text is changed. A try in a handler has its catchswitch within the handler's
+// pad; a try in a try block (or in a handler of one) unwinds to that try's catchswitch.
 
 // The function is given __CxxFrameHandler3 as its personality, once; or __C_specific_handler,
 // for structured exceptions ("__try"), which a function cannot have beside a try.
@@ -18942,6 +18945,18 @@ static bool eh_call(const char* line, u64 len, u64* call_at, bool asm_too) {
     if (!eh_starts(line + at, len - at, "call ")) return false;
     *call_at = at;
     return eh_find(line, len, " @llvm.") == nullptr && (asm_too || eh_find(line, len, " asm ") == nullptr);
+}
+
+// The first line of an invoke: "  invoke ..." or "  %x = invoke ...".
+static bool eh_invoke(const char* line, u64 len) {
+    if (eh_starts(line, len, "  invoke ")) return true;
+    if (len < 4 || line[2] != '%') return false;
+    const char* eq = eh_find(line, len, " = invoke ");
+    if (eq == nullptr) return false;
+    for (const char* c = line + 2; c < eq; ++c) {
+        if (*c == ' ') return false;
+    }
+    return true;
 }
 
 // The text of the function from `from` (past fn_start) on, taken out of `out` to be written again.
@@ -19044,7 +19059,9 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
         u64 len = nl != nullptr ? static_cast<u64>(nl - line) : text.len - at;
         at += len + 1;
         u64 call_at = 0;
-        if (eh_call(line, len, &call_at, true)) {
+        // (A call or an invoke of a handler of a try in this one is in that handler's funclet.)
+        bool has_bundle = eh_find(line, len, "[ \"funclet\"(") != nullptr;
+        if ((eh_call(line, len, &call_at, true) || eh_invoke(line, len)) && !has_bundle) {
             if (line[len - 1] != ')') {
                 fail(e, "a call in a handler written with attributes after it");
                 return;
@@ -19081,8 +19098,9 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
                 putf(e->out, "  catchret from %%cp%u to label %%L%u\n", pad, target);
                 continue;
             }
-        } else {
-            // A jump on a condition out of the handler is not followed.
+        } else if (!eh_starts(line, len, "  %cs")) {
+            // A jump on a condition out of the handler is not followed. (A catchswitch of a try in
+            // the handler unwinds to where the handler does.)
             const char* c = line;
             const char* limit = line + len;
             while (c < limit) {
@@ -19105,10 +19123,6 @@ void try_statement(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (e->try_depth != 0) {
-        fail(e, "a try in a try or in a handler");
-        return;
-    }
     u32 handlers[64] = {};
     u32 count = 0;
     for (u32 child = p->nodes.data[n.first].next; child != 0; child = p->nodes.data[child].next) {
@@ -19124,17 +19138,32 @@ void try_statement(Emit* e, u32 node) {
     u32 after = e->labels++;
     u32 start_block = e->block;
     u64 body_from = arena_pos(e->out) - e->fn_start;
+    u32 outer_dispatch = e->eh_dispatch;
+    u32 outer_pad = e->eh_pad;
     ++e->try_depth;
+    e->eh_dispatch = dispatch + 1;
     statement(e, n.first);
+    e->eh_dispatch = outer_dispatch;
     --e->try_depth;
     if (e->why != nullptr) return;
     if (!e->terminated) branch(e, after);
     eh_invokes(e, body_from, start_block, dispatch);
     u32 first_pad = e->labels;
     e->labels += count;
-    putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [", dispatch, dispatch);
+    // Within the handler the try is in, if it is in one; unwinding to the try whose block it is
+    // in (or whose handler's, which unwinds there too), if there is one.
+    putf(e->out, "L%u:\n  %%cs%u = catchswitch within ", dispatch, dispatch);
+    if (outer_pad != 0) {
+        putf(e->out, "%%cp%u [", outer_pad - 1);
+    } else {
+        put(e->out, str_lit("none ["));
+    }
     for (u32 i = 0; i < count; ++i) putf(e->out, "%slabel %%L%u", i != 0 ? ", " : "", first_pad + i);
-    put(e->out, str_lit("] unwind to caller\n"));
+    if (outer_dispatch != 0) {
+        putf(e->out, "] unwind label %%L%u\n", outer_dispatch - 1);
+    } else {
+        put(e->out, str_lit("] unwind to caller\n"));
+    }
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         const Node& h = p->nodes.data[handlers[i]];
         u32 block = h.first;
@@ -19186,7 +19215,9 @@ void try_statement(Emit* e, u32 node) {
         }
         u64 from = arena_pos(e->out) - e->fn_start;
         ++e->try_depth;
+        e->eh_pad = pad + 1;
         statement(e, block);
+        e->eh_pad = outer_pad;
         --e->try_depth;
         if (e->why != nullptr) return;
         if (!e->terminated) branch(e, after);
